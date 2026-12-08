@@ -86,7 +86,6 @@ export class FirmwareArchitectureCandidatesService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Firmware architecture candidate provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           createEvidence(

@@ -1,3 +1,4 @@
+import { hexWord as hex32 } from "../../kernel/hexWord.js";
 import { readUint32At } from "../binaryContainer.js";
 import { boundedList, describeBoundedList } from "../boundedList.js";
 import type { Uf2Metadata } from "../formatMetadata/firmwareMetadata.js";
@@ -99,9 +100,6 @@ const magicFault = (block: Uint8Array): string | undefined =>
     : readUint32At(block, UF2_BLOCK_BYTES - 4, true) !== UF2_MAGIC_END
       ? "end magic number does not match"
       : undefined;
-
-const hex32 = (value: number): string =>
-  `0x${value.toString(16).padStart(8, "0")}`;
 
 const familyText = (familyId: number | null): string => {
   if (familyId === null) return "no familyID";

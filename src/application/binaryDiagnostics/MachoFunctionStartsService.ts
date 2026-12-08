@@ -40,7 +40,6 @@ export class MachoFunctionStartsService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Mach-O function-start provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(

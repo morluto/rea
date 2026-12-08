@@ -42,7 +42,6 @@ export class NativeToolchainService {
         provider: this.provider,
         invalidOutputMessage:
           "Native toolchain provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(

@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   filterSet,
@@ -40,10 +41,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
+import { pageViewCoverage } from "./analysisViewCoverage.js";
 import { evidenceFileTarget } from "../evidence.js";
 
 const createStateCountsSchema = () =>
@@ -574,16 +572,10 @@ export const projectIl2cppMetadataView = (
                           registration)(generic_methods),
                 }),
           }))(report.binary);
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...identity,
-        ...(binary === undefined ? {} : { binary }),
-        counts,
-      },
-      coverage: completeWithinViewCoverage(1),
+    return completeSummaryView(shared, view, {
+      ...identity,
+      ...(binary === undefined ? {} : { binary }),
+      counts,
     });
   }
   const rows = rowsFor(report, view.collection);

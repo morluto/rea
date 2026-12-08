@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { evidenceSubjectDisplay } from "../evidence.js";
 import { z } from "zod";
 import type { AnalysisInputError } from "../analysisErrorCore.js";
@@ -335,12 +336,8 @@ const identifyBridgeCandidates = (
     else scriptGroups.push({ root, left: [script] });
   }
   const nativeByRoot = new Map<string | null, Component[]>();
-  for (const item of native) {
-    const root = owner(item.path);
-    const scoped = nativeByRoot.get(root) ?? [];
-    scoped.push(item);
-    nativeByRoot.set(root, scoped);
-  }
+  for (const item of native)
+    appendToMapList(nativeByRoot, owner(item.path), item);
   const groups = scriptGroups.map(({ root, left }) => ({
     left,
     right: nativeByRoot.get(root) ?? [],

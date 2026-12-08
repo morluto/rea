@@ -1,3 +1,4 @@
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   invalidAnalysisViewSubject,
@@ -19,7 +20,6 @@ import {
 } from "./analysisViewShape.js";
 import {
   completeWithinViewCoverage,
-  pageViewCoverage,
   type AnalysisViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
@@ -171,6 +171,15 @@ export const projectWasmArtifactView = (
     return page.ok ? result(page.value.item, page.value.coverage) : page;
   }
   const rows = report[view.facet];
-  const item = rows.slice(view.offset, view.offset + view.limit);
-  return result(item, pageViewCoverage(view.offset, item.length, rows.length));
+  type Row = (typeof rows)[number];
+  const context = { kind: "wasm", view, ...shared };
+  const page = selectViewPageWithSingleRowFallback<Row, Row>(
+    rows,
+    view,
+    { matches: undefined, project: (row) => row },
+    context,
+    `WASM ${view.facet}`,
+  );
+  // The selector returns a subset of one homogeneous facet.
+  return result(page.items as typeof rows, page.coverage);
 };
