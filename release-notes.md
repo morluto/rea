@@ -1354,6 +1354,7 @@
 * reuse the complete LabVIEW summary builder ([#18080](https://github.com/morluto/rea/issues/18080)) ([798c132](https://github.com/morluto/rea/commit/798c132e9d47096b2344eecf9b5448c8cb23cf64))
 * reuse the desktop diagnostic text bound ([#17654](https://github.com/morluto/rea/issues/17654)) ([0d07ab0](https://github.com/morluto/rea/commit/0d07ab06a896d68d6a66cfb53b338d7d3b03b423))
 * reuse the environment state view projection ([#17767](https://github.com/morluto/rea/issues/17767)) ([c270f9c](https://github.com/morluto/rea/commit/c270f9c326c0cabd2cb0bac8878050f03c38fb13))
+* reuse the feature trace page builder ([#18212](https://github.com/morluto/rea/issues/18212)) ([4edffa0](https://github.com/morluto/rea/commit/4edffa01b9813a647e06711f0ec66e36a39f2395))
 * reuse the FIT declaration projection helper ([#17651](https://github.com/morluto/rea/issues/17651)) ([1a0dda8](https://github.com/morluto/rea/commit/1a0dda84e51cfb75181cb4c52e36074dfd5f3214))
 * reuse the GPU kernel count helper ([#17665](https://github.com/morluto/rea/issues/17665)) ([8230548](https://github.com/morluto/rea/commit/823054835b44f10be08715ce0798914b71e71a48))
 * reuse the model view index selection ([#17668](https://github.com/morluto/rea/issues/17668)) ([0829aa6](https://github.com/morluto/rea/commit/0829aa61353e1921ae1690dee98c29fbc8ed6b5a))
