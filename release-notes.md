@@ -1291,6 +1291,7 @@
 * reuse GUID formatting for PE CodeView records ([#18101](https://github.com/morluto/rea/issues/18101)) ([1421069](https://github.com/morluto/rea/commit/142106911e6fd1529a93054ce4f185c801c78a1e))
 * reuse historical source manifest counts ([#17659](https://github.com/morluto/rea/issues/17659)) ([ef806d6](https://github.com/morluto/rea/commit/ef806d62bc2c88e6787fabb2ff98be61848249ff))
 * reuse IL2CPP metadata field selection ([#17891](https://github.com/morluto/rea/issues/17891)) ([86ed08f](https://github.com/morluto/rea/commit/86ed08fe13f5342951e0aec872ce31158679f05c))
+* reuse immutable Evidence view indexes ([#18226](https://github.com/morluto/rea/issues/18226)) ([1dec02a](https://github.com/morluto/rea/commit/1dec02ae5ff4b6e6b4a4171d4493179b2063d37b))
 * reuse incomplete observation fallbacks ([#17965](https://github.com/morluto/rea/issues/17965)) ([2b29f9c](https://github.com/morluto/rea/commit/2b29f9c7c17512045d85b0eeb13daec8a630578a))
 * reuse ISO 9660 calendar date validation ([#17734](https://github.com/morluto/rea/issues/17734)) ([c9bc373](https://github.com/morluto/rea/commit/c9bc37315b38a2a4bd08ac9327e88a0121792c8c))
 * reuse JavaScript route view parent identity ([#17758](https://github.com/morluto/rea/issues/17758)) ([13645f0](https://github.com/morluto/rea/commit/13645f0e405d1fe508659a193a03024305522acf))
