@@ -8,8 +8,6 @@ import { z } from "zod";
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { analysisRefusalRemediation } from "../../../src/domain/analysisRefusal.js";
-import { nativePlistBudgetLimit } from "../../../src/domain/native/nativePlistBudgets.js";
 
 const environment = {
   REA_LOG_LEVEL: "silent",
@@ -417,14 +415,10 @@ describe.skipIf(process.platform !== "darwin")(
           code: "resource_constraint",
           retryable: false,
           remediation: {
-            action: analysisRefusalRemediation({
-              kind: "adjustable_budget",
-              operation: "inspect_plist",
-              budget: nativePlistBudgetLimit(
-                "max_decode_bytes",
-                64 * 1024 * 1024,
-              ),
-            }),
+            // The CLI renders recovery in its own spelling: the flag and
+            // the command, not the tool parameter and tool call.
+            action:
+              "inspect_plist reached its max_decode_bytes budget of 67108864 bytes. Pass a larger --max-decode-bytes on the next rea inspect-plist run (range 64..536870912 bytes), then retry.",
           },
           details: {
             operation: "inspect_plist",
@@ -461,14 +455,9 @@ describe.skipIf(process.platform !== "darwin")(
           code: "resource_constraint",
           retryable: false,
           remediation: {
-            action: analysisRefusalRemediation({
-              kind: "adjustable_budget",
-              operation: "inspect_plist",
-              budget: nativePlistBudgetLimit(
-                "max_input_bytes",
-                64 * 1024 * 1024,
-              ),
-            }),
+            // CLI spelling again, with the one-past-the-limit minimum.
+            action:
+              "inspect_plist reached its max_input_bytes budget of 67108864 bytes. Pass a larger --max-input-bytes on the next rea inspect-plist run (at least 67108865 bytes; range 64..536870912 bytes), then retry.",
           },
           details: {
             resource: "file-size",
