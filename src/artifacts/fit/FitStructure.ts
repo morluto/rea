@@ -27,7 +27,6 @@ import {
 import { isParseLimit } from "../../domain/parseFailureAnalysisError.js";
 import {
   ArtifactReaderFailure,
-  malformedArtifact,
   malformedFormatFailure,
 } from "../../resources/index.js";
 import { strictUtf8Decoder } from "../../domain/strictUtf8.js";

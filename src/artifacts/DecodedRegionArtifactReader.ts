@@ -13,7 +13,6 @@ import {
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
   malformedFormatFailure,
-  malformedArtifact,
   truncatedArtifact,
   unsupportedArtifact,
   copyArtifactEntry,

@@ -10,7 +10,6 @@ import {
 import {
   ArtifactReaderFailure,
   malformedFormatFailure,
-  malformedArtifact,
   type ArtifactEntry,
   type ArtifactReaderTraversal,
 } from "../resources/index.js";

@@ -11,7 +11,6 @@ import {
   ArtifactPathRegistry,
   normalizeArtifactPath,
   ArtifactReaderFailure,
-  malformedArtifact,
   malformedFormatFailure,
   artifactReaderLimitFailure,
 } from "../resources/index.js";
