@@ -1489,6 +1489,7 @@
 * share Playwright scenario cancellation checks ([#17996](https://github.com/morluto/rea/issues/17996)) ([9130012](https://github.com/morluto/rea/commit/9130012943e279d9b032c45dcceca7c611629352))
 * share ProGuard member projection accounting ([#17998](https://github.com/morluto/rea/issues/17998)) ([2252913](https://github.com/morluto/rea/commit/2252913c0974065a6c79b3d63e6801d2f019f560))
 * share provider observation diagnostics copying ([#17709](https://github.com/morluto/rea/issues/17709)) ([7c35fab](https://github.com/morluto/rea/commit/7c35fab1de2d50e9a252295a9e20c9ca338fd2e0))
+* share recording reader integrity projection ([#18141](https://github.com/morluto/rea/issues/18141)) ([129a8d7](https://github.com/morluto/rea/commit/129a8d7a47d52f111898d8caa45ae2406b4f399b))
 * share reference source basename parsing ([#17692](https://github.com/morluto/rea/issues/17692)) ([7573f7b](https://github.com/morluto/rea/commit/7573f7b832177d7d1fa02837bdeb66ccaee0d0b5))
 * share relationship comparison bucket handling ([#17703](https://github.com/morluto/rea/issues/17703)) ([6f9b4b5](https://github.com/morluto/rea/commit/6f9b4b5f97df5289f1849a4727bd92d9f6be710f))
 * share release exposure metadata collection ([#17999](https://github.com/morluto/rea/issues/17999)) ([e339ce2](https://github.com/morluto/rea/commit/e339ce2e0150a3f04a1f96a1d3599dae4dfa039d))
