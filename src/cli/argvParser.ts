@@ -160,10 +160,13 @@ const hasPath = (data: unknown, path: readonly PropertyKey[]): boolean => {
  * branch's reasons in `errors`. The branch that took the value's type but
  * rejected its spelling (a decimal option given `0x100`) says why; a branch
  * that only reports a type mismatch does not. Report the first kind when the
- * union has one, and keep the union's own message otherwise.
+ * union has one, and keep the union's own message otherwise, including one set through
+ * its `error` option.
  */
 const issueMessage = (issue: z.core.$ZodIssue): string => {
-  if (issue.code !== "invalid_union") return issue.message;
+  // A union given its own `error` message already says what it means.
+  if (issue.code !== "invalid_union" || issue.message !== "Invalid input")
+    return issue.message;
   const reasons = new Set(
     issue.errors
       .flat()
