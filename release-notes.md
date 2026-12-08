@@ -1387,6 +1387,7 @@
 * share caller-visible Evidence integrity errors ([#17933](https://github.com/morluto/rea/issues/17933)) ([72961fc](https://github.com/morluto/rea/commit/72961fcabe19f07d98eb77cb641384ac070decdb))
 * share capability mode projection ([#18006](https://github.com/morluto/rea/issues/18006)) ([90f98af](https://github.com/morluto/rea/commit/90f98affd23bcbbe00f211847931294d98ecafcd))
 * share CLI provider inspection binding ([#18011](https://github.com/morluto/rea/issues/18011)) ([a8ef0a7](https://github.com/morluto/rea/commit/a8ef0a74dca8a2fdf036aae7eec9b5a9e5b0adfe))
+* share client configuration error rows ([#18069](https://github.com/morluto/rea/issues/18069)) ([bf5a7f9](https://github.com/morluto/rea/commit/bf5a7f968e9bf05f3e1c1b644420766f7d0044f3))
 * share compact schema resource keys ([#18042](https://github.com/morluto/rea/issues/18042)) ([02571cb](https://github.com/morluto/rea/commit/02571cb1af5c8b381ef19c0ab321cd2db8af4e5d))
 * share desktop capture checkpoint names ([#17825](https://github.com/morluto/rea/issues/17825)) ([44d1993](https://github.com/morluto/rea/commit/44d1993978a2ea8a1c3625acbedf1b1d7caf9d34))
 * share desktop export path-list formatting ([#17788](https://github.com/morluto/rea/issues/17788)) ([9a16e7e](https://github.com/morluto/rea/commit/9a16e7ef5875158300915ad9fa73aa385a61dda6))
