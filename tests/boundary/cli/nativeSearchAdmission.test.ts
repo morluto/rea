@@ -102,3 +102,55 @@ it("refuses an empty query at one-shot admission with a typed argument issue", a
     },
   });
 });
+
+it("forwards admitted original strings and caller-selected search/provider controls", async () => {
+  const { cli, run } = registry();
+  await cli.serve(
+    [
+      "search-bytes",
+      "/selected",
+      "ab ?? CD",
+      "--mask",
+      "FF 00 ff",
+      "--start",
+      "0x10",
+      "--end",
+      "0x20",
+      "--cursor",
+      "next",
+      "--limit",
+      "7",
+      "--provider",
+      "ghidra",
+      "--json",
+    ],
+    { stdout: () => undefined, exit: () => undefined },
+  );
+  expect(run).toHaveBeenCalledExactlyOnceWith(
+    "/selected",
+    "search_bytes",
+    {
+      pattern: "ab ?? CD",
+      mask: "FF 00 ff",
+      start: "0x10",
+      end: "0x20",
+      cursor: "next",
+      limit: 7,
+    },
+    expect.objectContaining({ providerId: "ghidra" }),
+  );
+});
+
+it("keeps omitted mask and limit selections omitted", async () => {
+  const { cli, run } = registry();
+  await cli.serve(["search-bytes", "/selected", "AB", "--json"], {
+    stdout: () => undefined,
+    exit: () => undefined,
+  });
+  expect(run).toHaveBeenCalledExactlyOnceWith(
+    "/selected",
+    "search_bytes",
+    { pattern: "AB" },
+    expect.any(Object),
+  );
+});
