@@ -1254,6 +1254,7 @@
 * reuse environment recorded-read counts ([#17784](https://github.com/morluto/rea/issues/17784)) ([b17a560](https://github.com/morluto/rea/commit/b17a5604ec815fb7db9d20019385774d5fe8ee94))
 * reuse EVTX and native trace summary readers ([#17856](https://github.com/morluto/rea/issues/17856)) ([b8f0621](https://github.com/morluto/rea/commit/b8f06219ff6653dece19a23e9666e68a9cabb304))
 * reuse export shape coverage projection ([#17779](https://github.com/morluto/rea/issues/17779)) ([4fbc850](https://github.com/morluto/rea/commit/4fbc850622a399350fe177d16c08101172260da3))
+* reuse file evidence for native export reports ([#18054](https://github.com/morluto/rea/issues/18054)) ([cb997b1](https://github.com/morluto/rea/commit/cb997b11dff20b09fe4b57df6dab414434b3cc42))
 * reuse firmware SVD summary inputs ([#17830](https://github.com/morluto/rea/issues/17830)) ([06a7645](https://github.com/morluto/rea/commit/06a7645038f4f29416df16a7e9d299a084a2a528))
 * reuse graph limit canonical ordering ([#17986](https://github.com/morluto/rea/issues/17986)) ([d87b2a1](https://github.com/morluto/rea/commit/d87b2a18168ec11e93d9cc7c89f2cc506141f747))
 * reuse historical source manifest counts ([#17659](https://github.com/morluto/rea/issues/17659)) ([ef806d6](https://github.com/morluto/rea/commit/ef806d62bc2c88e6787fabb2ff98be61848249ff))
