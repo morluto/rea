@@ -6,7 +6,6 @@ import {
   resolveManagedReconstructionImport,
   type ManagedReconstructionImportRequest,
   type ManagedReconstructionImportResult,
-  type ResolvedManagedReconstructionImport,
 } from "../../domain/managed/managedReconstruction.js";
 import { ok, type Result } from "../../domain/result.js";
 import { MANAGED_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
@@ -20,23 +19,6 @@ import type { InvestigationWorkflowExecution } from "../investigation/Investigat
 
 const OPERATION = "import_managed_reconstruction" as const;
 
-/** Validate the request envelope and authenticate its managed Evidence source once. */
-const resolveManagedReconstructionEvidenceInput = (
-  rawInput: unknown,
-  lookup?: EvidenceLookup,
-  options: Pick<ExecutionOptions, "signal"> = {},
-): Result<ResolvedManagedReconstructionImport, AnalysisError> => {
-  const parsed = resolveEvidenceRequest(
-    OPERATION,
-    rawInput,
-    managedReconstructionImportRequestSchema,
-    lookup,
-    options,
-  );
-  if (!parsed.ok) return parsed;
-  return resolveManagedReconstructionImport(parsed.value.input);
-};
-
 /**
  * Validate the raw request envelope, then authenticate and import its source;
  * the authenticated static Evidence is the import's source.
@@ -46,11 +28,15 @@ export const importManagedReconstructionExecution = (
   lookup?: EvidenceLookup,
   options: Pick<ExecutionOptions, "signal"> = {},
 ): Result<InvestigationWorkflowExecution, AnalysisError> => {
-  const resolved = resolveManagedReconstructionEvidenceInput(
+  const request = resolveEvidenceRequest(
+    OPERATION,
     rawInput,
+    managedReconstructionImportRequestSchema,
     lookup,
     options,
   );
+  if (!request.ok) return request;
+  const resolved = resolveManagedReconstructionImport(request.value.input);
   if (!resolved.ok) return resolved;
   const result = executeManagedReconstructionImport(resolved.value);
   return ok({
