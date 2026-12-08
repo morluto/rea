@@ -695,7 +695,7 @@ export const inspectFatSliceRange = (
 
 /** Validate only the identity claim after the owner has validated its range. */
 export const validateFatSliceIdentity = (
-  declaration: FatSliceDeclaration,
+  declaration: Pick<FatSliceDeclaration, "index" | "cpuType" | "cpuSubtype">,
   embedded: { readonly cpuType: number; readonly cpuSubtype: number },
 ): string | null =>
   embedded.cpuType === declaration.cpuType &&
