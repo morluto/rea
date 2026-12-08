@@ -467,7 +467,11 @@ The class then declares, beside `Packages`:
 - `Packages(apt=[...])` with the first alternative of each of the file's
   Depends and Pre-Depends entries, without version constraints or `:any`
   qualifiers, then the library packages the capture found, since a vendor's
-  binary may load libraries its Depends leaves out.
+  binary may load libraries its Depends leaves out. A dependency the capture
+  host had no package of, such as Chrome's `libasound2` on Ubuntu 24.04, is a
+  virtual package that apt refuses to install by name, so the export lists the
+  packages that provided it on the capture host instead, here
+  `libasound2t64`, and the limitations say so.
 - `run=[RunScript(script="install-package.sh")]`, a script the export writes
   into the environment folder. agentenv runs it as root from the app's folder
   once the apt packages are installed and the download is in place, with the

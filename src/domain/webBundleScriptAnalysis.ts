@@ -180,7 +180,7 @@ export type WebBundleScriptAnalysis = z.infer<
   typeof webBundleScriptAnalysisSchema
 >;
 
-type UnavailableWebScriptAnalysis = Extract<
+export type UnavailableWebScriptAnalysis = Extract<
   WebBundleScriptAnalysis,
   { readonly status: "unavailable" }
 >;

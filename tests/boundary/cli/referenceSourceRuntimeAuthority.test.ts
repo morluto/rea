@@ -4,9 +4,9 @@ import { dirname, join } from "node:path";
 
 import { expect } from "vitest";
 
-import { historicalSourceGraphSchema } from "../../../src/domain/referenceSourceGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+import { importReferenceSourceGraph } from "../../support/cli/referenceSource.js";
 
 const writeSources = async (root: string, sources: Record<string, string>) => {
   await Promise.all(
@@ -21,16 +21,7 @@ const importGraph = async (cli: TestCli, root: string) => {
   const config = await createTestTempDirectory(
     "rea-reference-authority-config-",
   );
-  const result = await cli.run({
-    arguments: ["import-reference-source", root, "--json"],
-    environment: {
-      HOME: config,
-      XDG_CONFIG_HOME: config,
-      XDG_CACHE_HOME: config,
-    },
-  });
-  expect(result.exitCode, result.stderr + JSON.stringify(result.json)).toBe(0);
-  return historicalSourceGraphSchema.parse(result.json);
+  return importReferenceSourceGraph(cli, root, config);
 };
 
 cliTest(

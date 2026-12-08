@@ -10,7 +10,7 @@ import {
   type NativeInitializers,
 } from "../../domain/native/nativeInitializers.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 import {
   machoSelectionAnswersArchitecture,
   machoSliceFamily,
@@ -30,7 +30,7 @@ export class NativeInitializersService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectNativeInitializersInputSchema,
@@ -39,8 +39,7 @@ export class NativeInitializersService {
         invalidOutputMessage:
           "Native initializer provider returned malformed output or changed artifact identity.",
         toParameters: (input) => input,
-        validateReport: (report, input) =>
-          report.artifact.path === input.path && validReport(report, input),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           createEvidence(
             {
@@ -89,7 +88,7 @@ const validReport = (
   const slice = report.slice;
   if (!machoSelectionAnswersArchitecture(slice, input.architecture))
     return false;
-  // Slice and report labels name the CPU family; arm64e selects an arm64 slice.
+  // Slice and report labels name the CPU family; arm64e and arm64e.x1 select arm64 slices.
   if (
     slice !== null &&
     input.architecture !== undefined &&

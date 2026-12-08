@@ -15,6 +15,7 @@ import {
 } from "./ghidra/ghidraClient.fixture.js";
 import { HopperFixtureLauncher } from "./hopper/hopperClient.fixture.js";
 import { waitFor } from "../../support/testWait.js";
+import { expectRemoved } from "../../support/expectRemoved.js";
 
 const providers = [
   {
@@ -95,9 +96,7 @@ it.each(providers)(
       providerClose.release();
       await expect(closing).resolves.toMatchObject({ ok: true });
       await retry;
-      await expect(access(roots[0] ?? "")).rejects.toMatchObject({
-        code: "ENOENT",
-      });
+      await expectRemoved(roots[0]);
       await expect(client.start()).resolves.toMatchObject({ ok: true });
       expect(children).toHaveLength(2);
     }, [

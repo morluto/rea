@@ -10,7 +10,6 @@ import {
   access,
   chmod,
   mkdir,
-  mkdtemp,
   readFile,
   readdir,
   rm,
@@ -25,6 +24,7 @@ import { _electron as electron } from "playwright-core";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { waitForPosixObservation } from "../../support/process/observePosixProcess.js";
 import { z } from "zod";
+import { stopProviderProcessFixture } from "../../fixtures/providerProcess.js";
 import { writeFakeXcrun } from "../../fixtures/darwinHelperToolchain.js";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -902,14 +902,18 @@ it.skipIf(process.platform === "win32")(
         reason: "cancelled",
         userCategory: "cancelled",
       });
-      await expect(access(firstAttempt.root)).rejects.toThrow();
+      await expect(access(firstAttempt.root)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
 
       await reader.prepare();
       const retry = await waitForCompileState(fakeCompiler.statePath);
       expect(retry).toMatchObject({ calls: 2 });
       await expect(access(retry.output)).resolves.toBeUndefined();
       await reader.close();
-      await expect(access(retry.root)).rejects.toThrow();
+      await expect(access(retry.root)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     } finally {
       if (!controller.signal.aborted) controller.abort();
       await compilation;
@@ -999,7 +1003,9 @@ it.skipIf(process.platform === "win32")(
       await reader.close();
       // A job that outlived the compiler would recreate the root by now.
       await new Promise((resolve) => setTimeout(resolve, 600));
-      await expect(access(state.root)).rejects.toThrow();
+      await expect(access(state.root)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     } finally {
       if (!controller.signal.aborted) controller.abort();
       await preparation;
@@ -1061,7 +1067,9 @@ it.skipIf(process.platform === "win32").each(["first", "second"] as const)(
       if (outcome.state !== "fulfilled") throw outcome.cause;
       expect(outcome.value).toBe(state.output);
       await reader.close();
-      await expect(access(state.root)).rejects.toThrow();
+      await expect(access(state.root)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     } finally {
       if (!firstController.signal.aborted) firstController.abort();
       if (!secondController.signal.aborted) secondController.abort();
@@ -1101,7 +1109,13 @@ it
       const outcome = await preparation;
       expect(outcome.state).toBe("rejected");
       if (retry === "reader-close") {
-        await expect(reader.close()).rejects.toThrow();
+        await expect(reader.close()).rejects.toMatchObject({
+          providerId: "process-ownership",
+          diagnostics: {
+            reason:
+              "The Darwin ownership helper root remains owned until removal succeeds.",
+          },
+        });
         await chmod(state.root, 0o700);
         await reader.close();
       } else {
@@ -1113,7 +1127,13 @@ it
         const failure = outcome.cause;
         expect(failure.cleanupOwner).toBeDefined();
         expect(failure.cleanupFailure?.cleanupIncomplete).toBe(true);
-        await expect(failure.cleanupOwner?.close()).rejects.toThrow();
+        await expect(failure.cleanupOwner?.close()).rejects.toMatchObject({
+          providerId: "process-ownership",
+          diagnostics: {
+            reason:
+              "The Darwin ownership helper root remains owned until removal succeeds.",
+          },
+        });
         await chmod(state.root, 0o700);
         await failure.cleanupOwner?.close();
         expect(failure.cleanupFailure?.cleanupIncomplete).toBe(false);
@@ -1129,7 +1149,9 @@ it
           throw new Error("Expected producer-owned inspection cancellation");
         expect(cancelled.reason).toBe(reason);
       }
-      await expect(access(state.root)).rejects.toThrow();
+      await expect(access(state.root)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     } finally {
       if (!controller.signal.aborted) controller.abort();
       await preparation;
@@ -1168,7 +1190,9 @@ it.skipIf(process.platform === "win32")(
         throw new Error("Expected producer-owned inspection cancellation");
       // Closing the reader is owner-initiated, so it carries the typed reason.
       expect(outcome.cause.reason).toBe(OwnerCancellation.ownerClosed);
-      await expect(access(state.root)).rejects.toThrow();
+      await expect(access(state.root)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
       await expect(reader.prepare()).rejects.toMatchObject({
         _tag: "ProcessAdmissionError",
         code: "reader_closed",
@@ -1224,7 +1248,9 @@ it.skipIf(process.platform === "win32")(
         error: { _tag: "AnalysisCancelledError" },
       });
       expect(launchSpy).not.toHaveBeenCalled();
-      await expect(access(compileState.root)).rejects.toThrow();
+      await expect(access(compileState.root)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     } finally {
       if (!controller.signal.aborted) controller.abort();
       if (captureOutcome !== undefined) await captureOutcome;
@@ -1283,7 +1309,9 @@ it.skipIf(process.platform === "win32").each(["baseline", "tokens"] as const)(
       await baseline;
       await host.close?.();
       if (helperRoot !== undefined)
-        await expect(access(helperRoot)).rejects.toThrow();
+        await expect(access(helperRoot)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
     }
   },
 );
@@ -1579,7 +1607,7 @@ it.skipIf(!onDarwin)(
         const entry = (await host.listProcesses()).find(
           ({ pid }) => pid === titleMutated.pid,
         );
-        return entry !== undefined && /^npm run check/u.test(entry.command)
+        return entry !== undefined && entry.command.startsWith("npm run check")
           ? entry.command
           : undefined;
       });
@@ -1611,7 +1639,9 @@ it.skipIf(!onDarwin)(
       expect(identities?.get(titleMutated.pid)?.state).toBe("readable");
     } finally {
       try {
-        await Promise.all(children.map(({ child }) => stopNodeChild(child)));
+        await Promise.all(
+          children.map(({ child }) => stopProviderProcessFixture(child)),
+        );
       } finally {
         await host.close?.();
       }
@@ -1684,7 +1714,7 @@ it.skipIf(!onDarwin)(
       }
     } finally {
       try {
-        await Promise.all(children.map(stopNodeChild));
+        await Promise.all(children.map(stopProviderProcessFixture));
       } finally {
         await host.close?.();
       }
@@ -1734,7 +1764,7 @@ it.skipIf(!onDarwin)(
         { state: "readable" },
       ]);
     } finally {
-      for (const { child } of children) await stopNodeChild(child);
+      for (const { child } of children) await stopProviderProcessFixture(child);
       await host.close?.();
     }
   },
@@ -1758,15 +1788,6 @@ const startNodeChild = async (
     child.once("error", reject);
   });
   return { child, pid: child.pid };
-};
-
-const stopNodeChild = async (child: ChildProcess) => {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise<void>((resolve) =>
-    child.once("exit", () => resolve()),
-  );
-  child.kill("SIGKILL");
-  await exited;
 };
 
 const waitForChildReadiness = async (
@@ -1799,7 +1820,7 @@ it("stops a child that never acknowledges readiness", async () => {
       "title-mutating child readiness was not acknowledged before the gate deadline",
     );
   } finally {
-    await stopNodeChild(child);
+    await stopProviderProcessFixture(child);
   }
   expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
 });
@@ -1811,6 +1832,7 @@ it.skipIf(process.platform === "win32").each([
     stderrHex: "ff",
     stderrBytes: 1,
     truncated: false,
+    stderrInvalidUtf8: true,
   },
   {
     name: "bounded stdout",
@@ -1818,10 +1840,11 @@ it.skipIf(process.platform === "win32").each([
     stderrHex: "61",
     stderrBytes: 1,
     truncated: true,
+    stderrInvalidUtf8: false,
   },
 ])(
   "retains original output facts for $name compiler failures",
-  async ({ stdout, stderrHex, stderrBytes, truncated }) => {
+  async ({ stdout, stderrHex, stderrBytes, truncated, stderrInvalidUtf8 }) => {
     const directory = await createTestTempDirectory(
       "rea-compiler-output-facts-",
     );
@@ -1845,6 +1868,8 @@ it.skipIf(process.platform === "win32").each([
         truncated,
         exit_code: 7,
         signal: null,
+        // The replaced byte is marked where it was decoded.
+        ...(stderrInvalidUtf8 ? { stderr_invalid_utf8: true } : {}),
       });
       const normalized = normalizeCaptureFailure(failure);
       if (!(normalized instanceof ProcessCaptureError))

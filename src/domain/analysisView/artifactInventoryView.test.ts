@@ -257,7 +257,13 @@ it("does not fabricate a selected field absent from the owning report", () => {
       collection: "nodes",
       fields: ["logical_path"],
     }),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({ path: ["fields", 0], code: "invalid_value" }),
+      ],
+    }),
+  );
 });
 
 it("reads absent historical relationship coverage as unknown without changing the retained row", () => {
@@ -280,7 +286,14 @@ it("does not reuse validation for a mutable object carrying a forged sealing fla
   inventory.manifest.graph_sha256 = "0".repeat(64);
   expect(() =>
     page(source, { kind: "inventory", collection: "nodes", fields: [] }),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      _tag: "AnalysisInputError",
+      issues: [
+        expect.objectContaining({ path: ["source"], reason: "invalid_value" }),
+      ],
+    }),
+  );
 });
 
 it("reuses immutable facts while binding each view to its current Evidence identity", () => {
@@ -314,11 +327,28 @@ it("reuses immutable facts while binding each view to its current Evidence ident
       },
       { kind: "inventory", collection: "nodes" },
     ),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      _tag: "AnalysisInputError",
+      issues: [
+        expect.objectContaining({ path: ["source"], reason: "invalid_value" }),
+      ],
+    }),
+  );
   expect(() =>
     page(
       { ...next, operation: "inspect_artifact" },
       { kind: "inventory", collection: "nodes" },
     ),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      _tag: "AnalysisInputError",
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: ["source", "normalized_result", "inspection_id"],
+          reason: "missing_argument",
+        }),
+      ]),
+    }),
+  );
 });

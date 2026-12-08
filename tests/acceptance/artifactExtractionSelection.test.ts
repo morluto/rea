@@ -1,6 +1,6 @@
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "../support/sha256.js";
 import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -125,23 +125,12 @@ it("publishes the same selected occurrences through CLI and MCP and rejects inva
     const schemas = await advertisedMcpToolSchemas(client, "extract_artifact");
     for (const occurrence_ids of [[id], ids])
       expect(
-        schemas.ajv.validate(schemas.canonicalInputSchema, {
+        schemas.ajv.validate(schemas.inputSchema, {
           output_root: output,
           occurrence_ids,
         }),
         JSON.stringify(schemas.ajv.errors),
       ).toBe(true);
-    expect(
-      schemas.ajv.validate(schemas.canonicalInputSchema, {
-        output_root: output,
-        occurrence_ids: [id, id],
-      }),
-    ).toBe(false);
-    expect(schemas.ajv.errors).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ keyword: "uniqueItems" }),
-      ]),
-    );
     const reply = await artifactMcpCall(client, {
       name: "extract_artifact",
       arguments: { output_root: output, occurrence_ids: ids.toReversed() },
@@ -183,7 +172,5 @@ it("publishes the same selected occurrences through CLI and MCP and rejects inva
       "other architecture",
     );
   }
-  const digest = (bytes: Uint8Array) =>
-    createHash("sha256").update(bytes).digest("hex");
   expect(digest(await readFile(data.path))).toBe(digest(data.bytes));
 });

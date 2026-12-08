@@ -32,7 +32,8 @@ const scalarArrayInput = (
     throw invariantViolation("binary plist decoder copy lost its trailer");
   const compatibleLayout = compatibleLayoutResult.value;
   const referenceWidth = compatibleLayout.referenceWidth;
-  const objectCount = Number(compatibleLayout.objectCount);
+  // This private table contains only reachable scalars and the synthetic array.
+  const objectCount = objects.length;
   const rootOffset = bytes.length;
   const rootLength = 10 + objects.length * referenceWidth;
   const tableOffset = rootOffset + rootLength;
@@ -42,17 +43,16 @@ const scalarArrayInput = (
   output[rootOffset + 1] = 0x13;
   output.writeBigUInt64BE(BigInt(objects.length), rootOffset + 2);
   for (const [index, object] of objects.entries()) {
-    let reference = BigInt(object);
+    output.writeBigUInt64BE(
+      compatibleLayout.objectOffset(object),
+      tableOffset + index * 8,
+    );
+    let reference = BigInt(index);
     const offset = rootOffset + 10 + index * referenceWidth;
     for (let byte = referenceWidth - 1; byte >= 0; byte -= 1) {
       output[offset + byte] = Number(reference & 0xffn);
       reference >>= 8n;
     }
-  }
-  let object = 0;
-  for (const offset of compatibleLayout.objectOffsets()) {
-    output.writeBigUInt64BE(offset, tableOffset + object * 8);
-    object += 1;
   }
   output.writeBigUInt64BE(BigInt(rootOffset), tableOffset + objectCount * 8);
   const nextTrailer = output.length - 32;
@@ -193,53 +193,34 @@ const storedPlistPayload = (
   return { type, payload: bytes.subarray(start, end) };
 };
 
-const WIDE_DECODERS = {
-  "utf-16le": {
-    strip: {
-      fatal: new TextDecoder("utf-16le", { fatal: true, ignoreBOM: false }),
-      lossy: new TextDecoder("utf-16le", { fatal: false, ignoreBOM: false }),
-    },
-    keep: {
-      fatal: new TextDecoder("utf-16le", { fatal: true, ignoreBOM: true }),
-      lossy: new TextDecoder("utf-16le", { fatal: false, ignoreBOM: true }),
-    },
-  },
-  "utf-16be": {
-    strip: {
-      fatal: new TextDecoder("utf-16be", { fatal: true, ignoreBOM: false }),
-      lossy: new TextDecoder("utf-16be", { fatal: false, ignoreBOM: false }),
-    },
-    keep: {
-      fatal: new TextDecoder("utf-16be", { fatal: true, ignoreBOM: true }),
-      lossy: new TextDecoder("utf-16be", { fatal: false, ignoreBOM: true }),
-    },
-  },
-} as const;
-
 /** Decode declared wide text while preserving readable portions on a malformed input. */
-const storedWideText = (
-  payload: Buffer,
+const wideTextDecoder = (
   encoding: "utf-16le" | "utf-16be",
   ignoreBOM: boolean,
-): BinaryPlistText => {
-  const decoders = WIDE_DECODERS[encoding][ignoreBOM ? "keep" : "strip"];
-  try {
-    const text = decoders.fatal.decode(payload);
-    return { text, complete: true };
-  } catch (cause: unknown) {
-    if (!(cause instanceof TypeError)) throw cause;
-    return {
-      text: decoders.lossy.decode(payload),
-      complete: false,
-    };
-  }
+) => {
+  const fatal = new TextDecoder(encoding, { fatal: true, ignoreBOM });
+  const lossy = new TextDecoder(encoding, { ignoreBOM });
+  return (payload: Buffer): BinaryPlistText => {
+    try {
+      return { text: fatal.decode(payload), complete: true };
+    } catch (cause: unknown) {
+      if (!(cause instanceof TypeError)) throw cause;
+      return { text: lossy.decode(payload), complete: false };
+    }
+  };
 };
+
+const DATA_TEXT_DECODERS = {
+  "utf-16le": wideTextDecoder("utf-16le", false),
+  "utf-16be": wideTextDecoder("utf-16be", false),
+};
+const decodeWideString = wideTextDecoder("utf-16be", true);
 
 /** Scan data bytes as before unless a byte order mark names a specific encoding. */
 const storedDataText = (payload: Buffer): BinaryPlistText | null => {
   const encoding = byteOrderMarkEncoding(payload);
   if (encoding === "utf-32") return null;
-  if (encoding !== null) return storedWideText(payload, encoding, false);
+  if (encoding !== null) return DATA_TEXT_DECODERS[encoding](payload);
   const text = payload.toString("utf8");
   // This decode preserves a UTF-8 BOM. It declares text just as a wide
   // mark does; unmarked data remains eligible for best-effort raw scanning.
@@ -260,7 +241,7 @@ const storedPlistText = (
     case 5:
       return { text: payload.toString("latin1"), complete: true };
     case 6:
-      return storedWideText(payload, "utf-16be", true);
+      return decodeWideString(payload);
     default:
       return {
         text: payload.toString("utf8"),

@@ -1,3 +1,4 @@
+import { NativeOperationQueue } from "./NativeOperationQueue.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import {
   bindArtifactFileCleanup,
@@ -7,6 +8,7 @@ import {
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { translateNativeCommandFailure } from "./NativeCommandAnalysisError.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { DEFAULT_NATIVE_COMMAND_TIMEOUT_MS } from "../domain/native/nativeDeadlines.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { randomUUID } from "node:crypto";
@@ -236,7 +238,7 @@ const ATTACH_REMEDIATION =
 /** Production tracer: `lldb --batch` running the REA LLDB bridge. */
 export class LldbCallTracer implements NativeCallTracer {
   private readonly environment: NodeJS.ProcessEnv;
-  #tail: Promise<void> = Promise.resolve();
+  readonly #operations = new NativeOperationQueue();
   #pendingCleanup: RetainedLldbResources | undefined;
   readonly #inspectionResources = new ArtifactResourceScope();
   /** Resolver supervisors owned by this tracer, distinct from the shared Darwin reader. */
@@ -260,7 +262,7 @@ export class LldbCallTracer implements NativeCallTracer {
     request: Parameters<NativeCallTracer["trace"]>[0],
     signal?: AbortSignal,
   ): Promise<Result<NativeCallTrace, AnalysisError>> {
-    return this.#serialize(() => this.#trace(request, signal));
+    return this.#operations.run(() => this.#trace(request, signal));
   }
 
   async #trace(
@@ -412,7 +414,7 @@ export class LldbCallTracer implements NativeCallTracer {
 
   /** Retry retained LLDB cleanup without abandoning its process or runtime owner. */
   async close(): Promise<Result<null, AnalysisError>> {
-    return this.#serialize(() => this.#close());
+    return this.#operations.run(() => this.#close());
   }
 
   async #close(): Promise<Result<null, AnalysisError>> {
@@ -428,15 +430,6 @@ export class LldbCallTracer implements NativeCallTracer {
       );
     if (resolverCleanup !== undefined) return err(resolverCleanup);
     return failure === undefined ? ok(null) : err(failure);
-  }
-
-  #serialize<T>(operation: () => Promise<T>): Promise<T> {
-    const call = this.#tail.then(operation, operation);
-    this.#tail = call.then(
-      () => undefined,
-      () => undefined,
-    );
-    return call;
   }
 
   async #retryPendingCleanup(): Promise<AnalysisError | undefined> {
@@ -1221,11 +1214,16 @@ const readTracerOutput = async (
             maximum_result_bytes: MAX_NATIVE_CALL_CAPTURE_BYTES,
             observed_result_bytes: size,
           },
-          {
-            retryable: false,
-            remediationAction:
-              "The combined LLDB result cannot fit the running Node Buffer/single-string representation. Select smaller capture_limits.trace_bytes or capture_limits.breakpoint_location_bytes, or fewer breakpoints before a new authorized observation. Increasing the client receive buffer cannot raise this ceiling. Retained journal/output observations remain partial; earlier omitted facts cannot be recovered.",
-          },
+          fixedAllowanceOptions(
+            "The combined LLDB result representation ceiling",
+            "capture",
+            {
+              limit: MAX_NATIVE_CALL_CAPTURE_BYTES,
+              unit: "bytes",
+              narrowing:
+                "Select smaller capture_limits.trace_bytes or capture_limits.breakpoint_location_bytes, or fewer breakpoints, before a new authorized observation.",
+            },
+          ),
         ),
       );
     const read = await readBoundedPrefix(

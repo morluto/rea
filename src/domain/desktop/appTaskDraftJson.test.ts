@@ -1,14 +1,25 @@
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
-import { draftOf, pointerOf, statePath } from "./appTaskDraft.fixture.js";
+import {
+  draftOf,
+  jsonStateArchive,
+  pointerOf,
+  statePath,
+} from "./appTaskDraft.fixture.js";
 import { evaluateTaskChecks, type TaskFileView } from "./appTaskChecks.js";
 import { jsonCounts } from "./appTaskDraftJson.js";
 import { pairRecordsById } from "./jsonRecordPairing.js";
-import { zipEntry, zipView } from "./zipView.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
 
 const FILE = "Documents/reading-list.trln";
+
+const expectedValueCheck = (pointer: string, value: string) => ({
+  kind: "value_equals",
+  file: FILE,
+  pointer,
+  value,
+});
 
 /** A TreeLine outline: nodes saved sorted by their generated uid1, each with its kind (`format`), data and children's uids. */
 const outline = (
@@ -143,12 +154,7 @@ describe("draftTaskFiles for records in a JSON array, as TreeLine saves its node
 
     const guns = "/nodes/[uid=812403bed9f511f19fc4edd4f1920549]";
     expect(file.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${guns}/data/Title`,
-        value: "The Guns of August, revised",
-      },
+      expectedValueCheck(`${guns}/data/Title`, "The Guns of August, revised"),
     ]);
     expect(file.guards).toEqual([
       { kind: "member_count", file: FILE, pointer: "/nodes", equals: 3 },
@@ -168,12 +174,7 @@ describe("draftTaskFiles for records in a JSON array, as TreeLine saves its node
 
     const silk = "/nodes/[format=BOOK][>data~1Title=The Silk Roads]";
     expect(file.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${silk}/data/Year`,
-        value: "2015",
-      },
+      expectedValueCheck(`${silk}/data/Year`, "2015"),
       {
         kind: "member_count",
         file: FILE,
@@ -331,30 +332,12 @@ describe("draftTaskFiles generated record ids", () => {
 describe("draftTaskFiles generated record ids in archives", () => {
   it("omits a generated record id in JSON inside an archive while keeping its account reference", () => {
     const selected = "550e8400-e29b-41d4-a716-446655440001";
-    const archive = (value: unknown) => {
-      const bytes = new TextEncoder().encode(JSON.stringify(value));
-      return zipView(
-        [
-          zipEntry(
-            {
-              name: "state.json",
-              size: bytes.length,
-              compressedSize: bytes.length,
-              method: 8,
-              encrypted: false,
-            },
-            bytes,
-          ),
-        ],
-        1,
-      );
-    };
     const [file] = draftOf({
       "Documents/state.zip": statePath(
         "document",
         "zip",
-        archive({ nodes: [] }),
-        archive({
+        jsonStateArchive({ nodes: [] }),
+        jsonStateArchive({
           nodes: [
             { uid: "ID_329023692", name: "New", selectedAccount: selected },
           ],
@@ -372,24 +355,6 @@ describe("draftTaskFiles generated record ids in archives", () => {
   });
 
   it("does not require a newly generated record id in an archive's reference array", () => {
-    const archive = (value: unknown) => {
-      const bytes = new TextEncoder().encode(JSON.stringify(value));
-      return zipView(
-        [
-          zipEntry(
-            {
-              name: "state.json",
-              size: bytes.length,
-              compressedSize: bytes.length,
-              method: 8,
-              encrypted: false,
-            },
-            bytes,
-          ),
-        ],
-        1,
-      );
-    };
     const before = { nodes: [{ uid: "old", name: "Parent", children: [] }] };
     const after = {
       nodes: [
@@ -401,8 +366,8 @@ describe("draftTaskFiles generated record ids in archives", () => {
       "Documents/state.zip": statePath(
         "document",
         "zip",
-        archive(before),
-        archive(after),
+        jsonStateArchive(before),
+        jsonStateArchive(after),
       ),
     });
     expect(
@@ -428,12 +393,10 @@ describe("draftTaskFiles for a new JSON record named by a field inside it", () =
     const OLD = note("812403bed9f511f19fc4edd4f1920549", "Old");
     const nodes = (...members: unknown[]) =>
       ({ nodes: members }) as unknown as JsonValue;
-    const titled = {
-      kind: "value_equals",
-      file: FILE,
-      pointer: "/nodes/[>data~1Title=New]/data/Title",
-      value: "New",
-    };
+    const titled = expectedValueCheck(
+      "/nodes/[>data~1Title=New]/data/Title",
+      "New",
+    );
     const first = drafted(nodes(), nodes(NEW));
     const joined = drafted(nodes(OLD), nodes(OLD, NEW));
 
@@ -598,18 +561,14 @@ describe("draftTaskFiles for a book added under a category, as TreeLine saved on
     const file = drafted(seed, end);
 
     expect(file.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${book("The Clockwork Ocean")}/data/Author`,
-        value: "Priya Lindqvist",
-      },
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${book("The Clockwork Ocean")}/data/Copyright`,
-        value: "2020",
-      },
+      expectedValueCheck(
+        `${book("The Clockwork Ocean")}/data/Author`,
+        "Priya Lindqvist",
+      ),
+      expectedValueCheck(
+        `${book("The Clockwork Ocean")}/data/Copyright`,
+        "2020",
+      ),
       {
         kind: "member_count",
         file: FILE,
@@ -625,30 +584,19 @@ describe("draftTaskFiles for a book added under a category, as TreeLine saved on
       },
     ]);
     expect(file.guards).toEqual([
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${book("Small Engines of Life")}/data/Author`,
-        value: "Dev Ramanathan",
-      },
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${book("The Quiet Glacier")}/data/Author`,
-        value: "Ines Halvorsen",
-      },
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${book("Small Engines of Life")}/data/Copyright`,
-        value: "2021",
-      },
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${book("The Quiet Glacier")}/data/Copyright`,
-        value: "2018",
-      },
+      expectedValueCheck(
+        `${book("Small Engines of Life")}/data/Author`,
+        "Dev Ramanathan",
+      ),
+      expectedValueCheck(
+        `${book("The Quiet Glacier")}/data/Author`,
+        "Ines Halvorsen",
+      ),
+      expectedValueCheck(
+        `${book("Small Engines of Life")}/data/Copyright`,
+        "2021",
+      ),
+      expectedValueCheck(`${book("The Quiet Glacier")}/data/Copyright`, "2018"),
     ]);
     expect(passing(seed, file.suggested)).toEqual([false, false, false, false]);
     expect(passing(end, file.suggested)).toEqual([true, true, true, true]);
@@ -728,12 +676,7 @@ describe("draftTaskFiles for a book added under a category, as TreeLine saved on
     );
 
     expect(file.guards).toEqual([
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${book("Volume 24")}/data/Author`,
-        value: "Author 24",
-      },
+      expectedValueCheck(`${book("Volume 24")}/data/Author`, "Author 24"),
     ]);
   });
 });

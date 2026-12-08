@@ -1,3 +1,4 @@
+import { noProviderEffects } from "../../fixtures/analysisExecution.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import {
@@ -1009,9 +1010,11 @@ const verifyWindowsSnapshotAdmission = async (
   const arguments_ = { pattern: "fixture", document: "fixture" };
   const options = {
     snapshotPath: fixture.snapshotPath,
-    formatHint: "raw-binary" as const,
-    architecture: "6502" as const,
-    entryPoint: "0x8001",
+    loadSelection: {
+      format: "raw-binary" as const,
+      architecture: "6502" as const,
+      entryPoint: "0x8001",
+    },
   };
   const first = await runDirectAnalysis(
     dependencies,
@@ -2102,15 +2105,7 @@ it("retains a native dispatch workflow snapshot without a deep provider profile"
       available: true,
       reason: null,
       cachePolicy: "snapshot",
-      effects: {
-        mutatesArtifact: false,
-        launchesProcess: false,
-        mayShowUi: false,
-        mayAccessNetwork: false,
-        mayWriteFilesystem: false,
-        changesPermissions: false,
-        requiresRoot: false,
-      },
+      effects: noProviderEffects(),
       limitations: [],
     },
   ];

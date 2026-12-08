@@ -119,7 +119,13 @@ it.each([-1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
   (finalization_ms) => {
     expect(() =>
       processScenarioSchema.parse({ ...baseScenario, finalization_ms }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: expect.arrayContaining([
+          expect.objectContaining({ path: ["finalization_ms"] }),
+        ]),
+      }),
+    );
   },
 );
 

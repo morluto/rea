@@ -47,8 +47,11 @@ cliTest(
       });
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
-        code: moduleCount < 13 ? "truncated" : "artifact_operation_failed",
-        retryable: moduleCount < 13,
+        code:
+          moduleCount < 13
+            ? "resource_constraint"
+            : "artifact_operation_failed",
+        retryable: false,
         details:
           moduleCount < 13
             ? {
@@ -90,7 +93,7 @@ cliTest(
       return result.json;
     };
     expect(await inspect()).toMatchObject({
-      retryable: true,
+      retryable: false,
       details: {
         reason: "limit",
         reader_limit: {
@@ -102,10 +105,13 @@ cliTest(
     });
     section.writeBigUInt64LE(BigInt(payload.length + 1));
     expect(await inspect()).toMatchObject({
+      code: "unsupported_target",
       retryable: false,
+      retry_class: "never",
       details: {
-        reason: "format",
-        detail: expect.stringContaining("truncated"),
+        path: source,
+        failure_kind: "truncated",
+        format: "bun-standalone",
       },
     });
   },

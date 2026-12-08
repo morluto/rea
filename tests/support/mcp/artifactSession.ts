@@ -1,7 +1,7 @@
 import type { Client } from "@modelcontextprotocol/client";
 import { expect, type OnTestFinishedHandler } from "vitest";
 
-import { createArtifactBinarySession } from "../../../src/composition/binary.js";
+import { createArtifactBinarySession } from "../../../src/composition/artifactSession.js";
 import { createServer } from "../../../src/server/createServer.js";
 import type { TestMcp } from "./mcpFixture.js";
 

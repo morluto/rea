@@ -3,8 +3,10 @@ import { OPEN_BINARY_TOOL_CONTRACT } from "../contracts/openBinaryToolContract.j
 import { contractNamed } from "./contractCliDescription.js";
 import type { CliSessionTarget } from "./contractCliDescriptionTypes.js";
 import { registerContractCommand } from "./contractCommand.js";
+import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 import { runOnSessionTarget } from "./contractCommandRunners.js";
 
+import { CALLER_SELECTED_ROOT_FORMATS } from "../domain/targetFormats.js";
 import type { DirectAnalysis } from "../composition/directAnalysis.js";
 import { createArtifactExtractionDestination } from "../application/artifacts/ArtifactExtractionDestination.js";
 import { registerArtifactComparisonCommand } from "./artifactComparisonCommand.js";
@@ -15,14 +17,16 @@ export const registerArtifactCommands = (
   cli: CliInstance,
   logger: Logger,
   runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
+  environment: Readonly<NodeJS.ProcessEnv>,
 ): void => {
   registerInventoryCommands(cli, logger, runProviderAnalysis);
-  registerArtifactComparisonCommand(cli, logger);
+  registerArtifactComparisonCommand(cli, logger, environment);
   registerAppleBundleCommands(cli, logger, runProviderAnalysis);
 };
 
 /**
- * The artifact as an MCP client opens it: an ESP flash dump is selected with
+ * The artifact as an MCP client opens it: an ESP flash dump or an ESP8266
+ * image, neither of which its bytes establish, is selected with
  * `open_binary`'s format and flash fields.
  */
 const artifactTarget = {
@@ -32,9 +36,9 @@ const artifactTarget = {
     fields: {
       format: {
         name: "targetFormat",
-        values: ["esp-flash-image"],
+        values: ["esp-flash-image", ...CALLER_SELECTED_ROOT_FORMATS],
         description:
-          "Read the target as an ESP flash dump; required with --flash-offset or --partition-table-offset",
+          "Read the target as an ESP flash dump (esp-flash-image; required with --flash-offset or --partition-table-offset) or as an ESP8266 firmware image (esp8266-image, never detected because it shares the ESP32 image magic)",
       },
       flash_offset: {
         description: "Flash address (0xhex) of the dump's first byte",
@@ -50,7 +54,7 @@ const artifactTarget = {
 const artifactFields = {
   artifact_limits: {
     description:
-      "JSON artifact producer admissions: bun, dotnet_bundle, node_sea, godot, and expanded_bytes. Omitted fields keep defaults; changes apply on the next call without restart. Independent of summary/paging and client delivery limits.",
+      "JSON artifact producer admissions: bun, dotnet_bundle, node_sea, godot, android_sparse_image, android_super_image, android_vbmeta, media_asset, android_dtbo, swf, and expanded_bytes. Omitted fields keep defaults; changes apply on the next call without restart. Independent of summary/paging and client delivery limits.",
   },
   integrity_policy: {
     description: "Behavior when declared artifact integrity does not match",
@@ -74,6 +78,7 @@ const registerInventoryCommands = (
       sessionTarget: artifactTarget,
       jsonText: ["artifact_limits"],
       fields: artifactFields,
+      omit: { path: "The positional target is the selected file or directory" },
       evidenceDelivery: true,
     },
     run,
@@ -95,6 +100,7 @@ const registerInventoryCommands = (
             "Inventory occurrence ID to extract (repeatable); omit to extract all regular entries",
         },
       },
+      evidenceDelivery: true,
     },
     (input, context) =>
       run(
@@ -172,9 +178,11 @@ const registerAppleBundleCommands = (
     {
       description: "Inspect compiled Apple asset catalog metadata",
       sessionTarget: { description: "Apple .app bundle path" },
+      jsonText: ["producer_limits"],
       fields: {
         offset: { description: "First metadata record" },
         limit: { description: "Maximum records to return" },
+        producer_limits: { description: PRODUCER_LIMITS_HELP },
       },
     },
     run,

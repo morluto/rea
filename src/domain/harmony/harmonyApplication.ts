@@ -1,32 +1,28 @@
-import {
-  bridgeCandidateCoverageSchema,
-  projectCartesianCandidates,
-} from "../bridgeCandidateProjection.js";
+import { bridgeCandidateCoverageSchema } from "../bridgeCandidateProjection.js";
 import { z } from "zod";
-import { AnalysisInputError } from "../analysisErrorCore.js";
+import type { AnalysisInputError } from "../analysisErrorCore.js";
 
-import {
-  hasCompleteInventoryCoverage,
-  type ParsedInventorySet,
-} from "../artifactInventoryEvidence.js";
+import type { ParsedInventorySet } from "../artifactInventoryEvidence.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { nativeRuntimeConvention } from "../nativeConvention.js";
 import {
   projectedBridgeCandidateSchema,
+  invalidInventoryRootFormat,
   projectedComponentSchema,
   projectedInventoryEntries,
   projectedFileComponents,
+  projectManagedNativeCandidates,
   projectionCoverage,
+  projectionCoverageSchema,
   projectionEvidenceIdSchema,
   unavailableComponentSchema,
   type ProjectedInventoryEntry,
 } from "../mobileApplicationGraphProjection.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 
 const HARMONY_ROOT_FORMATS = ["hap", "hsp", "app-pack"] as const;
-type RootFormat = (typeof HARMONY_ROOT_FORMATS)[number];
 
 /** Deterministic, execution-free HarmonyOS application inventory projection. */
 export const harmonyApplicationProjectionResultSchema = z.strictObject({
@@ -58,11 +54,7 @@ export const harmonyApplicationProjectionResultSchema = z.strictObject({
     ] as const),
   ),
   bridge_candidate_coverage: bridgeCandidateCoverageSchema,
-  coverage: z.strictObject({
-    status: z.enum(["complete-within-inventory", "partial"]),
-    // Count completeness is separate from the declared coverage status.
-    inventory_complete: z.boolean(),
-  }),
+  coverage: projectionCoverageSchema,
   limitations: z.array(z.string()),
 });
 
@@ -85,9 +77,15 @@ export const projectHarmonyInventory = (
   source: ParsedInventorySet,
 ): Result<HarmonyApplicationProjectionResult, AnalysisInputError> => {
   const { evidence, inventory } = source;
-  const rootFormatResult = harmonyRootFormat(inventory.manifest.root_format);
-  if (!rootFormatResult.ok) return rootFormatResult;
-  const rootFormat = rootFormatResult.value;
+  const format = inventory.manifest.root_format;
+  const rootFormat = HARMONY_ROOT_FORMATS.find(
+    (candidate) => candidate === format,
+  );
+  if (rootFormat === undefined)
+    return invalidInventoryRootFormat(
+      "project_harmony_application_graph",
+      `HarmonyOS application projection requires HAP, HSP, or App Pack inventory Evidence (got ${format})`,
+    );
   const { entries, limitations: unresolved } =
     projectedInventoryEntries(inventory);
   const all = projectedFileComponents(entries);
@@ -106,21 +104,28 @@ export const projectHarmonyInventory = (
     }
   }
   const manifests = classifyManifests(fileEntries);
-  const classified = classify(all, manifests.components);
+  const { components: classified, runtime_families } = classify(
+    all,
+    manifests.components,
+  );
   const classifiedFiles = new Set([
     ...Object.values(classified).flat(),
     ...children,
   ]);
-  const bridgeProjection = bridgeCandidates(
+  const bridgeProjection = projectManagedNativeCandidates(
     classified.bytecode,
     classified.native_libraries,
+    napiBasis,
+  );
+  const { coverage, sourceLimitations, bridgeLimitations } = projectionCoverage(
+    inventory,
+    bridgeProjection.coverage,
+    unavailable.length,
   );
   const limitations = [
     ...unresolved,
     ...inventory.limitations,
-    ...(!hasCompleteInventoryCoverage(inventory, "container-entries")
-      ? ["Source inventory coverage is partial; absence is unknown."]
-      : []),
+    ...sourceLimitations,
     ...(unavailable.length > 0
       ? [
           "Some inventoried files or slices have no authenticated content identity. Their paths and limitations are retained in unavailable_components; component and runtime absence is unknown.",
@@ -139,11 +144,7 @@ export const projectHarmonyInventory = (
         ]
       : []),
     "HarmonyOS .har shared libraries are not identified by this projection; the .har suffix also names HTTP Archive JSON, so that classification requires verified ZIP bytes.",
-    ...(bridgeProjection.coverage.status === "partial"
-      ? [
-          `Bridge candidate pairs exceeded the projection safety budget; ${bridgeProjection.coverage.omitted_candidates} hypotheses are omitted. Component arrays still include every component from the supplied inventory pages.`,
-        ]
-      : []),
+    ...bridgeLimitations,
   ];
   const withoutId = {
     root_sha256: inventory.manifest.root_sha256,
@@ -158,14 +159,10 @@ export const projectHarmonyInventory = (
     ),
     unavailable_components: unavailable,
     app_pack_children: children,
-    runtime_families: runtimeFamilies(all, classified),
+    runtime_families,
     bridge_candidates: bridgeProjection.candidates,
     bridge_candidate_coverage: bridgeProjection.coverage,
-    coverage: projectionCoverage(
-      inventory,
-      bridgeProjection.coverage.status === "complete" &&
-        unavailable.length === 0,
-    ),
+    coverage,
     limitations,
   };
   return ok(
@@ -174,29 +171,6 @@ export const projectHarmonyInventory = (
       projection_id: `hmp_${digestCanonicalValue(withoutId, "HarmonyOS application projection")}`,
     }),
   );
-};
-
-const harmonyRootFormat = (
-  format: string,
-): Result<RootFormat, AnalysisInputError> => {
-  const root = HARMONY_ROOT_FORMATS.find((candidate) => candidate === format);
-  if (root === undefined)
-    return err(
-      new AnalysisInputError("project_harmony_application_graph", {}, [
-        {
-          path: [
-            "inventory_evidence",
-            0,
-            "normalized_result",
-            "manifest",
-            "root_format",
-          ],
-          reason: "invalid_value",
-          message: `HarmonyOS application projection requires HAP, HSP, or App Pack inventory Evidence (got ${format})`,
-        },
-      ]),
-    );
-  return ok(root);
 };
 
 /**
@@ -238,6 +212,9 @@ const classify = (all: readonly Component[], manifests: Component[]) => {
   const native_libraries: Component[] = [];
   const javascript: Component[] = [];
   const signing: Component[] = [];
+  const families = new Set<
+    HarmonyApplicationProjectionResult["runtime_families"][number]
+  >();
   for (const component of all) {
     const { path, format } = component;
     if (HARMONY_BYTECODE_RE.test(path)) bytecode.push(component);
@@ -247,50 +224,27 @@ const classify = (all: readonly Component[], manifests: Component[]) => {
     if (format === "javascript-bundle" || HARMONY_JS_RE.test(path))
       javascript.push(component);
     if (HARMONY_SIGNING_RE.test(path)) signing.push(component);
+    if (format === "elf") families.add("native");
+    const convention = nativeRuntimeConvention(path);
+    if (convention !== null) families.add(convention);
   }
+  if (bytecode.length > 0) families.add("ark");
+  if (javascript.length > 0) families.add("javascript");
   return {
-    manifests,
-    bytecode,
-    resources,
-    native_libraries,
-    javascript,
-    signing,
+    components: {
+      manifests,
+      bytecode,
+      resources,
+      native_libraries,
+      javascript,
+      signing,
+    },
+    runtime_families: [...families].sort(compareUnicodeCodePoints),
   };
 };
 
 const isResourcePath = (path: string): boolean =>
   HARMONY_RESOURCES_INDEX_RE.test(path) || HARMONY_RESOURCES_DIR_RE.test(path);
-
-const runtimeFamilies = (
-  all: readonly Component[],
-  components: HarmonyApplicationProjectionResult["components"],
-) => {
-  const families = new Set<
-    HarmonyApplicationProjectionResult["runtime_families"][number]
-  >();
-  if (components.bytecode.length > 0) families.add("ark");
-  if (components.javascript.length > 0) families.add("javascript");
-  for (const { path, format } of all) {
-    if (format === "elf") families.add("native");
-    const convention = nativeRuntimeConvention(path);
-    if (convention !== null) families.add(convention);
-  }
-  return [...families].sort(compareUnicodeCodePoints);
-};
-
-const bridgeCandidates = (
-  managed: readonly Component[],
-  native: readonly Component[],
-) => {
-  return projectCartesianCandidates({
-    groups: [{ left: managed, right: native }],
-    createCandidate: (managed_path, target) => ({
-      managed_path,
-      native_path: target.path,
-      basis: napiBasis(target.path),
-    }),
-  });
-};
 
 const napiBasis = (
   path: string,

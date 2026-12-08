@@ -1,5 +1,7 @@
-import type { z } from "zod";
+import { z } from "zod";
+import { functionBodySchema } from "./functionBody.js";
 import { nativeInventoryRowsSchemas } from "./nativeInventory.js";
+import { containingProcedureResolutionSchema } from "./nativeObservation.js";
 
 /**
  * One native operation's provider-neutral result contract with its exact fact
@@ -31,6 +33,21 @@ export const listProceduresFact = factContract(
   "procedure inventory",
   nativeInventoryRowsSchemas.names,
 );
+export const exportBodyMetadataSchema = z.strictObject({
+  body: functionBodySchema,
+  limitations: z.array(z.string()),
+});
+
+export const decompileExportInventoryFact = factContract(
+  "list_procedures",
+  "procedure inventory for decompile export",
+  z.array(
+    nativeInventoryRowsSchemas.names.element.extend({
+      export_body_metadata: exportBodyMetadataSchema.exactOptional(),
+    }),
+  ),
+);
+
 export const searchProceduresFact = factContract(
   "search_procedures",
   "procedure search result",
@@ -45,4 +62,9 @@ export const searchStringsFact = factContract(
   "search_strings",
   "string search result",
   nativeInventoryRowsSchemas.strings,
+);
+export const resolveContainingProcedureFact = factContract(
+  "resolve_containing_procedure",
+  "containing-procedure resolution",
+  containingProcedureResolutionSchema,
 );

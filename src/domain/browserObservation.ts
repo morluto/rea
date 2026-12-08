@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { declaredCheckedPattern } from "./schemaConstraints.js";
 
 import {
   browserDiscoveryTimeoutSchema,
@@ -74,16 +75,26 @@ export const isLiteralLoopbackHostname = (hostname: string): boolean =>
 const HTTP_ENDPOINT_MESSAGE =
   "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1";
 const BROWSER_SOCKET_PATH = "/devtools/browser/";
+/** The refusal names both accepted endpoint forms; the value is not echoed. */
+const BROWSER_OBSERVATION_ENDPOINT_MESSAGE =
+  "CDP endpoint must be a literal loopback URL: http://127.0.0.1:PORT, or ws://127.0.0.1:PORT/devtools/browser/ID";
 const REDACTED_BROWSER_SOCKET_PATH = `${BROWSER_SOCKET_PATH}[REDACTED]`;
+
+/**
+ * The raw text of every accepted endpoint: a scheme, `//` and an authority
+ * ending in an explicit port. Read before URL parsing, which erases a default
+ * port. The endpoint schemas declare it as their pattern, so a client sees
+ * the shape; loopback and path rules stay in the transform.
+ */
+const EXPLICIT_PORT_ENDPOINT_PATTERN =
+  /^[A-Za-z][A-Za-z0-9+.\x2d]*:\x2f\x2f[^\x2f?#\x5c]*:([0-9]+)(?:[\x2f?#\x5c]|$)/u;
 
 /** Retain an explicit default port, which URL.port and URL.origin erase. */
 const explicitEndpointAuthority = (
   value: string,
   url: URL,
 ): string | undefined => {
-  const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/?#\\]*)/iu.exec(value)?.[1];
-  const port =
-    authority === undefined ? undefined : /:([0-9]+)$/u.exec(authority)?.[1];
+  const port = EXPLICIT_PORT_ENDPOINT_PATTERN.exec(value)?.[1];
   return port === undefined
     ? undefined
     : `${url.protocol}//${url.hostname}:${String(Number(port))}`;
@@ -119,20 +130,20 @@ const browserSocketAuthority = (
 };
 
 /** Loopback-only HTTP endpoint accepted for a user-owned CDP browser. */
-export const browserEndpointSchema = z
-  .string()
-  .min(1)
-  .transform((value, context) => {
-    const url = URL.parse(value);
-    const origin = url === null ? undefined : httpDiscoveryOrigin(value, url);
-    if (origin !== undefined) return origin;
-    context.addIssue({
-      code: "custom",
-      message:
-        url === null ? "Invalid CDP endpoint URL" : HTTP_ENDPOINT_MESSAGE,
-    });
-    return z.NEVER;
+export const browserEndpointSchema = declaredCheckedPattern(
+  z.string().min(1),
+  EXPLICIT_PORT_ENDPOINT_PATTERN,
+).transform((value, context) => {
+  const url = URL.parse(value);
+  const origin = url === null ? undefined : httpDiscoveryOrigin(value, url);
+  if (origin !== undefined) return origin;
+  context.addIssue({
+    code: "custom",
+    // The rule names the one accepted form, whether or not the value parsed.
+    message: HTTP_ENDPOINT_MESSAGE,
   });
+  return z.NEVER;
+});
 
 /**
  * Caller-selected endpoint for passive browser observation. A browser socket
@@ -145,16 +156,20 @@ export interface BrowserObservationEndpoint {
 }
 
 /** Loopback CDP HTTP discovery origin or browser WebSocket URL. */
-export const browserObservationEndpointSchema = z
-  .string()
-  .min(1)
+export const browserObservationEndpointSchema = declaredCheckedPattern(
+  z.string().min(1),
+  EXPLICIT_PORT_ENDPOINT_PATTERN,
+)
   .describe(
     "Literal loopback CDP endpoint: http://127.0.0.1:PORT, or ws://127.0.0.1:PORT/devtools/browser/ID.",
   )
   .transform((value, context): BrowserObservationEndpoint => {
     const url = URL.parse(value);
     if (url === null) {
-      context.addIssue({ code: "custom", message: "Invalid CDP endpoint URL" });
+      context.addIssue({
+        code: "custom",
+        message: BROWSER_OBSERVATION_ENDPOINT_MESSAGE,
+      });
       return z.NEVER;
     }
     const origin = httpDiscoveryOrigin(value, url);
@@ -230,7 +245,7 @@ const inspectWebPageInputFacts = {
   include_storage_fingerprints: z.boolean().default(false),
 } as const;
 
-const inspectWebPageShapeSchema = z.strictObject({
+export const inspectWebPageShapeSchema = z.strictObject({
   ...inspectWebPageInputFacts,
   include_script_sources: z.boolean().default(false),
 });
@@ -242,7 +257,7 @@ const inspectWebPageWithSourceShapeSchema = z.strictObject({
 
 type InspectWebPageShape = z.output<typeof inspectWebPageShapeSchema>;
 
-const refineInspectWebPageInput = (
+export const refineInspectWebPageInput = (
   input: InspectWebPageShape,
   context: z.RefinementCtx,
 ): void => {

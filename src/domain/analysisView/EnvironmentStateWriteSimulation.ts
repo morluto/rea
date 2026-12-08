@@ -2,6 +2,7 @@ import { ENTRY_BYTES } from "./webNetworkRouteTemplates.js";
 import { CapturedWriteCompletion } from "./environmentStateWriteCompletion.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
+  succeeded,
   at,
   changesState,
   isObject,
@@ -47,7 +48,6 @@ import {
   entityTarget,
   isAbsence,
   itemTarget,
-  succeeded,
   withBodies,
   showsPlacement,
   SimulatedState,
@@ -717,7 +717,7 @@ export class EnvironmentStateWriteSimulation {
 
   /** The views as reads showed them. */
   views(views: readonly StateView[]): StateView[] {
-    return this.#sorted.views(this.omitted.views(views));
+    return views.map((view) => this.#viewOf(view));
   }
 
   #read(record: StateRecordFacts, index: number, tool: StateToolFacts): void {

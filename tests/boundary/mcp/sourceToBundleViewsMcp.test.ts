@@ -1,3 +1,4 @@
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -121,35 +122,14 @@ it.each(["compact"] as const)(
       path,
       JSON.stringify({ ...reference.value, root_sha256: "0".repeat(64) }),
     );
-    expect(
-      (
-        await client.callTool({
-          name: "compare_source_to_bundle",
-          arguments: { ...inputs, reference: { kind: "file", path } },
-        })
-      ).isError,
-    ).toBe(true);
-    for (const value of [
-      { kind: "file", path: "relative.json" },
-      { kind: "file", path: root },
-      { kind: "file", path: join(root, "missing.json") },
-    ])
-      expect(
-        (
-          await client.callTool({
-            name: "compare_source_to_bundle",
-            arguments: { ...inputs, reference: value },
-          })
-        ).isError,
-      ).toBe(true);
-    expect(
-      (
-        await client.callTool({
-          name: "inspect_analysis_view",
-          arguments: { source, view: { ...request, fields: ["not_a_field"] } },
-        })
-      ).isError,
-    ).toBe(true);
+    await expectReferenceRefusals({
+      client,
+      inputs,
+      root,
+      path,
+      source,
+      request,
+    });
   },
 );
 
@@ -383,5 +363,77 @@ const assertCandidateBoundaryPages = async (
       { source_path: "src/b.js", source_index: 1, candidate_index: 0 },
     ],
     coverage: { total: 3, next_offset: null, exhausted: true },
+  });
+};
+
+/** Each refused reference names its own field or file fact. */
+const expectReferenceRefusals = async ({
+  client,
+  inputs,
+  root,
+  path,
+  source,
+  request,
+}: Pick<
+  Awaited<ReturnType<typeof comparisonFixture>>,
+  "client" | "inputs" | "root" | "path"
+> & {
+  readonly source: Readonly<Record<string, unknown>>;
+  readonly request: Readonly<Record<string, unknown>>;
+}) => {
+  const refusal = async (name: string, arguments_: Record<string, unknown>) =>
+    parseMcpToolError(await client.callTool({ name, arguments: arguments_ }))
+      .error;
+  expect(
+    await refusal("compare_source_to_bundle", {
+      ...inputs,
+      reference: { kind: "file", path },
+    }),
+  ).toMatchObject({
+    // A well-formed graph whose entries disagree with its root commitment is
+    // an integrity failure of the selected file, not a request error.
+    code: "evidence_integrity_mismatch",
+    category: "integrity_mismatch",
+    retry_class: "never",
+    message:
+      "The selected historical source graph's entries do not match its root_sha256 commitment.",
+    details: {
+      reason: `Historical source graph ${path} does not match its root_sha256 commitment.`,
+    },
+  });
+  expect(
+    await refusal("compare_source_to_bundle", {
+      ...inputs,
+      reference: { kind: "file", path: "relative.json" },
+    }),
+  ).toMatchObject({
+    code: "invalid_request",
+    details: {
+      issues: [{ path: ["reference", "path"], reason: "invalid_format" }],
+    },
+  });
+  for (const [selected, reason] of [
+    [root, "not-file"],
+    [join(root, "missing.json"), "missing"],
+  ] as const)
+    expect(
+      await refusal("compare_source_to_bundle", {
+        ...inputs,
+        reference: { kind: "file", path: selected },
+      }),
+    ).toMatchObject({
+      code: "invalid_request",
+      details: { operation: "read", reason, path: selected },
+    });
+  expect(
+    await refusal("inspect_analysis_view", {
+      source,
+      view: { ...request, fields: ["not_a_field"] },
+    }),
+  ).toMatchObject({
+    code: "invalid_request",
+    details: {
+      issues: [{ path: ["view", "fields", 0], reason: "invalid_value" }],
+    },
   });
 };

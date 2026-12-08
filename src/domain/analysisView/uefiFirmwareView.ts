@@ -1,7 +1,9 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
+import { namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
-import { boundedList } from "../boundedList.js";
 import { evidenceSubjectTarget } from "../evidence.js";
-import { err, ok } from "../result.js";
 import {
   ffsTypeNameSchema,
   guidSchema,
@@ -11,13 +13,9 @@ import {
   type UefiInspectResult,
   type UefiSectionRecord,
 } from "../uefi/uefiFirmwareAnalysis.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
-import { selectViewRows } from "./selectViewRows.js";
-import {
-  boundedViewMessages,
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
+import { indexedRow, selectViewRows } from "./selectViewRows.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   createAnalysisViewResultReader,
   parentArtifactPath,
@@ -25,7 +23,7 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -42,14 +40,8 @@ const sourceIndex = {
 };
 const page = {
   offset: z.int().nonnegative().default(0),
-  limit: z.int().positive().max(256).default(32),
+  limit: pageLimit(32),
 };
-const exactNames = <Schema extends z.ZodType>(schema: Schema, what: string) =>
-  z
-    .array(schema)
-    .min(1)
-    .optional()
-    .describe(`Exact ${what}; any listed value matches`);
 
 const pagedCollection = <Name extends string>(collection: Name) =>
   z.strictObject({
@@ -75,12 +67,7 @@ export const uefiFirmwareViewRequestSchema = z.discriminatedUnion(
         .optional()
         .describe("Exact logical_path of the owning firmware volume"),
       offset: page.offset,
-      limit: z
-        .int()
-        .positive()
-        .max(256)
-        .default(16)
-        .describe("File rows carry their section lists"),
+      limit: pageLimit(16).describe("File rows carry their section lists"),
     }),
     z.strictObject({
       kind: z.literal("uefi-firmware"),
@@ -169,12 +156,6 @@ type Summary = z.output<typeof uefiFirmwareSummarySchema>;
 
 const readReport = createAnalysisViewResultReader(inspection);
 
-const tallied = <Name>(names: Iterable<Name>) => {
-  const counts = new Map<Name, number>();
-  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
-  return [...counts].map(([name, n]) => ({ name, count: n }));
-};
-
 interface FileEntry {
   readonly volume: string;
   readonly file: UefiFfsFileRecord;
@@ -233,11 +214,11 @@ const firmwareIndex = (r: UefiInspectResult): FirmwareIndex => {
 const firmwareSummary = (r: UefiInspectResult, index: FirmwareIndex): Summary =>
   (index.summary ??= {
     ...index.context,
-    file_types: tallied(index.files.map(({ file }) => file.type_name)),
-    section_types: tallied(
+    file_types: namedCounts(index.files.map(({ file }) => file.type_name)),
+    section_types: namedCounts(
       index.sections.map(({ section }) => section.type_name),
     ),
-    volume_depths: tallied(r.firmware_volumes.map((v) => v.depth))
+    volume_depths: namedCounts(r.firmware_volumes.map((v) => v.depth))
       .sort((a, b) => a.name - b.name)
       .map(({ name, count: n }) => ({ depth: name, count: n })),
   });
@@ -253,12 +234,9 @@ const fileFilter = (view: FilesView) =>
   view.volume_path === undefined
     ? undefined
     : ({ volume, file }: FileEntry): boolean =>
-        (view.guids === undefined || view.guids.includes(file.guid)) &&
-        (view.ui_names === undefined ||
-          (file.ui_string !== null &&
-            view.ui_names.includes(file.ui_string))) &&
-        (view.type_names === undefined ||
-          view.type_names.includes(file.type_name)) &&
+        matchesName(view.guids, file.guid) &&
+        matchesName(view.ui_names, file.ui_string) &&
+        matchesName(view.type_names, file.type_name) &&
         (view.volume_path === undefined || view.volume_path === volume);
 
 const sectionFilter = (view: SectionsView) =>
@@ -266,17 +244,16 @@ const sectionFilter = (view: SectionsView) =>
     ? undefined
     : ({ file, section }: SectionEntry): boolean =>
         (view.file_path === undefined || view.file_path === file) &&
-        (view.type_names === undefined ||
-          view.type_names.includes(section.type_name));
+        matchesName(view.type_names, section.type_name);
 
 const fileRowOf = ({ volume, file }: FileEntry, index: number) => {
   const { sections, ...rest } = file;
-  const listed = boundedList(sections, UEFI_FILE_ROW_SECTION_LIMIT);
   return {
     ...rest,
     volume_logical_path: volume,
-    section_count: listed.items.length + listed.omitted,
-    sections: listed.items.map((section) => ({
+    section_count: sections.length,
+    // sample-cap: File rows preview sections and report the full section count.
+    sections: sections.slice(0, UEFI_FILE_ROW_SECTION_LIMIT).map((section) => ({
       type_name: section.type_name,
       offset: section.offset,
       header_length: section.header_length,
@@ -289,11 +266,6 @@ const fileRowOf = ({ volume, file }: FileEntry, index: number) => {
     source_index: index,
   };
 };
-const indexedRow = <Row extends object>(row: Row, source_index: number) => ({
-  ...row,
-  source_index,
-});
-
 const selectedRows = (
   view: UefiFirmwareView,
   r: UefiInspectResult,
@@ -332,24 +304,17 @@ const selectedRows = (
 /** Page retained UEFI cartography without rerunning the parser or reopening the image. */
 export const projectUefiFirmwareView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "uefi-firmware")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message:
-            "UEFI firmware Evidence supports summary and uefi-firmware views.",
-        },
-      ]),
-    );
-  assertOwnedView<SummaryAnalysisView | UefiFirmwareView>(
-    view,
+  const view = ownedView<SummaryAnalysisView | UefiFirmwareView>(
+    admitted,
     "summary",
     "uefi-firmware",
   );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "UEFI firmware Evidence supports summary and uefi-firmware views.",
+    );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;
@@ -360,39 +325,29 @@ export const projectUefiFirmwareView = (
   if (!bound.ok) return bound;
   const index = firmwareIndex(r);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_uefi_firmware" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_uefi_firmware"),
     artifact: {
       path:
         evidenceSubjectTarget(parent.subject)?.path ??
         parentArtifactPath(parent),
       sha256: r.flash_image.sha256,
     },
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...r.limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, r.limitations),
     unknowns: [
       "Page exhaustion covers retained rows only; volumes, files and sections beyond the parser's depth, volume or file limits remain unmapped.",
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: firmwareSummary(r, index),
-      coverage: completeWithinViewCoverage(r.firmware_volumes.length),
-    });
-  const { rows, total } = selectedRows(view, r, index);
-  return ok({
-    ...shared,
-    kind: "uefi-firmware" as const,
+      firmwareSummary(r, index),
+      r.firmware_volumes.length,
+    );
+  return selectedReportView(
+    shared,
     view,
-    uefi_firmware: index.context,
-    items: rows,
-    coverage: pageViewCoverage(view.offset, rows.length, total),
-  });
+    { uefi_firmware: index.context },
+    selectedRows(view, r, index),
+  );
 };

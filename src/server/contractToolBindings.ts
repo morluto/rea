@@ -134,6 +134,8 @@ type EvidenceBinding<Input = unknown> = (
      * the raw request, when the operation projects a view of other Evidence.
      */
     readonly viewSource?: (input: unknown) => JsonValue | undefined;
+    /** Whether a completed result should be recorded in the investigation. */
+    readonly retainResult?: (input: unknown) => boolean;
     /**
      * Why the optional provider behind this operation failed to load. Every
      * call is then refused as unavailable before admission, naming the tool.
@@ -274,6 +276,15 @@ type ApplicationBinding<Input = unknown> =
       readonly admission: "application";
     });
 
+/** Whether a contract input declares the delivery `detail` selector. */
+type HasDeliveryDetail<Input> = string extends keyof Input
+  ? false
+  : "detail" extends keyof Input
+    ? Input extends { readonly detail?: "complete" | "summary" | undefined }
+      ? true
+      : false
+    : false;
+
 /**
  * Run a provider-backed workflow on the analysis that admission grants for
  * the call. When `detail` selects delivery (`detail: "delivery"`), it never
@@ -283,7 +294,7 @@ type AnalysisBinding<Input> = {
   readonly admission: "sdk";
   readonly completionProgress?: AnalysisWorkflowOptions["completionProgress"];
 } & ExclusiveBinding<"analyze"> &
-  (Input extends { readonly detail: "complete" | "summary" }
+  (HasDeliveryDetail<Input> extends true
     ? {
         readonly detail: "delivery";
         readonly analyze: AnalysisOperation<Omit<Input, "detail">>;
@@ -322,7 +333,7 @@ export type ContractToolBinding<Name extends CatalogToolName> =
   | QueryBinding<ContractInput<Name>>
   // Only a provider operation binds a provider, and only to its own name.
   | (Name extends ProviderOperation ? ProviderBinding<Name> : never)
-  | (ContractInput<Name> extends { readonly detail: "complete" | "summary" }
+  | (HasDeliveryDetail<ContractInput<Name>> extends true
       ? RetainedSummaryBinding<ContractInput<Name>>
       : never);
 
@@ -414,7 +425,7 @@ type SummaryContract = ToolContract<
   string,
   z.ZodType<
     Readonly<Record<string, unknown>> & {
-      readonly detail: "complete" | "summary";
+      readonly detail?: "complete" | "summary" | undefined;
     }
   >
 >;
@@ -528,6 +539,7 @@ const createContractBindingHandler = (
       recordEvidence,
       withAdmittedAnalysis,
       binding.viewSource,
+      binding.retainResult,
     )(contract);
   return createRetainedSummaryToolHandler(
     server,

@@ -1,3 +1,4 @@
+import { appendToMapList } from "../domain/appendToMapList.js";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import {
   readTsharkJsonPackets,
@@ -16,12 +17,14 @@ import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { parseDnsMessageRaw } from "./PcapDnsWire.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { isRecord as object } from "../kernel/isRecord.js";
+import {
+  PCAP_PRODUCER_LIMITS,
+  PCAP_TSHARK_DECODED_BYTES,
+  pcapProducerLimit,
+} from "../domain/pcap/pcapAnalysis.js";
 
 const OPERATION = "inspect_pcap_capture";
-/** Bounds JSON decoding plus its expanded object graph before JSON.parse. */
-export const TSHARK_JSON_MAX_BYTES = 8 * 1024 * 1024;
 const MAX_RETAINED_BYTES = 16 * 1024 * 1024;
-const MAX_DECODED_BYTES = 128 * 1024 * 1024;
 const MAX_REQUEST_TARGET_CACHE_ENTRIES = 1024;
 const MAX_REQUEST_TARGET_CACHE_KEY_LENGTH = 512;
 
@@ -205,12 +208,12 @@ const decodeTsharkPackets = async (
       throw new AnalysisResourceConstraintError(
         OPERATION,
         "memory",
-        "tshark JSON exceeds the bounded decoding budget",
+        "tshark JSON exceeds the producer_limits.output_bytes budget",
         { max_json_bytes: failure.maxBytes },
-        fixedAllowanceOptions("The tshark JSON decoding allowance", "capture", {
-          limit: failure.maxBytes,
-          unit: "bytes",
-        }),
+        {
+          retryable: false,
+          limit: pcapProducerLimit("output_bytes", failure.maxBytes),
+        },
       );
     case "json-expansion":
       throw new AnalysisResourceConstraintError(
@@ -262,9 +265,8 @@ const validateSelectedLayerFields = (
 const joinDnsPackets = (
   packets: readonly TsharkPacketLayers[],
   dnsPackets: readonly TsharkPacketLayers[],
-): number[] => {
+): Set<number> => {
   const seen = new Set<number>();
-  const joinedIndices: number[] = [];
   for (const layers of dnsPackets) {
     const frame = object(layers.frame)
       ? layers.frame["frame.number"]
@@ -272,13 +274,13 @@ const joinDnsPackets = (
     if (typeof frame !== "string" || !/^[1-9][0-9]*$/u.test(frame))
       return protocolFailure("DNS packet lacks a unique frame number");
     const number = Number(frame);
-    const base = packets[number - 1];
-    if (!Number.isSafeInteger(number) || seen.has(number) || base === undefined)
+    const index = number - 1;
+    const base = packets[index];
+    if (!Number.isSafeInteger(number) || base === undefined || seen.has(index))
       return protocolFailure(
         "DNS frame is duplicated or outside the capture inventory",
       );
-    seen.add(number);
-    joinedIndices.push(number - 1);
+    seen.add(index);
     for (let i = 0; i < DNS_FAMILIES.length; i += 1) {
       const family = DNS_FAMILIES[i]!;
       const rawFamily = DNS_RAW_FAMILIES[i]!;
@@ -286,17 +288,7 @@ const joinDnsPackets = (
       base[rawFamily] = layers[rawFamily];
     }
   }
-  return joinedIndices;
-};
-
-const appendFieldValue = (
-  values: Map<string, string[]>,
-  key: string,
-  item: string,
-): void => {
-  const list = values.get(key);
-  if (list === undefined) values.set(key, [item]);
-  else list.push(item);
+  return seen;
 };
 
 const appendFieldArray = (
@@ -333,7 +325,7 @@ const collectTargetFieldsFromNodes = (
       if (key.endsWith("_raw")) continue;
       const child = value[key];
       if (typeof child === "string") {
-        if (TARGET_FIELD_KEYS.has(key)) appendFieldValue(values, key, child);
+        if (TARGET_FIELD_KEYS.has(key)) appendToMapList(values, key, child);
       } else if (Array.isArray(child)) {
         if (isStringArray(child)) {
           if (TARGET_FIELD_KEYS.has(key)) appendFieldArray(values, key, child);
@@ -493,13 +485,7 @@ const recordPacketEndpoints = (
         scratch.add(addr1);
         scratch.add(address);
       }
-      const prev = state.endpoints.get(address);
-      if (prev === undefined) {
-        chargeRetainedString(state, address);
-        state.endpoints.set(address, 1);
-      } else {
-        state.endpoints.set(address, prev + 1);
-      }
+      countValue(state.endpoints, address, state);
     }
   };
   visit(field("ip.src"));
@@ -634,15 +620,7 @@ const processPacketNonDns = (
   for (let i = 0; i < snis.length; i += 1) {
     if (snis[i] !== "") addChargedString(state, state.sni, snis[i]!);
   }
-  if (protocol !== "") {
-    const prev = state.protocols.get(protocol);
-    if (prev === undefined) {
-      chargeRetainedString(state, protocol);
-      state.protocols.set(protocol, 1);
-    } else {
-      state.protocols.set(protocol, prev + 1);
-    }
-  }
+  if (protocol !== "") countValue(state.protocols, protocol, state);
   recordPacketHttpUris(state, field);
   return (
     layers.dns !== undefined ||
@@ -654,8 +632,15 @@ const processPacketNonDns = (
   );
 };
 
-const countValue = (counts: Map<string, number>, value: string): void => {
-  counts.set(value, (counts.get(value) ?? 0) + 1);
+const countValue = (
+  counts: Map<string, number>,
+  value: string,
+  retained?: NonDnsAccumulator,
+): void => {
+  const previous = counts.get(value);
+  if (previous === undefined && retained !== undefined)
+    chargeRetainedString(retained, value);
+  counts.set(value, (previous ?? 0) + 1);
 };
 
 const consumeCount = (counts: Map<string, number>, value: string): boolean => {
@@ -855,11 +840,11 @@ const processPacketDns = (
 
 const hasTargetFieldInDnsSubtrees = (
   packets: readonly TsharkPacketLayers[],
-  joinedIndices: readonly number[],
+  joinedIndices: ReadonlySet<number>,
 ): boolean => {
   const check = new Map<string, string[]>();
-  for (let i = 0; i < joinedIndices.length; i += 1) {
-    const layers = packets[joinedIndices[i]!]!;
+  for (const index of joinedIndices) {
+    const layers = packets[index]!;
     const roots: unknown[] = [];
     for (const family of DNS_FAMILIES) {
       if (layers[family] !== undefined) roots.push(layers[family]);
@@ -917,6 +902,8 @@ const DNS_FAMILY_PROTOCOL_PATTERN = /(?:^|:)(?:dns|mdns|llmnr)(?::|$)/iu;
 export interface PreparedTsharkBaseOutput {
   readonly packets: TsharkPacketLayers[];
   readonly baseDecodedBytes: number;
+  /** The selected `producer_limits.output_bytes`, which also bounds the DNS pass. */
+  readonly outputBytes: number;
   readonly state: NonDnsAccumulator;
   readonly nonDnsRetainedBytes: number;
   readonly dnsFrameIndices: readonly number[];
@@ -928,10 +915,11 @@ export interface PreparedTsharkBaseOutput {
 export const prepareTsharkBaseOutput = async (
   stdout: string,
   signal?: AbortSignal,
+  outputBytes: number = PCAP_PRODUCER_LIMITS.output_bytes,
 ): Promise<PreparedTsharkBaseOutput> => {
   const budget: TsharkJsonBudget = {
-    maxBytes: TSHARK_JSON_MAX_BYTES,
-    maxDecodedBytes: MAX_DECODED_BYTES,
+    maxBytes: outputBytes,
+    maxDecodedBytes: PCAP_TSHARK_DECODED_BYTES,
     decodedBytes: 0,
   };
   const packets = await decodeTsharkPackets(stdout, budget, signal, "");
@@ -967,6 +955,7 @@ export const prepareTsharkBaseOutput = async (
   return {
     packets,
     baseDecodedBytes: budget.decodedBytes,
+    outputBytes,
     state,
     nonDnsRetainedBytes,
     dnsFrameIndices,
@@ -982,8 +971,8 @@ export const finalizeTsharkWithDns = async (
   signal?: AbortSignal,
 ): Promise<TsharkFields> => {
   const budget: TsharkJsonBudget = {
-    maxBytes: TSHARK_JSON_MAX_BYTES,
-    maxDecodedBytes: MAX_DECODED_BYTES,
+    maxBytes: prepared.outputBytes,
+    maxDecodedBytes: PCAP_TSHARK_DECODED_BYTES,
     decodedBytes: prepared.baseDecodedBytes,
   };
   const dnsPackets = await decodeTsharkPackets(
@@ -1008,10 +997,8 @@ export const finalizeTsharkWithDns = async (
     assertOutputReadActive(signal);
     return projectTsharkFields(fullState, fullDns);
   }
-  const activeSet = new Set<number>(prepared.dnsFrameIndices);
-  for (let i = 0; i < joinedIndices.length; i += 1)
-    activeSet.add(joinedIndices[i]!);
-  const activeIndices = [...activeSet].sort((a, b) => a - b);
+  for (const index of prepared.dnsFrameIndices) joinedIndices.add(index);
+  const activeIndices = [...joinedIndices].sort((a, b) => a - b);
   prepared.state.retainedBytes = prepared.nonDnsRetainedBytes;
   const dnsState = createDnsAccumulator();
   for (let i = 0; i < activeIndices.length; i += 1) {
@@ -1030,43 +1017,4 @@ export const finalizeTsharkWithDns = async (
   }
   assertOutputReadActive(signal);
   return projectTsharkFields(prepared.state, dnsState);
-};
-
-/** Decode each bounded acquisition, then join DNS PDUs by unique capture frame. */
-export const parseTsharkJsonOutput = async (
-  stdout: string,
-  signal?: AbortSignal,
-  dnsStdout?: string,
-): Promise<TsharkFields> => {
-  const budget: TsharkJsonBudget = {
-    maxBytes: TSHARK_JSON_MAX_BYTES,
-    maxDecodedBytes: MAX_DECODED_BYTES,
-    decodedBytes: 0,
-  };
-  const packets = await decodeTsharkPackets(stdout, budget, signal, "");
-  validateSelectedLayerFields(packets);
-  if (dnsStdout !== undefined) {
-    const dnsPackets = await decodeTsharkPackets(
-      dnsStdout,
-      budget,
-      signal,
-      "DNS ",
-    );
-    joinDnsPackets(packets, dnsPackets);
-  }
-  const state = createNonDnsAccumulator(packets.length);
-  const dnsState = createDnsAccumulator();
-  const hasDnsAcquisition = dnsStdout !== undefined;
-  for (let index = 0; index < packets.length; index += 1) {
-    if (index % 256 === 0) {
-      await yieldToEventLoop();
-      assertOutputReadActive(signal);
-    }
-    const layers = packets[index]!;
-    const hasDns = processPacketNonDns(state, index, layers);
-    if (hasDns || hasDnsAcquisition)
-      processPacketDns(state, dnsState, index, layers, hasDnsAcquisition);
-  }
-  assertOutputReadActive(signal);
-  return projectTsharkFields(state, dnsState);
 };

@@ -1,3 +1,4 @@
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -19,6 +20,7 @@ import {
 } from "../resources/index.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import type { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { RegularFileOperationCancelled } from "../filesystem/RegularFile.js";
@@ -217,12 +219,7 @@ const discoverLanguageDefinitionFiles = async (
         entries = await readdir(directory);
       } catch (cause: unknown) {
         // A module may contain no language directory; inability to read one is not absence.
-        if (
-          cause instanceof Error &&
-          "code" in cause &&
-          (cause.code === "ENOENT" || cause.code === "ENOTDIR")
-        )
-          return;
+        if (isMissingPathError(cause)) return;
         throw cause;
       }
       const ldefs: string[] = [];
@@ -298,9 +295,16 @@ export const admitGhidraLanguageOverride = (
             oversized_definition_count: catalog.oversizedFiles.length,
             setting: "REA_GHIDRA_LANGUAGE_ID",
           },
-          retryable: false,
-          remediationAction:
-            "Use a Ghidra installation whose language definitions fit the reported size limit.",
+          ...fixedAllowanceOptions(
+            "The Ghidra language-definition read allowance",
+            "input",
+            {
+              limit: MAX_LDEFS_BYTES,
+              unit: "bytes",
+              narrowing:
+                "Use a Ghidra installation whose language definitions fit the reported size limit.",
+            },
+          ),
         },
       );
     return new ConfigurationError("Invalid REA environment configuration", {
