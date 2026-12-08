@@ -20,6 +20,7 @@ describe("cooperative owned snapshot sealing", () => {
     expect(Object.isFrozen(value)).toBe(true);
     expect(isImmutableJsonSnapshot(value)).toBe(false);
     expect(immutableJsonSnapshotMember(value, "deferred")).toBeUndefined();
+    expect(Object.isFrozen(deferred)).toBe(false);
     const introduced = { value: 2 };
     deferred.child = introduced;
     expect(completeSteps(steps)).toBe(value);
@@ -36,6 +37,7 @@ describe("cooperative owned snapshot sealing", () => {
     };
     const steps = freezeOwnedJsonSnapshotSteps(value);
     expect(steps.next().done).toBe(false);
+    expect(Object.isFrozen(deferred)).toBe(false);
     deferred.value = Number.NaN;
     expect(() => completeSteps(steps)).toThrow(
       "Immutable JSON snapshots require JSON values",
