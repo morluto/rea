@@ -13,6 +13,8 @@ interface ImageOptions {
   readonly hash?: boolean;
   /** Bytes of another section, such as .gnu.version, before .dynstr. */
   readonly gap?: number;
+  /** More dynamic entries, written before the terminator. */
+  readonly extra?: readonly [number, bigint][];
 }
 
 /**
@@ -26,6 +28,7 @@ const image = ({
   base,
   hash = false,
   gap = 0,
+  extra = [],
 }: ImageOptions) => {
   const wide = elfClass === 64;
   const word = wide ? 8 : 4;
@@ -117,6 +120,7 @@ const image = ({
           [18, BigInt(2 * relocSize)],
           [19, BigInt(relocSize)],
         ] as [number, bigint][])),
+    ...extra,
     [0, 0n],
   ];
   entries.forEach(([tag, value], index) => {
@@ -310,6 +314,55 @@ describe("scanElfDynamicTables", () => {
     ).toMatchObject({
       total: 2,
       unread_tables: ["rela: last 5 byte(s) are not a whole 24-byte record"],
+    });
+  });
+
+  it("finds a table that declares Android packed relocations and says they are not decoded", () => {
+    const base = 0x40000n;
+    const built = image({
+      elfClass: 64,
+      little: true,
+      base,
+      extra: [
+        [0x60000011, base + 0x180n],
+        [0x60000012, 0x10n],
+      ],
+    });
+    const found = scanElfDynamicTables(built.bytes, built.bytes.length).items;
+    expect(found).toHaveLength(1);
+    expect(found[0]!.load_base_candidates[0]!).toMatchObject({
+      base_address: "0x40000",
+      relocations: {
+        total: 2,
+        unread_tables: [
+          "android_rela: Android packed relocations are not decoded",
+        ],
+      },
+    });
+  });
+
+  it("does not split MIPS64 n64 relocation records with the generic ELF64 layout", () => {
+    const base = 0x40000n;
+    const built = image({
+      elfClass: 64,
+      little: true,
+      base,
+      extra: [
+        [0x7000000a, 2n],
+        [0x70000013, 1n],
+      ],
+    });
+    expect(
+      scanElfDynamicTables(built.bytes, built.bytes.length).items[0]!
+        .load_base_candidates[0]!,
+    ).toMatchObject({
+      base_address: "0x40000",
+      relocations: {
+        total: 0,
+        unread_tables: [
+          "rela: MIPS64 n64 records pack three relocation types in r_info and are not split",
+        ],
+      },
     });
   });
 

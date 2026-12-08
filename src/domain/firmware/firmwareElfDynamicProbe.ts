@@ -1,5 +1,8 @@
 import { BinaryReader } from "../binaryContainer.js";
-import { readElfRelocationEntryAt } from "../elfRelocation.js";
+import {
+  ELF_ANDROID_PACKED_RELOCATION_TABLES,
+  readElfRelocationEntryAt,
+} from "../elfRelocation.js";
 import { readElfSymbolAt } from "../elfSymbol.js";
 import { boundedList } from "../boundedList.js";
 import { firstKeyed, keyedBy } from "../keyedCollection.js";
@@ -47,6 +50,9 @@ const DT_PLTREL = 20;
 const DT_JMPREL = 23;
 const DT_PLTRELSZ = 2;
 const DT_GNU_HASH = 0x6ffffef5;
+/** Tags the MIPS ABI requires in every dynamic table; no other ABI uses both. */
+const DT_MIPS_LOCAL_GOTNO = 0x7000000a;
+const DT_MIPS_GOTSYM = 0x70000013;
 
 const TAG_NAMES: Readonly<Record<number, string>> = {
   0: "NULL",
@@ -159,8 +165,17 @@ const hex = (value: bigint): string => `0x${value.toString(16)}`;
 const signedHex = (value: bigint): string =>
   value < 0n ? `-0x${(-value).toString(16)}` : hex(value);
 
+/** Android packed REL and RELA address and size tags, 0x6000000f-0x60000012. */
+const ANDROID_PACKED_TAGS = new Set(
+  ELF_ANDROID_PACKED_RELOCATION_TABLES.flatMap(([address, size]) => [
+    Number(address),
+    Number(size),
+  ]),
+);
+
 const knownTag = (tag: number): boolean =>
   (tag >= 0 && tag <= 37 && tag !== 31) ||
+  ANDROID_PACKED_TAGS.has(tag) ||
   (tag >= 0x6ffffd00 && tag <= 0x7fffffff);
 
 /**
@@ -463,6 +478,17 @@ const readRelocations = (
 ): { relocations: ElfDynamicRelocation[]; unread: string[] } => {
   const relocations: ElfDynamicRelocation[] = [];
   const unread: string[] = [];
+  for (const [address, , encoding] of ELF_ANDROID_PACKED_RELOCATION_TABLES)
+    if (entryValue(entries, Number(address)) !== undefined)
+      unread.push(
+        `android_${encoding}: Android packed relocations are not decoded`,
+      );
+  // MIPS n64 records split r_info into a 32-bit symbol and three type
+  // bytes, so the generic ELF64 split would report wrong fields.
+  const mips64 =
+    layout.elfClass === 64 &&
+    entryValue(entries, DT_MIPS_LOCAL_GOTNO) !== undefined &&
+    entryValue(entries, DT_MIPS_GOTSYM) !== undefined;
   const pltrel = entryValue(entries, DT_PLTREL);
   const tables: {
     table: ElfDynamicRelocation["table"];
@@ -504,6 +530,12 @@ const readRelocations = (
   ];
   for (const { table, address, size, sizeTag, entrySize, addend } of tables) {
     if (address === undefined) continue;
+    if (mips64) {
+      unread.push(
+        `${table}: MIPS64 n64 records pack three relocation types in r_info and are not split`,
+      );
+      continue;
+    }
     if (size === undefined) {
       unread.push(`${table}: no DT_${sizeTag} entry`);
       continue;

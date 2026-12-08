@@ -101,7 +101,11 @@ than an address. It also lists the `rela`, `rel` and `jmprel` relocations with
 their raw machine-specific `type`. `unread_tables` names each relocation table
 that was not read, or read only in part, with the reason: no size entry, no
 usable `DT_PLTREL`, an unexpected entry size, outside the file, or trailing
-bytes that are not a whole record. Up to 8 tables, 4 bases per table, and
+bytes that are not a whole record. A table that declares Android packed
+relocations is still found, and `unread_tables` says they are not decoded. A
+64-bit table with the MIPS `DT_MIPS_LOCAL_GOTNO` and `DT_MIPS_GOTSYM` entries
+lists its relocation tables as unread, because MIPS n64 records pack three
+types in `r_info` and the generic ELF64 split would report wrong fields. Up to 8 tables, 4 bases per table, and
 1,024 symbols and relocations per base are retained, and the rest are counted.
 Load bases are searched only for the 8 retained tables, and at most 64 symbol
 table placements per table are decoded; further placements are counted in
