@@ -1372,6 +1372,7 @@
 * reuse traversal coverage assembly in static readers ([#18105](https://github.com/morluto/rea/issues/18105)) ([0c3ba64](https://github.com/morluto/rea/commit/0c3ba6461cc984c8914dc03bb333b5a18d4880c5))
 * reuse unmatched version node identities ([#17751](https://github.com/morluto/rea/issues/17751)) ([5a9a834](https://github.com/morluto/rea/commit/5a9a834a6d2adae171e783888901e7ccba9dd36b))
 * reuse unsigned little-endian binary reader ([#18118](https://github.com/morluto/rea/issues/18118)) ([8c7a4d7](https://github.com/morluto/rea/commit/8c7a4d7d4948a37161ee81ac203ca9782d6cc3c6))
+* reuse validated Mach-O report families ([#18228](https://github.com/morluto/rea/issues/18228)) ([332d958](https://github.com/morluto/rea/commit/332d958dab7e1ea4d300998f8f322e5f6bfc2ba5))
 * reuse workflow Evidence record checks ([#17983](https://github.com/morluto/rea/issues/17983)) ([2a70fc1](https://github.com/morluto/rea/commit/2a70fc164bc7a4b93e37a87316dbc857d34b45c8))
 * reuse XML child traversal for macOS packages ([#17886](https://github.com/morluto/rea/issues/17886)) ([0978cd1](https://github.com/morluto/rea/commit/0978cd1580a961d32636b65a6d40d84eaa346ea3))
 * reuse zero-copy Buffer views in binary readers ([#18123](https://github.com/morluto/rea/issues/18123)) ([85ed354](https://github.com/morluto/rea/commit/85ed3549f0b9933e07e50db5f03b3b5f548f683c))
