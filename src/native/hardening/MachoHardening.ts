@@ -275,18 +275,7 @@ const readSliceImage = async (
   }
   const { header } = table;
   if (!ref.thin) {
-    const identity = validateFatSliceIdentity(
-      {
-        index: ref.index,
-        offset: ref.offset,
-        size: ref.size,
-        alignmentExponent: 0,
-        cpuType: ref.cpuType,
-        cpuSubtype: ref.cpuSubtype,
-        reserved: null,
-      },
-      { cpuType: header.cpuType, cpuSubtype: header.cpuSubtype },
-    );
+    const identity = validateFatSliceIdentity(ref, header);
     if (identity !== null)
       return failedImage(ref, "malformed", identity, header);
   }
