@@ -1434,6 +1434,7 @@
 * share Arm A/R vector slot metadata ([#18064](https://github.com/morluto/rea/issues/18064)) ([7e62169](https://github.com/morluto/rea/commit/7e621694ea325cdc9528378799ab205ce17d02a6))
 * share artifact directory path syntax ([#18040](https://github.com/morluto/rea/issues/18040)) ([947f418](https://github.com/morluto/rea/commit/947f418e4059bb6d0e89644c7610d4a91dfc1195))
 * share artifact file-size constraints ([#18018](https://github.com/morluto/rea/issues/18018)) ([0740b0b](https://github.com/morluto/rea/commit/0740b0b982250dc2aa51866cbfcd6a89bc7871c6))
+* share artifact occurrence indexing ([#18173](https://github.com/morluto/rea/issues/18173)) ([617be95](https://github.com/morluto/rea/commit/617be956e5cdf0bb250dc91f10c6eceeb3fa904d))
 * share artifact producer finalization ([#18024](https://github.com/morluto/rea/issues/18024)) ([0dee199](https://github.com/morluto/rea/commit/0dee1991793b5ea8543f630610b5da687507da30))
 * share artifact reader coverage projection ([#18014](https://github.com/morluto/rea/issues/18014)) ([cbe4631](https://github.com/morluto/rea/commit/cbe4631e03e0ab159af3d2bf6ddea27116006ef0))
 * share authenticated snapshot index caches ([#18143](https://github.com/morluto/rea/issues/18143)) ([b44408e](https://github.com/morluto/rea/commit/b44408e9d1352ce7018abf0dfd856c601c773114))
