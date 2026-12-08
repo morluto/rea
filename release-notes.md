@@ -1274,6 +1274,7 @@
 * reuse ELF symbol value decoding ([#17976](https://github.com/morluto/rea/issues/17976)) ([95dc87f](https://github.com/morluto/rea/commit/95dc87f2b7e2a5b57b5a6e8bef760fa9b281afed))
 * reuse ELF unwind report path guard ([#18122](https://github.com/morluto/rea/issues/18122)) ([712fddd](https://github.com/morluto/rea/commit/712fddd744adddab33677b9a2bb70d82435cd411))
 * reuse ellipsis excerpt formatting ([#17970](https://github.com/morluto/rea/issues/17970)) ([0e65d16](https://github.com/morluto/rea/commit/0e65d16f440b4fa3b0226972f1e5e19169f6760b))
+* reuse environment comparison item counts ([#18172](https://github.com/morluto/rea/issues/18172)) ([a158965](https://github.com/morluto/rea/commit/a158965fe30a60f47a1e57b4a4690b456fe66b14))
 * reuse environment recorded-read counts ([#17784](https://github.com/morluto/rea/issues/17784)) ([b17a560](https://github.com/morluto/rea/commit/b17a5604ec815fb7db9d20019385774d5fe8ee94))
 * reuse EVTX and native trace summary readers ([#17856](https://github.com/morluto/rea/issues/17856)) ([b8f0621](https://github.com/morluto/rea/commit/b8f06219ff6653dece19a23e9666e68a9cabb304))
 * reuse export shape coverage projection ([#17779](https://github.com/morluto/rea/issues/17779)) ([4fbc850](https://github.com/morluto/rea/commit/4fbc850622a399350fe177d16c08101172260da3))
