@@ -1236,6 +1236,7 @@
 * reuse Apple bundle ancestor lookup ([#17925](https://github.com/morluto/rea/issues/17925)) ([5507e3d](https://github.com/morluto/rea/commit/5507e3d9cf41aef07220e991188a96842372bc89))
 * reuse Apple bundle directory set insertion ([#17919](https://github.com/morluto/rea/issues/17919)) ([44f6056](https://github.com/morluto/rea/commit/44f6056e58cf79fd5ce791ba87b85efed00198cc))
 * reuse application Evidence provider identity comparison ([#17987](https://github.com/morluto/rea/issues/17987)) ([4dabb2e](https://github.com/morluto/rea/commit/4dabb2e754daa7fe956d26b5fffc18c956737b7b))
+* reuse artifact inventory page coverage ([#18072](https://github.com/morluto/rea/issues/18072)) ([ed5fd95](https://github.com/morluto/rea/commit/ed5fd95e399b97b91021ed952f4522baaa80c8a5))
 * reuse artifact provider cleanup projection ([#18012](https://github.com/morluto/rea/issues/18012)) ([c3f9c20](https://github.com/morluto/rea/commit/c3f9c209bd5f3fdc6020fe72d64f95132ba3e0c6))
 * reuse artifact report path validation ([#17955](https://github.com/morluto/rea/issues/17955)) ([0712e1f](https://github.com/morluto/rea/commit/0712e1f39135d108c75519ea8a3df4e739e71d98))
 * reuse binary views in raw and APK readers ([#17962](https://github.com/morluto/rea/issues/17962)) ([79239dc](https://github.com/morluto/rea/commit/79239dc34cd778ce10e559e73f963b3813a4f5f2))
