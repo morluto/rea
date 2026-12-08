@@ -2441,6 +2441,7 @@
 * reuse Python marshal fixture encoders ([#17790](https://github.com/morluto/rea/issues/17790)) ([9dbc136](https://github.com/morluto/rea/commit/9dbc13680a4d077e397b1843a9ac8eee6741883d))
 * reuse reference source file fixtures ([#17676](https://github.com/morluto/rea/issues/17676)) ([0f0abcb](https://github.com/morluto/rea/commit/0f0abcb15b89cf22ca67a493e1d72e89e4bddaf2))
 * reuse single-node JavaScript graph fixtures ([#18219](https://github.com/morluto/rea/issues/18219)) ([104c736](https://github.com/morluto/rea/commit/104c736c8548ea4a1e8e8802ac29da81dc074ca5))
+* reuse temporary artifact fixture writers ([#18236](https://github.com/morluto/rea/issues/18236)) ([ccf47bb](https://github.com/morluto/rea/commit/ccf47bbc16935117e1671c1001f902f32c456a1b))
 * reuse the artifact comparison fixture for FIT ([#16926](https://github.com/morluto/rea/issues/16926)) ([fc99468](https://github.com/morluto/rea/commit/fc9946838e71af3a3c9534d53369bfa35674e685))
 * reuse the artifact entry collector ([#17721](https://github.com/morluto/rea/issues/17721)) ([7e86e46](https://github.com/morluto/rea/commit/7e86e46e9abbd38b59a4a9a97da3b82ff7804ee3))
 * reuse the artifact scope fixture in five boundary suites ([#17860](https://github.com/morluto/rea/issues/17860)) ([1a76b29](https://github.com/morluto/rea/commit/1a76b29daab38750d376b21980f5cb61900b8ce4))
