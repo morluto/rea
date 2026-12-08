@@ -1435,6 +1435,7 @@
 * share APK content digest Node adapter ([#18045](https://github.com/morluto/rea/issues/18045)) ([2953351](https://github.com/morluto/rea/commit/29533510aea7b8e42347a1027c307a183ccb80ca))
 * share application comparison coverage projection ([#17683](https://github.com/morluto/rea/issues/17683)) ([10ed3fd](https://github.com/morluto/rea/commit/10ed3fde0869809cf5bc9106e24df742f05343e5))
 * share Arm A/R vector slot metadata ([#18064](https://github.com/morluto/rea/issues/18064)) ([7e62169](https://github.com/morluto/rea/commit/7e621694ea325cdc9528378799ab205ce17d02a6))
+* share artifact context in Go and Rust views ([#18201](https://github.com/morluto/rea/issues/18201)) ([f8c19aa](https://github.com/morluto/rea/commit/f8c19aa87203e952f2387178530733eb11c8d59e))
 * share artifact directory path syntax ([#18040](https://github.com/morluto/rea/issues/18040)) ([947f418](https://github.com/morluto/rea/commit/947f418e4059bb6d0e89644c7610d4a91dfc1195))
 * share artifact file-size constraints ([#18018](https://github.com/morluto/rea/issues/18018)) ([0740b0b](https://github.com/morluto/rea/commit/0740b0b982250dc2aa51866cbfcd6a89bc7871c6))
 * share artifact occurrence indexing ([#18173](https://github.com/morluto/rea/issues/18173)) ([617be95](https://github.com/morluto/rea/commit/617be956e5cdf0bb250dc91f10c6eceeb3fa904d))
