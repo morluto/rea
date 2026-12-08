@@ -9,7 +9,7 @@ import {
 } from "../../domain/managed/managedReconstruction.js";
 import { ok, type Result } from "../../domain/result.js";
 import { MANAGED_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
-import { managedInferenceObservation } from "./ManagedWorkflowEvidence.js";
+import { inferredWorkflowObservation } from "../InferredWorkflowObservation.js";
 import {
   resolveEvidenceRequest,
   type EvidenceLookup,
@@ -89,7 +89,7 @@ const createManagedReconstructionEvidence = (
         ),
         notes: input.notes,
       },
-      ...managedInferenceObservation(result),
+      ...inferredWorkflowObservation(result),
       locations: [
         {
           kind: "artifact-path",
