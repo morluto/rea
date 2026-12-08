@@ -296,11 +296,13 @@ const pushSetBucket = <Key>(
   bucket.add(value);
 };
 
+const sortBucket = (list: string[]): string[] =>
+  list.length > 1 ? list.sort(compareUnicodeCodePoints) : list;
+
 const sortStringBuckets = (
   buckets: Map<string, string[]>,
 ): ReadonlyMap<string, readonly string[]> => {
-  for (const list of buckets.values())
-    if (list.length > 1) list.sort(compareUnicodeCodePoints);
+  for (const list of buckets.values()) sortBucket(list);
   return buckets;
 };
 
@@ -308,10 +310,6 @@ const sortSetBuckets = <Key>(
   buckets: Map<Key, Set<string>>,
 ): ReadonlyMap<Key, readonly string[]> => {
   const sorted = new Map<Key, readonly string[]>();
-  for (const [key, set] of buckets) {
-    const list = [...set];
-    if (list.length > 1) list.sort(compareUnicodeCodePoints);
-    sorted.set(key, list);
-  }
+  for (const [key, set] of buckets) sorted.set(key, sortBucket([...set]));
   return sorted;
 };

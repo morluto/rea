@@ -13,7 +13,7 @@ import {
 } from "../../domain/go/goBinary.js";
 import type { Result } from "../../domain/result.js";
 import type { AnalysisViewRetention } from "../analysisView/AnalysisViewRetention.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_go_binary";
 
@@ -31,7 +31,7 @@ export class GoBinaryService {
     options?: ExecutionOptions,
     retention?: AnalysisViewRetention,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return executeMappedArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectGoBinaryInputSchema,

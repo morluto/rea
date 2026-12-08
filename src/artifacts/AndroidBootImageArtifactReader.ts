@@ -47,7 +47,7 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
     super(path, "Android boot image", admitted);
   }
 
-  formatMetadata(): AndroidBootImageMetadata | undefined {
+  override formatMetadata(): AndroidBootImageMetadata | undefined {
     return this.snapshotMetadata((metadata) => ({ ...metadata }));
   }
 

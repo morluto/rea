@@ -6,7 +6,11 @@ import {
 import { canonicalJsonDigestSteps } from "../canonicalJsonDigestSteps.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { firstNonIncreasingIndex, uniqueSorted } from "../canonicalOrdering.js";
+import {
+  firstNonIncreasingIndex,
+  uniqueSorted,
+  uniqueSortedBy,
+} from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
   freezeJsonSnapshot,
@@ -43,20 +47,13 @@ const limitKey = (
   limit: ApplicationGraphEvidence["coverage"]["limits"][number],
 ) => canonicalJson(limit, "JavaScript Application Graph");
 
-const normalizeLimits = (
-  limits: ApplicationGraphEvidence["coverage"]["limits"],
-): ApplicationGraphEvidence["coverage"]["limits"] =>
-  [...new Map(limits.map((limit) => [limitKey(limit), limit])).values()].sort(
-    (left, right) => compareUnicodeCodePoints(limitKey(left), limitKey(right)),
-  );
-
 const normalizeEvidence = (
   evidence: ApplicationGraphEvidence,
 ): ApplicationGraphEvidence => ({
   ...evidence,
   coverage: {
     ...evidence.coverage,
-    limits: normalizeLimits(evidence.coverage.limits),
+    limits: uniqueSortedBy(evidence.coverage.limits, limitKey),
   },
   limitations: uniqueSorted(evidence.limitations),
   evidence_ids: uniqueSorted(evidence.evidence_ids),
@@ -507,24 +504,16 @@ export const mergeJavaScriptApplicationNodes = (
     }
   >();
   for (const node of nodes) {
-    const group = groups.get(node.node_id);
+    let group = groups.get(node.node_id);
     if (group === undefined) {
-      groups.set(node.node_id, {
-        node,
-        observations: new Map(
-          node.observations.map((observation) => [
-            observation.observation_id,
-            observation,
-          ]),
-        ),
-      });
-      continue;
-    }
-    if (
+      group = { node, observations: new Map() };
+      groups.set(node.node_id, group);
+    } else if (
       node.kind !== group.node.kind ||
       canonicalJson(node.identity) !== canonicalJson(group.node.identity)
-    )
+    ) {
       throw new TypeError("Colliding JAG node identifiers disagree");
+    }
     for (const observation of node.observations)
       group.observations.set(observation.observation_id, observation);
   }
@@ -589,7 +578,7 @@ const normalizeGraphInput = (
   ),
   coverage: {
     ...parsed.coverage,
-    limits: normalizeLimits(parsed.coverage.limits),
+    limits: uniqueSortedBy(parsed.coverage.limits, limitKey),
   },
   limitations: uniqueSorted(parsed.limitations),
 });

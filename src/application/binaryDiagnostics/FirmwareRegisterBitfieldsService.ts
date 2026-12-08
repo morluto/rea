@@ -51,7 +51,6 @@ export class FirmwareRegisterBitfieldsService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Firmware register bitfields provider returned malformed output or mismatched artifact identity.",
-        toParameters: (input) => input,
         validateReport: validBitfieldsReport,
         buildEvidence: (value, identity, parameters) => {
           const selected = callerAnalysisParameters(rawInput)(parameters);

@@ -1,3 +1,4 @@
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import type {
   DirectAnalysisTool,
   DirectEnhancedToolName,
@@ -1007,13 +1008,7 @@ const fileExists = async (path: string): Promise<boolean> => {
     await access(path);
     return true;
   } catch (cause: unknown) {
-    if (
-      typeof cause === "object" &&
-      cause !== null &&
-      "code" in cause &&
-      cause.code === "ENOENT"
-    )
-      return false;
+    if (reportedSystemCode(cause) === "ENOENT") return false;
     throw cause;
   }
 };

@@ -18,9 +18,11 @@ import {
   readTrivia,
   rebuildDelimitedEntries,
   skipWsAndComments,
+  tomlAssignmentSpan,
   tomlCommentLines,
   tomlInlineKey,
   tomlInlineValue,
+  tomlLineStarts,
   tomlStringModeAfter,
   withoutTrailingLineFeeds,
   type InlinePair,
@@ -239,44 +241,6 @@ const formatVibeEntryLines = (
   return fragment.split("\n").map((line) => (crlf ? `${line}\r` : line));
 };
 
-const computeLineStarts = (lines: readonly string[]): readonly number[] => {
-  const starts: number[] = [];
-  let cursor = 0;
-  for (const line of lines) {
-    starts.push(cursor);
-    cursor += line.length + 1;
-  }
-  return starts;
-};
-
-const assignmentEndLine = (
-  text: string,
-  lineStarts: readonly number[],
-  lineIndex: number,
-  equals: number,
-): {
-  readonly lineStart: number;
-  readonly valueOffset: number;
-  readonly valueEnd: number;
-  readonly statementEnd: number;
-  readonly endLine: number;
-} => {
-  const lineStart = lineStarts[lineIndex] ?? 0;
-  const valueOffset = lineStart + equals + 1;
-  const valueEnd = endOfTomlValue(text, valueOffset);
-  let statementEnd = valueEnd;
-  while (statementEnd < text.length && text[statementEnd] !== "\n")
-    statementEnd += 1;
-  const lastOffset = Math.max(statementEnd - 1, lineStart);
-  let endLine = lineIndex;
-  while (
-    endLine + 1 < lineStarts.length &&
-    (lineStarts[endLine + 1] ?? 0) <= lastOffset
-  )
-    endLine += 1;
-  return { lineStart, valueOffset, valueEnd, statementEnd, endLine };
-};
-
 interface VibeEditState {
   readonly kept: string[];
   readonly pending: string[];
@@ -382,7 +346,7 @@ const handleVibeAssignment = (
     crlf,
     state,
   } = context;
-  const span = assignmentEndLine(
+  const span = tomlAssignmentSpan(
     source,
     lineStarts,
     lineIndex,
@@ -455,7 +419,7 @@ const upsertVibeServerSection = (
   const crlf =
     source.includes("\r\n") && !source.replaceAll("\r\n", "").includes("\n");
   const lines = source.split("\n");
-  const lineStarts = computeLineStarts(lines);
+  const lineStarts = tomlLineStarts(lines);
   const state: VibeEditState = {
     kept: [],
     pending: [],

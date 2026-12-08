@@ -48,7 +48,7 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
     this.#integrity = integrity;
   }
 
-  formatMetadata(): UImageMetadata | undefined {
+  override formatMetadata(): UImageMetadata | undefined {
     return this.snapshotMetadata((header) => ({ ...header }));
   }
 

@@ -23,6 +23,7 @@ import { fileSubjectTarget } from "../../fixtures/evidenceSubject.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type SharedMcpCall } from "../../support/cli/cliFixture.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
 
 const pycContract = toolContract("inspect_python_pyc");
 const viewContract = toolContract("inspect_analysis_view");
@@ -262,13 +263,7 @@ cliTest(
     const { view_digest, ...content } = projected;
     expect(view_digest).toBe(digestCanonicalValue(content, "Analysis view"));
     const offline = await run({
-      arguments: [
-        "inspect-analysis-view",
-        JSON.stringify(request),
-        "--evidence-bundle",
-        bundle,
-        "--json",
-      ],
+      arguments: inspectViewBundleArgs(request, bundle),
     });
     expect(offline.exitCode, offline.stderr).toBe(0);
     expect(viewContract.outputSchema.parse(offline.json)).toEqual(page);

@@ -8,8 +8,11 @@ const DIGEST_BYTES = jsonValueByteLength({ view_digest: "0".repeat(64) }) - 1;
 export const VIEW_PROJECTION_BYTES = ANALYSIS_VIEW_PAGE_BYTES - DIGEST_BYTES;
 
 /** Measure a nonempty page envelope with its eventual digest, up to the page budget. */
-export const viewPageBytesWithDigest = (envelope: JsonValue): number =>
-  DIGEST_BYTES + jsonValueByteLength(envelope, VIEW_PROJECTION_BYTES);
+export const viewPageBytesWithDigest = (
+  envelope: JsonValue,
+  maxBytes = ANALYSIS_VIEW_PAGE_BYTES,
+): number =>
+  DIGEST_BYTES + jsonValueByteLength(envelope, maxBytes - DIGEST_BYTES);
 
 /** Reserve the longest coverage status and counters while measuring an unfinished page. */
 export const WIDEST_VIEW_PAGE_COVERAGE = {

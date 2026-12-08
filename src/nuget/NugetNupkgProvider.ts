@@ -7,13 +7,11 @@ import {
   projectStableArtifactFailure,
   translateArtifactFailure,
   withStableArtifactHandle,
-  selectedFileRequirement,
 } from "../resources/index.js";
 import {
   isParseLimit,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
-import { decodeLimit } from "../domain/parseFailure.js";
 import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import {
@@ -26,7 +24,10 @@ import {
 import { err, ok } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import {
+  artifactFileSizeConstraint,
+  offlineArtifactFailureDialect,
+} from "../providers/offlineArtifactFailure.js";
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 import { parseNugetNupkg } from "./NugetNupkgParser.js";
 
@@ -114,22 +115,11 @@ const nupkgFailure = (
         return undefined;
       },
       fileSize: (failure) =>
-        parseLimitConstraint(
+        artifactFileSizeConstraint(
           OPERATION,
-          "file-size",
-          decodeLimit(
-            NUGET_NUPKG_FORMAT,
-            failure.message,
-            { name: "max_file_bytes", maximum: input.max_file_bytes },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: {
-              ...nugetNupkgBudgetLimit("max_file_bytes", input.max_file_bytes),
-              ...selectedFileRequirement(failure),
-            },
-          },
+          NUGET_NUPKG_FORMAT,
+          failure,
+          nugetNupkgBudgetLimit("max_file_bytes", input.max_file_bytes),
         ),
       unclassified: (failure) =>
         new ArtifactOperationError(

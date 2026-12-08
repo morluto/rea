@@ -1,10 +1,9 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { z } from "zod";
 import {
   firmwareVectorTableSchema,
   savedFirmwareVectorTableSchema,
 } from "../firmware/firmwareVectorTable.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -13,11 +12,7 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { artifactReportContext } from "./analysisViewCoverage.js";
 import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
 
 export const firmwareVectorTableViewRequestSchema = z.strictObject({
@@ -152,21 +147,13 @@ export const projectFirmwareVectorTableView = (
     anomaly_count: r.anomalies.length,
   };
   const shared = {
-    ...viewParentIdentity(parent, "inspect_firmware_vector_table"),
-    artifact: { path: r.artifact.path, sha256: r.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, r.limitations),
+    ...artifactReportContext(parent, "inspect_firmware_vector_table", r),
     unknowns: [
       "Runtime VTOR, VBAR, VBR, or mtvec relocations, dynamic handler table rewrites, and interrupt-controller enable/priority state are not established from static table bytes alone.",
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary: context,
-      coverage: completeWithinViewCoverage(primarySlotCount(r)),
-    });
+    return completeSummaryView(shared, view, context, primarySlotCount(r));
 
   const selected =
     view.collection === "arm_entries"
@@ -188,11 +175,5 @@ export const projectFirmwareVectorTableView = (
                   )
                 : selectViewRows(r.anomalies, view, undefined, anomalyRow);
 
-  return ok({
-    ...shared,
-    kind: "firmware-vector-table" as const,
-    view,
-    vector_table: context,
-    ...selectedViewPage(view.offset, selected),
-  });
+  return selectedReportView(shared, view, { vector_table: context }, selected);
 };

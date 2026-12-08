@@ -3,6 +3,7 @@ import {
   int32LE as i32,
 } from "../native/BinaryInteger.fixture.js";
 import { createHash } from "node:crypto";
+import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { expect, it } from "vitest";
 import {
   inspectPythonPycInputSchema,
@@ -36,11 +37,7 @@ const defaults = inspectPythonPycInputSchema.parse({
   path: "/artifacts/sample.pyc",
 });
 
-const pycArtifact = (bytes: Buffer) => ({
-  path: defaults.path,
-  sha256: createHash("sha256").update(bytes).digest("hex"),
-  bytes: bytes.length,
-});
+const pycArtifact = (bytes: Buffer) => fixtureArtifact(defaults.path, bytes);
 
 const root = (report: PythonPyc) => {
   const code = report.code_objects[0];
@@ -339,6 +336,8 @@ const marshalSlice = (
   Buffer.concat([Buffer.from([flagged ? 0xba : 0x3a]), start, stop, step]);
 const marshalInt = (value: number): Buffer =>
   Buffer.concat([Buffer.from([0x69]), i32(value)]);
+const setOf = (...members: Buffer[]): Buffer =>
+  Buffer.concat([Buffer.from([0x3c]), u32(members.length), ...members]);
 const marshalFrozenset = (...members: Buffer[]): Buffer =>
   Buffer.concat([Buffer.from([0x3e]), u32(members.length), ...members]);
 const MARSHAL_NONE = Buffer.from([0x4e]);
@@ -629,12 +628,7 @@ it("reads marshal one-byte string tags as Latin-1 with Unicode identity", () => 
       Buffer.from([0xe9]),
     ]);
     const sameUnicode = marshalUnicode(Buffer.from("é", "utf8"));
-    const set = Buffer.concat([
-      Buffer.from([0x3c]),
-      u32(2),
-      encoded,
-      sameUnicode,
-    ]);
+    const set = setOf(encoded, sameUnicode);
     const report = root(parse(withConsts([encoded, set])));
     expect(report.consts[0]).toMatchObject({
       kind: "str",
@@ -1013,22 +1007,21 @@ it("reports the marshal byte length of a string constant", () => {
 });
 
 it("applies Python container rules before reporting lengths", () => {
-  const setOf = (...members: Buffer[]): Buffer =>
-    Buffer.concat([Buffer.from([0x3c]), u32(members.length), ...members]);
-  const int = (value: number): Buffer =>
-    Buffer.concat([Buffer.from([0x69]), i32(value)]);
-  expect(root(parse(withConsts([setOf(int(1), int(1))]))).consts[0]).toEqual({
+  expect(
+    root(parse(withConsts([setOf(marshalInt(1), marshalInt(1))]))).consts[0],
+  ).toEqual({
     kind: "set",
     length: 1,
   });
   expect(
-    root(parse(withConsts([setOf(Buffer.from([0x54]), int(1))]))).consts[0],
+    root(parse(withConsts([setOf(Buffer.from([0x54]), marshalInt(1))])))
+      .consts[0],
   ).toEqual({ kind: "set", length: 1 });
   expect(
     root(
       parse(
         withConsts([
-          setOf(int(1), Buffer.concat([Buffer.from([0x67]), f64(1)])),
+          setOf(marshalInt(1), Buffer.concat([Buffer.from([0x67]), f64(1)])),
         ]),
       ),
     ).consts[0],
@@ -1050,23 +1043,18 @@ it("applies Python container rules before reporting lengths", () => {
     root(parse(withConsts([setOf(sameNan, marshalRef(0))]))).consts[0],
   ).toEqual({ kind: "set", length: 1 });
   expect(
-    root(
-      parse(
-        withConsts([
-          Buffer.concat([Buffer.from([0x3e]), u32(2), int(1), int(1)]),
-        ]),
-      ),
-    ).consts[0],
+    root(parse(withConsts([marshalFrozenset(marshalInt(1), marshalInt(1))])))
+      .consts[0],
   ).toEqual({ kind: "frozenset", length: 1 });
   expect(
     root(parse(withConsts([Buffer.from([0x7b, 0x4e, 0x30])]))).consts[0],
   ).toEqual({ kind: "dict", length: 0 });
   const overwritten = Buffer.concat([
     Buffer.from([0x7b]),
-    int(1),
-    int(10),
-    int(1),
-    int(11),
+    marshalInt(1),
+    marshalInt(10),
+    marshalInt(1),
+    marshalInt(11),
     Buffer.from([0x30]),
   ]);
   expect(root(parse(withConsts([overwritten]))).consts[0]).toEqual({
@@ -1075,7 +1063,7 @@ it("applies Python container rules before reporting lengths", () => {
   });
   const complexOne = Buffer.concat([Buffer.from([0x79]), f64(1), f64(0)]);
   expect(
-    root(parse(withConsts([setOf(int(1), complexOne)]))).consts[0],
+    root(parse(withConsts([setOf(marshalInt(1), complexOne)]))).consts[0],
   ).toEqual({ kind: "set", length: 1 });
   expect(() =>
     parse(
@@ -1204,8 +1192,6 @@ it("lists a shared container's code objects once per owner and charges each copy
 });
 
 it("accepts code objects as set members and dictionary keys", () => {
-  const setOf = (...members: Buffer[]): Buffer =>
-    Buffer.concat([Buffer.from([0x3c]), u32(members.length), ...members]);
   const same = (filename: string): Buffer =>
     marshalCode("py311", { name: "f", filename, firstlineno: 3 });
   expect(
@@ -1438,8 +1424,6 @@ it("keeps one descendant list when many wrappers share a container", () => {
 });
 
 it("keeps code objects whose consts differ only by tuple shape", () => {
-  const int = (value: number): Buffer =>
-    Buffer.concat([Buffer.from([0x69]), i32(value)]);
   const code = (consts: Buffer): Buffer =>
     marshalCode("py311", {
       name: "f",
@@ -1448,12 +1432,10 @@ it("keeps code objects whose consts differ only by tuple shape", () => {
       firstlineno: 1,
       constsObject: consts,
     });
-  const frozen = Buffer.concat([
-    Buffer.from([0x3e]),
-    u32(2),
-    code(tuple([tuple([int(1), int(2)])])),
-    code(tuple([tuple([int(1)]), int(2)])),
-  ]);
+  const frozen = marshalFrozenset(
+    code(tuple([tuple([marshalInt(1), marshalInt(2)])])),
+    code(tuple([tuple([marshalInt(1)]), marshalInt(2)])),
+  );
   const report = parse(withConsts([frozen]));
   expect(root(report).consts[0]).toEqual({ kind: "frozenset", length: 2 });
   expect(report.code_objects.map((code) => code.name)).toEqual([
@@ -1512,8 +1494,6 @@ it("reports code inside a container that the code also references", () => {
 });
 
 it("keeps distinct strings that JavaScript merges through surrogates", () => {
-  const unicode = (bytes: Buffer): Buffer =>
-    Buffer.concat([Buffer.from([0x75]), u32(bytes.length), bytes]);
   const first = Buffer.from([
     0xf0, 0x90, 0x80, 0x80, 0xed, 0xa0, 0x80, 0xed, 0xb0, 0x80,
   ]);
@@ -1522,9 +1502,9 @@ it("keeps distinct strings that JavaScript merges through surrogates", () => {
   ]);
   const dict = Buffer.concat([
     Buffer.from([0x7b]),
-    unicode(first),
+    marshalUnicode(first),
     marshalCode("py311", { name: "a", qualname: "a" }),
-    unicode(second),
+    marshalUnicode(second),
     marshalCode("py311", { name: "b", qualname: "b" }),
     Buffer.from([0x30]),
   ]);
@@ -1630,8 +1610,6 @@ it("rejects negative CPython code counts and keeps them out of the schema", () =
 });
 
 it("keeps code objects whose name tables differ only by boundaries", () => {
-  const frozen = (...members: Buffer[]): Buffer =>
-    Buffer.concat([Buffer.from([0x3e]), u32(members.length), ...members]);
   const code = (
     layout: "py311" | "py38",
     fields: Parameters<typeof marshalCode>[1],
@@ -1645,7 +1623,7 @@ it("keeps code objects whose name tables differ only by boundaries", () => {
     });
   const split = parse(
     withConsts([
-      frozen(
+      marshalFrozenset(
         code("py311", { names: [] }),
         code("py311", { names: [""] }),
         code("py311", { names: ["a\0b"] }),
@@ -1663,7 +1641,7 @@ it("keeps code objects whose name tables differ only by boundaries", () => {
   const tables = parse(
     pythonPycWithCode(3439, "py38", {
       consts: [
-        frozen(
+        marshalFrozenset(
           code("py38", { varnames: ["a"], cellvars: ["b"] }),
           code("py38", { varnames: ["a", "b"] }),
           code("py38", { varnames: ["a"], freevars: ["b"] }),

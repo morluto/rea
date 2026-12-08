@@ -64,7 +64,6 @@ export class FirmwareVectorTableService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Firmware vector table provider returned malformed output or mismatched artifact identity.",
-        toParameters: (input) => input,
         validateReport: validVectorReport,
         buildEvidence: (value, identity, parameters) => {
           const selected = callerAnalysisParameters(rawInput)(parameters);

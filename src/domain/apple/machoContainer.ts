@@ -126,11 +126,7 @@ export interface MachoHeaderPrefixFacts {
 }
 
 const machoReader = (bytes: Uint8Array, littleEndian: boolean): BinaryReader =>
-  new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "Mach-O",
-  );
+  BinaryReader.fromView(bytes, littleEndian, "Mach-O");
 
 /** Parse only facts present in the observed prefix of a thin Mach-O header. */
 export const readMachoHeaderPrefixFacts = (
@@ -699,7 +695,7 @@ export const inspectFatSliceRange = (
 
 /** Validate only the identity claim after the owner has validated its range. */
 export const validateFatSliceIdentity = (
-  declaration: FatSliceDeclaration,
+  declaration: Pick<FatSliceDeclaration, "index" | "cpuType" | "cpuSubtype">,
   embedded: { readonly cpuType: number; readonly cpuSubtype: number },
 ): string | null =>
   embedded.cpuType === declaration.cpuType &&
