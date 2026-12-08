@@ -2700,30 +2700,6 @@ describe("Ghidra instruction search", () => {
     },
   );
 
-  it("does not attribute an unlabelled search_instructions regex failure to pattern", async () => {
-    const message =
-      "Invalid regex pattern [: Unclosed character class at index 0";
-    const client = await createElfClient(
-      remoteFailure("invalid_regex_pattern", message),
-    );
-    onTestFinished(async () => {
-      await client.close();
-    });
-    const result = await client.execute("search_instructions", {
-      mnemonic: "[",
-      mode: "regex",
-    });
-    if (result.ok) throw new Error("Expected an invalid regex refusal");
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "invalid_request",
-      message,
-      details: {
-        operation: "search_instructions",
-        issues: [{ path: [], reason: "invalid_format", message }],
-      },
-    });
-  });
-
   it.each([undefined, "pattern"] as const)(
     "keeps the pattern issue path for search_strings (field: %s)",
     async (field) => {

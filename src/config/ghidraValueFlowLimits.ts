@@ -1,5 +1,4 @@
 import {
-  MAXIMUM_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
   MAXIMUM_GHIDRA_VALUE_FLOW_RECORDS,
   MAXIMUM_GHIDRA_DECOMPILE_PAYLOAD_MIB,
 } from "../domain/analysisResourceLimits.js";
@@ -16,11 +15,4 @@ export const ghidraDecompilePayloadMiBSchema = positiveDecimalIntegerSchema(
   1,
   MAXIMUM_GHIDRA_DECOMPILE_PAYLOAD_MIB,
   "Expected a positive decimal MiB value",
-);
-
-/** Launch and runtime values share the bridge's Java counter bound. */
-export const ghidraInstructionSearchBudgetSchema = positiveDecimalIntegerSchema(
-  1,
-  MAXIMUM_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
-  "Expected a positive decimal integer",
 );

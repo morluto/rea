@@ -983,9 +983,24 @@ it("pages instruction-search matches, retains budget truncation and refuses malf
       name: "search_instructions",
       arguments: { immediate: "0x2a" },
     });
-    expect(JSON.stringify(parseMcpToolError(misnamed))).toContain(
-      "Use 'scalar' for an immediate value",
-    );
+    expect(parseMcpToolError(misnamed)).toMatchObject({
+      error: {
+        code: "invalid_request",
+        recovery: {
+          kind: "inspect_input_contract",
+          operation: "search_instructions",
+        },
+        details: {
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              path: ["immediate"],
+              reason: "unknown_argument",
+              expected: "scalar",
+            }),
+          ]),
+        },
+      },
+    });
     expect(inputs).toHaveLength(2);
 
     output = jsonValueSchema.parse({ ...page([], null), truncated: true });

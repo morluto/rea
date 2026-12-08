@@ -42,7 +42,7 @@ const binding = (
 };
 
 /** True when the bridge rejected a cursor for a different bound context. */
-export const isGhidraByteSearchCursorMismatch = (
+export const isGhidraSearchCursorMismatch = (
   code: string | undefined,
 ): boolean => code !== undefined && Object.hasOwn(CURSOR_BINDINGS, code);
 
@@ -57,7 +57,7 @@ export const isGhidraSearchCursorMismatchFor = (
  * contract, so the projection omits schema-repair recovery and attributes
  * the issue to the cursor. The differing component stays unknown.
  */
-export const ghidraByteSearchCursorMismatch = (
+export const ghidraSearchCursorMismatch = (
   operation: string,
   reason: string,
   options: AnalysisErrorOptions,

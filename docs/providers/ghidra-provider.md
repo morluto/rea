@@ -616,7 +616,10 @@ is true.
 `scalar` accepts decimal or `0x` hexadecimal, optionally negated, within 64
 bits. It is compared with both the signed and unsigned reading of each decoded
 `Scalar` operand object, after the optional `scalar_mask`, so `-1` matches an
-all-ones immediate of any width and `0xffffffff` matches a 32-bit one. Each
+all-ones immediate of any width and `0xffffffff` matches a 32-bit one. Only
+immediate (`Scalar`) operands match, including memory displacements such as
+the `-8` in `[rbp-8]`. Branch and call targets and RIP- or PC-relative
+addresses are address operands, not scalars, and never match. Each
 match reports the operand index and the immediate that matched. Constants built
 across instructions (`movz`/`movk`, `lui`/`addi`) or loaded from data are not
 reconstructed; use `search_bytes` for a known encoding.

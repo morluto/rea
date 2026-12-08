@@ -12,8 +12,8 @@ import { asarMaxListingBytesSchema } from "./asarListingAdmission.js";
 import {
   ghidraValueFlowCountSchema,
   ghidraDecompilePayloadMiBSchema,
-  ghidraInstructionSearchBudgetSchema,
 } from "./ghidraValueFlowLimits.js";
+import { ghidraInstructionSearchBudgetSchema } from "./ghidraInstructionSearchLimits.js";
 import {
   providerStartupTimeoutSchema,
   ghidraDecompileTimeoutSchema,

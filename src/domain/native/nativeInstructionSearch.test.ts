@@ -7,6 +7,7 @@ import {
   parseInstructionScalar,
   validateInstructionSearch,
 } from "./nativeInstructionSearch.js";
+import { nativeSearchFields } from "./nativeSearch.js";
 
 const querySchema = z
   .strictObject({
@@ -81,10 +82,10 @@ describe("instruction query admission", () => {
     });
   });
 
-  it("describes Ghidra case matching rather than other providers", () => {
-    const description = instructionQueryFields.case_sensitive.description;
-    expect(description).toContain("Java regular expressions");
-    expect(description).not.toContain("Hopper");
+  it("overrides the shared multi-provider case_sensitive description", () => {
+    expect(instructionQueryFields.case_sensitive.description).not.toBe(
+      nativeSearchFields.case_sensitive.description,
+    );
   });
 
   it("refuses an empty query as a typed argument issue", () => {

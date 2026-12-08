@@ -1926,11 +1926,10 @@ function, mnemonic, operands and bytes. Combine criteria to narrow it:
 `rea search-instructions ./program --scalar 0x5a827999 --provider ghidra`.
 
 Select `procedure` to search one function, or `start`/`end` for an inclusive
-window. Continue with `next_cursor` until `complete` is true. `truncated: true`
-means the page reached `ghidra.instruction_search_max_instructions`; continue
-with the cursor or raise that setting. Only disassembled instructions are
-searched, and a constant split across instructions is not reconstructed, so a
-missing match is not proof of absence. Follow up a match with
+window. Continue with `next_cursor` until `complete` is true; `truncated: true`
+means the instruction budget stopped the page. Only disassembled instructions
+are searched, and a constant split across instructions is not reconstructed, so
+a missing match is not proof of absence. Follow up a match with
 `inspect_native_instruction` or `analyze_function` at the returned address. See
 [Ghidra instruction search](../../providers/ghidra-provider.md#instruction-search)
 for matching and coverage semantics. This query never executes or modifies the

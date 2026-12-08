@@ -69,9 +69,9 @@ import {
   type GhidraSessionError,
 } from "./GhidraSessionError.js";
 import {
-  ghidraByteSearchCursorMismatch,
+  ghidraSearchCursorMismatch,
   isGhidraSearchCursorMismatchFor,
-} from "./GhidraByteSearchCursorFailure.js";
+} from "./GhidraSearchCursorFailure.js";
 import {
   ghidraFileOffsetOutcome,
   ghidraFileOffsetUnavailable,
@@ -282,7 +282,7 @@ const projectPrimarySessionError = (
     failure.kind === "remote" &&
     isGhidraSearchCursorMismatchFor(operation, failure.remoteCode)
   )
-    return ghidraByteSearchCursorMismatch(
+    return ghidraSearchCursorMismatch(
       operation,
       failure.message,
       context,
@@ -504,11 +504,7 @@ const projectPrimarySessionError = (
     return invalidRegexPatternError(operation, failure.message, {
       ...context,
       userMessage: failure.message,
-      ...(field !== undefined
-        ? { path: [field] }
-        : operation === "search_instructions"
-          ? { path: [] }
-          : {}),
+      ...(field !== undefined ? { path: [field] } : {}),
     });
   }
   // The bridge reports not_found only for a `document` that is not the

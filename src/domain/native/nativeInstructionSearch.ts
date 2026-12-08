@@ -64,7 +64,7 @@ export const instructionQueryFields = {
     .string()
     .optional()
     .describe(
-      "Decoded immediate operand value: decimal or 0x hexadecimal, optionally negated, within 64 bits. It matches the provider's signed or unsigned reading of an immediate, so -1 matches an all-ones immediate of any width as a signed value, and 0xffffffff matches a 32-bit all-ones immediate. Constants split across instructions are not combined.",
+      "Decoded immediate operand value: decimal or 0x hexadecimal, optionally negated, within 64 bits. It matches the provider's signed or unsigned reading of an immediate, so -1 matches an all-ones immediate of any width as a signed value, and 0xffffffff matches a 32-bit all-ones immediate. Only immediate (Scalar) operands match, including memory displacements; branch and call targets and RIP/PC-relative addresses do not. Constants split across instructions are not combined.",
     ),
   scalar_mask: z
     .string()
