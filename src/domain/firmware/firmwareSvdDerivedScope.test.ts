@@ -293,4 +293,67 @@ describe("firmwareSvdBitfields derived width and pending field scope", () => {
       "Unresolved CMSIS-SVD derivedFrom reference UART.CTRL->MISSING; preserved declared register metadata without inherited attributes.",
     ]);
   });
+
+  it("preserves cross-peripheral source register defaults across subsequent peripheral and register inheritance", () => {
+    const svd = `<device><size>32</size><peripherals>
+      <peripheral>
+        <name>P</name><baseAddress>0x40000000</baseAddress><size>64</size><access>read-only</access>
+        <registers>
+          <register><name>SRC</name><addressOffset>0x0</addressOffset><fields>
+            <field><name>LO</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>HI40</name><bitOffset>40</bitOffset><bitWidth>1</bitWidth></field>
+          </fields></register>
+        </registers>
+      </peripheral>
+      <peripheral>
+        <name>Q</name><baseAddress>0x40001000</baseAddress><size>32</size><access>read-write</access>
+        <registers>
+          <register derivedFrom="P.SRC"><name>COPY</name><addressOffset>0x0</addressOffset></register>
+          <register derivedFrom="COPY"><name>COPY2</name><addressOffset>0x8</addressOffset></register>
+          <register><name>NATIVE</name><addressOffset>0x10</addressOffset><fields>
+            <field><name>BIT0</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+          </fields></register>
+        </registers>
+      </peripheral>
+      <peripheral derivedFrom="Q">
+        <name>Z</name><baseAddress>0x40002000</baseAddress><size>16</size><access>write-only</access>
+      </peripheral>
+      <peripheral>
+        <name>X</name><baseAddress>0x40003000</baseAddress><size>32</size><access>read-write</access>
+        <registers>
+          <register derivedFrom="Z.COPY"><name>VIA_Z</name><addressOffset>0x0</addressOffset></register>
+        </registers>
+      </peripheral>
+    </peripherals></device>`;
+    const cat = parseSvdBitfieldCatalog({ svdXml: svd });
+    expect(cat.ok).toBe(true);
+    if (!cat.ok) return;
+
+    // Q.COPY, Q.COPY2, Z.COPY, and X.VIA_Z all preserve P.SRC's 64-bit read-only rules and upper HI40 field.
+    for (const addr of [
+      0x4000_1000n,
+      0x4000_1008n,
+      0x4000_2000n,
+      0x4000_3000n,
+    ]) {
+      const entry = cat.value.byAddress.get(addr);
+      expect(entry?.ambiguous).toBe(false);
+      if (entry && !entry.ambiguous) {
+        expect(entry.spec.byteWidth).toBe(8);
+        expect(entry.spec.registerAccess).toBe("read-only");
+        expect(entry.spec.fields.map((f) => f.name)).toEqual(["LO", "HI40"]);
+        expect(entry.spec.fields.map((f) => f.access)).toEqual([
+          "read-only",
+          "read-only",
+        ]);
+      }
+    }
+    // Control: Z.NATIVE (not cross-peripheral derived) still follows Z's own 16-bit write-only defaults.
+    const zNative = cat.value.byAddress.get(0x4000_2010n);
+    expect(zNative?.ambiguous).toBe(false);
+    if (zNative && !zNative.ambiguous) {
+      expect(zNative.spec.byteWidth).toBe(2);
+      expect(zNative.spec.registerAccess).toBe("write-only");
+    }
+  });
 });

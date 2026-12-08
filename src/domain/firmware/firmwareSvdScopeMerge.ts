@@ -399,8 +399,8 @@ export function* copyInheritedParentMapSteps(
       target.rebindMemo,
       rEntry,
       {
-        bitWidth: rEntry.explicitBitWidth ?? target.bitWidth,
-        regAccess: rEntry.explicitAccess ?? target.access,
+        bitWidth: rEntry.fixedBitWidth ?? target.bitWidth,
+        regAccess: rEntry.fixedAccess ?? target.access,
       },
     );
     if (!reboundRes.ok) return reboundRes.error;

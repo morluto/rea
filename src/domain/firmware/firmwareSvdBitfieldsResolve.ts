@@ -84,9 +84,11 @@ export interface ResolvedRegisterEntry {
   readonly clusterPath: readonly string[];
   readonly relOffset: bigint;
   readonly explicitBitWidth: number | null;
+  readonly fixedBitWidth: number | null;
   readonly bitWidth: number;
   readonly byteWidth: number;
   readonly explicitAccess: SvdAccessMode;
+  readonly fixedAccess: SvdAccessMode;
   readonly regAccess: SvdAccessMode;
   readonly definedMask: bigint;
   readonly maxFieldMsb: number;
@@ -198,16 +200,18 @@ function* finalizeResolvedRegisterSteps(
   const baseResolved = base.resolved;
   const explicitAccess =
     raw.ownAccess ?? baseResolved?.explicitAccess ?? raw.clusterAccess;
-  const regAccess =
+  const fixedAccess =
     explicitAccess ??
-    (base.samePeriph ? pDef.access : (baseResolved?.regAccess ?? pDef.access));
+    baseResolved?.fixedAccess ??
+    (!base.samePeriph ? (baseResolved?.regAccess ?? null) : null);
+  const regAccess = fixedAccess ?? pDef.access;
   const explicitBitWidth =
     raw.ownBitWidth ?? baseResolved?.explicitBitWidth ?? raw.clusterBitWidth;
-  const bitWidth =
+  const fixedBitWidth =
     explicitBitWidth ??
-    (base.samePeriph
-      ? pDef.bitWidth
-      : (baseResolved?.bitWidth ?? pDef.bitWidth));
+    baseResolved?.fixedBitWidth ??
+    (!base.samePeriph ? (baseResolved?.bitWidth ?? null) : null);
+  const bitWidth = fixedBitWidth ?? pDef.bitWidth;
   const byteWidth = (bitWidth + 7) >> 3;
   const merged = yield* mergeRegisterFieldsSteps(
     ctx.budget,
@@ -227,9 +231,11 @@ function* finalizeResolvedRegisterSteps(
     clusterPath: raw.clusterPath,
     relOffset: raw.relOffset,
     explicitBitWidth,
+    fixedBitWidth,
     bitWidth,
     byteWidth,
     explicitAccess,
+    fixedAccess,
     regAccess,
     definedMask: merged.value.definedMask,
     maxFieldMsb: merged.value.maxFieldMsb,
@@ -388,8 +394,8 @@ function* finishRegTaskSteps(
       ctx.rebindMemo,
       rawBase,
       {
-        bitWidth: rawBase.explicitBitWidth ?? defRes.value.bitWidth,
-        regAccess: rawBase.explicitAccess ?? defRes.value.access,
+        bitWidth: rawBase.fixedBitWidth ?? defRes.value.bitWidth,
+        regAccess: rawBase.fixedAccess ?? defRes.value.access,
       },
     );
     if (!reboundRes.ok) return reboundRes.error;
@@ -526,9 +532,11 @@ function* stepPeriphBuildSteps(
         clusterPath: r.clusterPath,
         relOffset: r.relOffset,
         explicitBitWidth,
+        fixedBitWidth: explicitBitWidth,
         bitWidth,
         byteWidth: (bitWidth + 7) >> 3,
         explicitAccess,
+        fixedAccess: explicitAccess,
         regAccess: explicitAccess ?? ctx.deviceAccess,
         definedMask: 0n,
         maxFieldMsb: -1,
