@@ -442,7 +442,10 @@ describe("TV package archive fixtures", () => {
     ] as const)
       expect(tizenSummary.config_xml?.[field]).toHaveLength(16);
     expect(tizen.config_xml?.privileges).toHaveLength(20);
-    expect(tizenView.value.limitations.join(" ")).toContain("limited to 16");
+    expect(tizenSummary).toMatchObject({
+      lists_truncated: true,
+      text_truncated: false,
+    });
     const webosView = projectWebosPackageView(
       {
         ...parent,
@@ -457,6 +460,10 @@ describe("TV package archive fixtures", () => {
     );
     expect(webosSummary.appinfo?.required_permissions).toHaveLength(16);
     expect(webosSummary.appinfo?.services).toHaveLength(16);
+    expect(webosSummary).toMatchObject({
+      lists_truncated: true,
+      text_truncated: false,
+    });
   });
 
   it("returns cancellation when Tizen parsing is aborted", async () => {
