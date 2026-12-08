@@ -1278,6 +1278,7 @@
 * reuse MCP launch budget parsers ([#18020](https://github.com/morluto/rea/issues/18020)) ([fdf5a88](https://github.com/morluto/rea/commit/fdf5a88816eb0ac0334ae3fc049a86464a4359d3))
 * reuse native dossier row selection for summary counts ([#17770](https://github.com/morluto/rea/issues/17770)) ([d771495](https://github.com/morluto/rea/commit/d77149500e2177de5d40ed482888edaee0516fe0))
 * reuse native matching page selection ([#17843](https://github.com/morluto/rea/issues/17843)) ([5c017e2](https://github.com/morluto/rea/commit/5c017e22dc3e0cf1c262111fe1c3c6e03aba7e2e))
+* reuse Node close promises in browser fixtures ([#18129](https://github.com/morluto/rea/issues/18129)) ([8be7534](https://github.com/morluto/rea/commit/8be7534ca4c60f8fae3f26fa74cf2d7d14b6cdb7))
 * reuse observed file Evidence factory ([#17940](https://github.com/morluto/rea/issues/17940)) ([a336cc7](https://github.com/morluto/rea/commit/a336cc76e2234c21acdd37466b8507fbe3ccea0e))
 * reuse OpenAPI view field masks ([#17728](https://github.com/morluto/rea/issues/17728)) ([c34e3b9](https://github.com/morluto/rea/commit/c34e3b9ade7e4cba4e9d0cb955c94ae5c091b98b))
 * reuse optional chain unwrapping in the cancellation lint rule ([#18092](https://github.com/morluto/rea/issues/18092)) ([3579fa9](https://github.com/morluto/rea/commit/3579fa96f94bebe8aee9a45b65a9914d751aad4b))
