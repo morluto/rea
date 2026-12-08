@@ -2,11 +2,7 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { ociImageLayoutSchema } from "../oci/imageLayout.js";
 import { ok } from "../result.js";
-import type { AdmittedView } from "./analysisViewShape.js";
-import {
-  createSummaryReportReader,
-  type AnalysisViewParent,
-} from "./analysisViewParent.js";
+import { createSummaryReportProjector } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
@@ -27,41 +23,34 @@ export const ociImageLayoutSummarySchema = ociImageLayoutSchema
     limitation_count: z.int().nonnegative(),
   });
 
-const readReport = createSummaryReportReader(
+/** Summarize retained OCI image-layout facts without reopening the directory. */
+export const projectOciImageLayoutView = createSummaryReportProjector(
   ociImageLayoutSchema,
   "OCI image layout Evidence supports the summary view.",
+  (parent, view, report) => {
+    return ok({
+      ...viewParentIdentity(parent, "inspect_oci_image_layout"),
+      artifact: {
+        path: report.artifact.path,
+        sha256: report.artifact.snapshot_sha256,
+      },
+      limitations: boundedViewLimitations(parent, report.limitations),
+      unknowns: [],
+      kind: "summary" as const,
+      view,
+      summary: {
+        artifact: report.artifact,
+        coverage: report.coverage,
+        index_count: report.indexes.length,
+        image_count: report.images.length,
+        blob_count: report.blobs.length,
+        finding_count: report.findings.length,
+        finding_kinds: [
+          ...new Set(report.findings.map((finding) => finding.kind)),
+        ],
+        limitation_count: report.limitations.length,
+      },
+      coverage: completeWithinViewCoverage(report.images.length),
+    });
+  },
 );
-
-/** Summarize retained OCI image-layout facts without reopening the directory. */
-export const projectOciImageLayoutView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const parsed = readReport(parent, admitted);
-  if (!parsed.ok) return parsed;
-  const { view, report } = parsed.value;
-  return ok({
-    ...viewParentIdentity(parent, "inspect_oci_image_layout"),
-    artifact: {
-      path: report.artifact.path,
-      sha256: report.artifact.snapshot_sha256,
-    },
-    limitations: boundedViewLimitations(parent, report.limitations),
-    unknowns: [],
-    kind: "summary" as const,
-    view,
-    summary: {
-      artifact: report.artifact,
-      coverage: report.coverage,
-      index_count: report.indexes.length,
-      image_count: report.images.length,
-      blob_count: report.blobs.length,
-      finding_count: report.findings.length,
-      finding_kinds: [
-        ...new Set(report.findings.map((finding) => finding.kind)),
-      ],
-      limitation_count: report.limitations.length,
-    },
-    coverage: completeWithinViewCoverage(report.images.length),
-  });
-};

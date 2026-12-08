@@ -1,9 +1,7 @@
 import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { managedFeatureInventorySchema } from "../managed/managedFeatureInventory.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import type { AdmittedView } from "./analysisViewShape.js";
-import { createSummaryReportReader } from "./analysisViewParent.js";
+import { createSummaryReportProjector } from "./analysisViewParent.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
 import { boundedList, type BoundedList } from "../boundedList.js";
 
@@ -51,94 +49,87 @@ export const managedFeatureInventorySummarySchema =
       limitation_count: count,
     });
 
-const readReport = createSummaryReportReader(
+/** Summarize a retained feature inventory without reading the assembly again. */
+export const projectManagedFeatureInventoryView = createSummaryReportProjector(
   managedFeatureInventorySchema,
   "Managed feature inventory Evidence supports the summary view.",
-);
-
-/** Summarize a retained feature inventory without reading the assembly again. */
-export const projectManagedFeatureInventoryView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const parsed = readReport(parent, admitted);
-  if (!parsed.ok) return parsed;
-  const { view, report } = parsed.value;
-  const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
-  // Kind-named enums first, then by argument sites; the sort is stable.
-  const enums = boundedList(
-    [...report.enums].sort(
-      (left, right) =>
-        Number(right.kind_name) - Number(left.kind_name) ||
-        right.argument_sites - left.argument_sites,
-    ),
-    SUMMARY_ENUMS,
-  );
-  const groups = new Map<
-    string,
-    { defined_here: boolean; sites: number; values: Set<string> }
-  >();
-  for (const argument of report.enum_arguments) {
-    const group = groups.get(argument.enum) ?? {
-      defined_here: argument.defined_here,
-      sites: 0,
-      values: new Set<string>(),
+  (parent, view, report) => {
+    const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
+    // Kind-named enums first, then by argument sites; the sort is stable.
+    const enums = boundedList(
+      [...report.enums].sort(
+        (left, right) =>
+          Number(right.kind_name) - Number(left.kind_name) ||
+          right.argument_sites - left.argument_sites,
+      ),
+      SUMMARY_ENUMS,
+    );
+    const groups = new Map<
+      string,
+      { defined_here: boolean; sites: number; values: Set<string> }
+    >();
+    for (const argument of report.enum_arguments) {
+      const group = groups.get(argument.enum) ?? {
+        defined_here: argument.defined_here,
+        sites: 0,
+        values: new Set<string>(),
+      };
+      group.sites += 1;
+      group.values.add(argument.value);
+      groups.set(argument.enum, group);
+    }
+    const ranked = boundedList(
+      [...groups].sort(([, left], [, right]) => right.sites - left.sites),
+      SUMMARY_ARGUMENT_GROUPS,
+    );
+    const guids = boundedList(report.guid_literals, SUMMARY_GUIDS);
+    const summary = {
+      artifact: report.artifact,
+      coverage: report.coverage,
+      enums: enums.items.map((entry) => ({
+        type: text.clip(entry.type),
+        kind_name: entry.kind_name,
+        member_count: entry.members.length,
+        argument_sites: entry.argument_sites,
+      })),
+      enum_count: report.enums.length,
+      enum_argument_groups: ranked.items.map(([name, group]) => ({
+        enum: text.clip(name),
+        defined_here: group.defined_here,
+        sites: group.sites,
+        distinct_values: group.values.size,
+      })),
+      enum_argument_group_count: groups.size,
+      enum_argument_count: report.enum_arguments.length,
+      guid_literals: guids.items.map(({ value, method }) => ({
+        value,
+        method: text.clip(method),
+      })),
+      guid_literal_count: report.guid_literals.length,
+      text_truncated: text.truncated,
+      limitation_count: report.limitations.length,
     };
-    group.sites += 1;
-    group.values.add(argument.value);
-    groups.set(argument.enum, group);
-  }
-  const ranked = boundedList(
-    [...groups].sort(([, left], [, right]) => right.sites - left.sites),
-    SUMMARY_ARGUMENT_GROUPS,
-  );
-  const guids = boundedList(report.guid_literals, SUMMARY_GUIDS);
-  const summary = {
-    artifact: report.artifact,
-    coverage: report.coverage,
-    enums: enums.items.map((entry) => ({
-      type: text.clip(entry.type),
-      kind_name: entry.kind_name,
-      member_count: entry.members.length,
-      argument_sites: entry.argument_sites,
-    })),
-    enum_count: report.enums.length,
-    enum_argument_groups: ranked.items.map(([name, group]) => ({
-      enum: text.clip(name),
-      defined_here: group.defined_here,
-      sites: group.sites,
-      distinct_values: group.values.size,
-    })),
-    enum_argument_group_count: groups.size,
-    enum_argument_count: report.enum_arguments.length,
-    guid_literals: guids.items.map(({ value, method }) => ({
-      value,
-      method: text.clip(method),
-    })),
-    guid_literal_count: report.guid_literals.length,
-    text_truncated: text.truncated,
-    limitation_count: report.limitations.length,
-  };
-  const omissionNotice = (
-    { items, omitted }: BoundedList<unknown>,
-    what: string,
-  ) =>
-    omitted > 0
-      ? [
-          `The summary lists ${String(items.length)} of ${String(items.length + omitted)} ${what}; inspect parent Evidence ${parent.evidenceId} for the rest.`,
-        ]
-      : [];
-  const required = [
-    ...omissionNotice(enums, "enums"),
-    ...omissionNotice(ranked, "enum argument groups"),
-    ...omissionNotice(guids, "GUID literals"),
-    ...text.truncationNotice(parent.evidenceId),
-  ];
-  return artifactSummaryView(parent, view, {
-    operation: "inventory_managed_features",
-    summary,
-    examined: summary.enum_count,
-    reportLimitations: report.limitations,
-    requiredLimitations: required,
-  });
-};
+    const omissionNotice = (
+      { items, omitted }: BoundedList<unknown>,
+      what: string,
+    ) =>
+      omitted > 0
+        ? [
+            `The summary lists ${String(items.length)} of ${String(items.length + omitted)} ${what}; inspect parent Evidence ${parent.evidenceId} for the rest.`,
+          ]
+        : [];
+    const required = [
+      ...omissionNotice(enums, "enums"),
+      ...omissionNotice(ranked, "enum argument groups"),
+      ...omissionNotice(guids, "GUID literals"),
+      ...text.truncationNotice(parent.evidenceId),
+    ];
+    return artifactSummaryView(parent, view, {
+      operation: "inventory_managed_features",
+      summary,
+      examined: summary.enum_count,
+      reportLimitations: report.limitations,
+      requiredLimitations: required,
+    });
+  },
+);
