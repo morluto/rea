@@ -161,11 +161,15 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
               "romfs file data extends past available image bytes.",
           );
         } else if (item.size !== null && !declaredBytes.tryCharge(item.size)) {
+          // Report the whole image's need so a retry at that value admits it;
+          // an incomplete walk leaves the complete need unknown.
           terminalFailure = artifactReaderLimitFailure(
             "artifact_limits.expanded_bytes",
             declaredBytes.maximum,
             "bytes",
-            declaredBytes.used + item.size,
+            image.complete && image.stoppedBy === undefined
+              ? romfsDeclaredFileBytes(image.entries)
+              : undefined,
           );
           limitations.push(terminalFailure.message);
           break;
@@ -209,6 +213,14 @@ const toReaderEntry = (
   ...(item.linkTarget === undefined ? {} : { linkTarget: item.linkTarget }),
   formatMetadata: item.metadata,
 });
+
+const romfsDeclaredFileBytes = (entries: readonly RomfsEntry[]): number => {
+  let total = 0;
+  for (const item of entries)
+    if (item.kind === "file" && !item.truncated && item.size !== null)
+      total += item.size;
+  return total;
+};
 
 const asReaderFailure = (failure: Error): ArtifactReaderFailure =>
   failure instanceof ArtifactReaderFailure

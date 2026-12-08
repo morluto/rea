@@ -183,6 +183,30 @@ describe("RomfsArtifactReader boundaries", () => {
     expect(admitted).toHaveLength(2);
   });
 
+  it("reports the complete expanded_bytes need, not the first refused prefix", async () => {
+    const path = await writeBoundaryImage(
+      buildRomfsImage({
+        includeRootDotEntries: false,
+        entries: [
+          { kind: "file", name: "a.bin", content: Buffer.alloc(64, 0x41) },
+          { kind: "file", name: "b.bin", content: Buffer.alloc(64, 0x42) },
+          { kind: "file", name: "c.bin", content: Buffer.alloc(64, 0x43) },
+        ],
+      }).bytes,
+    );
+
+    await expect(readBoundary(path, 100)).rejects.toMatchObject({
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 100,
+        required_value: 192,
+      },
+    });
+
+    const admitted = await readBoundary(path, 192);
+    expect(admitted).toHaveLength(3);
+  });
+
   it("keeps entries before a cyclic pointer and rejects truncated superblocks", async () => {
     const built = buildRomfsImage({
       includeRootDotEntries: false,
