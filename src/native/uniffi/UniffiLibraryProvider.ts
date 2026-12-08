@@ -22,7 +22,7 @@ import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js"
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
 import {
-  artifactFileSizeConstraint,
+  artifactFileSizeConstraintFor,
   offlineArtifactFailureDialect,
 } from "../../providers/offlineArtifactFailure.js";
 
@@ -81,13 +81,12 @@ const failureFor = (
             recovery(input, parameter, required),
           );
         },
-        fileSize: (failure) =>
-          artifactFileSizeConstraint(
-            OPERATION,
-            UNIFFI_LIBRARY_FORMAT,
-            failure,
+        fileSize: artifactFileSizeConstraintFor(
+          OPERATION,
+          UNIFFI_LIBRARY_FORMAT,
+          () =>
             uniffiLibraryBudgetLimit("max_file_bytes", input.max_file_bytes),
-          ),
+        ),
       }),
     ),
     input.path,
