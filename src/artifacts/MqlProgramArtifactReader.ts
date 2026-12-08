@@ -1,3 +1,4 @@
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import type { MqlProgramMetadata } from "../domain/formatMetadata/mqlProgramMetadata.js";
 import {
@@ -118,10 +119,7 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
           OPAQUE_ENTRY,
         ]),
       ),
-      coverage: {
-        status: layout.limitations.length === 0 ? "complete" : "unknown",
-        limitations: [...layout.limitations],
-      },
+      coverage: readerCoverageFromLimitations([...layout.limitations]),
       formatMetadata: layout.metadata,
     };
   }
