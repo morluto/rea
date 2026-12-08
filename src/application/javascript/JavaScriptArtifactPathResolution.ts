@@ -15,6 +15,7 @@ import {
   admitsCanonicalPathSyntax,
   hasScheme,
   htmlUrlText,
+  isDirectoryPathForm,
   looksExternal,
   percentDecodeUrlPath,
   stripQueryAndFragment,
@@ -1156,7 +1157,7 @@ const resolveLegacyEsmSubpath = (
   if (typeof decoded !== "string") return decoded;
   const candidate = confineCandidate(decoded);
   if (typeof candidate !== "string") return candidate;
-  if (urlPathIsDirectory(url.pathname))
+  if (isDirectoryPathForm(url.pathname))
     return unresolvedCandidate("rejected", [
       `ESM package subpath ${JSON.stringify(input.declaredPath)} has URL directory form; directory imports are unsupported and no exact-file, package main or index lookup was attempted.`,
     ]);
@@ -1408,7 +1409,7 @@ const exactUrlPathCandidate = (
   candidate: string | CandidateResolution,
   kind: "HTML" | "URL" | "module URL",
 ): string | CandidateResolution => {
-  if (typeof candidate !== "string" || !urlPathIsDirectory(declared))
+  if (typeof candidate !== "string" || !isDirectoryPathForm(declared))
     return candidate;
   const confined = confineCandidate(candidate);
   if (typeof confined !== "string") return confined;
@@ -1416,14 +1417,6 @@ const exactUrlPathCandidate = (
     `The ${kind} reference resolves to directory ${confined || "."}, not an exact selected application file.`,
   ]);
 };
-
-/** Whether a URL path retains directory form after dot-segment normalization. */
-const urlPathIsDirectory = (path: string): boolean =>
-  path.endsWith("/") ||
-  path.endsWith("/.") ||
-  path.endsWith("/..") ||
-  path === "." ||
-  path === "..";
 
 const confineCandidate = (candidate: string): string | CandidateResolution => {
   const normalized = normalizeJoinedLogicalPath(candidate);
@@ -1552,8 +1545,7 @@ const resolveCandidate = (
 const commonJsDirectoryRequest = (input: ResolveArtifactPathInput): boolean =>
   input.context === "module-specifier" &&
   input.moduleKind === "require" &&
-  (input.declaredPath.endsWith("/") ||
-    /(?:^|\/)\.{1,2}$/u.test(input.declaredPath));
+  isDirectoryPathForm(input.declaredPath);
 
 const resolveDirectory = (
   input: ResolveArtifactPathInput,
