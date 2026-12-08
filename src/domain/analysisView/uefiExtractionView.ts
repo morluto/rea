@@ -1,10 +1,10 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
 import { namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
 import { boundedList } from "../boundedList.js";
 import { evidenceSubjectTarget } from "../evidence.js";
-import { ok } from "../result.js";
 import {
   ffsTypeNameSchema,
   guidSchema,
@@ -12,11 +12,7 @@ import {
   type UefiExtractResult,
 } from "../uefi/uefiFirmwareAnalysis.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   createAnalysisViewResultReader,
   parentArtifactPath,
@@ -27,7 +23,11 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { indexedRow, selectViewRows } from "./selectViewRows.js";
+import {
+  indexedRow,
+  matchingViewFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const extraction = uefiResultSchemas.extract_uefi_firmware;
 const fileRecord = extraction.shape.files.element;
@@ -87,7 +87,6 @@ export const uefiExtractionViewRequestSchema = z.discriminatedUnion(
 );
 type UefiExtractionView = z.output<typeof uefiExtractionViewRequestSchema>;
 type FilesView = Extract<UefiExtractionView, { collection: "files" }>;
-type GapsView = Extract<UefiExtractionView, { collection: "gaps" }>;
 
 const fileRow = fileRecord.extend(sourceIndex);
 export const uefiExtractionViewItemsSchema = z.union([
@@ -200,14 +199,6 @@ const fileFilter = (view: FilesView) =>
         );
       };
 
-const gapFilter = (view: GapsView) => {
-  const kinds = view.gap_kinds;
-  return kinds === undefined
-    ? undefined
-    : (gap: UefiExtractResult["extraction_gaps"][number]) =>
-        kinds.includes(gap.kind);
-};
-
 const selectedRows = (
   view: UefiExtractionView,
   r: UefiExtractResult,
@@ -222,12 +213,7 @@ const selectedRows = (
       const order = (index.bySize ??= r.files
         .map((_, i) => i)
         .sort((a, b) => r.files[b]!.size - r.files[a]!.size || a - b));
-      return selectViewRows(
-        order,
-        view,
-        matches === undefined ? undefined : (i) => matches(r.files[i]!),
-        (i) => indexedRow(r.files[i]!, i),
-      );
+      return selectViewRows(r.files, view, matches, indexedRow, order);
     }
     case "derivations":
       return selectViewRows(r.derivations, view, undefined, indexedRow);
@@ -235,7 +221,7 @@ const selectedRows = (
       return selectViewRows(
         r.extraction_gaps,
         view,
-        gapFilter(view),
+        matchingViewFields([["kind", view.gap_kinds]]),
         indexedRow,
       );
   }
@@ -272,18 +258,16 @@ export const projectUefiExtractionView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: extractionSummary(r, index),
-      coverage: completeWithinViewCoverage(r.files.length),
-    });
-  return ok({
-    ...shared,
-    kind: "uefi-extraction" as const,
+      extractionSummary(r, index),
+      r.files.length,
+    );
+  return selectedReportView(
+    shared,
     view,
-    uefi_extraction: index.context,
-    ...selectedViewPage(view.offset, selectedRows(view, r, index)),
-  });
+    { uefi_extraction: index.context },
+    selectedRows(view, r, index),
+  );
 };

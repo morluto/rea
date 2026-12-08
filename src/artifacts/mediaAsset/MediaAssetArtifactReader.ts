@@ -81,10 +81,6 @@ export class MediaAssetArtifactReader extends PositionalArtifactReader<MediaAsse
     this.#limits = limits;
   }
 
-  formatMetadata(): MediaAssetMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<MediaAssetMetadata>> {

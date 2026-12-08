@@ -338,6 +338,45 @@ export const endOfTomlValue = (text: string, start: number): number => {
   return cursor;
 };
 
+export const tomlLineStarts = (lines: readonly string[]): readonly number[] => {
+  const starts: number[] = [];
+  let cursor = 0;
+  for (const line of lines) {
+    starts.push(cursor);
+    cursor += line.length + 1;
+  }
+  return starts;
+};
+
+export const tomlAssignmentSpan = (
+  text: string,
+  lineStarts: readonly number[],
+  lineIndex: number,
+  equals: number,
+): {
+  readonly lineStart: number;
+  readonly valueOffset: number;
+  readonly valueEnd: number;
+  readonly statementEnd: number;
+  readonly endLine: number;
+} => {
+  const lineStart = lineStarts[lineIndex] ?? 0;
+  const valueOffset = lineStart + equals + 1;
+  const valueEnd = endOfTomlValue(text, valueOffset);
+  let statementEnd = valueEnd;
+  while (statementEnd < text.length && text[statementEnd] !== "\n")
+    statementEnd += 1;
+  const lastOffset = Math.max(statementEnd - 1, lineStart);
+  let endLine = lineIndex;
+  // Statements advance through the source; only inspect their own lines.
+  while (
+    endLine + 1 < lineStarts.length &&
+    (lineStarts[endLine + 1] ?? 0) <= lastOffset
+  )
+    endLine += 1;
+  return { lineStart, valueOffset, valueEnd, statementEnd, endLine };
+};
+
 export const endOfContainer = (text: string, open: number): number => {
   const closers: string[] = [text[open] === "{" ? "}" : "]"];
   let index = open + 1;
@@ -733,12 +772,7 @@ const upsertTomlServerSection = (
     source.includes("\r\n") && !source.replaceAll("\r\n", "").includes("\n");
   const text = source;
   const lines = text.split("\n");
-  const lineStarts: number[] = [];
-  let cursor = 0;
-  for (const line of lines) {
-    lineStarts.push(cursor);
-    cursor += line.length + 1;
-  }
+  const lineStarts = tomlLineStarts(lines);
   const kept: string[] = [];
   // Blank lines held until the next statement shows whether they belong to a
   // removed REA table. Comments are user text and are never held.
@@ -787,20 +821,8 @@ const upsertTomlServerSection = (
     }
     const assignment = parseAssignment(line);
     if (assignment !== undefined) {
-      const lineStart = lineStarts[lineIndex] ?? 0;
-      const valueOffset = lineStart + assignment.equals + 1;
-      const valueEnd = endOfTomlValue(text, valueOffset);
-      let statementEnd = valueEnd;
-      while (statementEnd < text.length && text[statementEnd] !== "\n")
-        statementEnd += 1;
-      const lastOffset = Math.max(statementEnd - 1, lineStart);
-      let endLine = lineIndex;
-      // Statements advance through the source; only inspect their own lines.
-      while (
-        endLine + 1 < lineStarts.length &&
-        (lineStarts[endLine + 1] ?? 0) <= lastOffset
-      )
-        endLine += 1;
+      const { lineStart, valueOffset, valueEnd, statementEnd, endLine } =
+        tomlAssignmentSpan(text, lineStarts, lineIndex, assignment.equals);
       if (skipping) {
         discardPending();
         appendLines(tomlCommentLines(text.slice(lineStart, statementEnd)));
@@ -980,22 +1002,23 @@ export const serializeCodexConfiguration = (
     tomlServerEntry(document, PRODUCT_IDENTITY.mcpServerKey),
     "toml",
   );
-  return tomlTextHolds(edited, document) ? edited : stringifyToml(document);
+  return tomlTextHolds(edited, document, withoutEmptyServerTable)
+    ? edited
+    : stringifyToml(document);
 };
 
-const tomlTextHolds = (
+/** Check what the proposed edit preserves after applying the caller's normalization. */
+export const tomlTextHolds = (
   text: string,
   document: Record<string, unknown>,
+  normalize: (document: Record<string, unknown>) => Record<string, unknown>,
 ): boolean => {
   try {
     return clientConfigurationValuesEqual(
-      withoutEmptyServerTable(
-        clientConfigurationRecordSchema.parse(parseClientToml(text)),
-      ),
-      withoutEmptyServerTable(document),
+      normalize(clientConfigurationRecordSchema.parse(parseClientToml(text))),
+      normalize(document),
     );
   } catch (cause: unknown) {
-    // An unparsable edit is rejected in favor of the full rewrite.
     void cause;
     return false;
   }

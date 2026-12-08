@@ -5,13 +5,12 @@ import type { Logger } from "pino";
 import { createPcapAnalysisService } from "../application/ProviderOperationServices.js";
 import { createPcapAnalysisProvider } from "../composition/pcap.js";
 import { PCAP_TOOL_CONTRACTS } from "../contracts/pcap/pcapToolContracts.js";
-import type { PcapOperation } from "../domain/pcap/pcapAnalysis.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import {
   analyzeWithService,
   inspectWithService,
-  type EvidenceInspectionService,
+  bindProviderInspection,
 } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
@@ -27,11 +26,7 @@ export const registerPcapCommands = (
 ): void => {
   const pcap = createPcapAnalysisService(provider);
   // Each command releases the shared provider's tools when it finishes.
-  const service =
-    (operation: PcapOperation) => (): EvidenceInspectionService => ({
-      inspect: (input, options) => pcap.execute(operation, input, options),
-      close: () => provider.close(),
-    });
+  const service = bindProviderInspection(pcap, provider);
   registerContractCommand(
     cli,
     logger,

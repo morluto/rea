@@ -1,4 +1,10 @@
 import type { z } from "zod";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  ownedView,
+  type AdmittedView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
 import type { AnalysisInputError } from "../analysisErrorCore.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { evidenceLocalTarget, type Evidence } from "../evidence.js";
@@ -92,6 +98,28 @@ export const createAnalysisViewResultReader = <Value>(parser: {
     const frozen = freezeOwnedJsonTreeSnapshot(normalized.data) as Value;
     checked.set(source, frozen);
     return ok(frozen);
+  };
+};
+
+/** Admit a summary and read its retained report before projecting it. */
+export const createSummaryReportProjector = <
+  Report,
+  Output extends Result<unknown, AnalysisError>,
+>(
+  parser: Parameters<typeof createAnalysisViewResultReader<Report>>[0],
+  unsupportedMessage: string,
+  project: (
+    parent: AnalysisViewParent,
+    view: SummaryAnalysisView,
+    report: Report,
+  ) => Output,
+) => {
+  const read = createAnalysisViewResultReader(parser);
+  return (parent: AnalysisViewParent, admitted: AdmittedView) => {
+    const view = ownedView<SummaryAnalysisView>(admitted, "summary");
+    if (view === undefined) return invalidAnalysisView(unsupportedMessage);
+    const parsed = read(parent);
+    return parsed.ok ? project(parent, view, parsed.value) : parsed;
   };
 };
 

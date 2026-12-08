@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { crc32, gzipSync } from "node:zlib";
 
+import { writeTarChecksum } from "../artifacts/tar/tar.fixture.js";
 import { inspectDebPackageInputSchema } from "../domain/deb/debPackage.js";
 import { projectDebPackageView } from "../domain/analysisView/debPackageView.js";
 import {
@@ -1115,10 +1116,7 @@ it("ignores the prefix region of GNU tar headers", async () => {
     const header = member.subarray(0, 512);
     header.write("ustar  \0", 257, "latin1");
     header.write("15020342231\0", 345, "latin1");
-    header.write("        ", 148);
-    let sum = 0;
-    for (const byte of header) sum += byte;
-    header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
+    writeTarChecksum(header);
     return member;
   };
   const tar = Buffer.concat([
@@ -1284,10 +1282,7 @@ const withHeaderField = (
   const copy = Buffer.from(member);
   const header = copy.subarray(0, 512);
   header.set(bytes, offset);
-  header.write("        ", 148);
-  let sum = 0;
-  for (const byte of header) sum += byte;
-  header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
+  writeTarChecksum(header);
   return copy;
 };
 

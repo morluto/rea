@@ -8,6 +8,7 @@ import type {
 } from "./machoEncryption.js";
 import {
   validateFatSliceIdentity,
+  type FatSliceDeclaration,
   type FatSliceRangeFailure,
 } from "./machoContainer.js";
 import {
@@ -108,11 +109,9 @@ export const readMachoEncryption = async (
   return { status: "parsed", slices };
 };
 
-type FatDeclaration = Parameters<typeof validateFatSliceIdentity>[0];
-
 /** A FAT row whose own range cannot be read: unsupported layouts stay unknown. */
 const unread = (
-  declaration: FatDeclaration,
+  declaration: FatSliceDeclaration,
   failure: FatSliceRangeFailure,
 ): MachoSliceEncryption => {
   const status = failure.kind === "unsupported" ? "unknown" : "malformed";
@@ -135,7 +134,7 @@ const readSlice = async (
   slice: {
     readonly offset: number;
     readonly size: number;
-    readonly fat: FatDeclaration | null;
+    readonly fat: FatSliceDeclaration | null;
   },
   budget: MappingBudget,
 ): Promise<MachoSliceEncryption> => {

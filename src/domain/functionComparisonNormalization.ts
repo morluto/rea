@@ -1,3 +1,4 @@
+import { appendToMapList } from "./appendToMapList.js";
 import { hasStableNativeSymbol } from "./native/nativeSymbol.js";
 import { canonicalJson } from "./comparisonSemantics.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
@@ -94,9 +95,8 @@ export const normalizeCfg = (
   const ordered = parsed.sort((left, right) =>
     left.start < right.start ? -1 : left.start > right.start ? 1 : 0,
   );
-  if (new Set(ordered.map(({ start }) => start)).size !== ordered.length)
-    return null;
   const indices = new Map(ordered.map(({ start }, index) => [start, index]));
+  if (indices.size !== ordered.length) return null;
   if (entry.space !== space || !indices.has(entry.offset)) return null;
   const graph = [];
   for (const { block, start, end } of ordered) {
@@ -247,13 +247,8 @@ const swiftLiteralSites = (snapshot: FunctionSnapshot) => {
   for (const literal of snapshot.dossier.swift_string_literals ?? []) {
     const key = site(literal.source_address, literal.registers);
     if (key === null) continue;
-    values.set(
-      key,
-      [
-        ...(values.get(key) ?? []),
-        canonicalJson([literal.value, literal.representation]),
-      ].sort(compareUnicodeCodePoints),
-    );
+    const value = canonicalJson([literal.value, literal.representation]);
+    appendToMapList(values, key, value);
   }
   const complete = swiftLiteralCoverage(snapshot) === "complete";
   return { values, complete };

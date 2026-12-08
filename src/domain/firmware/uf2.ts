@@ -1,3 +1,4 @@
+import { hexWord as hex32 } from "../../kernel/hexWord.js";
 import { readUint32At } from "../binaryContainer.js";
 import { boundedList, describeBoundedList } from "../boundedList.js";
 import type { Uf2Metadata } from "../formatMetadata/firmwareMetadata.js";
@@ -7,7 +8,11 @@ import {
   type ArenaRun,
   type RunConflict,
 } from "./addressRuns.js";
-import type { RegionDecodeFailure, RegionDecoder } from "./regionDecoder.js";
+import {
+  regionFileSizeLimit,
+  type RegionDecodeFailure,
+  type RegionDecoder,
+} from "./regionDecoder.js";
 import { UF2_FAMILY_REGISTRY, uf2FamilyName } from "./uf2Families.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
 
@@ -96,9 +101,6 @@ const magicFault = (block: Uint8Array): string | undefined =>
       ? "end magic number does not match"
       : undefined;
 
-const hex32 = (value: number): string =>
-  `0x${value.toString(16).padStart(8, "0")}`;
-
 const familyText = (familyId: number | null): string => {
   if (familyId === null) return "no familyID";
   const name = uf2FamilyName(familyId);
@@ -119,15 +121,8 @@ export const hasUf2Block = (prefix: Uint8Array): boolean =>
 export const createUf2Decoder = (
   fileBytes: number,
 ): Result<RegionDecoder<Uf2Image>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= UF2_MAX_FILE_BYTES
-    ? ok(new StreamingUf2Decoder(fileBytes))
-    : err({
-        kind: "limit",
-        boundary: "file-size",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(UF2_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
-      });
+  regionFileSizeLimit(fileBytes, UF2_MAX_FILE_BYTES) ??
+  ok(new StreamingUf2Decoder(fileBytes));
 
 /** Absent numbers, and groups whose numbers appear at unequal address counts. */
 const numberingFacts = (groups: Iterable<NumberingGroup>): NumberingFacts => {

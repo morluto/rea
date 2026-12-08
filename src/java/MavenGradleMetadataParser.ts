@@ -303,16 +303,7 @@ const parseMavenDependencies = <
     };
   });
 
-const metadataArtifact = (artifact: MavenGradleMetadata["artifact"]) => {
-  const { path, sha256, bytes } = artifact;
-  return { path, sha256, bytes };
-};
-
-const parsePom = (
-  xml: string,
-  artifact: MavenGradleMetadata["artifact"],
-  limits: MavenGradleReportLimits,
-): MavenGradleMetadata => {
+const parsePom = (xml: string, limits: MavenGradleReportLimits) => {
   const limitations: string[] = [...BASE_LIMITATIONS];
   // Maven applies XML 1.0 end-of-line handling to property and coordinate text.
   const parsed = parseXmlDocumentWithinNodeLimit(xml, {
@@ -430,8 +421,7 @@ const parsePom = (
       "Packaging was not declared; Maven would default to jar, but that default was not applied.",
     );
   return {
-    artifact: metadataArtifact(artifact),
-    format: "maven-pom",
+    format: "maven-pom" as const,
     coordinates,
     parent,
     properties,
@@ -439,7 +429,6 @@ const parsePom = (
     dependency_management,
     gradle: null,
     unresolved: unresolved.finish(),
-    coverage: { status: "complete", examined_bytes: artifact.bytes },
     limitations,
   };
 };
@@ -486,11 +475,7 @@ const parseGradleDependency = <
   };
 };
 
-const parseGradle = (
-  source: string,
-  artifact: MavenGradleMetadata["artifact"],
-  limits: MavenGradleReportLimits,
-): MavenGradleMetadata => {
+const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
   const json = parseJsonWithDuplicatePolicy(source, "reject");
   if (!json.ok) {
     if (json.duplicate !== undefined)
@@ -644,8 +629,7 @@ const parseGradle = (
     });
   }
   return {
-    artifact: metadataArtifact(artifact),
-    format: "gradle-module",
+    format: "gradle-module" as const,
     coordinates,
     parent: null,
     properties: [],
@@ -658,7 +642,6 @@ const parseGradle = (
       variants: gradleVariants,
     },
     unresolved: unresolved.finish(),
-    coverage: { status: "complete", examined_bytes: artifact.bytes },
     limitations,
   };
 };
@@ -699,11 +682,21 @@ export const parseMavenGradleMetadata = (
   if (bytes.length === 0) throw malformedMetadata("Selected file is empty.");
   const source = decodeMetadataText(bytes);
   const trimmed = source.trimStart();
+  let report: ReturnType<typeof parsePom> | ReturnType<typeof parseGradle>;
   if (trimmed.startsWith("{") || trimmed.startsWith("["))
-    return parseGradle(source, artifact, limits);
-  if (opensLikeXml(trimmed) || trimmed.startsWith("<"))
-    return parsePom(source, artifact, limits);
-  throw unsupportedMetadata(
-    "Selected file is not a Maven POM or Gradle module-metadata document.",
-  );
+    report = parseGradle(source, limits);
+  else if (opensLikeXml(trimmed) || trimmed.startsWith("<"))
+    report = parsePom(source, limits);
+  else
+    throw unsupportedMetadata(
+      "Selected file is not a Maven POM or Gradle module-metadata document.",
+    );
+  const { limitations, ...metadata } = report;
+  const { path, sha256, bytes: examined_bytes } = artifact;
+  return {
+    artifact: { path, sha256, bytes: examined_bytes },
+    ...metadata,
+    coverage: { status: "complete", examined_bytes },
+    limitations,
+  };
 };

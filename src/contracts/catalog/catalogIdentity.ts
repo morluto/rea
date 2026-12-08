@@ -128,14 +128,19 @@ export const digestCatalogProjection = (value: unknown): string =>
   sha256Hex(canonicalJson(value));
 
 /** Digests of the presented tool and prompt catalog. */
-const digestPresentedCatalogs = (
-  catalog: ReturnType<typeof presentToolCatalog>,
+const digestCatalogs = (
+  catalog: ReturnType<typeof createToolCatalog>,
   prompts: ReturnType<typeof createPromptCatalog>,
   outputSchemaProfile: McpOutputSchemaProfile,
+  compactPresentation?: CompactInputSchemaPresentation,
 ) => {
+  const presentation = advertisedToolPresentation(
+    outputSchemaProfile,
+    compactPresentation,
+  );
   const tools = canonicalJson({
     output_schema_profile: outputSchemaProfile,
-    catalog,
+    catalog: presentToolCatalog(catalog, presentation),
   });
   const promptCatalog = canonicalJson(prompts);
   // RFC 8785 writes an object as its members in key order, each value in its
@@ -148,21 +153,6 @@ const digestPresentedCatalogs = (
     combined_sha256: sha256Hex(combined),
   } as const;
 };
-
-const digestCatalogs = (
-  catalog: ReturnType<typeof createToolCatalog>,
-  prompts: ReturnType<typeof createPromptCatalog>,
-  compactPresentation: CompactInputSchemaPresentation,
-  outputSchemaProfile: McpOutputSchemaProfile,
-) =>
-  digestPresentedCatalogs(
-    presentToolCatalog(
-      catalog,
-      advertisedToolPresentation(outputSchemaProfile, compactPresentation),
-    ),
-    prompts,
-    outputSchemaProfile,
-  );
 
 /**
  * Catalog digests over the given tool contracts. Exported so tests can prove
@@ -180,8 +170,8 @@ export const createCatalogDigests = (
   digestCatalogs(
     createToolCatalog(sortByName(contracts)),
     createPromptCatalog(promptContracts),
-    compactPresentation,
     outputSchemaProfile,
+    compactPresentation,
   );
 
 /** Build-time identities share schema conversion across both output profiles. */
@@ -192,18 +182,8 @@ export const createCatalogDigestProfiles = (
   const catalog = createToolCatalog(sortByName(contracts));
   const prompts = createPromptCatalog(promptContracts);
   return {
-    off: digestCatalogs(
-      catalog,
-      prompts,
-      COMPACT_INPUT_SCHEMA_PRESENTATION,
-      "off",
-    ),
-    compact: digestCatalogs(
-      catalog,
-      prompts,
-      COMPACT_INPUT_SCHEMA_PRESENTATION,
-      "compact",
-    ),
+    off: digestCatalogs(catalog, prompts, "off"),
+    compact: digestCatalogs(catalog, prompts, "compact"),
   };
 };
 

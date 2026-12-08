@@ -1,5 +1,8 @@
 import { completeCapture } from "../../../src/domain/browserCompleteness.fixture.js";
-import { webPageInspectionSchema } from "../../../src/domain/browserObservationSchemas.js";
+import {
+  webPageInspectionSchema,
+  type WebPageInspection,
+} from "../../../src/domain/browserObservationSchemas.js";
 import { createWebTextArtifact } from "../../../src/domain/webContentArtifact.js";
 
 export interface WebPageScriptFixture {
@@ -11,12 +14,66 @@ export interface WebPageScriptFixture {
   language?: string | null;
 }
 
+export const buildWebPageInspection = (
+  report: Pick<
+    WebPageInspection,
+    | "browser"
+    | "target"
+    | "capture_window"
+    | "completeness"
+    | "scripts"
+    | "network"
+    | "console"
+    | "limitations"
+  >,
+): WebPageInspection =>
+  webPageInspectionSchema.parse({
+    ...report,
+    frames: [],
+    dom: {
+      total_nodes: 0,
+      node_value_length_unit: "utf16-code-units",
+      nodes: [],
+    },
+    accessibility: {
+      total_nodes: 0,
+      text_capture: {
+        status: "not_approved",
+        retained_bytes: 0,
+        excluded_fields: 0,
+      },
+      nodes: [],
+    },
+    resources: [],
+    workers: [],
+    metadata: {
+      responses: [],
+      dom_urls: [],
+      agent_hints: [],
+      excluded_dom_urls: 0,
+      headers_allowlisted: true,
+    },
+    storage: {
+      origin: report.target.origin,
+      usage_bytes: null,
+      quota_bytes: null,
+      local_storage_keys: [],
+      session_storage_keys: [],
+      indexed_db_names: [],
+      cache_names: [],
+      content_fingerprints: [],
+      fingerprint_algorithm: "sha256",
+      fingerprints_complete: false,
+      values_redacted: true,
+    },
+  });
+
 const origin = "https://app.example.test";
 
 export const createWebPageInspection = (
   scripts: readonly WebPageScriptFixture[],
 ) =>
-  webPageInspectionSchema.parse({
+  buildWebPageInspection({
     browser: {
       product: "Fake Chrome",
       protocol_version: "1.3",
@@ -42,21 +99,6 @@ export const createWebPageInspection = (
       status: "attach_limited",
       conditions: ["attach_limited"],
       attach_limited_sections: ["network_requests"],
-    },
-    frames: [],
-    dom: {
-      total_nodes: 0,
-      node_value_length_unit: "utf16-code-units",
-      nodes: [],
-    },
-    accessibility: {
-      total_nodes: 0,
-      text_capture: {
-        status: "not_approved",
-        retained_bytes: 0,
-        excluded_fields: 0,
-      },
-      nodes: [],
     },
     scripts: {
       total: scripts.length,
@@ -89,7 +131,6 @@ export const createWebPageInspection = (
         }),
       ),
     },
-    resources: [],
     network: {
       requests: [],
       websocket_connections: [],
@@ -100,27 +141,6 @@ export const createWebPageInspection = (
       events: [],
       coverage_started_at: "2026-07-14T00:00:00.000Z",
       prior_activity_available: false,
-    },
-    workers: [],
-    metadata: {
-      responses: [],
-      dom_urls: [],
-      agent_hints: [],
-      excluded_dom_urls: 0,
-      headers_allowlisted: true,
-    },
-    storage: {
-      origin,
-      usage_bytes: null,
-      quota_bytes: null,
-      local_storage_keys: [],
-      session_storage_keys: [],
-      indexed_db_names: [],
-      cache_names: [],
-      content_fingerprints: [],
-      fingerprint_algorithm: "sha256",
-      fingerprints_complete: false,
-      values_redacted: true,
     },
     limitations: [],
   });
