@@ -532,17 +532,17 @@ const declarationsByKind: {
    * placement: the image's name, index and data position are layout.
    */
   "fit-image": {
-    declaration: (metadata) => ({
-      type: metadata.type,
-      arch: metadata.arch,
-      os: metadata.os,
-      compression: metadata.compression,
-      load: metadata.load,
-      entry: metadata.entry,
-      image_data: metadata.image_data,
-      cipher_present: metadata.cipher_present,
-      cipher_algo: metadata.cipher_algo,
-    }),
+    ...declaredFields(
+      "type",
+      "arch",
+      "os",
+      "compression",
+      "load",
+      "entry",
+      "image_data",
+      "cipher_present",
+      "cipher_algo",
+    ),
     unreadable: (metadata) => metadata.unreadable_fields,
   },
 };

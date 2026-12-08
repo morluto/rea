@@ -163,11 +163,7 @@ export const androidSparseUnsupportedMajor = (major: number): string =>
 
 /** Little-endian field reader; callers check each structure's length first. */
 const fields = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    FORMAT,
-  );
+  BinaryReader.fromView(bytes, true, FORMAT);
 
 const hexBytes = (bytes: Uint8Array): string =>
   Buffer.from(bytes.subarray(0, UNDECODED_HEX_BYTES)).toString("hex");

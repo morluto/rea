@@ -34,7 +34,10 @@ import {
   type SvdTreeBudgets,
 } from "./firmwareSvdDim.js";
 import { expandSvdRegisterTree } from "./firmwareSvdRegisterTree.js";
-import { readSvdDeviceElement } from "./firmwareSvdXml.js";
+import {
+  createSvdExpansionCharge,
+  readSvdDeviceElement,
+} from "./firmwareSvdXml.js";
 
 export interface SvdRegisterDescriptor {
   readonly name: string | null;
@@ -371,24 +374,11 @@ export const parseSvdPeripheralMap = (
     });
   }
 
-  const expandedBudget = new Budget(maxExpandedChars);
-  const chargeExpandedChars = (
-    chars: number,
-  ): SvdPeripheralParseError | null => {
-    const required = expandedBudget.used + chars;
-    if (!expandedBudget.tryCharge(chars)) {
-      return decodeLimit(
-        "cmsis-svd",
-        `CMSIS-SVD peripheral, address-block, and register expansion exceeded max_svd_expanded_chars (${String(maxExpandedChars)}).`,
-        {
-          name: "max_svd_expanded_chars",
-          maximum: maxExpandedChars,
-          required,
-        },
-      );
-    }
-    return null;
-  };
+  const chargeExpandedChars = createSvdExpansionCharge(
+    maxExpandedChars,
+    () =>
+      `CMSIS-SVD peripheral, address-block, and register expansion exceeded max_svd_expanded_chars (${String(maxExpandedChars)}).`,
+  );
   const stepsBudget =
     maxExpansionSteps !== undefined ? new Budget(maxExpansionSteps) : null;
   const chargeExpansionSteps: SvdStepCharger = (

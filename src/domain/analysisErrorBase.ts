@@ -707,6 +707,7 @@ import type {
   InspectSignature,
 } from "./native/nativeInspection.js";
 import type { NativeUiObservationResult } from "./native/nativeUiObservation.js";
+import type { WindowsProcessSamplingResult } from "./native/windowsProcessSampling.js";
 import type { BinaryLayout } from "./native/binaryLayout.js";
 import type {
   RecordedCrash,
@@ -804,6 +805,7 @@ export type AnalysisPartialObservation =
   | HardwareReconstructionPartialObservation
   | UefiPartialObservation
   | NativeUiObservationResult
+  | WindowsProcessSamplingResult
   | InspectSignature
   | InspectMacho
   | InspectPlist

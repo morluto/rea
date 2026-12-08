@@ -8,7 +8,7 @@ import {
   type AndroidManifestComponent,
 } from "../android/androidManifestComponents.js";
 import type { JsonValue } from "../jsonValue.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
 import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
@@ -23,12 +23,12 @@ import {
   boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
   ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
   analysisViewPageTooLarge,
-  analysisViewInputError,
+  invalidAnalysisViewOperation,
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
@@ -143,15 +143,8 @@ export const projectAndroidPackageView = (
       "Android package Evidence supports summary, manifest and component views.",
     );
   if (parent.operation !== "inspect_android_package")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "operation"],
-          reason: "invalid_value",
-          message:
-            "Android package views require inspect_android_package Evidence.",
-        },
-      ]),
+    return invalidAnalysisViewOperation(
+      "Android package views require inspect_android_package Evidence.",
     );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
@@ -312,13 +305,7 @@ export const projectAndroidPackageView = (
   );
   if (!selectedRows.ok) return tooLarge();
 
-  const { rows: items, total, byte_limited } = selectedRows.value;
-  const result = {
-    ...envelope,
-    items,
-    byte_limited,
-    coverage: pageViewCoverage(view.offset, items.length, total),
-  };
+  const result = byteBoundedItemsPage(envelope, selectedRows.value);
   return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
     ? tooLarge()
     : ok(result);

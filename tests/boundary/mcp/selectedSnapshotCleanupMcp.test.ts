@@ -2,7 +2,6 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseAnalysisSnapshot } from "../../../src/domain/analysisSnapshot.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
@@ -11,6 +10,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   createSessionMcpHarness,
+  readInventory,
   type SessionMcpHarness,
 } from "./sessionMcpHarness.js";
 
@@ -115,10 +115,7 @@ it("retains a selected snapshot descriptor through MCP cleanup discovery and sam
       dev: selectedIdentity.dev,
       ino: selectedIdentity.ino,
     });
-    const pending = toolContract("binary_session").outputSchema.parse(
-      (await mcp.callTool({ name: "binary_session", arguments: {} }))
-        .structuredContent,
-    );
+    const pending = await readInventory(mcp);
     expect(pending.result).toMatchObject({
       open: false,
       cleanup_pending: true,
@@ -144,10 +141,7 @@ it("retains a selected snapshot descriptor through MCP cleanup discovery and sam
     });
     expect(recovered.isError, JSON.stringify(recovered.content)).not.toBe(true);
     expect(retained.handle.fd).toBe(-1);
-    const cleared = toolContract("binary_session").outputSchema.parse(
-      (await mcp.callTool({ name: "binary_session", arguments: {} }))
-        .structuredContent,
-    );
+    const cleared = await readInventory(mcp);
     expect(cleared.result).toMatchObject({
       open: false,
       cleanup_pending: false,

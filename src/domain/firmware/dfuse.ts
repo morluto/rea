@@ -1,3 +1,4 @@
+import { hexWord as hex32 } from "../../kernel/hexWord.js";
 import { boundedList, describeBoundedList } from "../boundedList.js";
 import { crc32 } from "node:zlib";
 
@@ -5,6 +6,7 @@ import type { DfuSeMetadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
 import {
   createBufferedRegionDecoder,
+  regionFileSizeLimit,
   type RegionDecodeFailure,
   type RegionDecoder,
 } from "./regionDecoder.js";
@@ -68,9 +70,6 @@ const startsWith = (
   signature: readonly number[],
 ): boolean => signature.every((byte, index) => bytes[offset + index] === byte);
 
-const hex32 = (value: number): string =>
-  `0x${value.toString(16).padStart(8, "0")}`;
-
 /** Whether the leading bytes begin a DfuSe version 1 image. */
 export const hasDfuSePrefix = (prefix: Uint8Array): boolean =>
   startsWith(prefix, 0, SIGNATURE) && prefix[5] === DFUSE_VERSION;
@@ -99,15 +98,8 @@ export const isDfuSeFile = (
 export const createDfuSeDecoder = (
   fileBytes: number,
 ): Result<RegionDecoder<DfuSeImage>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= DFUSE_MAX_FILE_BYTES
-    ? ok(createBufferedRegionDecoder(fileBytes, parseDfuSe))
-    : err({
-        kind: "limit",
-        boundary: "file-size",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(DFUSE_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
-      });
+  regionFileSizeLimit(fileBytes, DFUSE_MAX_FILE_BYTES) ??
+  ok(createBufferedRegionDecoder(fileBytes, parseDfuSe));
 
 /** The DFU suffix CRC: CRC-32 without the final inversion, over every byte before dwCRC. */
 const dfuCrc = (bytes: Uint8Array): number => ~crc32(bytes) >>> 0;

@@ -151,31 +151,15 @@ const DOCUMENTATION_EXTENSIONS = new Set([
 
 const DOCUMENTATION_FILENAMES = new Set([
   "readme",
-  "readme.md",
-  "readme.markdown",
-  "readme.txt",
   "changelog",
-  "changelog.md",
-  "changes.md",
-  "history.md",
-  "news.md",
   "license",
-  "license.md",
-  "license.txt",
   "copying",
-  "copying.md",
   "authors",
-  "authors.md",
   "contributing",
-  "contributing.md",
   "code_of_conduct",
-  "code_of_conduct.md",
   "security",
-  "security.md",
   "support",
-  "support.md",
   "faq",
-  "faq.md",
 ]);
 
 const GENERATED_DIRECTORY_NAMES = new Set([
@@ -264,45 +248,33 @@ const DOCUMENTATION_DIRECTORY_NAMES = new Set([
   "man",
 ]);
 
-const filenameIsTest = (filename: string): boolean => {
-  const lower = filename.toLowerCase();
-  if (lower.includes(".test.") || lower.includes(".spec.")) return true;
-  if (lower.startsWith("test_") || lower.startsWith("spec_")) return true;
-  if (lower.endsWith("_test") || lower.endsWith("_spec")) return true;
-  const stem = basenameParts(lower).base;
+const filenameIsTest = (filename: string, stem: string): boolean => {
+  if (filename.includes(".test.") || filename.includes(".spec.")) return true;
+  if (filename.startsWith("test_") || filename.startsWith("spec_")) return true;
+  if (filename.endsWith("_test") || filename.endsWith("_spec")) return true;
   return stem.endsWith("_test") || stem.endsWith("_spec");
 };
 
 const filenameIsGenerated = (filename: string): boolean => {
-  const lower = filename.toLowerCase();
-  if (lower.endsWith(".min.js") || lower.endsWith(".min.css")) return true;
-  if (lower.endsWith(".map")) return true;
-  if (lower.endsWith(".lock")) return true;
-  if (lower.endsWith(".d.ts")) return true;
-  if (lower.endsWith(".d.mts")) return true;
-  if (lower.endsWith(".d.cts")) return true;
+  if (filename.endsWith(".min.js") || filename.endsWith(".min.css"))
+    return true;
+  if (filename.endsWith(".map")) return true;
+  if (filename.endsWith(".lock")) return true;
+  if (filename.endsWith(".d.ts")) return true;
+  if (filename.endsWith(".d.mts")) return true;
+  if (filename.endsWith(".d.cts")) return true;
   return false;
 };
 
 const basenameParts = (filename: string): { base: string; ext: string } => {
   const lastDot = filename.lastIndexOf(".");
-  if (lastDot <= 0) return { base: filename, ext: "" };
-  return { base: filename.slice(0, lastDot), ext: filename.slice(lastDot + 1) };
-};
-
-/** A JavaScript suffix may itself be the complete basename, as in `.MJS`. */
-const sourceExtension = (filename: string): string => {
-  const { ext } = basenameParts(filename);
-  return ext === "" &&
-    filename.startsWith(".") &&
-    isJavaScriptSourcePath(filename)
-    ? filename.slice(1)
-    : ext;
-};
-
-const basenameMatch = (filename: string, set: ReadonlySet<string>): boolean => {
-  const lower = filename.toLowerCase();
-  return set.has(lower);
+  const base = lastDot > 0 ? filename.slice(0, lastDot) : filename;
+  // A JavaScript suffix may itself be the complete basename, as in `.MJS`.
+  const ext =
+    lastDot > 0 || (lastDot === 0 && isJavaScriptSourcePath(filename))
+      ? filename.slice(lastDot + 1)
+      : "";
+  return { base, ext };
 };
 
 const isPathUnderAny = (
@@ -325,7 +297,7 @@ export const detectReferenceSourceLanguage = (path: string): string | null => {
   if (lower === "dockerfile" || lower.startsWith("dockerfile."))
     return "Dockerfile";
 
-  const extension = sourceExtension(filename);
+  const { ext: extension } = basenameParts(filename);
   if (extension === "C") return "C++";
   if (extension === "M") return "Objective-C++";
   const suffix = extension.toLowerCase();
@@ -367,11 +339,7 @@ export const classifyReferenceSourcePath = (
       classifications.add("source");
   }
 
-  if (classifications.size === 0) {
-    if (filename === "license" || filename === "copying")
-      classifications.add("documentation");
-    else classifications.add("unknown");
-  }
+  if (classifications.size === 0) classifications.add("unknown");
 
   return [...classifications].sort();
 };
@@ -398,15 +366,14 @@ const addFilenameClassifications = (
   filename: string,
   classifications: Set<ReferenceSourceClassification>,
 ): void => {
-  const extension = sourceExtension(filename).toLowerCase();
-  if (filenameIsTest(filename)) classifications.add("test");
+  const { base, ext: extension } = basenameParts(filename);
+  if (filenameIsTest(filename, base)) classifications.add("test");
   if (filenameIsGenerated(filename)) classifications.add("generated");
-  if (basenameMatch(filename, MANIFEST_FILENAMES))
-    classifications.add("manifest");
-  if (basenameMatch(filename, CONFIG_FILENAMES)) classifications.add("config");
+  if (MANIFEST_FILENAMES.has(filename)) classifications.add("manifest");
+  if (CONFIG_FILENAMES.has(filename)) classifications.add("config");
   if (DOCUMENTATION_EXTENSIONS.has(extension))
     classifications.add("documentation");
-  if (DOCUMENTATION_FILENAMES.has(filename.toLowerCase()))
+  if (DOCUMENTATION_FILENAMES.has(filename))
     classifications.add("documentation");
   if (CODE_LANGUAGE_BY_EXTENSION.has(extension)) classifications.add("source");
 };
