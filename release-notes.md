@@ -2374,6 +2374,7 @@
 * share artifact cancellation promise barriers ([#18082](https://github.com/morluto/rea/issues/18082)) ([6a112ee](https://github.com/morluto/rea/commit/6a112eed45f3960199f9311f366a6b5737f6ae06))
 * share artifact entry and coverage collection ([#16937](https://github.com/morluto/rea/issues/16937)) ([f97e823](https://github.com/morluto/rea/commit/f97e823e7d4cc5ad008001b2447c2ac0a9568366))
 * share artifact producer fault fixtures ([#18036](https://github.com/morluto/rea/issues/18036)) ([d43c463](https://github.com/morluto/rea/commit/d43c463bb41f90c325274dd18725ef90afe7c595))
+* share big-endian fixture integer encoding ([#18098](https://github.com/morluto/rea/issues/18098)) ([2d66ca0](https://github.com/morluto/rea/commit/2d66ca03865fbd9411b7bf6953493f53c1015c01))
 * share browser scenario completeness fixtures ([#17951](https://github.com/morluto/rea/issues/17951)) ([e65864f](https://github.com/morluto/rea/commit/e65864f22c3a9a6e3a727a659b69c51ecb4e552f))
 * share CDP clock reply fixture ([#17746](https://github.com/morluto/rea/issues/17746)) ([4d1d785](https://github.com/morluto/rea/commit/4d1d7857ff1f6b74bf196883aa214cd169eb2217))
 * share CDP frame-tree sequence fixtures ([#17695](https://github.com/morluto/rea/issues/17695)) ([5d33f12](https://github.com/morluto/rea/commit/5d33f12faa41202a30cad4b7a79a3000d89b3a09))
