@@ -1,7 +1,7 @@
 import { createExpressionUnwrapper, findBinding } from "../bindings.mjs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveImportSource } from "./import-source.mjs";
+import { resolveImportSource, scriptSourceKey } from "./import-source.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const fixtureModule = resolve(root, "tests/fixtures/temporaryDirectory");
@@ -63,10 +63,8 @@ export default {
             : member.property.name
           : (definition.node.imported.name ?? definition.node.imported.value),
         module:
-          resolveImportSource(filename, specifier)?.replace(
-            /\.(?:[cm]?[jt]s)$/u,
-            "",
-          ) ?? specifier,
+          scriptSourceKey(resolveImportSource(filename, specifier)) ??
+          specifier,
       };
     };
     const fixtureRoot = (raw, seen = new Set()) => {
