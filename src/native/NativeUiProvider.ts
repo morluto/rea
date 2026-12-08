@@ -1,3 +1,5 @@
+import { retryNativeRuntimeCleanup } from "./retryNativeRuntimeCleanup.js";
+import { NativeOperationQueue } from "./NativeOperationQueue.js";
 import type { NativeUiToolName } from "../contracts/native/nativeToolContracts.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -86,7 +88,7 @@ export class NativeUiProvider implements AnalysisProvider {
 
 class NativeUiClient implements AnalysisClient {
   readonly #pendingRuntimes = new Set<NativeUiHelperRuntime>();
-  #tail: Promise<void> = Promise.resolve();
+  readonly #operations = new NativeOperationQueue();
   #closed = false;
 
   constructor(
@@ -158,8 +160,8 @@ class NativeUiClient implements AnalysisClient {
   }
 
   close(): Promise<Result<null, AnalysisError>> {
-    return this.#serialize(async () => {
-      const failures = await this.#retryCleanup();
+    return this.#operations.run(async () => {
+      const failures = await retryNativeRuntimeCleanup(this.#pendingRuntimes);
       if (failures.length > 0)
         return err(this.#cleanupFailure(failures, "close_binary"));
       this.#closed = true;
@@ -172,7 +174,7 @@ class NativeUiClient implements AnalysisClient {
     parameters: Readonly<Record<string, JsonValue>>,
     signal?: AbortSignal,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
-    return this.#serialize(async () => {
+    return this.#operations.run(async () => {
       if (this.#closed)
         return err(
           new AnalysisCapabilityUnavailableError(
@@ -181,7 +183,9 @@ class NativeUiClient implements AnalysisClient {
             "Native UI provider client is closed",
           ),
         );
-      const earlierCleanupFailures = await this.#retryCleanup();
+      const earlierCleanupFailures = await retryNativeRuntimeCleanup(
+        this.#pendingRuntimes,
+      );
       if (earlierCleanupFailures.length > 0)
         return err(this.#cleanupFailure(earlierCleanupFailures, operation));
       const deadline = readNativeDeadline(
@@ -264,33 +268,6 @@ class NativeUiClient implements AnalysisClient {
         interruption.dispose();
       }
     });
-  }
-
-  #serialize<Value>(operation: () => Promise<Value>): Promise<Value> {
-    const call = this.#tail.then(operation, operation);
-    this.#tail = call.then(
-      () => undefined,
-      () => undefined,
-    );
-    return call;
-  }
-
-  async #retryCleanup(): Promise<
-    Array<{ readonly runtime: NativeUiHelperRuntime; readonly cause: unknown }>
-  > {
-    const failures: Array<{
-      readonly runtime: NativeUiHelperRuntime;
-      readonly cause: unknown;
-    }> = [];
-    for (const runtime of this.#pendingRuntimes) {
-      try {
-        await runtime.close();
-        this.#pendingRuntimes.delete(runtime);
-      } catch (cause: unknown) {
-        failures.push({ runtime, cause });
-      }
-    }
-    return failures;
   }
 
   #cleanupFailure(

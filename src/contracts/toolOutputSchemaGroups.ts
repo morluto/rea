@@ -423,8 +423,9 @@ export const nativeOutputSchemas = {
   capture_native_ui_scenario: evidenceResultOf(nativeUiResultSchema),
   sample_windows_process: evidenceResultOf(windowsProcessSamplingResultSchema),
   observe_native_calls: evidenceResultOf(nativeCallObservationResultSchema),
-  inspect_macho: evidenceResultOf(
-    z.union([inspectMachoSchema, machoSummaryViewResultSchema]),
+  inspect_macho: analysisDetailOutputSchemaOf(
+    inspectMachoSchema,
+    machoSummaryViewResultSchema,
   ),
   inspect_signature: evidenceResultOf(inspectSignatureSchema),
   inspect_plist: evidenceResultOf(inspectPlistSchema),
@@ -434,23 +435,17 @@ export const nativeOutputSchemas = {
 
 /** Exact Evidence schemas for provider-neutral artifact graph operations. */
 export const artifactOutputSchemas = {
-  inspect_artifact: evidenceResultOf(
-    z.union([
-      artifactInspectionResultSchema,
-      artifactInventorySummaryViewResultSchema,
-    ]),
+  inspect_artifact: analysisDetailOutputSchemaOf(
+    artifactInspectionResultSchema,
+    artifactInventorySummaryViewResultSchema,
   ),
-  extract_artifact: evidenceResultOf(
-    z.union([
-      artifactExtractionResultSchema,
-      artifactExtractionSummaryViewResultSchema,
-    ]),
+  extract_artifact: analysisDetailOutputSchemaOf(
+    artifactExtractionResultSchema,
+    artifactExtractionSummaryViewResultSchema,
   ),
-  decode_interface_builder: evidenceResultOf(
-    z.union([
-      interfaceBuilderAnalysisSchema,
-      interfaceBuilderSummaryViewResultSchema,
-    ]),
+  decode_interface_builder: analysisDetailOutputSchemaOf(
+    interfaceBuilderAnalysisSchema,
+    interfaceBuilderSummaryViewResultSchema,
   ),
   inspect_keyed_archive: evidenceResultOf(keyedArchiveResultSchema),
   inspect_asset_catalog: evidenceResultOf(appleAssetCatalogResultSchema),
@@ -459,17 +454,13 @@ export const artifactOutputSchemas = {
 
 /** Exact Evidence schema for execution-free managed static analysis. */
 export const managedOutputSchemas = {
-  inspect_managed_artifact: evidenceResultOf(
-    z.union([
-      managedArtifactInspectionSchema,
-      managedArtifactSummaryViewResultSchema,
-    ]),
+  inspect_managed_artifact: analysisDetailOutputSchemaOf(
+    managedArtifactInspectionSchema,
+    managedArtifactSummaryViewResultSchema,
   ),
-  inspect_managed_members: evidenceResultOf(
-    z.union([
-      managedMemberInspectionSchema,
-      managedMemberSummaryViewResultSchema,
-    ]),
+  inspect_managed_members: analysisDetailOutputSchemaOf(
+    managedMemberInspectionSchema,
+    managedMemberSummaryViewResultSchema,
   ),
   inspect_managed_native_boundaries: evidenceResultOf(
     managedNativeBoundaryInspectionSchema,
@@ -588,11 +579,9 @@ export const sessionOutputSchemas = {
   compare_process_captures: evidenceResultOf(processCaptureComparisonSchema),
   compare_artifacts: evidenceResultOf(artifactComparisonResultSchema),
   compare_functions: evidenceResultOf(functionComparisonResultSchema),
-  match_native_functions: evidenceResultOf(
-    z.union([
-      nativeFunctionMatchingSchema,
-      nativeFunctionMatchingSummaryViewResultSchema,
-    ]),
+  match_native_functions: analysisDetailOutputSchemaOf(
+    nativeFunctionMatchingSchema,
+    nativeFunctionMatchingSummaryViewResultSchema,
   ),
   compare_bundles: evidenceResultOf(bundleComparisonResultSchema),
   find_changed_behavior: evidenceResultOf(changedBehaviorResultSchema),

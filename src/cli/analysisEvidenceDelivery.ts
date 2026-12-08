@@ -12,6 +12,7 @@ import { recordCliDeliveredEvidence } from "./cliResultControls.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
 import {
   isImmutableEvidence,
+  indexEvidenceById,
   parseEvidence,
   withEvidenceCallerInputPath,
   type Evidence,
@@ -869,11 +870,10 @@ const prepareDeliveredEvidence = async (
       delivered: selected,
     });
   const records = [
-    ...new Map(
-      [...(input.sourceEvidence ?? []), ...inspectionSources.value].map(
-        (record) => [record.evidence_id, record],
-      ),
-    ).values(),
+    ...indexEvidenceById([
+      ...(input.sourceEvidence ?? []),
+      ...inspectionSources.value,
+    ]).values(),
   ];
   // Sealed records already carry authentication; mutable producers still need
   // the writer's allocation admission before publication.

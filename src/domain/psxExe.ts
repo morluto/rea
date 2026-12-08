@@ -140,11 +140,7 @@ export const parsePsxExe = (
       { offset: 0, field: "header" },
     );
   // The length was checked above, so every field read stays in range.
-  const reader = new BinaryReader(
-    Buffer.from(header.buffer, header.byteOffset, header.byteLength),
-    true,
-    PSX_EXE_FORMAT,
-  );
+  const reader = BinaryReader.fromView(header, true, PSX_EXE_FORMAT);
   const word = (at: number): number => reader.u32(at);
   const limitations: string[] = [];
 

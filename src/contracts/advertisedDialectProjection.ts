@@ -7,7 +7,7 @@ import {
   ADVERTISED_DESCRIPTION_MAX_CHARACTERS,
 } from "./advertisedDialect.js";
 import { projectPortablePattern } from "./portablePattern.js";
-import { mergeAllOf } from "./advertisedAllOf.js";
+import { isStringList, mergeAllOf } from "./advertisedAllOf.js";
 
 // The one projection from a self-contained (reference-free) input schema into
 // the portable advertised dialect declared in `advertisedDialect.ts`. Every
@@ -26,9 +26,6 @@ export interface AdvertisedDialectProjection {
   /** The root description, then sentences for constraints the schema omits. */
   readonly guidance: readonly string[];
 }
-
-const isStringList = (value: unknown): value is readonly string[] =>
-  Array.isArray(value) && value.every((item) => typeof item === "string");
 
 const literalType = (value: unknown): string | undefined => {
   if (typeof value === "string") return "string";

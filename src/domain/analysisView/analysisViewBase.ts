@@ -1,3 +1,5 @@
+import { evidenceSubjectTarget } from "../evidence.js";
+import { invalidAnalysisViewSubject } from "./analysisViewErrors.js";
 import { z } from "zod";
 import { ok } from "../result.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
@@ -59,6 +61,21 @@ export const viewPageVariants = <
   kind: z.ZodLiteral<Kind>,
   ...pages: Pages
 ) => z.object({ kind }).passthrough().pipe(z.union(pages));
+
+/** Require the recorded local subject and retain its artifact identity. */
+export const subjectContext = <Operation extends string>(
+  parent: AnalysisViewParent,
+  operation: Operation,
+  missingSubject: string,
+) => {
+  const subject = evidenceSubjectTarget(parent.subject);
+  if (subject === undefined) return invalidAnalysisViewSubject(missingSubject);
+  return ok({
+    ...viewParentIdentity(parent, operation),
+    artifact: { path: subject.path, sha256: subject.sha256 },
+    limitations: boundedViewLimitations(parent),
+  });
+};
 
 /** Publish one complete report summary with its retained view context. */
 export const completeSummaryView = <Context extends object, Summary>(

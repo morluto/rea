@@ -1,4 +1,4 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import {
   goBinarySchema,
@@ -18,9 +18,8 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
-  boundedViewLimitations,
+  artifactReportContext,
   boundedViewMessages,
-  completeWithinViewCoverage,
   selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -197,8 +196,7 @@ export const projectGoBinaryView = (
   const unknowns = goBinaryUnknowns(report);
   const stringLiterals = report.string_literals;
   const shared = {
-    ...viewParentIdentity(parent, "inspect_go_binary"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
+    ...artifactReportContext(parent, "inspect_go_binary", report),
     source_coverage: {
       build_info_available: info !== null,
       module_parse_complete: info?.module.complete ?? null,
@@ -210,7 +208,6 @@ export const projectGoBinaryView = (
             ? ("truncated" as const)
             : ("complete" as const),
     },
-    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: boundedViewMessages(
       unknowns.values,
       parent.evidenceId,
@@ -226,48 +223,42 @@ export const projectGoBinaryView = (
       const { items, ...facts } = stringLiterals;
       stringSummary = { ...facts, available_count: items.length };
     }
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        bytes: report.artifact.bytes,
-        format: report.format,
-        architecture: report.architecture,
-        bits: report.bits,
-        byte_order: report.byte_order,
-        ...(report.selected_slice === undefined
-          ? {}
-          : { selected_slice: report.selected_slice }),
-        build_info:
-          info === null
-            ? null
-            : {
-                header_offset: info.header_offset,
-                encoding: info.encoding,
-                go_version: info.go_version,
-                version_location: info.version_location,
-                module_location: info.module_location,
-                module: {
-                  path: info.module.path,
-                  main: info.module.main,
-                  complete: info.module.complete,
-                  available_counts: {
-                    dependencies: info.module.dependencies.length,
-                    settings: info.module.settings.length,
-                    unparsed_lines: info.module.unparsed_lines.length,
-                    unparsed_line_bytes_base64:
-                      info.module.unparsed_line_bytes_base64.length,
-                  },
+    return completeSummaryView(shared, view, {
+      bytes: report.artifact.bytes,
+      format: report.format,
+      architecture: report.architecture,
+      bits: report.bits,
+      byte_order: report.byte_order,
+      ...(report.selected_slice === undefined
+        ? {}
+        : { selected_slice: report.selected_slice }),
+      build_info:
+        info === null
+          ? null
+          : {
+              header_offset: info.header_offset,
+              encoding: info.encoding,
+              go_version: info.go_version,
+              version_location: info.version_location,
+              module_location: info.module_location,
+              module: {
+                path: info.module.path,
+                main: info.module.main,
+                complete: info.module.complete,
+                available_counts: {
+                  dependencies: info.module.dependencies.length,
+                  settings: info.module.settings.length,
+                  unparsed_lines: info.module.unparsed_lines.length,
+                  unparsed_line_bytes_base64:
+                    info.module.unparsed_line_bytes_base64.length,
                 },
               },
-        ...(stringSummary === undefined
-          ? {}
-          : {
-              string_literals: stringSummary,
-            }),
-      },
-      coverage: completeWithinViewCoverage(1),
+            },
+      ...(stringSummary === undefined
+        ? {}
+        : {
+            string_literals: stringSummary,
+          }),
     });
   }
   const indices = filterSet(view.indices);

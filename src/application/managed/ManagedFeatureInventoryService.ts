@@ -7,7 +7,7 @@ import {
   managedFeatureInventorySchema,
 } from "../../domain/managed/managedFeatureInventory.js";
 import type { Result } from "../../domain/result.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
+import { observedFileEvidenceFor } from "../observedFileEvidence.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inventory_managed_features";
@@ -32,7 +32,6 @@ export class ManagedFeatureInventoryService {
         provider: this.provider,
         invalidOutputMessage:
           "Managed feature inventory provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path &&
           report.enums.reduce(
@@ -42,8 +41,7 @@ export class ManagedFeatureInventoryService {
             report.enum_arguments.length +
             report.guid_literals.length <=
             parameters.max_entries,
-        buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(value, identity, OPERATION, parameters),
+        buildEvidence: observedFileEvidenceFor(OPERATION),
       },
       rawInput,
       options,

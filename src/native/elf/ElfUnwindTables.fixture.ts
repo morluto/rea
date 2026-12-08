@@ -1,5 +1,7 @@
+import { alignTo } from "../../domain/elfRecords.fixture.js";
 import {
   write16,
+  write64,
   writeWrapped32 as write32,
 } from "../BinaryInteger.fixture.js";
 /** Hand-assembled ELF images with .eh_frame CIE/FDE records and .eh_frame_hdr. */
@@ -255,9 +257,6 @@ class Writer {
   }
 }
 
-const alignTo = (value: number, alignment: number): number =>
-  Math.ceil(value / alignment) * alignment;
-
 const writeWord = (
   bytes: Buffer,
   offset: number,
@@ -265,12 +264,8 @@ const writeWord = (
   bits: 32 | 64,
   little: boolean,
 ): void => {
-  if (bits === 64) {
-    if (little) bytes.writeBigUInt64LE(BigInt(value), offset);
-    else bytes.writeBigUInt64BE(BigInt(value), offset);
-    return;
-  }
-  write32(bytes, offset, value, little);
+  if (bits === 64) write64(bytes, offset, value, little);
+  else write32(bytes, offset, value, little);
 };
 
 interface BuiltFrame {

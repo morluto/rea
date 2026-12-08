@@ -1,5 +1,6 @@
+import { appendToMapList } from "../../../domain/appendToMapList.js";
 import { captureBudgets } from "../CaptureBudgets.js";
-import { strictUtf8Decoder } from "../../../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../../../domain/strictUtf8.js";
 import { err, ok, type Result } from "../../../domain/result.js";
 import {
   createFileRegistry,
@@ -83,8 +84,6 @@ const numericScalars: Readonly<Record<NumericScalarType, NumericScalar>> = {
 // Descriptor custom options and future fields remain opaque identity facts.
 const descriptorEquality = { registry: createRegistry(), unknown: true };
 
-/** Descriptor strings are protobuf field data, including any initial U+FEFF. */
-const descriptorUtf8 = strictUtf8Decoder("preserve");
 const readDescriptorSet = (bytes: Uint8Array): FileDescriptorSet => {
   const encoding = getTextEncoding();
   // The SDK has no per-fromBinary text-decoder option. Scope its encoding
@@ -92,7 +91,8 @@ const readDescriptorSet = (bytes: Uint8Array): FileDescriptorSet => {
   // leave different encoding semantics installed for another SDK consumer.
   configureTextEncoding({
     ...encoding,
-    decodeUtf8: (value) => descriptorUtf8.decode(value),
+    // Descriptor strings are field data, including any initial U+FEFF.
+    decodeUtf8: (value) => decodeStrictUtf8(value, "preserve"),
   });
   try {
     return fromBinary(FileDescriptorSetSchema, bytes, {
@@ -383,12 +383,8 @@ export class ProtobufSchema implements WireSchema {
           if (names === undefined) {
             this.budget.charge(desc.enum.values.length * 256);
             const indexed = new Map<string, string[]>();
-            for (const item of desc.enum.values) {
-              const number = String(item.number);
-              const aliases = indexed.get(number) ?? [];
-              aliases.push(item.name);
-              indexed.set(number, aliases);
-            }
+            for (const item of desc.enum.values)
+              appendToMapList(indexed, String(item.number), item.name);
             names = indexed;
             this.#enums.set(desc.enum, names);
           }
