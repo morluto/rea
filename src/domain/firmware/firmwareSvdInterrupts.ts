@@ -8,11 +8,9 @@ import {
 import {
   createSvdExpansionCharge,
   readSvdDeviceElement,
+  type SvdParseOptions,
 } from "./firmwareSvdXml.js";
-import {
-  DEFAULT_SVD_EXPANDED_CHARS,
-  DEFAULT_SVD_XML_NODES,
-} from "./firmwareVectorTable.js";
+import { SVD_PARAMETER_BUDGETS } from "./firmwareSvdBudgets.js";
 
 export interface SvdInterruptCandidate {
   readonly irqNumber: number;
@@ -32,11 +30,6 @@ export interface SvdInterruptMap {
   readonly byIrq: ReadonlyMap<number, SvdIrqLookupEntry>;
   /** One message per `<interrupt>` or `<peripheral>` skipped for a missing or invalid field. */
   readonly skipped: readonly string[];
-}
-
-export interface ParseSvdInterruptOptions {
-  readonly maxXmlNodes?: number;
-  readonly maxExpandedChars?: number;
 }
 
 export type SvdInterruptParseError =
@@ -69,11 +62,14 @@ interface IrqCandidateAccumulator {
 /** Parse CMSIS-SVD `<peripheral><interrupt>` bindings without external DTDs. */
 export const parseSvdInterruptMap = (
   svdXml: string,
-  options?: ParseSvdInterruptOptions,
+  options?: SvdParseOptions,
 ): Result<SvdInterruptMap, SvdInterruptParseError> => {
-  const maxXmlNodes = options?.maxXmlNodes ?? DEFAULT_SVD_XML_NODES;
+  const maxXmlNodes =
+    options?.maxXmlNodes ??
+    SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value;
   const maxExpandedChars =
-    options?.maxExpandedChars ?? DEFAULT_SVD_EXPANDED_CHARS;
+    options?.maxExpandedChars ??
+    SVD_PARAMETER_BUDGETS.max_svd_expanded_chars.default_value;
 
   const root = readSvdDeviceElement(svdXml, maxXmlNodes);
   if (!root.ok) return root;

@@ -7,6 +7,11 @@ import {
   type XmlParseFailure,
 } from "../xmlDocument.js";
 
+export interface SvdParseOptions {
+  readonly maxXmlNodes?: number;
+  readonly maxExpandedChars?: number;
+}
+
 /** Read the CMSIS-SVD device element under the caller's XML node limit. */
 export const readSvdDeviceElement = (
   xml: string,

@@ -8,12 +8,10 @@ import {
 import {
   createSvdExpansionCharge,
   readSvdDeviceElement,
+  type SvdParseOptions,
 } from "./firmwareSvdXml.js";
-import {
-  DEFAULT_SVD_EXPANDED_CHARS,
-  DEFAULT_SVD_XML_NODES,
-  stripSvdLeadingZeros,
-} from "./firmwareMmio.js";
+import { stripSvdLeadingZeros } from "./firmwareMmio.js";
+import { SVD_PARAMETER_BUDGETS } from "./firmwareSvdBudgets.js";
 
 export interface SvdRegisterDescriptor {
   readonly name: string | null;
@@ -197,14 +195,14 @@ const buildSvdIntervalIndex = (
 /** Parse CMSIS-SVD `<peripheral>` base addresses, `<addressBlock>` intervals, and `<register>` offsets under bounded XML budgets. */
 export const parseSvdPeripheralMap = (
   svdXml: string,
-  options?: {
-    readonly maxXmlNodes?: number;
-    readonly maxExpandedChars?: number;
-  },
+  options?: SvdParseOptions,
 ): Result<ParsedSvdPeripheralMap, SvdPeripheralParseError> => {
-  const maxXmlNodes = options?.maxXmlNodes ?? DEFAULT_SVD_XML_NODES;
+  const maxXmlNodes =
+    options?.maxXmlNodes ??
+    SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value;
   const maxExpandedChars =
-    options?.maxExpandedChars ?? DEFAULT_SVD_EXPANDED_CHARS;
+    options?.maxExpandedChars ??
+    SVD_PARAMETER_BUDGETS.max_svd_expanded_chars.default_value;
 
   const root = readSvdDeviceElement(svdXml, maxXmlNodes);
   if (!root.ok) return root;
