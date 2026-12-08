@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { collectToolCatalogSources } from "./tool-catalog-sources.mjs";
-import { resolveImportSource } from "./import-source.mjs";
+import { resolveImportSource, scriptSourceKey } from "./import-source.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const catalogs = collectToolCatalogSources(
@@ -50,10 +50,7 @@ export default {
         return undefined;
       const declaration = definition.parent ?? definition.node.parent;
       const specifier = declaration.source?.value;
-      const path = resolveImportSource(filename, specifier)?.replace(
-        /\.(?:[cm]?[jt]s)$/u,
-        "",
-      );
+      const path = scriptSourceKey(resolveImportSource(filename, specifier));
       if (path === undefined) return undefined;
       const { imported: original } = definition.node;
       return { path, name: original?.name ?? original?.value };
