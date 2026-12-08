@@ -2392,6 +2392,7 @@
 * share process identity read fault fixtures ([#18041](https://github.com/morluto/rea/issues/18041)) ([fa1cb60](https://github.com/morluto/rea/commit/fa1cb6099c446c01ac87ce69dd79ae67fd9bc3f4))
 * share provider fixture readiness handling ([#18022](https://github.com/morluto/rea/issues/18022)) ([61ffdad](https://github.com/morluto/rea/commit/61ffdadbfa9823e8c9a6c70edb0ce0c60a845fd2))
 * share Python marshal set fixtures ([#17973](https://github.com/morluto/rea/issues/17973)) ([8bbe10b](https://github.com/morluto/rea/commit/8bbe10baf194e17e862ebf73373afadaa86e081d))
+* share release exposure source map fixtures ([#18051](https://github.com/morluto/rea/issues/18051)) ([19e935c](https://github.com/morluto/rea/commit/19e935c370e79408e26694b5223d90f86535b558))
 * share release-note manifest fixtures ([#17687](https://github.com/morluto/rea/issues/17687)) ([9f02bea](https://github.com/morluto/rea/commit/9f02bea5a072a87007951e5e9740f234fd1ca092))
 * share repeated TypeScript dialect fixture source ([#17639](https://github.com/morluto/rea/issues/17639)) ([995c56c](https://github.com/morluto/rea/commit/995c56c266b407508bf50383dbefec8033895416))
 * share resolved semantic graph fixture relations ([#17630](https://github.com/morluto/rea/issues/17630)) ([fca9b9f](https://github.com/morluto/rea/commit/fca9b9fe7b6fef3c7c2b8594893b58b68e8012af))
