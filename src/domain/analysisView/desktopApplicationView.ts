@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
@@ -17,10 +18,7 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { selectedViewPage } from "./analysisViewCoverage.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -239,11 +237,10 @@ export const projectDesktopApplicationView = (
         });
       else group.count++;
     }
-    return ok({
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      ...shared,
-      summary: {
+      {
         root: report.root,
         source_coverage: report.coverage,
         available_counts: {
@@ -259,8 +256,8 @@ export const projectDesktopApplicationView = (
         next_probe_groups: [...groups.values()],
         deferred_probes: report.deferred_probes,
       },
-      coverage: completeWithinViewCoverage(report.files.length),
-    });
+      report.files.length,
+    );
   }
   const rows: readonly DesktopViewRow[] = report[view.collection];
   let matches: ((row: DesktopViewRow) => boolean) | undefined;
