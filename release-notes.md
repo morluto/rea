@@ -2293,6 +2293,7 @@
 * reuse cooperative step completion helper ([#17750](https://github.com/morluto/rea/issues/17750)) ([e2cd5e0](https://github.com/morluto/rea/commit/e2cd5e0d706a0c33c18f21dded3e07de02e7ac3d))
 * reuse ELF export fixture integer writers ([#17848](https://github.com/morluto/rea/issues/17848)) ([7e698f0](https://github.com/morluto/rea/commit/7e698f0b016edf9de4e7045c15b0c5ac97c539ee))
 * reuse endian writers in MIPS shared-load fixtures ([#17977](https://github.com/morluto/rea/issues/17977)) ([679676c](https://github.com/morluto/rea/commit/679676ca5e7322664e5711971686458ef746806b))
+* reuse integer encoders in dotnet resource fixtures ([#18062](https://github.com/morluto/rea/issues/18062)) ([ccd5a29](https://github.com/morluto/rea/commit/ccd5a29ab3d1bb740423a9616433081e7ddbdd08))
 * reuse JavaScript view fixture provider metadata ([#17745](https://github.com/morluto/rea/issues/17745)) ([3c0316d](https://github.com/morluto/rea/commit/3c0316d5a15fefc36335bbcf63851d90c89cc5c0))
 * reuse kernel config framing fixture ([#17841](https://github.com/morluto/rea/issues/17841)) ([bd30a60](https://github.com/morluto/rea/commit/bd30a602d4d8cf745dec4a421f9dd1516ce54566))
 * reuse little-endian integer encoders in three fixtures ([#17868](https://github.com/morluto/rea/issues/17868)) ([05b0f16](https://github.com/morluto/rea/commit/05b0f1633d2c1eae0558c9fff97e11748865ea0e))
