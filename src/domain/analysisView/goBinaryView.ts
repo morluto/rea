@@ -1,5 +1,4 @@
 import { completeSummaryView } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   goBinarySchema,
@@ -19,7 +18,7 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
-  boundedViewLimitations,
+  artifactReportContext,
   boundedViewMessages,
   selectedViewPage,
   unavailableViewCoverage,
@@ -197,8 +196,7 @@ export const projectGoBinaryView = (
   const unknowns = goBinaryUnknowns(report);
   const stringLiterals = report.string_literals;
   const shared = {
-    ...viewParentIdentity(parent, "inspect_go_binary"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
+    ...artifactReportContext(parent, "inspect_go_binary", report),
     source_coverage: {
       build_info_available: info !== null,
       module_parse_complete: info?.module.complete ?? null,
@@ -210,7 +208,6 @@ export const projectGoBinaryView = (
             ? ("truncated" as const)
             : ("complete" as const),
     },
-    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: boundedViewMessages(
       unknowns.values,
       parent.evidenceId,
