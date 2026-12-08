@@ -1284,6 +1284,7 @@
 * reuse export shape coverage projection ([#17779](https://github.com/morluto/rea/issues/17779)) ([4fbc850](https://github.com/morluto/rea/commit/4fbc850622a399350fe177d16c08101172260da3))
 * reuse file evidence for native export reports ([#18054](https://github.com/morluto/rea/issues/18054)) ([cb997b1](https://github.com/morluto/rea/commit/cb997b11dff20b09fe4b57df6dab414434b3cc42))
 * reuse file evidence for native initializer reports ([#18058](https://github.com/morluto/rea/issues/18058)) ([ee68771](https://github.com/morluto/rea/commit/ee68771d21c3992a8347782a20a3b589aeac30b0))
+* reuse firmware architecture Evidence range construction ([#18214](https://github.com/morluto/rea/issues/18214)) ([09f7346](https://github.com/morluto/rea/commit/09f734640fdf4e921376be8cc430439eb0af964d))
 * reuse firmware SVD summary inputs ([#17830](https://github.com/morluto/rea/issues/17830)) ([06a7645](https://github.com/morluto/rea/commit/06a7645038f4f29416df16a7e9d299a084a2a528))
 * reuse graph limit canonical ordering ([#17986](https://github.com/morluto/rea/issues/17986)) ([d87b2a1](https://github.com/morluto/rea/commit/d87b2a18168ec11e93d9cc7c89f2cc506141f747))
 * reuse GUID formatting for PE CodeView records ([#18101](https://github.com/morluto/rea/issues/18101)) ([1421069](https://github.com/morluto/rea/commit/142106911e6fd1529a93054ce4f185c801c78a1e))
