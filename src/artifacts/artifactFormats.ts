@@ -5,6 +5,7 @@ import {
   type ArtifactFormatId,
 } from "../domain/artifactGraph.js";
 import type { EspFlashSelection } from "../domain/firmware/espFlashLocation.js";
+import { resolveArtifactReaderLimits } from "../domain/artifactReaderLimits.js";
 import { ANDROID_OTA_PAYLOAD_LIMITATIONS } from "../domain/firmware/androidOtaPayload.js";
 import { ANDROID_SPARSE_IMAGE_LIMITATIONS } from "../domain/firmware/androidSparseImage.js";
 import { ESP_IMAGE_LIMITATIONS } from "../domain/firmware/espImageFacts.js";
@@ -41,6 +42,11 @@ import {
 } from "./EspFlashImageArtifactReader.js";
 import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
 import { SwfArtifactReader } from "./SwfArtifactReader.js";
+import {
+  isNuitkaAdmission,
+  type NuitkaAdmission,
+} from "./nuitka/NuitkaAdmission.js";
+import { NuitkaArtifactReader } from "./nuitka/NuitkaArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
 import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
@@ -136,11 +142,20 @@ export interface FormatDescriptor {
   /** Reader construction is refused off macOS. */
   readonly requiresDarwin: boolean;
   readonly absentInventory: AbsentInventory;
-  /** Extra limitation when a reader was constructed. */
+  /**
+   * Extra limitation when a reader was constructed.
+   */
   readonly readerLimitation?: string;
-  /** Absent for formats with no entry reader, including `unknown`. */
+  /**
+   * Absent for formats with no entry reader, including `unknown`. A format
+   * whose reader additionally requires a parsed admission returns `undefined`
+   * instead of guessing a success from untyped caller input.
+   */
   readonly createReader?:
-    | ((path: string, options: ArtifactReaderConstruction) => ArtifactReader)
+    | ((
+        path: string,
+        options: ArtifactReaderConstruction,
+      ) => ArtifactReader | undefined)
     | undefined;
 }
 
@@ -188,6 +203,10 @@ function admittedAs(
   options: ArtifactReaderConstruction,
 ): EspFlashAdmission | ReturnType<typeof sourceOf>;
 function admittedAs(
+  kind: "nuitka",
+  options: ArtifactReaderConstruction,
+): NuitkaAdmission | ReturnType<typeof sourceOf>;
+function admittedAs(
   kind: string,
   options: ArtifactReaderConstruction,
 ): ArtifactReaderAdmission | ReturnType<typeof sourceOf> {
@@ -213,7 +232,7 @@ type FormatCapabilities = Omit<FormatDescriptor, "id" | "createReader">;
 type ReaderFn = (
   path: string,
   options: ArtifactReaderConstruction,
-) => ArtifactReader;
+) => ArtifactReader | undefined;
 
 const withReader = <Id extends ArtifactFormatId>(
   id: Id,
@@ -731,6 +750,29 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.node_sea,
         options.readerLimits?.expanded_bytes,
       ),
+  }),
+  nuitka: container("nuitka", {
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Nuitka inventory requires a classifier admission carrying validated structure facts. The admitted reader lists only the members declared by the confirmed KAX/KAY payload; traversal coverage stays unknown beyond those declarations, and nothing is executed.",
+    createReader: (path, options) => {
+      const admission = options.admission;
+      // Production admission always resolves the full limit set; the resolve
+      // fallback only covers direct constructions without caller limits.
+      return isNuitkaAdmission(admission)
+        ? new NuitkaArtifactReader(
+            path,
+            admission,
+            options.readerLimits?.nuitka ??
+              resolveArtifactReaderLimits().nuitka,
+            // Extraction callers choose the CRC-mismatch policy; the reader
+            // records the outcome either way.
+            options.integrity,
+          )
+        : undefined;
+    },
   }),
   "intel-hex": container("intel-hex", {
     ...EXTRACTABLE_ROLE_CONTAINER,

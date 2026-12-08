@@ -16,6 +16,94 @@ import { parseEvidence } from "../../src/domain/evidence.js";
 import { javaClassFile } from "../fixtures/javaClassFile.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import {
+  kaxPayload,
+  peRdataCarrier,
+} from "../../src/artifacts/nuitka/Nuitka.fixture.js";
+
+cliTest(
+  "keeps Nuitka version strings and plain executables unclassified as native formats",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-nuitka-classification-");
+    const nuitkaStrings = join(root, "carrier");
+    await writeFile(
+      nuitkaStrings,
+      Buffer.concat([
+        Buffer.from(machoImage({})),
+        Buffer.from(
+          "This program was created with Nuitka version 2.5.1 __compiled__ main",
+          "utf8",
+        ),
+      ]),
+    );
+    const plain = join(root, "plain");
+    await writeFile(plain, Buffer.from(machoImage({})));
+
+    for (const path of [nuitkaStrings, plain]) {
+      const reply = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(reply.exitCode, reply.stdout + reply.stderr).toBe(0);
+      const inspection = artifactInspectionResultSchema.parse(
+        parseEvidence(reply.json).normalized_result,
+      );
+      const inventory = artifactInventoryResultSchema.parse(
+        inspection.substeps[0]?.evidence.normalized_result,
+      );
+      expect(inventory.occurrences).toHaveLength(1);
+      const occurrence = inventory.occurrences[0];
+      expect(occurrence?.artifact_format).toBe("mach-o");
+      expect(JSON.stringify(occurrence)).not.toContain("Nuitka");
+    }
+  },
+);
+
+cliTest(
+  "classifies a synthetic Nuitka onefile payload as the nuitka root format",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-nuitka-located-");
+    const carrier = join(root, "carrier.exe");
+    const { bytes } = peRdataCarrier(
+      kaxPayload({
+        dialect: "posix",
+        members: [
+          { name: "hello.bin", flags: 0, content: Buffer.from("bytes") },
+          { name: "lib.so", flags: 0, content: Buffer.from("so") },
+        ],
+      }),
+      { before: Buffer.alloc(64, 0xab) },
+    );
+    await writeFile(carrier, bytes);
+
+    const reply = await cli.run({
+      arguments: ["inspect-artifact", carrier, "--json"],
+    });
+    expect(reply.exitCode, reply.stdout + reply.stderr).toBe(0);
+    const inspection = artifactInspectionResultSchema.parse(
+      parseEvidence(reply.json).normalized_result,
+    );
+    const inventory = artifactInventoryResultSchema.parse(
+      inspection.substeps[0]?.evidence.normalized_result,
+    );
+    // The root is the recognized Nuitka carrier; the admitted reader lists
+    // the members declared by the confirmed KAX/KAY payload.
+    expect(inventory.occurrences.map((row) => row.logical_path)).toEqual([
+      ".",
+      "hello.bin",
+      "lib.so",
+    ]);
+    expect(inventory.occurrences[0]?.artifact_format).toBe("nuitka");
+    expect(inventory.coverage).toMatchObject({
+      scope: "container-entries",
+      status: "complete",
+    });
+    expect(
+      inventory.limitations.find((limitation) =>
+        limitation.includes("classifier admission carrying validated"),
+      ),
+    ).toBeDefined();
+  },
+);
 
 cliTest.for(["jar", "zip"])(
   "distinguishes JVM classes from universal Mach-O files in %s inventory",

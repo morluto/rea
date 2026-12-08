@@ -15,6 +15,12 @@ import {
 } from "../../resources/index.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { asarHeaderBytes } from "../../../tests/fixtures/asarHeader.js";
+import { ArtifactEmbeddedFormatProbes } from "../ArtifactEmbeddedFormatProbes.js";
+import {
+  fixtureCrc32,
+  kaxPayload,
+  peRdataCarrier,
+} from "../nuitka/Nuitka.fixture.js";
 import { extractArtifact } from "./ArtifactExtraction.js";
 
 const zipBytes = async (content?: string): Promise<Buffer> => {
@@ -376,11 +382,43 @@ it.each([false, true] as const)(
   },
 );
 
+const pyInstallerCookie = vi.hoisted<{
+  value:
+    | Promise<{
+        readonly ok: true;
+        readonly value: { readonly state: "absent" };
+      }>
+    | undefined;
+}>(() => ({ value: undefined }));
+
 vi.mock("../pyinstaller/CArchiveLayout.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   observePyInstallerCookie: () =>
+    pyInstallerCookie.value ??
     Promise.reject(malformedArtifact("pyinstaller", "detection failed")),
 }));
+
+const nuitkaProbe = vi.hoisted<{ value: unknown }>(() => ({
+  value: undefined,
+}));
+
+vi.mock("../nuitka/NuitkaStructureClassifier.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../nuitka/NuitkaStructureClassifier.js")
+    >();
+  return {
+    ...actual,
+    classifyNuitkaStructure: (async (
+      ...arguments_: Parameters<typeof actual.classifyNuitkaStructure>
+    ) =>
+      nuitkaProbe.value === undefined
+        ? actual.classifyNuitkaStructure(...arguments_)
+        : (nuitkaProbe.value as Awaited<
+            ReturnType<typeof actual.classifyNuitkaStructure>
+          >)) as typeof actual.classifyNuitkaStructure,
+  };
+});
 
 vi.mock("../../filesystem/RegularFile.js", async (importOriginal) => {
   const actual =
@@ -497,6 +535,485 @@ it("refuses an existing output root before reading the source", async () => {
       message: "Output root already exists",
     });
   } finally {
+    await resourceScope.close();
+  }
+});
+
+const nuitkaProbeInput = (
+  path: string,
+  outputRoot: string,
+  resourceScope: ArtifactResourceScope,
+) => ({
+  inputPath: path,
+  inputFormat: "elf" as const,
+  outputRoot,
+  environment: {},
+  integrityPolicy: "fail" as const,
+  resourceScope,
+});
+
+it("refuses a confirmed metadata-only Nuitka structure instead of an empty extraction", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-extraction-nuitka-metadata-only-",
+  );
+  const path = join(directory, "module.so");
+  await writeFile(path, Buffer.from("native bytes with module metadata"));
+  const output = join(directory, "out");
+  const resourceScope = new ArtifactResourceScope();
+  nuitkaProbe.value = {
+    status: "unsupported",
+    message: "module metadata without payload",
+  } as never;
+  // The other pack formats are examined first and find nothing.
+  pyInstallerCookie.value = Promise.resolve({
+    ok: true,
+    value: { state: "absent" },
+  });
+  try {
+    await expect(
+      extractArtifact(nuitkaProbeInput(path, output, resourceScope)),
+    ).rejects.toMatchObject({
+      operation: "extract_artifact",
+      message: expect.stringContaining("No extractable Nuitka payload members"),
+    });
+    await expect(stat(output)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    pyInstallerCookie.value = undefined;
+    nuitkaProbe.value = undefined;
+    await resourceScope.close();
+  }
+});
+
+const metadataOnlyProbe = (compileMode: "module" | "accelerated" | "unknown") =>
+  ({
+    status: "located",
+    structure: {
+      layout: "metadata-only",
+      nativeFormat: "elf",
+      moduleShape: compileMode === "module" ? "shared-library" : "executable",
+      compileMode,
+      constantsBlobOffset: 64,
+      constantsBlobSize: 128,
+      constantsBlobSource: "headerless-incbin",
+      protection: "open-source",
+      limitations: [],
+      metadataBytesUsed: 512,
+      expandedBytesUsed: 0,
+    },
+    claim: {
+      format: "nuitka",
+      layout: "metadata-only",
+      offset: 64,
+      length: 128,
+      evidence: ["constants blob headerless-incbin at offset 64"],
+    },
+  }) as never;
+
+it("names the metadata-only compile mode when refusing extraction", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-extraction-nuitka-metadata-mode-",
+  );
+  const resourceScope = new ArtifactResourceScope();
+  // The other pack formats are examined first and find nothing.
+  pyInstallerCookie.value = Promise.resolve({
+    ok: true,
+    value: { state: "absent" },
+  });
+  try {
+    for (const compileMode of ["module" as const, "accelerated" as const]) {
+      const path = join(directory, `target-${compileMode}`);
+      await writeFile(path, Buffer.from("native bytes with module metadata"));
+      nuitkaProbe.value = metadataOnlyProbe(compileMode);
+      try {
+        await expect(
+          extractArtifact(
+            nuitkaProbeInput(
+              path,
+              join(directory, `out-${compileMode}`),
+              resourceScope,
+            ),
+          ),
+        ).rejects.toMatchObject({
+          operation: "extract_artifact",
+          message: expect.stringContaining(`metadata-only ${compileMode}`),
+        });
+      } finally {
+        nuitkaProbe.value = undefined;
+      }
+    }
+  } finally {
+    pyInstallerCookie.value = undefined;
+    await resourceScope.close();
+  }
+});
+
+it("surfaces a stopped Nuitka recognition as a reader limit instead of no pack", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-extraction-nuitka-limited-",
+  );
+  const path = join(directory, "target.elf");
+  await writeFile(path, Buffer.from("native bytes"));
+  const resourceScope = new ArtifactResourceScope();
+  nuitkaProbe.value = {
+    status: "limited",
+    limit: "artifact_limits.nuitka.metadata_read_bytes",
+    message: "recognition budget exhausted",
+  } as never;
+  // The other pack formats are examined first and find nothing.
+  pyInstallerCookie.value = Promise.resolve({
+    ok: true,
+    value: { state: "absent" },
+  });
+  try {
+    await expect(
+      extractArtifact(
+        nuitkaProbeInput(path, join(directory, "out"), resourceScope),
+      ),
+    ).rejects.toMatchObject({
+      reason: "limit",
+      message: expect.stringContaining("recognition budget exhausted"),
+    });
+  } finally {
+    pyInstallerCookie.value = undefined;
+    nuitkaProbe.value = undefined;
+    await resourceScope.close();
+  }
+});
+
+it("keeps the named Nuitka reader limit and its recovery fields", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-extraction-nuitka-limit-fields-",
+  );
+  const path = join(directory, "target.elf");
+  await writeFile(path, Buffer.from("native bytes"));
+  const resourceScope = new ArtifactResourceScope();
+  nuitkaProbe.value = {
+    status: "limited",
+    limit: "artifact_limits.nuitka.member_count",
+    message: "member count budget exhausted",
+  } as never;
+  pyInstallerCookie.value = Promise.resolve({
+    ok: true,
+    value: { state: "absent" },
+  });
+  try {
+    await expect(
+      extractArtifact(
+        nuitkaProbeInput(path, join(directory, "out"), resourceScope),
+      ),
+    ).rejects.toMatchObject({
+      reason: "limit",
+      message: expect.stringContaining("member count budget exhausted"),
+      readerLimit: expect.objectContaining({
+        parameter: "artifact_limits.nuitka.member_count",
+        effective_value: 100_000,
+        unit: "count",
+        can_increase: true,
+      }),
+    });
+  } finally {
+    pyInstallerCookie.value = undefined;
+    nuitkaProbe.value = undefined;
+    await resourceScope.close();
+  }
+});
+
+it("examines the other pack formats before a stopped Nuitka recognition refuses extraction", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-extraction-nuitka-limited-pack-",
+  );
+  const path = join(directory, "packaged.exe");
+  await writeFile(path, Buffer.from("a packaged executable"));
+  const resourceScope = new ArtifactResourceScope();
+  nuitkaProbe.value = {
+    status: "limited",
+    limit: "artifact_limits.nuitka.metadata_read_bytes",
+    message: "recognition budget exhausted",
+  } as never;
+  // Another pack format still recognizes this image.
+  const sea = vi
+    .spyOn(ArtifactEmbeddedFormatProbes.prototype, "nodeSea")
+    .mockResolvedValue({ sentinel: "sea location" } as never);
+  try {
+    const outcome = await extractArtifact(
+      nuitkaProbeInput(path, join(directory, "out"), resourceScope),
+    ).then(
+      () => "extracted",
+      (cause: unknown) => cause,
+    );
+    expect(sea).toHaveBeenCalled();
+    expect(outcome).not.toMatchObject({
+      message: expect.stringContaining("Nuitka structure recognition stopped"),
+    });
+  } finally {
+    sea.mockRestore();
+    nuitkaProbe.value = undefined;
+    await resourceScope.close();
+  }
+});
+
+it("examines the other pack formats before a metadata-only Nuitka structure refuses extraction", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-extraction-nuitka-metadata-pack-",
+  );
+  const path = join(directory, "packaged.exe");
+  await writeFile(path, Buffer.from("a packaged executable"));
+  const resourceScope = new ArtifactResourceScope();
+  nuitkaProbe.value = metadataOnlyProbe("module");
+  // Root classification lets a metadata-only structure own the target only
+  // when no other payload claim exists; extraction must keep that priority.
+  const sea = vi
+    .spyOn(ArtifactEmbeddedFormatProbes.prototype, "nodeSea")
+    .mockResolvedValue({ sentinel: "sea location" } as never);
+  try {
+    const outcome = await extractArtifact(
+      nuitkaProbeInput(path, join(directory, "out"), resourceScope),
+    ).then(
+      () => "extracted",
+      (cause: unknown) => cause,
+    );
+    expect(sea).toHaveBeenCalled();
+    expect(outcome).not.toMatchObject({
+      message: expect.stringContaining("No extractable Nuitka payload members"),
+    });
+  } finally {
+    sea.mockRestore();
+    nuitkaProbe.value = undefined;
+    await resourceScope.close();
+  }
+});
+
+it("keeps the native unsupported conclusion when the Nuitka probe is absent", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-extraction-nuitka-absent-",
+  );
+  const path = join(directory, "plain.so");
+  await writeFile(path, Buffer.from("native bytes without structure"));
+  const output = join(directory, "out");
+  const resourceScope = new ArtifactResourceScope();
+  pyInstallerCookie.value = Promise.resolve({
+    ok: true,
+    value: { state: "absent" },
+  });
+  try {
+    await expect(
+      extractArtifact(nuitkaProbeInput(path, output, resourceScope)),
+    ).rejects.toMatchObject({
+      operation: "extract_artifact",
+      message: expect.stringContaining(
+        "Artifact format has no extraction reader: elf",
+      ),
+    });
+    await expect(stat(output)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    pyInstallerCookie.value = undefined;
+    await resourceScope.close();
+  }
+});
+
+const crc32Hex = (value: number): string => value.toString(16).padStart(8, "0");
+
+const mismatchedCrcCarrier = (): Buffer =>
+  peRdataCarrier(
+    kaxPayload({
+      dialect: "posix",
+      checksums: true,
+      members: [
+        {
+          name: "hello.txt",
+          flags: 1,
+          content: Buffer.from("hello"),
+          crc32: (fixtureCrc32(Buffer.from("hello")) ^ 1) >>> 0,
+        },
+      ],
+    }),
+  ).bytes;
+
+const nuitkaExtractionInput = (
+  path: string,
+  outputRoot: string,
+  resourceScope: ArtifactResourceScope,
+  integrityPolicy: "fail" | "record-and-continue",
+) => ({
+  inputPath: path,
+  inputFormat: "pe" as const,
+  outputRoot,
+  environment: {},
+  integrityPolicy,
+  resourceScope,
+});
+
+it("keeps mismatched Nuitka bytes as observed-untrusted under record-and-continue", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-extraction-nuitka-mismatch-continue-",
+  );
+  const path = join(directory, "app.exe");
+  await writeFile(path, mismatchedCrcCarrier());
+  const output = join(directory, "out");
+  const resourceScope = new ArtifactResourceScope();
+  pyInstallerCookie.value = Promise.resolve({
+    ok: true,
+    value: { state: "absent" },
+  });
+  try {
+    const result = await extractArtifact(
+      nuitkaExtractionInput(path, output, resourceScope, "record-and-continue"),
+    );
+    const selected = result.extraction_manifest.selected_occurrence_ids;
+    expect(selected).toHaveLength(1);
+    expect(result.nuitka).toEqual({
+      member_checks: [
+        {
+          occurrence_id: selected[0],
+          status: "mismatched",
+          algorithm: "crc32",
+        },
+      ],
+      limitations: [],
+    });
+    const contradictions = result.integrity_contradictions.filter(
+      (row) => "algorithm" in row && row.algorithm === "nuitka-crc32",
+    );
+    // The inventory records the mismatch from the member's declared CRC32
+    // and materialization confirms it on the extracted bytes; both share one
+    // contradiction id, so one entry survives and carries both notes.
+    expect(contradictions).toHaveLength(1);
+    const contradiction = contradictions[0];
+    expect(contradiction).toMatchObject({
+      algorithm: "nuitka-crc32",
+      declared_crc32: crc32Hex((fixtureCrc32(Buffer.from("hello")) ^ 1) >>> 0),
+      observed_crc32: crc32Hex(fixtureCrc32(Buffer.from("hello"))),
+      occurrence_id: selected[0],
+      parent_artifact_id: result.manifest.root_artifact_id,
+      logical_path: "hello.txt",
+      entry_kind: "file",
+      unpacked: false,
+      trust: "observed-untrusted",
+      provenance: "container-integrity-metadata-versus-observed-bytes",
+      limitations: [expect.any(String), expect.any(String)],
+    });
+    expect(contradiction?.contradiction_id).toMatch(/^ic_/u);
+    expect(result.limitations).toEqual(
+      expect.arrayContaining([expect.stringContaining("observed-untrusted")]),
+    );
+    expect(result.artifacts).toMatchObject([
+      { relative_path: "hello.txt", bytes_written: 5 },
+    ]);
+    expect(await readFile(join(output, "hello.txt"), "utf8")).toBe("hello");
+  } finally {
+    pyInstallerCookie.value = undefined;
+    await resourceScope.close();
+  }
+});
+
+it("keeps matched and not-declared Nuitka checks without contradictions", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-extraction-nuitka-checks-",
+  );
+  const path = join(directory, "app.exe");
+  await writeFile(
+    path,
+    peRdataCarrier(
+      kaxPayload({
+        dialect: "posix",
+        checksums: true,
+        members: [
+          { name: "hello.txt", flags: 1, content: Buffer.from("hello") },
+        ],
+      }),
+    ).bytes,
+  );
+  const noCrcPath = join(directory, "plain.exe");
+  await writeFile(
+    noCrcPath,
+    peRdataCarrier(
+      kaxPayload({
+        dialect: "posix",
+        members: [{ name: "raw.bin", content: Buffer.from("raw") }],
+      }),
+    ).bytes,
+  );
+  const resourceScope = new ArtifactResourceScope();
+  pyInstallerCookie.value = Promise.resolve({
+    ok: true,
+    value: { state: "absent" },
+  });
+  try {
+    const matched = await extractArtifact(
+      nuitkaExtractionInput(
+        path,
+        join(directory, "out-matched"),
+        resourceScope,
+        "record-and-continue",
+      ),
+    );
+    expect(matched.nuitka).toEqual({
+      member_checks: [
+        {
+          occurrence_id: matched.extraction_manifest.selected_occurrence_ids[0],
+          status: "matched",
+          algorithm: "crc32",
+        },
+      ],
+      limitations: [],
+    });
+    expect(matched.integrity_contradictions).toEqual([]);
+
+    const notDeclared = await extractArtifact(
+      nuitkaExtractionInput(
+        noCrcPath,
+        join(directory, "out-raw"),
+        resourceScope,
+        "record-and-continue",
+      ),
+    );
+    expect(notDeclared.nuitka).toEqual({
+      member_checks: [
+        {
+          occurrence_id:
+            notDeclared.extraction_manifest.selected_occurrence_ids[0],
+          status: "not-declared",
+          algorithm: null,
+        },
+      ],
+      limitations: [],
+    });
+    expect(notDeclared.integrity_contradictions).toEqual([]);
+  } finally {
+    pyInstallerCookie.value = undefined;
+    await resourceScope.close();
+  }
+});
+
+it("fails the Nuitka CRC mismatch without residue under the default policy", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-extraction-nuitka-mismatch-fail-",
+  );
+  const path = join(directory, "app.exe");
+  await writeFile(path, mismatchedCrcCarrier());
+  const output = join(directory, "out");
+  const resourceScope = new ArtifactResourceScope();
+  pyInstallerCookie.value = Promise.resolve({
+    ok: true,
+    value: { state: "absent" },
+  });
+  try {
+    await expect(
+      extractArtifact(
+        nuitkaExtractionInput(path, output, resourceScope, "fail"),
+      ),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "declared-digest",
+      details: {
+        algorithm: "nuitka-crc32",
+        declaredCrc32: crc32Hex((fixtureCrc32(Buffer.from("hello")) ^ 1) >>> 0),
+        calculatedCrc32: crc32Hex(fixtureCrc32(Buffer.from("hello"))),
+      },
+    });
+    await expect(stat(output)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    pyInstallerCookie.value = undefined;
     await resourceScope.close();
   }
 });

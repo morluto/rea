@@ -903,6 +903,19 @@ The workflow reports the pinned CPython version for the magic, PEP 552 hash or
 mtime/size fields, nested function names, and bytecode SHA-256. Bytecode is
 not decompiled. See [CPython pyc inspection](../python-pyc.md).
 
+Inspect a Nuitka onefile, standalone directory, or compiled module without
+executing the artifact:
+
+```bash
+rea inspect-artifact /absolute/path/to/app.bin --detail summary --evidence_output nuitka.json --json
+rea extract-artifact /absolute/path/to/app.bin --json
+```
+
+The onefile payload, member paths, compiled module facts and constants are
+reported when their boundaries verify; protected or unverified content stays
+unpublished. See
+[Nuitka compiled Python applications](../guides/artifacts/nuitka-python-applications.md).
+
 Inspect a local Debian `.deb` without installing it or running maintainer
 scripts:
 

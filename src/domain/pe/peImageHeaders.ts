@@ -1,3 +1,10 @@
+/** Shared PE range admission helpers.
+ *
+ * PE image admission belongs to `native/peImage.ts` and is never
+ * re-implemented here: every consumer reads the owner's parsed facts. This
+ * module only holds the range checks the bounded PE resource-layout readers
+ * share.
+ */
 import { malformedInput } from "../parseFailure.js";
 
 /** The bytes violate the PE structure this parser admits. */

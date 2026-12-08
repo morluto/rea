@@ -1438,6 +1438,49 @@ or ambiguous layouts are unsupported. Bytecode is retained, not decoded, and the
 executable is never run. See
 [Bun standalone executables](https://github.com/morluto/rea/blob/main/docs/bun-standalone.md).
 
+## Nuitka-compiled applications
+
+A Nuitka-built application embeds its compiled payload and module constants in
+an ordinary ELF, PE, or Mach-O carrier, a PE resource, an appended trailer, or
+a standalone distribution directory. `Nuitka`/`__compiled__` strings, version
+strings, and file names alone do not identify the format; let `inspect_artifact`
+classify it. When it reports an occurrence with `artifact_format: "nuitka"`,
+read the retained summary first, then page the `nuitka_modules` and
+`nuitka_constants` collections of the `inventory` view through
+`inspect_analysis_view` with the retained Evidence ID, filtering by exact
+`module_names`, `module_refs` or `value_kinds` and selecting only needed
+fields. Use `extract_artifact` for the stored members the question needs;
+metadata-only module and accelerated members are not payload and stay refused.
+
+Each module's constants are decoded per Nuitka's 4.3.5 format and published by
+kind without loss of representation: text and bytes with their exact bytes,
+integers as decimal strings, floats by their bytes as stored (little-endian;
+a special value carries the canonical bytes of the value it names), and
+containers and code objects as counts and names only, so elements and
+variable names are never expanded. A value the blob repeats through its
+`previous` tag is published again in full and spends `representation_bytes`
+again. One refusal is not a limit: an integer whose decimal form would carry
+more than 1,048,576 digits reports a `fixed_ceiling` refusal naming
+`The Nuitka constant integer digit ceiling`, and no field raises it.
+
+When admission limits stop the work, raise the reported `artifact_limits.nuitka`
+field on the next `inspect_artifact` or `extract_artifact` call and retry;
+these values are per-call parameters, not `update_analysis_settings` settings.
+See
+[limits and recovery](https://github.com/morluto/rea/blob/main/docs/reference/limits-and-recovery.md)
+for the current defaults and per-field semantics instead of copying them here.
+
+Protection and listing statuses are evidence ceilings, not failures to repair.
+`commercial-data-hiding` and `unknown` protection report blob facts and
+limitations without decrypting or releasing module or constant content.
+`module_listing: "unknown"` means the structure could not be verified from the
+bytes, not that modules are absent; `truncated` names the budget that stopped
+examination and lists the unexamined range. No source recovery is provided:
+bytecode is reported as presence, size and declared counts, never exported as
+`.pyc` or decompiled, and native decompilation of the compiled code remains a
+separate native-analysis question. See
+[Nuitka Python applications](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/nuitka-python-applications.md).
+
 ## Deno compile executables
 
 A `deno compile` executable stores its application in a Mach-O `__SUI,d3n0l4nd`
