@@ -1,3 +1,4 @@
+import { lowerBoundNumber } from "../../kernel/lowerBoundNumber.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { selectViewRows } from "./selectViewRows.js";
 import { z } from "zod";
@@ -231,17 +232,6 @@ const collectMatchingBuckets = (
   return buckets;
 };
 
-const lowerBound = (bucket: readonly number[], target: number): number => {
-  let lo = 0;
-  let hi = bucket.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (bucket[mid]! < target) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-};
-
 const seekBucketOffsets = (
   buckets: readonly (readonly number[])[],
   offset: number,
@@ -261,7 +251,7 @@ const seekBucketOffsets = (
     const mid = lo + Math.floor((hi - lo + 1) / 2);
     let countLess = 0;
     for (const bucket of buckets) {
-      countLess += lowerBound(bucket, mid);
+      countLess += lowerBoundNumber(bucket, mid);
       if (countLess > offset) break;
     }
     if (countLess <= offset) lo = mid;
@@ -269,7 +259,7 @@ const seekBucketOffsets = (
   }
   let skipped = 0;
   for (let i = 0; i < buckets.length; i++) {
-    const cursor = lowerBound(buckets[i]!, lo);
+    const cursor = lowerBoundNumber(buckets[i]!, lo);
     cursors[i] = cursor;
     skipped += cursor;
   }
