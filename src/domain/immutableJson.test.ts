@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+
 import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "./jsonValue.js";
@@ -23,7 +25,10 @@ describe("owned immutable JSON snapshots", () => {
     expect(build).not.toHaveBeenCalled();
     const first = freezeOwnedJsonTreeSnapshot({ value: 1 });
     const second = freezeOwnedJsonTreeSnapshot({ value: 1 });
-    expect(() => index(first)).toThrow(failure);
+    assert.throws(
+      () => index(first),
+      (cause) => cause === failure,
+    );
     expect(index(first)).toBe(index(first));
     expect(index(second)).not.toBe(index(first));
     expect(build).toHaveBeenCalledTimes(3);
