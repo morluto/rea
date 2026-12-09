@@ -327,6 +327,36 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     });
   });
 
+  it("walks the rules directory the caller selected through a linked directory and ..", async () => {
+    const { root, sample, args, service } = await fixture("match");
+    // work/link/../rules resolves through the link to other/rules; a lexical
+    // join would collapse it to work/rules, a different directory.
+    await mkdir(join(root, "other", "child"), { recursive: true });
+    await mkdir(join(root, "other", "rules"));
+    await writeFile(join(root, "other", "rules", "selected.yml"), RULE);
+    await mkdir(join(root, "work", "rules"), { recursive: true });
+    await writeFile(
+      join(root, "work", "rules", "sibling.yml"),
+      `${RULE}# sibling\n`,
+    );
+    await symlink(join(root, "other", "child"), join(root, "work", "link"));
+    const rules = `${join(root, "work", "link")}/../rules`;
+    const result = await service.inspect({ path: sample, rules_path: rules });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const report = capaMatchesSchema.parse(result.value.normalized_result);
+    const recorded = JSON.parse(await readFile(args, "utf8")) as {
+      rules: Record<string, string>;
+    };
+    expect(recorded.rules).toEqual({ "selected.yml": RULE });
+    expect(report.rules_path).toBe(rules);
+    expect(report.rule_set).toEqual({
+      sha256: manifestDigest([["selected.yml", RULE]]),
+      files: 1,
+      bytes: Buffer.byteLength(RULE),
+    });
+  });
+
   it("refuses a rules directory above max_rule_files and admits it when raised", async () => {
     const { root, sample, service } = await fixture("match");
     const rules = join(root, "rules");

@@ -217,6 +217,24 @@ interface ListedRuleFile {
 }
 
 /**
+ * A path under the caller's rules directory. The selected path is kept as
+ * given and children are appended to it, rather than joined and normalized,
+ * so a `..` after a linked directory is resolved by the filesystem the same
+ * way `stat` resolved it, not collapsed lexically onto a different directory.
+ */
+const underRulesPath = (
+  rulesPath: string,
+  parts: readonly string[],
+  pathApi: typeof posix,
+): string => {
+  if (parts.length === 0) return rulesPath;
+  const endsWithSeparator =
+    rulesPath.endsWith(pathApi.sep) ||
+    (pathApi.sep === "\\" && rulesPath.endsWith("/"));
+  return `${endsWithSeparator ? rulesPath : rulesPath + pathApi.sep}${parts.join(pathApi.sep)}`;
+};
+
+/**
  * The rule files capa loads from a rules directory, or undefined when
  * rules_path is not a directory. capa walks the directory without following
  * directory links, skips any directory whose path contains `.git`, and loads
@@ -239,7 +257,7 @@ const listRuleDirectory = async (
   const pending: (readonly string[])[] = [[]];
   for (let parts = pending.pop(); parts !== undefined; parts = pending.pop()) {
     assertArtifactReadActive(signal);
-    const entries = await readdir(pathApi.join(rulesPath, ...parts), {
+    const entries = await readdir(underRulesPath(rulesPath, parts, pathApi), {
       withFileTypes: true,
     });
     for (const entry of entries) {
@@ -249,7 +267,7 @@ const listRuleDirectory = async (
         continue;
       }
       if (!entry.name.endsWith(CAPA_RULE_EXTENSION)) continue;
-      const entryPath = pathApi.join(rulesPath, ...relative);
+      const entryPath = underRulesPath(rulesPath, relative, pathApi);
       let sourcePath = entryPath;
       if (entry.isSymbolicLink()) {
         // capa reads a linked file but does not descend into a linked
