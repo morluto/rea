@@ -297,6 +297,17 @@ export const comparisonLimitations = (
       "Field Constant-table defaults are not compared; field matching and change detection cover names, flags and signatures only.",
     );
   if (
+    [left, right].some((report) =>
+      report.methods.some(
+        ({ parameter_defaults: defaults }) =>
+          defaults === null || (defaults !== undefined && defaults.length > 0),
+      ),
+    )
+  )
+    limitations.push(
+      "Parameter Constant-table defaults are not compared; method matching and change detection do not examine them.",
+    );
+  if (
     [left.methods, left.fields, right.methods, right.fields].some((members) =>
       members.some(
         ({ signature }) =>

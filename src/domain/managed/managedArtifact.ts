@@ -3,7 +3,7 @@ import { knownCoverageStatusSchema } from "../coverage.js";
 import type { CoverageStatus } from "../coverage.js";
 import { digestSchema } from "../digests.js";
 import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
-import { managedFieldConstantSchema } from "./managedFieldConstant.js";
+import { managedConstantSchema } from "./managedConstant.js";
 import {
   unresolvedDefinitionsSchema,
   validateUnresolvedDefinitions,
@@ -218,7 +218,7 @@ const managedFieldSchema = z.object({
   name: z.string(),
   flags: z.int().min(0).max(0xffff),
   signature: managedSignatureSchema,
-  constant: managedFieldConstantSchema
+  constant: managedConstantSchema
     .nullable()
     .describe(
       "Field-owned ECMA-335 Constant declaration and decoded default. Null means neither a declaration nor HasDefault was observed.",
@@ -309,6 +309,20 @@ const managedMethodBodySchema = z.object({
   issue: z.string().nullable(),
 });
 
+/** A Param row that declares HasDefault or owns a Constant row. */
+const managedParameterDefaultSchema = z.object({
+  token: managedMetadataTokenSchema,
+  row_offset: offsetSchema,
+  sequence: z
+    .int()
+    .min(0)
+    .max(0xffff)
+    .describe("Param Sequence: 0 is the return value, 1 the first parameter"),
+  name: z.string(),
+  flags: z.int().min(0).max(0xffff),
+  constant: managedConstantSchema,
+});
+
 const managedMethodSchema = z.object({
   ...metadataRowCoordinates,
   declaring_type_token: managedMetadataTokenSchema.nullable(),
@@ -319,6 +333,15 @@ const managedMethodSchema = z.object({
   flags: z.int().min(0).max(0xffff),
   signature: managedSignatureSchema,
   body: managedMethodBodySchema,
+  // Optional so member Evidence saved before parameter defaults were reported
+  // still loads; every current inspection reports the field.
+  parameter_defaults: z
+    .array(managedParameterDefaultSchema)
+    .nullable()
+    .exactOptional()
+    .describe(
+      "Param-owned ECMA-335 Constant declarations in ParamList order; parameters without HasDefault or a Constant row are omitted. Empty means the method's Param rows were examined; a Param row that cannot be read is omitted and reported as a parse issue. Null means its ParamList run could not be attributed, or a default sits on a Param row no method owns (unlisted by ParamPtr or before every run). Absent only in Evidence saved before parameter defaults were reported, which carries no parameter-default facts.",
+    ),
 });
 
 // Declaring types are namespace-qualified like TypeDef `full_name`, nested

@@ -54,6 +54,7 @@ import {
   readMethodDefinitionName,
   readMethodDefinitionRow,
 } from "../ManagedMethodDefinitionRows.js";
+import { createManagedConstantReader } from "../ManagedConstants.js";
 import { parseFields } from "../ManagedMemberRows.js";
 import { typeNameLookup } from "../ManagedTypeNames.js";
 
@@ -266,6 +267,8 @@ const recover = (
     signatureTypeName,
     displayTypeName,
     declarationTypeName: () => null,
+    // Enum member values are Field constants; this inventory reads no Param defaults.
+    constant: createManagedConstantReader(bytes, layout, issues),
     selected: enumTokens,
   });
   appendManagedParseIssues(issues, fields.issues);
