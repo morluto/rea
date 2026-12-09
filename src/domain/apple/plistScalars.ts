@@ -263,7 +263,8 @@ export const scanBinaryPlistScalars = (
     false,
     "binary-plist",
   );
-  const objectOffsets: number[] = [];
+  // Shared table entries refer to the same source facts. Keep first-entry order.
+  const objectOffsets = new Set<number>();
   let incomplete = false;
   for (let index = 0; index < count; index += 1) {
     const rawOffset = sourceLayout.objectOffset(index);
@@ -277,50 +278,29 @@ export const scanBinaryPlistScalars = (
       incomplete = true;
       continue;
     }
-    objectOffsets.push(offset);
+    objectOffsets.add(offset);
   }
-  const sortedOffsets = [...new Set(objectOffsets)].sort((a, b) => a - b);
-  const validOffsets = new Set<number>();
-  for (const offset of sortedOffsets) {
-    const encodedEnd = binaryPlistObjectEnd(
-      bytes,
-      offset,
-      trailer,
-      referenceWidth,
-    );
-    if (encodedEnd === undefined) {
-      incomplete = true;
-      continue;
-    }
-    validOffsets.add(offset);
-  }
-  const visitedOffsets = new Set<number>();
   for (const offset of objectOffsets) {
-    if (!visitedOffsets.has(offset)) {
-      const marker = bytes[offset] ?? 0;
-      if (
-        marker === 0x33 &&
-        offset + 9 <= datesEnd &&
-        (scalarPlan === undefined ||
-          containsSortedOffset(scalarPlan.reachableDateOffsets, offset))
-      ) {
-        const payloadOffset = offset + 1;
-        dates.push({
-          offset,
-          payloadOffset,
-          secondsSince2001: reader.f64(payloadOffset),
-        });
-      }
+    const marker = bytes[offset] ?? 0;
+    if (
+      marker === 0x33 &&
+      offset + 9 <= datesEnd &&
+      (scalarPlan === undefined ||
+        containsSortedOffset(scalarPlan.reachableDateOffsets, offset))
+    ) {
+      const payloadOffset = offset + 1;
+      dates.push({
+        offset,
+        payloadOffset,
+        secondsSince2001: reader.f64(payloadOffset),
+      });
     }
-    if (!validOffsets.has(offset)) {
+    if (
+      binaryPlistObjectEnd(bytes, offset, trailer, referenceWidth) === undefined
+    ) {
       incomplete = true;
       continue;
     }
-    // Several table entries may share one record. Its source facts are
-    // identical for every entry, so observe them once.
-    if (visitedOffsets.has(offset)) continue;
-    visitedOffsets.add(offset);
-    const marker = bytes[offset] ?? 0;
     const type = marker >> 4;
     if (type === 3 && marker === 0x33) {
       if (offset + 9 > offsetTable) incomplete = true;
