@@ -2,6 +2,7 @@ import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields, facetPage } from "./analysisViewPageFields.js";
 import { groupByNonNullKey } from "../appendToMapList.js";
+import { sameOrderedStrings } from "../canonicalOrdering.js";
 import {
   invalidAnalysisViewSubject,
   invalidAnalysisView,
@@ -158,10 +159,7 @@ const equalLabelsHex = (
   right: readonly string[] | null,
 ): boolean =>
   left === right ||
-  (left !== null &&
-    right !== null &&
-    left.length === right.length &&
-    left.every((label, index) => label === right[index]));
+  (left !== null && right !== null && sameOrderedStrings(left, right));
 
 const indexedDnsQueries = cachedImmutableJsonIndex((capture: Capture) =>
   groupByNonNullKey(capture.dns_queries, (entry) => entry.query),

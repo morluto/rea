@@ -14,6 +14,7 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
+  indexedValueRowSchema,
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
@@ -85,12 +86,7 @@ export const procedureReferenceViewItems = {
   }),
   unresolved_calls: z.strictObject({
     collection: z.literal("unresolved_calls"),
-    rows: z.array(
-      z.strictObject({
-        source_index: z.int().nonnegative(),
-        value: unresolvedCallSchema,
-      }),
-    ),
+    rows: z.array(indexedValueRowSchema(unresolvedCallSchema)),
   }),
 } as const;
 export const procedureReferenceSummarySchema = z.strictObject({

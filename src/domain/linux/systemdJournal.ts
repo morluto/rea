@@ -1,3 +1,4 @@
+import { flagNames } from "../../kernel/flagNames.js";
 import type { systemdJournalMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
 import { BinaryReader } from "../binaryContainer.js";
@@ -155,15 +156,6 @@ const unsupported = (message: string): RegionDecodeFailure => ({
 /** A 16-byte hexadecimal spelling of a 128-bit id; zeros stay distinguishable from all-ones. */
 const readId128 = (bytes: Uint8Array, offset: number): string =>
   Buffer.from(bytes.subarray(offset, offset + 16)).toString("hex");
-
-const flagNames = (
-  raw: number,
-  names: ReadonlyMap<number, string>,
-): readonly string[] => {
-  const result: string[] = [];
-  for (const [bit, name] of names) if ((raw & bit) !== 0) result.push(name);
-  return result;
-};
 
 const align8 = (value: number): number =>
   Math.ceil(value / JOURNAL_OBJECT_ALIGNMENT) * JOURNAL_OBJECT_ALIGNMENT;

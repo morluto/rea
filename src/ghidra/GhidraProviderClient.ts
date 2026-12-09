@@ -56,6 +56,12 @@ import {
   ghidraDisabledAnalyzerLimitations,
 } from "./GhidraDisabledAnalyzers.js";
 import {
+  ghidraAnalyzerOptionFailure,
+  ghidraAnalyzerOptionLimitations,
+  ghidraProfileAnalyzerOptions,
+  sameGhidraAnalyzerOptions,
+} from "./GhidraAnalyzerOptions.js";
+import {
   ghidraMipsProfileMismatchReason,
   GHIDRA_MIPS_SOFT_FLOAT_STORAGE,
   ghidraMips1Limitations,
@@ -598,6 +604,16 @@ export const createGhidraProviderClient = (input: {
         "The committed analysis profile and REA_GHIDRA_DISABLED_ANALYZERS differ; reopen the target to resolve a new profile.",
       ),
     );
+  const analyzerOptions = ghidraProfileAnalyzerOptions(
+    committedProfile.parameters,
+  );
+  if (!sameGhidraAnalyzerOptions(analyzerOptions, config.ghidraAnalyzerOptions))
+    return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "The committed analysis profile and REA_GHIDRA_ANALYZER_OPTIONS differ; reopen the target to resolve a new profile.",
+      ),
+    );
 
   const invalidProfile = validateGhidraExtensionProfile(
     extensions,
@@ -806,6 +822,7 @@ export const createGhidraProviderClient = (input: {
       ...(config.ghidraDisabledAnalyzers === undefined
         ? {}
         : { disabledAnalyzers: config.ghidraDisabledAnalyzers }),
+      ...(analyzerOptions === undefined ? {} : { analyzerOptions }),
       ...(launcherDecompileTimeout === undefined
         ? {}
         : { decompileTimeoutSeconds: launcherDecompileTimeout }),
@@ -863,6 +880,7 @@ export const createGhidraProviderClient = (input: {
     extensions.length > 0 ||
     seeds !== undefined ||
     disabledAnalyzers !== undefined ||
+    analyzerOptions !== undefined ||
     softFloat ||
     riscvCallingConvention !== undefined ||
     riscvLoadPreparation !== undefined;
@@ -973,6 +991,11 @@ export const createGhidraProviderClient = (input: {
           info.disabled_analyzers,
           operation,
         ) ??
+        ghidraAnalyzerOptionFailure(
+          analyzerOptions,
+          info.analyzer_options,
+          operation,
+        ) ??
         (policyReason === undefined
           ? undefined
           : new ProviderAdapterError("ghidra", operation, {
@@ -1012,6 +1035,7 @@ export const createGhidraProviderClient = (input: {
           0,
           disabledAnalyzerLimitations.length,
           ...ghidraDisabledAnalyzerLimitations(info.disabled_analyzers),
+          ...ghidraAnalyzerOptionLimitations(info.analyzer_options),
         );
     }
     if (extensionFailure === undefined) return undefined;

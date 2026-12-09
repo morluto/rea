@@ -57,11 +57,14 @@ export const textBytes = (content: unknown): number => {
   return Buffer.byteLength(String(first.text));
 };
 
-/** Assert that an MCP call succeeded and parse the result of its Evidence. */
+/** Assert that an MCP call succeeded and parse its structured Evidence. */
+export const structuredEvidence = (reply: CallToolResult) => {
+  expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+  return parseEvidence(reply.structuredContent);
+};
+
+/** Parse the normalized result of a successful MCP Evidence reply. */
 export const evidenceResult = <Value>(
   reply: CallToolResult,
   schema: { parse(value: unknown): Value },
-): Value => {
-  expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-  return schema.parse(parseEvidence(reply.structuredContent).normalized_result);
-};
+): Value => schema.parse(structuredEvidence(reply).normalized_result);

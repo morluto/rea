@@ -13,6 +13,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
   marshalCode,
+  marshalInt32,
   pythonPycFixture,
   pythonPycHeader,
   pythonPycWithCode,
@@ -24,12 +25,6 @@ import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarnes
 const completePycEvidenceSchema = toolContract(
   "inspect_python_pyc",
 ).outputSchema.safeExtend({ normalized_result: pythonPycSchema });
-
-const marshalInt32 = (value: number): Buffer => {
-  const payload = Buffer.alloc(4);
-  payload.writeInt32LE(value);
-  return Buffer.concat([Buffer.from([0x69]), payload]);
-};
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());

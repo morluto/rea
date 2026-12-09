@@ -259,9 +259,8 @@ const recover = (
     return matches;
   };
 
-  const recovered: Recovered[] = [];
+  const recovered = new Map<string, Recovered>();
   const rejected: ProtobufDescriptors["rejected"] = [];
-  const seenFiles = new Set<string>();
   let staticConstructors = 0;
   let decodeSites = 0;
   let unreadable = 0;
@@ -302,12 +301,11 @@ const recover = (
     }
     if (proto.name === "")
       return reject("the FileDescriptorProto names no file");
-    if (seenFiles.has(proto.name)) {
+    if (recovered.has(proto.name)) {
       duplicates += 1;
       return;
     }
-    seenFiles.add(proto.name);
-    recovered.push({
+    recovered.set(proto.name, {
       summary: summarize(proto, decoded, type, methodToken, "assembly"),
       bytes: decoded,
     });
@@ -398,14 +396,13 @@ const recover = (
   }
 
   // Dependencies first; well-known imports come from the bundled descriptors.
-  const byName = new Map(recovered.map((file) => [file.summary.file, file]));
   const ordered: Recovered[] = [];
   const visited = new Set<string>();
   const missing = new Set<string>();
   const visit = (file: string): void => {
     if (visited.has(file)) return;
     visited.add(file);
-    const own = byName.get(file);
+    const own = recovered.get(file);
     const bundled = own === undefined ? WELL_KNOWN_FILES.get(file) : undefined;
     if (own === undefined && bundled === undefined) {
       missing.add(file);
@@ -422,7 +419,7 @@ const recover = (
       });
     }
   };
-  for (const { summary } of recovered) visit(summary.file);
+  for (const file of recovered.keys()) visit(file);
   const set =
     ordered.length === 0
       ? null
@@ -430,7 +427,7 @@ const recover = (
 
   const limitations: string[] = [];
   const coverage = new CoverageAccumulator().recordComplete();
-  if (recovered.length === 0)
+  if (recovered.size === 0)
     limitations.push(
       "No static constructor passes literal strings to System.Convert.FromBase64String as a FileDescriptorProto; descriptors may be absent, obfuscated or built at run time.",
     );
