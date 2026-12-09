@@ -1214,6 +1214,7 @@
 * **plist:** share XML signature delimiter checks ([#15784](https://github.com/morluto/rea/issues/15784)) ([134af8f](https://github.com/morluto/rea/commit/134af8fa5aae587ca0a1a8d0ef728ddb68577324))
 * **png:** reuse IHDR facts in pixel comparison ([#17089](https://github.com/morluto/rea/issues/17089)) ([f8415b1](https://github.com/morluto/rea/commit/f8415b168d38344784052048aa8a039706f56667))
 * **process:** share found divergence types ([#17198](https://github.com/morluto/rea/issues/17198)) ([07dbd71](https://github.com/morluto/rea/commit/07dbd713223d9debd04555695f0ca1c111e715d6))
+* project mobile inventory file components once ([#18404](https://github.com/morluto/rea/issues/18404)) ([bdd1a8c](https://github.com/morluto/rea/commit/bdd1a8c31b5783d439f3b73d4f4208f4424bfc69))
 * **prompts:** check required tool families once ([#17493](https://github.com/morluto/rea/issues/17493)) ([38293c6](https://github.com/morluto/rea/commit/38293c6fda379a6b310806d4a61b40f45155f920))
 * **protobuf:** pair scalar wire types with decoders ([#17286](https://github.com/morluto/rea/issues/17286)) ([a0186fd](https://github.com/morluto/rea/commit/a0186fdfaa5dfb8307246e0821d6d8eedec7520b))
 * **protobuf:** share descriptor admission failures ([#15926](https://github.com/morluto/rea/issues/15926)) ([0fb0814](https://github.com/morluto/rea/commit/0fb08144643ce9a74b533edb259839f5de12df63))
