@@ -1351,7 +1351,14 @@ class SquashfsParser {
         this.#metadata.used + charge,
         `SquashFS metadata bytes exceed the ${String(this.#metadata.maximum)} allowance`,
       );
-    const block = { data, stored };
+    // zlib, Zstandard and image reads can return views into larger buffers.
+    // Cache a tightly sized copy so the charge covers what the cache keeps alive.
+    const retained =
+      data.byteOffset === 0 && data.byteLength === data.buffer.byteLength
+        ? data
+        : Buffer.alloc(data.length);
+    if (retained !== data) data.copy(retained);
+    const block = { data: retained, stored };
     this.#blocks.set(offset, block);
     return block;
   }
