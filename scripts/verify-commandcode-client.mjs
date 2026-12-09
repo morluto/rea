@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import { verifyClientSetup } from "./verify/clients/setup.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
@@ -35,6 +35,11 @@ assert.equal(
 );
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const { TOOL_CONTRACTS, toolContract } = await importSelectedRuntime(
+  runtimeRoot,
+  "contracts/toolContracts.js",
+  ["TOOL_CONTRACTS", "toolContract"],
+);
 const command = process.env.REA_VERIFY_COMMANDCODE_COMMAND ?? "cmd";
 const mode = process.argv[2] ?? "call";
 assert(
@@ -265,7 +270,11 @@ await withVerifierCleanup(async () => {
             format: "directory",
           });
         }
-        await assertClientJavaScriptFixtureEvidence(JSON.parse(last), target);
+        await assertClientJavaScriptFixtureEvidence(
+          JSON.parse(last),
+          target,
+          toolContract,
+        );
         evidenceBytes = Buffer.byteLength(last);
         await writeFile(join(lab, "native-evidence.json"), last);
         evidenceSeen = true;

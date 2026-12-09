@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
@@ -20,7 +21,6 @@ import { ok } from "../result.js";
 import {
   boundedViewLimitations,
   boundedViewMessages,
-  completeWithinViewCoverage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
@@ -248,20 +248,6 @@ const summarizeBatch = (items: readonly BatchDecompileItem[]) => {
   };
 };
 
-const batchUnknowns = (items: readonly BatchDecompileItem[]): string[] => {
-  const unknownIdentity = items.filter(
-    ({ procedure }) => procedure.status === "unknown",
-  ).length;
-  return [
-    ...(unknownIdentity === 0
-      ? []
-      : [
-          `${String(unknownIdentity)} items have unknown procedure identity; their address is the caller's selector, not an observed entry.`,
-        ]),
-    "Evidence limitations aggregate every item's provider observations; each item row also carries its own observation's limitations. A batch covers only its selected procedures, and exhausting a page establishes nothing outside it.",
-  ];
-};
-
 const itemRow = (
   item: BatchDecompileItem,
   index: number,
@@ -313,30 +299,33 @@ export const projectBatchDecompileView = (
   const parsed = checkedBatch(parent);
   if (!parsed.ok) return parsed;
   const batch = parsed.value;
-  const shared = {
+  const sharedFor = (unknownIdentity: number) => ({
     ...viewParentIdentity(parent, OPERATION),
     artifact: parent.artifact ?? null,
     limitations: boundedViewLimitations(parent),
-    unknowns: boundedViewMessages(
-      [],
-      parent.evidenceId,
-      "unknowns",
-      batchUnknowns(batch.items),
-    ),
-  };
+    unknowns: boundedViewMessages([], parent.evidenceId, "unknowns", [
+      ...(unknownIdentity === 0
+        ? []
+        : [
+            `${String(unknownIdentity)} items have unknown procedure identity; their address is the caller's selector, not an observed entry.`,
+          ]),
+      "Evidence limitations aggregate every item's provider observations; each item row also carries its own observation's limitations. A batch covers only its selected procedures, and exhausting a page establishes nothing outside it.",
+    ]),
+  });
   const context = batchContext(parent, batch);
-  if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...context,
-        ...summarizeBatch(batch.items),
-        limitation_count: new Set(parent.limitations).size,
-      },
-      coverage: completeWithinViewCoverage(1),
+  if (view.kind === "summary") {
+    const summary = summarizeBatch(batch.items);
+    const shared = sharedFor(summary.procedures.unknown_identity);
+    return completeSummaryView(shared, view, {
+      ...context,
+      ...summary,
+      limitation_count: new Set(parent.limitations).size,
     });
+  }
+  let unknownIdentity = 0;
+  for (const { procedure } of batch.items)
+    if (procedure.status === "unknown") unknownIdentity++;
+  const shared = sharedFor(unknownIdentity);
   if (view.collection === "items") {
     const indices = filterSet(view.where.indices);
     const addresses = filterSet(view.where.addresses);

@@ -12,7 +12,7 @@ import {
   unsupportedTarget,
 } from "../analysisErrorCore.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import { digestCanonicalValue } from "../canonicalDigest.js";
+import { prefixedCanonicalId } from "../canonicalDigest.js";
 import { err, ok, type Result } from "../result.js";
 import { parseRecordedTransportUrl } from "../recordedTransportUrl.js";
 import {
@@ -48,8 +48,6 @@ const pathMetadata = new Set([
 ]);
 // HTTP methods are case-sensitive tokens; additionalOperations preserves that spelling.
 const httpToken = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
-const identity = (prefix: string, facts: unknown) =>
-  `${prefix}_${digestCanonicalValue(facts)}`;
 
 interface OperationSlot {
   readonly path: string;
@@ -129,7 +127,7 @@ class ContractInventory {
       this.#diagnosticPointers.set(code, new Set([pointer]));
     else known.add(pointer);
     this.diagnostics.push({
-      diagnostic_id: identity("api_contract_diagnostic", [
+      diagnostic_id: prefixedCanonicalId("api_contract_diagnostic", [
         this.artifact.sha256,
         pointer,
         code,
@@ -168,7 +166,7 @@ class ContractInventory {
           ? value
           : value.slice(0, credentials.start) + value.slice(credentials.end);
     this.references.push({
-      reference_id: identity("api_path_reference", [
+      reference_id: prefixedCanonicalId("api_path_reference", [
         this.artifact.sha256,
         pointer,
       ]),
@@ -217,12 +215,15 @@ class ContractInventory {
             ? "unresolved-path-item-reference"
             : null;
       this.operations.push({
-        operation_id: identity("api_operation", [
+        operation_id: prefixedCanonicalId("api_operation", [
           this.artifact.sha256,
           slot.pointer,
           ...(slot.referenced ? [slot.path] : []),
         ]),
-        operation_key: identity("api_operation_key", [slot.path, slot.method]),
+        operation_key: prefixedCanonicalId("api_operation_key", [
+          slot.path,
+          slot.method,
+        ]),
         method: slot.method,
         path: slot.path,
         declared_id: declaredId,

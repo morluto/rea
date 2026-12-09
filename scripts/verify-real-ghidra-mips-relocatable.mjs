@@ -16,6 +16,7 @@ import {
   assertMipsRelocations,
   inspectMipsRelocatableReadelf,
 } from "../tests/conformance/ghidra/mips-relocatable-checks.mjs";
+import { createGhidraVerifierMcpOperations } from "./lib/ghidra-verifier-mcp.mjs";
 import { requireMcpOperationResult } from "./lib/mcp-verifier-results.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
@@ -135,16 +136,10 @@ async function verifyFixture(byteOrder, kernelModule) {
   transport.stderr?.on("data", (chunk) => {
     stderr = (stderr + chunk.toString()).slice(-65536);
   });
-  const call = async (name, args = {}) => {
-    throwIfInterrupted();
-    return requireMcpOperationResult(
-      await client.callTool(
-        { name, arguments: args },
-        { timeout: 180000, signal: commandInterruption.signal },
-      ),
-      name,
-    );
-  };
+  const call = createGhidraVerifierMcpOperations(client, {
+    timeout: 180000,
+    signal: commandInterruption.signal,
+  }).decodedCall(requireMcpOperationResult, throwIfInterrupted);
   try {
     await untilInterrupted(
       client.connect(transport, { signal: commandInterruption.signal }),

@@ -1,7 +1,8 @@
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
-import { namedCounts } from "./analysisViewCounts.js";
+import { namedCountRowsSchema, namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
 import { boundedList } from "../boundedList.js";
 import { evidenceSubjectTarget } from "../evidence.js";
@@ -23,7 +24,11 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { indexedRow, selectViewRows } from "./selectViewRows.js";
+import {
+  indexedRow,
+  matchingViewFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const extraction = uefiResultSchemas.extract_uefi_firmware;
 const fileRecord = extraction.shape.files.element;
@@ -83,7 +88,6 @@ export const uefiExtractionViewRequestSchema = z.discriminatedUnion(
 );
 type UefiExtractionView = z.output<typeof uefiExtractionViewRequestSchema>;
 type FilesView = Extract<UefiExtractionView, { collection: "files" }>;
-type GapsView = Extract<UefiExtractionView, { collection: "gaps" }>;
 
 const fileRow = fileRecord.extend(sourceIndex);
 export const uefiExtractionViewItemsSchema = z.union([
@@ -92,8 +96,6 @@ export const uefiExtractionViewItemsSchema = z.union([
   z.array(gapRecord.extend(sourceIndex)),
 ]);
 
-const tally = <Name extends z.ZodType>(name: Name) =>
-  z.array(z.strictObject({ name, count }));
 /** Fixed-size extraction facts shared by summaries and pages. */
 export const uefiExtractionPageContextSchema = extraction
   .pick({
@@ -111,9 +113,9 @@ export const uefiExtractionPageContextSchema = extraction
   });
 export const uefiExtractionSummarySchema =
   uefiExtractionPageContextSchema.extend({
-    sources: tally(fileRecord.shape.source),
-    media_types: tally(z.string().nullable()),
-    gap_kinds: tally(gapRecord.shape.kind),
+    sources: namedCountRowsSchema(fileRecord.shape.source, count),
+    media_types: namedCountRowsSchema(z.string().nullable(), count),
+    gap_kinds: namedCountRowsSchema(gapRecord.shape.kind, count),
     files_preview: z
       .strictObject({
         items: z.array(fileRow).max(UEFI_EXTRACTION_PREVIEW_FILES),
@@ -135,12 +137,8 @@ interface ExtractionIndex {
   bySize?: readonly number[];
   summary?: Summary;
 }
-// The reader returns one frozen snapshot per retained parent, so its identity keys reuse.
-const indexes = new WeakMap<UefiExtractResult, ExtractionIndex>();
-const extractionIndex = (r: UefiExtractResult): ExtractionIndex => {
-  const known = indexes.get(r);
-  if (known !== undefined) return known;
-  const index: ExtractionIndex = {
+const buildExtractionIndex = (r: UefiExtractResult): ExtractionIndex => {
+  return {
     context: {
       parser: r.parser,
       selection: r.selection,
@@ -153,9 +151,9 @@ const extractionIndex = (r: UefiExtractResult): ExtractionIndex => {
       gap_count: r.extraction_gaps.length,
     },
   };
-  indexes.set(r, index);
-  return index;
 };
+
+const cachedExtractionIndex = cachedImmutableJsonIndex(buildExtractionIndex);
 
 const extractionSummary = (
   r: UefiExtractResult,
@@ -196,14 +194,6 @@ const fileFilter = (view: FilesView) =>
         );
       };
 
-const gapFilter = (view: GapsView) => {
-  const kinds = view.gap_kinds;
-  return kinds === undefined
-    ? undefined
-    : (gap: UefiExtractResult["extraction_gaps"][number]) =>
-        kinds.includes(gap.kind);
-};
-
 const selectedRows = (
   view: UefiExtractionView,
   r: UefiExtractResult,
@@ -226,7 +216,7 @@ const selectedRows = (
       return selectViewRows(
         r.extraction_gaps,
         view,
-        gapFilter(view),
+        matchingViewFields([["kind", view.gap_kinds]]),
         indexedRow,
       );
   }
@@ -249,7 +239,7 @@ export const projectUefiExtractionView = (
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;
-  const index = extractionIndex(r);
+  const index = cachedExtractionIndex(r) ?? buildExtractionIndex(r);
   const subject = evidenceSubjectTarget(parent.subject);
   const shared = {
     ...viewParentIdentity(parent, "extract_uefi_firmware"),

@@ -35,7 +35,6 @@ export class WindowsShortcutService {
         provider: this.provider,
         invalidOutputMessage:
           "Windows shortcut provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(

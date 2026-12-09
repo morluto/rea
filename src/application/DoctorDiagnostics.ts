@@ -144,6 +144,11 @@ const collectProviderDiagnostics = async (
             "REA_ILSPY_CMD_PATH",
             configuredIlspyCmdPath,
           ),
+          ...staticSetting(
+            configuration,
+            "REA_WABT_BIN_DIRECTORY",
+            configuration.environment.REA_WABT_BIN_DIRECTORY,
+          ),
         };
   return {
     checks,
@@ -206,7 +211,11 @@ const staticSetting = (
   configured: string | undefined,
   discovered?: string,
 ): StaticDoctorProviderSettings => {
-  if (configuration.failure !== undefined) return {};
+  if (
+    configuration.failure !== undefined ||
+    configuration.unresolved?.has(name) === true
+  )
+    return {};
   const value = configured ?? discovered;
   if (value === undefined) return {};
   const source =

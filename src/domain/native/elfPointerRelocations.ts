@@ -754,14 +754,10 @@ export function* readElfRelocationWritesSteps(
     }
     const gnu = tags.get(DT_GNU_HASH);
     if (gnu !== undefined) {
-      const steps = readElfGnuHashSymbolCount(hashWords(gnu), word, maximum);
-      let next = steps.next();
-      while (!next.done) {
-        yield;
-        next = steps.next();
-      }
-      if (!next.value.ok) return undefined;
-      const value = next.value.value;
+      const readWord = hashWords(gnu);
+      const parsed = yield* readElfGnuHashSymbolCount(readWord, word, maximum);
+      if (!parsed.ok) return undefined;
+      const value = parsed.value;
       if (value !== null) {
         if (count !== undefined && count !== value) return undefined;
         count = value;

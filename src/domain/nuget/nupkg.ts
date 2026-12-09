@@ -4,7 +4,7 @@ import {
 } from "../parameterBudget.js";
 import { z } from "zod";
 
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { coverageStatusSchema } from "../coverage.js";
 
@@ -149,11 +149,7 @@ const contentSchema = z.strictObject({
 
 /** Observed .nupkg identity, dependency groups, and ZIP inventory; unknowns stay null. */
 export const nugetNupkgSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   identity: z
     .strictObject({
       id: nullableText,

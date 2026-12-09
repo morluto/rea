@@ -76,6 +76,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "game-boy-rom",
   "gba-rom",
   "nds",
+  "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
   "psx-exe",
@@ -164,6 +165,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "game-boy-rom",
   "gba-rom",
   "nds",
+  "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
   "psx-exe",
@@ -439,6 +441,12 @@ export type ArtifactEdge = z.infer<typeof artifactEdgeSchema>;
 
 /** Parsed artifact occurrence. */
 export type ArtifactOccurrence = z.infer<typeof artifactOccurrenceSchema>;
+
+/** Find the root occurrence in the retained order. */
+export const artifactRootOccurrence = (inventory: {
+  readonly occurrences: readonly ArtifactOccurrence[];
+}): ArtifactOccurrence | undefined =>
+  inventory.occurrences.find(({ logical_path }) => logical_path === ".");
 
 /** Read relationship coverage without changing authenticated historical rows. */
 export const artifactOccurrenceRelationshipCoverage = (

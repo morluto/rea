@@ -28,7 +28,6 @@ import {
   artifactReportContext,
   boundedViewMessages,
   completeWithinViewCoverage as completeCoverage,
-  pageViewCoverage as pageCoverage,
 } from "./analysisViewCoverage.js";
 
 type LayoutName = BinaryLayout["sections"][number]["name"];
@@ -254,12 +253,7 @@ export const projectBinaryLayoutView = (
     },
   );
   if (!selected.ok) return selected;
-  const { rows: items, total } = selected.value;
-  return ok({
-    ...base,
-    items,
-    coverage: pageCoverage(view.offset, items.length, total),
-  });
+  return selectedReportView(shared, view, {}, selected.value);
 };
 
 const selectLayoutItem = (

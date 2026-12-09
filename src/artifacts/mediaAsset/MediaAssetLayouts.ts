@@ -37,7 +37,8 @@ const region = (
   role: MediaAssetRegion["role"],
   offset: number,
   length: number,
-): MediaAssetRegion => ({ path, role, index: 0, offset, length });
+  index = 0,
+): MediaAssetRegion => ({ path, role, index, offset, length });
 
 /**
  * Admit one more listed region against `artifact_limits.media_asset.
@@ -207,24 +208,36 @@ export const oggOpusLayout = async (
     return bytes.length < length ? "truncated" : bytes;
   };
 
-  const pages: OggPageRecord[] = [];
+  const serials: number[] = [];
+  const pageSequences: number[] = [];
+  const regions: MediaAssetRegion[] = [];
+  const retainPage = (page: OggPageRecord): number => {
+    const { offset, length, serial, sequence } = page;
+    const index = serials.length;
+    const path = `pages/${String(index)}.bin`;
+    serials.push(serial);
+    pageSequences.push(sequence);
+    regions.push(region(path, "ogg-page", offset, length, index));
+    return offset + length;
+  };
   const tagsPrefixChunks: Buffer[] = [];
   let tagsPrefixBytes = 0;
+  let headPage: OggPageRecord | undefined;
   let headPacket: Buffer | undefined;
   const limitations: string[] = [];
   let at = 0;
   let cutOff: OggPageCutOff | undefined;
-  let tagsPacketOpen = false;
+  let lastCommentPage: OggPageRecord | undefined;
   let tagsComplete = false;
   let otherStreamPages = 0;
   let secondPacketNotTags = false;
   while (at < fileSize) {
-    admitMediaAssetRegions(pages.length + 1, limits);
+    admitMediaAssetRegions(serials.length + 1, limits);
     const page = await readOggPage(readRange, at, fileSize);
     if (page === "malformed")
       throw malformed(
         "ogg-opus",
-        pages.length === 0
+        headPage === undefined
           ? "Ogg capture pattern is missing or version is not 0"
           : "Ogg page capture pattern is missing or version is not 0",
         at,
@@ -234,7 +247,7 @@ export const oggOpusLayout = async (
       break;
     }
 
-    if (pages.length === 0) {
+    if (headPage === undefined) {
       const headBytes = await readRange(
         page.packetOffset,
         Math.min(page.packetLength, MAX_INDEXED_OPUS_HEAD_BYTES),
@@ -243,24 +256,39 @@ export const oggOpusLayout = async (
         cutOff = { kind: "truncated", requiredEnd: page.offset + page.length };
         break;
       }
+      headPage = page;
       headPacket = headBytes;
-      pages.push(page);
-      at = page.offset + page.length;
+      at = retainPage(page);
       continue;
     }
 
     // RFC 3533 multiplexing: pages of other logical streams may sit between
     // the Opus stream's header pages. opusfile skips them while it waits for
     // OpusTags from the OpusHead serial; they are listed as pages here.
-    if (page.serial !== pages[0]!.serial) {
+    if (page.serial !== headPage.serial) {
       otherStreamPages += 1;
-      pages.push(page);
-      at = page.offset + page.length;
+      at = retainPage(page);
       continue;
     }
 
+    // Check packet continuity before reading any of the next page's payload.
+    if (lastCommentPage !== undefined) {
+      if ((page.headerType & OGG_CONTINUED_PACKET) === 0) {
+        limitations.push(
+          `The page at offset ${String(page.offset)} does not set the continued-packet flag for OpusTags.`,
+        );
+        break;
+      }
+      const expectedSequence = (lastCommentPage.sequence + 1) >>> 0;
+      if (page.sequence !== expectedSequence) {
+        limitations.push(
+          `OpusTags expected Ogg page sequence ${String(expectedSequence)} but found ${String(page.sequence)} at offset ${String(page.offset)}.`,
+        );
+        break;
+      }
+    }
     const prefixLength =
-      !tagsPacketOpen && page.packetLength < OPUS_TAGS.length
+      lastCommentPage === undefined && page.packetLength < OPUS_TAGS.length
         ? 0
         : Math.min(page.packetLength, TAGS_PREFIX_LIMIT - tagsPrefixBytes);
     const chunk =
@@ -271,38 +299,32 @@ export const oggOpusLayout = async (
       cutOff = { kind: "truncated", requiredEnd: page.offset + page.length };
       break;
     }
-    if (!tagsPacketOpen) {
-      if (
-        chunk === undefined ||
+    if (
+      lastCommentPage === undefined &&
+      (chunk === undefined ||
         chunk.length < OPUS_TAGS.length ||
-        !chunk.subarray(0, OPUS_TAGS.length).equals(OPUS_TAGS)
-      ) {
-        // RFC 7845 section 3 requires OpusTags as the stream's second packet.
-        secondPacketNotTags = true;
-        limitations.push(
-          `The Opus stream's second packet, on the page at offset ${String(page.offset)}, is not OpusTags; no comment header was read.`,
-        );
-        break;
-      }
-      tagsPacketOpen = true;
-    } else if ((page.headerType & OGG_CONTINUED_PACKET) === 0) {
+        !chunk.subarray(0, OPUS_TAGS.length).equals(OPUS_TAGS))
+    ) {
+      // RFC 7845 section 3 requires OpusTags as the stream's second packet.
+      secondPacketNotTags = true;
       limitations.push(
-        `The OpusTags packet continues onto the page at offset ${String(page.offset)}, but that page does not set the continued-packet flag.`,
+        `The Opus stream's second packet, on the page at offset ${String(page.offset)}, is not OpusTags; no comment header was read.`,
       );
+      break;
     }
     if (chunk !== undefined) {
       tagsPrefixChunks.push(chunk);
       tagsPrefixBytes += chunk.length;
     }
-    pages.push(page);
-    at = page.offset + page.length;
+    lastCommentPage = page;
+    at = retainPage(page);
     if (!page.continues) {
       tagsComplete = true;
       break;
     }
   }
 
-  if (pages.length === 0) {
+  if (headPage === undefined) {
     if (cutOff !== undefined)
       throw truncatedInput("ogg-opus", "the first Ogg page is cut off", {
         offset: 0,
@@ -314,13 +336,12 @@ export const oggOpusLayout = async (
   // RFC 7845 section 3: OpusHead is alone on its page, and the audio data
   // begins on a fresh page after OpusTags. Bytes that break this are not read
   // as header fields; they are named here.
-  const headPage = pages[0]!;
   if (headPage.continues || headPage.bytesAfterFirstPacket > 0)
     limitations.push(
       "The OpusHead page carries more than the single OpusHead packet RFC 7845 allows; only the OpusHead packet was read.",
     );
   // Completing OpusTags ends the walk immediately after retaining that page.
-  const lastTagsPage = tagsComplete ? pages.at(-1) : undefined;
+  const lastTagsPage = tagsComplete ? lastCommentPage : undefined;
   if (lastTagsPage !== undefined && lastTagsPage.bytesAfterFirstPacket > 0)
     limitations.push(
       `The page at offset ${String(lastTagsPage.offset)} that ends OpusTags also starts another packet; RFC 7845 requires audio to begin on a fresh page.`,
@@ -334,7 +355,12 @@ export const oggOpusLayout = async (
       `${String(otherStreamPages)} examined page(s) belong to other logical streams; they are listed as pages and not interpreted.`,
     );
 
-  if (tagsPacketOpen && !tagsComplete && !truncated && at >= fileSize)
+  if (
+    lastCommentPage !== undefined &&
+    !tagsComplete &&
+    !truncated &&
+    at >= fileSize
+  )
     // A finished page still declared packet continuation past EOF.
     truncated = true;
 
@@ -364,7 +390,7 @@ export const oggOpusLayout = async (
   const mappingFamily = head.u8(18);
 
   let vendor: string | null = null;
-  if (tagsPacketOpen) {
+  if (tagsComplete) {
     // Only the packet prefix that holds the vendor is assembled; comment
     // payloads, which may be large pictures, stay in their page regions.
     const tagsPrefix = Buffer.concat(tagsPrefixChunks, tagsPrefixBytes);
@@ -397,18 +423,14 @@ export const oggOpusLayout = async (
   }
 
   const pageEnd = at;
-  const regions: MediaAssetRegion[] = pages.map((page, index) => ({
-    path: `pages/${String(index)}.bin`,
-    role: "ogg-page" as const,
-    index,
-    offset: page.offset,
-    length: page.length,
-  }));
   let declaredEnd = pageEnd;
   // RFC 7845 requires an OpusTags packet; a file that ends before it holds
   // an incomplete header, not a complete stream.
   const endedBeforeTags =
-    !truncated && !tagsPacketOpen && !secondPacketNotTags && at >= fileSize;
+    !truncated &&
+    lastCommentPage === undefined &&
+    !secondPacketNotTags &&
+    at >= fileSize;
   if (endedBeforeTags) {
     truncated = true;
     limitations.push(
@@ -418,33 +440,30 @@ export const oggOpusLayout = async (
     limitations.push(
       `An Ogg page at offset ${String(at)} is cut off; later pages were not listed.`,
     );
-  } else if (tagsPacketOpen && !tagsComplete) {
+  } else if (lastCommentPage !== undefined && !tagsComplete) {
     limitations.push(
       `OpusTags still continues at offset ${String(pageEnd)}; later bytes were not classified as audio.`,
     );
   } else if (tagsComplete && pageEnd < fileSize) {
     // Bytes after the identification/comment pages are the opaque audio stream.
-    regions.push({
-      path: "audio.bin",
-      role: "ogg-page",
-      index: pages.length,
-      offset: pageEnd,
-      length: fileSize - pageEnd,
-    });
+    const length = fileSize - pageEnd;
+    const index = serials.length;
+    regions.push(region("audio.bin", "ogg-page", pageEnd, length, index));
     declaredEnd = fileSize;
   }
   const fitted = fitRegions("ogg-opus", regions, fileSize, declaredEnd);
   const extent =
     truncated || fitted.extent === "truncated"
       ? "truncated"
-      : fitted.extent === "trailing-bytes" || (tagsPacketOpen && !tagsComplete)
+      : fitted.extent === "trailing-bytes" ||
+          (lastCommentPage !== undefined && !tagsComplete)
         ? "trailing-bytes"
         : "consistent";
   return {
     metadata: {
       kind: "ogg-opus",
-      serials: pages.map((page) => page.serial),
-      page_sequences: pages.map((page) => page.sequence),
+      serials,
+      page_sequences: pageSequences,
       channel_count: channelCount,
       pre_skip: preSkip,
       input_sample_rate: inputSampleRate,
@@ -457,7 +476,7 @@ export const oggOpusLayout = async (
         mappingFamily,
       ),
       vendor,
-      pages_read: pages.length,
+      pages_read: serials.length,
       extent_check: extent,
     },
     regions: fitted.regions,
@@ -535,7 +554,8 @@ export const riffXma2Layout = async (
   const declaredEnd = 8 + riffDeclaredSize;
   const containerEnd = Math.min(fileSize, declaredEnd);
   const chunks: RiffXma2Metadata["chunks"] = [];
-  const completeChunks: RiffXma2Metadata["chunks"] = [];
+  const regions: MediaAssetRegion[] = [];
+  let laterFmt = 0;
   let at = 12;
   let incompleteFraming = false;
   const limitations: string[] = [];
@@ -551,18 +571,8 @@ export const riffXma2Layout = async (
     const dataAt = at + 8;
     const payloadEnd = dataAt + size;
     const alignedEnd = payloadEnd + (size & 1);
-    const chunk = { id, offset: dataAt, length: size };
-    chunks.push(chunk);
-    if (payloadEnd <= containerEnd && alignedEnd > containerEnd) {
-      // Writers commonly omit the pad byte after an odd-sized final chunk.
-      // The chunk's own bytes are all present, so it stays listed.
-      completeChunks.push(chunk);
-      limitations.push(
-        `RIFF chunk ${chunkLabel(id)} at offset ${String(at)} has an odd size and ends at the RIFF form end ${String(containerEnd)} without its pad byte.`,
-      );
-      at = payloadEnd;
-      break;
-    }
+    if (chunks.length > 0 && id === "fmt ") laterFmt++;
+    chunks.push({ id, offset: dataAt, length: size });
     if (payloadEnd > containerEnd) {
       incompleteFraming = true;
       limitations.push(
@@ -570,7 +580,18 @@ export const riffXma2Layout = async (
       );
       break;
     }
-    completeChunks.push(chunk);
+    const index = regions.length;
+    const path = `chunks/${String(index)}.${chunkFileSuffix(id)}`;
+    regions.push(region(path, "riff-chunk", dataAt, size, index));
+    if (alignedEnd > containerEnd) {
+      // Writers commonly omit the pad byte after an odd-sized final chunk.
+      // The chunk's own bytes are all present, so it stays listed.
+      limitations.push(
+        `RIFF chunk ${chunkLabel(id)} at offset ${String(at)} has an odd size and ends at the RIFF form end ${String(containerEnd)} without its pad byte.`,
+      );
+      at = payloadEnd;
+      break;
+    }
     at = alignedEnd;
   }
   if (at < containerEnd && at + 8 > containerEnd) {
@@ -585,10 +606,9 @@ export const riffXma2Layout = async (
   const fmt = chunks[0];
   if (fmt?.id !== "fmt ")
     throw malformed("riff-xma2", "the first WAVE chunk is not fmt", 12);
-  const laterFmt = chunks.slice(1).filter((chunk) => chunk.id === "fmt ");
-  if (laterFmt.length > 0)
+  if (laterFmt > 0)
     limitations.push(
-      `${String(laterFmt.length)} further fmt chunk(s) follow the first; only the first was interpreted.`,
+      `${String(laterFmt)} further fmt chunk(s) follow the first; only the first was interpreted.`,
     );
   const fmtRead = Math.min(fmt.length, XMA2_FMT_READ_BYTES);
   const fmtCutOff = () =>
@@ -653,13 +673,6 @@ export const riffXma2Layout = async (
       }
     : null;
 
-  const regions: MediaAssetRegion[] = completeChunks.map((chunk, index) => ({
-    path: `chunks/${String(index)}.${chunkFileSuffix(chunk.id)}`,
-    role: "riff-chunk" as const,
-    index,
-    offset: chunk.offset,
-    length: chunk.length,
-  }));
   const fitted = fitRegions("riff-xma2", regions, fileSize, declaredEnd);
   const allLimitations = [...limitations, ...fitted.limitations];
   const extent: AssetExtent = incompleteFraming ? "truncated" : fitted.extent;

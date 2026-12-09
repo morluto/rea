@@ -219,12 +219,11 @@ const selectRows = (
   report: WebPageInspection,
   view: Exclude<WebPageView, { collection: "script-source" }>,
 ) => {
-  const page = <Row, Item>(
+  const page = <Row>(
     rows: readonly Row[],
-    section: z.output<typeof webPageSectionSchema>,
-    matches: ((row: Row) => boolean) | undefined,
-    project: (row: Row) => Item,
-  ) => ({ section, ...selectViewRows(rows, view, matches, project) });
+    section: z.output<typeof webPageSectionSchema> = {},
+    matches?: (row: Row) => boolean,
+  ) => ({ section, ...selectViewRows(rows, view, matches, identity) });
   switch (view.collection) {
     case "dom": {
       const { nodes, ...dom } = report.dom;
@@ -232,7 +231,6 @@ const selectRows = (
         nodes,
         { dom },
         matchingViewFields([["node_name", view.node_names]]),
-        identity,
       );
     }
     case "accessibility": {
@@ -241,7 +239,6 @@ const selectRows = (
         nodes,
         { accessibility },
         matchingViewFields([["role", view.roles]]),
-        identity,
       );
     }
     case "console": {
@@ -250,7 +247,6 @@ const selectRows = (
         events,
         { console: context },
         matchingViewFields([["type", view.types]]),
-        identity,
       );
     }
     case "network": {
@@ -263,19 +259,21 @@ const selectRows = (
         requests,
         { network },
         matchingViewFields([["method", view.methods]]),
-        identity,
       );
     }
     case "scripts": {
       const { items, ...scripts } = report.scripts;
-      return page(items, { scripts }, undefined, scriptRow);
+      return {
+        section: { scripts },
+        ...selectViewRows(items, view, undefined, scriptRow),
+      };
     }
     case "resources":
-      return page(report.resources, {}, undefined, identity);
+      return page(report.resources);
     case "frames":
-      return page(report.frames, {}, undefined, identity);
+      return page(report.frames);
     case "workers":
-      return page(report.workers, {}, undefined, identity);
+      return page(report.workers);
   }
 };
 

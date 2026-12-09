@@ -23,6 +23,7 @@ import {
   RegularFileChangedError,
 } from "../filesystem/RegularFile.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   bindRegularFileCleanup,
@@ -47,9 +48,6 @@ import { userConfigFilePath } from "./UserConfigurationLocation.js";
 const resources = new ArtifactResourceScope();
 type ConfigSnapshot = Awaited<ReturnType<typeof readRegularFileTextSnapshot>>;
 type FileErrorOptions = ConstructorParameters<typeof ConfigurationError>[1];
-const errorCode = (cause: unknown): unknown =>
-  cause instanceof Error && "code" in cause ? cause.code : undefined;
-
 const configFileError = (
   path: string,
   detail: string,
@@ -102,7 +100,7 @@ const readConfigSnapshot = async (
   try {
     return ok(await readRegularFileTextSnapshot(path, { symlinks, resources }));
   } catch (cause: unknown) {
-    return errorCode(cause) === "ENOENT"
+    return systemCodeFromError(cause) === "ENOENT"
       ? ok(undefined)
       : err(configReadFailure(path, cause));
   }
@@ -199,7 +197,7 @@ const preserveOriginal = async (
     await lstat(backup);
     return ok(undefined);
   } catch (cause: unknown) {
-    if (errorCode(cause) !== "ENOENT") throw cause;
+    if (systemCodeFromError(cause) !== "ENOENT") throw cause;
   }
   const write = await writeTextFile(text, backup, false, resources);
   if (write.ok || write.error.reason === "exists") return ok(undefined);
@@ -305,9 +303,9 @@ export const updateUserConfig = async (
   try {
     await mkdir(lock);
   } catch (cause: unknown) {
-    if (errorCode(cause) === "ENOENT" && !hasNewSettings)
+    if (systemCodeFromError(cause) === "ENOENT" && !hasNewSettings)
       return { settings: {}, removed: [] };
-    if (errorCode(cause) === "EEXIST")
+    if (systemCodeFromError(cause) === "EEXIST")
       throw configFileError(
         path,
         `another edit holds ${lock}. Retry after it finishes. If a previous process was interrupted, remove the empty lock directory after confirming no edit is active`,
