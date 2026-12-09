@@ -1626,6 +1626,7 @@
 * **shortcuts:** share LinkInfo string reading ([#15492](https://github.com/morluto/rea/issues/15492)) ([5716798](https://github.com/morluto/rea/commit/57167985fa4cbd8f990bfc0564cca9191539363f))
 * **signals:** share CLI Evidence verification ([#16170](https://github.com/morluto/rea/issues/16170)) ([1f72e69](https://github.com/morluto/rea/commit/1f72e699e430be477cc787b9bb0c4804dda96782))
 * **signals:** share UART verifier waveform generation ([#16051](https://github.com/morluto/rea/issues/16051)) ([22c7535](https://github.com/morluto/rea/commit/22c7535b7e2742e3aabdf707cba334d513980489))
+* simplify Android sparse parse diagnostics ([#18254](https://github.com/morluto/rea/issues/18254)) ([ca56ec2](https://github.com/morluto/rea/commit/ca56ec26fb348a8d12feb018c8c84f9d11406cc7))
 * simplify Go view unknowns ([#17623](https://github.com/morluto/rea/issues/17623)) ([7a456b2](https://github.com/morluto/rea/commit/7a456b241f6da79c66f477931612090215a225c5))
 * simplify JavaScript coverage reporting ([#18070](https://github.com/morluto/rea/issues/18070)) ([70b226d](https://github.com/morluto/rea/commit/70b226da64d603f18a022deae53281d15ac5c014))
 * simplify NuGet and VSIX report bounds ([#18246](https://github.com/morluto/rea/issues/18246)) ([ffe6302](https://github.com/morluto/rea/commit/ffe6302e4d0f8adc75b821a3a4c8c98e1d59d9b3))
