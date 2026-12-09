@@ -227,10 +227,67 @@ const sortAttachments = (
     return 0;
   });
 
+interface EnrichDeviceIndex {
+  readonly customByControllerId: ReadonlyMap<
+    string,
+    readonly BoardDeviceAttachment[]
+  >;
+  readonly boardByPeripheralName: ReadonlyMap<
+    string,
+    readonly BoardDeviceAttachment[]
+  >;
+}
+
+const appendIndexedDevice = (
+  index: Map<string, BoardDeviceAttachment[]>,
+  key: string,
+  device: BoardDeviceAttachment,
+): void => {
+  const list = index.get(key);
+  if (list !== undefined) list.push(device);
+  else index.set(key, [device]);
+};
+
+const buildEnrichDeviceIndex = (
+  activeDevices: readonly BoardDeviceAttachment[],
+  customProfile: CustomHardwareProfile | null,
+): EnrichDeviceIndex => {
+  const customDeviceIds = new Set(
+    (customProfile?.devices ?? []).map((device) => device.id),
+  );
+  const customBindingByDeviceId =
+    customProfile?.deviceBindings !== undefined
+      ? new Map(
+          customProfile.deviceBindings.map((binding) => [
+            binding.deviceId,
+            binding.controllerId,
+          ]),
+        )
+      : null;
+  const customByControllerId = new Map<string, BoardDeviceAttachment[]>();
+  const boardByPeripheralName = new Map<string, BoardDeviceAttachment[]>();
+  for (const device of activeDevices) {
+    if (customDeviceIds.has(device.id)) {
+      const controllerKey =
+        customBindingByDeviceId !== null
+          ? customBindingByDeviceId.get(device.id)
+          : device.peripheralName;
+      if (controllerKey !== null && controllerKey !== undefined) {
+        appendIndexedDevice(customByControllerId, controllerKey, device);
+      }
+      continue;
+    }
+    if (device.peripheralName !== null) {
+      appendIndexedDevice(boardByPeripheralName, device.peripheralName, device);
+    }
+  }
+  return { customByControllerId, boardByPeripheralName };
+};
+
 interface EnrichBlockContext {
   readonly activePlatform: SocPlatform | null;
   readonly customProfile: CustomHardwareProfile | null;
-  readonly activeDevices: readonly BoardDeviceAttachment[];
+  readonly deviceIndex: EnrichDeviceIndex;
   readonly activeDrivers: readonly BoardDriver[];
   readonly limitations: string[];
 }
@@ -300,15 +357,15 @@ const enrichBlock = (
     }
   }
 
-  const customDeviceIds = new Set(
-    (ctx.customProfile?.devices ?? []).map((device) => device.id),
-  );
-  const customBindingByDeviceId = new Map(
-    (ctx.customProfile?.deviceBindings ?? []).map((binding) => [
-      binding.deviceId,
-      binding.controllerId,
-    ]),
-  );
+  const matchedDevices: BoardDeviceAttachment[] = [];
+  for (const controllerId of matchedCustomControllerIds) {
+    const attached = ctx.deviceIndex.customByControllerId.get(controllerId);
+    if (attached !== undefined) matchedDevices.push(...attached);
+  }
+  for (const socName of matchedSocNames) {
+    const attached = ctx.deviceIndex.boardByPeripheralName.get(socName);
+    if (attached !== undefined) matchedDevices.push(...attached);
+  }
 
   return {
     ...block,
@@ -316,27 +373,7 @@ const enrichBlock = (
       matchedNames.size > 0 ? Array.from(matchedNames).sort().join(", ") : null,
     socPeripheralNameBasis: blockBasis,
     socPeripheralBus: primaryBus,
-    boardDevices: sortAttachments(
-      ctx.activeDevices.filter((device) => {
-        if (customDeviceIds.has(device.id)) {
-          if (ctx.customProfile?.deviceBindings !== undefined) {
-            const boundControllerId = customBindingByDeviceId.get(device.id);
-            return (
-              boundControllerId !== undefined &&
-              matchedCustomControllerIds.has(boundControllerId)
-            );
-          }
-          return (
-            device.peripheralName !== null &&
-            matchedCustomControllerIds.has(device.peripheralName)
-          );
-        }
-        return (
-          device.peripheralName !== null &&
-          matchedSocNames.has(device.peripheralName)
-        );
-      }),
-    ),
+    boardDevices: sortAttachments(matchedDevices),
     boardDrivers: boardDriversForControllers(
       ctx.activeDrivers,
       matchedSocNames,
@@ -574,7 +611,7 @@ export const reconstructHardwareFromReferences = (
   const enrichCtx: EnrichBlockContext = {
     activePlatform,
     customProfile,
-    activeDevices,
+    deviceIndex: buildEnrichDeviceIndex(activeDevices, customProfile),
     activeDrivers,
     limitations,
   };
@@ -832,7 +869,7 @@ export const reconstructProcedureHardwareInteractions = async (
   const execution = await analysis.execute(
     "procedure_references",
     { procedure, direction: "outgoing" },
-    options,
+    { ...options, retainEvidence: true },
   );
   if (!execution.ok) return keepFailure(execution.error, signal);
 

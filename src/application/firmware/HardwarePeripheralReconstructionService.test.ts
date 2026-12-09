@@ -853,12 +853,13 @@ describe("Hardware peripheral reconstruction through analysis operation port", (
     };
 
     const mockPort: AnalysisOperationPort = {
-      execute: (operation, parameters) => {
+      execute: (operation, parameters, execOptions) => {
         expect(operation).toBe("procedure_references");
         expect(parameters).toEqual({
           procedure: "gpio_setup",
           direction: "outgoing",
         });
+        expect(execOptions).toMatchObject({ retainEvidence: true });
         return Promise.resolve(ok(mockExecution));
       },
     };
@@ -2072,5 +2073,75 @@ describe("overlapping custom profile MMIO windows", () => {
     expect(
       hardwarePeripheralReconstructionSchema.safeParse(report).success,
     ).toBe(true);
+  });
+
+  it("indexes custom controller device attachments once so large trees enrich blocks linearly", () => {
+    const count = 2_500;
+    const peripherals = Array.from({ length: count }, (_, idx) => {
+      const base = 0x5000_0000n + BigInt(idx) * 0x1000n;
+      return {
+        name: `ctrl@${base.toString(16)}`,
+        controllerId: `/soc/ctrl@${base.toString(16)}`,
+        baseAddress: `0x${base.toString(16)}`,
+        baseAddressValue: base,
+        sizeBytes: 0x100,
+        bus: "/soc",
+        compatible: ["vendor,ctrl"],
+        status: "okay" as const,
+        registers: [],
+      };
+    });
+    const devices = Array.from({ length: count }, (_, idx) => {
+      const base = 0x5000_0000n + BigInt(idx) * 0x1000n;
+      return {
+        id: `/soc/ctrl@${base.toString(16)}/sensor@0`,
+        name: `sensor-${idx}`,
+        kind: "listed_resource" as const,
+        peripheralName: `ctrl@${base.toString(16)}`,
+        role: "Devicetree child at 0x0",
+        kconfigDefault: true,
+        pins: [],
+        evidence: "test",
+      };
+    });
+    const deviceBindings = Array.from({ length: count }, (_, idx) => {
+      const base = 0x5000_0000n + BigInt(idx) * 0x1000n;
+      return {
+        deviceId: `/soc/ctrl@${base.toString(16)}/sensor@0`,
+        controllerId: `/soc/ctrl@${base.toString(16)}`,
+      };
+    });
+    const refs = Array.from({ length: count }, (_, idx) => ({
+      target_address: `0x${(0x5000_0000n + BigInt(idx) * 0x1000n).toString(16)}`,
+      write: true,
+    }));
+    const customProfile = {
+      id: "large-dt-tree",
+      sourceKind: "devicetree" as const,
+      sourceSha256: null,
+      model: "large-dt-tree",
+      memory: [],
+      peripherals,
+      devices,
+      deviceBindings,
+      limitations: [],
+    };
+    const start = performance.now();
+    const out = reconstructHardwareFromReferences(
+      refs,
+      "cortex-m",
+      "dt_sweep",
+      null,
+      null,
+      { customProfile },
+    );
+    expect(performance.now() - start).toBeLessThan(1_000);
+    expect(out.peripheralBlocks).toHaveLength(count);
+    expect(out.peripheralBlocks[0]?.boardDevices.map((d) => d.name)).toEqual([
+      "sensor-0",
+    ]);
+    expect(
+      out.peripheralBlocks[count - 1]?.boardDevices.map((d) => d.name),
+    ).toEqual([`sensor-${count - 1}`]);
   });
 });
