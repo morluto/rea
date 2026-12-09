@@ -570,5 +570,23 @@
       "issue": 14236,
       "reason": "VSIX manifest XML node and JSON value allowances are resource policies."
     }
+  },
+  "src/artifacts/LuaBytecodeArtifactReader.ts": {
+    "\"The Lua bytecode chunk byte ceiling\"": {
+      "class": "format",
+      "reason": "A precompiled chunk is one unit: its prototype tree cannot be addressed without walking it from the first byte, so the reader admits 32 MiB of it in one read."
+    },
+    "\"The Lua chunk prototype allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the prototype records retained for one chunk (65,536) before their entries are built."
+    },
+    "\"The Lua chunk prototype nesting allowance\"": {
+      "class": "representation",
+      "reason": "Bounds prototype nesting (64 levels) so a crafted tree cannot drive the parser's recursion deeper."
+    },
+    "\"The Lua chunk prototype path allowance\"": {
+      "class": "representation",
+      "reason": "Bounds aggregate bytes of the generated prototype paths (8 MiB) before they are retained."
+    }
   }
 }

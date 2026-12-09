@@ -12,6 +12,7 @@ import {
   gameBoyRom,
   gbaRom,
 } from "../../../../src/domain/handheldRom.fixture.js";
+import { luaBytecodeChunk } from "../../../../src/domain/luaBytecode.fixture.js";
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
@@ -305,6 +306,57 @@ it("classifies a synthetic Mega Drive ROM", async () => {
   );
 
   expect(inspection.subject.root_format).toBe("mega-drive-rom");
+});
+
+it("inventories a precompiled Lua chunk as lua-bytecode", async () => {
+  const directory = await createTestTempDirectory("rea-lua-bytecode-");
+  const path = await writeBytes("game.luac", () =>
+    luaBytecodeChunk({
+      version: "5.3",
+      main: {
+        source: "@game.lua",
+        instructions: 2,
+        constants: [{ kind: "string", value: "alpha" }],
+        upvalues: 1,
+        children: [{ instructions: 1, parameters: 1 }],
+      },
+    }),
+  )(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("lua-bytecode");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "lua-bytecode",
+    version: "5.3",
+    endianness: "little",
+    prototype_count: 2,
+    max_depth: 1,
+    source: "@game.lua",
+    trailing_bytes: 0,
+  });
+  expect(
+    inventory?.occurrences.find(
+      (row) => row.logical_path === "prototypes/0001/code.bin",
+    )?.format_metadata,
+  ).toMatchObject({
+    kind: "lua-bytecode-entry",
+    prototype: 1,
+    parent: 0,
+    depth: 1,
+    instructions: 1,
+    parameters: 1,
+  });
 });
 
 it("inventories a Nintendo 64 ROM in any byte order as n64-rom", async () => {
