@@ -1,18 +1,12 @@
 import { spawn, spawnSync } from "node:child_process";
-import {
-  copyFile,
-  mkdir,
-  readFile,
-  readdir,
-  writeFile,
-  symlink,
-} from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { asRecord } from "../../../src/kernel/isRecord.js";
 
+import { linkFixtureNodeModules } from "../../fixtures/nodeModulesLinks.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
 
@@ -244,38 +238,12 @@ await writeFile("dist/contracts/catalog/catalogIdentity.js", "export const DEFAU
 await writeFile("dist/identity.js", ${JSON.stringify(`export const PRODUCT_IDENTITY = ${JSON.stringify({ packageSpecifier: `${packageJson.name}@latest`, registrationPackageSpecifier: `${packageJson.name}@${packageJson.version}` })};\n`)});
 `,
   );
-  await createNodeModulesLinks(root);
+  await linkFixtureNodeModules(sourceRoot, root);
   await writeFile(
     join(root, "node_modules", ".package-lock.json"),
     await readFile(join(sourceRoot, "node_modules", ".package-lock.json")),
   );
   return root;
-};
-
-const createNodeModulesLinks = async (root: string): Promise<void> => {
-  const source = join(sourceRoot, "node_modules");
-  const destination = join(root, "node_modules");
-  await mkdir(destination);
-  for (const entry of await readdir(source, { withFileTypes: true })) {
-    if (entry.name === ".package-lock.json") continue;
-    const sourcePath = join(source, entry.name);
-    const destinationPath = join(destination, entry.name);
-    if (entry.name.startsWith("@") && entry.isDirectory()) {
-      await mkdir(destinationPath);
-      for (const packageName of await readdir(sourcePath))
-        await symlink(
-          join(sourcePath, packageName),
-          join(destinationPath, packageName),
-          process.platform === "win32" ? "junction" : undefined,
-        );
-    } else {
-      await symlink(
-        sourcePath,
-        destinationPath,
-        process.platform === "win32" ? "junction" : undefined,
-      );
-    }
-  }
 };
 
 const runNpm = (

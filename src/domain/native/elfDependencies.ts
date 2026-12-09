@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { ELF_OBJECT_TYPE_NAMES } from "./elfNotes.js";
 import { coverageStatusSchema } from "../coverage.js";
@@ -347,11 +347,7 @@ const coverageSchema = z.strictObject({
 
 /** Static load-time dependency inventory of one ELF ET_EXEC/ET_DYN image. */
 export const elfDependenciesReportSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf32", "elf64"]),
   byte_order: z.enum(["little", "big"]),
   machine: uint,

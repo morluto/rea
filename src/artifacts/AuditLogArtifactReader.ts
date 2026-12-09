@@ -7,9 +7,9 @@ import type {
 } from "../domain/firmware/regionDecoder.js";
 import type { Result } from "../domain/result.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import {
   ArtifactReaderFailure,
+  readArtifactFileChunks,
   artifactFixedLimitFailure,
   type ArtifactFixedLimit,
   malformedArtifact,
@@ -150,18 +150,11 @@ export abstract class AuditLogArtifactReader<
     const decoder = this.#decoding.createDecoder(initial.size);
     if (!decoder.ok) throw this.#failure(decoder.error);
     if (initial.size > 0)
-      for await (const chunk of readFileHandleChunks(handle, {
-        end: initial.size - 1,
-        signal,
-        cancellationFailure: (reason) =>
-          new ArtifactReaderFailure(
-            "cancelled",
-            `${this.#decoding.label} read cancelled`,
-            {
-              cause: reason,
-            },
-          ),
-      }) as AsyncIterable<Buffer>) {
+      for await (const chunk of readArtifactFileChunks(
+        handle,
+        { end: initial.size - 1, signal },
+        () => `${this.#decoding.label} read cancelled`,
+      ) as AsyncIterable<Buffer>) {
         this.#assertOpen(signal);
         // The scanner joins records line by line and keeps only aggregate
         // facts, so each chunk's work is bounded and cancellation is never

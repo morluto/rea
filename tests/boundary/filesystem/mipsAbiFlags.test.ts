@@ -1,8 +1,7 @@
 import { mipsElfWriters } from "../../fixtures/mipsElfWriters.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { open, readFile, realpath, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { open, readFile, realpath } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
@@ -12,7 +11,7 @@ import {
   carveMipsElfBeforeSectionTable,
 } from "../../conformance/ghidra/mips-checks.mjs";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
 import { expectBinaryTargetError } from "../../fixtures/binaryTargetAdmission.js";
 import type { MipsElfMetadata } from "../../../src/domain/binaryTargetTypes.js";
 import {
@@ -106,12 +105,8 @@ const withGnuAttributes = (
   });
   return bytes;
 };
-const writeFixture = async (bytes: Buffer): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-mips-abi-test-");
-  const path = join(directory, "fixture.elf");
-  await writeFile(path, bytes);
-  return path;
-};
+const writeFixture = (bytes: Buffer): Promise<string> =>
+  createTestTempFile("rea-mips-abi-test-", "fixture.elf", bytes);
 const resolveFixture = async (bytes: Buffer) => {
   const path = await writeFixture(bytes);
   const result = await parseBinaryTarget(path);
@@ -689,9 +684,11 @@ it("uses section type and bounds the GNU attribute payload extent", async () => 
 });
 
 it("preserves cancellation instead of turning it into malformed target data", async () => {
-  const directory = await createTestTempDirectory("rea-mips-resolution-");
-  const path = join(directory, "fixture.elf");
-  await writeFile(path, fixture());
+  const path = await createTestTempFile(
+    "rea-mips-resolution-",
+    "fixture.elf",
+    fixture(),
+  );
   const controller = new AbortController();
   controller.abort();
   const result = await parseBinaryTarget(path, { signal: controller.signal });

@@ -1,7 +1,11 @@
 import { appendToMapList } from "./appendToMapList.js";
 import { isDeepStrictEqual } from "node:util";
 
-import { evidenceFileTarget, evidenceLocalTarget } from "./evidence.js";
+import {
+  evidenceFileTarget,
+  evidenceLocalTarget,
+  indexEvidenceById,
+} from "./evidence.js";
 import { z } from "zod";
 import {
   ArtifactInventoryCarrierError,
@@ -107,9 +111,7 @@ export const verifyReconstruction = (
   });
   if (!bundleResult.ok) throw bundleResult.error;
   const bundle = bundleResult.value;
-  const records = new Map(
-    bundle.records.map((item) => [item.evidence_id, item]),
-  );
+  const records = indexEvidenceById(bundle.records);
   const heads = reconstructionUnknownHeads(bundle.unknowns);
   const artifactReplays = new Map<string, ArtifactReplay>();
   const screenshots: ScreenshotAssessment = {

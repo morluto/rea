@@ -35,7 +35,7 @@ export interface ByteBoundedPageOwner {
   readonly facet: string;
 }
 
-export const byteBoundedItemsPageOwner = (
+export const itemsPageOwner = (
   parentEvidenceId: string,
   facet: string,
   context: object,
@@ -44,11 +44,17 @@ export const byteBoundedItemsPageOwner = (
   envelope: {
     ...context,
     items: [],
-    byte_limited: false,
     coverage: PLACEHOLDER_COVERAGE,
   } as JsonValue,
   facet,
 });
+
+export const byteBoundedItemsPageOwner = (
+  parentEvidenceId: string,
+  facet: string,
+  context: object,
+): ByteBoundedPageOwner =>
+  itemsPageOwner(parentEvidenceId, facet, { ...context, byte_limited: false });
 
 type ByteBoundedRowSelection<Source, Row> = {
   readonly matches: ((row: Source, index: number) => boolean) | undefined;
@@ -135,15 +141,12 @@ export const selectViewPageWithSingleRowFallback = <Source, Row>(
   context: { readonly parent_evidence_id: string },
   facet: string,
 ) => {
-  const page = selectByteBoundedViewRows(rows, view, selection, {
-    parentEvidenceId: context.parent_evidence_id,
-    envelope: {
-      ...context,
-      items: [],
-      coverage: PLACEHOLDER_COVERAGE,
-    } as unknown as JsonValue,
-    facet,
-  });
+  const page = selectByteBoundedViewRows(
+    rows,
+    view,
+    selection,
+    itemsPageOwner(context.parent_evidence_id, facet, context),
+  );
   const selected = page.ok
     ? page.value
     : selectViewRows(

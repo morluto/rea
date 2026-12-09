@@ -1,4 +1,8 @@
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import {
+  analysisViewInputError,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
@@ -21,7 +25,6 @@ import type { ArtifactOccurrence } from "../artifactGraph.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { z } from "zod";
 import { artifactReaderLimitsSchema } from "../artifactReaderLimits.js";
-import { AnalysisInputError } from "../analysisErrorCore.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { err, ok, type Result } from "../result.js";
@@ -151,6 +154,9 @@ const FORMAT_RECORD_HEADER_TOTALS: Readonly<
     metadata.kind === "systemd-journal" ? metadata.object_count : null,
 };
 
+const INVENTORY_SOURCE_REQUIRED =
+  "Inventory views require inventory_artifact or inspect_artifact Evidence.";
+
 /** What a `format_record_headers` page must re-read, from the parent inventory. */
 export interface FormatRecordPageSource {
   readonly format: string;
@@ -168,12 +174,7 @@ export const formatRecordPageSource = (
 ): Result<FormatRecordPageSource, AnalysisError> => {
   const operation = parent.operation;
   if (operation !== "inventory_artifact" && operation !== "inspect_artifact")
-    return err(
-      inputError(
-        "source",
-        "Inventory views require inventory_artifact or inspect_artifact Evidence.",
-      ),
-    );
+    return invalidInventorySource(INVENTORY_SOURCE_REQUIRED);
   const parsed = parseSource(parent);
   if (!parsed.ok) return parsed;
   const {
@@ -185,11 +186,8 @@ export const formatRecordPageSource = (
       ? null
       : (FORMAT_RECORD_HEADER_TOTALS[manifest.root_format]?.(metadata) ?? null);
   if (total === null)
-    return err(
-      inputError(
-        "view",
-        `format_record_headers pages per-record headers of a root artifact that retains them; ${manifest.root_format} inventory declares none.`,
-      ),
+    return invalidAnalysisView(
+      `format_record_headers pages per-record headers of a root artifact that retains them; ${manifest.root_format} inventory declares none.`,
     );
   return ok({
     format: manifest.root_format,
@@ -251,17 +249,12 @@ export const artifactInventorySummarySchema = z.strictObject({
   limitation_count: z.number().int().nonnegative(),
 });
 
-const inputError = (
-  field: "source" | "view",
-  message: string,
-): AnalysisInputError =>
-  new AnalysisInputError("inspect_analysis_view", undefined, [
-    {
-      path: [field],
-      reason: "invalid_value",
-      message,
-    },
-  ]);
+const invalidInventorySource = (message: string) =>
+  err(
+    analysisViewInputError([
+      { path: ["source"], reason: "invalid_value", message },
+    ]),
+  );
 
 interface InventoryCounts {
   readonly kinds: Readonly<Record<ArtifactOccurrence["entry_kind"], number>>;
@@ -347,7 +340,7 @@ const sourceFailure = (
   if (cause instanceof z.ZodError)
     return err(analysisViewResultInputError(input, cause));
   if (!(cause instanceof ArtifactInventoryValidationError)) throw cause;
-  return err(inputError("source", cause.message));
+  return invalidInventorySource(cause.message);
 };
 
 /** Project exact source records; exhausted pages cover available records, not runtime behavior. */
@@ -357,18 +350,10 @@ export const projectArtifactInventoryView = (
 ) => {
   const operation = parent.operation;
   if (operation !== "inventory_artifact" && operation !== "inspect_artifact")
-    return err(
-      inputError(
-        "source",
-        "Inventory views require inventory_artifact or inspect_artifact Evidence.",
-      ),
-    );
+    return invalidInventorySource(INVENTORY_SOURCE_REQUIRED);
   if (view.kind !== "summary" && view.kind !== "inventory")
-    return err(
-      inputError(
-        "view",
-        "Artifact Evidence supports summary and inventory views.",
-      ),
+    return invalidAnalysisView(
+      "Artifact Evidence supports summary and inventory views.",
     );
   assertOwnedView<
     SummaryAnalysisView | z.output<typeof artifactInventoryViewRequestSchema>
@@ -524,11 +509,8 @@ export const projectArtifactInventoryView = (
     // only refuses a request that arrived without one.
     const page = parent.formatRecordPage;
     if (page === undefined)
-      return err(
-        inputError(
-          "view",
-          "format_record_headers pages are read from the inventoried root file; this source cannot reopen it.",
-        ),
+      return invalidAnalysisView(
+        "format_record_headers pages are read from the inventoried root file; this source cannot reopen it.",
       );
     return inventoryPage({ rows: [...page.items], total: page.total });
   }

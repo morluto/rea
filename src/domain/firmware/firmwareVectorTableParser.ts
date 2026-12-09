@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { readUint32At } from "../binaryContainer.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import type { ArchitectureVariant } from "../architectureVariant.js";
@@ -149,11 +150,8 @@ const collectSharedHandlers = (
   targets: readonly { readonly slotIndex: number; readonly address: string }[],
 ): SharedHandlerGroup[] => {
   const byAddr = new Map<string, number[]>();
-  for (const item of targets) {
-    const list = byAddr.get(item.address);
-    if (list === undefined) byAddr.set(item.address, [item.slotIndex]);
-    else list.push(item.slotIndex);
-  }
+  for (const item of targets)
+    appendToMapList(byAddr, item.address, item.slotIndex);
   const groups: SharedHandlerGroup[] = [];
   for (const [target_code_address, slot_indices] of byAddr) {
     if (slot_indices.length >= 2) {
@@ -380,6 +378,10 @@ const finalizeTableHeader = (input: TableHeaderInput) => {
       examined_bytes: consumedBytes,
       available_from_offset_bytes: availableFromOffset,
     },
+    initial_stack_pointer: null,
+    reset_code_address: null,
+    trap_entry_address: null,
+    riscv_table_shape: null,
   };
 };
 
@@ -421,8 +423,6 @@ const buildRiscvVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
 
   return {
     ...header,
-    initial_stack_pointer: null,
-    reset_code_address: null,
     trap_entry_address: slots[0]?.target_code_address ?? null,
     riscv_table_shape: shape,
     riscv_slots: slots,
@@ -480,10 +480,7 @@ const buildArmArVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
   }
   return {
     ...header,
-    initial_stack_pointer: null,
     reset_code_address: slots[0]?.target_code_address ?? null,
-    trap_entry_address: null,
-    riscv_table_shape: null,
     arm_ar_slots: slots,
     recognized_arm_ar_slot_count: activeTargets.length,
     shared_handler_groups: collectSharedHandlers(activeTargets),
@@ -565,10 +562,7 @@ const buildAvrVectorReport = (
   }
   return {
     ...header,
-    initial_stack_pointer: null,
     reset_code_address: decoded.slots[0]?.target_code_address ?? null,
-    trap_entry_address: null,
-    riscv_table_shape: null,
     avr_slot_bytes: decoded.slotBytes,
     avr_slots: decoded.slots,
     recognized_avr_slot_count: decoded.activeTargets.length,
@@ -629,8 +623,6 @@ const buildM68kVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
     initial_stack_pointer: decoded.initialStackPointer,
     reset_code_address:
       resetEntry?.status === "active" ? resetEntry.target_code_address : null,
-    trap_entry_address: null,
-    riscv_table_shape: null,
     m68k_entries: decoded.entries,
     active_m68k_entry_count: decoded.activeTargets.length,
     shared_handler_groups: collectSharedHandlers(decoded.activeTargets),
@@ -697,8 +689,6 @@ const buildArmVectorReport = (
     initial_stack_pointer: initialSpWord === null ? null : hex32(initialSpWord),
     reset_code_address:
       resetEntry?.status === "active" ? resetEntry.target_code_address : null,
-    trap_entry_address: null,
-    riscv_table_shape: null,
     arm_entries: entries,
     active_arm_entry_count: activeTargets.length,
     shared_handler_groups: collectSharedHandlers(activeTargets),

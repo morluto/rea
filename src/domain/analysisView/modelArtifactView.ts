@@ -20,7 +20,7 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
 import { ok, type Result } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -190,20 +190,7 @@ type Checked = {
   keys: Map<string, number>;
   typeIndices: Map<string, number>;
 };
-const checked = new WeakMap<object, Checked>();
-const readReport = createAnalysisViewResultReader(modelArtifactSchema);
-const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const reusable = isImmutableJsonSnapshot(report);
-  const cached = reusable ? checked.get(report) : undefined;
-  const subject = evidenceFileTarget(parent);
-  if (subject != null && subject.sha256 !== report.artifact.sha256)
-    return invalidAnalysisViewSubject(
-      "Model full-file subject does not match its recorded artifact",
-    );
-  if (cached !== undefined) return ok(cached);
+const buildChecked = (report: ModelArtifact): Checked => {
   const summary = summarizeModel(report);
   const {
     artifact: _artifact,
@@ -211,7 +198,7 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
     limitations: _limitations,
     ...model
   } = summary;
-  const value = {
+  return {
     report,
     summary,
     model,
@@ -221,8 +208,19 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
     names: new Map(report.tensors.map((row) => [row.name, row.index])),
     keys: new Map(report.metadata.map((row) => [row.key, row.index])),
   };
-  if (reusable) checked.set(report, value);
-  return ok(value);
+};
+const checked = cachedImmutableJsonIndex(buildChecked);
+const readReport = createAnalysisViewResultReader(modelArtifactSchema);
+const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
+  const parsed = readReport(parent);
+  if (!parsed.ok) return parsed;
+  const report = parsed.value;
+  const subject = evidenceFileTarget(parent);
+  if (subject != null && subject.sha256 !== report.artifact.sha256)
+    return invalidAnalysisViewSubject(
+      "Model full-file subject does not match its recorded artifact",
+    );
+  return ok(checked(report) ?? buildChecked(report));
 };
 
 /** Historical pages never reopen weights or report a scoped header digest as full-file identity. */

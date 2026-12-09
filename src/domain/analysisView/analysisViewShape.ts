@@ -12,6 +12,9 @@ export const summaryDelivery = <View extends z.ZodType>(view: View) => ({
   view: view.exactOptional(),
 });
 
+export const indexedValueRowSchema = <Value extends z.ZodType>(value: Value) =>
+  z.strictObject({ source_index: z.int().nonnegative(), value });
+
 export const summaryViewSchema = z.strictObject({ kind: z.literal("summary") });
 export const facetViewSchema = z.strictObject({
   kind: z.literal("facet"),

@@ -2,7 +2,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -37,10 +37,7 @@ it("retains Android sparse image facts through compiled MCP", async () => {
       },
     });
     const reply = await call("inspect_artifact", {});
-    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(reply.structuredContent).normalized_result,
-    );
+    const inspection = evidenceResult(reply, artifactInspectionResultSchema);
     const inventory = inspection.substeps[0]!.evidence.normalized_result;
     expect(inventory.coverage.status).toBe("complete");
     expect(inventory.occurrences).toContainEqual(
@@ -54,10 +51,7 @@ it("retains Android sparse image facts through compiled MCP", async () => {
       }),
     );
     const extracted = await call("extract_artifact", {});
-    expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.structuredContent).normalized_result,
-    );
+    const result = evidenceResult(extracted, artifactExtractionResultSchema);
     outputRoot = result.output_root;
     expect(result.containment_verified).toBe(true);
     expect(
@@ -106,11 +100,7 @@ it("refuses a chunk table above the selected budget and admits it on retry throu
   });
   const selected = { android_sparse_image: { chunk_count: 4 } };
   const reply = await call("inspect_artifact", { artifact_limits: selected });
-  expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-  const evidence = parseEvidence(reply.structuredContent);
-  const inspection = artifactInspectionResultSchema.parse(
-    evidence.normalized_result,
-  );
+  const inspection = evidenceResult(reply, artifactInspectionResultSchema);
   const inventory = inspection.substeps[0]!.evidence.normalized_result;
   expect(inventory.coverage.status).toBe("complete");
   expect(inventory.effective_limits).toMatchObject(selected);

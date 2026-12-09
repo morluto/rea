@@ -20,7 +20,7 @@ import {
 import { validateLiteralPoolAddressAlignment } from "../../domain/firmware/firmwareLiteralPoolScanner.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_firmware_mmio";
 
@@ -31,7 +31,6 @@ const validMmioReport = (
   report: FirmwareMmioReport,
   input: InspectFirmwareMmioInput,
 ): boolean =>
-  report.artifact.path === input.path &&
   report.artifact.bytes <= input.max_file_bytes &&
   report.architecture === input.architecture &&
   report.mmio_only === input.mmio_only &&
@@ -82,7 +81,7 @@ export class FirmwareMmioService {
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const selectCallerParameters = callerAnalysisParameters(rawInput);
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectFirmwareMmioInputSchema,
@@ -110,7 +109,7 @@ export class FirmwareMmioService {
               )
             : ok(undefined);
         },
-        validateReport: validMmioReport,
+        validateReport: inspection.reportAtPath(validMmioReport),
         buildEvidence: {
           partialObservation: (report) => report,
           steps: function* (value, identity, parameters) {

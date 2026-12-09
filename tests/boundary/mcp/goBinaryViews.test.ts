@@ -1,3 +1,4 @@
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
@@ -408,10 +409,7 @@ mcpTest(
         name: "inspect_go_binary",
         arguments: { path, detail: "summary" },
       });
-      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-      const summary = goBinarySummaryViewResultSchema.parse(
-        parseEvidence(reply.structuredContent).normalized_result,
-      );
+      const summary = evidenceResult(reply, goBinarySummaryViewResultSchema);
       const expectedSourceCoverage = {
         build_info_available: false,
         module_parse_complete: null,
