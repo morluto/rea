@@ -44,6 +44,8 @@ includono le prove e i limiti dietro ogni conclusione.
 Ti accompagna passo per passo per il tuo computer e il tuo agente, e ti dà un
 testo da incollare così il tuo agente configura REA al posto tuo.
 
+Non hai mai usato un agente IA? Inizia dalla [guida per principianti](https://rea.tools/it/guides/new-to-ai-agents/). Il termine ti è nuovo? Leggi [cos'è il reverse engineering](https://rea.tools/it/guides/what-is-reverse-engineering/).
+
 Con [Node.js](https://rea.tools/it/get-started/#install-node) installato, esegui
 questo comando da una cartella attendibile, esterna al progetto che vuoi
 analizzare:
@@ -123,6 +125,8 @@ verso il giocatore.
 [Leggi il caso di studio](https://rea.tools/it/showcase/th04/) ·
 [Repository della ricostruzione](https://github.com/N0zoM1z0/th04)
 
+[Vedi tutti i casi di studio](https://rea.tools/it/showcase/)
+
 Hai usato REA su qualcosa di interessante? Condividilo in una
 [issue](https://github.com/morluto/rea/issues) o in una
 [pull request](https://github.com/morluto/rea/pulls) indicando il bersaglio, la
@@ -155,7 +159,7 @@ app Android, firmware e attività di runtime e di rete registrate. Vedi
 
 Per la decompilazione nativa, scegli un provider che supporti il formato del tuo
 bersaglio e il tuo sistema operativo. Vedi
-[scegliere un provider di analisi approfondita](../reference/supported-targets.md#choosing-a-deep-analysis-provider).
+[scegliere un provider di analisi approfondita](../reference/supported-targets.md#choosing-a-deep-analysis-provider). Usi già Ghidra o IDA? Vedi [usare Ghidra o IDA con un agente IA](https://rea.tools/it/guides/ghidra-ida-ai-agent/).
 
 ## Incluso anche
 

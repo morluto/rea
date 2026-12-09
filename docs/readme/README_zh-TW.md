@@ -36,6 +36,8 @@ REA 把你的 AI 代理連接到分析工具，用來檢查原生二進位檔案
 
 **[依照 rea.tools 上的設定指南操作](https://rea.tools/zh-TW/get-started/)**。它會針對你的電腦和 AI 代理逐步說明，並提供一段可以直接貼上的提示詞，讓 AI 代理替你完成 REA 的設定。
 
+從沒用過 AI 程式設計助手？先看[新手指南](https://rea.tools/zh-TW/guides/new-to-ai-agents/)。第一次聽說逆向工程？讀讀[什麼是逆向工程](https://rea.tools/zh-TW/guides/what-is-reverse-engineering/)。
+
 安裝好 [Node.js](https://rea.tools/zh-TW/get-started/#install-node) 後，在你打算分析的專案之外的一個可信資料夾中執行：
 
 ```bash
@@ -94,6 +96,8 @@ npx rea-agents setup
 [閱讀案例](https://rea.tools/zh-TW/showcase/th04/) ·
 [重建專案儲存庫](https://github.com/N0zoM1z0/th04)
 
+[查看全部案例](https://rea.tools/zh-TW/showcase/)
+
 用 REA 分析過有趣的東西？歡迎透過 [issue](https://github.com/morluto/rea/issues) 或 [pull request](https://github.com/morluto/rea/pulls) 分享，說明目標、你的問題和你的發現。
 
 ## REA 的運作原理
@@ -113,7 +117,7 @@ REA 支援原生二進位檔案、JavaScript 和 Electron 應用、網站、.NET
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-進行原生反編譯時，請選擇支援你的目標格式和作業系統的分析提供者。請見[選擇深度分析提供者](../reference/supported-targets.md#choosing-a-deep-analysis-provider)。
+進行原生反編譯時，請選擇支援你的目標格式和作業系統的分析提供者。請見[選擇深度分析提供者](../reference/supported-targets.md#choosing-a-deep-analysis-provider)。已經在用 Ghidra 或 IDA？請看[讓 AI 程式設計助手使用 Ghidra 或 IDA](https://rea.tools/zh-TW/guides/ghidra-ida-ai-agent/)。
 
 ## 其他內容
 

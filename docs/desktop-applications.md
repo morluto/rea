@@ -156,6 +156,25 @@ release names as its own:
 - the Electron application ASAR or unpacked `resources/app` folder, so managed
   or native helpers it bundles do not lead.
 
+Three probes point at readers for content the scan recognises:
+
+- `inspect_artifact` for a managed assembly whose CLI header declares a
+  Resources directory, such as a WPF assembly with its `.g.resources`. Extract
+  that set, then decode its `.baml` views with `inspect_baml`. Localized
+  satellite assemblies (`*.resources.dll`) get no probe of either kind;
+  `deferred_probes` counts them as one `satellite-resources` group.
+- `recover_protobuf_descriptors` for each of the release's own assemblies when
+  `Google.Protobuf.dll` ships with it.
+- `inspect_uniffi_library` for a PE library that exports UniFFI scaffolding
+  (`ffi_<namespace>_uniffi_contract_version` or `UNIFFI_META_*`). The scan
+  reads the export names with the same reader as `inspect_native_exports`; it
+  skips a library with more than 8,192 names, more than 256 KiB of export
+  data, or a malformed export directory. The rationale names the namespace
+  when the contract function is found.
+
+An assembly the release names as its own keeps all of its probes even when its
+name matches a runtime or satellite pattern.
+
 `dependency` probes read the other managed assemblies. Runtime and framework
 facades (`System.*`, `Microsoft.*`, `mscorlib`, `netstandard`, WPF assemblies,
 `Mono.*`, `UnityEngine.*`) get no probe each. Instead, `deferred_probes` counts

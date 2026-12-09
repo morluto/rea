@@ -36,6 +36,8 @@ REA はエージェントを分析ツールにつなぎ、ネイティブバイ�
 
 **[rea.tools のセットアップガイドに沿って進める](https://rea.tools/ja/get-started/)**。お使いのコンピューターとエージェントに合わせて手順を一つずつ案内し、貼り付けるだけでエージェントが REA をセットアップしてくれるプロンプトも用意しています。
 
+AI エージェントを使ったことがない方は、[初心者向けガイド](https://rea.tools/ja/guides/new-to-ai-agents/)から始めましょう。リバースエンジニアリングという言葉がはじめての方は、[リバースエンジニアリングとは？](https://rea.tools/ja/guides/what-is-reverse-engineering/)をどうぞ。
+
 [Node.js](https://rea.tools/ja/get-started/#install-node) をインストールしたら、分析したいプロジェクトの外にある信頼できるフォルダーで次のコマンドを実行します。
 
 ```bash
@@ -94,6 +96,8 @@ PC-98 のゲームが弾の輪をどう並べ、プレイヤーに向けて狙�
 [事例を読む](https://rea.tools/ja/showcase/th04/) ·
 [再構築リポジトリ](https://github.com/N0zoM1z0/th04)
 
+[すべての事例を見る](https://rea.tools/ja/showcase/)
+
 REA で面白いものを調べましたか？対象、あなたの質問、わかったことを添えて、[issue](https://github.com/morluto/rea/issues) や [pull request](https://github.com/morluto/rea/pulls) で共有してください。
 
 ## REA の仕組み
@@ -113,7 +117,7 @@ REA は、ネイティブバイナリ、JavaScript や Electron のアプリ、�
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-ネイティブのデコンパイルには、対象の形式とホスト OS に対応したプロバイダーを選んでください。[詳細分析プロバイダーの選び方](../reference/supported-targets.md#choosing-a-deep-analysis-provider)を参照してください。
+ネイティブのデコンパイルには、対象の形式とホスト OS に対応したプロバイダーを選んでください。[詳細分析プロバイダーの選び方](../reference/supported-targets.md#choosing-a-deep-analysis-provider)を参照してください。すでに Ghidra や IDA を使っている方は、[AI エージェントで Ghidra や IDA を使う](https://rea.tools/ja/guides/ghidra-ida-ai-agent/)を参照してください。
 
 ## そのほかの機能
 

@@ -7,6 +7,7 @@ import {
 } from "./immutableJson.js";
 import {
   artifactInventoryResultSchema,
+  artifactRootOccurrence,
   type ArtifactInventoryCoverage,
   type ArtifactInventoryResult,
   type ArtifactNode,
@@ -546,14 +547,8 @@ const assembleInventoryResults = (
     throw new ArtifactInventoryValidationError(
       "Artifact inventory members exceed their manifest counts",
     );
-  const occurrencesById = new Map(
-    inventory.occurrences.map((occurrence) => [
-      occurrence.occurrence_id,
-      occurrence,
-    ]),
-  );
   for (const edge of inventory.edges) {
-    const occurrence = occurrencesById.get(edge.occurrence_id);
+    const occurrence = occurrences.get(edge.occurrence_id);
     // Missing pages leave references unresolved, but a supplied occurrence
     // already provides every input to the edge's identity commitment.
     if (occurrence === undefined) continue;
@@ -566,7 +561,8 @@ const assembleInventoryResults = (
         "Artifact edge ID does not match its identity",
       );
   }
-  if (inventory.complete) validateCompleteInventory(inventory);
+  if (inventory.complete)
+    validateCompleteInventory(inventory, nodes, occurrences);
   return inventory;
 };
 
@@ -652,22 +648,17 @@ const orderOccurrences = (
     });
 };
 
-const validateCompleteInventory = (inventory: InventorySet): void => {
-  const nodeIds = new Set(inventory.nodes.map(({ artifact_id: id }) => id));
-  const occurrenceIds = new Set(
-    inventory.occurrences.map(({ occurrence_id: id }) => id),
-  );
-  const rootNode = inventory.nodes.find(
-    ({ artifact_id: id }) => id === inventory.manifest.root_artifact_id,
-  );
+const validateCompleteInventory = (
+  inventory: InventorySet,
+  nodes: ReadonlyMap<string, ArtifactNode>,
+  occurrences: ReadonlyMap<string, ArtifactOccurrence>,
+): void => {
+  const rootNode = nodes.get(inventory.manifest.root_artifact_id);
   if (rootNode?.sha256 !== inventory.manifest.root_sha256)
     throw new ArtifactInventoryValidationError(
       "Artifact root node does not match its manifest digest",
     );
-  const rootOccurrence = inventory.occurrences.find(
-    ({ logical_path }) => logical_path === ".",
-  );
-  if (rootOccurrence === undefined)
+  if (artifactRootOccurrence(inventory) === undefined)
     throw new ArtifactInventoryValidationError(
       "Artifact root occurrence does not match its manifest representation",
     );
@@ -675,20 +666,13 @@ const validateCompleteInventory = (inventory: InventorySet): void => {
   for (const occurrence of inventory.occurrences) {
     const ordinal = duplicateOrdinalByPath.get(occurrence.logical_path) ?? 0;
     duplicateOrdinalByPath.set(occurrence.logical_path, ordinal + 1);
-    validateOccurrence(occurrence, inventory, nodeIds, occurrenceIds, ordinal);
+    validateOccurrence(occurrence, inventory, nodes, occurrences, ordinal);
   }
-  const occurrencesById = new Map(
-    inventory.occurrences.map((occurrence) => [
-      occurrence.occurrence_id,
-      occurrence,
-    ]),
-  );
-  for (const edge of inventory.edges)
-    validateEdge(edge, nodeIds, occurrencesById);
+  for (const edge of inventory.edges) validateEdge(edge, nodes, occurrences);
   for (const contradiction of inventory.integrityContradictions) {
     if (
-      !nodeIds.has(contradiction.parent_artifact_id) ||
-      !occurrenceIds.has(contradiction.occurrence_id)
+      !nodes.has(contradiction.parent_artifact_id) ||
+      !occurrences.has(contradiction.occurrence_id)
     )
       throw new ArtifactInventoryValidationError(
         "Integrity contradiction references a missing graph member",
@@ -718,17 +702,17 @@ const validateCompleteInventory = (inventory: InventorySet): void => {
 const validateOccurrence = (
   occurrence: ArtifactOccurrence,
   inventory: InventorySet,
-  nodeIds: ReadonlySet<string>,
-  occurrenceIds: ReadonlySet<string>,
+  nodes: ReadonlyMap<string, ArtifactNode>,
+  occurrences: ReadonlyMap<string, ArtifactOccurrence>,
   duplicateOrdinal: number,
 ): void => {
-  if (occurrence.artifact_id !== null && !nodeIds.has(occurrence.artifact_id))
+  if (occurrence.artifact_id !== null && !nodes.has(occurrence.artifact_id))
     throw new ArtifactInventoryValidationError(
       "Artifact occurrence references a missing node",
     );
   if (
     occurrence.parent_occurrence_id !== null &&
-    !occurrenceIds.has(occurrence.parent_occurrence_id)
+    !occurrences.has(occurrence.parent_occurrence_id)
   )
     throw new ArtifactInventoryValidationError(
       "Artifact occurrence references a missing parent",
@@ -747,15 +731,15 @@ const validateOccurrence = (
 
 const validateEdge = (
   edge: ArtifactInventoryResult["edges"][number],
-  nodeIds: ReadonlySet<string>,
+  nodes: ReadonlyMap<string, ArtifactNode>,
   occurrences: ReadonlyMap<string, ArtifactOccurrence>,
 ): void => {
   const occurrence = occurrences.get(edge.occurrence_id);
   if (
-    !nodeIds.has(edge.parent_artifact_id) ||
+    !nodes.has(edge.parent_artifact_id) ||
     occurrence?.artifact_id === null ||
     occurrence === undefined ||
-    !nodeIds.has(occurrence.artifact_id)
+    !nodes.has(occurrence.artifact_id)
   )
     throw new ArtifactInventoryValidationError(
       "Artifact edge references a missing graph member",

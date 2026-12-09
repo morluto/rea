@@ -16,7 +16,7 @@ import { incrementCount } from "./valueCounts.js";
 import { evidenceInputSchema } from "./evidenceReference.js";
 import { err, ok, type Result } from "./result.js";
 import type { AnalysisInputError } from "./analysisErrorCore.js";
-import { EvidenceIntegrityError } from "./evidenceErrors.js";
+import { integrityError } from "./evidenceErrors.js";
 import {
   analysisInputErrorFromIssues,
   invalidAnalysisInputValue,
@@ -226,7 +226,7 @@ const parseComparisonEvidence = (
     );
   const operation: ChangedBehaviorComparisonOperation = evidence.operation;
   if (!hasComparisonEvidenceIdentity(evidence))
-    throw evidenceIntegrityError(
+    throw integrityError(
       "Comparison Evidence operation, predicate, and provider disagree",
     );
   if (
@@ -234,7 +234,7 @@ const parseComparisonEvidence = (
       evidence.evidence_links.includes(id),
     )
   )
-    throw evidenceIntegrityError(
+    throw integrityError(
       "Comparison Evidence must cite both selected source observations",
     );
   const result = readComparisonResult(evidence, operation);
@@ -430,6 +430,3 @@ const compareFindings = (left: Finding, right: Finding): number =>
   );
 
 const OPERATION = "find_changed_behavior";
-
-const evidenceIntegrityError = (message: string): EvidenceIntegrityError =>
-  new EvidenceIntegrityError(message, { userMessage: message });

@@ -45,6 +45,8 @@ Panduan ini menjelaskan setiap langkah untuk komputer dan agen Anda, serta
 memberi Anda teks perintah yang bisa ditempel agar agen Anda menyiapkan REA
 untuk Anda.
 
+Belum pernah memakai agen AI? Mulai dengan [panduan untuk pemula](https://rea.tools/id/guides/new-to-ai-agents/). Baru mendengar istilahnya? Baca [apa itu rekayasa balik](https://rea.tools/id/guides/what-is-reverse-engineering/).
+
 Jika [Node.js](https://rea.tools/id/get-started/#install-node) sudah terpasang,
 jalankan perintah ini dari folder tepercaya di luar proyek yang ingin Anda
 analisis:
@@ -127,6 +129,8 @@ mengarahkannya ke pemain.
 [Baca studi kasus](https://rea.tools/id/showcase/th04/) ·
 [Repositori rekonstruksi](https://github.com/N0zoM1z0/th04)
 
+[Lihat semua studi kasus](https://rea.tools/id/showcase/)
+
 Pernah memakai REA untuk sesuatu yang menarik? Bagikan melalui
 [issue](https://github.com/morluto/rea/issues) atau
 [pull request](https://github.com/morluto/rea/pulls) beserta targetnya,
@@ -158,7 +162,7 @@ serta [panduan](https://rea.tools/id/guides/).
 <a id="choosing-a-deep-analysis-provider"></a>
 
 Untuk dekompilasi native, pilih penyedia yang mendukung format target dan sistem
-operasi Anda. Lihat [memilih penyedia analisis mendalam](../reference/supported-targets.md#choosing-a-deep-analysis-provider).
+operasi Anda. Lihat [memilih penyedia analisis mendalam](../reference/supported-targets.md#choosing-a-deep-analysis-provider). Sudah memakai Ghidra atau IDA? Lihat [memakai Ghidra atau IDA dengan agen AI](https://rea.tools/id/guides/ghidra-ida-ai-agent/).
 
 ## Juga tersedia
 

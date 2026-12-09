@@ -20,7 +20,7 @@
 
 import { markedLineNumbers } from "./reason-marker.mjs";
 
-const NOT_AN_ALLOWANCE = ["not-an-allowance"];
+const NOT_AN_ALLOWANCE = "not-an-allowance";
 
 // A class member declaration at member depth (two-space indent, as formatted):
 // `#field = 0;`, `private readonly field: number = 0;`. Deeper lines, such as
@@ -83,9 +83,10 @@ const newlines = (text) => text.split("\n").length - 1;
 
 /** Per top-level class, the fields whose declaration carries a marker. */
 const exemptClassFields = (raw) => {
-  const marked = markedLineNumbers(raw, NOT_AN_ALLOWANCE);
-  const lines = raw.split("\n");
   const exempt = new Map();
+  if (!raw.includes(NOT_AN_ALLOWANCE)) return exempt;
+  const marked = markedLineNumbers(raw, [NOT_AN_ALLOWANCE]);
+  const lines = raw.split("\n");
   for (const match of raw.matchAll(topLevelClass)) {
     const first = newlines(raw.slice(0, match.index));
     const last = first + newlines(match[0]);

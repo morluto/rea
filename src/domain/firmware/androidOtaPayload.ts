@@ -165,8 +165,8 @@ const ANDROID_OTA_FORMAT = "android-ota-payload";
 const malformed = (message: string): AndroidOtaPayloadParseError =>
   malformedInput(ANDROID_OTA_FORMAT, message);
 
-const truncated = (message: string): AndroidOtaPayloadParseError =>
-  truncatedInput(ANDROID_OTA_FORMAT, message);
+const truncated = (message: string) =>
+  err(truncatedInput(ANDROID_OTA_FORMAT, message));
 
 const unsupportedVersion = (
   majorVersion: bigint,
@@ -359,6 +359,9 @@ const unwrap = <T>(result: Result<T, AndroidOtaPayloadParseError>): T => {
   return fail(result.error);
 };
 
+const readSafeUint = (reader: BinaryReader, label: string): number =>
+  unwrap(asSafeUint(reader.uint64(), label));
+
 const walk = (
   bytes: Uint8Array,
   visit: (field: number, wire: WireType, reader: BinaryReader) => void,
@@ -394,10 +397,8 @@ export const parseAndroidOtaHeader = (
   if (majorVersion !== undefined && majorVersion !== ANDROID_OTA_MAJOR_VERSION)
     return err(unsupportedVersion(majorVersion));
   if (bytes.length < ANDROID_OTA_HEADER_V2_BYTES)
-    return err(
-      truncated(
-        `Android OTA payload header is truncated: ${String(bytes.length)} bytes, expected ${String(ANDROID_OTA_HEADER_V2_BYTES)}`,
-      ),
+    return truncated(
+      `Android OTA payload header is truncated: ${String(bytes.length)} bytes, expected ${String(ANDROID_OTA_HEADER_V2_BYTES)}`,
     );
   const manifestSize = readUint64At(bytes, 12, false);
   const metadataSignatureSize = readUint32At(bytes, 20, false);
@@ -408,10 +409,8 @@ export const parseAndroidOtaHeader = (
   if (!Number.isSafeInteger(blobOffset))
     return err(malformed("Android OTA payload header extents overflow"));
   if (fileSize < manifestEnd)
-    return err(
-      truncated(
-        `Android OTA payload manifest is truncated: header declares ${String(size.value)} manifest bytes but the file ends at ${String(fileSize)}`,
-      ),
+    return truncated(
+      `Android OTA payload manifest is truncated: header declares ${String(size.value)} manifest bytes but the file ends at ${String(fileSize)}`,
     );
   if (size.value > ANDROID_OTA_MAX_MANIFEST_BYTES)
     return err(
@@ -522,9 +521,7 @@ const decodeExtent = (
       return;
     }
     if (field === 2 && wire === WireType.Varint) {
-      extent.numBlocks = unwrap(
-        asSafeUint(reader.uint64(), "extent num_blocks"),
-      );
+      extent.numBlocks = readSafeUint(reader, "extent num_blocks");
       return;
     }
     reader.skip(wire);
@@ -540,7 +537,7 @@ const decodePartitionInfo = (
   // in this occurrence replace earlier values; an empty message erases none.
   const walked = walk(bytes, (field, wire, reader) => {
     if (field === 1 && wire === WireType.Varint) {
-      info.size = unwrap(asSafeUint(reader.uint64(), "partition size"));
+      info.size = readSafeUint(reader, "partition size");
       return;
     }
     if (field === 2 && wire === WireType.LengthDelimited) {
@@ -574,15 +571,11 @@ const decodeOperation = (
       return;
     }
     if (field === 2 && wire === WireType.Varint) {
-      operation.dataOffset = unwrap(
-        asSafeUint(reader.uint64(), "operation data_offset"),
-      );
+      operation.dataOffset = readSafeUint(reader, "operation data_offset");
       return;
     }
     if (field === 3 && wire === WireType.Varint) {
-      operation.dataLength = unwrap(
-        asSafeUint(reader.uint64(), "operation data_length"),
-      );
+      operation.dataLength = readSafeUint(reader, "operation data_length");
       return;
     }
     if ((field === 4 || field === 6) && wire === WireType.LengthDelimited) {
@@ -691,9 +684,7 @@ const decodePartition = (
       return;
     }
     if (field === 19 && wire === WireType.Varint) {
-      partition.estimateCowSize = unwrap(
-        asSafeUint(reader.uint64(), "estimate_cow_size"),
-      );
+      partition.estimateCowSize = readSafeUint(reader, "estimate_cow_size");
       return;
     }
     reader.skip(wire);
@@ -722,9 +713,7 @@ const decodeGroup = (
       return;
     }
     if (field === 2 && wire === WireType.Varint) {
-      group.size = unwrap(
-        asSafeUint(reader.uint64(), "dynamic partition group size"),
-      );
+      group.size = readSafeUint(reader, "dynamic partition group size");
       return;
     }
     if (field === 3 && wire === WireType.LengthDelimited) {
@@ -860,25 +849,21 @@ const decodeManifest = (
   const extentTotal = { count: 0 };
   const walked = walk(bytes, (field, wire, reader) => {
     if (field === 3 && wire === WireType.Varint) {
-      const size = unwrap(asSafeUint(reader.uint64(), "block_size"));
+      const size = readSafeUint(reader, "block_size");
       if (size === 0) fail(malformed("manifest block_size is zero"));
       draft.blockSize = size;
       return;
     }
     if (field === 4 && wire === WireType.Varint) {
-      draft.signaturesOffset = unwrap(
-        asSafeUint(reader.uint64(), "signatures_offset"),
-      );
+      draft.signaturesOffset = readSafeUint(reader, "signatures_offset");
       return;
     }
     if (field === 5 && wire === WireType.Varint) {
-      draft.signaturesSize = unwrap(
-        asSafeUint(reader.uint64(), "signatures_size"),
-      );
+      draft.signaturesSize = readSafeUint(reader, "signatures_size");
       return;
     }
     if (field === 12 && wire === WireType.Varint) {
-      draft.minorVersion = unwrap(asSafeUint(reader.uint64(), "minor_version"));
+      draft.minorVersion = readSafeUint(reader, "minor_version");
       return;
     }
     if (field === 13 && wire === WireType.LengthDelimited) {
@@ -975,10 +960,8 @@ export const parseAndroidOtaPayload = (
   fileSize: number,
 ): Result<AndroidOtaPayload, AndroidOtaPayloadParseError> => {
   if (metadata.length < header.manifestSize)
-    return err(
-      truncated(
-        `Android OTA payload manifest is truncated: header declares ${String(header.manifestSize)} bytes starting at ${String(header.manifestOffset)}`,
-      ),
+    return truncated(
+      `Android OTA payload manifest is truncated: header declares ${String(header.manifestSize)} bytes starting at ${String(header.manifestOffset)}`,
     );
   const manifest = decodeManifest(metadata.subarray(0, header.manifestSize));
   if (!manifest.ok) return manifest;
@@ -1448,10 +1431,8 @@ function* reconstructAndroidOtaPartitionSteps(
           ? new Uint8Array()
           : readBlob(operation.dataOffset, operation.dataLength);
       if (raw.length !== operation.dataLength)
-        return err(
-          truncated(
-            `operation data for ${partition.name} is truncated: expected ${String(operation.dataLength)} bytes`,
-          ),
+        return truncated(
+          `operation data for ${partition.name} is truncated: expected ${String(operation.dataLength)} bytes`,
         );
       if (operation.dataHashHex !== null) {
         const observed = blobHashes.get(raw) ?? sha256Hex(raw);

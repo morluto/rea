@@ -5,6 +5,7 @@ import { decimalTokenPattern } from "./decimalTokenPattern.js";
 
 /** Decimal integer argv text. Leading zeros stay decimal; `0x` and exponent spellings do not. */
 const DECIMAL_INTEGER_TOKEN = /^[0-9]+$/u;
+const DECIMAL_INTEGER_MESSAGE = "Expected a decimal integer";
 
 type DecimalWrapper =
   | { readonly kind: "default"; readonly value: number | null }
@@ -38,7 +39,7 @@ const literalTokenGrammar = (
 const tokenGrammar = (domain: NumericCore) => {
   if (domain instanceof z.ZodNumber)
     return declaredCheckedPattern(
-      z.string().regex(DECIMAL_INTEGER_TOKEN, "Expected a decimal integer"),
+      z.string().regex(DECIMAL_INTEGER_TOKEN, DECIMAL_INTEGER_MESSAGE),
       new RegExp(decimalTokenPattern(domain), "u"),
     );
   const { pattern, message } = literalTokenGrammar(domain);
@@ -132,14 +133,17 @@ export const cliDecimalField = <Field extends z.ZodType>(
       `cliDecimalField expected a numeric domain field, received ${field.constructor.name}`,
     );
   const branches = [numeric.core, decimalToken(numeric.core)] as const;
-  // Both branches reject a non-member of a literal set, and incur reports
-  // only the union issue, so the union names the members.
+  // The union fails as a whole only when neither a number nor a decimal token
+  // was given; a decimal outside a number domain reports the domain's own
+  // issue. Both branches reject a non-member of a literal set, and incur
+  // reports only the union issue, so the union names the members.
   const admitted = applyDecimalWrappers(
-    numeric.core instanceof z.ZodLiteral
-      ? z.union(branches, {
-          error: literalTokenGrammar(numeric.core).message,
-        })
-      : z.union(branches),
+    z.union(branches, {
+      error:
+        numeric.core instanceof z.ZodLiteral
+          ? literalTokenGrammar(numeric.core).message
+          : DECIMAL_INTEGER_MESSAGE,
+    }),
     numeric.wrappers,
   );
   const described =

@@ -338,16 +338,11 @@ const firstMatchingPropertyField = (
       for (let index = current.length - 1; index >= 0; index -= 1) {
         const item = current[index];
         if (item === null || item === undefined) continue;
-        if (typeof item === "string") {
-          if (seedKind === "string" || inMemberArray)
-            pending.push({
-              current: item,
-              path: `${path}[${String(index)}]`,
-              inMemberArray,
-            });
-          continue;
-        }
-        if (typeof item === "object")
+        if (
+          (typeof item === "string" &&
+            (seedKind === "string" || inMemberArray)) ||
+          typeof item === "object"
+        )
           pending.push({
             current: item,
             path: `${path}[${String(index)}]`,

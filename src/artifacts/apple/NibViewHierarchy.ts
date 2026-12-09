@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import {
   nibCollectionMembers,
   nibObjectReference,
@@ -208,9 +209,7 @@ export const projectNibViewHierarchy = (
   const children = new Map<number, number[]>();
   for (const [child, parent] of parents) {
     if (parent === null || !retainedIds.has(parent)) continue;
-    const siblings = children.get(parent) ?? [];
-    siblings.push(child);
-    children.set(parent, siblings);
+    appendToMapList(children, parent, child);
   }
   if (involved.size === 0)
     return {

@@ -2,7 +2,7 @@ import { boundedList } from "../boundedList.js";
 import { z } from "zod";
 
 import { runtimeFile } from "./runtimeFiles.js";
-import { namedInTitles } from "./stateRoles.js";
+import { namedInTitles, relativeHomePath } from "./stateRoles.js";
 
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/u);
 const milliseconds = z.int().min(0);
@@ -126,8 +126,7 @@ export const checkpointTaken = (
   selectedPaths: readonly string[] = [],
   titles: readonly string[] = [],
 ): Extract<DesktopCaptureEvent, { kind: "checkpoint" }> => {
-  const relative = (path: string) =>
-    path.startsWith(`${home}/`) ? path.slice(home.length + 1) : path;
+  const relative = (path: string) => relativeHomePath(path, home) ?? path;
   const rank = (change: DesktopStateChange): number => {
     if (namedInTitles(change.path, home, titles)) return 0;
     if (selectedPaths.includes(change.path)) return 1;

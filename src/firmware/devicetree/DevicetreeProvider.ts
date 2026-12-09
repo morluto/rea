@@ -1,3 +1,4 @@
+import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -8,7 +9,6 @@ import {
   projectStableArtifactFailure,
   ArtifactReaderFailure,
   type StableArtifactSnapshot,
-  readStableArtifact,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { DevicetreePort } from "../../ports/binaryDiagnostics/DevicetreePort.js";
@@ -20,7 +20,6 @@ import {
   type DevicetreeReadBudget,
   type InspectDevicetreeInput,
 } from "../../domain/firmware/devicetree.js";
-import { err, ok } from "../../domain/result.js";
 import { DEVICETREE_PROVIDER } from "../../domain/investigationProviders.js";
 import {
   DEVICETREE_FORMAT,
@@ -50,31 +49,14 @@ export class DevicetreeProvider implements DevicetreePort {
     );
   }
 
-  async inspect(input: InspectDevicetreeInput, options?: ExecutionOptions) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      return await this.#resources.run(async () => {
-        snapshot = await readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        );
-        const { report } = parseDevicetree(
-          snapshot.bytes,
-          {
-            path: input.path,
-            sha256: snapshot.sha256,
-            bytes: snapshot.bytes.length,
-          },
-          input,
-        );
-        return ok(report);
-      });
-    } catch (cause) {
-      return err(devicetreeFailure(cause, input, snapshot));
-    }
+  inspect(input: InspectDevicetreeInput, options?: ExecutionOptions) {
+    return inspectScopedBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      (bytes, artifact) => parseDevicetree(bytes, artifact, input).report,
+      devicetreeFailure,
+    );
   }
 }
 

@@ -1,9 +1,6 @@
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import {
-  AnalysisInputError,
-  cancelledBy,
-  carriedReason,
-} from "../../domain/analysisErrorCore.js";
+import { cancelledBy, carriedReason } from "../../domain/analysisErrorCore.js";
+import { invalidAnalysisInputValue } from "../../domain/inputIssueProjection.js";
 import { RegularFileCleanupFailure } from "../../filesystem/OwnedRegularFile.js";
 import {
   readRegularFileText,
@@ -40,11 +37,10 @@ export const refuse = (
   field: string,
   remediationAction: string,
 ) =>
-  new AnalysisInputError(
-    OPERATION,
-    { userMessage, remediationAction, conformsToInputContract: true },
-    [{ path: [field], reason: "invalid_value", message: userMessage }],
-  );
+  invalidAnalysisInputValue(OPERATION, [field], userMessage, {
+    remediationAction,
+    conformsToInputContract: true,
+  });
 
 /** The environment name: the caller's, else one from the desktop entry id or program; refused unless portable. */
 export const exportEnvironmentName = (

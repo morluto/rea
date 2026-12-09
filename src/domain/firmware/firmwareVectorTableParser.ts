@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { readUint32At } from "../binaryContainer.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import type { ArchitectureVariant } from "../architectureVariant.js";
@@ -24,6 +25,7 @@ import { decodeRiscvVectorSlots } from "./firmwareRiscvTrapVector.js";
 import type { SvdIrqLookupEntry } from "./firmwareSvdInterrupts.js";
 import {
   hex32,
+  svdInterruptNameFacts,
   type ArmVectorEntry,
   type FirmwareVectorArchitecture,
   type FirmwareVectorTable,
@@ -89,26 +91,11 @@ const decodeArmSlotIdentity = (
     };
   }
   const irqNumber = slotIndex - ARM_EXTERNAL_IRQ_BASE;
-  const svd = svdMap.get(irqNumber);
-  if (svd !== undefined && svd.primaryName !== null) {
-    return {
-      kind: "external_irq",
-      exception_number: slotIndex,
-      irq_number: irqNumber,
-      name: svd.primaryName,
-      name_basis: "explicit_profile",
-      peripheral_name: svd.primaryPeripheral,
-      ambiguous_profile_names: [],
-    };
-  }
   return {
     kind: "external_irq",
     exception_number: slotIndex,
     irq_number: irqNumber,
-    name: null,
-    name_basis: "observed_slot",
-    peripheral_name: null,
-    ambiguous_profile_names: svd ? [...svd.ambiguousNames] : [],
+    ...svdInterruptNameFacts(svdMap.get(irqNumber)),
   };
 };
 
@@ -163,11 +150,8 @@ const collectSharedHandlers = (
   targets: readonly { readonly slotIndex: number; readonly address: string }[],
 ): SharedHandlerGroup[] => {
   const byAddr = new Map<string, number[]>();
-  for (const item of targets) {
-    const list = byAddr.get(item.address);
-    if (list === undefined) byAddr.set(item.address, [item.slotIndex]);
-    else list.push(item.slotIndex);
-  }
+  for (const item of targets)
+    appendToMapList(byAddr, item.address, item.slotIndex);
   const groups: SharedHandlerGroup[] = [];
   for (const [target_code_address, slot_indices] of byAddr) {
     if (slot_indices.length >= 2) {
@@ -182,12 +166,11 @@ const collectSharedHandlers = (
   return groups;
 };
 
-const summarizeSvdBindings = (options: {
-  readonly supplied: boolean;
-  readonly activeIrqNumbers: readonly number[];
-  readonly svdMap: ReadonlyMap<number, SvdIrqLookupEntry>;
-}) => {
-  const { supplied, activeIrqNumbers, svdMap } = options;
+const summarizeSvdBindings = (
+  options: Pick<ParseFirmwareVectorTableOptions, "svdSupplied" | "svdMap">,
+  activeIrqNumbers: readonly number[],
+) => {
+  const { svdSupplied: supplied, svdMap } = options;
   if (!supplied) {
     return {
       supplied: false,
@@ -395,6 +378,10 @@ const finalizeTableHeader = (input: TableHeaderInput) => {
       examined_bytes: consumedBytes,
       available_from_offset_bytes: availableFromOffset,
     },
+    initial_stack_pointer: null,
+    reset_code_address: null,
+    trap_entry_address: null,
+    riscv_table_shape: null,
   };
 };
 
@@ -436,19 +423,13 @@ const buildRiscvVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
 
   return {
     ...header,
-    initial_stack_pointer: null,
-    reset_code_address: null,
     trap_entry_address: slots[0]?.target_code_address ?? null,
     riscv_table_shape: shape,
     riscv_slots: slots,
     // Every slot with a jump target is an active target.
     recognized_riscv_slot_count: recognizedSlots,
     shared_handler_groups: collectSharedHandlers(activeTargets),
-    svd_interrupts: summarizeSvdBindings({
-      supplied: options.svdSupplied,
-      activeIrqNumbers: activeIrqs,
-      svdMap: options.svdMap,
-    }),
+    svd_interrupts: summarizeSvdBindings(options, activeIrqs),
     anomalies: ctx.anomalies,
     limitations,
   };
@@ -499,19 +480,11 @@ const buildArmArVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
   }
   return {
     ...header,
-    initial_stack_pointer: null,
     reset_code_address: slots[0]?.target_code_address ?? null,
-    trap_entry_address: null,
-    riscv_table_shape: null,
     arm_ar_slots: slots,
     recognized_arm_ar_slot_count: activeTargets.length,
     shared_handler_groups: collectSharedHandlers(activeTargets),
-    svd_interrupts: {
-      supplied: options.svdSupplied,
-      mapped_irq_count: 0,
-      ambiguous_irq_count: 0,
-      unmapped_active_irq_count: 0,
-    },
+    svd_interrupts: summarizeSvdBindings(options, []),
     anomalies,
     limitations,
   };
@@ -589,19 +562,12 @@ const buildAvrVectorReport = (
   }
   return {
     ...header,
-    initial_stack_pointer: null,
     reset_code_address: decoded.slots[0]?.target_code_address ?? null,
-    trap_entry_address: null,
-    riscv_table_shape: null,
     avr_slot_bytes: decoded.slotBytes,
     avr_slots: decoded.slots,
     recognized_avr_slot_count: decoded.activeTargets.length,
     shared_handler_groups: collectSharedHandlers(decoded.activeTargets),
-    svd_interrupts: summarizeSvdBindings({
-      supplied: options.svdSupplied,
-      activeIrqNumbers: decoded.activeIrqs,
-      svdMap: options.svdMap,
-    }),
+    svd_interrupts: summarizeSvdBindings(options, decoded.activeIrqs),
     anomalies,
     limitations,
   };
@@ -657,16 +623,10 @@ const buildM68kVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
     initial_stack_pointer: decoded.initialStackPointer,
     reset_code_address:
       resetEntry?.status === "active" ? resetEntry.target_code_address : null,
-    trap_entry_address: null,
-    riscv_table_shape: null,
     m68k_entries: decoded.entries,
     active_m68k_entry_count: decoded.activeTargets.length,
     shared_handler_groups: collectSharedHandlers(decoded.activeTargets),
-    svd_interrupts: summarizeSvdBindings({
-      supplied: options.svdSupplied,
-      activeIrqNumbers: decoded.activeIrqs,
-      svdMap: options.svdMap,
-    }),
+    svd_interrupts: summarizeSvdBindings(options, decoded.activeIrqs),
     anomalies,
     limitations,
   };
@@ -729,16 +689,10 @@ const buildArmVectorReport = (
     initial_stack_pointer: initialSpWord === null ? null : hex32(initialSpWord),
     reset_code_address:
       resetEntry?.status === "active" ? resetEntry.target_code_address : null,
-    trap_entry_address: null,
-    riscv_table_shape: null,
     arm_entries: entries,
     active_arm_entry_count: activeTargets.length,
     shared_handler_groups: collectSharedHandlers(activeTargets),
-    svd_interrupts: summarizeSvdBindings({
-      supplied: options.svdSupplied,
-      activeIrqNumbers: activeIrqs,
-      svdMap: options.svdMap,
-    }),
+    svd_interrupts: summarizeSvdBindings(options, activeIrqs),
     anomalies,
     limitations: ctx.limitations,
   };
