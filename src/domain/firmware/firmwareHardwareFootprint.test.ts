@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { admitRawBinary } from "../rawBinary.js";
+import { MAX_FOOTPRINT_APERTURES } from "./firmwareHardwareFootprint.js";
 import {
   buildCortexMImage,
   buildUnknownRiscvDump,
@@ -13,6 +14,7 @@ import {
   FOOTPRINT_CANDIDATE_SCORES,
   SOC_APERTURE_CATALOG,
 } from "./firmwareHardwareFootprintCatalog.js";
+import { ApertureCollection } from "./firmwareHardwareFootprintScan.js";
 import { inspectFirmwareVectorTableInputSchema } from "./firmwareVectorTable.js";
 
 describe("firmwareHardwareFootprint domain triage", () => {
@@ -139,6 +141,29 @@ describe("firmwareHardwareFootprint domain triage", () => {
         required: 2,
       });
     }
+
+    // When ApertureCollection stops early past MAX_FOOTPRINT_APERTURES, it omits required rather than reporting a lower bound as exact.
+    const capped = new ApertureCollection(1);
+    for (let i = 0; i < MAX_FOOTPRINT_APERTURES; i += 1) {
+      capped.record(0x4000_0000n + BigInt(i) * 0x1000n, null, "arm-thumb");
+    }
+    expect(capped.refusalCertain).toBe(false);
+    expect(capped.toLimitError().failure.limit).toEqual({
+      name: "max_apertures",
+      maximum: 1,
+      required: MAX_FOOTPRINT_APERTURES,
+    });
+    capped.record(
+      0x4000_0000n + BigInt(MAX_FOOTPRINT_APERTURES) * 0x1000n,
+      null,
+      "arm-thumb",
+    );
+    expect(capped.refusalCertain).toBe(true);
+    expect(capped.toLimitError().failure.limit).toEqual({
+      name: "max_apertures",
+      maximum: 1,
+    });
+    expect(capped.toLimitError().failure.limit).not.toHaveProperty("required");
   });
 });
 

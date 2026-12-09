@@ -112,9 +112,7 @@ export class ApertureCollection {
       {
         name: "max_apertures",
         maximum: this.maxApertures,
-        required: this.overflowExceededMaxBudget
-          ? MAX_FOOTPRINT_APERTURES + 1
-          : totalDistinct,
+        ...(this.overflowExceededMaxBudget ? {} : { required: totalDistinct }),
       },
     );
   }
@@ -125,10 +123,7 @@ export class ApertureCollection {
 
   private recordOverflowPage(page: bigint): void {
     if (this.overflowPages.has(page)) return;
-    if (
-      this.buckets.size + this.overflowPages.size <=
-      MAX_FOOTPRINT_APERTURES
-    ) {
+    if (this.buckets.size + this.overflowPages.size < MAX_FOOTPRINT_APERTURES) {
       this.overflowPages.add(page);
     } else {
       this.overflowExceededMaxBudget = true;
