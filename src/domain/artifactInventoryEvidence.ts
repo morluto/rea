@@ -131,6 +131,8 @@ export const parseArtifactInventoryEvidence = (
         carrier.subject,
       );
     });
+    if (pageGroups.length === 1)
+      return { evidence, inventory: assembleInventoryResults(pageGroups[0]!) };
     for (const pages of pageGroups)
       if (pages.length > 1) assembleInventoryResults(pages);
     try {
@@ -140,7 +142,6 @@ export const parseArtifactInventoryEvidence = (
       };
     } catch (cause: unknown) {
       if (!(cause instanceof ArtifactInventoryCompositionError)) throw cause;
-      if (pageGroups.length === 1) throw cause;
       throw new ArtifactInventoryCarrierError(cause.message, undefined, {
         cause,
       });
