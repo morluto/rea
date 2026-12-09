@@ -585,7 +585,7 @@ segments, gzip and gzdata bodies, and the limitations kept beside the facts.
 Inventory and extract a Game Boy, Game Boy Color or Game Boy Advance ROM:
 
 ```sh
-rea inspect-artifact ./game.gb --detail summary --json
+rea inspect-artifact ./game.gb --detail summary --evidence_output gameboy-evidence.json --json
 rea extract-artifact ./game.gba --json
 ```
 
@@ -627,7 +627,7 @@ Inventory and extract a Lua precompiled chunk (`luac` output for Lua 5.1 to
 5.4). Each function prototype's instruction array is one member:
 
 ```sh
-rea inspect-artifact ./game.luac --detail summary --json
+rea inspect-artifact ./game.luac --detail summary --evidence_output lua-evidence.json --json
 rea extract-artifact ./game.luac --json
 ```
 
@@ -637,7 +637,7 @@ facts, member paths, limitations and the fixed ceilings.
 Inventory and extract a PlayStation executable (PS-X EXE):
 
 ```sh
-rea inspect-artifact ./SLUS_000.01 --detail summary --json
+rea inspect-artifact ./SLUS_000.01 --detail summary --evidence_output psx-evidence.json --json
 rea extract-artifact ./SLUS_000.01 --json
 ```
 
