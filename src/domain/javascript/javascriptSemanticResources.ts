@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
 import { knownCoverage } from "../coverageAccumulator.js";
 import { rejectsSemanticEventListener } from "./javascriptSemanticAsyncEffects.js";
@@ -1021,9 +1022,7 @@ const collectReleases = (
   const byBinding = new Map<string, ResourceCandidate[]>();
   for (const acquisition of acquisitions) {
     if (acquisition.resultBindingId === null) continue;
-    const existing = byBinding.get(acquisition.resultBindingId) ?? [];
-    existing.push(acquisition);
-    byBinding.set(acquisition.resultBindingId, existing);
+    appendToMapList(byBinding, acquisition.resultBindingId, acquisition);
   }
   const output: JavaScriptSemanticResourceOperation[] = [];
   const isolatedFileHandles = new Map<string, boolean>();

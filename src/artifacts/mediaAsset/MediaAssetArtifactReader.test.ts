@@ -1,10 +1,13 @@
-import { readArtifactEntries } from "../../../tests/fixtures/artifactEntries.js";
+import {
+  entryRegions,
+  readArtifactEntries,
+} from "../../../tests/fixtures/artifactEntries.js";
+import { recognitionInput } from "../../../tests/fixtures/artifactFormatRecognition.js";
 
 import { describe, expect, it } from "vitest";
 
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { recognizeArtifactFormat } from "../../domain/artifactFormatRecognition.js";
-import type { ArtifactEntry } from "../../resources/index.js";
 import {
   MediaAssetArtifactReader,
   type MediaAssetFormat,
@@ -18,6 +21,8 @@ import {
   opusTagsPacket,
   oggOpusManyTagsPagesFixture,
   oggOpusSpannedTagsFixture,
+  riffChunk as chunk,
+  riffWave as riff,
   riffXma2Fixture,
   vulkanPipelineCacheFixture,
 } from "./mediaAsset.fixture.js";
@@ -39,12 +44,14 @@ const read = async (
   return readArtifactEntries(reader);
 };
 
-const regions = (entries: readonly ArtifactEntry[]) =>
-  entries.map(({ path, byteOffset, declaredSize }) => ({
-    path,
-    byteOffset,
-    declaredSize,
-  }));
+const expectCoverageLimitation = (
+  result: Awaited<ReturnType<typeof read>>,
+  text: string,
+) => {
+  expect(
+    result.coverage[0]?.limitations.some((line) => line.includes(text)),
+  ).toBe(true);
+};
 
 describe("media asset recognition", () => {
   it.each([
@@ -53,38 +60,64 @@ describe("media asset recognition", () => {
     ["bink2", bink2Fixture()],
     ["vulkan-pipeline-cache", vulkanPipelineCacheFixture()],
   ] as const)("recognizes %s from its leading bytes", (format, bytes) => {
-    expect(
-      recognizeArtifactFormat({
-        prefix: bytes.subarray(0, 4096),
-        fileSize: bytes.length,
-      }),
-    ).toMatchObject({ state: "recognized", format });
+    expect(recognizeArtifactFormat(recognitionInput(bytes))).toMatchObject({
+      state: "recognized",
+      format,
+    });
   });
 
   it("does not claim a plain PCM WAVE as XMA2", () => {
     const bytes = riffXma2Fixture();
     bytes.writeUInt16LE(1, 20);
-    expect(
-      recognizeArtifactFormat({
-        prefix: bytes.subarray(0, 4096),
-        fileSize: bytes.length,
-      })?.format,
-    ).not.toBe("riff-xma2");
+    expect(recognizeArtifactFormat(recognitionInput(bytes))?.format).not.toBe(
+      "riff-xma2",
+    );
   });
 
   it("does not claim Ogg without OpusHead", () => {
     const bytes = oggOpusFixture();
     bytes.write("Vorbis\0\0", 28, "latin1");
-    expect(
-      recognizeArtifactFormat({
-        prefix: bytes.subarray(0, 4096),
-        fileSize: bytes.length,
-      })?.format,
-    ).not.toBe("ogg-opus");
+    expect(recognizeArtifactFormat(recognitionInput(bytes))?.format).not.toBe(
+      "ogg-opus",
+    );
   });
 });
 
 describe("Ogg Opus headers", () => {
+  it.each([0, 1, 2, 15])(
+    "reads compatible OpusHead version %i",
+    async (version) => {
+      const result = await read("ogg-opus", oggOpusFixture(version));
+      expect(result.metadata).toMatchObject({
+        channel_count: 2,
+        pre_skip: 312,
+        input_sample_rate: 48_000,
+        mapping_family: 0,
+        vendor: "test",
+        extent_check: "consistent",
+      });
+      expect(result.entries.map(({ path }) => path)).toEqual([
+        "pages/0.bin",
+        "pages/1.bin",
+        "audio.bin",
+      ]);
+      expect(result.coverage).toEqual([
+        { status: "complete", limitations: [] },
+      ]);
+    },
+  );
+
+  it.each([16, 32, 64, 128, 255])(
+    "refuses incompatible OpusHead version %i",
+    async (version) => {
+      await expect(
+        read("ogg-opus", oggOpusFixture(version)),
+      ).rejects.toMatchObject({
+        parseFailure: { kind: "malformed", format: "ogg-opus" },
+      });
+    },
+  );
+
   it("reports OpusHead facts, vendor and page regions", async () => {
     const bytes = oggOpusFixture();
     const result = await read("ogg-opus", bytes);
@@ -100,7 +133,7 @@ describe("Ogg Opus headers", () => {
       serials: [0x1234, 0x1234],
       extent_check: "consistent",
     });
-    expect(regions(result.entries).map((row) => row.path)).toEqual([
+    expect(entryRegions(result.entries).map((row) => row.path)).toEqual([
       "pages/0.bin",
       "pages/1.bin",
       "audio.bin",
@@ -194,6 +227,23 @@ describe("Ogg Opus headers", () => {
     expect(result.coverage[0]?.status).toBe("unknown");
   });
 
+  it("keeps bytes after an unrecognized Opus comment packet unclassified", async () => {
+    const head = oggPage(0, 0n, opusHeadPacket(), 2);
+    const other = oggPage(1, 0n, Buffer.from("not a comment header"), 0);
+    const payload = oggPage(2, 960n, Buffer.from([0xfc, 1, 2]), 4);
+    const result = await read(
+      "ogg-opus",
+      Buffer.concat([head, other, payload]),
+    );
+    expect(result.metadata).toMatchObject({
+      vendor: null,
+      pages_read: 1,
+      extent_check: "trailing-bytes",
+    });
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expect([...result.contents.keys()]).toEqual(["pages/0.bin"]);
+  });
+
   it("keeps spanned OpusTags pages out of audio.bin", async () => {
     const bytes = oggOpusSpannedTagsFixture();
     const result = await read("ogg-opus", bytes);
@@ -203,7 +253,7 @@ describe("Ogg Opus headers", () => {
       pages_read: 3,
       extent_check: "consistent",
     });
-    expect(regions(result.entries).map((row) => row.path)).toEqual([
+    expect(entryRegions(result.entries).map((row) => row.path)).toEqual([
       "pages/0.bin",
       "pages/1.bin",
       "pages/2.bin",
@@ -214,6 +264,42 @@ describe("Ogg Opus headers", () => {
     );
     expect(result.contents.get("audio.bin")?.includes(0xab)).toBe(true);
     expect(result.contents.get("audio.bin")?.includes(0x41)).toBe(false);
+  });
+
+  it.each([
+    {
+      boundary: "a fresh packet",
+      flags: 0,
+      sequence: 2,
+      diagnostic: "continued-packet flag",
+    },
+    {
+      boundary: "a page sequence gap",
+      flags: 1,
+      sequence: 3,
+      diagnostic: "expected Ogg page sequence 2",
+    },
+  ])("keeps OpusTags incomplete after $boundary", async (test) => {
+    const tags = opusTagsPacket(Buffer.from("short"), [
+      Buffer.from(`TITLE=${"x".repeat(300)}`),
+    ]);
+    const result = await read(
+      "ogg-opus",
+      oggOpusSpannedTagsFixture({ ...test, tags }),
+    );
+    expect(result.metadata).toMatchObject({
+      kind: "ogg-opus",
+      vendor: null,
+      page_sequences: [0, 1],
+      extent_check: "trailing-bytes",
+    });
+    expect([...result.contents.keys()]).toEqual(["pages/0.bin", "pages/1.bin"]);
+    expect(result.coverage[0]).toMatchObject({
+      status: "unknown",
+      limitations: expect.arrayContaining([
+        expect.stringContaining(test.diagnostic),
+      ]),
+    });
   });
 
   it("inventories many OpusTags continuation pages by position without reading comment payloads", async () => {
@@ -286,11 +372,7 @@ describe("Ogg Opus headers", () => {
       serials: [0x1234, 0x9999, 0x1234],
       pages_read: 3,
     });
-    expect(
-      result.coverage[0]?.limitations.some((line) =>
-        line.includes("belong to other logical streams"),
-      ),
-    ).toBe(true);
+    expectCoverageLimitation(result, "belong to other logical streams");
   });
 
   it("reports an OpusTags vendor that is not UTF-8 instead of dropping it silently", async () => {
@@ -300,11 +382,7 @@ describe("Ogg Opus headers", () => {
     ]);
     const result = await read("ogg-opus", bytes);
     expect(result.metadata).toMatchObject({ vendor: null });
-    expect(
-      result.coverage[0]?.limitations.some((line) =>
-        line.includes("not valid UTF-8"),
-      ),
-    ).toBe(true);
+    expectCoverageLimitation(result, "not valid UTF-8");
   });
 
   it("reports an OpusHead page without the beginning-of-stream flag", async () => {
@@ -313,11 +391,7 @@ describe("Ogg Opus headers", () => {
       oggPage(1, 0n, opusTagsPacket(Buffer.from("enc")), 0),
     ]);
     const result = await read("ogg-opus", bytes);
-    expect(
-      result.coverage[0]?.limitations.some((line) =>
-        line.includes("beginning-of-stream flag"),
-      ),
-    ).toBe(true);
+    expectCoverageLimitation(result, "beginning-of-stream flag");
   });
 });
 
@@ -351,7 +425,7 @@ describe("RIFF XMA2 headers", () => {
         { id: "data", offset: 80, length: 4096 },
       ],
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       { path: "chunks/0.fmt", byteOffset: 20, declaredSize: 52 },
       { path: "chunks/1.data", byteOffset: 80, declaredSize: 4096 },
     ]);
@@ -369,7 +443,7 @@ describe("RIFF XMA2 headers", () => {
         { id: "data", offset: 80, length: 4096 },
       ],
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       { path: "chunks/0.fmt", byteOffset: 20, declaredSize: 52 },
     ]);
     expect(result.coverage[0]?.status).toBe("unknown");
@@ -403,11 +477,7 @@ describe("RIFF XMA2 headers", () => {
 
   it("does not invent WAVE members past the declared RIFF end", async () => {
     const base = riffXma2Fixture(64);
-    const trailing = Buffer.concat([
-      Buffer.from("LIST", "latin1"),
-      Buffer.from([4, 0, 0, 0]),
-      Buffer.from("adtl", "latin1"),
-    ]);
+    const trailing = chunk("LIST", Buffer.from("adtl", "latin1"));
     const bytes = Buffer.concat([base, trailing]);
     const result = await read("riff-xma2", bytes);
     expect(result.metadata).toMatchObject({
@@ -418,15 +488,11 @@ describe("RIFF XMA2 headers", () => {
         { id: "data", offset: 80, length: 64 },
       ],
     });
-    expect(regions(result.entries).map((row) => row.path)).toEqual([
+    expect(entryRegions(result.entries).map((row) => row.path)).toEqual([
       "chunks/0.fmt",
       "chunks/1.data",
     ]);
-    expect(
-      result.coverage[0]?.limitations.some((line) =>
-        line.includes("follow the last declared"),
-      ),
-    ).toBe(true);
+    expectCoverageLimitation(result, "follow the last declared");
   });
 
   it("treats a partial trailing chunk header inside the RIFF form as incomplete", async () => {
@@ -441,26 +507,11 @@ describe("RIFF XMA2 headers", () => {
       chunks: [{ id: "fmt ", offset: 20, length: 52 }],
     });
     expect(result.coverage[0]?.status).toBe("unknown");
-    expect(
-      result.coverage[0]?.limitations.some((line) =>
-        line.includes("partial RIFF chunk header"),
-      ),
-    ).toBe(true);
+    expectCoverageLimitation(result, "partial RIFF chunk header");
   });
 });
 
 describe("RIFF chunk framing", () => {
-  const riff = (chunks: readonly Buffer[]): Buffer => {
-    const body = Buffer.concat([Buffer.from("WAVE", "latin1"), ...chunks]);
-    const size = Buffer.alloc(4);
-    size.writeUInt32LE(body.length, 0);
-    return Buffer.concat([Buffer.from("RIFF", "latin1"), size, body]);
-  };
-  const chunk = (id: string, payload: Buffer): Buffer => {
-    const size = Buffer.alloc(4);
-    size.writeUInt32LE(payload.length, 0);
-    return Buffer.concat([Buffer.from(id, "latin1"), size, payload]);
-  };
   const fmt = (): Buffer => riffXma2Fixture().subarray(12, 12 + 8 + 52);
 
   it("keeps an odd final chunk whose pad byte is omitted at the form end", async () => {
@@ -470,11 +521,7 @@ describe("RIFF chunk framing", () => {
     expect(
       result.contents.get("chunks/1.data")?.equals(Buffer.from([1, 2, 3])),
     ).toBe(true);
-    expect(
-      result.coverage[0]?.limitations.some((line) =>
-        line.includes("without its pad byte"),
-      ),
-    ).toBe(true);
+    expectCoverageLimitation(result, "without its pad byte");
   });
 
   it("names a chunk with a non-alphanumeric FourCC by index, keeping its ID", async () => {
@@ -521,7 +568,7 @@ describe("Bink 2 header offsets", () => {
       frame_offset_table_offset: 48,
       frame_offset_table_bytes: 12,
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       { path: "frame-offsets.bin", byteOffset: 48, declaredSize: 12 },
       { path: "frames.bin", byteOffset: 60, declaredSize: 0x20 },
     ]);
@@ -551,7 +598,7 @@ describe("Bink 2 headers", () => {
       frame_offset_table_bytes: tableBytes,
       extent_check: "consistent",
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       {
         path: "frame-offsets.bin",
         byteOffset: tableOffset,
@@ -663,11 +710,7 @@ describe("Bink 2 headers", () => {
     });
     expect(result.entries).toEqual([]);
     expect(result.coverage[0]?.status).toBe("unknown");
-    expect(
-      result.coverage[0]?.limitations.some((line) =>
-        line.includes("header tables end at offset"),
-      ),
-    ).toBe(true);
+    expectCoverageLimitation(result, "header tables end at offset");
   });
 
   it("does not treat bytes past the declared end as audio track facts", async () => {
@@ -698,11 +741,7 @@ describe("Bink 2 headers", () => {
     });
     expect(result.entries).toEqual([]);
     expect(result.coverage[0]?.status).toBe("unknown");
-    expect(
-      result.coverage[0]?.limitations.some((line) =>
-        line.includes("audio track tables end at offset"),
-      ),
-    ).toBe(true);
+    expectCoverageLimitation(result, "audio track tables end at offset");
   });
 
   it("does not claim trailing bytes beyond the declared end as frames", async () => {
@@ -719,7 +758,7 @@ describe("Bink 2 headers", () => {
       frame_offset_table_offset: tableOffset,
       frame_offset_table_bytes: tableBytes,
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       {
         path: "frame-offsets.bin",
         byteOffset: tableOffset,
@@ -734,11 +773,7 @@ describe("Bink 2 headers", () => {
     expect(result.contents.get("frames.bin")).toEqual(
       base.subarray(framesOffset),
     );
-    expect(
-      result.coverage[0]?.limitations.some((line) =>
-        line.includes("follow the last declared"),
-      ),
-    ).toBe(true);
+    expectCoverageLimitation(result, "follow the last declared");
   });
 
   it("reports a cut-off Bink 2 header as truncated rather than malformed", async () => {
@@ -774,7 +809,7 @@ describe("Vulkan pipeline cache headers", () => {
       opaque_bytes: 2000,
       extent_check: "consistent",
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       { path: "header.bin", byteOffset: 0, declaredSize: 32 },
       { path: "opaque.bin", byteOffset: 32, declaredSize: 2000 },
     ]);
@@ -854,11 +889,7 @@ describe("incomplete media asset headers", () => {
     const result = await read("ogg-opus", bytes);
     expect(result.metadata).toMatchObject({ extent_check: "truncated" });
     expect(result.coverage[0]?.status).toBe("unknown");
-    expect(
-      result.coverage[0]?.limitations.some((line) =>
-        line.includes("before the OpusTags packet"),
-      ),
-    ).toBe(true);
+    expectCoverageLimitation(result, "before the OpusTags packet");
   });
 
   it.each([

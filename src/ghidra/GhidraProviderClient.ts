@@ -17,6 +17,7 @@ import { ghidraProjectCommitmentSchema } from "./GhidraProjectSnapshot.js";
 import { analysisSettingDefinition } from "../domain/analysisSettingDefinitions.js";
 import {
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_OPERATIONS,
+  DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
 } from "../domain/analysisResourceLimits.js";
@@ -111,6 +112,7 @@ import {
   ghidraRiscvLoadPreparationLimitations,
   ghidraRiscvLoadPreparationParameters,
 } from "./GhidraRiscvProfile.js";
+import { ghidraXtensaLimitations } from "./GhidraXtensaProfile.js";
 import { ghidraPePdbLimitations } from "./GhidraPeProfile.js";
 import {
   ghidraKnownProviderDefectLimitations,
@@ -660,6 +662,7 @@ export const createGhidraProviderClient = (input: {
     ...ghidraMipsRelocatableLimitations(target),
     ...ghidraMipsSharedLimitations(target),
     ...ghidraRiscvLimitations(target),
+    ...ghidraXtensaLimitations(target),
   ];
   const providerLimitations =
     installation.platform === "win32"
@@ -1276,18 +1279,33 @@ export const createGhidraProviderClient = (input: {
               },
             }
           : {}),
+        ...(operation === "search_instructions"
+          ? {
+              instructionSearchMaxInstructions:
+                config.ghidraInstructionSearchMaxInstructions ??
+                DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+            }
+          : {}),
       });
       const admittedLimits = readRuntimeSetting(selectLimits);
       if (!admittedLimits.ok) return admittedLimits;
-      const operationLimits = admittedLimits.value;
+      const { instructionSearchMaxInstructions, ...operationLimits } =
+        admittedLimits.value;
       // A report binds before any query runs. The client shares one startup
       // attempt, so `callTool` reuses this launch; a restart is checked again.
       const started = await startSession(operation, options);
       if (!started.ok) return started;
+      // The effective budget travels with the request it bounds; the bridge
+      // reports it with the page so truncation names the value applied.
       const wireInput =
         operation === "list_procedures" && options?.includeExportBodyMetadata
           ? { ...input.value, export_body_metadata: true }
-          : input.value;
+          : instructionSearchMaxInstructions === undefined
+            ? input.value
+            : {
+                ...input.value,
+                max_instructions: instructionSearchMaxInstructions,
+              };
       const called = await client.callTool(operation, wireInput, {
         ...operationLimits,
         ...(operation === "procedure_pseudo_code" &&

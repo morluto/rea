@@ -5,6 +5,7 @@ import {
 import { z } from "zod";
 
 import { BinaryReader } from "../binaryContainer.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { coverageStatusSchema } from "../coverage.js";
@@ -62,23 +63,6 @@ export type VsixPackageBudget = keyof typeof VSIX_PACKAGE_BUDGETS;
 export const vsixPackageBudgetLimit =
   parameterBudgetLimitFor<VsixPackageBudget>(VSIX_PACKAGE_BUDGETS);
 
-/** Path-derived or magic-derived ZIP member kinds for a .vsix package. */
-export const VSIX_MEMBER_KINDS = [
-  "vsixmanifest",
-  "package_json",
-  "content_types",
-  "opc",
-  "signature",
-  "javascript",
-  "native_addon",
-  "wasm",
-  "executable",
-  "shell_script",
-  "nested_archive",
-  "unknown",
-] as const;
-export type VsixMemberKind = (typeof VSIX_MEMBER_KINDS)[number];
-
 /** Members hashed and listed individually because they can carry native code. */
 export const VSIX_INTERESTING_MEMBER_KINDS = [
   "native_addon",
@@ -89,6 +73,19 @@ export const VSIX_INTERESTING_MEMBER_KINDS = [
 ] as const;
 export type VsixInterestingMemberKind =
   (typeof VSIX_INTERESTING_MEMBER_KINDS)[number];
+
+/** Path-derived or magic-derived ZIP member kinds for a .vsix package. */
+export const VSIX_MEMBER_KINDS = [
+  "vsixmanifest",
+  "package_json",
+  "content_types",
+  "opc",
+  "signature",
+  "javascript",
+  ...VSIX_INTERESTING_MEMBER_KINDS,
+  "unknown",
+] as const;
+export type VsixMemberKind = (typeof VSIX_MEMBER_KINDS)[number];
 
 export const isVsixInterestingMemberKind = (
   kind: VsixMemberKind,
@@ -308,13 +305,14 @@ const memberKindCountsSchema = z.strictObject(
   >,
 );
 
+const manifestSourceSchema = () =>
+  z
+    .strictObject({ path: z.string().min(1), bytes: uint.nullable() })
+    .nullable();
+
 /** Observed .vsix identity, manifests, and ZIP inventory; unknowns stay null. */
 export const vsixPackageSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   vsix_identity: z
     .strictObject({
       id: nullableText,
@@ -367,18 +365,8 @@ export const vsixPackageSchema = z.strictObject({
   member_kind_counts: memberKindCountsSchema,
   interesting_members: z.array(interestingMemberSchema),
   duplicate_paths: z.array(z.string().min(1)),
-  vsixmanifest: z
-    .strictObject({
-      path: z.string().min(1),
-      bytes: uint.nullable(),
-    })
-    .nullable(),
-  package_json: z
-    .strictObject({
-      path: z.string().min(1),
-      bytes: uint.nullable(),
-    })
-    .nullable(),
+  vsixmanifest: manifestSourceSchema(),
+  package_json: manifestSourceSchema(),
   coverage: z.strictObject({
     status: coverageStatusSchema,
     entries: uint,

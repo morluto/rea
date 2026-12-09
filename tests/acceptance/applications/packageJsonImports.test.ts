@@ -3,12 +3,10 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 
 import { expect } from "vitest";
-import { z } from "zod";
 
-import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { analyzeJavaScriptPath } from "../../support/cli/javascriptApplication.js";
 
 cliTest.for(["CLI", "stdio MCP"] as const)(
   "reports JSON availability for imported package manifests through %s",
@@ -36,24 +34,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     expect(nativeRequire("./non-object/package.json")).toEqual([]);
     expect(nativeRequire("./data.json")).toEqual([]);
 
-    let document: unknown;
-    if (surface === "CLI") {
-      const response = await cli.run({
-        arguments: ["analyze-javascript-application", root, "--json"],
-      });
-      expect(response.exitCode, response.stderr).toBe(0);
-      document = response.json;
-    } else {
-      const { call } = await connectLocalToolsMcp();
-      const response = await call("analyze_javascript_application", {
-        input_path: root,
-      });
-      expect(response.isError, JSON.stringify(response)).not.toBe(true);
-      document = response.structuredContent;
-    }
-    const { graph } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(document).normalized_result;
+    const { graph } = await analyzeJavaScriptPath(surface, cli, root);
     const imports = graph.edges.filter(
       ({ properties }) => properties.module_link_kind === "require",
     );

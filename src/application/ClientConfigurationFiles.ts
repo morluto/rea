@@ -30,7 +30,8 @@ import { lstat, realpath, stat } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
-import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import { gitWorktreeRootOrCwd } from "./McpRegistrationGit.js";
 
 export type ClientRegistrationScope = "user" | "project";
@@ -1524,7 +1525,7 @@ const presentProjectSources = async (
     try {
       await lstat(candidate);
     } catch (cause: unknown) {
-      if (!isAbsentClientConfigPath(cause))
+      if (!isMissingPathError(cause))
         return err({
           kind: "unreadable",
           path: candidate,

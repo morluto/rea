@@ -1,3 +1,4 @@
+import { fileOffsetRangeLocation } from "./artifactRange.js";
 import type {
   ExecutionOptions,
   ProviderIdentity,
@@ -14,7 +15,7 @@ import {
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
 import type { AnalysisViewRetention } from "../analysisView/AnalysisViewRetention.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 
 const OPERATION = "inspect_esp_nvs";
@@ -62,11 +63,10 @@ const createNvsEvidence = (
       ...(evidenceLinks === undefined ? {} : { evidenceLinks }),
       locations: [
         { kind: "artifact-path", path: value.artifact.path },
-        {
-          kind: "file-offset-range",
-          start: value.partition_range.start,
-          end: value.partition_range.end,
-        },
+        fileOffsetRangeLocation(
+          value.partition_range.start,
+          value.partition_range.end,
+        ),
       ],
     },
   );
@@ -89,7 +89,7 @@ export class EspNvsService {
     let resolvedProviderInput: EspNvsProviderInput | undefined;
     let completeReport: EspNvsReport | undefined;
 
-    const inspected = await executeArtifactInspection(
+    const inspected = await executeMappedArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectEspNvsRequestSchema,
@@ -134,19 +134,22 @@ export class EspNvsService {
       return inspected;
     }
 
-    if (completeReport.entries.length <= requestedMaxEntries) {
-      return completeProviderEvidence(
+    const callerParameters = selectedParameters({
+      ...resolvedProviderInput,
+      max_entries: requestedMaxEntries,
+    });
+    const finish = (report: EspNvsReport, parentId?: string) =>
+      completeProviderEvidence(
         createNvsEvidence(
-          completeReport,
+          report,
           this.provider.identity,
-          selectedParameters({
-            ...resolvedProviderInput,
-            max_entries: requestedMaxEntries,
-          }),
+          callerParameters,
+          parentId === undefined ? undefined : [parentId],
         ),
         options?.signal,
       );
-    }
+    if (completeReport.entries.length <= requestedMaxEntries)
+      return finish(completeReport);
 
     const completeEvidence = inspected.value;
     let retainedParentId: string | undefined;
@@ -174,17 +177,6 @@ export class EspNvsService {
       ],
     };
 
-    return completeProviderEvidence(
-      createNvsEvidence(
-        boundedReport,
-        this.provider.identity,
-        selectedParameters({
-          ...resolvedProviderInput,
-          max_entries: requestedMaxEntries,
-        }),
-        retainedParentId === undefined ? undefined : [retainedParentId],
-      ),
-      options?.signal,
-    );
+    return finish(boundedReport, retainedParentId);
   }
 }

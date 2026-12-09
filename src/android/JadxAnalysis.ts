@@ -14,6 +14,7 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import { isRecord } from "../kernel/isRecord.js";
 import type { AndroidNativeDeclarations } from "../domain/android/androidNativeDeclarations.js";
 import type { AndroidJniLibraries } from "./AndroidJniLibraries.js";
 import {
@@ -150,26 +151,18 @@ const parsedClassSummary = (
   raw: JsonValue,
   request: ClassRequest,
 ): ClassSummary => {
-  if (
-    raw !== null &&
-    typeof raw === "object" &&
-    !Array.isArray(raw) &&
-    "reference_target" in raw
-  )
-    throw new AnalysisOutputError(
-      request.operation,
-      "External prototypes are not an APK class definition",
-    );
-  if (
-    raw !== null &&
-    typeof raw === "object" &&
-    !Array.isArray(raw) &&
-    typeof raw.error === "string"
-  )
-    throw new AnalysisOutputError(
-      request.operation,
-      `JADX class summary failed: ${raw.error}`,
-    );
+  if (isRecord(raw)) {
+    if ("reference_target" in raw)
+      throw new AnalysisOutputError(
+        request.operation,
+        "External prototypes are not an APK class definition",
+      );
+    if (typeof raw.error === "string")
+      throw new AnalysisOutputError(
+        request.operation,
+        `JADX class summary failed: ${raw.error}`,
+      );
+  }
   const summary = jadxClassSchema.safeParse(raw);
   if (!summary.success)
     throw new AnalysisOutputError(
@@ -225,12 +218,7 @@ const referenceSummary = async (
     method_name: request.input.method_name,
     reference_target: true,
   });
-  if (
-    raw === null ||
-    typeof raw !== "object" ||
-    Array.isArray(raw) ||
-    raw.reference_target !== "external"
-  )
+  if (!isRecord(raw) || raw.reference_target !== "external")
     return parsedClassSummary(raw, request);
   const parsed = jadxExternalReferenceSummarySchema.safeParse(raw);
   if (!parsed.success)

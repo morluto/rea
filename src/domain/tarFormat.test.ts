@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { tarHeader } from "../../tests/fixtures/tar.js";
 
 import {
   parsePaxRecords,
   parseTarNumber,
-  TAR_BLOCK_BYTES,
   tarHeaderChecksumMatches,
   tarHeaderDialect,
   walkPaxRecords,
@@ -13,17 +13,8 @@ const buildHeader = (
   mutate?: (block: Buffer) => void,
   signed = false,
 ): Buffer => {
-  const block = Buffer.alloc(TAR_BLOCK_BYTES);
-  block.write("hello.txt", 0);
-  block.write("0000644\0", 100);
-  block.write("0000000\0", 108);
-  block.write("0000000\0", 116);
-  block.write("00000000000\0", 124);
-  block.write("00000000000\0", 136);
-  block.write("        ", 148);
-  block[156] = 0x30;
-  block.write("ustar\0", 257);
-  block.write("00", 263);
+  const block = tarHeader({ name: "hello.txt", zeroMetadata: true }, 0);
+  block.fill(0x20, 148, 156);
   mutate?.(block);
   block.write("        ", 148);
   let sum = 0;

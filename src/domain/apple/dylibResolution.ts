@@ -1,3 +1,4 @@
+import { parentPath } from "../inventoryParentPath.js";
 import { z } from "zod";
 import type { MachoReadFailure } from "./machoContainer.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
@@ -7,7 +8,6 @@ import { cancelledBy } from "../analysisErrorCore.js";
 
 import {
   compatibleSlice,
-  directoryOf,
   expandPrefix,
   resolveTreePath,
   type Expansion,
@@ -328,7 +328,7 @@ const candidateTemplates = (
 ): CandidateTemplate[] => {
   const name = dependency.install_name;
   if (!name.startsWith("@rpath/")) {
-    const expansion = expandCandidatePath(name, directoryOf(loader), context);
+    const expansion = expandCandidatePath(name, parentPath(loader), context);
     return [
       {
         expansion,
@@ -342,7 +342,7 @@ const candidateTemplates = (
   const owners = [...chain].reverse();
   return owners.flatMap((owner) =>
     (context.loaded.get(owner)?.slice.rpaths ?? []).map((rpath) => {
-      const base = expandCandidatePath(rpath, directoryOf(owner), context);
+      const base = expandCandidatePath(rpath, parentPath(owner), context);
       const lookupPath = base.scope === "target" ? base.lookupPath : undefined;
       const expansion: Expansion = {
         scope: base.scope,

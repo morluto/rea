@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { knownCoverage } from "../coverageAccumulator.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import {
@@ -72,14 +73,18 @@ export const peOverlaySectionBudgetLimitation = (declared: number): string =>
 export const PE_OVERLAY_LEADING_FORMATS = [
   "unrecognized",
   "ines",
+  "game-boy-rom",
+  "gba-rom",
   "nds",
   "mega-drive-rom",
   "n64-rom",
+  "psx-exe",
   "zip",
   "godot-pck",
   "unityfs",
   "wxapkg",
   "uimage",
+  "mcuboot",
   "nso",
   "nro",
   "android-boot-image",
@@ -99,10 +104,12 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "swf",
   "qualcomm-mbn",
   "apple-img4",
+  "mql-program",
   "ntfs-mft",
   "plist",
   "tar",
   "ar",
+  "dotnet-resources",
   "dds",
   "glb",
   "ktx",
@@ -115,6 +122,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "baml",
   "devicetree",
   "esp-nvs",
   "deb",
@@ -209,11 +217,7 @@ const rangeSchema = z.discriminatedUnion("role", [
 
 /** Where the PE image ends on disk and which bytes follow it. */
 const peOverlayObjectSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["pe32", "pe32-plus"]),
   machine: uint,
   size_of_headers: uint,

@@ -49,12 +49,7 @@ export const addElectronDynamicCodeBoundaries = (
 const addDynamicCodeSite = (input: DynamicCodeInput): void => {
   const { context, file, value, coverage } = input;
   if (!isPossibleCachedDataCompilation(value)) return;
-  const source = electronFindingSourceNode(
-    context,
-    file,
-    value.module_key,
-    value.module_runtime,
-  );
+  const source = electronFindingSourceNode(context, file, value);
   if (source === undefined) return;
   const cache = value.cached_data;
   const resolved = resolveCache(context, file, cache);

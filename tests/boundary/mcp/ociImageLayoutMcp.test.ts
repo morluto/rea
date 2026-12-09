@@ -1,3 +1,4 @@
+import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import {
   OCI_IMAGE_LAYOUT_BUDGETS,
@@ -39,13 +40,7 @@ mcpTest(
   async ({ mcp }) => {
     const { client, session } = await connect(mcp);
     try {
-      const advertised = (await client.listTools()).tools.find(
-        (tool) => tool.name === "inspect_oci_image_layout",
-      );
-      expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
-        idempotentHint: true,
-      });
+      await expectInspectionHints(client, "inspect_oci_image_layout");
       const path = await createTestTempDirectory("rea-oci-mcp-");
       await writeOciImageLayoutFixture(path);
       const response = await client.callTool({

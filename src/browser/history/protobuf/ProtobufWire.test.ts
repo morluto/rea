@@ -8,6 +8,7 @@ import { ProtobufSchema } from "./ProtobufSchema.js";
 import {
   protobufBomDescriptor,
   protobufCaptureDescriptor,
+  protobufFrame,
 } from "../../../../tests/fixtures/protobufCapture.js";
 
 const same = (value: string) => value;
@@ -114,12 +115,6 @@ const source = {
   pointer: "/response/content/text",
   content_type: "application/grpc-web+proto",
   body_sha256: "a".repeat(64),
-};
-const frame = (bytes: Buffer, flag = 0) => {
-  const header = Buffer.alloc(5);
-  header[0] = flag;
-  header.writeUInt32BE(bytes.length, 1);
-  return Buffer.concat([header, bytes]);
 };
 
 it("rejects overflowing uint64 values without masking and preserves the maximum value", async () => {
@@ -266,8 +261,8 @@ it("bounds qualified descriptor-name expansion before creating the SDK registry"
 
 it("distinguishes native gRPC flags from web trailers and retains partial messages", async () => {
   const body = Buffer.concat([
-    frame(Buffer.from("0801", "hex")),
-    frame(Buffer.from("grpc-status: 0\r\ngrpc-message: ok\r\n"), 128),
+    protobufFrame(Buffer.from("0801", "hex")),
+    protobufFrame(Buffer.from("grpc-status: 0\r\ngrpc-message: ok\r\n"), 128),
   ]);
   const web = await decodeProtobufBody(
     body,
@@ -288,7 +283,7 @@ it("distinguishes native gRPC flags from web trailers and retains partial messag
   expect(
     (
       await decodeProtobufBody(
-        frame(Buffer.from("0880", "hex")),
+        protobufFrame(Buffer.from("0880", "hex")),
         "grpc",
         source,
         same,
@@ -299,7 +294,7 @@ it("distinguishes native gRPC flags from web trailers and retains partial messag
   expect(
     (
       await decodeProtobufBody(
-        frame(Buffer.from("0801", "hex"), 2),
+        protobufFrame(Buffer.from("0801", "hex"), 2),
         "grpc-web",
         source,
         same,
@@ -310,8 +305,8 @@ it("distinguishes native gRPC flags from web trailers and retains partial messag
 });
 
 it("decodes independently padded base64 chunks with explicit coordinates and rejects noncanonical text", async () => {
-  const first = frame(Buffer.from("0801", "hex"));
-  const second = frame(Buffer.from("0802", "hex"));
+  const first = protobufFrame(Buffer.from("0801", "hex"));
+  const second = protobufFrame(Buffer.from("0802", "hex"));
   const body = Buffer.from(
     first.toString("base64") + second.toString("base64"),
   );
@@ -355,7 +350,7 @@ it("decodes independently padded base64 chunks with explicit coordinates and rej
 
 it("keeps compressed payloads explicitly unknown and rejects frames beyond the body", async () => {
   const compressed = await decodeProtobufBody(
-    frame(Buffer.from("0801", "hex"), 1),
+    protobufFrame(Buffer.from("0801", "hex"), 1),
     "grpc",
     source,
     same,
