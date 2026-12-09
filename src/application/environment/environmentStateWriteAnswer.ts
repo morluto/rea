@@ -1,4 +1,5 @@
 import { jsonPointerTokens } from "../../domain/jsonPointer.js";
+import { segmentsOf } from "../../domain/analysisView/environmentStateRules.js";
 import {
   createdFields,
   documentBodyProblem,
@@ -107,7 +108,7 @@ export const pathValues = (
   args: ReplayArguments,
 ): Map<string, string> => {
   const names = environmentToolArguments(tool).path;
-  const keys = pathParameterKeys(tool.path_template);
+  const keys = pathParameterKeys(segmentsOf(tool.path_template));
   const values = new Map<string, string>();
   for (const param of tool.params) {
     const value = ownMember(args, names.get(param.name) ?? param.name);
