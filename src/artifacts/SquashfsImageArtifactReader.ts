@@ -15,6 +15,7 @@ import {
   SQUASHFS_INODE_COUNT_LIMIT,
   SQUASHFS_DIRECTORY_DEPTH_LIMIT,
   type SquashfsEntry,
+  type SquashfsFragmentTail,
   type SquashfsImage,
   type SquashfsParseError,
 } from "../domain/firmware/squashfsImage.js";
@@ -47,6 +48,8 @@ import {
 
 const FORMAT = "squashfs";
 const LABEL = "SquashFS image";
+/** Decoded fragment blocks kept for reuse; each is at most the 1 MiB block size. */
+const FRAGMENT_CACHE_BLOCKS = 16;
 
 type SquashfsArtifactEntry = ArtifactEntry & {
   readonly inode: SquashfsEntry;
@@ -73,6 +76,13 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
   readonly #preparation = new ArtifactPreparation();
   readonly #expandedBytes: number | undefined;
   #image: SquashfsImage | undefined;
+  /** Plaintext work admitted so far against `#budget`. */
+  #workBytes = 0;
+  #budget = 0;
+  /** Recently decoded fragment blocks, least recently used first. */
+  readonly #fragmentCache = new Map<string, Buffer>();
+  /** Every fragment block decoded at least once. */
+  readonly #decodedFragments = new Set<string>();
 
   constructor(
     path: string,
@@ -165,6 +175,7 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
           if (streamSignal.aborted)
             throw cancellationFailure(streamSignal.reason);
         },
+        (tail, decode) => this.#fragmentBlock(tail, decode),
       );
       // A paused stream is idle between chunks, so cancellation destroys it
       // there; a pending read or decode reports its own outcome.
@@ -219,7 +230,47 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
     await this.#source.close();
     this.#entries.clear();
     this.#omissions.length = 0;
+    this.#fragmentCache.clear();
+    this.#decodedFragments.clear();
     this.#image = undefined;
+  }
+
+  /**
+   * Reuse a fragment block decoded for another file. A block decoded again
+   * after leaving the cache is charged against the expanded-bytes allowance,
+   * so files sharing one block cannot multiply decoding past it.
+   */
+  async #fragmentBlock(
+    tail: SquashfsFragmentTail,
+    decode: () => Promise<Buffer>,
+  ): Promise<Buffer> {
+    const key = `${String(tail.offset)}:${String(tail.storedSize)}:${String(tail.uncompressed)}`;
+    const cached = this.#fragmentCache.get(key);
+    if (cached !== undefined) {
+      this.#fragmentCache.delete(key);
+      this.#fragmentCache.set(key, cached);
+      return cached;
+    }
+    const data = await decode();
+    if (this.#decodedFragments.has(key)) {
+      this.#workBytes = Math.min(
+        Number.MAX_SAFE_INTEGER,
+        this.#workBytes + data.length,
+      );
+      if (this.#workBytes > this.#budget)
+        throw artifactReaderLimitFailure(
+          "artifact_limits.expanded_bytes",
+          this.#budget,
+          "bytes",
+          this.#workBytes,
+          "capacity",
+        );
+    }
+    this.#decodedFragments.add(key);
+    this.#fragmentCache.set(key, data);
+    if (this.#fragmentCache.size > FRAGMENT_CACHE_BLOCKS)
+      this.#fragmentCache.delete(this.#fragmentCache.keys().next().value!);
+    return data;
   }
 
   provenance(): readonly [] {
@@ -273,6 +324,10 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
         "capacity",
       );
     this.#image = image;
+    this.#budget = budget;
+    this.#workBytes = declaredBytes;
+    this.#fragmentCache.clear();
+    this.#decodedFragments.clear();
     this.#entries.clear();
     this.#omissions.length = 0;
     for (const inode of image.entries) {

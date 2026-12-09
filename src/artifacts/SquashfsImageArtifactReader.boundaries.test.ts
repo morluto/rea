@@ -296,6 +296,56 @@ describe("SquashFS image expansion budget", () => {
     const { entries } = await read(bytes, 16384);
     expect(entries.map((entry) => entry.path)).toEqual(["a", "b"]);
   });
+
+  it("charges a shared fragment block decoded again against the budget", async () => {
+    // 18 fragment blocks of four 1000-byte tails each: more than the reader
+    // keeps decoded, so visiting one file per block twice decodes every block
+    // a second time.
+    const files: SquashfsFixtureNode[] = Array.from(
+      { length: 72 },
+      (_, index) => ({
+        kind: "file",
+        name: `f${String(index).padStart(2, "0")}`,
+        data: Buffer.alloc(1000, index),
+      }),
+    );
+    const declared = 72 * 1000;
+    const budget = declared + 4096;
+    const path = await createTestTempFile(
+      "rea-squashfs-boundary-",
+      "rootfs.sqfs",
+      buildSquashfsImage(files),
+    );
+    const openAll = async (
+      order: (entries: ArtifactEntry[]) => ArtifactEntry[],
+    ) => {
+      const reader = new SquashfsImageArtifactReader(path, undefined, budget);
+      try {
+        const entries: ArtifactEntry[] = [];
+        for await (const entry of reader.entries())
+          if (entry.kind === "file") entries.push(entry);
+        for (const entry of order(entries))
+          expect(await buffer(await reader.open(entry))).toEqual(
+            Buffer.alloc(1000, Number(entry.path.slice(1))),
+          );
+      } finally {
+        await reader.close();
+      }
+    };
+    // In image order each block decodes once, then serves its other tails.
+    await openAll((entries) => [...entries, ...entries.slice(0, 4)]);
+    const strided = (entries: ArtifactEntry[]) =>
+      [0, 1].flatMap((round) =>
+        entries.filter((_, index) => index % 4 === round),
+      );
+    await expect(openAll(strided)).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: budget,
+      },
+    });
+  });
 });
 
 it.for([{ action: "close" as const }, { action: "abort" as const }])(

@@ -249,6 +249,16 @@ export type SquashfsRead = (
   length: number,
 ) => Promise<Uint8Array>;
 
+/**
+ * Supplies a fragment block's decoded bytes. Many files share one fragment
+ * block, so a caller can return a block it already decoded instead of calling
+ * `decode`, and charge any repeated decode against its work allowance.
+ */
+export type SquashfsFragmentBlocks = (
+  tail: SquashfsFragmentTail,
+  decode: () => Promise<Buffer>,
+) => Promise<Buffer>;
+
 export interface SquashfsParseOptions {
   readonly checkpoint?: (yieldControl: boolean) => Promise<void>;
   /** Lower ceilings, for tests; defaults are the exported maxima. */
@@ -1477,14 +1487,16 @@ export function* squashfsDataBlocks(
  * Stream one regular file: its data blocks in order, a zero run for each
  * sparse block, then its fragment tail. Each block decodes within the image
  * block size; a block whose decoded length differs from its share of the
- * file is malformed. Throws `ParseFailureError`, or whatever `assertActive`
- * throws to cancel decoding.
+ * file is malformed. `fragmentBlocks` may reuse a fragment block decoded for
+ * another file. Throws `ParseFailureError`, or whatever `assertActive` or
+ * `fragmentBlocks` throws.
  */
 export async function* squashfsFileChunks(
   superblock: SquashfsSuperblock,
   content: SquashfsFileContent,
   read: SquashfsRead,
   assertActive?: () => void,
+  fragmentBlocks?: SquashfsFragmentBlocks,
 ): AsyncGenerator<Buffer> {
   if (!DECODED_COMPRESSORS.has(superblock.compressor))
     throw unsupportedInput(
@@ -1518,16 +1530,22 @@ export async function* squashfsFileChunks(
   }
   const tail = content.fragment;
   if (tail === null) return;
-  const stored = asBuffer(await read(tail.offset, tail.storedSize));
-  const data = tail.uncompressed
-    ? stored
-    : await decodeSquashfsBlock(
-        compressor,
-        stored,
-        superblock.blockSize,
-        tail.offset,
-        assertActive,
-      );
+  const decode = async (): Promise<Buffer> => {
+    const stored = asBuffer(await read(tail.offset, tail.storedSize));
+    return tail.uncompressed
+      ? stored
+      : decodeSquashfsBlock(
+          compressor,
+          stored,
+          superblock.blockSize,
+          tail.offset,
+          assertActive,
+        );
+  };
+  const data =
+    fragmentBlocks === undefined
+      ? await decode()
+      : await fragmentBlocks(tail, decode);
   if (tail.dataOffset > data.length - tail.size)
     throw malformedInput(
       FORMAT,
