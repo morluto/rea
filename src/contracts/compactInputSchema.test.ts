@@ -1,7 +1,9 @@
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 
-import { validatorFor } from "./advertisedSchemaValidator.fixture.js";
+import {
+  schemaBytes,
+  validatorFor,
+} from "./advertisedSchemaValidator.fixture.js";
 import {
   ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
   advertisedInputDialectViolations,
@@ -18,9 +20,6 @@ import { JsonSchemaReferences } from "./jsonSchemaReferences.js";
 
 const compactAtAdvertisedBudget = (schema: Record<string, unknown>) =>
   compactAdvertisedInputSchema(schema, ADVERTISED_INPUT_SCHEMA_MAX_BYTES);
-
-const serializedBytes = (value: unknown): number =>
-  Buffer.byteLength(JSON.stringify(value), "utf8");
 
 const repeatedObservation = {
   type: "object",
@@ -162,7 +161,7 @@ describe("compact advertised input schema", () => {
     const { schema, presentation } = compactAtAdvertisedBudget(original);
     expect(presentation).toBe("inline");
     expect(schema.$defs).toBeUndefined();
-    const ajv = new Ajv2020({ strict: false });
+    const ajv = validatorFor();
     const canonical = ajv.compile(original);
     const compact = ajv.compile(schema);
     const observation = {
@@ -220,7 +219,7 @@ describe("compact advertised input schema", () => {
       json_value: expect.anything(),
       literal: {},
     });
-    const validate = new Ajv2020({ strict: false }).compile(schema);
+    const validate = validatorFor().compile(schema);
     for (const normalized_result of [
       null,
       true,
@@ -244,7 +243,7 @@ describe("compact advertised input schema", () => {
       },
     };
     const { schema } = compactAtAdvertisedBudget(original);
-    const validate = new Ajv2020({ strict: false }).compile(schema);
+    const validate = validatorFor().compile(schema);
     expect(validate({ query: "a" })).toBe(false);
     expect(validate({ query: "abc" })).toBe(true);
     expect(validate({ query: "abcdef" })).toBe(false);
@@ -273,7 +272,7 @@ it("prunes deep branches without breaking closed objects, not, oneOf, or fitting
   };
   const prunedClosed = pruneSchemaBeyondDepth(closed);
   expect(prunedClosed).not.toBeUndefined();
-  const validateClosed = new Ajv2020({ strict: false }).compile(prunedClosed!);
+  const validateClosed = validatorFor().compile(prunedClosed!);
   expect(
     validateClosed({ a: { child: { child: { child: { child: "x" } } } } }),
   ).toBe(true);
@@ -318,10 +317,8 @@ it("keeps pattern-admitted property names open in deep schemas", () => {
     10_000,
   );
   expect(presentation).toBe("inline");
-  const compact = new Ajv2020({ strict: false }).compile(schema);
-  expect(new Ajv2020({ strict: false }).compile(canonical)({ b: "ok" })).toBe(
-    true,
-  );
+  const compact = validatorFor().compile(schema);
+  expect(validatorFor().compile(canonical)({ b: "ok" })).toBe(true);
   expect(compact({ b: "ok" })).toBe(true);
 });
 
@@ -357,7 +354,7 @@ it("inlines the Kimi/Moonshot-rejected reference pattern from #9581", () => {
   expect(presentation).toBe("inline");
   expect(schema.$defs).toBeUndefined();
   expect(JSON.stringify(schema)).not.toContain('"$ref":');
-  const ajv = new Ajv2020({ strict: false });
+  const ajv = validatorFor();
   const canonical = ajv.compile(trigger);
   const compact = ajv.compile(schema);
   for (const [input, expected] of [
@@ -400,7 +397,7 @@ it.each([
     expect(
       advertisedInputDialectViolations({ name: "probe", inputSchema: schema }),
     ).toEqual([]);
-    const validate = new Ajv2020({ strict: false }).compile(schema);
+    const validate = validatorFor().compile(schema);
     for (const value of valid) expect(validate({ value })).toBe(true);
     for (const value of invalid) expect(validate({ value })).toBe(false);
   },
@@ -457,8 +454,8 @@ describe("portable dialect unions", () => {
         },
       ],
     });
-    const canonical = new Ajv2020({ strict: false }).compile(original);
-    const advertised = new Ajv2020({ strict: false }).compile(schema);
+    const canonical = validatorFor().compile(original);
+    const advertised = validatorFor().compile(schema);
     for (const value of [
       [],
       [{ kind: "click" }],
@@ -489,7 +486,7 @@ describe("portable dialect unions", () => {
       type: "array",
       items: { anyOf: [{ type: "string" }, { type: "object" }] },
     });
-    const validate = new Ajv2020({ strict: false }).compile(schema);
+    const validate = validatorFor().compile(schema);
     expect(validate({ values: ["text", {}] })).toBe(true);
   });
 
@@ -630,7 +627,7 @@ describe("compact input schema budget and reduction", () => {
       1024,
     );
     expect(presentation).toBe("reduced");
-    expect(serializedBytes(schema)).toBeLessThanOrEqual(1024);
+    expect(schemaBytes(schema)).toBeLessThanOrEqual(1024);
     expect(schema.properties).toEqual({ tree: { type: "object" } });
   });
 
@@ -661,14 +658,14 @@ describe("compact input schema budget and reduction", () => {
       observations: { type: "array", items: { type: "object" } },
       label: { anyOf: [{ type: "string" }, { type: "null" }] },
     });
-    const validate = new Ajv2020({ strict: false }).compile(schema);
+    const validate = validatorFor().compile(schema);
     expect(validate({ capture: {}, observations: [], label: null })).toBe(true);
     const observation = {
       captured_url: "https://example.test/",
       captured_at: "2026-10-25T00:00:00Z",
       status_code: 200,
     };
-    const canonicalObservations = new Ajv2020({ strict: false }).compile(
+    const canonicalObservations = validatorFor().compile(
       original.$defs.observations,
     );
     expect(canonicalObservations([observation])).toBe(true);
@@ -690,7 +687,7 @@ describe("compact input schema budget and reduction", () => {
   it("reduces structurally oversized schemas to the shallow property presentation", () => {
     const compacted = compactAdvertisedInputSchema(oversizedPairSchema(), 1024);
     expect(compacted.presentation).toBe("reduced");
-    expect(serializedBytes(compacted.schema)).toBeLessThanOrEqual(1024);
+    expect(schemaBytes(compacted.schema)).toBeLessThanOrEqual(1024);
     expect(compacted.schema.type).toBe("object");
     expect(compacted.schema.description).toBeUndefined();
     expect(compacted.guidance.join(" ")).toContain(
@@ -798,7 +795,7 @@ describe("compact input schema budget and reduction", () => {
       },
     });
     expect(presentation).toBe("inline");
-    expect(serializedBytes(schema)).toBeLessThanOrEqual(
+    expect(schemaBytes(schema)).toBeLessThanOrEqual(
       ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
     );
   });
@@ -856,8 +853,8 @@ it("decodes URI fragments and JSON Pointer escapes through schema arrays", () =>
   };
   const result = compactAtAdvertisedBudget(source);
   expect(result.presentation).toBe("inline");
-  const canonical = new Ajv2020({ strict: false }).compile(source);
-  const advertised = new Ajv2020({ strict: false }).compile(result.schema);
+  const canonical = validatorFor().compile(source);
+  const advertised = validatorFor().compile(result.schema);
   for (const value of [7, "seven", null])
     expect(advertised({ value })).toBe(canonical({ value }));
 });
@@ -987,7 +984,7 @@ it("includes restored root identity in the compact byte budget", () => {
   };
   expect(inlineWithinBudget(canonical, 512)).toBeUndefined();
   const result = compactAdvertisedInputSchema(canonical, 512);
-  expect(serializedBytes(result.schema)).toBeLessThanOrEqual(512);
+  expect(schemaBytes(result.schema)).toBeLessThanOrEqual(512);
   expect(result.schema.properties).toEqual({ value: { type: "number" } });
 });
 
@@ -997,8 +994,8 @@ it("bounds an oversized root description while retaining an object input", () =>
     { type: "object", description: "x".repeat(budget + 1), properties: {} },
     budget,
   );
-  expect(serializedBytes(result.schema)).toBeLessThanOrEqual(budget);
-  const validate = new Ajv2020({ strict: false }).compile(result.schema);
+  expect(schemaBytes(result.schema)).toBeLessThanOrEqual(budget);
+  const validate = validatorFor().compile(result.schema);
   expect(validate({ value: "allowed" })).toBe(true);
   expect(validate("not an object")).toBe(false);
 });
@@ -1022,8 +1019,8 @@ const reducedPresentation = (
   >;
   return {
     advertised,
-    validateCanonical: new Ajv2020({ strict: false }).compile(canonical),
-    validateAdvertised: new Ajv2020({ strict: false }).compile(result.schema),
+    validateCanonical: validatorFor().compile(canonical),
+    validateAdvertised: validatorFor().compile(result.schema),
   };
 };
 
@@ -1170,8 +1167,8 @@ describe("reduced array item presentation", () => {
       type: "object",
       properties: { view: { type: "string" } },
     });
-    const canonicalValidate = new Ajv2020({ strict: false }).compile(canonical);
-    const advertisedValidate = new Ajv2020({ strict: false }).compile(schema);
+    const canonicalValidate = validatorFor().compile(canonical);
+    const advertisedValidate = validatorFor().compile(schema);
     for (const input of [{}, { view: "x" }, { view: "y" }])
       if (canonicalValidate(input))
         expect(advertisedValidate(input)).toBe(true);

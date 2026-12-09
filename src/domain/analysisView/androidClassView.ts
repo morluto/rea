@@ -1,25 +1,17 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView, subjectContext } from "./analysisViewBase.js";
 import { z } from "zod";
 
 import { androidResultSchemas } from "../android/androidAnalysis.js";
 import { androidClassViewRequestSchema } from "../android/androidClassQuery.js";
-import { evidenceSubjectTarget } from "../evidence.js";
 import { boundedList } from "../boundedList.js";
 import { ok } from "../result.js";
 import { nameFilter } from "./namePrefixFilter.js";
-import {
-  invalidAnalysisViewSubject,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  byteBoundedItemsPage,
-} from "./analysisViewCoverage.js";
+import { byteBoundedItemsPage } from "./analysisViewCoverage.js";
 import {
   ownedView,
   type AdmittedView,
@@ -86,9 +78,6 @@ export const androidClassMappingSymbolRowSchema =
 
 const readClass = createAnalysisViewResultReader(classSchema);
 
-const compare = ([a, x]: [string, number], [b, y]: [string, number]) =>
-  y - x || (a < b ? -1 : a > b ? 1 : 0);
-
 const summarize = (
   value: AndroidClass,
 ): z.output<typeof androidClassSummarySchema> => {
@@ -101,12 +90,11 @@ const summarize = (
     overloads.set(method.name, (overloads.get(method.name) ?? 0) + 1);
     if (method.is_constructor) constructors++;
   }
-  const overloaded = [...overloads].filter(([, n]) => n > 1).sort(compare);
+  const overloaded = [...overloads]
+    .filter(([, n]) => n > 1)
+    .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0));
   const { mapping } = value;
-  const listed = boundedList(
-    overloaded.map(([name, n]) => ({ name, overloads: n })),
-    SUMMARY_OVERLOADED_NAMES,
-  );
+  const listed = boundedList(overloaded, SUMMARY_OVERLOADED_NAMES);
   return {
     engine: value.engine,
     class_name: value.class_name,
@@ -118,7 +106,10 @@ const summarize = (
       static_values: staticValues,
       inner_classes: value.inner_classes.length,
     },
-    overloaded_methods: { items: [...listed.items], omitted: listed.omitted },
+    overloaded_methods: {
+      items: listed.items.map(([name, n]) => ({ name, overloads: n })),
+      omitted: listed.omitted,
+    },
     ...(mapping === undefined
       ? {}
       : {
@@ -227,28 +218,21 @@ export const projectAndroidClassView = (
   const parsed = readClass(parent);
   if (!parsed.ok) return parsed;
   // The engine artifact digest is the JAR; it cannot identify the APK.
-  const subject = evidenceSubjectTarget(parent.subject);
-  if (subject === undefined)
-    return invalidAnalysisViewSubject(
-      "Android class views require the recorded APK subject identity.",
-    );
+  const artifactContext = subjectContext(
+    parent,
+    INSPECT_ANDROID_CLASS_OPERATION,
+    "Android class views require the recorded APK subject identity.",
+  );
+  if (!artifactContext.ok) return artifactContext;
   const value = parsed.value;
   const shared = {
-    ...viewParentIdentity(parent, INSPECT_ANDROID_CLASS_OPERATION),
-    artifact: { path: subject.path, sha256: subject.sha256 },
-    limitations: boundedViewLimitations(parent),
+    ...artifactContext.value,
     unknowns: [
       "Static class and method analysis does not establish runtime behavior or APK authenticity.",
     ],
   };
   if (admitted.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: admitted,
-      summary: summarize(value),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, admitted, summarize(value));
   const view = admitted;
   const context = {
     ...shared,

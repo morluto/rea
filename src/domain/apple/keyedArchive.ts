@@ -102,14 +102,6 @@ const record = (
   !wrappedScalars.has(value)
     ? value
     : undefined;
-/** Only producer-marked binary UIDs or the XML UID convention form references. */
-const uid = (
-  value: JsonValue | undefined,
-  wrappedScalars: WeakSet<object>,
-): number | undefined => {
-  const object = record(value, wrappedScalars);
-  return object === undefined ? undefined : plistUidValue(object);
-};
 
 /**
  * The declared archiver of a keyed archive, or undefined for another plist.
@@ -128,7 +120,7 @@ const keyedArchiver = (
   return archiver === "NSKeyedArchiver" ||
     (Array.isArray(archive?.$objects) &&
       record(top, wrappedScalars) !== undefined &&
-      uid(top, wrappedScalars) === undefined)
+      plistUidValue(top) === undefined)
     ? archiver
     : undefined;
 };
@@ -237,7 +229,8 @@ export const projectKeyedArchive = (
           },
         );
 
-      const target = uid(item.value, wrappedScalars);
+      const fields = record(item.value, wrappedScalars);
+      const target = plistUidValue(fields);
       if (target !== undefined) {
         const index =
           Number.isSafeInteger(target) && target >= 0 ? target : null;
@@ -261,9 +254,8 @@ export const projectKeyedArchive = (
           if (child !== undefined)
             pending.push({ value: child, path: [...item.path, index] });
         }
-      } else {
-        const fields = record(item.value, wrappedScalars);
-        if (fields !== undefined) enqueueFields(fields, item.path, pending);
+      } else if (fields !== undefined) {
+        enqueueFields(fields, item.path, pending);
       }
       if (references.length > MAX_REFERENCE_EDGES)
         throw decodeLimit(
@@ -284,7 +276,7 @@ export const projectKeyedArchive = (
   const objects = table.map((value, id) => {
     scan(id, [{ value, path: [] }]);
     const fields = record(value, wrappedScalars);
-    const classUid = uid(fields?.$class, wrappedScalars);
+    const classUid = plistUidValue(record(fields?.$class, wrappedScalars));
     const classId =
       classUid !== undefined && Number.isSafeInteger(classUid) && classUid >= 0
         ? classUid

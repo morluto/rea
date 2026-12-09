@@ -2,6 +2,11 @@ import { z } from "zod";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { digestSchema } from "../digests.js";
 import {
+  parameterBudgetLimit,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
+import {
   absoluteLocalPathStringSchema,
   localPathStringSchema,
 } from "../localPath.js";
@@ -104,6 +109,14 @@ export const PYTHON_PYC_READ_BUDGETS = {
 } as const;
 export type PythonPycReadBudget = keyof typeof PYTHON_PYC_READ_BUDGETS;
 
+const pycBudget = (parameter: PythonPycReadBudget): ParameterBudget => ({
+  ...PYTHON_PYC_READ_BUDGETS[parameter],
+  unit:
+    parameter === "max_objects" || parameter === "max_depth"
+      ? "count"
+      : "bytes",
+});
+
 /**
  * The per-call control that stopped pyc inspection, named by its contract
  * field; each adapter names the option that sets it. The schema owns the same
@@ -112,27 +125,11 @@ export type PythonPycReadBudget = keyof typeof PYTHON_PYC_READ_BUDGETS;
 export const pythonPycBudgetLimit = (
   parameter: PythonPycReadBudget,
   effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter,
-  effective_value: effectiveValue,
-  unit:
-    parameter === "max_objects" || parameter === "max_depth"
-      ? "count"
-      : "bytes",
-  ...PYTHON_PYC_READ_BUDGETS[parameter],
-  applies_at: "next_call",
-});
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(parameter, pycBudget(parameter), effectiveValue);
 
-const budget = (name: PythonPycReadBudget) => {
-  const bounds = PYTHON_PYC_READ_BUDGETS[name];
-  return z
-    .number()
-    .int()
-    .min(bounds.minimum)
-    .max(bounds.maximum)
-    .default(bounds.default_value);
-};
+const budget = (name: PythonPycReadBudget) =>
+  parameterBudgetSchema(pycBudget(name));
 
 export const pythonPycLimitsSchema = z.strictObject({
   max_file_bytes: budget("max_file_bytes").describe(

@@ -21,7 +21,7 @@ import type {
 import { registerContractCommand } from "./contractCommand.js";
 import {
   analyzeWithService,
-  type EvidenceInspectionService,
+  bindProviderInspection,
 } from "./contractCommandRunners.js";
 
 type AdbContract<Name extends AdbOperation> = Extract<
@@ -181,11 +181,7 @@ export const registerAdbCommands = (
   ),
 ): void => {
   const service = new AdbDeviceAnalysisService(provider);
-  const run = (operation: AdbOperation) => (): EvidenceInspectionService => ({
-    inspect: (input, { signal }) =>
-      service.execute(operation, input, { signal }),
-    close: () => provider.close(),
-  });
+  const run = bindProviderInspection(service, provider);
 
   // Each entry's projection is checked against its own contract above.
   for (const [name, projection] of Object.entries(ADB_COMMANDS))

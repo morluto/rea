@@ -21,6 +21,7 @@ import {
   AnalysisTimeoutError,
 } from "../domain/analysisErrorCore.js";
 import { FridaInstrumentationManager } from "./FridaInstrumentationManager.js";
+import { boundedRedactedString } from "./FridaMessageCapture.js";
 import { fridaCaptureLimitations } from "../domain/fridaCaptureLimits.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -1800,6 +1801,14 @@ it("rejects invalid capture policy before attaching or spawning", async () => {
   if (!started.ok) expect(started.error).toBeInstanceOf(AnalysisInputError);
   expect(bindings.device.attachedTargets).toEqual([]);
   await manager.closeAll();
+});
+
+it("stops before a surrogate pair split by a redaction span", () => {
+  expect(boundedRedactedString("A😀B", 100, ["\ude00"])).toEqual({
+    value: "A",
+    truncated: true,
+    bytes: 3,
+  });
 });
 
 it.each([

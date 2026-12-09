@@ -1,3 +1,4 @@
+import { throwIfElectronInspectionCancelled } from "./CdpCaptureValues.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
 import type {
   ElectronPageInspection,
@@ -12,7 +13,6 @@ import {
   type ElectronFileScope,
 } from "./ElectronFileScope.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
 import {
   parseCdpWorkerTarget,
   workerTargetOwnership,
@@ -50,7 +50,7 @@ export const captureElectronWorkers = async (input: {
   const workers: ElectronPageInspection["workers"] = [];
   const { targetInfos } = result.value;
   for (const entry of targetInfos) {
-    throwIfElectronWorkerCaptureCancelled(input.signal);
+    throwIfElectronInspectionCancelled(input.signal);
     const parsed = parseCdpWorkerTarget(entry);
     if (!parsed.ok) {
       input.completeness.exclude("workers", "invalid_protocol_value");
@@ -93,9 +93,4 @@ export const captureElectronWorkers = async (input: {
   return workers.sort((left, right) =>
     compareUnicodeCodePoints(left.target_id, right.target_id),
   );
-};
-
-const throwIfElectronWorkerCaptureCancelled = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
-    throw cancelledBy("inspect_electron_page", signal);
 };

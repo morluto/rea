@@ -4,6 +4,7 @@ import { invariantViolation } from "../internalInvariant.js";
 import {
   readBinaryPlistLayout,
   readBinaryPlistUnsigned64,
+  writeBinaryPlistUnsigned,
   type BinaryPlistLayout,
 } from "./binaryPlistLayout.js";
 import {
@@ -118,14 +119,11 @@ const binaryPlistUidRecord = (
   targetWidth?: number,
 ): Buffer => {
   const sourceWidth = (bytes[offset]! & 0x0f) + 1;
-  let value = readBinaryPlistUidValue(bytes, offset, sourceWidth);
+  const value = readBinaryPlistUidValue(bytes, offset, sourceWidth);
   const width = targetWidth ?? normalizedUidWidth(value);
   const record = Buffer.alloc(width + 1);
   record[0] = 0x80 | (width - 1);
-  for (let byte = width - 1; byte >= 0; byte -= 1) {
-    record[byte + 1] = Number(value & 0xffn);
-    value >>= 8n;
-  }
+  writeBinaryPlistUnsigned(record, 1, width, value);
   return record;
 };
 
@@ -145,15 +143,13 @@ const binaryPlistContainerRecord = (
     container.offset,
     container.offset + container.headerLength,
   );
-  for (let index = 0; index < container.references.length; index += 1) {
-    let value = BigInt(container.references[index] ?? 0);
-    for (let byte = targetWidth - 1; byte >= 0; byte -= 1) {
-      record[container.headerLength + index * targetWidth + byte] = Number(
-        value & 0xffn,
-      );
-      value >>= 8n;
-    }
-  }
+  for (let index = 0; index < container.references.length; index += 1)
+    writeBinaryPlistUnsigned(
+      record,
+      container.headerLength + index * targetWidth,
+      targetWidth,
+      BigInt(container.references[index] ?? 0),
+    );
   return record;
 };
 
@@ -503,16 +499,16 @@ const cloneBinaryPlistObjects = (
       sourceOffset <= BigInt(Number.MAX_SAFE_INTEGER)
         ? Number(sourceOffset)
         : undefined;
-    let value =
+    const value =
       sourceNumber === undefined
         ? sourceOffset
         : (cloneOffsetBySource.get(sourceNumber) ?? sourceOffset);
-    for (let byte = newOffsetSize - 1; byte >= 0; byte -= 1) {
-      compatible[tableStart + index * newOffsetSize + byte] = Number(
-        value & 0xffn,
-      );
-      value >>= 8n;
-    }
+    writeBinaryPlistUnsigned(
+      compatible,
+      tableStart + index * newOffsetSize,
+      newOffsetSize,
+      value,
+    );
   });
   const trailer = Buffer.from(bytes.subarray(trailerOffset));
   trailer[6] = newOffsetSize;
