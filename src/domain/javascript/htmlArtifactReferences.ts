@@ -109,13 +109,12 @@ const scriptAttributes = (node: DefaultTreeAdapterTypes.Element) => {
 };
 
 /**
- * Extract inert HTML script references, inline JavaScript bodies, and the
- * first document base href.
+ * Extract inert HTML script references and inline JavaScript bodies, resolving
+ * each script's active base href by source position.
  */
 export const htmlArtifactReferences = (
   text: string,
 ): {
-  readonly baseHref: string | null;
   readonly scripts: readonly HtmlScriptReference[];
   /** The first inline bodies in document order, up to the location limit. */
   readonly inlineScripts: readonly HtmlInlineScript[];
@@ -129,6 +128,10 @@ export const htmlArtifactReferences = (
   let inlineScriptCount = 0;
   let baseHref: string | null = null;
   let baseHrefPoint: JavaScriptSourcePoint | null = null;
+  const isBeforePoint = (
+    a: JavaScriptSourcePoint,
+    b: JavaScriptSourcePoint,
+  ): boolean => a.line < b.line || (a.line === b.line && a.column <= b.column);
   while (pending.length > 0) {
     const node = pending.pop();
     if (node === undefined) continue;
@@ -139,18 +142,23 @@ export const htmlArtifactReferences = (
     ) {
       if (
         node.namespaceURI === "http://www.w3.org/1999/xhtml" &&
-        node.tagName === "base" &&
-        baseHref === null
+        node.tagName === "base"
       ) {
         const href = node.attrs.find(({ name }) => name === "href");
         if (href !== undefined) {
-          baseHref = href.value;
           const baseLocation = node.sourceCodeLocation?.startTag;
-          if (baseLocation !== undefined) {
-            baseHrefPoint = sourcePoint(
-              baseLocation.startLine,
-              baseLocation.startCol,
-            );
+          const candidatePoint =
+            baseLocation === undefined
+              ? null
+              : sourcePoint(baseLocation.startLine, baseLocation.startCol);
+          if (
+            baseHref === null ||
+            (candidatePoint !== null &&
+              (baseHrefPoint === null ||
+                isBeforePoint(candidatePoint, baseHrefPoint)))
+          ) {
+            baseHref = href.value;
+            baseHrefPoint = candidatePoint;
           }
         }
       }
@@ -189,14 +197,11 @@ export const htmlArtifactReferences = (
           ...script,
           baseHref:
             baseHrefPoint === null ||
-            baseHrefPoint.line < script.location.start.line ||
-            (baseHrefPoint.line === script.location.start.line &&
-              baseHrefPoint.column <= script.location.start.column)
+            isBeforePoint(baseHrefPoint, script.location.start)
               ? baseHref
               : null,
         }));
   return {
-    baseHref,
     scripts: resolvedScripts,
     inlineScripts,
     inlineScriptCount,

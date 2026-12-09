@@ -37,7 +37,6 @@ it("retains exact opening-tag coordinates rather than the script body", () => {
   const prefix = "<!doctype html>\n\n";
   const text = `${prefix}${opening}ignored body</script>`;
   expect(htmlArtifactReferences(text)).toEqual({
-    baseHref: null,
     inlineScripts: [],
     inlineScriptCount: 0,
     scripts: [
@@ -61,7 +60,10 @@ it.each([
   ['<template><base href="decoy/"></template><base href="actual/">', "actual/"],
   ['<!-- <base href="decoy/"> --><base title=">" href="actual/">', "actual/"],
 ])("selects the first real base href from %s", (text, expected) => {
-  expect(htmlArtifactReferences(text).baseHref).toBe(expected);
+  expect(
+    htmlArtifactReferences(`${text}<script src="after.js"></script>`).scripts[0]
+      ?.baseHref,
+  ).toBe(expected);
 });
 
 it("records the active base href per script in document order", () => {
