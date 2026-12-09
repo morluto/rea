@@ -10,7 +10,6 @@ import { resolve } from "node:path";
  * neither `detail` nor `view`, gets `detail: "complete"`.
  */
 let cliMetadata;
-let budgetedOperations;
 
 const loadCliMetadata = async () => {
   if (cliMetadata !== undefined) return cliMetadata;
@@ -110,13 +109,20 @@ export const completeEvidenceCliArguments = async (arguments_, cwd) => {
   return [command, "--detail", "complete", ...rest];
 };
 
-/** The arguments for one MCP tool call that reads complete Evidence. */
-export const completeEvidenceToolArguments = async (name, arguments_) => {
-  budgetedOperations ??= new Set(
+/**
+ * The arguments for one MCP tool call that reads complete Evidence.
+ * Source verifiers can supply the same policy from their source module.
+ */
+export const completeEvidenceToolArguments = async (
+  name,
+  arguments_,
+  isBudgetedOperation,
+) => {
+  const isBudgeted =
+    isBudgetedOperation ??
     (await import("../../dist/domain/agentBudgetOperations.js"))
-      .AGENT_BUDGET_OPERATIONS,
-  );
-  if (!budgetedOperations.has(name)) return arguments_;
+      .isAgentBudgetOperation;
+  if (!isBudgeted(name)) return arguments_;
   const selected = arguments_ ?? {};
   return Object.hasOwn(selected, "detail") || Object.hasOwn(selected, "view")
     ? arguments_
@@ -124,9 +130,17 @@ export const completeEvidenceToolArguments = async (name, arguments_) => {
 };
 
 /** Request complete Evidence before the public contract applies its defaults. */
-export const completeEvidenceToolInput = async (contract, arguments_) =>
+export const completeEvidenceToolInput = async (
+  contract,
+  arguments_,
+  isBudgetedOperation,
+) =>
   contract.inputSchema.parse(
-    await completeEvidenceToolArguments(contract.name, arguments_),
+    await completeEvidenceToolArguments(
+      contract.name,
+      arguments_,
+      isBudgetedOperation,
+    ),
   );
 
 const wrapped = new WeakSet();

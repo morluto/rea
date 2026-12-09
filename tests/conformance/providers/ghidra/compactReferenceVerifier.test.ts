@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { expect, it } from "vitest";
 
 import { OFFICIAL_TOOL_CONTRACTS } from "../../../../src/contracts/officialToolContracts.js";
+import { isAgentBudgetOperation } from "../../../../src/domain/agentBudgetOperations.js";
 import type { JsonValue } from "../../../../src/domain/jsonValue.js";
 import {
   parseGhidraFunctionInput,
@@ -97,8 +98,8 @@ const observations = (x86: boolean) => {
 it.each([
   { x86: false, boundary: "source" },
   { x86: true, boundary: "source" },
-  { x86: false, boundary: "packaged MCP" },
-  { x86: true, boundary: "packaged MCP" },
+  { x86: false, boundary: "MCP contract" },
+  { x86: true, boundary: "MCP contract" },
 ])(
   "checks compact references through $boundary (x86=$x86)",
   async ({ x86, boundary }) => {
@@ -117,7 +118,11 @@ it.each([
         (item) => item.name === name,
       );
       assert.ok(contract);
-      const parsed = await completeEvidenceToolInput(contract, input);
+      const parsed = await completeEvidenceToolInput(
+        contract,
+        input,
+        isAgentBudgetOperation,
+      );
       if (name === "procedure_references") {
         expect(parsed.detail).toBe("complete");
         expect(parsed.direction).toBe("outgoing");
@@ -129,7 +134,7 @@ it.each([
     expect(report.full_reference_parity).toBe(true);
     expect(report.typed_incoming_reference_parity).toBe(true);
     expect(report.direct_call_reference_parity).toBe(true);
-    if (boundary === "packaged MCP")
+    if (boundary === "MCP contract")
       expect(completeReferences).toEqual(
         x86 ? ["0x401020", "0x401000"] : ["0x140001020", "0x140001000"],
       );
@@ -142,10 +147,11 @@ it("preserves an explicit detail choice while applying canonical defaults", asyn
   );
   assert.ok(contract);
   await expect(
-    completeEvidenceToolInput(contract, {
-      procedure: "main",
-      detail: "summary",
-    }),
+    completeEvidenceToolInput(
+      contract,
+      { procedure: "main", detail: "summary" },
+      isAgentBudgetOperation,
+    ),
   ).resolves.toMatchObject({ detail: "summary", direction: "outgoing" });
 });
 
@@ -155,7 +161,11 @@ it("rejects malformed public inputs through the canonical contract", async () =>
   );
   assert.ok(contract);
   await expect(
-    completeEvidenceToolInput(contract, { procedure: 42 }),
+    completeEvidenceToolInput(
+      contract,
+      { procedure: 42 },
+      isAgentBudgetOperation,
+    ),
   ).rejects.toMatchObject({
     issues: [{ code: "invalid_type", path: ["procedure"], expected: "string" }],
   });

@@ -6,6 +6,7 @@ export function completeEvidenceCliArguments(
 export function completeEvidenceToolArguments(
   name: string,
   arguments_: Record<string, unknown> | undefined,
+  isBudgetedOperation?: (name: string) => boolean,
 ): Promise<Record<string, unknown> | undefined>;
 
 export function completeEvidenceToolInput<Input>(
@@ -14,6 +15,7 @@ export function completeEvidenceToolInput<Input>(
     readonly inputSchema: { parse(value: unknown): Input };
   },
   arguments_: Record<string, unknown> | undefined,
+  isBudgetedOperation?: (name: string) => boolean,
 ): Promise<Input>;
 
 export function completeEvidenceClient<Client extends { callTool: unknown }>(
