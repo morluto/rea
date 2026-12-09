@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { tarHeader } from "../../tests/fixtures/tar.js";
 
 import { im4p } from "./apple/image4.fixture.js";
 import { mqlProgram } from "./mqlProgram.fixture.js";
@@ -531,19 +532,7 @@ it("keeps a Godot pack whose content holds ustar at 257 without a valid tar head
 it.each(["EX-report.txt", "EX5notes.txt", "GDPC.txt", "UnityFS"])(
   "recognizes a tar whose first member name %s spells another format's magic",
   (name) => {
-    const block = Buffer.alloc(512);
-    block.write(name, 0, "latin1");
-    block.write("0000644\0", 100, "latin1");
-    block.write("0000000\0", 108, "latin1");
-    block.write("0000000\0", 116, "latin1");
-    block.write("00000000000\0", 124, "latin1");
-    block.write("00000000000\0", 136, "latin1");
-    block.write("0", 156, "latin1");
-    block.write("ustar\0" + "00", 257, "latin1");
-    block.fill(0x20, 148, 156);
-    let sum = 0;
-    for (const byte of block) sum += byte;
-    block.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "latin1");
+    const block = tarHeader({ name, zeroMetadata: true }, 0);
     expect(recognize(Buffer.concat([block, Buffer.alloc(1024)]))).toMatchObject(
       recognizedFormat("tar"),
     );
