@@ -2035,6 +2035,41 @@ current setting. For Windows PE resource analysis, the exact name is
 `WindowsResourceReference`. Disabling an analyzer skips the facts it would have
 produced.
 
+To change one option of an analyzer instead of disabling it, set
+`REA_GHIDRA_ANALYZER_OPTIONS` to a JSON object keyed by exact analyzer name and
+then exact option name:
+
+```bash
+export REA_GHIDRA_ANALYZER_OPTIONS='{"Non-Returning Functions - Discovered":{"Repair Flow Damage":false},"Decompiler Switch Analysis":{"Analysis Decompiler Timeout (sec)":30}}'
+```
+
+Names are the ones Ghidra shows in its Analysis Options, such as
+`Decompiler Parameter ID` and `Analysis Decompiler Timeout (sec)`. A value is a
+JSON boolean, number or string, and must fit the option's Ghidra type: booleans
+for boolean options, integers for integer options, any finite number for float
+and double options, strings for string options, and the constant name (for
+example `LEN_8` for `ASCII Strings` / `Minimum String Length`) for enumerated
+options. Write a 64-bit integer beyond 2^53 - 1 as a decimal string. File,
+color, keystroke and other option types cannot be set. At most 32 options are
+admitted; each name is at most 120 characters and a string value at most 1024.
+
+A pre-script resolves every entry against the options Ghidra registered for the
+program before it sets any, so one rejected entry changes nothing. It aborts the
+import before auto-analysis when an analyzer is not installed, an option is not
+registered for the program, an option type cannot be set, or a value does not
+fit, and REA reports `configuration_invalid` with a
+`REA_GHIDRA_ANALYZER_OPTIONS` settings entry that names the analyzer and option.
+Each value is read back after it is set. Options of an installed analyzer that
+Ghidra did not register for the program are not applicable: the import
+continues and result limitations name them. The analysis profile commits the
+options, sorted by analyzer and then option, in
+`analysis_options.analyzer_options`, and `analyzer_preset` gains
+`+analyzer-options`, so analysis with different options never shares a profile
+or cache entry. A session whose reported options differ from the committed
+profile fails to open. Like disabled analyzers, these options apply only to a
+fresh import: they cannot be combined with `REA_GHIDRA_PROJECT_PATH` or
+`REA_GHIDRA_CHECKPOINT_DIR`, and changing them requires restarting the server.
+
 Ghidra's Objective-C Message Analyzer can log
 `Required Objective-C data type not found in data type manager` /
 `Try adding libobjc.dylib` when a Mach-O links Objective-C runtime symbols but
