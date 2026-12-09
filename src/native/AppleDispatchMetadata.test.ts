@@ -2082,7 +2082,10 @@ describe("Apple metadata section file backing", () => {
     ["__swift5_types", 4, "swift_declarations"],
     ["__swift5_types", 4, "swift_class_vtable_descriptors"],
     // Unvisited owners leave the relative pointers they hold unrecorded.
+    ["__objc_protolist", 8, "binary_relative_pointers"],
     ["__objc_classlist", 8, "binary_relative_pointers"],
+    // Unread classes leave their properties unread.
+    ["__objc_classlist", 8, "objc_properties_categories"],
     ["__objc_catlist", 8, "binary_relative_pointers"],
     ["__swift5_proto", 4, "binary_relative_pointers"],
     ["__swift5_types", 4, "binary_relative_pointers"],
@@ -4141,6 +4144,7 @@ describe("Objective-C class-list slots", () => {
       objcClassListScanTruncated: decoded.objcClassListScanTruncated,
       classList: decoded.classList,
       unreadOwners: decoded.unreadOwners,
+      unbackedOwnerLists: decoded.unbackedOwnerLists,
       fixups: {
         kind: "none",
         formats: [],

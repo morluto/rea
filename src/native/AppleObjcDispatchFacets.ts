@@ -144,6 +144,8 @@ export const decodeObjcDispatchFacets = (input: {
   classList: ObjcClassListScan;
   /** Why Objective-C owners whose decoding stopped part way were left unread. */
   unreadOwners: readonly string[];
+  /** Class and protocol lists whose records are not all backed by file bytes. */
+  unbackedOwnerLists: readonly string[];
 } => {
   const {
     sections,
@@ -158,6 +160,7 @@ export const decodeObjcDispatchFacets = (input: {
   } = input;
   const failures: string[] = [];
   const unreadOwners: string[] = [];
+  const unbackedOwnerLists: string[] = [];
   const categoryIssues: DecodeIssue[] = [];
   let classObjectsExamined = 0;
   /** Decode one method list; its records belong to the object that owns the list. */
@@ -361,7 +364,10 @@ export const decodeObjcDispatchFacets = (input: {
         "Misaligned Objective-C protocol list",
       );
     const span = sectionRecordSpan(section, 8);
-    if (span.unbacked !== null) failures.push(span.unbacked);
+    if (span.unbacked !== null) {
+      failures.push(span.unbacked);
+      unbackedOwnerLists.push(span.unbacked);
+    }
     for (let index = 0; index < span.backed; index++) {
       if (budget.isFull()) {
         budget.markTruncated();
@@ -579,6 +585,7 @@ export const decodeObjcDispatchFacets = (input: {
     if (span.unbacked !== null) {
       failures.push(span.unbacked);
       classListUnbacked.push(span.unbacked);
+      unbackedOwnerLists.push(span.unbacked);
     }
     classListSlots += span.backed;
     for (let index = 0; index < span.backed; index++) {
@@ -650,5 +657,6 @@ export const decodeObjcDispatchFacets = (input: {
     objcClassListScanTruncated,
     classList,
     unreadOwners,
+    unbackedOwnerLists,
   };
 };

@@ -1170,7 +1170,8 @@ complete observation.
   Record lists (`__objc_classlist`, `__objc_protolist`, category lists,
   `__swift5_proto`, `__swift5_types` and `__swift5_types2`) are scanned only
   as far as file bytes back them. A section header that declares more records
-  leaves its facet partial with the declared and backed counts; the work
+  leaves its facet, and the facets that depend on its records (class
+  properties and relative pointers), partial with the declared and backed counts; the work
   follows the admitted input, whatever `max_records` is.
   `swift_decls` lists each `__swift5_types` and `__swift5_types2` nominal type
   descriptor, which survives stripping: `kind` (`class`, `struct`, `enum`, or
