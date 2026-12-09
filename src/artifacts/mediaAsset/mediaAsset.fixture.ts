@@ -153,6 +153,15 @@ export const oggOpusManyTagsPagesFixture = (tagPages = 48): Buffer => {
   return Buffer.concat(pages);
 };
 
+/** A RIFF chunk without padding; callers can supply padding separately. */
+export const riffChunk = (id: string, payload: Buffer): Buffer =>
+  Buffer.concat([Buffer.from(id, "latin1"), u32(payload.length), payload]);
+
+export const riffWave = (chunks: readonly Buffer[]): Buffer => {
+  const body = Buffer.concat([Buffer.from("WAVE", "latin1"), ...chunks]);
+  return Buffer.concat([Buffer.from("RIFF", "latin1"), u32(body.length), body]);
+};
+
 /** RIFF WAVE with fmt tag 0x166 (XMA2WAVEFORMATEX, 52-byte fmt). */
 export const riffXma2Fixture = (dataBytes = 4096): Buffer => {
   const fmt = Buffer.concat([
@@ -174,16 +183,12 @@ export const riffXma2Fixture = (dataBytes = 4096): Buffer => {
     Buffer.from([4, 1]),
     u16(1),
   ]);
-  const body = Buffer.concat([
-    Buffer.from("WAVE", "latin1"),
-    Buffer.from("fmt ", "latin1"),
-    u32(fmt.length),
-    fmt,
+  return riffWave([
+    riffChunk("fmt ", fmt),
     Buffer.from("data", "latin1"),
     u32(dataBytes),
     fill(dataBytes),
   ]);
-  return Buffer.concat([Buffer.from("RIFF", "latin1"), u32(body.length), body]);
 };
 
 /** One declared Bink audio track. */

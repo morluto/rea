@@ -293,26 +293,9 @@ const diffPair = (
     ...rightCoverage.keys(),
   ]);
   return paths.flatMap((path) => {
-    const leftField = fieldAtPath(leftFields, leftCoverage, path);
-    const rightField = fieldAtPath(rightFields, rightCoverage, path);
-    const leftPresence = fieldPresence(
-      leftFields,
-      leftCoverage,
-      leftField,
-      path,
-    );
-    const rightPresence = fieldPresence(
-      rightFields,
-      rightCoverage,
-      rightField,
-      path,
-    );
-    const status = fieldChangeStatus({
-      leftPresence,
-      rightPresence,
-      leftField,
-      rightField,
-    });
+    const leftObservation = fieldObservation(leftFields, leftCoverage, path);
+    const rightObservation = fieldObservation(rightFields, rightCoverage, path);
+    const status = fieldChangeStatus(leftObservation, rightObservation);
     if (status === null) return [];
     return [
       changeWithId({
@@ -320,11 +303,11 @@ const diffPair = (
         path,
         discriminant,
         presence: {
-          left: leftPresence,
-          right: rightPresence,
+          left: leftObservation.presence,
+          right: rightObservation.presence,
         },
-        left: fieldAvailability(leftField, leftPresence),
-        right: fieldAvailability(rightField, rightPresence),
+        left: fieldAvailability(leftObservation),
+        right: fieldAvailability(rightObservation),
         left_source_range: left.source_range,
         right_source_range: right.source_range,
         evidence_links: evidenceLinks,
@@ -354,21 +337,24 @@ const fieldAtPath = (
   };
 };
 
-interface FieldChangeInput {
-  readonly leftPresence: PropertyPresence;
-  readonly rightPresence: PropertyPresence;
-  readonly leftField: Field | undefined;
-  readonly rightField: Field | undefined;
-}
+const fieldObservation = (
+  fields: ReadonlyMap<string, Field>,
+  coverageByPath: ReadonlyMap<string, Shape["property_coverage"][number]>,
+  path: string,
+) => {
+  const field = fieldAtPath(fields, coverageByPath, path);
+  return {
+    field,
+    presence: fieldPresence(fields, coverageByPath, field, path),
+  };
+};
 
-const fieldChangeStatus = ({
-  leftPresence,
-  rightPresence,
-  leftField,
-  rightField,
-}: FieldChangeInput):
-  | JavaScriptExportShapeComparisonChange["status"]
-  | null => {
+type FieldObservation = ReturnType<typeof fieldObservation>;
+
+const fieldChangeStatus = (
+  { presence: leftPresence, field: leftField }: FieldObservation,
+  { presence: rightPresence, field: rightField }: FieldObservation,
+): JavaScriptExportShapeComparisonChange["status"] | null => {
   if (leftPresence === "absent" && rightPresence === "absent") return null;
   if (
     leftPresence === "unknown-coverage" ||
@@ -420,10 +406,10 @@ const parentPointer = (path: string): string | null => {
   return separator < 0 ? null : path.slice(0, separator);
 };
 
-const fieldAvailability = (
-  field: Field | undefined,
-  presence: PropertyPresence,
-): ValueAvailability => {
+const fieldAvailability = ({
+  field,
+  presence,
+}: FieldObservation): ValueAvailability => {
   if (field === undefined && presence === "unknown-coverage")
     return {
       availability: "unknown",

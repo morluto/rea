@@ -21,6 +21,8 @@ import {
   opusTagsPacket,
   oggOpusManyTagsPagesFixture,
   oggOpusSpannedTagsFixture,
+  riffChunk as chunk,
+  riffWave as riff,
   riffXma2Fixture,
   vulkanPipelineCacheFixture,
 } from "./mediaAsset.fixture.js";
@@ -475,11 +477,7 @@ describe("RIFF XMA2 headers", () => {
 
   it("does not invent WAVE members past the declared RIFF end", async () => {
     const base = riffXma2Fixture(64);
-    const trailing = Buffer.concat([
-      Buffer.from("LIST", "latin1"),
-      Buffer.from([4, 0, 0, 0]),
-      Buffer.from("adtl", "latin1"),
-    ]);
+    const trailing = chunk("LIST", Buffer.from("adtl", "latin1"));
     const bytes = Buffer.concat([base, trailing]);
     const result = await read("riff-xma2", bytes);
     expect(result.metadata).toMatchObject({
@@ -514,17 +512,6 @@ describe("RIFF XMA2 headers", () => {
 });
 
 describe("RIFF chunk framing", () => {
-  const riff = (chunks: readonly Buffer[]): Buffer => {
-    const body = Buffer.concat([Buffer.from("WAVE", "latin1"), ...chunks]);
-    const size = Buffer.alloc(4);
-    size.writeUInt32LE(body.length, 0);
-    return Buffer.concat([Buffer.from("RIFF", "latin1"), size, body]);
-  };
-  const chunk = (id: string, payload: Buffer): Buffer => {
-    const size = Buffer.alloc(4);
-    size.writeUInt32LE(payload.length, 0);
-    return Buffer.concat([Buffer.from(id, "latin1"), size, payload]);
-  };
   const fmt = (): Buffer => riffXma2Fixture().subarray(12, 12 + 8 + 52);
 
   it("keeps an odd final chunk whose pad byte is omitted at the form end", async () => {

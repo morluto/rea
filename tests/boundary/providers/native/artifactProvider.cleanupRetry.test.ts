@@ -10,15 +10,8 @@ import { ArtifactReaderFailure } from "../../../../src/resources/ArtifactReader.
 import { AsarArtifactReader } from "../../../../src/artifacts/AsarArtifactReader.js";
 import { SafeOutputTree } from "../../../../src/resources/SafeOutputTree.js";
 import { ProviderCleanupError } from "../../../../src/domain/providerCleanupError.js";
+import { createDeferred } from "../../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
-
-const deferred = () => {
-  let resolve: () => void = () => {};
-  const promise = new Promise<void>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-};
 
 const createArchive = async () => {
   const root = await createTestTempDirectory("rea-artifact-cleanup-retry-");
@@ -212,8 +205,8 @@ it("waits for admitted extraction before close and rejects later work", async ()
   const output = join(root, "output");
   const client = await createClient(archive);
   const originalWrite = SafeOutputTree.prototype.write;
-  const started = deferred();
-  const finish = deferred();
+  const started = createDeferred<void>();
+  const finish = createDeferred<void>();
   let writeCalls = 0;
   let closeFinished = false;
   onTestFinished(async () => {

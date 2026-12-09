@@ -17,6 +17,7 @@ import {
   collectJavaScriptExports,
   fingerprintJavaScriptAst,
 } from "./javascriptAstFingerprint.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { addFindingOnce } from "./javascriptStaticAnalysisFindings.js";
 import {
@@ -441,13 +442,13 @@ const isBundlerFunction = (
   t.isArrowFunctionExpression(node) ||
   t.isObjectMethod(node);
 
-const uniqueValues = (values: readonly string[], unknown = 0): StaticValues => {
-  const unique = [...new Set(values)].sort(compareUnicodeCodePoints);
-  return {
-    values: unique,
-    unknown,
-  };
-};
+const uniqueValues = (
+  values: readonly string[],
+  unknown = 0,
+): StaticValues => ({
+  values: uniqueSorted(values),
+  unknown,
+});
 
 /** Complete factory exports once the shared alias-aware write index is ready. */
 export const finishBundlerExports = (

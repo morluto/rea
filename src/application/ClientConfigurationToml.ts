@@ -338,14 +338,20 @@ export const endOfTomlValue = (text: string, start: number): number => {
   return cursor;
 };
 
-export const tomlLineStarts = (lines: readonly string[]): readonly number[] => {
-  const starts: number[] = [];
+/** Index physical lines without changing CRLF bytes in TOML strings or trivia. */
+export const tomlSourceLayout = (originalText: string) => {
+  // Omit the BOM from the editor's offsets so it can read the first header.
+  const source = originalText.replace(/^\uFEFF/u, "");
+  const crlf =
+    source.includes("\r\n") && !source.replaceAll("\r\n", "").includes("\n");
+  const lines = source.split("\n");
+  const lineStarts: number[] = [];
   let cursor = 0;
   for (const line of lines) {
-    starts.push(cursor);
+    lineStarts.push(cursor);
     cursor += line.length + 1;
   }
-  return starts;
+  return { source, lines, lineStarts, crlf };
 };
 
 export const tomlAssignmentSpan = (
@@ -728,6 +734,35 @@ export const withoutTrailingLineFeeds = (text: string): string => {
   return text.slice(0, end);
 };
 
+/** Assemble a surgical TOML edit with the original document's line endings and BOM. */
+export const finishTomlEdit = (
+  kept: readonly string[],
+  originalText: string,
+  crlf: boolean,
+  appendedTable?: string,
+): string => {
+  let body = kept.join("\n");
+  // The last kept CRLF line has no following LF from the join.
+  if (body.endsWith("\r")) body += "\n";
+  if (appendedTable !== undefined) {
+    let fragment = withoutTrailingLineFeeds(appendedTable);
+    if (crlf) fragment = fragment.replaceAll("\n", "\r\n");
+    const nl = crlf ? "\r\n" : "\n";
+    const endedWithNewline = body.endsWith("\n");
+    const base = withoutTrailingLineFeeds(body);
+    const trimmed =
+      endedWithNewline && base.endsWith("\r") ? base.slice(0, -1) : base;
+    body =
+      trimmed.length === 0
+        ? `${fragment}${nl}`
+        : `${trimmed}${nl}${nl}${fragment}${nl}`;
+  }
+  // Removing a final table also drops the file's last line break.
+  if (originalText.endsWith("\n") && !body.endsWith("\n"))
+    body += originalText.endsWith("\r\n") ? "\r\n" : "\n";
+  return originalText.startsWith("\uFEFF") ? `\uFEFF${body}` : body;
+};
+
 /** Retain comment trivia from removed code without promoting string contents. */
 export const tomlCommentLines = (text: string): readonly string[] => {
   const comments: string[] = [];
@@ -763,16 +798,12 @@ const upsertTomlServerSection = (
   entry: unknown,
   format: "toml" | "grok",
 ): string => {
-  // smol-toml accepts a leading BOM. Leave it in place or the first header is missed.
-  const bom = originalText.startsWith("\uFEFF");
-  const source = bom ? originalText.slice(1) : originalText;
-  // Keep a preceding \r on each line. Rewriting \r\n in the whole file would
-  // change string values. A file whose every break is CRLF gets a CRLF section.
-  const crlf =
-    source.includes("\r\n") && !source.replaceAll("\r\n", "").includes("\n");
-  const text = source;
-  const lines = text.split("\n");
-  const lineStarts = tomlLineStarts(lines);
+  const {
+    source: text,
+    lines,
+    lineStarts,
+    crlf,
+  } = tomlSourceLayout(originalText);
   const kept: string[] = [];
   // Blank lines held until the next statement shows whether they belong to a
   // removed REA table. Comments are user text and are never held.
@@ -918,28 +949,14 @@ const upsertTomlServerSection = (
     lineIndex += 1;
   }
   if (!skipping) flushPending();
-  let body = kept.join("\n");
-  // The last kept CRLF line has no following LF from the join.
-  if (body.endsWith("\r")) body += "\n";
-  if (entry !== undefined && !inlineServerTable) {
-    let fragment = withoutTrailingLineFeeds(
-      stringifyToml({ mcp_servers: { [serverKey]: entry } }),
-    );
-    if (crlf) fragment = fragment.replaceAll("\n", "\r\n");
-    const nl = crlf ? "\r\n" : "\n";
-    const endedWithNewline = body.endsWith("\n");
-    const base = withoutTrailingLineFeeds(body);
-    const trimmed =
-      endedWithNewline && base.endsWith("\r") ? base.slice(0, -1) : base;
-    body =
-      trimmed.length === 0
-        ? `${fragment}${nl}`
-        : `${trimmed}${nl}${nl}${fragment}${nl}`;
-  }
-  // Removing a final table also drops the file's last line break.
-  if (originalText.endsWith("\n") && !body.endsWith("\n"))
-    body += originalText.endsWith("\r\n") ? "\r\n" : "\n";
-  return bom ? `\uFEFF${body}` : body;
+  return finishTomlEdit(
+    kept,
+    originalText,
+    crlf,
+    entry !== undefined && !inlineServerTable
+      ? stringifyToml({ mcp_servers: { [serverKey]: entry } })
+      : undefined,
+  );
 };
 
 const tomlServerEntry = (
@@ -1002,22 +1019,23 @@ export const serializeCodexConfiguration = (
     tomlServerEntry(document, PRODUCT_IDENTITY.mcpServerKey),
     "toml",
   );
-  return tomlTextHolds(edited, document) ? edited : stringifyToml(document);
+  return tomlTextHolds(edited, document, withoutEmptyServerTable)
+    ? edited
+    : stringifyToml(document);
 };
 
-const tomlTextHolds = (
+/** Check what the proposed edit preserves after applying the caller's normalization. */
+export const tomlTextHolds = (
   text: string,
   document: Record<string, unknown>,
+  normalize: (document: Record<string, unknown>) => Record<string, unknown>,
 ): boolean => {
   try {
     return clientConfigurationValuesEqual(
-      withoutEmptyServerTable(
-        clientConfigurationRecordSchema.parse(parseClientToml(text)),
-      ),
-      withoutEmptyServerTable(document),
+      normalize(clientConfigurationRecordSchema.parse(parseClientToml(text))),
+      normalize(document),
     );
   } catch (cause: unknown) {
-    // An unparsable edit is rejected in favor of the full rewrite.
     void cause;
     return false;
   }

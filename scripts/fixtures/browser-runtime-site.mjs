@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { promisify } from "node:util";
 
 /** Owned synthetic site keeps source bytes, repeated URLs and expected execution independent of REA. */
 export async function startBrowserRuntimeSite() {
@@ -41,11 +42,6 @@ export async function startBrowserRuntimeSite() {
     origin,
     sources: sources(),
     evidenceRequests: () => evidenceRequests,
-    close: () =>
-      new Promise((resolve, reject) =>
-        server.close((error) =>
-          error === undefined ? resolve() : reject(error),
-        ),
-      ),
+    close: () => promisify(server.close).call(server),
   };
 }

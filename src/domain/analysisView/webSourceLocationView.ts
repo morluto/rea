@@ -30,6 +30,7 @@ import {
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { analysisTextPage } from "./analysisViewText.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
 
 const DEFAULT_PAGE_BYTES = 1024 * 1024;
 const DEFAULT_MATCH_LIMIT = 64;
@@ -144,11 +145,6 @@ const tooLarge = (maxBytes: number, parentEvidenceId: string) =>
       },
     ),
   );
-const viewBytes = (value: unknown, maxBytes: number) =>
-  jsonValueByteLength(
-    { ...(value as Record<string, JsonValue>), view_digest: "0".repeat(64) },
-    maxBytes,
-  );
 
 type Report = z.output<typeof webSourceLocationResultSchema>;
 type LocationView = z.output<typeof webSourceLocationViewRequestSchema>;
@@ -217,7 +213,7 @@ const projectSourceText = (
     match: selected,
     ...page,
   };
-  return viewBytes(result, view.max_bytes) <= view.max_bytes
+  return viewPageBytesWithDigest(result, view.max_bytes) <= view.max_bytes
     ? ok(result)
     : tooLarge(view.max_bytes, shared.parent_evidence_id);
 };
@@ -253,7 +249,7 @@ const projectMatches = (
   // Reserve maximum numeric coverage widths once; row admission remains linear in returned rows.
   result.coverage.examined = Number.MAX_SAFE_INTEGER;
   result.coverage.next_offset = Number.MAX_SAFE_INTEGER;
-  let bytes = viewBytes(result, maxBytes);
+  let bytes = viewPageBytesWithDigest(result, maxBytes);
   if (bytes > maxBytes) return tooLarge(maxBytes, shared.parent_evidence_id);
   for (
     let index = offset;

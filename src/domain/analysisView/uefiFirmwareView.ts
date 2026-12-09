@@ -1,7 +1,8 @@
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
-import { namedCounts } from "./analysisViewCounts.js";
+import { namedCountRowsSchema, namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
 import { evidenceSubjectTarget } from "../evidence.js";
 import {
@@ -130,8 +131,6 @@ export const uefiFirmwareViewItemsSchema = z.union([
   z.array(inspection.shape.psp_candidates.element.extend(sourceIndex)),
 ]);
 
-const tally = <Name extends z.ZodType>(name: Name) =>
-  z.array(z.strictObject({ name, count }));
 /** Fixed-size counts shared by summaries and pages; rows stay in pages. */
 export const uefiFirmwarePageContextSchema = inspection
   .pick({ parser: true, input_size: true, flash_image: true, coverage: true })
@@ -147,8 +146,8 @@ export const uefiFirmwarePageContextSchema = inspection
     psp_candidate_count: count,
   });
 export const uefiFirmwareSummarySchema = uefiFirmwarePageContextSchema.extend({
-  file_types: tally(ffsTypeNameSchema),
-  section_types: tally(uefiSectionTypeNameSchema),
+  file_types: namedCountRowsSchema(ffsTypeNameSchema, count),
+  section_types: namedCountRowsSchema(uefiSectionTypeNameSchema, count),
   volume_depths: z.array(z.strictObject({ depth: count, count })),
 });
 type PageContext = z.output<typeof uefiFirmwarePageContextSchema>;
@@ -172,11 +171,7 @@ interface FirmwareIndex {
   summary?: Summary;
 }
 
-// The reader returns one frozen snapshot per retained parent, so its identity keys reuse.
-const indexes = new WeakMap<UefiInspectResult, FirmwareIndex>();
-const firmwareIndex = (r: UefiInspectResult): FirmwareIndex => {
-  const known = indexes.get(r);
-  if (known !== undefined) return known;
+const buildFirmwareIndex = (r: UefiInspectResult): FirmwareIndex => {
   const files: FileEntry[] = [];
   const sections: SectionEntry[] = [];
   let named = 0;
@@ -187,7 +182,7 @@ const firmwareIndex = (r: UefiInspectResult): FirmwareIndex => {
       for (const section of file.sections)
         sections.push({ file: file.logical_path, section });
     }
-  const index: FirmwareIndex = {
+  return {
     files,
     sections,
     context: {
@@ -207,9 +202,9 @@ const firmwareIndex = (r: UefiInspectResult): FirmwareIndex => {
       psp_candidate_count: r.psp_candidates.length,
     },
   };
-  indexes.set(r, index);
-  return index;
 };
+
+const cachedFirmwareIndex = cachedImmutableJsonIndex(buildFirmwareIndex);
 
 const firmwareSummary = (r: UefiInspectResult, index: FirmwareIndex): Summary =>
   (index.summary ??= {
@@ -323,7 +318,7 @@ export const projectUefiFirmwareView = (
     r.flash_image.sha256,
   );
   if (!bound.ok) return bound;
-  const index = firmwareIndex(r);
+  const index = cachedFirmwareIndex(r) ?? buildFirmwareIndex(r);
   const shared = {
     ...viewParentIdentity(parent, "inspect_uefi_firmware"),
     artifact: {
