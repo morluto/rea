@@ -28,7 +28,7 @@ import { MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY } from "./MavenGradleMetadataPr
 import { parseMavenGradleMetadata } from "./MavenGradleMetadataParser.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
-  artifactFileSizeConstraint,
+  artifactFileSizeConstraintFor,
   offlineArtifactFailureDialect,
 } from "../providers/offlineArtifactFailure.js";
 
@@ -120,13 +120,11 @@ const mavenGradleMetadataFailure = (
                 }),
           });
         },
-        fileSize: (failure) =>
-          artifactFileSizeConstraint(
-            OPERATION,
-            MAVEN_GRADLE_METADATA_FORMAT,
-            failure,
-            mavenGradleFileBytesLimit(input.max_file_bytes),
-          ),
+        fileSize: artifactFileSizeConstraintFor(
+          OPERATION,
+          MAVEN_GRADLE_METADATA_FORMAT,
+          () => mavenGradleFileBytesLimit(input.max_file_bytes),
+        ),
         unclassified: (failure, origin) =>
           origin === "owned-or-classified" &&
           failure instanceof ArtifactReaderFailure

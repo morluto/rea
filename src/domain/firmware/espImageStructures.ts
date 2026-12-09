@@ -4,7 +4,7 @@ import type {
   EspImageMetadata,
   EspImageSignatureBlockMetadata,
 } from "../formatMetadata/firmwareMetadata.js";
-import { strictUtf8Decoder } from "../strictUtf8.js";
+import { decodeStrictUtf8 } from "../strictUtf8.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 /*
@@ -59,8 +59,6 @@ export const firstUnerased = (
 const allZero = (bytes: Uint8Array): boolean =>
   bytes.every((byte) => byte === 0);
 
-const UTF8 = strictUtf8Decoder("preserve");
-
 /** The bytes of a NUL-terminated C string in a fixed array. */
 export const cStringBytes = (bytes: Uint8Array): Uint8Array => {
   const end = bytes.indexOf(0);
@@ -70,7 +68,7 @@ export const cStringBytes = (bytes: Uint8Array): Uint8Array => {
 /** A NUL-terminated C string in a fixed array, or null when not UTF-8. */
 export const cString = (bytes: Uint8Array): string | null => {
   try {
-    return UTF8.decode(cStringBytes(bytes));
+    return decodeStrictUtf8(cStringBytes(bytes), "preserve");
   } catch {
     return null;
   }

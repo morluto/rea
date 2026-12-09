@@ -784,10 +784,7 @@ it("bounds a long repeated member name in a referenced blob finding", async () =
   const name = "n".repeat(8192);
   const nestedJson = `{"schemaVersion":2,"manifests":[],"${name}":1,"${name}":2}\n`;
   const nested = await putOciBlob(root, nestedJson);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: unknown[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   index.manifests.push({
     mediaType: "application/vnd.oci.image.index.v1+json",
     digest: nested,
@@ -809,10 +806,7 @@ it("reports a nested index whose manifests is not an array", async () => {
   await writeOciImageLayoutFixture(root);
   const nestedJson = `${JSON.stringify({ schemaVersion: 2, manifests: { digest: "x" } })}\n`;
   const nested = await putOciBlob(root, nestedJson);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: unknown[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   index.manifests.push({
     mediaType: "application/vnd.oci.image.index.v1+json",
     digest: nested,
@@ -993,10 +987,7 @@ it("checks every declared size of a blob that several manifests share", async ()
   manifest.config.size = configSize + 1;
   const second = `${JSON.stringify(manifest)}\n`;
   const secondDigest = await putOciBlob(root, second);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: unknown[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   index.manifests.push({
     mediaType: "application/vnd.oci.image.manifest.v1+json",
     digest: secondDigest,
@@ -1032,10 +1023,7 @@ it("reports a blob above 4 GiB as blob_oversize in a valid report", async () => 
   layer.size = declared;
   const text = `${JSON.stringify(manifest)}\n`;
   const digest = await putOciBlob(root, text);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: { digest: string; size: number }[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   const entry = index.manifests[0];
   if (entry === undefined) throw new Error("fixture has no manifest");
   entry.digest = digest;
@@ -1085,10 +1073,7 @@ it.each([
     else layer.size = size;
     const text = `${JSON.stringify(manifest)}\n`;
     const digest = await putOciBlob(root, text);
-    const indexPath = join(root, "index.json");
-    const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-      manifests: { digest: string; size: number }[];
-    };
+    const { indexPath, index } = await readFixtureIndex(root);
     const entry = index.manifests[0];
     if (entry === undefined) throw new Error("fixture has no manifest");
     entry.digest = digest;

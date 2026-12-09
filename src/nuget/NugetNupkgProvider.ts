@@ -25,29 +25,13 @@ import { err, ok } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
-  artifactFileSizeConstraint,
+  artifactFileSizeConstraintFor,
   offlineArtifactFailureDialect,
 } from "../providers/offlineArtifactFailure.js";
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 import { parseNugetNupkg } from "./NugetNupkgParser.js";
 
 const OPERATION = "inspect_nuget_nupkg";
-
-/**
- * The typed limit of an exhausted per-call budget, so the shared refusal
- * owner states the recovery. The parser names a requirement only when the
- * package declares it, so a present one is the `required_value`.
- */
-const budgetRecovery = (
-  parameter: NugetNupkgBudget,
-  selected: number,
-  required?: number | bigint,
-) => ({
-  limit: {
-    ...nugetNupkgBudgetLimit(parameter, selected),
-    ...(typeof required === "number" ? { required_value: required } : {}),
-  },
-});
 
 const nupkgFailure = (
   cause: unknown,
@@ -80,11 +64,13 @@ const nupkgFailure = (
               retryable: false,
               ...(parameter === undefined
                 ? {}
-                : budgetRecovery(
-                    parameter,
-                    failure.failure.limit.maximum,
-                    failure.failure.limit.required,
-                  )),
+                : {
+                    limit: nugetNupkgBudgetLimit(
+                      parameter,
+                      failure.failure.limit.maximum,
+                      failure.failure.limit.required,
+                    ),
+                  }),
             },
           );
         }
@@ -114,13 +100,11 @@ const nupkgFailure = (
         }
         return undefined;
       },
-      fileSize: (failure) =>
-        artifactFileSizeConstraint(
-          OPERATION,
-          NUGET_NUPKG_FORMAT,
-          failure,
-          nugetNupkgBudgetLimit("max_file_bytes", input.max_file_bytes),
-        ),
+      fileSize: artifactFileSizeConstraintFor(
+        OPERATION,
+        NUGET_NUPKG_FORMAT,
+        () => nugetNupkgBudgetLimit("max_file_bytes", input.max_file_bytes),
+      ),
       unclassified: (failure) =>
         new ArtifactOperationError(
           OPERATION,

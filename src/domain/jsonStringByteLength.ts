@@ -8,6 +8,26 @@ export const jsonControlEscapeLength = (unit: number): number =>
     ? 2
     : 6;
 
+/**
+ * JSON string-body bytes for the character at an in-range UTF-16 index.
+ * A four-byte result identifies a valid pair and consumes two code units.
+ */
+export const jsonStringCharacterByteLength = (
+  value: string,
+  index: number,
+): number => {
+  const unit = value.charCodeAt(index);
+  if (unit === 0x22 || unit === 0x5c) return 2;
+  if (unit < 0x20) return jsonControlEscapeLength(unit);
+  if (unit < 0x80) return 1;
+  if (unit < 0x800) return 2;
+  if (unit >= 0xd800 && unit <= 0xdbff) {
+    const next = value.charCodeAt(index + 1);
+    return next >= 0xdc00 && next <= 0xdfff ? 4 : 6;
+  }
+  return unit >= 0xdc00 && unit <= 0xdfff ? 6 : 3;
+};
+
 /** UTF-8 JSON string bytes without serialization; above budget only establishes overflow. */
 export const jsonStringByteLength = (
   value: string,
@@ -30,19 +50,9 @@ export const jsonStringByteLength = (
     }
   }
   for (; index < value.length && bytes <= budget; index++) {
-    const unit = value.charCodeAt(index);
-    if (unit === 0x22 || unit === 0x5c) bytes += 2;
-    else if (unit < 0x20) bytes += jsonControlEscapeLength(unit);
-    else if (unit < 0x80) bytes += 1;
-    else if (unit < 0x800) bytes += 2;
-    else if (unit >= 0xd800 && unit <= 0xdbff) {
-      const next = value.charCodeAt(index + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        bytes += 4;
-        index++;
-      } else bytes += 6;
-    } else if (unit >= 0xdc00 && unit <= 0xdfff) bytes += 6;
-    else bytes += 3;
+    const charBytes = jsonStringCharacterByteLength(value, index);
+    bytes += charBytes;
+    if (charBytes === 4) index++;
   }
   return bytes;
 };

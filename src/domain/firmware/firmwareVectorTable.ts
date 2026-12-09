@@ -1,3 +1,4 @@
+import type { SvdIrqLookupEntry } from "./firmwareSvdInterrupts.js";
 import { z } from "zod";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { ARCHITECTURE_VARIANT_NAMES } from "../architectureVariant.js";
@@ -8,6 +9,7 @@ import {
   parameterBudgetSchema,
   type ParameterBudget,
 } from "../parameterBudget.js";
+import { SVD_PARAMETER_BUDGETS } from "./firmwareSvdBudgets.js";
 
 /**
  * Supported firmware vector/trap table architectures:
@@ -41,10 +43,6 @@ export const MAX_VECTOR_TABLE_FILE_BYTES = 64 * 1024 * 1024;
 export const DEFAULT_VECTOR_TABLE_MAX_ENTRIES = 256;
 export const MAX_VECTOR_TABLE_ENTRIES = 1024;
 export const MAX_SVD_XML_CHARS = 4 * 1024 * 1024;
-export const DEFAULT_SVD_XML_NODES = 200_000;
-export const MAX_SVD_XML_NODES = 1_000_000;
-export const DEFAULT_SVD_EXPANDED_CHARS = 1 * 1024 * 1024;
-export const MAX_SVD_EXPANDED_CHARS = 8 * 1024 * 1024;
 
 export const FIRMWARE_VECTOR_TABLE_BUDGETS = {
   max_entries: {
@@ -59,18 +57,7 @@ export const FIRMWARE_VECTOR_TABLE_BUDGETS = {
     default_value: DEFAULT_VECTOR_TABLE_MAX_FILE_BYTES,
     unit: "bytes",
   },
-  max_svd_xml_nodes: {
-    minimum: 1,
-    maximum: MAX_SVD_XML_NODES,
-    default_value: DEFAULT_SVD_XML_NODES,
-    unit: "count",
-  },
-  max_svd_expanded_chars: {
-    minimum: 64,
-    maximum: MAX_SVD_EXPANDED_CHARS,
-    default_value: DEFAULT_SVD_EXPANDED_CHARS,
-    unit: "count",
-  },
+  ...SVD_PARAMETER_BUDGETS,
 } as const satisfies Record<string, ParameterBudget>;
 
 export type FirmwareVectorBudgetParameter =
@@ -154,6 +141,22 @@ export const vectorEntryNameBasisSchema = z.enum([
   "explicit_profile",
   "observed_slot",
 ]);
+
+/** Project profile names without changing architectural slot identity. */
+export const svdInterruptNameFacts = (svd: SvdIrqLookupEntry | undefined) =>
+  svd !== undefined && svd.primaryName !== null
+    ? {
+        name: svd.primaryName,
+        name_basis: "explicit_profile" as const,
+        peripheral_name: svd.primaryPeripheral,
+        ambiguous_profile_names: [],
+      }
+    : {
+        name: null,
+        name_basis: "observed_slot" as const,
+        peripheral_name: null,
+        ambiguous_profile_names: svd ? [...svd.ambiguousNames] : [],
+      };
 
 export const armVectorEntrySchema = z.strictObject({
   slot_index: z.number().int().min(0),

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
 
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import {
@@ -115,11 +116,7 @@ const chunkSchema = z.strictObject({
 
 /** Observed BEAM IFF form; missing optional tables stay null rather than empty-everywhere. */
 export const erlangBeamSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   form: z.strictObject({
     location: range,
     size: uint,

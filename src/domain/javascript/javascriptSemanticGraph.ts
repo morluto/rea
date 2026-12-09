@@ -48,32 +48,28 @@ import { prefixedDigestSchema } from "../digests.js";
 
 const normalizeEvidence = (
   evidence: ApplicationGraphEvidence,
-): ApplicationGraphEvidence => ({
-  ...evidence,
-  coverage:
-    evidence.coverage.limits.length <= 1
-      ? {
-          ...evidence.coverage,
-          limits: [...evidence.coverage.limits],
-        }
-      : {
-          ...evidence.coverage,
-          limits: [...evidence.coverage.limits].sort((left, right) =>
-            compareUnicodeCodePoints(
-              canonicalJson(left, "JavaScript semantic graph"),
-              canonicalJson(right, "JavaScript semantic graph"),
-            ),
-          ),
-        },
-  limitations:
-    evidence.limitations.length <= 1
-      ? [...evidence.limitations]
-      : uniqueSorted(evidence.limitations),
-  evidence_ids:
-    evidence.evidence_ids.length <= 1
-      ? [...evidence.evidence_ids]
-      : uniqueSorted(evidence.evidence_ids),
-});
+): ApplicationGraphEvidence => {
+  const limits = [...evidence.coverage.limits];
+  if (limits.length > 1)
+    limits.sort((left, right) =>
+      compareUnicodeCodePoints(
+        canonicalJson(left, "JavaScript semantic graph"),
+        canonicalJson(right, "JavaScript semantic graph"),
+      ),
+    );
+  return {
+    ...evidence,
+    coverage: { ...evidence.coverage, limits },
+    limitations:
+      evidence.limitations.length <= 1
+        ? [...evidence.limitations]
+        : uniqueSorted(evidence.limitations),
+    evidence_ids:
+      evidence.evidence_ids.length <= 1
+        ? [...evidence.evidence_ids]
+        : uniqueSorted(evidence.evidence_ids),
+  };
+};
 
 const evidenceContextId = (context: ApplicationGraphEvidenceContext): string =>
   `jsrg_evidence_${digestCanonicalValue(context, "JavaScript semantic evidence context")}`;
