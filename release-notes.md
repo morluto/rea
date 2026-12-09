@@ -534,6 +534,7 @@
 * **capture:** share JSON value dispatch ([#15539](https://github.com/morluto/rea/issues/15539)) ([91a6856](https://github.com/morluto/rea/commit/91a6856c0781b92a5d50f22d81e98b919cefe2d5))
 * **capture:** share literal normalization finalization ([#15891](https://github.com/morluto/rea/issues/15891)) ([d86ff13](https://github.com/morluto/rea/commit/d86ff13135ee994bd97e0a79bb6991cb392fc7fe))
 * **catalog:** consolidate digest presentation ([#17447](https://github.com/morluto/rea/issues/17447)) ([74712cd](https://github.com/morluto/rea/commit/74712cde2b45693953d36bf295eccaea80face3b))
+* centralize CLI requests for complete Evidence ([#18263](https://github.com/morluto/rea/issues/18263)) ([5421992](https://github.com/morluto/rea/commit/5421992fb96014e4aed7c6bff988b16809efabbb))
 * centralize Electron finding source lookups ([#17975](https://github.com/morluto/rea/issues/17975)) ([ea3789e](https://github.com/morluto/rea/commit/ea3789e544bcec4295f071c91944e5a0831b51b8))
 * centralize firmware vector report defaults ([#18244](https://github.com/morluto/rea/issues/18244)) ([805450c](https://github.com/morluto/rea/commit/805450c813efd934aa2ba40d058a5eb51263903f))
 * centralize Mach-O FAT slice identity validation ([#18250](https://github.com/morluto/rea/issues/18250)) ([0a01912](https://github.com/morluto/rea/commit/0a0191246975e1ce1cdd22d615d181588a04235d))
