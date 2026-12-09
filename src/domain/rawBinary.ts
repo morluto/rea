@@ -1,3 +1,4 @@
+import { hexWord } from "../kernel/hexWord.js";
 import { z } from "zod";
 
 import type {
@@ -188,6 +189,16 @@ export const rawLoadIdentitySchema = z.strictObject({
 });
 export type RawLoadIdentity = z.infer<typeof rawLoadIdentitySchema>;
 
+export const rawLoadAddressFields = (load: RawBinaryLoad) => ({
+  base_address: load.baseAddress,
+  ...(load.architectureVariant === undefined
+    ? {}
+    : { architecture_variant: load.architectureVariant }),
+  ...(load.entrySource.kind === "vector-table"
+    ? { vector_table_address: load.entrySource.address }
+    : {}),
+});
+
 /** The versioned identity, or undefined for a legacy-equivalent load, whose identity is unchanged. */
 export const rawLoadIdentity = (
   load: RawBinaryLoad,
@@ -196,13 +207,7 @@ export const rawLoadIdentity = (
     ? undefined
     : {
         version: 1,
-        base_address: load.baseAddress,
-        ...(load.architectureVariant === undefined
-          ? {}
-          : { architecture_variant: load.architectureVariant }),
-        ...(load.entrySource.kind === "vector-table"
-          ? { vector_table_address: load.entrySource.address }
-          : {}),
+        ...rawLoadAddressFields(load),
         entries: [
           {
             address: load.entryPoint,
@@ -229,10 +234,6 @@ const VECTOR_TABLE_ALIGNMENT = 128n;
 /** Admission reads vector-table words 0 and 1. */
 const VECTOR_TABLE_READ_BYTES = 8;
 const VECTOR_TABLE_READ_LAST = BigInt(VECTOR_TABLE_READ_BYTES - 1);
-/** A 32-bit word as read, at full width, unlike a canonical address. */
-const hexWord = (value: number): string =>
-  `0x${value.toString(16).padStart(8, "0")}`;
-
 /** Name the input to correct, or undefined when no single input is to blame. */
 const selectionRejected = (
   reason: string,
@@ -449,11 +450,7 @@ export const admitRawBinary = (input: {
           constraint: "file_format_rejected",
         });
       // M-profile vector-table words are little-endian.
-      const reader = new BinaryReader(
-        Buffer.from(words.buffer, words.byteOffset, words.byteLength),
-        true,
-        "raw-binary",
-      );
+      const reader = BinaryReader.fromView(words, true, "raw-binary");
       const stackPointer = hexWord(reader.u32(0));
       const resetWord = reader.u32(4);
       const reset = hexWord(resetWord);

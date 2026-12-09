@@ -899,7 +899,9 @@ describe("saved value credentials and limits", () => {
     await expect(
       perform(fakePage({}), parsed.actions[0]!, secrets),
     ).rejects.toThrow("is not JSON");
-    expect(() => secrets.savedValue("folder")).toThrow();
+    expect(() => secrets.savedValue("folder")).toThrow(
+      "No earlier step saved folder",
+    );
   });
 
   it.each([

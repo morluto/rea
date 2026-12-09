@@ -4,6 +4,7 @@ import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js"
 import type { AndroidAnalysisPort } from "../../../src/ports/android/AndroidAnalysisPort.js";
 import { androidClassPageViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/androidSummarySchemas.js";
 import { ok } from "../../../src/domain/result.js";
+import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -56,9 +57,7 @@ const connect = async (count: number) => {
   const path = join(root, "probe.apk");
   await writeOrderedZip(path, ["AndroidManifest.xml", "classes.dex"]);
   const provider: AndroidAnalysisPort = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute(_target, request) {
       if (request.operation !== "inspect_android_class")

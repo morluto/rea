@@ -551,7 +551,17 @@ describe("attached IDA input identity and validation", () => {
       expect(await realpath(producer.inputPath)).not.toBe(
         await realpath(privateInput),
       );
-      expect(result.ok).toBe(false);
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisOutputError",
+          diagnostics: {
+            identity_check: "opened_input",
+            reason:
+              "IDA opened a different input than the private admitted target copy.",
+          },
+        },
+      });
       expect(producer.calls.some(({ name }) => name === "list_funcs")).toBe(
         false,
       );
@@ -2402,5 +2412,33 @@ describe("IDA results on an encrypted Mach-O slice", () => {
     expect(await client.close()).toMatchObject({ ok: true });
     expect(fault.state.closeAttempts).toBe(2);
     expect(result.error.cleanupIncomplete).toBe(false);
+  });
+
+  it("retries a retained descriptor before the next read and refuses the read while it stays open", async () => {
+    const { client, path } = await openEncrypted("attached");
+    const controller = new AbortController();
+    const fault = await cancelReadWithFailingClose(
+      path,
+      controller,
+      new Error("caller cancelled"),
+    );
+    expect(
+      (await client.execute("health", {}, { signal: controller.signal })).ok,
+    ).toBe(false);
+    expect(fault.state.closeAttempts).toBe(1);
+    const blocked = await client.execute("health", {});
+    if (blocked.ok)
+      throw new Error("Expected the retained descriptor to block");
+    expect(blocked.error.cleanupIncomplete).toBe(true);
+    expect(blocked.error.cleanupResources).toContain(path);
+    expect(fault.state.closeAttempts).toBe(2);
+    fault.release();
+    const admitted = await client.execute("health", {});
+    if (!admitted.ok) throw admitted.error;
+    expect(fault.state.closeAttempts).toBe(3);
+    expect(admitted.value.limitations.join("\n")).toContain(
+      "are ciphertext (cryptid 1);",
+    );
+    expect(await client.close()).toMatchObject({ ok: true });
   });
 });

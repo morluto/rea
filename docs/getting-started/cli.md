@@ -62,6 +62,11 @@ lists, such as `--max-rows`. The camelCase spelling of an option, such as
 missing flag values and surplus positional arguments also fail with
 `PARSE_ERROR` before the command runs.
 
+An option shown as `<array>` in help takes one value per flag: repeat the
+flag for each value, as in `--allowed-origins https://example.com
+--allowed-origins https://example.org`. A JSON array string counts as one
+value, not several.
+
 For a numeric option whose `--schema` also accepts decimal strings, the string
 branch carries the same numeric range as the integer branch, so a client that
 validates raw argv text rejects out-of-range tokens. Leading zeros remain
@@ -269,6 +274,47 @@ names in a Unity `global-metadata.dat`, use
 analysis. See the [managed-code guide](../guides/managed/managed-code-analysis.md)
 for supported deployment forms, selection semantics, and coverage limits.
 
+A managed assembly that embeds resources inventories them as
+`dotnet-assembly` members. A `.resources` file extracted from it, such as a
+WPF assembly's `.g.resources` with its BAML documents, is an artifact too:
+inventory its named resources and extract them.
+
+```bash
+rea extract-artifact /absolute/path/App.exe --output-root /absolute/path/assembly --json
+rea inspect-artifact /absolute/path/App.g.resources --json
+rea extract-artifact /absolute/path/App.g.resources --output-root /absolute/path/resources --json
+```
+
+Serialized objects are listed by type and never deserialized. See
+[.NET resource sets](../guides/managed/dotnet-resources.md).
+
+Decode an extracted `.baml` view's element tree, names, bindings and resource
+references without loading WPF:
+
+```bash
+rea inspect-baml /absolute/path/resources/views/mainwindow.baml --json
+```
+
+See [WPF BAML documents](../guides/managed/baml.md).
+
+Recover the protobuf descriptors a managed assembly embeds, and a
+FileDescriptorSet for decoding captured payloads:
+
+```bash
+rea recover-protobuf-descriptors /absolute/path/App.Client.dll --json
+```
+
+See [protobuf descriptors](../guides/managed/protobuf-descriptors.md).
+
+List a managed assembly's enums, the enum constants its calls pass, and its
+GUID literals:
+
+```bash
+rea inventory-managed-features /absolute/path/App.exe --json
+```
+
+See [feature inventory](../guides/managed/feature-inventory.md).
+
 ## SQLite snapshots
 
 For a local database snapshot, use `rea inspect-sqlite-database PATH --json`.
@@ -310,7 +356,7 @@ rea inspect-artifact game.pck --detail summary --evidence_output evidence.json -
 rea extract-artifact game.pck --json
 ```
 
-Formats 2, 3 and 4 retain header, directory and integrity facts. Compact delivery
+Formats 1, 2, 3 and 4 retain header, directory and integrity facts. Compact delivery
 keeps complete Evidence in the requested bundle. See [Godot PCK](../godot-pck.md)
 for embedded packs, batch queries and unknown encrypted coverage.
 
@@ -345,7 +391,15 @@ rea extract-artifact firmware.bin --json
 
 The inventory lists each segment with its ESP-IDF load classification, the
 checksum and SHA-256 results, the descriptor and any Secure Boot v2 signature
-blocks. See [ESP images](../esp-image.md) for recognition, coverage and refusals.
+blocks. An ESP8266 image shares the ESP32 magic and is never detected; name
+the chip to read its header, segments and checksum:
+
+```sh
+rea inspect-artifact 0x00000.bin --target-format esp8266-image --json
+rea extract-artifact 0x00000.bin --target-format esp8266-image --json
+```
+
+See [ESP images](../esp-image.md) for recognition, coverage and refusals.
 
 Inspect an ESP flash dump, or one read from a flash address other than 0:
 
@@ -524,6 +578,17 @@ rea extract-artifact ./busybox.bflt --json
 See [uClinux bFLT flat executables](../bflt-executables.md) for header facts,
 segments, gzip and gzdata bodies, and the limitations kept beside the facts.
 
+Inventory and extract a Game Boy, Game Boy Color or Game Boy Advance ROM:
+
+```sh
+rea inspect-artifact ./game.gb --detail summary --json
+rea extract-artifact ./game.gba --json
+```
+
+See [Game Boy ROMs](../guides/firmware/game-boy-roms.md) and
+[Game Boy Advance ROMs](../guides/firmware/gba-roms.md) for the header facts,
+checksums, logo match, and the limitations kept beside them.
+
 Inventory and extract a Nintendo DS ROM's CPU binaries, overlays, and files:
 
 ```sh
@@ -554,6 +619,16 @@ rea extract-artifact ./game.z64 --json
 See [Nintendo 64 ROMs](../guides/firmware/n64-roms.md) for byte order, the
 cartridge header, the CIC variant, the CRC pair and the fixed 64 MiB ceiling.
 
+Inventory and extract a PlayStation executable (PS-X EXE):
+
+```sh
+rea inspect-artifact ./SLUS_000.01 --detail summary --json
+rea extract-artifact ./SLUS_000.01 --json
+```
+
+See [PlayStation executables](../guides/firmware/psx-exe.md) for the header
+fields, the region marker, and the size check against the declared text.
+
 Inventory and extract a Qualcomm MBN boot image or an ELF image with a hash segment:
 
 ```sh
@@ -573,6 +648,27 @@ rea extract-artifact ./kernelcache.im4p --json
 
 See [Image4 containers](../guides/apple/image4-containers.md) for IM4P, IM4M
 and IMG4 facts, keybag reporting, and what is not decrypted.
+
+Inventory a MetaTrader 4 or 5 compiled program and extract its stored ranges:
+
+```sh
+rea inspect-artifact ./Expert.ex5 --json
+rea extract-artifact ./Indicator.ex4 --json
+```
+
+See [MetaTrader compiled programs](../guides/artifacts/mql-programs.md) for
+header facts, properties, resources and what is not decoded.
+
+Inventory and extract an MCUboot (`0x96f3b83d`) firmware image:
+
+```sh
+rea inspect-artifact ./zephyr.signed.bin --json
+rea extract-artifact ./zephyr.signed.bin --json
+```
+
+See [MCUboot images](../guides/firmware/mcuboot-images.md) for header and TLV
+fields, plaintext digest checks, encrypted payload handling and raw-binary
+hand-off.
 
 Inspect local model declarations without loading weights:
 
@@ -609,6 +705,7 @@ Rust or configuring a disassembler:
 
 ```bash
 rea inspect-rust-binary /absolute/path/to/program --json
+rea inspect-uniffi-library /absolute/path/to/engine.dll --json
 ```
 
 The same workflow reports package names, versions, sources, the root package,
@@ -675,6 +772,20 @@ the source file, compilation directory, producer, language, and `dwo_name`.
 only, and a declared section that could not be decoded is partial coverage. Pass `--architecture` for a universal Mach-O. A `.dSYM` bundle is not
 opened; pass the DWARF file inside it. See
 [DWARF compile units](../guides/native/dwarf-units.md).
+
+Identify a Nim, Zig, GHC, OCaml or D toolchain, including in a stripped image:
+
+```bash
+rea identify-native-toolchain /absolute/path/to/program --json
+```
+
+The workflow lists each observed runtime symbol, message, mangled name, path
+and producer marker with its file offset and section, and derives the verdict
+from those markers only. Conflicting, too few or no markers are unknown. A
+version is reported only when a marker states it. `--max-scan-bytes` bounds
+the bytes searched, `--max-version-bytes` bounds the stated versions kept, and
+`coverage` reports what was examined and which limit stopped it. See
+[native toolchain identification](../guides/native/native-toolchain.md).
 
 Inspect ELF separate debug-file linkage without executing the image:
 
@@ -1085,6 +1196,9 @@ for its matching target; an MCP provider may still start before returning a
 cached result. `close_binary` accepts `snapshot_path` and optional
 `overwrite: true` to save before releasing provider resources. A failed save
 leaves the session open so the caller can resolve the output failure.
+Snapshot and Evidence bundle writes never replace the open target, even with
+`overwrite: true`: `close_binary`, `reset_investigation` and
+`export_evidence_bundle` refuse that destination and ask for another one.
 
 When a validated snapshot does not match the selected binding, the error's
 `details.binding_mismatch` reports confirmed target identities, provider
@@ -1246,7 +1360,8 @@ The JSON workflow commands supporting this option are:
 
 - `trace-application-feature`, `trace-javascript-semantics`,
   `compare-application-versions`, `compare-javascript-export-shapes`,
-  `compare-source-to-bundle`, and `reconcile-javascript-runtime`.
+  `compare-source-to-bundle`, `compare-static-and-observed-endpoints`, and
+  `reconcile-javascript-runtime`.
 - `import-managed-reconstruction`, `verify-managed-native-boundaries`, and
   `project-managed-application-graph`.
 - `project-android-application-graph`, `project-apple-application-graph`, and
@@ -1476,7 +1591,8 @@ rea mcp --http --port 8765
 `--host` and `--port` default to `MCP_HOST` and `MCP_PORT` from the environment,
 then to `127.0.0.1` and an ephemeral port. A bind outside loopback requires
 `MCP_ALLOWED_HOSTS` or `--allowed-hosts`, a comma-separated list of client host
-names or IP addresses without URLs or ports.
+names or IP addresses without URLs or ports. On a loopback bind the declared
+names are admitted in addition to the loopback names.
 
 Repeat `--allowed-hosts` to append names, or put multiple names in one
 comma-separated value. All occurrences are validated together and deduplicated
@@ -1833,6 +1949,12 @@ a field such as `code` or `message`, or names a missing field. `--full-output`
 controls whether the outer `{ok, error, meta}` envelope is included.
 Selected own JSON members, including `__proto__`, remain ordinary output data.
 
+Array selectors retain an array result: `rows[0].name` selects the first row,
+and `rows[-1].name` selects the last. A slice excludes its end index;
+`rows[1,]` selects from the second row onward, `rows[,2]` selects the first two,
+and `rows[]` selects every row. `[index]` requires a finite integer. An index
+outside the array selects no rows.
+
 Sibling array slices that select different fields are combined by original row
 index and emitted in source order, regardless of selector order. Selecting a
 whole parent row keeps that row intact and takes precedence over narrower fields
@@ -1950,7 +2072,8 @@ the total token count and have no next offset.
 
 ### `inspect-devicetree`
 
-Inspect an explicit local FDT v16/v17 blob without execution or an external tool.
+Inspect an explicit local FDT blob without execution or an external tool. Supports
+v16, v17 and later versions backwards compatible with v17.
 Returns header, reservations, node/property tree, derived standard values and
 selected phandle references. See [devicetree inspection](../devicetree.md) for
 limits and retained-view pagination.

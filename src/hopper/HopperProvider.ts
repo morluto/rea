@@ -7,6 +7,8 @@ import {
   readMachoTargetEncryptionLimitations,
 } from "../resources/index.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
+import { AbortedWait } from "../process/AbortablePromise.js";
+import { MachoEncryptionObservation } from "../providers/MachoEncryptionObservation.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { fileURLToPath } from "node:url";
 
@@ -28,7 +30,10 @@ import type {
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
 import type { AppConfig } from "../config/types.js";
 import type { LinuxHopperLauncherVerification } from "../ports/LinuxHopperLauncherVerification.js";
-import { selectedHopperLauncherPath } from "../hopperPaths/HopperLauncherDiscovery.js";
+import {
+  hopperHostSupported,
+  selectedHopperLauncherPath,
+} from "../hopperPaths/HopperLauncherDiscovery.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { Logger } from "pino";
@@ -37,7 +42,6 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCapabilityUnavailableError,
   cancelledBy,
-  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import {
   machoTargetSliceOffset,
@@ -81,7 +85,10 @@ import {
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 
 import { hopperCapabilities } from "./HopperProviderCapabilities.js";
-import { HOPPER_PROVIDER_IDENTITY } from "./HopperProviderMetadata.js";
+import {
+  HOPPER_LAUNCHER_MISSING_REMEDIATION,
+  HOPPER_PROVIDER_IDENTITY,
+} from "./HopperProviderMetadata.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 /** Concrete analysis provider backed by REA's private Hopper bridge. */
@@ -136,7 +143,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
       launcher_path: this.#launcherSpelling,
       platform: this.platform,
     };
-    if (this.platform !== "darwin" && this.platform !== "linux")
+    if (!hopperHostSupported(this.platform))
       return {
         status: "unavailable",
         code: "unsupported_host",
@@ -163,8 +170,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
         status: "unavailable",
         code: "executable_missing",
         reason: `Hopper launcher is missing or not executable: ${this.#launcherSpelling}`,
-        remediation:
-          "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH to an executable Hopper launcher in the environment that starts REA, then restart REA.",
+        remediation: HOPPER_LAUNCHER_MISSING_REMEDIATION,
         diagnostics,
       };
     }
@@ -412,8 +418,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
     // prepared image, or a private copy of a thin target. Without a prepared
     // image a universal file reaches Hopper whole, through its FAT loader.
     // REA does not verify the base Hopper loads the thin image at.
-    let encryptionLimitations: readonly string[] | undefined =
-      machoTargetSliceOffset(target) === undefined ? [] : undefined;
     const machoProgram: MachoProgramInput =
       this.config.hopperLoaderArgs.length > 0
         ? {
@@ -424,6 +428,19 @@ export class HopperProvider implements AnalysisProviderCandidate {
         : preparedImage !== undefined || target.format === "mach-o"
           ? { kind: "rea-thin-image-unverified-base", engine: "Hopper" }
           : { kind: "rea-universal-container", engine: "Hopper" };
+    // Each read runs inside the admitting request's `sourceReads.run`, which
+    // stays active until the read it waits on settles.
+    const encryption =
+      machoTargetSliceOffset(target) === undefined
+        ? undefined
+        : new MachoEncryptionObservation((signal) =>
+            readMachoTargetEncryptionLimitations(
+              target,
+              machoProgram,
+              sourceReads,
+              signal,
+            ),
+          );
     const projectExecution = (
       operation: AnalysisOperation,
       normalized: JsonValue,
@@ -467,7 +484,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   ? "REA loaded a digest-verified private executable copy. Evidence identifies the selected original source; Hopper document names describe the private image. The owned image and its Hopper document close together."
                   : "REA loaded a verified thin Mach-O image prepared from the original source. Identity and file offsets refer to the original file. The owned temporary image and its Hopper document close together, including on MCP shutdown.",
               ]),
-          ...(encryptionLimitations ?? []),
+          ...(encryption?.limitations ?? []),
           ...(this.capabilities().find(
             (descriptor) => descriptor.operation === operation,
           )?.limitations ?? []),
@@ -495,13 +512,9 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   "Hopper does not serve this operation.",
                 ),
               );
-            encryptionLimitations ??=
-              await readMachoTargetEncryptionLimitations(
-                target,
-                machoProgram,
-                sourceReads,
-                options?.signal,
-              );
+            const observed = await encryption?.observe(options?.signal);
+            if (observed instanceof AbortedWait)
+              return err(cancelledBy(operation, observed));
             const willReconcile =
               operation === "procedure_callers" ||
               operation === "analyze_function" ||
@@ -623,8 +636,9 @@ export class HopperProvider implements AnalysisProviderCandidate {
         } catch (cause: unknown) {
           if (!(cause instanceof ArtifactReaderFailure)) throw cause;
           // A read that left its descriptor open reports its own outcome,
-          // such as the caller's cancellation, with that cleanup.
-          if (cause.cleanup !== undefined)
+          // such as the caller's cancellation, with that cleanup; a cancelled
+          // read keeps the caller's own reason as its cause.
+          if (cause.cleanup !== undefined || cause.reason === "cancelled")
             return err(
               classifyProviderFailure(cause, {
                 providerId: HOPPER_PROVIDER_IDENTITY.id,
@@ -644,13 +658,6 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   ),
               }),
             );
-          if (cause.reason === "cancelled")
-            return err(
-              cancelledBy(
-                operation,
-                carriedReason(cause.cancellation?.reason ?? cause),
-              ),
-            );
           return err(
             providerSourceCleanupError(
               HOPPER_PROVIDER_IDENTITY.id,
@@ -664,7 +671,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
         // A result before the first execute would lack the encryption state.
         if (
           (operation !== "list_documents" && operation !== "list_procedures") ||
-          encryptionLimitations === undefined
+          (encryption !== undefined && encryption.limitations === undefined)
         )
           return undefined;
         const result = await client.callToolIfReady(

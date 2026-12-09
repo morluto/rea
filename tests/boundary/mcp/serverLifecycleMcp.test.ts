@@ -1,12 +1,11 @@
-import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixedAnalysisMcpConnector } from "../../fixtures/fixedAnalysisMcpConnector.js";
+import { structured, text } from "../../support/mcp/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, expect, it } from "vitest";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
-import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
 import { HopperRemoteError } from "../../../src/hopper/HopperErrors.js";
 import { err } from "../../../src/domain/result.js";
 import { observed as ok } from "../../fixtures/analysisExecution.js";
@@ -544,33 +543,7 @@ afterEach(async () => {
   );
 });
 
-const connect = async (analysis: AnalysisOperationPort) => {
-  const server = createServer({ kind: "fixed", analysis });
-  return connectFixtureClient(
-    server,
-    {
-      name: "integration-test",
-      version: "1.0.0",
-    },
-    resources,
-  );
-};
-
-const text = (result: CallToolResult): string => {
-  const content = result.content.find((item) => item.type === "text");
-  if (content?.type !== "text") throw new Error("missing text result");
-  return content.text;
-};
-
-const structured = (result: CallToolResult): Record<string, unknown> => {
-  if (result.isError === true) return parseMcpToolError(result);
-  if (
-    typeof result.structuredContent !== "object" ||
-    result.structuredContent === null
-  )
-    throw new Error("missing structured result");
-  return Object.fromEntries(Object.entries(result.structuredContent));
-};
+const connect = fixedAnalysisMcpConnector(resources, "integration-test");
 
 it("projects remote failures without provider or bridge details", async () => {
   const client = await connect({

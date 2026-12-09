@@ -1,20 +1,13 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createCli } from "../../../src/cli.js";
-import { silentLogger } from "../../../src/logger.js";
 import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../../../src/domain/agentResultBudget.js";
 import { analysisRefusalRemediation } from "../../../src/domain/analysisRefusal.js";
 import type { AdjustableBudget } from "../../../src/domain/analysisRefusal.js";
-import {
-  DEFAULT_AGENT_RESULT_BUDGET_BYTES,
-  MINIMUM_AGENT_RESULT_BUDGET_BYTES,
-} from "../../../src/domain/analysisResourceLimits.js";
-import { AGENT_BUDGET_DELIVERY_META } from "../../../src/server/ToolResultDelivery.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
+import { clientProjections } from "../../fixtures/mcpClientProjection.js";
+import { connectFirmwareInspectionClient } from "../../support/mcp/firmwareInspectionFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 describe("inspect_firmware_vector_table CLI and MCP parity", () => {
@@ -96,26 +89,7 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     const svdXml =
       "<device><peripherals><peripheral><name>WWDG</name><interrupt><name>WWDG_IRQ</name><value>0</value></interrupt></peripheral></peripherals></device>";
 
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider should start");
-    });
-    const server = createServer(
-      { kind: "session", session },
-      { environment: {}, logger: silentLogger },
-    );
-    const client = new Client(
-      { name: "fw-vt-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await connectFirmwareInspectionClient("fw-vt-test");
 
     const mcpRes = await client.callTool({
       name: "inspect_firmware_vector_table",
@@ -464,10 +438,12 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
   });
 
   it("delivers a retained summary only when the complete result exceeds the selected agent result budget", async () => {
+    const SELECTED_BUDGET_BYTES = 12_000;
     const dir = await createTestTempDirectory("rea-fw-vt-budget-");
     const fwPath = join(dir, "vt.bin");
-    // 48 slots: a complete report between the 4096-byte minimum budget and
-    // the 32768-byte default, so only the selected budget summarizes it.
+    // 48 slots: a complete report (about 18 KB) above a 12,000-byte budget,
+    // whose summary answer still fits it, and under the 32768-byte default,
+    // so only the selected budget summarizes it.
     const img = Buffer.alloc(48 * 4, 0);
     img.writeUInt32LE(0x20020000, 0);
     for (let i = 1; i < 48; i += 1)
@@ -475,26 +451,10 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     await writeFile(fwPath, img);
 
     const inspectWith = async (environment: NodeJS.ProcessEnv) => {
-      const session = createTestBinarySession(() => {
-        throw new Error("No deep provider should start");
-      });
-      const server = createServer(
-        { kind: "session", session },
-        { environment, logger: silentLogger },
+      const client = await connectFirmwareInspectionClient(
+        "fw-vt-budget-test",
+        environment,
       );
-      const client = new Client(
-        { name: "fw-vt-budget-test", version: "1" },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
-      );
-      onTestFinished(async () => {
-        await client.close();
-        await server.close();
-        await session.close();
-      });
-      const [clientTransport, serverTransport] =
-        InMemoryTransport.createLinkedPair();
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       return client.callTool({
         name: "inspect_firmware_vector_table",
         arguments: {
@@ -511,23 +471,22 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
 
     const summarized = await inspectWith({
       ...defaults,
-      [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
-        MINIMUM_AGENT_RESULT_BUDGET_BYTES,
-      ),
+      [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(SELECTED_BUDGET_BYTES),
     });
     expect(summarized.isError).not.toBe(true);
-    const delivery = summarized._meta?.[AGENT_BUDGET_DELIVERY_META] as {
-      readonly budget_bytes: number;
-      readonly complete_bytes: number;
+    const { summary, delivery } = clientProjections(summarized) as {
+      readonly summary: unknown;
+      readonly delivery: {
+        readonly budget_bytes: number;
+        readonly complete_bytes: number;
+      };
     };
-    expect(delivery.budget_bytes).toBe(MINIMUM_AGENT_RESULT_BUDGET_BYTES);
-    expect(delivery.complete_bytes).toBeGreaterThan(
-      MINIMUM_AGENT_RESULT_BUDGET_BYTES,
-    );
+    expect(delivery.budget_bytes).toBe(SELECTED_BUDGET_BYTES);
+    expect(delivery.complete_bytes).toBeGreaterThan(SELECTED_BUDGET_BYTES);
     expect(delivery.complete_bytes).toBeLessThanOrEqual(
       DEFAULT_AGENT_RESULT_BUDGET_BYTES,
     );
-    expect(summarized.structuredContent).toMatchObject({
+    expect(summary).toMatchObject({
       operation: "inspect_analysis_view",
       normalized_result: {
         kind: "summary",
@@ -538,9 +497,90 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
 
     const complete = await inspectWith(defaults);
     expect(complete.isError).not.toBe(true);
-    expect(complete._meta?.[AGENT_BUDGET_DELIVERY_META]).toBeUndefined();
+    expect(complete.structuredContent).not.toHaveProperty("delivery");
     expect(complete.structuredContent).toMatchObject({
       operation: "inspect_firmware_vector_table",
     });
+  });
+
+  it("pages arm_ar_slots, avr_slots, and m68k_entries through inspect_analysis_view over MCP", async () => {
+    const dir = await createTestTempDirectory("rea-fw-vt-multi-");
+    const armArPath = join(dir, "arm_ar.bin");
+    const armArImg = Buffer.alloc(48, 0);
+    armArImg.writeUInt32LE(0xe59f_f018, 0); // Reset: LDR pc, [pc, #0x18] -> 0x20
+    armArImg.writeUInt32LE(0x0001_0000, 0x20);
+    await writeFile(armArPath, armArImg);
+
+    const avrPath = join(dir, "avr.bin");
+    const avrImg = Buffer.alloc(4, 0);
+    avrImg.writeUInt16LE(0xc00f, 0); // RESET: rjmp +30 -> 0x20
+    avrImg.writeUInt16LE(0x9518, 2); // IRQ 0: reti
+    await writeFile(avrPath, avrImg);
+
+    const m68kPath = join(dir, "m68k.bin");
+    const m68kImg = Buffer.alloc(12, 0);
+    m68kImg.writeUInt32BE(0x00ff_ff00, 0); // InitialSSP
+    m68kImg.writeUInt32BE(0x0000_0200, 4); // Reset
+    m68kImg.writeUInt32BE(0x0000_0300, 8); // BusError
+    await writeFile(m68kPath, m68kImg);
+
+    const client = await connectFirmwareInspectionClient("fw-vt-multi-test");
+
+    for (const item of [
+      {
+        path: armArPath,
+        architecture: "arm-a-r",
+        collection: "arm_ar_slots",
+        expectedReset: "0x10000",
+      },
+      {
+        path: avrPath,
+        architecture: "avr",
+        collection: "avr_slots",
+        expectedReset: "0x20",
+      },
+      {
+        path: m68kPath,
+        architecture: "m68k",
+        collection: "m68k_entries",
+        expectedReset: "0x200",
+      },
+    ] as const) {
+      const summaryRes = await client.callTool({
+        name: "inspect_firmware_vector_table",
+        arguments: {
+          path: item.path,
+          architecture: item.architecture,
+          base_address: "0x00000000",
+          detail: "summary",
+        },
+      });
+      expect(summaryRes.isError).not.toBe(true);
+      const summaryContent = summaryRes.structuredContent as {
+        normalized_result: {
+          parent_evidence_id: string;
+          summary: { reset_code_address: string };
+        };
+      };
+      expect(summaryContent.normalized_result.summary.reset_code_address).toBe(
+        item.expectedReset,
+      );
+      const pageRes = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: summaryContent.normalized_result.parent_evidence_id,
+          },
+          view: {
+            kind: "firmware-vector-table",
+            collection: item.collection,
+            offset: 0,
+            limit: 4,
+          },
+        },
+      });
+      expect(pageRes.isError).not.toBe(true);
+    }
   });
 });

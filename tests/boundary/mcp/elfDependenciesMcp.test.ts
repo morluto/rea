@@ -5,7 +5,10 @@ import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import { elfDependencyFixture } from "../../../src/native/elf/ElfDependencies.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
 const dependenciesContract = contractNamed(
@@ -16,13 +19,7 @@ const dependenciesContract = contractNamed(
 fileInspectionTest(
   "advertises inspect_elf_dependencies and reads a 32-bit big-endian image",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_elf_dependencies",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_elf_dependencies");
     const root = await createTestTempDirectory("rea-elf-dependencies-mcp-");
     const path = join(root, "program");
     await writeFile(path, elfDependencyFixture({ bits: 32, little: false }));

@@ -1,192 +1,144 @@
 <div align="center">
 
-**English** · [简体中文](docs/readme/README_zh.md) · [繁體中文](docs/readme/README_zh-TW.md) · [日本語](docs/readme/README_ja.md) · [한국어](docs/readme/README_ko.md) · [Türkçe](docs/readme/README_tr.md) · [Русский](docs/readme/README_ru.md) · [Tiếng Việt](docs/readme/README_vi.md) · [ไทย](docs/readme/README_th.md) · [Deutsch](docs/readme/README_de.md) · [Español](docs/readme/README_es.md) · [Français](docs/readme/README_fr.md) · [Українська](docs/readme/README_uk.md) · [Polski](docs/readme/README_pl.md) · [Português (Brasil)](docs/readme/README_pt-BR.md) · [العربية](docs/readme/README_ar.md) · [فارسی](docs/readme/README_fa.md) · [Bahasa Indonesia](docs/readme/README_id.md) · [Italiano](docs/readme/README_it.md)
-· [Ελληνικά](docs/readme/README_el.md) · [മലയാളം](docs/readme/README_ml.md) · [Roman Urdu](docs/readme/README_ur-Latn.md) · [Română](docs/readme/README_ro.md) · [Български](docs/readme/README_bg.md)
+<img src="docs/assets/rea-logo.png" alt="REA: Reverse Engineer Anything logo" width="200">
 
 # REA: Reverse Engineer Anything
 
-### One MCP for reverse engineering across binaries, applications, and runtime behavior.
-
 **See a feature you like. Understand how it works, down to the binary level.**
+
+Ask your coding agent about an app, a game or a website. REA lets it look inside,<br />
+explain how a feature works, show the evidence, and build a version for your project.
 
 [![GitHub stars](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
 [![Monthly npm downloads](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
 [![MIT license](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](LICENSE)
-[![Join the REA Discord](https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/GkcryMnJDM)
-[![Follow REA on X](https://img.shields.io/badge/X-000000?style=flat-square&logo=x&logoColor=white)](https://x.com/reatools)
-[![Supported platforms: macOS, Windows, and Linux](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-4493F8?style=flat-square)](docs/getting-started/installation.md)
 [![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
 
-**[Website](https://rea.tools/) · [Guides](https://rea.tools/guides/) · [Showcases](https://rea.tools/showcase/)**
+<sub>**English** · [简体中文](docs/readme/README_zh.md) · [繁體中文](docs/readme/README_zh-TW.md) · [日本語](docs/readme/README_ja.md) · [한국어](docs/readme/README_ko.md) · [Türkçe](docs/readme/README_tr.md) · [Русский](docs/readme/README_ru.md) · [Tiếng Việt](docs/readme/README_vi.md) · [ไทย](docs/readme/README_th.md) · [Deutsch](docs/readme/README_de.md) · [Español](docs/readme/README_es.md) · [Français](docs/readme/README_fr.md) · [Українська](docs/readme/README_uk.md) · [Polski](docs/readme/README_pl.md) · [Português (Brasil)](docs/readme/README_pt-BR.md) · [العربية](docs/readme/README_ar.md) · [فارسی](docs/readme/README_fa.md) · [Bahasa Indonesia](docs/readme/README_id.md) · [Italiano](docs/readme/README_it.md) · [Ελληνικά](docs/readme/README_el.md) · [മലയാളം](docs/readme/README_ml.md) · [Roman Urdu](docs/readme/README_ur-Latn.md) · [Română](docs/readme/README_ro.md) · [Български](docs/readme/README_bg.md) · [हिन्दी](docs/readme/README_hi.md) · [Nederlands](docs/readme/README_nl.md) · [বাংলা](docs/readme/README_bn.md)</sub>
 
-<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Join the REA community on Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
-
-[Quick start](#quick-start) · [Showcases](#showcases) · [How REA works](#how-rea-works) · [What you can analyze](#what-you-can-analyze) · [Build RL environments](#build-rl-environments) · [FAQ](#faq) · [Documentation](#documentation)
-
-<code>npx rea-agents setup</code>
-
-</div>
-
-> [!IMPORTANT]
-> Get REA from [morluto/rea](https://github.com/morluto/rea),
-> [rea.tools](https://rea.tools/), or the [rea-agents npm package](https://www.npmjs.com/package/rea-agents).
-> Follow the installation and release links from these official sources. A similar
-> repository name or copied README does not establish that a download is official.
-
-<div align="center">
+<a href="https://rea.tools/get-started/"><img alt="Get started" src="https://img.shields.io/badge/Get%20started-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.gg/GkcryMnJDM"><img alt="Join us on Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="Follow REA on X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 <br />
 
-<img src="docs/assets/rea-hopper-analysis.png" alt="REA launching its analysis bridge inside Hopper while inspecting a native binary" width="1200" />
+<img src="docs/assets/readme/hero.jpg" alt="Your coding agent asks REA what /usr/bin/true does. REA opens it in Hopper, finds the entry point at 0x100000368, and shows the two instructions: mov w0, #0x0 and ret. The program reports success and exits." width="1000" />
 
-<br /><br />
-
-<table aria-label="REA community">
-<tr>
-<td align="center" width="360">
-  <a href="https://discord.gg/GkcryMnJDM">
-    <img src="docs/assets/discord.svg" height="42" alt="Discord" /><br />
-    <strong>Join the Reverse Engineering Community</strong>
-  </a><br />
-  <sub>Discord · Q&amp;A · Show and Tell</sub>
-</td>
-</tr>
-</table>
-
-<br />
+<sub>REA opening a real program in Hopper for an agent. The answer comes with the instructions behind it.</sub>
 
 </div>
 
----
+## What REA does
 
-See a feature in an app that you want in your own product? Ask your agent to investigate it with REA. It can inspect the app without its source code, explain how the feature works, show the evidence, and build a version for your project.
+See a feature in an app that you want in your own product? Ask your agent to
+investigate it with REA. It can inspect the app without its source code,
+explain how the feature works, show the evidence, and build a version for your
+project.
 
-REA connects your agent to tools for inspecting native binaries, JavaScript and Electron apps, .NET assemblies, and websites. You can also use the same tools from your terminal. Analysis runs locally, and results include the evidence and limitations behind each conclusion.
+REA connects your agent to tools for inspecting native binaries, JavaScript and
+Electron apps, .NET assemblies, and websites. You can also use the same tools
+from your terminal. Analysis runs on your computer, and results include the
+evidence and limitations behind each conclusion.
 
-Setup registers REA with your agent and installs matching workflow instructions. Native analysis can use an existing Hopper, Ghidra, IDA or Kuna installation; setup can optionally install Hopper with approval. Static JavaScript analysis needs no native analysis engine.
+## Get started
 
-## Quick start
+**[Follow the setup guide at rea.tools](https://rea.tools/get-started/)**. It
+walks through each step for your computer and agent, and gives you a prompt
+you can paste so your agent sets REA up for you.
 
-**[Get started at rea.tools](https://rea.tools/get-started/)** for step-by-step
-instructions by operating system, agent, and analysis provider.
+Never used an AI agent? Start with the
+[beginner's guide](https://rea.tools/guides/new-to-ai-agents/). New to the
+term? Read [what reverse engineering is](https://rea.tools/guides/what-is-reverse-engineering/).
 
-### Connect your agent (MCP)
-
-With [Node.js and npm](docs/reference/supported-targets.md) installed, run this from a trusted
-directory outside the project you plan to analyze.
+With [Node.js](https://rea.tools/get-started/#install-node) installed, run this
+from a trusted folder outside the project you plan to analyze:
 
 ```bash
 npx rea-agents setup
 ```
 
-Choose your agent, review and approve the setup plan, then restart your agent.
-Setup backs up existing configuration and adds REA's MCP connection and
-investigation skill. See the
-[installation guide](docs/getting-started/installation.md) for supported clients,
-plugins, manual registration, and troubleshooting.
+Choose your agent, approve the setup plan, then restart your agent. Setup
+backs up your existing configuration first. Native analysis can use Hopper,
+Ghidra, IDA or Kuna if you have one; setup can install Hopper for you after
+asking. Then try [your first investigation](https://rea.tools/first-investigation/).
 
-Try asking your agent:
+To update later, run `npx rea-agents@latest setup` again, or ask your agent to
+update REA. Get REA only from this repository, [rea.tools](https://rea.tools/)
+or the [rea-agents npm package](https://www.npmjs.com/package/rea-agents).
 
-```text
-Understand how search works in the Notes app, show me the evidence, and build a
-similar feature for my project.
-```
-
-Replace Notes with your target app and the feature you want to understand.
-
-### Use REA from the terminal (CLI)
-
-Inspect an extracted JavaScript/Electron app directory or ASAR:
-
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
-
-The result includes modules, imports, Electron boundaries and their evidence.
-Replace the path with your target, such as `"D:/apps/example"` on Windows.
-
-To install the `rea` command for regular use:
-
-```bash
-npm install --global rea-agents
-rea --help
-```
-
-For native analysis, configure a provider first. The
-[CLI and Evidence guide](docs/getting-started/cli.md) covers provider selection,
-native commands, snapshots, and scripting. For Linux prerequisites, see the
-[installation guide](docs/getting-started/installation.md#linux-owned-process-prerequisite).
-
-### Update REA
-
-For a global npm or Bun installation, run the updater and follow its setup
-instructions.
-
-```bash
-rea update
-```
-
-If you use `npx`, refresh your agent setup with:
-
-```bash
-npx rea-agents@latest setup
-```
-
-Review the setup changes and restart your agent. See
-[update and uninstall instructions](docs/getting-started/installation.md#diagnose-update-and-remove)
-for package runner options and troubleshooting.
+Setup works with the [supported agents](docs/getting-started/installation.md#supported-agents);
+other agents that support local MCP servers can use
+[manual registration](docs/getting-started/installation.md#mcp-registry). The
+[installation guide](docs/getting-started/installation.md) also covers updates
+and troubleshooting.
 
 ## Showcases
 
-<a href="https://rea.tools/showcase/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/rea-showcases-dark.svg" />
-    <img alt="Illustrations of the DX-Ball sound-pan, Notion clipboard-bridge, and TH04 bullet-ring showcases" src="docs/assets/rea-showcases.svg" />
-  </picture>
-</a>
+Each example starts with one question to an agent. Read the case study to see
+the evidence REA returned and how the result was checked.
 
-<table>
-<tbody>
-<tr>
-<td>
-<h3>DX-Ball: reconstruct a sound-pan calculation</h3>
-<p>Recover a position-to-pan helper from x86 instructions and verify the C reconstruction against 3,205 original-x86 cases and all 63 compiled function bytes.</p>
-<a href="https://rea.tools/showcase/dx-ball/">Read the case study</a> ·
-<a href="https://github.com/N0zoM1z0/dx-ball">Reconstruction repository</a>
-</td>
-</tr>
-<tr>
-<td>
-<h3>Notion: trace the Electron clipboard bridge</h3>
-<p>Follow the renderer’s clipboard API through preload and IPC into the main process to see how Notion handles rich clipboard data.</p>
-<a href="https://rea.tools/showcase/notion/">Read the case study</a>
-</td>
-</tr>
-<tr>
-<td>
-<h3>TH04: recover a DOS bullet-ring calculation</h3>
-<p>Recover fixed and aimed angle calculations from the PC-98 game’s 16-bit instructions and compare the reconstructed C++ with historical compiler output.</p>
-<a href="https://rea.tools/showcase/th04/">Read the case study</a> ·
-<a href="https://github.com/N0zoM1z0/th04">Reconstruction repository</a>
-</td>
-</tr>
-</tbody>
-</table>
+### Dinosaur game: change how fast it runs
 
-If you've used REA on something interesting, we'd love to see it. Share your
-case in an [issue](https://github.com/morluto/rea/issues) or a
-[pull request](https://github.com/morluto/rea/pulls), including the target,
-your question, how REA helped, and what you found.
+<a href="https://rea.tools/examples/dino-lab/"><img src="docs/assets/readme/dino.jpg" alt="The rebuilt dinosaur game mid-jump with a speed slider, next to the agent's answer: the speed starts at 6 and grows by 0.001 each update while it is below 13." width="800" /></a>
+
+Find the rule that makes the game speed up, then rebuild it with a speed slider.
+[Play the rebuilt game](https://rea.tools/examples/dino-lab/)
+
+### Notion: follow a copy from the page to the clipboard
+
+<a href="https://rea.tools/showcase/notion/"><img src="docs/assets/readme/notion.jpg" alt="The path of Notion's copy action, from the page through the preload and main process to Electron's clipboard, joined by the notion:clipboard:write channel." width="800" /></a>
+
+Trace how Notion's desktop app copies text and HTML, step by step, with the
+code at each step. [Read the case study](https://rea.tools/showcase/notion/)
+
+### Aegis: rebuild an Android app's login codes
+
+<a href="https://rea.tools/showcase/aegis/"><img src="docs/assets/readme/aegis.jpg" alt="A demo that turns a clock time into a 30-second block and a six-digit code, next to the agent's answer: the app mixes the block number with the account key." width="800" /></a>
+
+Find how the Aegis authenticator makes its six-digit login codes, then rebuild
+the calculation with a clock you can move. [Read the case study](https://rea.tools/showcase/aegis/)
+
+### DX-Ball: recover a game's sound panning
+
+<a href="https://rea.tools/showcase/dx-ball/"><img src="docs/assets/readme/dx-ball.jpg" alt="The DX-Ball sound-pan calculation, from the function at 0x00406400 to maintained C code checked against 3,205 original cases." width="800" /></a>
+
+Recover how a brick's position sets where you hear the hit, and check the
+rebuilt C against the original in 3,205 cases.
+[Read the case study](https://rea.tools/showcase/dx-ball/) ·
+[Reconstruction repository](https://github.com/N0zoM1z0/dx-ball)
+
+### CTF: solve a flag checker
+
+<a href="https://rea.tools/showcase/ctf/"><img src="docs/assets/readme/ctf.jpg" alt="One of the flag checker's masks selecting a single position, next to the agent's answer: 26 masks give 26 equations, and solving them gives the flag." width="800" /></a>
+
+Find the checks in DownUnderCTF's masked squares challenge, turn them into
+equations, and confirm the flag with the original program.
+[Read the case study](https://rea.tools/showcase/ctf/)
+
+### TH04: recover a DOS game's bullet rings
+
+<a href="https://rea.tools/showcase/th04/"><img src="docs/assets/readme/th04.jpg" alt="Two 16-bullet rings, one fixed and one aimed at the player, spaced 16 angle units apart." width="800" /></a>
+
+Find how the PC-98 game spaces a ring of bullets and aims it at the player.
+[Read the case study](https://rea.tools/showcase/th04/) ·
+[Reconstruction repository](https://github.com/N0zoM1z0/th04)
+
+[See all case studies](https://rea.tools/showcase/)
+
+Used REA on something interesting? Share it in an
+[issue](https://github.com/morluto/rea/issues) or a
+[pull request](https://github.com/morluto/rea/pulls) with the target, your
+question, and what you found.
 
 ## How REA works
 
-Your agent uses REA through MCP to inspect a target and trace the relevant code.
-It can use the evidence REA returns to ask follow-up questions, explain behavior,
-or build and test an implementation. The CLI uses the same workflows.
+1. **You ask** your agent about an app, a game or a website on your computer.
+2. **REA looks inside** it for your agent, using tools such as Hopper, Ghidra
+   or IDA, and finds the code behind the feature.
+3. **Your agent reads the evidence**: the code, where it is used, and what is
+   still unknown. It can ask REA follow-up questions.
+4. **Your agent uses what it learned** to explain the feature, or to build and
+   test a version for your project.
 
-![REA investigation flow: your agent asks about a local target, REA inspects and traces it using analysis tools, and the agent uses the returned code, references and unknowns to explain, implement and test.](website/public/assets/figures/rea-investigation-flow.svg)
-
-[Open the full-size figure](website/public/assets/figures/rea-investigation-flow.svg).
+Agents connect to REA through MCP, and the command-line tool runs the same steps.
 
 <a id="current-status"></a>
 
@@ -194,101 +146,29 @@ or build and test an implementation. The CLI uses the same workflows.
 
 REA covers native binaries, JavaScript and Electron apps, websites, .NET
 assemblies, Android apps, firmware, and recorded runtime and network activity.
-
-[Supported targets and requirements](docs/reference/supported-targets.md)
+See [supported targets and requirements](docs/reference/supported-targets.md)
+and the [guides](https://rea.tools/guides/).
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
 For native decompilation, choose a provider that supports your target format
 and host OS. See [choosing a deep analysis provider](docs/reference/supported-targets.md#choosing-a-deep-analysis-provider).
+Already use Ghidra or IDA? See [use Ghidra or IDA with an AI agent](https://rea.tools/guides/ghidra-ida-ai-agent/).
 
-## Build RL environments
+## Also in the box
 
-Build a local environment from a recorded web session or a Linux desktop app
-so an agent can practice a task and check its result.
-[Build an RL environment with REA](https://rea.tools/guides/rl-environments/).
+- **A command-line tool.** Run the same analysis from your terminal, for
+  example `npx -y rea-agents@latest analyze-javascript-application /path/to/app --json`.
+  See the [CLI and Evidence guide](docs/getting-started/cli.md).
+- **Practice environments for agents.** Build a local copy of a recorded web
+  session or a Linux desktop app so an agent can practice a task and check its
+  result. See [Build an RL environment](https://rea.tools/guides/rl-environments/).
 
-## FAQ
+## Questions
 
-<details>
-<summary><strong>Which agents can use REA?</strong></summary>
-
-Any agent that supports local MCP servers. Setup configures the
-[supported agents](docs/getting-started/installation.md#supported-agents); other clients can use
-[manual MCP registration](docs/getting-started/installation.md#mcp-registry).
-
-</details>
-
-<details>
-<summary><strong>Do I need a native analysis engine?</strong></summary>
-
-Deep native analysis uses Hopper, Ghidra, IDA or Kuna, depending on the target
-and operation. Static JavaScript and .NET inspection work without a native
-analysis engine. Setup can install Hopper after approval; Ghidra, IDA and Kuna
-use your existing installations. See [provider setup](docs/getting-started/installation.md#hopper)
-for the options and their supported targets.
-
-</details>
-
-<details>
-<summary><strong>Do I need to start Hopper first?</strong></summary>
-
-REA starts Hopper when an operation needs it. On macOS, a first-run dialog may
-ask you to choose demo mode or activate your license. Complete that prompt in the
-same user session before your first CLI/MCP operation or unattended job. Open
-Hopper manually if needed. See
-[Hopper startup and troubleshooting](docs/getting-started/installation.md#launcher-paths-and-troubleshooting).
-
-</details>
-
-<details>
-<summary><strong>What does installing the skill from skills.sh do?</strong></summary>
-
-The skill supplies investigation instructions for your agent. Use `npx rea-agents setup`
-to register REA's MCP server and install the matching instructions, then restart
-your agent. See [skill-only installation](docs/getting-started/installation.md#skill-only-installation).
-
-</details>
-
-<details>
-<summary><strong>What code does REA return?</strong></summary>
-
-Native analysis returns pseudocode and assembly. JavaScript/Electron analysis
-recovers modules and their relationships. Your agent uses these findings to
-write and test an implementation; the [showcases](#showcases) give worked examples.
-
-</details>
-
-<details>
-<summary><strong>Does REA upload my app?</strong></summary>
-
-REA analyzes targets locally. Your agent receives the tool results, and its
-model provider has its own data policy.
-
-</details>
-
-<details>
-<summary><strong>What should I do if I hit a bug?</strong></summary>
-
-Update first; a recent release may already fix it.
-
-For a CLI installed with `npm install --global` or `bun add --global`:
-
-```bash
-rea update
-```
-
-For agent setup through `npx`:
-
-```bash
-npx rea-agents@latest setup
-```
-
-If you're using an agent, complete the [setup refresh](#update-rea) and restart
-it. Retry the same task. If the problem persists, [open an issue](https://github.com/morluto/rea/issues)
-with your REA version, target type, steps to reproduce and error output.
-
-</details>
+Wondering whether you need Hopper, whether your app gets uploaded, or what to
+do when something breaks? The [FAQ](https://rea.tools/faq/) has answers, and
+you're always welcome to ask on [Discord](https://discord.gg/GkcryMnJDM).
 
 ## Documentation
 
@@ -303,17 +183,21 @@ For exact options, prerequisites and result contracts:
 
 Report vulnerabilities through [SECURITY.md](SECURITY.md).
 
-## Community & Support
+## Community
 
-- **Discord** — Ask questions and share what you’re investigating with our passionate community of over 50,000 reverse engineers and builders! [![Join the REA Discord](https://img.shields.io/badge/Join%20Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/GkcryMnJDM)
-- **Twitter / X** — Follow [@reatools](https://x.com/reatools) for updates and announcements.
-- **Feedback & Ideas** — Want a new feature or support for a file format? [Open a GitHub issue](https://github.com/morluto/rea/issues) or [join our Discord](https://discord.gg/GkcryMnJDM) and let us know.
+- **[Discord](https://discord.gg/GkcryMnJDM)**: ask questions and share what you're investigating.
+- **[X (@reatools)](https://x.com/reatools)**: releases and new showcases.
+- **[GitHub issues](https://github.com/morluto/rea/issues)**: report a bug or ask for a feature or file format.
 
-## Star history
+## Contributing
 
-🎉 **400,000 GitHub stars — thank you!**
+We'd love your help with REA! [Open an issue](https://github.com/morluto/rea/issues) to
+report a bug or suggest a feature, or [send a pull request](https://github.com/morluto/rea/pulls)
+to improve the code or docs. See [CONTRIBUTING.md](CONTRIBUTING.md) for
+development setup and checks, and the [testing guide](docs/development/testing.md)
+for verification lanes.
 
-Thanks to everyone using REA, reporting bugs, requesting features, testing builds, and contributing fixes.
+Thanks to everyone using REA, reporting bugs, testing builds, and contributing fixes.
 
 <a href="https://rea.tools/contributors/">
   <img src="website/public/contributors/avatars.png" alt="REA contributors" />
@@ -326,15 +210,6 @@ Thanks to everyone using REA, reporting bugs, requesting features, testing build
     <img alt="REA GitHub star history" src="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
   </picture>
 </a>
-
-## Contributing
-
-We'd love your help with REA! [Open an issue](https://github.com/morluto/rea/issues) to
-report a bug or suggest a feature, or [send a pull request](https://github.com/morluto/rea/pulls)
-to improve the code or docs.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and checks. See the
-[testing guide](docs/development/testing.md) for verification lanes.
 
 ## Disclaimer
 

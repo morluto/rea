@@ -25,7 +25,6 @@ import {
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
-  AnalysisOutputError,
   isAborted,
   cancelledBy,
   OwnerCancellation,
@@ -68,6 +67,7 @@ import { BinarySessionRecords } from "./BinarySessionRecords.js";
 import {
   binarySessionStatus,
   currentRouteCapability,
+  type BinarySessionStatusOptions,
 } from "./BinarySessionStatus.js";
 import { SessionRuntimeAvailability } from "./SessionRuntimeAvailability.js";
 import {
@@ -77,7 +77,6 @@ import {
   requiresNativeSourceAdmissionBeforeReplay,
   snapshotNotSavedLimitation,
 } from "./AnalysisSnapshotCache.js";
-import type { BinarySessionDetail } from "../../contracts/sessionStatusContract.js";
 import {
   resolveSessionOpen,
   resolveSessionTarget,
@@ -118,7 +117,14 @@ import type {
   ActiveBundleResourceSession,
   BundleResourceClientFactory,
 } from "./BundleResourceSession.js";
-import { BUNDLE_RESOURCE_OPERATIONS } from "../../ports/BundleResourceOperations.js";
+import { invariantViolation } from "../../domain/internalInvariant.js";
+import { overwriteExceptOpenTarget } from "./openTargetOverwrite.js";
+import {
+  admitActiveTargetOperation,
+  admitExternalMutation,
+  sessionRefusalError,
+  type SessionLane,
+} from "./sessionAdmission.js";
 import {
   deliverSessionLimitations,
   type SessionLimitationDelivery,
@@ -803,14 +809,10 @@ export class BinarySession
         ),
       );
     return this.#serialize(async (admittedThrough) => {
-      if (this.#activeBundleResources !== undefined)
-        return err(
-          new AnalysisCapabilityUnavailableError(
-            "bundle-resources",
-            operationName,
-            "External mutation requires an active executable analysis target.",
-          ),
-        );
+      // Transitions are serialized, so the lane cannot change before dispatch.
+      const refusal = admitExternalMutation(this.#lane());
+      if (refusal !== undefined)
+        return err(sessionRefusalError(operationName, refusal));
       if (isAborted(signal)) return err(cancelledBy(operationName, signal));
       await this.#drainCalls(admittedThrough);
       if (isAborted(signal)) return err(cancelledBy(operationName, signal));
@@ -859,13 +861,6 @@ export class BinarySession
       if (isAborted(signal)) return err(cancelledBy(operationName, signal));
 
       const activeAtDispatch = this.#active;
-      if (activeAtDispatch?.route.binding?.identity.id === "ghidra")
-        return err(
-          new AnalysisOutputError(
-            operationName,
-            "Close the active Ghidra session explicitly before an external mutation; rebinding would discard its ephemeral analysis edits.",
-          ),
-        );
       // A protocol reply does not prove that background writers have stopped.
       // Retire the old analysis and require an explicit fresh open rather than
       // silently binding a snapshot while an unrestricted command can still write.
@@ -930,10 +925,7 @@ export class BinarySession
 
   /** Release the engine and replay state while retaining investigation history. */
   close(
-    options: Pick<ExecutionOptions, "progress"> & {
-      readonly retainProviderDocuments?: boolean;
-      readonly cleanupRetry?: AnalysisCleanupRetry;
-    } = {},
+    options: Parameters<BinarySessionPort["close"]>[0] = {},
   ): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
@@ -948,9 +940,7 @@ export class BinarySession
   closeWithSnapshot(
     path: string,
     overwrite: boolean,
-    options: Pick<ExecutionOptions, "progress"> & {
-      readonly cleanupRetry?: AnalysisCleanupRetry;
-    } = {},
+    options: Parameters<BinarySessionPort["closeWithSnapshot"]>[2] = {},
   ): Promise<Result<ClosedWithSnapshot, AnalysisError>> {
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
@@ -982,9 +972,7 @@ export class BinarySession
 
   /** Explicit whole-runtime disposal, separate from reusable engine cleanup. */
   dispose(
-    options: Pick<ExecutionOptions, "progress"> & {
-      readonly retainProviderDocuments?: boolean;
-    } = {},
+    options: Parameters<BinarySessionPort["dispose"]>[0] = {},
   ): Promise<Result<null, AnalysisError>> {
     this.beginShutdown();
     return this.#serialize(async (admittedThrough) => {
@@ -999,12 +987,7 @@ export class BinarySession
 
   /** Save once at an explicit boundary, then end the investigation atomically. */
   resetInvestigation(
-    options: {
-      readonly savePath?: string;
-      readonly overwrite?: boolean;
-      readonly signal?: AbortSignal;
-      readonly retryCleanup?: () => Promise<Result<null, AnalysisError>>;
-    } = {},
+    options: Parameters<BinarySessionPort["resetInvestigation"]>[0] = {},
   ): Promise<Result<ResetInvestigationReceipt, AnalysisError>> {
     if (this.#shutdownStarted)
       return Promise.resolve(
@@ -1049,7 +1032,10 @@ export class BinarySession
         const written = await writeEvidenceBundle(
           bundle,
           options.savePath,
-          options.overwrite ?? false,
+          overwriteExceptOpenTarget(
+            options.overwrite ?? false,
+            this.activeTarget(),
+          ),
           this.fileResources,
           options.signal,
           "reset_investigation",
@@ -1096,6 +1082,22 @@ export class BinarySession
       this.#lastCloseCleanupFailure = closed.error;
     }
     return closed;
+  }
+
+  /** What the session holds now, as session admission reads it. */
+  sessionLane(): SessionLane {
+    return this.#lane();
+  }
+
+  #lane(): SessionLane {
+    if (this.#activeBundleResources !== undefined)
+      return { kind: "bundle_resources" };
+    if (this.#active === undefined)
+      return { kind: "none", cleanupRetry: this.#statusCleanupRetry() };
+    return {
+      kind: "analysis",
+      bindingId: this.#active.route.binding?.identity.id,
+    };
   }
 
   /** Only a retired target's known close owner can offer this status retry. */
@@ -1341,24 +1343,14 @@ export class BinarySession
   }
 
   /** Describe the active binary session. */
-  status(
-    options: {
-      readonly signal?: AbortSignal;
-      readonly detail?: BinarySessionDetail;
-      readonly refreshCandidates?: boolean;
-    } = {},
-  ): Promise<JsonValue> {
+  status(options: BinarySessionStatusOptions = {}): Promise<JsonValue> {
     return options.refreshCandidates === true
       ? this.#serialize(() => this.#status(options), { abortPrompts: false })
       : this.#status(options);
   }
 
   /** Keep an explicit candidate refresh ordered with target transitions. */
-  #status(options: {
-    readonly signal?: AbortSignal;
-    readonly detail?: BinarySessionDetail;
-    readonly refreshCandidates?: boolean;
-  }): Promise<JsonValue> {
+  #status(options: BinarySessionStatusOptions): Promise<JsonValue> {
     const resourceRun = this.#activeBundleResources;
     const run =
       this.#active ??
@@ -1553,16 +1545,11 @@ export class BinarySession
       transition,
     );
     if (!transitioned.ok) return transitioned;
+    const admission = admitActiveTargetOperation(name, this.#lane());
+    if (admission !== undefined)
+      return err(sessionRefusalError(name, admission));
     const resources = this.#activeBundleResources;
     if (resources !== undefined) {
-      if (!BUNDLE_RESOURCE_OPERATIONS.has(name))
-        return err(
-          new AnalysisCapabilityUnavailableError(
-            "bundle-resources",
-            name,
-            "This operation requires an executable analysis target; the active session contains only app resource access.",
-          ),
-        );
       const result = unrecordedExecution(
         await resources.client.execute(name, arguments_, options),
       );
@@ -1571,6 +1558,10 @@ export class BinarySession
       return ok(execution);
     }
     const sessionBinding = this.#active;
+    if (sessionBinding === undefined)
+      throw invariantViolation(
+        `Session admission admitted ${name} without a target`,
+      );
     const prepared = prepareSessionExecution({
       active: sessionBinding,
       operation: name,

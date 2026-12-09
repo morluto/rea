@@ -14,6 +14,15 @@ export const findBinding = (sourceCode, identifier) => {
 export const unwrap = (node) =>
   node?.type === "ChainExpression" ? node.expression : node;
 
+/** Unwrap the expression forms a lint rule recognizes as transparent. */
+export const createExpressionUnwrapper =
+  (...types) =>
+  (node) => {
+    while (node && types.includes(node.type))
+      node = node.type === "AwaitExpression" ? node.argument : node.expression;
+    return node;
+  };
+
 export const propertyName = (member) => {
   if (!member?.computed && member?.property?.type === "Identifier")
     return member.property.name;

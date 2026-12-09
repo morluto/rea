@@ -301,12 +301,8 @@ export const createJavaScriptSemanticGraphProjection = (
       const family = JAVASCRIPT_SEMANTIC_RELATION_FAMILY[relation.relation];
       retainedByFamily.set(family, (retainedByFamily.get(family) ?? 0) + 1);
     }
-    for (const unknown of unknowns) {
-      const identifiers = unknownIdsByFamily.get(unknown.family);
-      if (identifiers === undefined)
-        unknownIdsByFamily.set(unknown.family, [unknown.unknown_id]);
-      else identifiers.push(unknown.unknown_id);
-    }
+    for (const unknown of unknowns)
+      appendToMapList(unknownIdsByFamily, unknown.family, unknown.unknown_id);
     const unknownCeilingCoverage = unknownsDropped
       ? javaScriptSemanticCeilingCoverage(
           "unknowns",
@@ -376,7 +372,9 @@ export const createJavaScriptSemanticGraphProjection = (
             ]),
         ...(nodeCeilingCoverage === undefined
           ? []
-          : [nodeCeilingCoverage.limitation]),
+          : [
+              `${nodeCeilingCoverage.limitation} A relation requires both endpoints to be retained. The node ceiling can omit endpoints, so an empty relation list leaves relationship coverage unknown. The number of omitted relations is unknown.`,
+            ]),
         "The semantic graph contains static syntax observations and conservative relationship candidates; it does not claim runtime execution.",
         "Local data flow does not claim control-flow-sensitive reaching definitions or arbitrary dynamic property resolution.",
         "Promise ownership covers explicit unshadowed Promise construction, static factories, aggregation, chaining, and await syntax only.",
@@ -702,6 +700,8 @@ function* projectFileWithEvidenceSteps(
     moduleNode,
     bindingNodes,
     callableNodes,
+    callableNodeId: (id) =>
+      id === null ? null : (callableNodes.get(id)?.node_id ?? null),
     callSiteNodes,
     returnSiteNodes,
     argumentNodes: new Map(),

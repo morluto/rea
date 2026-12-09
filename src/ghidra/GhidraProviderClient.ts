@@ -17,10 +17,13 @@ import { ghidraProjectCommitmentSchema } from "./GhidraProjectSnapshot.js";
 import { analysisSettingDefinition } from "../domain/analysisSettingDefinitions.js";
 import {
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_OPERATIONS,
+  DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
 } from "../domain/analysisResourceLimits.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
+import { MachoEncryptionObservation } from "../providers/MachoEncryptionObservation.js";
+import { AbortedWait } from "../process/AbortablePromise.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -79,6 +82,7 @@ import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { Logger } from "pino";
 import { GhidraClient } from "./GhidraClient.js";
+import { defaultGhidraTransport } from "./GhidraTransport.js";
 import type { GhidraClientOptions } from "./GhidraClientTypes.js";
 import {
   isGhidraFunctionOperation,
@@ -110,6 +114,7 @@ import {
   ghidraRiscvLoadPreparationLimitations,
   ghidraRiscvLoadPreparationParameters,
 } from "./GhidraRiscvProfile.js";
+import { ghidraXtensaLimitations } from "./GhidraXtensaProfile.js";
 import { ghidraPePdbLimitations } from "./GhidraPeProfile.js";
 import {
   ghidraKnownProviderDefectLimitations,
@@ -148,8 +153,8 @@ import {
   type MachoProgramInput,
 } from "../domain/apple/machoEncryptionLimitations.js";
 import {
+  GhidraSessionError,
   isGhidraInputFailureCode,
-  type GhidraSessionError,
 } from "./GhidraSessionError.js";
 import {
   ghidraFileOffsetOutcome,
@@ -618,9 +623,6 @@ export const createGhidraProviderClient = (input: {
   ];
   // Replaced by the reported per-program outcome once the handshake is checked.
   const disabledAnalyzerLimitations: string[] = [];
-  // Read once from the imported bytes after the session starts.
-  const encryptionLimitations: string[] = [];
-  let encryptionRead = false;
   const rawLanguage =
     target.format === "raw-binary"
       ? ghidraRawBinaryLanguage(
@@ -669,6 +671,7 @@ export const createGhidraProviderClient = (input: {
     ...ghidraMipsRelocatableLimitations(target),
     ...ghidraMipsSharedLimitations(target),
     ...ghidraRiscvLimitations(target),
+    ...ghidraXtensaLimitations(target),
   ];
   const providerLimitations =
     installation.platform === "win32"
@@ -810,10 +813,7 @@ export const createGhidraProviderClient = (input: {
         ? (target.sourcePath ?? target.path)
         : target.path,
     targetSha256: target.sha256,
-    transport:
-      installation.platform === "win32"
-        ? "authenticated-loopback-tcp"
-        : "unix-socket",
+    transport: defaultGhidraTransport(installation.platform),
     providerVersion: prerequisites.value.providerVersion,
     profileDigest: committedProfile.digest,
     ...(["dos-mz", "dos-com"].includes(target.format)
@@ -927,38 +927,62 @@ export const createGhidraProviderClient = (input: {
     };
   };
   let projectHistory: Evidence | undefined;
+  // Read once from the imported bytes after the session starts. Only a read
+  // that failed by itself becomes the session's unknown; a cancelled read and
+  // one whose descriptor cleanup failed are reported and read again later.
   const sliceOffset = machoTargetSliceOffset(target);
+  const readTargetRanges = client.readTargetSnapshotRanges?.bind(client);
+  const encryption =
+    sliceOffset === undefined || readTargetRanges === undefined
+      ? undefined
+      : new MachoEncryptionObservation(async (signal) => {
+          const read = await readTargetRanges(
+            (range, size) =>
+              machoTargetEncryptionLimitations(
+                range,
+                size,
+                sliceOffset,
+                machoProgram,
+              ),
+            signal,
+          );
+          if (read.ok) return read.value;
+          if (
+            read.error.kind === "cancelled" ||
+            read.error.cleanupFailure !== undefined
+          )
+            throw read.error;
+          return [
+            machoEncryptionUnknownLimitation("its bytes could not be read"),
+          ];
+        });
   const readEncryptionLimitations = async (
+    operation: AnalysisOperation,
     signal: AbortSignal | undefined,
   ): Promise<AnalysisError | undefined> => {
-    if (
-      encryptionRead ||
-      sliceOffset === undefined ||
-      client.readTargetSnapshotRanges === undefined
-    )
-      return undefined;
-    const read = await client.readTargetSnapshotRanges(
-      (range, size) =>
-        machoTargetEncryptionLimitations(
-          range,
-          size,
-          sliceOffset,
-          machoProgram,
-        ),
-      signal,
-    );
-    if (!read.ok && read.error.cleanupFailure !== undefined)
-      return read.error.cleanupFailure;
-    encryptionLimitations.splice(
-      0,
-      encryptionLimitations.length,
-      ...(read.ok
-        ? read.value
-        : [machoEncryptionUnknownLimitation("its bytes could not be read")]),
-    );
-    encryptionRead = true;
-    return undefined;
+    if (encryption === undefined) return undefined;
+    try {
+      const observed = await encryption.observe(signal);
+      return observed instanceof AbortedWait
+        ? cancelledBy(operation, observed)
+        : undefined;
+    } catch (cause: unknown) {
+      if (!(cause instanceof GhidraSessionError)) throw cause;
+      return projectSessionError(
+        operation,
+        cause,
+        projection,
+        lostProviderHealth(),
+      );
+    }
   };
+  // A rejected handshake owns one close; waiters on that startup share it.
+  let rejectedStartupClose:
+    | {
+        readonly info: GhidraSessionInfo;
+        readonly closed: ReturnType<typeof client.close>;
+      }
+    | undefined;
   const checkSessionObservations = async (
     operation: AnalysisOperation,
     info: GhidraSessionInfo,
@@ -1048,18 +1072,19 @@ export const createGhidraProviderClient = (input: {
           ...ghidraDisabledAnalyzerLimitations(info.disabled_analyzers),
         );
     }
-    // A snapshot read whose cleanup failed reports that failure; the
-    // session stays open and the next start reads again.
+    // A cancelled snapshot read, or one whose cleanup failed, reports that
+    // failure; the session stays open and the next start reads again.
     if (extensionFailure === undefined)
-      return await readEncryptionLimitations(signal);
-    const closed = await client.close();
+      return await readEncryptionLimitations(operation, signal);
+    const failure = extensionFailure;
+    const rejectionClose =
+      rejectedStartupClose?.info === info
+        ? rejectedStartupClose
+        : (rejectedStartupClose = { info, closed: client.close() });
+    const closed = await rejectionClose.closed;
     return closed.ok
-      ? extensionFailure
-      : analysisErrorWithCleanupDependencies(
-          extensionFailure,
-          closed.error,
-          operation,
-        );
+      ? failure
+      : analysisErrorWithCleanupDependencies(failure, closed.error, operation);
   };
   const startSession = async (
     operation: AnalysisOperation,
@@ -1108,7 +1133,7 @@ export const createGhidraProviderClient = (input: {
             ]),
       ...providerLimitations,
       ...targetLimitations,
-      ...encryptionLimitations,
+      ...(encryption?.limitations ?? []),
       ...(psp ? GHIDRA_PSP_LIMITATIONS : []),
       ...softFloatLimitations,
       ...riscvPolicyLimitations,
@@ -1337,18 +1362,33 @@ export const createGhidraProviderClient = (input: {
               },
             }
           : {}),
+        ...(operation === "search_instructions"
+          ? {
+              instructionSearchMaxInstructions:
+                config.ghidraInstructionSearchMaxInstructions ??
+                DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+            }
+          : {}),
       });
       const admittedLimits = readRuntimeSetting(selectLimits);
       if (!admittedLimits.ok) return admittedLimits;
-      const operationLimits = admittedLimits.value;
+      const { instructionSearchMaxInstructions, ...operationLimits } =
+        admittedLimits.value;
       // A report binds before any query runs. The client shares one startup
       // attempt, so `callTool` reuses this launch; a restart is checked again.
       const started = await startSession(operation, options);
       if (!started.ok) return started;
+      // The effective budget travels with the request it bounds; the bridge
+      // reports it with the page so truncation names the value applied.
       const wireInput =
         operation === "list_procedures" && options?.includeExportBodyMetadata
           ? { ...input.value, export_body_metadata: true }
-          : input.value;
+          : instructionSearchMaxInstructions === undefined
+            ? input.value
+            : {
+                ...input.value,
+                max_instructions: instructionSearchMaxInstructions,
+              };
       const called = await client.callTool(operation, wireInput, {
         ...operationLimits,
         ...(operation === "procedure_pseudo_code" &&
@@ -1493,6 +1533,9 @@ export const createGhidraProviderClient = (input: {
         return undefined;
       if (options?.includeExportBodyMetadata) return undefined;
       if (extensionFailure !== undefined) return err(extensionFailure);
+      // A result before the encryption read completes would lack its state.
+      if (encryption !== undefined && encryption.limitations === undefined)
+        return undefined;
       const input = parseGhidraInventoryInput(operation, parameters);
       if (!input.ok) return input;
       if (client.callToolIfReady === undefined) return undefined;

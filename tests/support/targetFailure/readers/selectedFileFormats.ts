@@ -24,15 +24,17 @@ const managedSectionPastEof = (): Buffer => {
   return bytes;
 };
 
-/** A universal Mach-O whose first declared slice runs into the second. */
-const overlappingUniversalMacho = (): Buffer => {
+const universalMachoBytes = (): Buffer => {
   const slice = (type: number, subtype: number) => ({
     cpu: { type, subtype },
     bytes: machoImage({ cpu: { type, subtype }, wide: true }),
   });
-  const bytes = Buffer.from(
-    fatImage([slice(0x01000007, 3), slice(0x0100000c, 0)]),
-  );
+  return Buffer.from(fatImage([slice(0x01000007, 3), slice(0x0100000c, 0)]));
+};
+
+/** A universal Mach-O whose first declared slice runs into the second. */
+const overlappingUniversalMacho = (): Buffer => {
+  const bytes = universalMachoBytes();
   const first = bytes.readUInt32BE(8 + 8);
   const second = bytes.readUInt32BE(8 + 20 + 8);
   bytes.writeUInt32BE(second - first + 16, 8 + 12);
@@ -40,15 +42,8 @@ const overlappingUniversalMacho = (): Buffer => {
 };
 
 /** A universal Mach-O cut off inside its FAT table: 20 of its 48 table bytes. */
-const truncatedUniversalMacho = (): Buffer => {
-  const slice = (type: number, subtype: number) => ({
-    cpu: { type, subtype },
-    bytes: machoImage({ cpu: { type, subtype }, wide: true }),
-  });
-  return Buffer.from(
-    fatImage([slice(0x01000007, 3), slice(0x0100000c, 0)]),
-  ).subarray(0, 20);
-};
+const truncatedUniversalMacho = (): Buffer =>
+  universalMachoBytes().subarray(0, 20);
 
 /** A PE image whose first WIN_CERTIFICATE declares less than its own header. */
 const shortCertificateHeader = (): Buffer => {
@@ -112,10 +107,10 @@ export default targetFailureReaders([
     operation,
     cases: [truncatedElfHeader, overlappingSlices, truncatedSlices],
   })),
-  {
-    operation: "inspect_dwarf_units",
+  ...["inspect_dwarf_units", "identify_native_toolchain"].map((operation) => ({
+    operation,
     cases: [overlappingSlices, truncatedSlices],
-  },
+  })),
   {
     operation: "inspect_apple_ips",
     cases: [

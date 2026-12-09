@@ -1,9 +1,10 @@
+import { defaultParserExportComparison } from "../../fixtures/javascriptExportComparison.js";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { parseApplicationGraphEvidence } from "../../../src/application/javascript/JavaScriptApplicationEvidenceGraph.js";
-import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import { analyzeJavaScriptFixture } from "../../support/javascriptApplicationScope.js";
 import { compareJavaScriptExportShapesEvidence } from "../../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
 import { projectedExportReturnShapesSchema } from "../../../src/domain/javascript/javascriptExportShapeComparisonSchemas.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -227,9 +228,8 @@ const analyzeReturn = async (root: string, properties: string) => {
   const expression = `{ type: "item"${properties} }`;
   const prefix = "export default () => (";
   await writeFixtureFiles(root, { "parser.mjs": `${prefix}${expression});\n` });
-  const analyzed = await analyzeJavaScriptApplication({ input_path: root });
-  if (!analyzed.ok) throw analyzed.error;
-  const parsed = parseApplicationGraphEvidence(analyzed.value);
+  const analyzed = await analyzeJavaScriptFixture(root);
+  const parsed = parseApplicationGraphEvidence(analyzed);
   if (!parsed.ok) throw new Error("Analysis Evidence must parse");
   const source = parsed.value;
   const observation = source.graph.nodes
@@ -255,14 +255,9 @@ const analyzeReturn = async (root: string, properties: string) => {
 };
 
 const compareEvidence = (left: Source, right: Source) => {
-  const compared = compareJavaScriptExportShapesEvidence({
-    left: left.evidence,
-    right: right.evidence,
-    left_module_path: "parser.mjs",
-    left_export_name: "default",
-    right_module_path: "parser.mjs",
-    right_export_name: "default",
-  });
+  const compared = compareJavaScriptExportShapesEvidence(
+    defaultParserExportComparison(left.evidence, right.evidence),
+  );
   if (!compared.ok) throw compared.error;
   const evidence = compared.value.evidence;
   const result = compared.value.result;

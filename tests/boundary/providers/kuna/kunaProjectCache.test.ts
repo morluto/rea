@@ -27,6 +27,7 @@ import { kunaProjectKey } from "../../../../src/kuna/KunaCacheManifest.js";
 import { KunaProjectCache } from "../../../../src/kuna/KunaProjectCache.js";
 import type { KunaExportStatus } from "../../../../src/kuna/KunaProjectExport.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { processHasStopped } from "../../../support/process/observePosixProcess.js";
 import { phaseGate } from "../../../support/lifecycleHarness.js";
 import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { RegularFileCleanupFailure } from "../../../../src/filesystem/OwnedRegularFile.js";
@@ -102,15 +103,6 @@ const callsOf = async (kuna: string, subcommand: string) =>
 
 const entries = (cacheRoot: string, area: string) =>
   readdir(join(cacheRoot, area)).catch(() => []);
-
-const processGone = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch {
-    return true;
-  }
-};
 
 it.each([1, 2, 3, "release"] as const)(
   "regenerates layout %s once and retires it without touching unrelated cache resources",
@@ -766,7 +758,7 @@ it("stops the run only when every waiting request is cancelled", async () => {
   });
   if (firstResult.ok) throw new Error("Expected first waiter cancellation");
   // The other request still owns the run.
-  expect(processGone(pid)).toBe(false);
+  expect(await processHasStopped(pid)).toBe(false);
 
   const secondReason = { caller: "last waiter" };
   secondCaller.abort(secondReason);
@@ -777,7 +769,7 @@ it("stops the run only when every waiting request is cancelled", async () => {
   });
   if (secondResult.ok) throw new Error("Expected last waiter cancellation");
   expect(await cache.close()).toEqual({ ok: true, value: null });
-  expect(processGone(pid)).toBe(true);
+  expect(await processHasStopped(pid)).toBe(true);
   expect(await entries(cacheRoot, "staging")).toEqual([]);
   expect(await entries(cacheRoot, "projects")).toEqual([]);
   expect(firstResult.error.cause).toBe(firstReason);
@@ -803,7 +795,8 @@ it("applies one deadline to the inventory and the export together", async () => 
     error: { _tag: "AnalysisTimeoutError", timeoutMs: 800 },
   });
   const [exported] = await callsOf(kuna, "decompile-project");
-  expect(processGone(exported?.pid ?? 0)).toBe(true);
+  expect(exported?.pid).toBeTypeOf("number");
+  expect(await processHasStopped(exported!.pid)).toBe(true);
   expect(await entries(cacheRoot, "staging")).toEqual([]);
 
   await setFakeKunaBehavior(kuna, { inventory: "hang" });

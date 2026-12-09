@@ -28,18 +28,17 @@ export const compareTestDiscovery = (expectedPaths, discovery, root) => {
   }
   const expected = new Set(expectedPaths);
   const sorted = (values) => [...values].sort();
+  const discovered = sorted(projectsByFile.keys());
   return {
-    missing: sorted(expected).filter((path) => !projectsByFile.has(path)),
-    unexpected: sorted(projectsByFile.keys()).filter(
-      (path) => !expected.has(path),
-    ),
-    duplicates: sorted(projectsByFile.keys()).flatMap((file) => {
+    missing: sorted(expected.difference(projectsByFile)),
+    unexpected: discovered.filter((path) => !expected.has(path)),
+    duplicates: discovered.flatMap((file) => {
       const projects = projectsByFile.get(file);
       return projects.length > 1 ? [{ file, projects: sorted(projects) }] : [];
     }),
-    wrongProjects: sorted(expected).flatMap((file) => {
+    wrongProjects: discovered.flatMap((file) => {
       const projects = projectsByFile.get(file);
-      if (!projects || projects.length !== 1) return [];
+      if (!expected.has(file) || projects.length !== 1) return [];
       const expectedProject = projectForTest(file).name;
       return projects[0] === expectedProject
         ? []
