@@ -55,9 +55,7 @@ mcpTest(
     expect(inventory.manifest.root_format).toBe("plist");
     expect(inventory.occurrences[0]?.artifact_format).toBe("plist");
 
-    const result = await successfulTool(client, "inspect_keyed_archive", {
-      path: ".",
-    });
+    const result = await successfulTool(client, "inspect_keyed_archive");
     expect(
       z
         .object({ normalized_result: keyedArchiveResultSchema })

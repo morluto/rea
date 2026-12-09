@@ -120,7 +120,7 @@ mcpTest(
     expect(opened.isError).not.toBe(true);
     const called = await client.callTool({
       name: "inspect_keyed_archive",
-      arguments: { path: "." },
+      arguments: {},
     });
     expect(called.isError, JSON.stringify(called.structuredContent)).not.toBe(
       true,
@@ -161,7 +161,7 @@ mcpTest(
     });
     const missingRoot = await client.callTool({
       name: "inspect_keyed_archive",
-      arguments: { path: ".", root: "missing" },
+      arguments: { root: "missing" },
     });
     expect(missingRoot.isError).toBe(true);
     expect(parseMcpToolError(missingRoot)).toMatchObject({

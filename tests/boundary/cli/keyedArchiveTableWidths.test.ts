@@ -64,7 +64,7 @@ cliTest(
 
       const opened = await call("open_binary", { path });
       expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-      const mcpOutput = await call("inspect_keyed_archive", { path: "." });
+      const mcpOutput = await call("inspect_keyed_archive", {});
       expect(mcpOutput.isError, JSON.stringify(mcpOutput)).not.toBe(true);
       const mcpResult = parseEvidence(
         mcpOutput.structuredContent,

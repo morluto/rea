@@ -172,7 +172,7 @@ cliTest(
     expect((await call("open_binary", { path: archivePath })).isError).not.toBe(
       true,
     );
-    const archiveMcp = await call("inspect_keyed_archive", { path: "." });
+    const archiveMcp = await call("inspect_keyed_archive", {});
     expect(archiveMcp.isError, JSON.stringify(archiveMcp)).not.toBe(true);
     const validatedArchive = toolContract(
       "inspect_keyed_archive",
@@ -259,7 +259,7 @@ cliTest(
     expect((await call("open_binary", { path: archivePath })).isError).not.toBe(
       true,
     );
-    const response = await call("inspect_keyed_archive", { path: "." });
+    const response = await call("inspect_keyed_archive", {});
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
     const validated = toolContract("inspect_keyed_archive").outputSchema.parse(
       response.structuredContent,

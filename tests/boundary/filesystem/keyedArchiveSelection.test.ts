@@ -117,7 +117,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       await expect(readdir(blocked)).rejects.toMatchObject({ code: "EACCES" });
       const result = await new ArtifactProvider(process.env, "darwin")
         .createClient({ path, sha256, kind: "artifact", format: "plist" })
-        .execute("inspect_keyed_archive", { path: "." });
+        .execute("inspect_keyed_archive", {});
       if (!result.ok) throw result.error;
       expect(result.value.result).toMatchObject({
         archive_path: "Model.plist",
@@ -285,7 +285,7 @@ it.each([
         kind: "artifact",
         format: "plist",
       })
-      .execute("inspect_keyed_archive", { path: "." });
+      .execute("inspect_keyed_archive", {});
     if (result.ok) throw new Error("Expected an unsupported target");
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "unsupported_target",

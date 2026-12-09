@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_PLIST_DEPTH } from "./plistValue.js";
-import {
-  keyedArchiveInputSchema,
-  projectKeyedArchive,
-} from "./keyedArchive.js";
+import { projectKeyedArchive } from "./keyedArchive.js";
 import { UnknownPlistScalar } from "./unknownPlistScalar.js";
 
 const deepValue = (depth: number): unknown => {
@@ -167,9 +164,4 @@ it("keeps generated unknown scalar wrappers scalar and lookalike dictionaries or
     status: "observed",
     value: { $plist_type: "unknown" },
   });
-});
-
-it('requires an explicit archive path instead of defaulting to "."', () => {
-  expect(keyedArchiveInputSchema.safeParse({}).success).toBe(false);
-  expect(keyedArchiveInputSchema.parse({ path: "." }).path).toBe(".");
 });

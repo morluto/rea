@@ -112,9 +112,7 @@ cliTest(
         expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
         const mcp = await call(
           "inspect_keyed_archive",
-          rootArguments.length === 0
-            ? { path: "." }
-            : { path: ".", root: "main" },
+          rootArguments.length === 0 ? {} : { root: "main" },
         );
         expect(mcp.isError, JSON.stringify(mcp)).not.toBe(true);
         expect(

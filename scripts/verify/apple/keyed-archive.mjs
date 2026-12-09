@@ -48,11 +48,10 @@ await withVerifierFixture(fixture, async () => {
   assert.equal(graph.target_sha256, digest);
   await withArtifactMcp(archive, async (client) => {
     assert.deepEqual(
-      await artifactMcpResult(client, "inspect_keyed_archive", { path: "." }),
+      await artifactMcpResult(client, "inspect_keyed_archive"),
       graph,
     );
     const page = await artifactMcpResult(client, "inspect_keyed_archive", {
-      path: ".",
       offset: 1,
       limit: 1,
     });
@@ -181,7 +180,6 @@ await withVerifierFixture(fixture, async () => {
     await withArtifactMcp(path, async (client) => {
       assert.deepEqual(
         await artifactMcpResult(client, "inspect_keyed_archive", {
-          path: ".",
           root: "UID",
         }),
         selected,
@@ -211,9 +209,7 @@ await withVerifierFixture(fixture, async () => {
     );
     await withArtifactMcp(fixture.archivePath, async (client) => {
       const mcpResult = assertKeyedArchiveIntegerResult(
-        await artifactMcpResult(client, "inspect_keyed_archive", {
-          path: ".",
-        }),
+        await artifactMcpResult(client, "inspect_keyed_archive"),
         fixture.format,
         fixture.digest,
         fixture.archive,

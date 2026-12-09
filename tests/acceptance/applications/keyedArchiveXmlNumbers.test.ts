@@ -97,7 +97,6 @@ cliTest(
     );
     expect((await call("open_binary", { path })).isError).not.toBe(true);
     const mcp = await call("inspect_keyed_archive", {
-      path: ".",
       root: "root",
       offset: 1,
       limit: scalars.length,
@@ -168,7 +167,7 @@ cliTest(
         },
       });
       expect((await call("open_binary", { path })).isError).not.toBe(true);
-      const reply = await call("inspect_keyed_archive", { path: "." });
+      const reply = await call("inspect_keyed_archive", {});
       expect(reply.isError).toBe(true);
       const block = reply.content.find((item) => item.type === "text");
       if (block?.type !== "text") throw new Error("Missing MCP error text");

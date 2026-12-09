@@ -98,7 +98,7 @@ cliTest(
       USERPROFILE: root,
     });
     expect((await call("open_binary", { path })).isError).not.toBe(true);
-    const reply = await call("inspect_keyed_archive", { path: "." });
+    const reply = await call("inspect_keyed_archive", {});
     expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
     expect(
       keyedArchiveResultSchema.parse(

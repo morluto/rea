@@ -20,7 +20,7 @@ mcpTest(
     );
     const result = await client.callTool({
       name: "inspect_keyed_archive",
-      arguments: { path: "." },
+      arguments: {},
     });
     expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
     expectKeyedArchivePrototypeKeys(
