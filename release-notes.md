@@ -1315,6 +1315,7 @@
 * reuse Mach-O host subtype ranking ([#17893](https://github.com/morluto/rea/issues/17893)) ([ec19474](https://github.com/morluto/rea/commit/ec1947463ebb0e740af05a8c411cc1ce511f709e))
 * reuse Mach-O name UTF-8 fallback ([#17706](https://github.com/morluto/rea/issues/17706)) ([381157b](https://github.com/morluto/rea/commit/381157b099beb7da18bc7eb626058475a8be6c2f))
 * reuse managed module path normalization ([#17755](https://github.com/morluto/rea/issues/17755)) ([94059cb](https://github.com/morluto/rea/commit/94059cbf230d9749176cf7bcd5c8a8c348042c10))
+* reuse Maven trim and desktop classification scans ([#18313](https://github.com/morluto/rea/issues/18313)) ([db2d811](https://github.com/morluto/rea/commit/db2d811067697cc2862a1c0bcd16b69b59149025))
 * reuse MCP launch budget parsers ([#18020](https://github.com/morluto/rea/issues/18020)) ([fdf5a88](https://github.com/morluto/rea/commit/fdf5a88816eb0ac0334ae3fc049a86464a4359d3))
 * reuse MCP verifier lifecycle result projection ([#18136](https://github.com/morluto/rea/issues/18136)) ([333a74d](https://github.com/morluto/rea/commit/333a74def601bcac8dce31bac50ea0da069967b6))
 * reuse native dossier row selection for summary counts ([#17770](https://github.com/morluto/rea/issues/17770)) ([d771495](https://github.com/morluto/rea/commit/d77149500e2177de5d40ed482888edaee0516fe0))
