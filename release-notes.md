@@ -1567,6 +1567,7 @@
 * share ENOENT-only path probe ([#18117](https://github.com/morluto/rea/issues/18117)) ([1b3b370](https://github.com/morluto/rea/commit/1b3b37044af59b05e4d463019d40ad873dbcd45f))
 * share environment identifier character classes ([#18357](https://github.com/morluto/rea/issues/18357)) ([0834f25](https://github.com/morluto/rea/commit/0834f25fbaed5ec55f2106d7f3322016afa1738c))
 * share environment origin tallies ([#18356](https://github.com/morluto/rea/issues/18356)) ([2cf101c](https://github.com/morluto/rea/commit/2cf101c41413587a59a1e3bf45fa17fac293bae8))
+* share ESP flash summary slot projection ([#18419](https://github.com/morluto/rea/issues/18419)) ([fdf6e52](https://github.com/morluto/rea/commit/fdf6e525ecc692ae14394039ef638bb795579f97))
 * share Evidence file-offset location construction ([#18205](https://github.com/morluto/rea/issues/18205)) ([16fad54](https://github.com/morluto/rea/commit/16fad54525c565e24032c6e61ce1bc9c785eb872))
 * share Evidence ID indexing ([#18216](https://github.com/morluto/rea/issues/18216)) ([238a08e](https://github.com/morluto/rea/commit/238a08e06adbecde4e04d378effd02214a7232ca))
 * share exact native integer conversion ([#17950](https://github.com/morluto/rea/issues/17950)) ([adb4f16](https://github.com/morluto/rea/commit/adb4f16ee02c71b456250d08cebac9c580c6e8ad))
