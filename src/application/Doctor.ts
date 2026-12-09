@@ -139,7 +139,9 @@ export interface DoctorHost {
   linuxDistribution(): Promise<LinuxDistribution | undefined>;
   /** Route-specific target admission details from the host. */
   inspectTarget(path: string): Promise<DoctorCheck>;
+  /** Filesystem presence only; linker readiness must not select another launcher. */
   executable(path: string): Promise<boolean>;
+  linuxHopperLinkerCheck?(path: string): Promise<DoctorCheck>;
   inspectLinuxHopper(
     path: string,
   ): Promise<Result<VerifiedLinuxHopperLauncher, HopperReleaseError>>;
@@ -185,6 +187,7 @@ export type DoctorProviderProbeHost = Pick<
   | "nativeConfiguration"
   | "configuredIlspyCmdPath"
   | "executable"
+  | "linuxHopperLinkerCheck"
   | "macosVersion"
   | "linuxDistribution"
   | "inspectLinuxHopper"
@@ -1189,10 +1192,10 @@ export const systemDoctorHost = (
       ...(probeEnvironment.REA_ILSPY_CMD_PATH === undefined
         ? {}
         : { configuredIlspyCmdPath: probeEnvironment.REA_ILSPY_CMD_PATH }),
-      executable: (path) =>
-        executableAvailable(
+      executable: executableFileExists,
+      linuxHopperLinkerCheck: (path) =>
+        inspectLinuxHopperLinker(
           path,
-          platform,
           hostExecFileOutput,
           probeCommandEnvironment,
         ),
@@ -1461,23 +1464,60 @@ const readMacosVersion = async (
   }
 };
 
-const executableAvailable = async (
-  path: string,
-  platform: NodeJS.Platform,
-  run: typeof execFileOutput,
-  options: { readonly env: NodeJS.ProcessEnv },
-): Promise<boolean> => {
+const executableFileExists = async (path: string): Promise<boolean> => {
   try {
     await access(path, constants.X_OK);
-    if (!(await stat(path)).isFile()) return false;
-    if (platform !== "linux") return true;
-    const linked = await run("ldd", [path], options);
-    return linuxSharedLibrariesAvailable(`${linked.stdout}\n${linked.stderr}`);
+    return (await stat(path)).isFile();
   } catch (cause: unknown) {
     if (cause instanceof AnalysisCancelledError) throw cause;
     // best-effort cleanup: optional executable probing; failure means unavailable.
     void cause;
     return false;
+  }
+};
+
+/** Inspect the selected launcher without letting a failure change its identity. */
+const inspectLinuxHopperLinker = async (
+  path: string,
+  run: typeof execFileOutput,
+  options: { readonly env: NodeJS.ProcessEnv },
+): Promise<DoctorCheck> => {
+  const name = "hopper-shared-libraries";
+  try {
+    const linked = await run("ldd", [path], options);
+    const ready = linuxSharedLibrariesAvailable(
+      `${linked.stdout}\n${linked.stderr}`,
+    );
+    return {
+      name,
+      ok: ready,
+      classification: ready ? "healthy" : "missing_dependency",
+      detail: path,
+      ...(ready
+        ? {}
+        : {
+            remediation:
+              "Install the missing shared libraries reported by ldd for this Hopper launcher, then rerun rea doctor.",
+            details: { path, stdout: linked.stdout, stderr: linked.stderr },
+          }),
+    };
+  } catch (cause: unknown) {
+    if (cause instanceof AnalysisCancelledError) throw cause;
+    const output = execFileOutputFailure(cause);
+    return {
+      name,
+      ok: false,
+      classification: "unknown",
+      detail: `${path}: ${errorMessage(cause)}`,
+      remediation:
+        "Ensure ldd can inspect the selected Hopper launcher, then rerun rea doctor.",
+      details: {
+        path,
+        ...(output === undefined
+          ? {}
+          : { captured_output: { ...execFileFailureCapturedOutput(output) } }),
+      },
+    };
   }
 };
 

@@ -85,11 +85,22 @@ const collectProviderDiagnostics = async (
         const location = await findHopper(providerHost, configuration);
         if (!location.ok) return { hopperFailure: location.error };
         const hopperPath = location.value;
+        const hopperLinkerCheck =
+          providerHost.platform === "linux" && hopperPath !== undefined
+            ? await providerHost.linuxHopperLinkerCheck?.(hopperPath)
+            : undefined;
+        if (hopperLinkerCheck?.ok === false)
+          return { hopperPath, hopperLinkerCheck };
         const [hopperVersionCheck, hopperDemoCheck] = await settleConcurrent([
           optionalHopperVersionCheck(providerHost, hopperPath, configuration),
           optionalHopperDemoCheck(providerHost, hopperPath),
         ]);
-        return { hopperPath, hopperVersionCheck, hopperDemoCheck };
+        return {
+          hopperPath,
+          hopperLinkerCheck,
+          hopperVersionCheck,
+          hopperDemoCheck,
+        };
       })(),
       Promise.resolve(providerHost.providerInspections?.(clients)),
       ilspyFailure === undefined
@@ -97,8 +108,13 @@ const collectProviderDiagnostics = async (
         : Promise.resolve(ilspyFailure),
     ]);
 
-  const { hopperPath, hopperVersionCheck, hopperDemoCheck, hopperFailure } =
-    hopperOutcome;
+  const {
+    hopperPath,
+    hopperLinkerCheck,
+    hopperVersionCheck,
+    hopperDemoCheck,
+    hopperFailure,
+  } = hopperOutcome;
   // Setup eligibility is read from the same host facts setup planning reads.
   const hopperSupport =
     hopperFailure === undefined && hopperPath === undefined
@@ -115,6 +131,7 @@ const collectProviderDiagnostics = async (
   const checks = [
     hopperFailure ?? hopperCheck(providerHost, hopperPath, hopperSupport),
   ];
+  if (hopperLinkerCheck !== undefined) checks.push(hopperLinkerCheck);
   const timeout = optionalHopperStartupTimeoutCheck(
     providerHost,
     configuration,

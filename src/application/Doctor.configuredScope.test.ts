@@ -1,10 +1,18 @@
+import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+
 import { describe, expect, it } from "vitest";
+
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
 import { DEFAULT_CATALOG_IDENTITY } from "../contracts/catalog/catalogIdentity.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import type { DoctorProviderInspection } from "../ports/DoctorProviderInspection.js";
 import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
-import { createDoctorHostFixture as host } from "./Doctor.fixture.js";
+import {
+  createDoctorHostFixture as host,
+  ubuntu2404Distribution,
+} from "./Doctor.fixture.js";
 import {
   runDoctor,
   runDoctorOwned,
@@ -302,6 +310,146 @@ describe("doctor configured scope facts", () => {
 });
 
 describe("doctor configured scope edge cases", () => {
+  it("uses the selected client's linker environment and preserves cancellation", async () => {
+    const controller = new AbortController();
+    const reason = new Error("caller stops the linker probe");
+    const system = systemDoctorHost({
+      platform: "linux",
+      signal: controller.signal,
+      environment: { HOME: "/fixture/home", LD_LIBRARY_PATH: "/terminal" },
+      selectProviderConfiguration: async (_resources, _signal, clients) => {
+        expect(clients).toEqual(["cursor"]);
+        return {
+          environment: { HOME: "/fixture/home", LD_LIBRARY_PATH: "/selected" },
+        };
+      },
+      execFileOutput: async (command, args, options) => {
+        expect(command).toBe("ldd");
+        expect(args).toEqual(["/fixture/Hopper"]);
+        expect(options?.env?.LD_LIBRARY_PATH).toBe("/selected");
+        controller.abort(reason);
+        return { stdout: "", stderr: "", stdoutBytes: 0, stderrBytes: 0 };
+      },
+    });
+    try {
+      const selected = await system.forProviderDiagnostics?.(["cursor"]);
+      if (selected?.host.linuxHopperLinkerCheck === undefined)
+        throw new Error("Expected the selected provider's linker check");
+      await expect(
+        selected.host.linuxHopperLinkerCheck("/fixture/Hopper"),
+      ).rejects.toMatchObject({
+        _tag: "AnalysisCancelledError",
+        cause: reason,
+      });
+    } finally {
+      expect(await system.close?.()).toBeUndefined();
+    }
+  });
+
+  it("retains a broken first Linux launcher instead of choosing a healthy later one", async () => {
+    const first = "/opt/hopper/bin/Hopper";
+    const later = "/fixture/home/.local/share/rea/hopper/bin/Hopper";
+    const checked: string[] = [];
+    const audit = await runDoctor(undefined, {
+      ...workstation(true),
+      platform: "linux",
+      homeDirectory: "/fixture/home",
+      linuxDistribution: ubuntu2404Distribution,
+      executable: (path) => Promise.resolve(path === first || path === later),
+      linuxHopperLinkerCheck: (path) => {
+        checked.push(path);
+        return Promise.resolve({
+          name: "hopper-shared-libraries",
+          ok: path !== first,
+          classification: path === first ? "missing_dependency" : "healthy",
+          detail: path,
+        });
+      },
+      inspectLinuxHopper: async () => {
+        throw new Error(
+          "A failed linker check must stop later publisher probes",
+        );
+      },
+      linuxDemoRuntimeCheck: async () => {
+        throw new Error("A failed linker check must stop later runtime probes");
+      },
+    });
+    expect(audit.hopperPath).toBe(first);
+    expect(audit.configured_scope).toMatchObject({
+      providers: ["ghidra", "hopper"],
+      healthy: false,
+      failing_checks: [
+        expect.objectContaining({ name: "hopper-shared-libraries", ok: false }),
+      ],
+    });
+    expect(checked.length).toBeGreaterThan(0);
+    expect(checked.every((path) => path === first)).toBe(true);
+  });
+
+  it.each(["healthy", "missing-libraries", "missing"] as const)(
+    "keeps Linux launcher presence separate from %s readiness",
+    async (state) => {
+      const home = await createTestTempDirectory("rea-doctor-linker-");
+      const launcher = join(home, ".local/share/rea/hopper/bin/Hopper");
+      if (state !== "missing") {
+        await mkdir(dirname(launcher), { recursive: true });
+        await writeFile(launcher, "#!/bin/sh\nexit 99\n", { mode: 0o700 });
+        await chmod(launcher, 0o700);
+      }
+      const probes: string[] = [];
+      const { forProviderDiagnostics: _clientRouting, ...system } =
+        systemDoctorHost({
+          platform: "linux",
+          environment: { HOME: home },
+          execFileOutput: async (command, args) => {
+            expect(command).toBe("ldd");
+            expect(args).toEqual([launcher]);
+            probes.push(launcher);
+            const stdout =
+              state === "missing-libraries"
+                ? "libmissing.so => not found\n"
+                : "libc.so.6 => /fixture/libc.so.6 (0x1)\n";
+            return {
+              stdout,
+              stderr: "",
+              stdoutBytes: Buffer.byteLength(stdout),
+              stderrBytes: 0,
+            };
+          },
+        });
+      try {
+        const audit = await runDoctor(undefined, {
+          ...system,
+          ...workstation(true),
+          platform: "linux",
+          homeDirectory: home,
+          linuxDistribution: ubuntu2404Distribution,
+          executable: (path) =>
+            path === launcher
+              ? system.executable(path)
+              : Promise.resolve(false),
+        });
+        expect(audit.configured_scope).toMatchObject({
+          providers: state === "missing" ? ["ghidra"] : ["ghidra", "hopper"],
+          healthy: state !== "missing-libraries",
+        });
+        expect(audit.hopperPath).toBe(
+          state === "missing" ? undefined : launcher,
+        );
+        expect(probes.length > 0).toBe(state !== "missing");
+        if (state === "missing-libraries")
+          expect(audit.configured_scope?.failing_checks).toContainEqual(
+            expect.objectContaining({
+              ok: false,
+              name: expect.stringMatching(/^hopper/u),
+            }),
+          );
+      } finally {
+        expect(await system.close?.()).toBeUndefined();
+      }
+    },
+  );
+
   it("marks the configured workflow unhealthy after a cleanup failure", async () => {
     const failingClose = (): DoctorHost => ({
       ...workstation(true),
