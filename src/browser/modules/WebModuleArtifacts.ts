@@ -1,15 +1,14 @@
 import type {
   WebModuleArtifactPort,
   WebModuleArtifacts,
-} from "../../application/WebModulePorts.js";
-import type { WebScriptArtifactPort } from "../../application/WebScriptArtifactPort.js";
-import type { ExecutionOptions } from "../../application/AnalysisProvider.js";
-import { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
-import { jsonObjectSchema } from "../../domain/jsonValue.js";
+} from "../../ports/WebModulePorts.js";
+import type { WebScriptArtifactPort } from "../../ports/WebScriptArtifactPort.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
+import type { ArtifactResourceScope } from "../../resources/index.js";
+import { ownedJsonObjectSchema } from "../../domain/jsonValue.js";
 import { err, ok } from "../../domain/result.js";
 import { WebArtifactCleanup } from "../WebArtifactCleanup.js";
 import type { WebModuleTraceInput } from "../../domain/webModuleTrace.js";
-import { LocalWebScriptArtifacts } from "../assets/LocalWebScriptArtifacts.js";
 import {
   WebArtifactAcquisition,
   webArtifactReadError,
@@ -18,24 +17,18 @@ import {
 /** Add an explicitly selected import map to a verified captured-script source. */
 export class LocalWebModuleArtifacts implements WebModuleArtifactPort {
   readonly scripts: WebScriptArtifactPort;
-  readonly #resources: ArtifactResourceScope;
   readonly #cleanup: WebArtifactCleanup;
 
   constructor(
     scripts?: WebScriptArtifactPort,
-    resources = scripts instanceof LocalWebScriptArtifacts
-      ? scripts.resources
-      : new ArtifactResourceScope(),
+    resources?: ArtifactResourceScope,
   ) {
-    this.#resources = resources;
-    this.scripts =
-      scripts ??
-      new LocalWebScriptArtifacts("trace_web_module_imports", resources);
     this.#cleanup = new WebArtifactCleanup(
       "web-module-artifacts",
       resources,
-      this.scripts,
+      scripts,
     );
+    this.scripts = this.#cleanup.scripts;
   }
 
   async close(): Promise<void> {
@@ -46,7 +39,7 @@ export class LocalWebModuleArtifacts implements WebModuleArtifactPort {
   async load(input: WebModuleTraceInput, options?: ExecutionOptions) {
     const acquisition = new WebArtifactAcquisition();
     try {
-      return await this.#resources.run(() =>
+      return await this.#cleanup.resources.run(() =>
         this.#load(input, acquisition, options),
       );
     } catch (cause: unknown) {
@@ -91,7 +84,7 @@ export class LocalWebModuleArtifacts implements WebModuleArtifactPort {
       selected.path,
       4 * 1024 * 1024,
       options?.signal,
-      this.#resources,
+      this.#cleanup.resources,
     );
     const importMap: WebModuleArtifacts["importMap"] = {
       file: {
@@ -100,7 +93,7 @@ export class LocalWebModuleArtifacts implements WebModuleArtifactPort {
         bytes: data.bytes.length,
       },
       baseUrl: selected.base_url,
-      value: jsonObjectSchema.parse(data.value),
+      value: ownedJsonObjectSchema.parse(data.value),
     };
     return ok({ ...loaded.value, importMap });
   }

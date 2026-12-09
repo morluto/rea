@@ -1,57 +1,46 @@
+import { getHeapStatistics } from "node:v8";
 import {
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   artifactFilePrimaryFacts,
-} from "../../artifacts/ArtifactFileOperation.js";
-import { ArtifactReaderFailure } from "../../artifacts/ArtifactReader.js";
-import type { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
-import { readStableArtifact } from "../../artifacts/readStableArtifact.js";
-import {
+  ArtifactReaderFailure,
+  type ArtifactResourceScope,
+  projectSelectedArtifactFileFailure,
+  readStableArtifact,
   projectStableArtifactFailure,
-  stableArtifactInputRecovery,
-} from "../../artifacts/StableArtifactFailure.js";
+  stableArtifactInputOptions,
+  readerIntegrityFailure,
+} from "../../resources/index.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
-  AnalysisAccessDeniedError,
-  AnalysisArtifactChangedError,
-  AnalysisCancelledError,
   AnalysisInputError,
+  type AnalysisInputErrorOptions,
   AnalysisResourceConstraintError,
+  measuredHeapConstraint,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
 import {
   API_CONTRACT_OPERATION as operation,
   API_CONTRACT_PROVIDER,
+  type ApiContractArtifact,
 } from "../../domain/apiContract/apiContract.js";
-import { isSelectedRegularFileError } from "../../filesystem/RegularFile.js";
+import { apiContractFileBytesLimit } from "../../domain/apiContract/apiContractQuery.js";
 import { err, ok } from "../../domain/result.js";
+
+import { nativeJsonParseRequiredBytes } from "../JsonInputFile.js";
 
 interface ContractDocumentInput {
   readonly path: string;
   readonly max_file_bytes: number;
   readonly parameter?: "path" | "operations_path";
 }
-const inputFailure = (
-  path: string,
-  cause: unknown,
+export const apiContractFormatFailure = (
   message: string,
+  options: AnalysisInputErrorOptions = { cause: undefined },
   parameter = "path",
 ) =>
-  new AnalysisInputError(
-    operation,
-    {
-      cause,
-      ...(cause instanceof ArtifactReaderFailure
-        ? stableArtifactInputRecovery(cause)
-        : {}),
-    },
-    [
-      {
-        path: [parameter],
-        reason: "invalid_format",
-        message: `${message} (${path})`,
-      },
-    ],
-  );
+  new AnalysisInputError(operation, options, [
+    { path: [parameter], reason: "invalid_format", message },
+  ]);
 
 const readFailure = (
   failure: unknown,
@@ -63,16 +52,9 @@ const readFailure = (
     cause instanceof ArtifactReaderFailure
   ) {
     if (cause.reason === "cancelled")
-      return new AnalysisCancelledError(operation, {
-        cause: artifactFileCancellationCause(cause),
-      });
+      return artifactFileCancellationError(operation, cause);
     if (cause.reason === "integrity")
-      return new AnalysisArtifactChangedError(
-        operation,
-        input.path,
-        cause.message,
-        { cause },
-      );
+      return readerIntegrityFailure(operation, input.path, cause);
     if (cause.reason === "limit")
       return new AnalysisResourceConstraintError(
         operation,
@@ -82,32 +64,45 @@ const readFailure = (
         {
           cause,
           retryable: false,
-          remediationAction:
-            "Select a complete document within max_file_bytes; increasing reply limits or paging does not change this file admission.",
+          ...(cause.boundary === undefined || cause.boundary === "file-size"
+            ? {
+                limit: apiContractFileBytesLimit(
+                  input.max_file_bytes,
+                  cause.observedBytes !== undefined &&
+                    cause.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
+                    ? Number(cause.observedBytes)
+                    : undefined,
+                ),
+              }
+            : {
+                measuredExhaustion: true,
+                remediationAction:
+                  "Reduce the API contract document size or inspect a smaller file before retrying.",
+              }),
         },
       );
-    if (cause.reason === "path" || cause.reason === "format")
-      return inputFailure(input.path, cause, cause.message, input.parameter);
-  }
-  if (cause instanceof Error && "code" in cause) {
-    if (cause.code === "EACCES" || cause.code === "EPERM")
-      return new AnalysisAccessDeniedError(operation, input.path, cause.code, {
-        cause,
-      });
-    if (isSelectedRegularFileError(cause))
-      return inputFailure(
-        input.path,
-        cause,
-        "Selected API document could not be read",
+    if (cause.reason === "path")
+      return apiContractFormatFailure(
+        `${cause.message} (${input.path})`,
+        stableArtifactInputOptions(cause),
         input.parameter,
       );
   }
-  return new ArtifactOperationError(
-    operation,
-    "io",
-    undefined,
-    "API document read failed.",
-    { cause },
+  return (
+    projectSelectedArtifactFileFailure(
+      cause,
+      operation,
+      input.path,
+      "API document",
+      input.parameter,
+    ) ??
+    new ArtifactOperationError(
+      operation,
+      "io",
+      undefined,
+      "API document read failed.",
+      { cause },
+    )
   );
 };
 
@@ -118,17 +113,21 @@ export const readApiContract = async (
   signal?: AbortSignal,
 ) => {
   try {
-    return ok(
-      await resources.run(() =>
-        readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          signal,
-          undefined,
-          resources,
-        ),
+    const { bytes, sha256 } = await resources.run(() =>
+      readStableArtifact(
+        input.path,
+        input.max_file_bytes,
+        signal,
+        undefined,
+        resources,
       ),
     );
+    const artifact: ApiContractArtifact = {
+      path: input.path,
+      sha256,
+      bytes: bytes.length,
+    };
+    return ok({ bytes, artifact });
   } catch (cause: unknown) {
     return err(
       projectStableArtifactFailure(
@@ -140,4 +139,27 @@ export const readApiContract = async (
       ),
     );
   }
+};
+
+/** Sample heap headroom before expanding one verified document into text or a parsed tree. */
+export const apiContractParseMemoryFailure = (
+  inputBytes: number,
+  reason: string,
+  remediationAction: string,
+): AnalysisResourceConstraintError | undefined => {
+  const required = nativeJsonParseRequiredBytes(inputBytes);
+  const available = getHeapStatistics().total_available_size;
+  if (required > available) {
+    return measuredHeapConstraint(
+      operation,
+      reason,
+      {
+        input_bytes: inputBytes,
+        required_bytes: required,
+        available_heap_bytes: available,
+      },
+      remediationAction,
+    );
+  }
+  return undefined;
 };

@@ -1,3 +1,4 @@
+import { throwIfElectronInspectionCancelled } from "./CdpCaptureValues.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
 import type {
   ElectronPageInspection,
@@ -13,9 +14,11 @@ import type {
   ElectronScriptDraft,
   ElectronScriptFrameScope,
 } from "./CdpElectronScriptEvents.js";
-import { authorizedElectronFile } from "./ElectronFileScope.js";
+import {
+  authorizedElectronFile,
+  type ElectronFileScope,
+} from "./ElectronFileScope.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { selectedCdpCommandTimeoutMs } from "../domain/browserDeadline.js";
 import { CdpScriptSourceBudget } from "./CdpScriptSourceBudget.js";
 
@@ -30,6 +33,7 @@ interface ElectronScriptCaptureInput {
   ) => ElectronScriptFrameScope;
   readonly completeness: CdpCaptureCompleteness;
   readonly asarHeaderAdmission: AsarHeaderAdmission;
+  readonly files?: ElectronFileScope;
 }
 
 /** Normalize local script metadata and optionally approved source. */
@@ -43,13 +47,16 @@ export const captureElectronScripts = async (
   const commandTimeoutMs = selectedCdpCommandTimeoutMs(
     input.request.command_timeout_ms,
   );
+  // The scripts parsed by now are the capture; later scriptParsed events
+  // keep appending to the live list while this loop awaits.
+  const scripts = [...input.scripts];
   const sourceBudget =
-    input.request.include_script_sources && input.scripts.length > 0
+    input.request.include_script_sources && scripts.length > 0
       ? new CdpScriptSourceBudget(input.signal, commandTimeoutMs)
       : undefined;
   try {
-    for (const script of input.scripts) {
-      throwIfCallerCancelled(input.signal);
+    for (const script of scripts) {
+      throwIfElectronInspectionCancelled(input.signal);
       const frame = input.frameScopeForScript(script);
       if (frame.state === "excluded") {
         input.completeness.exclude("scripts", "out_of_target_scope");
@@ -60,6 +67,7 @@ export const captureElectronScripts = async (
         input.signal,
         "inspect_electron_page",
         input.asarHeaderAdmission,
+        input.files,
       );
       if (path === undefined) {
         input.completeness.exclude("scripts", "out_of_target_scope");
@@ -125,11 +133,4 @@ export const captureElectronScripts = async (
       compareUnicodeCodePoints(left.script_key, right.script_key),
     ),
   };
-};
-
-const throwIfCallerCancelled = (signal: AbortSignal | undefined): void => {
-  if (signal?.aborted === true)
-    throw new AnalysisCancelledError("inspect_electron_page", {
-      cause: signal.reason,
-    });
 };

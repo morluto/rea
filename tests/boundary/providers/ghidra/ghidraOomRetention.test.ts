@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import { parseConfig } from "../../../../src/config/parseConfig.js";
-import { analysisErrorProjectionSchema } from "../../../../src/contracts/errorSchemas.js";
+import { analysisErrorProjectionSchema } from "../../../../src/domain/analysisErrorProjectionSchema.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { elf } from "../../../../src/domain/binaryTarget.fixture.js";
+import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import { ok } from "../../../../src/domain/result.js";
 import { GhidraClient } from "../../../../src/ghidra/GhidraClient.js";
@@ -17,6 +18,7 @@ import type {
   GhidraLauncher,
 } from "../../../../src/ghidra/GhidraLauncher.js";
 import { GhidraProvider } from "../../../../src/ghidra/GhidraProvider.js";
+import { ghidraStartupTimeoutGuidance } from "../../../../src/ghidra/GhidraSessionErrorProjection.js";
 import { silentLogger } from "../../../../src/logger.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { GhidraFixtureLauncher } from "./ghidraClient.fixture.js";
@@ -38,7 +40,10 @@ const failedOperation = async (
     launch: async (session: GhidraLaunchSession) => {
       const launched = await fixture.launch(session);
       if (!launched.ok) return launched;
-      return ok({ ...launched.value, configuredMaxHeap: "4G" });
+      return ok({
+        ...launched.value,
+        configuredMaxHeap: { value: "4G", source: "GHIDRA_HEADLESS_MAXMEM" },
+      });
     },
   };
   const directory = await createTestTempDirectory("rea-ghidra-oome-");
@@ -65,7 +70,7 @@ const failedOperation = async (
     {
       platform: process.platform,
       architecture: process.arch,
-      readText: () => "application.version=12.1.4\napplication.java.min=21\n",
+      readText: () => "application.version=12.2\napplication.java.min=25\n",
       executable: () => true,
       probeJava: () =>
         ok<GhidraJavaObservation>({
@@ -76,8 +81,8 @@ const failedOperation = async (
               : process.platform === "win32"
                 ? "Windows 11"
                 : "Linux",
-          version: "21.0.12",
-          major: 21,
+          version: "25.0.1",
+          major: 25,
           home: "/fixture/jdk",
           bits: 64,
           runtime: "jdk",
@@ -138,13 +143,14 @@ describe.skipIf(process.platform === "win32")(
             observed_oome: [
               {
                 stream: "stderr",
+                area: "heap",
                 line: expect.stringContaining("java.lang.OutOfMemoryError"),
               },
             ],
           },
         },
       });
-    }, 30_000);
+    });
 
     it.each([
       ["process exit", "flood_then_exit_tools"],
@@ -167,7 +173,6 @@ describe.skipIf(process.platform === "win32")(
           diagnostics: { failure_output: { observed_oome: [] } },
         });
       },
-      30_000,
     );
 
     it("does not mistake a budget-cut identifier prefix for an OOME", async () => {
@@ -190,7 +195,7 @@ describe.skipIf(process.platform === "win32")(
           },
         },
       });
-    }, 30_000);
+    });
 
     it("keeps a startup timeout after budget-exhausting output", async () => {
       const projected = await failedOperation("flood_silent", {
@@ -198,10 +203,15 @@ describe.skipIf(process.platform === "win32")(
       });
       expect(projected.code).toBe("provider_timeout");
       expect(projected.message).toContain("a memory cause cannot be ruled out");
-      expect(projected.remediation.action).not.toContain(
-        "GHIDRA_HEADLESS_MAXMEM",
+      // Incomplete output adds no heap advice beyond the ordinary timeout
+      // guidance, which states the launch's heap without diagnosing it.
+      expect(projected.remediation.action).toBe(
+        ghidraStartupTimeoutGuidance(4_000, "fresh-import", {
+          value: "4G",
+          source: "GHIDRA_HEADLESS_MAXMEM",
+        }).continuingCallerGuidance.remediationAction,
       );
-    }, 30_000);
+    });
   },
 );
 
@@ -240,6 +250,35 @@ describe.skipIf(process.platform === "win32")(
         },
       });
       expect(projected.remediation.action).not.toContain("rea doctor");
+    });
+
+    it("keeps the cgroup evidence while a sampled file's failed close is retained", async () => {
+      let released = false;
+      const stuck = new OwnedFileHandle({
+        fd: 1_000_000,
+        close: async () => {
+          if (!released) throw new Error("close denied");
+        },
+      } as unknown as FileHandle);
+      let reads = 0;
+      const projected = await failedOperation("sigkill_tools", {
+        readMemoryCgroup: async ({ retainFailedClose }) => {
+          // The post-kill sample leaves an owner pending for session cleanup.
+          if (reads === 1) retainFailedClose("/proc/self/cgroup", stuck);
+          return { path: "/", oomKills: reads++, memoryMax: 3_221_225_472 };
+        },
+      });
+      released = true;
+      expect(reads).toBe(2);
+      expect(projected).toMatchObject({
+        code: "resource_constraint",
+        details: {
+          diagnostics: {
+            exit_signal: "SIGKILL",
+            memory_cgroup: { oom_kill_before: 0, oom_kill_after: 1 },
+          },
+        },
+      });
     });
 
     it("names the signal when no cgroup attributes the kill", async () => {

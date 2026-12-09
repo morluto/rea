@@ -1,20 +1,11 @@
-import { z } from "incur";
+import { z } from "zod";
 
-import {
-  executableFormatHintSchema,
-  type ExecutableFormatHint,
-} from "../domain/dosCom.js";
-import type { BinaryArchitecture } from "../domain/binaryTargetTypes.js";
-import {
-  binaryArchitectureSchema,
-  rawBinaryEntryPointSchema,
-} from "../domain/rawBinary.js";
-import { analysisProviderSelectorSchema } from "../domain/providerSelection.js";
-import type { AnalysisProviderSelector } from "../domain/providerSelection.js";
-import type { Logger } from "pino";
+import { declaredCheckedPattern } from "../domain/schemaConstraints.js";
+import { decimalTokenPattern } from "./decimalTokenPattern.js";
 
 /** Decimal integer argv text. Leading zeros stay decimal; `0x` and exponent spellings do not. */
 const DECIMAL_INTEGER_TOKEN = /^[0-9]+$/u;
+const DECIMAL_INTEGER_MESSAGE = "Expected a decimal integer";
 
 type DecimalWrapper =
   | { readonly kind: "default"; readonly value: number | null }
@@ -23,28 +14,51 @@ type DecimalWrapper =
       readonly kind: "optional" | "exactOptional" | "nullable" | "readonly";
     };
 
-/** Parse decimal integer tokens before Number coercion can erase their syntax. */
-export const cliIntegerArgument = (min: number) =>
-  z
-    .string()
-    .regex(DECIMAL_INTEGER_TOKEN, "Expected a decimal integer")
-    .pipe(z.coerce.number<string>().safe().min(min));
+/** A number field, or a set of non-negative integer literals such as Rizin's widths. */
+type NumericCore = z.ZodNumber | z.ZodLiteral<number>;
 
-const decimalToken = (domain: z.ZodNumber) =>
-  z
-    .string()
-    .regex(DECIMAL_INTEGER_TOKEN, "Expected a decimal integer")
-    .pipe(z.coerce.number<string>())
-    .pipe(domain);
+export const isNumericCore = (field: z.ZodType): field is NumericCore =>
+  field instanceof z.ZodNumber ||
+  (field instanceof z.ZodLiteral &&
+    [...field.values].every(
+      (value) =>
+        typeof value === "number" && Number.isSafeInteger(value) && value >= 0,
+    ));
+
+/** The decimal tokens of a literal set, so `--schema` admits only its members. */
+const literalTokenGrammar = (
+  domain: z.ZodLiteral<number>,
+): { readonly pattern: RegExp; readonly message: string } => {
+  const members = [...domain.values];
+  return {
+    pattern: new RegExp(`^0*(?:${members.join("|")})$`, "u"),
+    message: `Expected one of ${members.join(", ")}`,
+  };
+};
+
+const tokenGrammar = (domain: NumericCore) => {
+  if (domain instanceof z.ZodNumber)
+    return declaredCheckedPattern(
+      z.string().regex(DECIMAL_INTEGER_TOKEN, DECIMAL_INTEGER_MESSAGE),
+      new RegExp(decimalTokenPattern(domain), "u"),
+    );
+  const { pattern, message } = literalTokenGrammar(domain);
+  return z.string().regex(pattern, message);
+};
+
+const decimalToken = (domain: NumericCore) =>
+  tokenGrammar(domain).pipe(z.coerce.number<string>()).pipe(domain);
 
 const unwrapSchema = (field: { unwrap: () => unknown }): z.ZodType =>
   field.unwrap() as z.ZodType;
 
 /**
- * Incur advertises Zod's output view. Publish the input view so the decimal
- * token guard survives `--schema` and other SDK conversions.
+ * Command schemas advertise Zod's output view. Publish the input view so an argv token
+ * grammar that transforms text survives `--schema` and other SDK conversions.
  */
-const publishDecimalInput = (field: z.ZodType): z.ZodType => {
+export const publishArgvInput = <Field extends z.ZodType>(
+  field: Field,
+): Field => {
   const { $schema: _dialect, ...inputSchema } = z.toJSONSchema(field, {
     io: "input",
   });
@@ -55,7 +69,7 @@ const numericStack = (
   field: z.ZodType,
 ):
   | {
-      readonly core: z.ZodNumber;
+      readonly core: NumericCore;
       readonly wrappers: readonly DecimalWrapper[];
       readonly description: string | undefined;
     }
@@ -66,45 +80,23 @@ const numericStack = (
   for (;;) {
     if (description === undefined && current.description !== undefined)
       description = current.description;
-    if (current instanceof z.ZodDefault) {
+    if (current instanceof z.ZodDefault || current instanceof z.ZodPrefault)
       wrappers.push({
-        kind: "default",
+        kind: current instanceof z.ZodDefault ? "default" : "prefault",
         value: current.parse(undefined) as number | null,
       });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodPrefault) {
-      wrappers.push({
-        kind: "prefault",
-        value: current.parse(undefined) as number | null,
-      });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodOptional) {
+    else if (current instanceof z.ZodOptional)
       wrappers.push({ kind: "optional" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodExactOptional) {
+    else if (current instanceof z.ZodExactOptional)
       wrappers.push({ kind: "exactOptional" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodNullable) {
+    else if (current instanceof z.ZodNullable)
       wrappers.push({ kind: "nullable" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodReadonly) {
+    else if (current instanceof z.ZodReadonly)
       wrappers.push({ kind: "readonly" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    break;
+    else break;
+    current = unwrapSchema(current);
   }
-  return current instanceof z.ZodNumber
+  return isNumericCore(current)
     ? { core: current, wrappers, description }
     : undefined;
 };
@@ -140,15 +132,25 @@ export const cliDecimalField = <Field extends z.ZodType>(
     throw new Error(
       `cliDecimalField expected a numeric domain field, received ${field.constructor.name}`,
     );
+  const branches = [numeric.core, decimalToken(numeric.core)] as const;
+  // The union fails as a whole only when neither a number nor a decimal token
+  // was given; a decimal outside a number domain reports the domain's own
+  // issue. Both branches reject a non-member of a literal set, and incur
+  // reports only the union issue, so the union names the members.
   const admitted = applyDecimalWrappers(
-    z.union([numeric.core, decimalToken(numeric.core)]),
+    z.union(branches, {
+      error:
+        numeric.core instanceof z.ZodLiteral
+          ? literalTokenGrammar(numeric.core).message
+          : DECIMAL_INTEGER_MESSAGE,
+    }),
     numeric.wrappers,
   );
   const described =
     numeric.description === undefined
       ? admitted
       : admitted.describe(numeric.description);
-  return publishDecimalInput(described) as z.ZodType<z.output<Field>>;
+  return publishArgvInput(described) as z.ZodType<z.output<Field>>;
 };
 
 /** Adapt each numeric property of a shared shape; other properties stay unchanged. */
@@ -161,75 +163,3 @@ export const cliDecimalShape = <Shape extends Record<string, z.ZodType>>(
       numericStack(field) === undefined ? field : cliDecimalField(field),
     ]),
   ) as Shape;
-
-export const providerSelectionOption = analysisProviderSelectorSchema
-  .optional()
-  .describe(
-    "Bind deep analysis to a provider ID or use deterministic auto selection",
-  );
-
-/** Optional path to the local analysis snapshot loaded or updated by a command. */
-export const snapshotSelectionOption = z
-  .string()
-  .min(1)
-  .optional()
-  .describe("Load and update a local analysis snapshot");
-
-/**
- * Explicit interpretation for headerless native executable formats. Flash
- * dumps take their offsets on the artifact commands instead.
- */
-export const formatSelectionOption = executableFormatHintSchema
-  .exclude(["esp-flash-image"])
-  .optional()
-  .describe(
-    "Explicit interpretation: dos-com or raw-binary (headerless), or gamecube-dol (GameCube/Wii DOL, never auto-detected); omission preserves header-based detection",
-  );
-
-export const architectureSelectionOption = binaryArchitectureSchema
-  .optional()
-  .describe(
-    "Caller-supplied CPU family; required with --target-format raw-binary, must be omitted with gamecube-dol",
-  );
-
-export const entryPointSelectionOption = rawBinaryEntryPointSchema
-  .optional()
-  .describe(
-    "Caller-supplied load and entry address (0xhex); required with --target-format raw-binary, optional with gamecube-dol (must equal the DOL header entry)",
-  );
-
-/** Shared CLI flags that bind a native target interpretation. */
-export const nativeOpenOptionFields = {
-  "target-format": formatSelectionOption,
-  architecture: architectureSelectionOption,
-  "entry-point": entryPointSelectionOption,
-  provider: providerSelectionOption,
-};
-
-/** Native CLI flags consumed when opening a target for one-shot analysis. */
-export interface NativeOpenCliFlags {
-  readonly snapshot?: string | undefined;
-  readonly provider?: AnalysisProviderSelector | undefined;
-  readonly "target-format"?: ExecutableFormatHint | undefined;
-  readonly architecture?: BinaryArchitecture | undefined;
-  readonly "entry-point"?: string | undefined;
-}
-
-/** Map native CLI flags onto the shared one-shot analysis options. */
-export const directAnalysisOptionsFromCli = (
-  logger: Logger,
-  options: NativeOpenCliFlags,
-) => ({
-  logger,
-  snapshotPath: options.snapshot,
-  ...(options["target-format"] === undefined
-    ? {}
-    : { formatHint: options["target-format"] }),
-  ...(options.architecture === undefined
-    ? {}
-    : { architecture: options.architecture }),
-  ...(options["entry-point"] === undefined
-    ? {}
-    : { entryPoint: options["entry-point"] }),
-  ...(options.provider === undefined ? {} : { providerId: options.provider }),
-});

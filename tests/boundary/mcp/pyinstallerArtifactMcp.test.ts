@@ -1,3 +1,4 @@
+import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { access, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -8,19 +9,21 @@ import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-import { createArtifactBinarySession } from "../../../src/composition/binary.js";
+import { createArtifactBinarySession } from "../../../src/composition/artifactSession.js";
 import {
   PYTHON_39_MAGIC,
   cArchiveExecutable,
   cArchiveBytecodeExecutable,
   pyzArchive,
+  storedPyzMember,
 } from "../../../src/artifacts/pyinstaller/CArchive.fixture.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
-import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisView.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { expectCarrierProbes } from "../../fixtures/nativeCarrierProbes.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -33,10 +36,10 @@ const assertMetadataQueries = async (
   const definition = (await client.listTools()).tools.find(
     (tool) => tool.name === "inspect_analysis_view",
   );
-  expect(definition?.outputSchema).toBeDefined();
+  if (definition === undefined)
+    throw new Error("Analysis view output schema is missing");
   const ajv = schemaValidation.assertions;
-  const inputSchema: Record<string, unknown> = definition!.inputSchema;
-  const outputSchema: Record<string, unknown> = definition!.outputSchema!;
+  const inputSchema: Record<string, unknown> = definition.inputSchema;
   const ids: string[] = [];
   const selected: unknown[] = [];
   for (const offset of [0, 1, 2, 3]) {
@@ -54,15 +57,11 @@ const assertMetadataQueries = async (
     expect(ajv.validate(inputSchema, args), JSON.stringify(ajv.errors)).toBe(
       true,
     );
-    const reply = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: args,
-    });
+    const reply = await client.callTool(
+      { name: "inspect_analysis_view", arguments: args },
+      { toolDefinition: withCanonicalOutputSchema(definition) },
+    );
     expect(reply.isError).not.toBe(true);
-    expect(
-      ajv.validate(outputSchema, reply.structuredContent),
-      JSON.stringify(ajv.errors),
-    ).toBe(true);
     const evidence = parseEvidence(reply.structuredContent);
     const view = analysisViewResultSchema.parse(evidence.normalized_result);
     if (view.kind !== "inventory") throw new Error("Expected inventory page");
@@ -183,18 +182,13 @@ const writeSurrogateNamespaceExecutable = async (): Promise<string> => {
       layout: "2.1",
       pythonVersion: 39,
       members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              { name: namespace, typeCode: 3, body: Buffer.alloc(0) },
-              { name: "healthy", typeCode: 0, body: Buffer.from("healthy") },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            { name: namespace, typeCode: 3, body: Buffer.alloc(0) },
+            { name: "healthy", typeCode: 0, body: Buffer.from("healthy") },
+          ],
+        }),
       ],
     }),
   );
@@ -227,7 +221,8 @@ mcpTest.for([false, true])(
       parseEvidence(inspected.structuredContent).normalized_result,
     );
     expect(inspection.subject.root_format).toBe("pyinstaller");
-    if (!opaque) expect(inspection.next_probes).toEqual([]);
+    // The archive has no package reader; its ELF carrier keeps its readers.
+    if (!opaque) expectCarrierProbes(inspection.next_probes, "elf");
     expect(
       inspection.substeps[0]?.evidence.normalized_result.coverage.status,
     ).toBe(opaque ? "unknown" : "complete");
@@ -601,24 +596,19 @@ mcpTest.for([false, true])(
                 },
               ]
             : []),
-          {
-            name: "PYZ.pyz",
-            typeCode: "z",
-            compress: false,
-            payload: pyzArchive({
-              magic: PYTHON_39_MAGIC,
-              modules: [
-                ...files,
-                {
-                  name: "ns.branch",
-                  typeCode: 3,
-                  body: Buffer.from("legacy namespace payload"),
-                  legacyNamespacePayload: true,
-                },
-                { name: "empty.branch", typeCode: 3, body: Buffer.alloc(0) },
-              ],
-            }),
-          },
+          storedPyzMember({
+            magic: PYTHON_39_MAGIC,
+            modules: [
+              ...files,
+              {
+                name: "ns.branch",
+                typeCode: 3,
+                body: Buffer.from("legacy namespace payload"),
+                legacyNamespacePayload: true,
+              },
+              { name: "empty.branch", typeCode: 3, body: Buffer.alloc(0) },
+            ],
+          }),
         ],
       }),
     );

@@ -1,11 +1,20 @@
+import { UNKNOWN_EVIDENCE_SUBJECT } from "../../../tests/fixtures/evidenceSubject.js";
 import { describe, expect, it } from "vitest";
 import { inspectMachoSchema } from "../native/nativeInspection.js";
 
-import {
-  analysisViewResultSchema,
-  projectAnalysisView,
-  type AnalysisViewParent,
-} from "./analysisView.js";
+import { projectAnalysisView } from "./analysisView.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
+import type { AnalysisViewRequest } from "./analysisViewRequest.js";
+import { evidenceSubject } from "../evidence.js";
+import { analysisViewResultSchema } from "./analysisViewResult.js";
+
+type MachoPage = Extract<AnalysisViewRequest, { kind: "macho" }>;
+
+const machoPage = (
+  facet: MachoPage["facet"],
+  offset = 0,
+  limit = 64,
+): MachoPage => ({ kind: "macho", facet, offset, limit });
 
 it("binds every Mach-O facet to its rows, including empty pages", () => {
   for (const facet of [
@@ -20,12 +29,7 @@ it("binds every Mach-O facet to its rows, including empty pages", () => {
     "provenance",
   ] as const) {
     for (const offset of [0, 999]) {
-      const projected = projectAnalysisView(parent(), {
-        kind: "macho",
-        facet,
-        offset,
-        limit: 64,
-      });
+      const projected = projectAnalysisView(parent(), machoPage(facet, offset));
       if (!projected.ok) throw projected.error;
       expect(analysisViewResultSchema.safeParse(projected.value).success).toBe(
         true,
@@ -46,26 +50,31 @@ it("binds every Mach-O facet to its rows, including empty pages", () => {
   }
 });
 
-it("keeps historical symbol defaults scoped to their selected Mach-O facet", () => {
-  const { runtime_name: _runtimeName, ...historical } = symbol("_malloc");
-  const projected = projectAnalysisView(
-    parent({
-      ...report,
-      imports: coverage([historical]),
-      exports: coverage([historical]),
-    }),
-    { kind: "macho", facet: "exports", offset: 0, limit: 64 },
-  );
-  if (!projected.ok || projected.value.kind !== "macho")
-    throw new Error("Expected Mach-O page");
-  expect(projected.value.item).toEqual([{ ...historical, runtime_name: null }]);
-  expect(projected.value.item[0]).not.toHaveProperty("raw_name");
-  expect(
-    analysisViewResultSchema.safeParse({
-      ...projected.value,
-      item: undefined,
-    }).success,
-  ).toBe(false);
+it("refuses symbols and encryption rows missing fields every producer writes", () => {
+  const { runtime_name: _runtimeName, ...withoutRuntimeName } =
+    symbol("_malloc");
+  const current = inspectMachoSchema.parse(report);
+  const { malformed_kind: _malformedKind, ...withoutCause } =
+    current.encryption.items[0]!;
+  for (const [source, path] of [
+    [
+      { ...report, exports: coverage([withoutRuntimeName]) },
+      ["exports", "items", 0, "runtime_name"],
+    ],
+    [
+      { ...report, encryption: coverage([withoutCause]) },
+      ["encryption", "items", 0, "malformed_kind"],
+    ],
+    [{ ...report, encryption: undefined }, ["encryption"]],
+  ] as const) {
+    const parsed = inspectMachoSchema.safeParse(source);
+    expect(parsed.error?.issues.map((issue) => issue.path)).toContainEqual(
+      path,
+    );
+    expect(
+      projectAnalysisView(parent(source), machoPage("encryption", 0, 10)).ok,
+    ).toBe(false);
+  }
 });
 
 const symbol = (name: string) => ({
@@ -75,6 +84,12 @@ const symbol = (name: string) => ({
   weak: null,
   reexport: null,
   source: "libSystem",
+});
+const importSymbol = (name: string) => ({
+  ...symbol(name),
+  raw_name: null,
+  name_status: "exact" as const,
+  addend: null,
 });
 const coverage = <T>(items: T[], exhaustive = true) => ({
   items,
@@ -114,7 +129,7 @@ const report = {
     },
   ]),
   imports: coverage(
-    ["_malloc", "_free", "_open"].map((name) => symbol(name)),
+    ["_malloc", "_free", "_open"].map((name) => importSymbol(name)),
     false,
   ),
   exports: coverage([symbol("__mh_execute_header")]),
@@ -148,6 +163,7 @@ const report = {
       container_file_offset: 0,
       size: 4096,
       status: "not-encrypted",
+      malformed_kind: null,
       reason: null,
       commands: [
         {
@@ -186,13 +202,13 @@ const report = {
 };
 const parent = (
   normalizedResult: unknown = report,
-  subject: AnalysisViewParent["subject"] = {
+  subject: AnalysisViewParent["subject"] = evidenceSubject({
     name: "tool",
-    digest: { sha256: "b".repeat(64) },
+    sha256: "b".repeat(64),
     format: "mach-o",
     architecture: "arm64",
-    local_path: "/bin/tool",
-  },
+    path: "/bin/tool",
+  }),
 ): AnalysisViewParent => ({
   predicateType: "rea.analysis",
   evidenceId: `ev_${"c".repeat(64)}`,
@@ -263,12 +279,7 @@ it("retains binary names and exact numbers alongside partial command fields", ()
     ["dependencies", dependency],
     ["load_commands", command],
   ] as const) {
-    const projected = projectAnalysisView(parent(observed), {
-      kind: "macho",
-      facet,
-      offset: 0,
-      limit: 64,
-    });
+    const projected = projectAnalysisView(parent(observed), machoPage(facet));
     if (!projected.ok || projected.value.kind !== "macho")
       throw new Error("Expected Mach-O page");
     expect(projected.value.item).toEqual([expected]);
@@ -282,7 +293,7 @@ it("retains binary names and exact numbers alongside partial command fields", ()
       true,
     );
   }
-  // Historical records do not contain the newly added exact-byte fields.
+  // Names that decode as UTF-8 carry no exact-byte fields.
   expect(inspectMachoSchema.safeParse(report).success).toBe(true);
   expect(report.segments.items[0]).not.toHaveProperty("name_bytes_hex");
 });
@@ -298,12 +309,7 @@ it("preserves ambiguous import facts without adding import fields to exports", (
   };
   const observed = { ...report, imports: coverage([imported], false) };
   for (const facet of ["imports", "exports"] as const) {
-    const projected = projectAnalysisView(parent(observed), {
-      kind: "macho",
-      facet,
-      offset: 0,
-      limit: 64,
-    });
+    const projected = projectAnalysisView(parent(observed), machoPage(facet));
     if (!projected.ok) throw projected.error;
     expect(projected.value.kind === "macho" && projected.value.item).toEqual(
       observed[facet].items,
@@ -343,16 +349,11 @@ describe("Mach-O analysis views", () => {
   });
 
   it("pages original rows with the producer's own coverage", () => {
-    const first = projectAnalysisView(parent(), {
-      kind: "macho",
-      facet: "imports",
-      offset: 1,
-      limit: 1,
-    });
+    const first = projectAnalysisView(parent(), machoPage("imports", 1, 1));
     if (!first.ok) throw first.error;
     expect(first.value).toMatchObject({
       kind: "macho",
-      item: [symbol("_free")],
+      item: [importSymbol("_free")],
       source_total: null,
       source_exhaustive: false,
       coverage: { status: "page", examined: 1, total: 3, next_offset: 2 },
@@ -362,23 +363,13 @@ describe("Mach-O analysis views", () => {
     );
     // Rows whose keys include an earlier row shape's keys stay whole.
     for (const facet of ["architectures", "segments", "encryption"] as const) {
-      const page = projectAnalysisView(parent(), {
-        kind: "macho",
-        facet,
-        offset: 0,
-        limit: 64,
-      });
+      const page = projectAnalysisView(parent(), machoPage(facet));
       if (!page.ok) throw page.error;
       expect(page.value.kind === "macho" && page.value.item).toEqual(
         report[facet].items,
       );
     }
-    const provenance = projectAnalysisView(parent(), {
-      kind: "macho",
-      facet: "provenance",
-      offset: 0,
-      limit: 64,
-    });
+    const provenance = projectAnalysisView(parent(), machoPage("provenance"));
     if (!provenance.ok) throw provenance.error;
     expect(provenance.value).toMatchObject({
       item: report.provenance,
@@ -386,40 +377,23 @@ describe("Mach-O analysis views", () => {
       source_exhaustive: true,
       coverage: { exhausted: true, next_offset: null },
     });
-    const past = projectAnalysisView(parent(), {
-      kind: "macho",
-      facet: "exports",
-      offset: 5,
-      limit: 64,
-    });
+    const past = projectAnalysisView(parent(), machoPage("exports", 5));
     if (!past.ok) throw past.error;
     expect(past.value.coverage).toMatchObject({
       status: "empty",
       exhausted: true,
     });
   });
+});
 
-  it("keeps encryption unknown for Evidence retained before it was reported", () => {
-    const { encryption: _omitted, ...legacy } = report;
-    const projected = projectAnalysisView(parent(legacy), { kind: "summary" });
-    if (!projected.ok) throw projected.error;
-    expect(projected.value).toMatchObject({
-      summary: {
-        collections: {
-          encryption: { returned: 0, total: null, exhaustive: false },
-        },
-      },
-      unknowns: [expect.stringContaining("exhaustive imports, encryption;")],
-    });
-    expect(projected.value.limitations).toContain(
-      "This inspect_macho Evidence predates encryption reporting; slice encryption status is unknown.",
-    );
-  });
-
+describe("Mach-O view uncertainty", () => {
   it("keeps a missing subject unknown instead of inventing identity", () => {
-    const projected = projectAnalysisView(parent(report, null), {
-      kind: "summary",
-    });
+    const projected = projectAnalysisView(
+      parent(report, UNKNOWN_EVIDENCE_SUBJECT),
+      {
+        kind: "summary",
+      },
+    );
     if (!projected.ok) throw projected.error;
     expect(projected.value.artifact).toEqual({ path: "", sha256: null });
     expect(projected.value.unknowns).toContain(
@@ -445,13 +419,15 @@ describe("Mach-O analysis views", () => {
       ],
     });
     const contradictory = projectAnalysisView(
-      parent(report, {
-        name: "tool",
-        digest: { sha256: "b".repeat(64) },
-        format: "elf",
-        architecture: null,
-        local_path: "/bin/tool",
-      }),
+      parent(
+        report,
+        evidenceSubject({
+          name: "tool",
+          sha256: "b".repeat(64),
+          format: "elf",
+          path: "/bin/tool",
+        }),
+      ),
       { kind: "summary" },
     );
     if (contradictory.ok) throw new Error("expected a subject refusal");

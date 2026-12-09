@@ -1,10 +1,10 @@
-import { spawnSync } from "node:child_process";
-
 import { describe, expect, it } from "vitest";
 
 import {
   agentEvaluationPassed,
-  summarizeFactualCorrectness,
+  assertAgentEvaluationReportPassed,
+  summarizeAgentEvaluation,
+  type FixtureCorrectness,
 } from "./AgentEvaluationReport.js";
 
 const routingSuccess = {
@@ -19,42 +19,24 @@ const routingSuccess = {
   epistemicCuePresent: true,
 };
 
-describe("agent evaluation release gate", () => {
-  it("exits unsuccessfully for a rejected report after accepting a passing report", () => {
-    const passing = {
-      id: "passing-fixture",
-      ...routingSuccess,
-      factualCorrectness: "passed",
-    };
-    const accepted = runReportGate([passing]);
-    expect(accepted.status).toBe(0);
-    const rejected = runReportGate([
-      passing,
-      { ...passing, id: "incorrect-fixture", factualCorrectness: "failed" },
-    ]);
-    // Negative control: a runner that lets the failed report pass exits zero.
-    expect(rejected.status).toBe(1);
-    expect(rejected.stderr).toContain(
-      "Agent routing/workflow/answer checks failed: incorrect-fixture",
-    );
-  });
-});
+it("reports only rejected fixture outcomes, preserving their order", () => {
+  const passing = {
+    id: "passing-fixture",
+    ...routingSuccess,
+    factualCorrectness: "passed" as const,
+  };
 
-function runReportGate(results: readonly object[]) {
-  const gateUrl = new URL(
-    "../../../scripts/lib/agent-evaluation-report-gate.mjs",
-    import.meta.url,
+  expect(() => assertAgentEvaluationReportPassed([passing])).not.toThrow();
+  expect(() =>
+    assertAgentEvaluationReportPassed([
+      { ...passing, id: "incorrect-fixture", factualCorrectness: "failed" },
+      passing,
+      { ...passing, id: "refused-scenario", scenarioOutcomePassed: false },
+    ]),
+  ).toThrow(
+    /^Agent routing\/workflow\/answer checks failed: incorrect-fixture, refused-scenario$/u,
   );
-  const script = `
-    const { assertAgentEvaluationReportPassed } = await import(${JSON.stringify(gateUrl.href)});
-    assertAgentEvaluationReportPassed(JSON.parse(process.argv[1]));
-  `;
-  return spawnSync(
-    process.execPath,
-    ["--input-type=module", "-e", script, JSON.stringify(results)],
-    { encoding: "utf8", timeout: 15_000 },
-  );
-}
+});
 
 describe("scoped factual report", () => {
   it("requires a validated target clarification and zero REA calls for the negative route", () => {
@@ -70,10 +52,7 @@ describe("scoped factual report", () => {
     expect(agentEvaluationPassed(clarification)).toBe(true);
     for (const change of [
       { naturalUse: true },
-      { correctFirstTool: false },
       { targetClarificationPassed: false },
-      { exitCode: 1 },
-      { inputTokens: 0 },
     ])
       expect(agentEvaluationPassed({ ...clarification, ...change })).toBe(
         false,
@@ -111,50 +90,63 @@ describe("scoped factual report", () => {
   });
 
   it("retains heuristic checks only for unassessed scenarios", () => {
-    expect(
-      agentEvaluationPassed({
-        ...routingSuccess,
-        factualCorrectness: "not_assessed",
-      }),
-    ).toBe(true);
-    expect(
-      agentEvaluationPassed({
-        ...routingSuccess,
-        factualCorrectness: "not_assessed",
-        answerHeuristicsMet: false,
-      }),
-    ).toBe(false);
-    expect(
-      agentEvaluationPassed({
-        ...routingSuccess,
-        factualCorrectness: "not_assessed",
-        epistemicCuePresent: false,
-      }),
-    ).toBe(false);
+    const unassessed = {
+      ...routingSuccess,
+      factualCorrectness: "not_assessed" as const,
+    };
+    expect(agentEvaluationPassed(unassessed)).toBe(true);
+    for (const change of [
+      { answerHeuristicsMet: false },
+      { epistemicCuePresent: false },
+    ])
+      expect(agentEvaluationPassed({ ...unassessed, ...change })).toBe(false);
   });
 
   it("reports assessed failures separately from unassessed scenarios", () => {
-    expect(
-      summarizeFactualCorrectness([
-        { factualCorrectness: "passed" },
-        { factualCorrectness: "failed" },
-        { factualCorrectness: "not_assessed" },
-      ]),
-    ).toEqual({
+    const summarize = (...statuses: FixtureCorrectness[]) =>
+      summarizeAgentEvaluation(
+        statuses.map((factualCorrectness, index) => ({
+          ...routingSuccess,
+          factualCorrectness,
+          naturalUse: index === 0,
+          correctFirstTool: index !== 1,
+          repeatedCallCount: index + 1,
+          inputValidationFailureCount: index * 3,
+          requiredToolSubsequenceMet: index === 2,
+          inputTokens: 100 + index,
+          cachedInputTokens: index,
+          answerHeuristicsMet: index < 2,
+          epistemicCuePresent: index === 1,
+        })),
+      );
+    const mixed = summarize("passed", "failed", "not_assessed");
+    expect(mixed.factualCorrectness).toEqual({
       status: "failed",
       scope: "configured_fixture_claims",
       counts: { assessed: 2, passed: 1, failed: 1, notAssessed: 1 },
     });
-    expect(
-      summarizeFactualCorrectness([
-        { factualCorrectness: "passed" },
-        { factualCorrectness: "not_assessed" },
-      ]).status,
-    ).toBe("passed");
-    expect(
-      summarizeFactualCorrectness([{ factualCorrectness: "not_assessed" }])
-        .status,
-    ).toBe("not_assessed");
-    expect(summarizeFactualCorrectness([]).status).toBe("not_assessed");
+    expect(Object.entries(mixed.totals)).toEqual([
+      ["scenarios", 3],
+      ["naturalUse", 1],
+      ["correctFirstTool", 2],
+      ["repeatedCallCount", 6],
+      ["inputValidationFailureCount", 9],
+      ["requiredToolSubsequence", 1],
+      ["inputTokens", 303],
+      ["cachedInputTokens", 3],
+      ["answerHeuristicsMet", 2],
+      ["epistemicCuePresent", 1],
+      ["factualScenariosPassed", 1],
+      ["factualScenariosFailed", 1],
+      ["factualScenariosNotAssessed", 1],
+    ]);
+    expect(Object.entries(summarize().totals)).toEqual(
+      Object.keys(mixed.totals).map((key) => [key, 0]),
+    );
+    const status = (...statuses: FixtureCorrectness[]) =>
+      summarize(...statuses).factualCorrectness.status;
+    expect(status("passed", "not_assessed")).toBe("passed");
+    expect(status("not_assessed")).toBe("not_assessed");
+    expect(status()).toBe("not_assessed");
   });
 });

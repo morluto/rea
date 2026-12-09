@@ -1,7 +1,8 @@
 import { plistUidValue } from "./plistUid.js";
 import { z } from "zod";
 
-import { jsonObjectSchema, jsonValueSchema } from "../jsonValue.js";
+import { jsonObjectSchema, type JsonValue } from "../jsonValue.js";
+import { malformedInput } from "../parseFailure.js";
 
 const objectNode = z.strictObject({
   id: z.string().min(1),
@@ -92,7 +93,8 @@ export const requireInterfaceBuilderArchive = (value: unknown): void => {
     )
   )
     return;
-  throw new TypeError(
+  throw malformedInput(
+    "interface-builder-archive",
     "Property list is not a recognized Interface Builder archive",
   );
 };
@@ -142,18 +144,17 @@ export const parseInterfaceBuilderRecords = (
     if (attributes["customClass"] === className) carried.add("customClass");
     if (attributes["label"] === label) carried.add("label");
     if (attributes["objectID"] === id) carried.add("objectID");
+    const name = label ?? id;
+    const nodeAttributes = jsonSafeRecord(attributes, carried);
+    const node: InterfaceBuilderObject = {
+      id,
+      kind: classifyObject(className),
+      class_name: className,
+      name,
+      attributes: nodeAttributes,
+    };
     objects.push(
-      objectNode.parse({
-        id,
-        kind: classifyObject(className),
-        class_name: className,
-        name: label ?? id,
-        attributes: jsonSafeRecord(
-          Object.fromEntries(
-            Object.entries(attributes).filter(([key]) => !carried.has(key)),
-          ),
-        ),
-      }),
+      id.length === 0 || name.length === 0 ? objectNode.parse(node) : node,
     );
   }
   for (const [sourceId, rawConnections] of Object.entries(connectionsRaw)) {
@@ -170,16 +171,15 @@ export const parseInterfaceBuilderRecords = (
         item.destinationId,
       );
       const label = firstString(item.label, item.selector, item.identifier);
-      connections.push(
-        connection.parse({
-          id: `${sourceId}:connection:${index}`,
-          kind: classifyConnection(type),
-          source_id: sourceId,
-          destination_id: destination,
-          label,
-          attributes: jsonSafeRecord(item),
-        }),
-      );
+      const conn: InterfaceBuilderConnection = {
+        id: `${sourceId}:connection:${index}`,
+        kind: classifyConnection(type),
+        source_id: sourceId,
+        destination_id: destination,
+        label,
+        attributes: jsonSafeRecord(item),
+      };
+      connections.push(sourceId.length === 0 ? connection.parse(conn) : conn);
     }
   }
   return {
@@ -255,11 +255,6 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
     classFactsOfReference(record(value).$class);
   const classNameOf = (value: unknown): string | null =>
     classFactsOfObject(value)?.name ?? null;
-  const hasClassSuperclass = (value: unknown, superclass: string): boolean =>
-    classFactsOfObject(value)?.superclasses.includes(superclass) ?? false;
-  /** The class and superclass names an object's descriptor declares in `$classes`. */
-  const classChainOf = (value: unknown): readonly string[] =>
-    classFactsOfObject(value)?.superclasses ?? [];
   /** The string an archived string object holds, if it is one. */
   const archivedString = (target: unknown): string | undefined => {
     if (typeof target === "string") return target;
@@ -316,65 +311,51 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
     const pending: { readonly value: unknown; readonly output: unknown[] }[] = [
       { value: start, output: root },
     ];
-    const appendNode = (
-      item: Record<string, unknown>,
-      uid: number,
-      output: unknown[],
-    ): void => {
-      const children: unknown[] = [];
-      output.push({ objectID: String(uid), children });
-      for (const [key, child] of Object.entries(item).reverse())
-        if (HIERARCHY_KEY.test(key))
-          pending.push({ value: child, output: children });
-    };
     while (pending.length > 0) {
       const entry = pending.pop();
       if (entry === undefined) break;
-      const { value, output } = entry;
-      const uid = archiveUid(value);
+      const { value: reference, output } = entry;
+      const uid = archiveUid(reference);
+      // UID0 is archived nil, not a missing hierarchy object.
+      if (uid === 0) continue;
+      const value = uid === undefined ? reference : objectTable[uid];
       if (uid !== undefined) {
-        // UID0 is archived nil, not a missing hierarchy object.
-        if (uid === 0) continue;
-        const target = objectTable[uid];
-        if (target === undefined) {
+        if (value === undefined) {
           omittedReferences += 1;
           continue;
         }
         if (visited.has(uid)) continue;
         visited.add(uid);
-        if (Array.isArray(target)) {
-          for (let index = target.length - 1; index >= 0; index -= 1) {
-            const child = target[index];
-            if (child !== undefined) pending.push({ value: child, output });
-          }
-          continue;
-        }
-        if (typeof target !== "object" || target === null) continue;
-        const item = record(target);
+      }
+      if (value === null || typeof value !== "object") continue;
+      let container: object = value;
+      if (uid !== undefined && !Array.isArray(value)) {
+        const item = record(value);
+        container = item;
         if (archivedArrayClass(item.$class)) {
           const members = item["NS.objects"];
-          if (Array.isArray(members))
-            for (let index = members.length - 1; index >= 0; index -= 1) {
-              const child = members[index];
-              if (child !== undefined) pending.push({ value: child, output });
-            }
-          continue;
+          if (!Array.isArray(members)) continue;
+          container = members;
         }
-        appendNode(item, uid, output);
-        continue;
       }
-      if (Array.isArray(value)) {
-        for (let index = value.length - 1; index >= 0; index -= 1) {
-          const child = value[index];
+      if (Array.isArray(container)) {
+        for (let index = container.length - 1; index >= 0; index -= 1) {
+          const child = container[index];
           if (child !== undefined) pending.push({ value: child, output });
         }
-      } else if (typeof value === "object" && value !== null) {
-        // Inline dictionaries have no object-table identity. Preserve any
-        // independently referenced children without inventing a parent ID.
-        omittedReferences += 1;
-        for (const [key, child] of Object.entries(value).reverse())
-          if (HIERARCHY_KEY.test(key)) pending.push({ value: child, output });
+        continue;
       }
+      let children = output;
+      if (uid === undefined) {
+        // Inline dictionaries forward referenced children without inventing a parent ID.
+        omittedReferences += 1;
+      } else {
+        children = [];
+        output.push({ objectID: String(uid), children });
+      }
+      for (const [key, child] of Object.entries(container).reverse())
+        if (HIERARCHY_KEY.test(key))
+          pending.push({ value: child, output: children });
     }
     return { items: root, omittedReferences };
   };
@@ -398,9 +379,7 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
   return {
     resolve,
     hierarchy,
-    classNameOf,
-    hasClassSuperclass,
-    classChainOf,
+    classFactsOfObject,
     classTable,
     objectReference,
   };
@@ -416,9 +395,7 @@ const parseKeyedArchive = (
   const {
     resolve,
     hierarchy: toHierarchy,
-    classNameOf,
-    hasClassSuperclass,
-    classChainOf,
+    classFactsOfObject,
     classTable,
     objectReference,
   } = keyedArchiveTable(objectTable);
@@ -430,7 +407,8 @@ const parseKeyedArchive = (
   for (const [index, raw] of objectTable.entries()) {
     if (index === 0) continue;
     const resolved = record(resolve(raw));
-    const archivedClassName = classNameOf(raw);
+    const classFacts = classFactsOfObject(raw);
+    const archivedClassName = classFacts?.name ?? null;
     // An archived object names its class with its own `$class` reference;
     // when that reference cannot be resolved the object is still observed,
     // with an unknown class. Scalars and class descriptors are not objects.
@@ -449,28 +427,31 @@ const parseKeyedArchive = (
     // Authored objectID, object-id, id and archiveUID fields are data. Only
     // the original table position identifies an archived object.
     const objectId = String(index);
-    const kind = classifyObject(className, classChainOf(raw));
+    const kind = classifyObject(className, classFacts?.superclasses ?? []);
+    let safeAttributes: Record<string, JsonValue> | undefined;
+    const getSafeAttributes = (): Record<string, JsonValue> => {
+      safeAttributes ??= jsonSafeRecord(fields);
+      return safeAttributes;
+    };
     if (objects.length < 20_000)
-      objects.push(
-        objectNode.parse({
-          id: objectId,
-          kind,
-          class_name: className,
-          name:
-            firstString(
-              fields.label,
-              fields.title,
-              fields.identifier,
-              fields.accessibilityLabel,
-              className,
-            ) ?? `object ${String(index)}`,
-          attributes: jsonSafeRecord(fields),
-        }),
-      );
+      objects.push({
+        id: objectId,
+        kind,
+        class_name: className,
+        name:
+          firstString(
+            fields.label,
+            fields.title,
+            fields.identifier,
+            fields.accessibilityLabel,
+            className,
+          ) ?? `object ${String(index)}`,
+        attributes: getSafeAttributes(),
+      });
     if (
       className !== null &&
       (isInterfaceBuilderConnectionClass(className) ||
-        hasClassSuperclass(raw, "NSNibConnector"))
+        (classFacts?.superclasses.includes("NSNibConnector") ?? false))
     ) {
       const controlAction = /ControlConnector/iu.test(className);
       const uiKit = isUIKitRuntimeConnectionClass(className);
@@ -495,31 +476,36 @@ const parseKeyedArchive = (
         continue;
       }
       const kind = controlAction ? "action" : classifyConnection(className);
-      const parsedConnection = connection.parse({
-        id: `archive:${objectId}`,
-        kind,
-        source_id: source,
-        destination_id: uiKit
-          ? objectReference(rawFields[connectionFields.destination])
-          : objectReference(
-              controlAction ? rawFields.source : rawFields.destination,
-              rawFields[connectionFields.destination],
-              controlAction ? rawFields.from : rawFields.to,
-              controlAction ? rawFields.owner : rawFields.target,
-            ),
-        label: uiKit
-          ? firstString(fields[connectionFields.label])
-          : firstString(
-              fields.label,
-              fields[connectionFields.label],
-              fields.selector,
-              fields.identifier,
-              fields.action,
-            ),
-        attributes: jsonSafeRecord(fields),
-      });
-      if (connections.length < 40_000) connections.push(parsedConnection);
-      else omittedConnections += 1;
+      if (connections.length < 40_000) {
+        const parsedConnection: InterfaceBuilderConnection = {
+          id: `archive:${objectId}`,
+          kind,
+          source_id: source,
+          destination_id: uiKit
+            ? objectReference(rawFields[connectionFields.destination])
+            : objectReference(
+                controlAction ? rawFields.source : rawFields.destination,
+                rawFields[connectionFields.destination],
+                controlAction ? rawFields.from : rawFields.to,
+                controlAction ? rawFields.owner : rawFields.target,
+              ),
+          label: uiKit
+            ? firstString(fields[connectionFields.label])
+            : firstString(
+                fields.label,
+                fields[connectionFields.label],
+                fields.selector,
+                fields.identifier,
+                fields.action,
+              ),
+          attributes: getSafeAttributes(),
+        };
+        connections.push(
+          source.length === 0
+            ? connection.parse(parsedConnection)
+            : parsedConnection,
+        );
+      } else omittedConnections += 1;
     }
   }
   const top = record(root.$top);
@@ -640,18 +626,93 @@ const classifyConnection = (
   return "other";
 };
 
-const jsonSafeRecord = (value: Record<string, unknown>) =>
-  Object.fromEntries(
-    Object.entries(value).flatMap(([key, item]) => {
-      try {
-        const serialized = JSON.stringify(item);
-        if (serialized === undefined) return [];
-        const parsed = jsonValueSchema.safeParse(JSON.parse(serialized));
-        return parsed.success ? [[key, parsed.data]] : [];
-      } catch (cause: unknown) {
-        // Unserializable entries are omitted from the record.
-        void cause;
-        return [];
+const OMIT_JSON_VALUE = Symbol("omit-json-value");
+const UNSERIALIZABLE_JSON_VALUE = Symbol("unserializable-json-value");
+
+const sanitizeJsonValue = (
+  item: unknown,
+  seen: Set<object>,
+): JsonValue | typeof OMIT_JSON_VALUE | typeof UNSERIALIZABLE_JSON_VALUE => {
+  let current = item;
+  if (
+    current !== null &&
+    (typeof current === "object" || typeof current === "function")
+  ) {
+    const toJson = (current as { readonly toJSON?: unknown }).toJSON;
+    if (typeof toJson === "function")
+      current = (toJson as () => unknown).call(current);
+  }
+  if (current === null) return null;
+  const kind = typeof current;
+  if (kind === "string" || kind === "boolean") return current as JsonValue;
+  if (kind === "number")
+    return Number.isFinite(current as number) ? (current as number) : null;
+  if (kind === "undefined" || kind === "function" || kind === "symbol")
+    return OMIT_JSON_VALUE;
+  if (kind === "bigint") return UNSERIALIZABLE_JSON_VALUE;
+  const obj = current as object;
+  if (seen.has(obj)) return UNSERIALIZABLE_JSON_VALUE;
+  seen.add(obj);
+  try {
+    if (Array.isArray(obj)) {
+      const out: JsonValue[] = new Array(obj.length);
+      for (let index = 0; index < obj.length; index += 1) {
+        const sanitized = sanitizeJsonValue(obj[index], seen);
+        if (sanitized === UNSERIALIZABLE_JSON_VALUE)
+          return UNSERIALIZABLE_JSON_VALUE;
+        out[index] = sanitized === OMIT_JSON_VALUE ? null : sanitized;
       }
-    }),
-  );
+      return out;
+    }
+    const out: Record<string, JsonValue> = {};
+    for (const [key, entry] of Object.entries(obj)) {
+      const sanitized = sanitizeJsonValue(entry, seen);
+      if (sanitized === UNSERIALIZABLE_JSON_VALUE)
+        return UNSERIALIZABLE_JSON_VALUE;
+      if (sanitized === OMIT_JSON_VALUE) continue;
+      if (key === "__proto__")
+        Object.defineProperty(out, key, {
+          value: sanitized,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      else out[key] = sanitized;
+    }
+    return out;
+  } finally {
+    seen.delete(obj);
+  }
+};
+
+const jsonSafeRecord = (
+  value: Record<string, unknown>,
+  omitKeys?: ReadonlySet<string>,
+): Record<string, JsonValue> => {
+  const out: Record<string, JsonValue> = {};
+  const seen = new Set<object>();
+  for (const [key, item] of Object.entries(value)) {
+    if (omitKeys?.has(key) === true) continue;
+    try {
+      const sanitized = sanitizeJsonValue(item, seen);
+      if (
+        sanitized === OMIT_JSON_VALUE ||
+        sanitized === UNSERIALIZABLE_JSON_VALUE
+      )
+        continue;
+      if (key === "__proto__")
+        Object.defineProperty(out, key, {
+          value: sanitized,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      else out[key] = sanitized;
+    } catch (cause: unknown) {
+      // Unserializable entries are omitted from the record.
+      void cause;
+      seen.clear();
+    }
+  }
+  return out;
+};

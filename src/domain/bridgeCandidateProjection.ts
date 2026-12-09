@@ -1,8 +1,9 @@
 import { z } from "zod";
+import { knownCoverageStatusSchema } from "./coverage.js";
 
 /** Coverage metadata for the bounded projection of candidate relationships. */
 export const bridgeCandidateCoverageSchema = z.strictObject({
-  status: z.enum(["complete", "partial"]),
+  status: knownCoverageStatusSchema,
   total_candidates: z.int().nonnegative(),
   emitted_candidates: z.int().nonnegative(),
   omitted_candidates: z.int().nonnegative(),
@@ -51,16 +52,6 @@ export const projectCartesianCandidates = <
       };
     }),
   }));
-  let estimatedFullBytes = 2 + Math.max(0, total - 1); // JSON array brackets and commas.
-  for (const group of preparedGroups) {
-    estimatedFullBytes +=
-      group.left.length *
-        group.right.reduce((sum, { rowOverhead }) => sum + rowOverhead, 0) +
-      group.right.length *
-        group.left.reduce((sum, { pathBytes }) => sum + pathBytes, 0);
-  }
-
-  const shouldEmitAll = estimatedFullBytes <= MAX_BRIDGE_CANDIDATE_JSON_BYTES;
   const candidates: TCandidate[] = [];
   let estimatedRetainedBytes = 2;
   candidateLoop: for (const group of preparedGroups) {
@@ -70,9 +61,8 @@ export const projectCartesianCandidates = <
         const additionalBytes =
           candidateBytes + (candidates.length > 0 ? 1 : 0);
         if (
-          !shouldEmitAll &&
           estimatedRetainedBytes + additionalBytes >
-            MAX_BRIDGE_CANDIDATE_JSON_BYTES
+          MAX_BRIDGE_CANDIDATE_JSON_BYTES
         )
           break candidateLoop;
         candidates.push(input.createCandidate(left.value.path, right.value));

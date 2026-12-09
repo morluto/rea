@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+import {
+  compareWebCaptureEvidence,
+  compareWebScreenshotEvidence,
+} from "../dist/application/BrowserObservationService.js";
 
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -51,6 +55,7 @@ import { verifyScenarioStorage } from "./lib/browser-scenario-storage-e2e.mjs";
 import { verifyScenarioStorageFingerprints } from "./lib/browser-scenario-storage-fingerprints-e2e.mjs";
 import { verifyScenarioServiceWorkers } from "./lib/browser-scenario-service-workers-e2e.mjs";
 import { verifyBrowserUrlUserInfo } from "./lib/browser-url-userinfo-e2e.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 const SCENARIO_SECRET_VALUE = "rea-browser-verifier-secret";
 const SCENARIO_URL_SECRET_VALUE = "rea-browser-url-verifier-secret";
@@ -149,7 +154,7 @@ await withVerifierCleanup(async () => {
   // capture deliberately omits source, so it cannot establish source equality.
   const repeatedSource = await provider.inspectPage(sourceCaptureInput);
   if (!repeatedSource.ok) throw repeatedSource.error;
-  const captureDiff = await provider.compareCaptures(
+  const captureDiff = await compareWebCaptureEvidence(
     compareWebCapturesInputSchema.parse({
       before: { inspection: withSource.value },
       after: { inspection: repeatedSource.value },
@@ -157,14 +162,17 @@ await withVerifierCleanup(async () => {
   );
   if (!captureDiff.ok) throw captureDiff.error;
   if (
-    captureDiff.value.dimensions.dom_structure.status !== "unchanged" ||
-    captureDiff.value.dimensions.scripts.status !== "unchanged"
+    captureDiff.value.normalized_result.dimensions.dom_structure.status !==
+      "unchanged" ||
+    captureDiff.value.normalized_result.dimensions.scripts.status !==
+      "unchanged"
   )
     throw new Error(
       `Real Chrome stable capture identities did not reconcile: ${JSON.stringify(
         {
-          dom_structure: captureDiff.value.dimensions.dom_structure,
-          scripts: captureDiff.value.dimensions.scripts,
+          dom_structure:
+            captureDiff.value.normalized_result.dimensions.dom_structure,
+          scripts: captureDiff.value.normalized_result.dimensions.scripts,
           before_completeness: withSource.value.completeness,
           after_completeness: repeatedSource.value.completeness,
         },
@@ -185,7 +193,7 @@ await withVerifierCleanup(async () => {
     screenshot.value.artifact.bytes < 1
   )
     throw new Error("Real Chrome screenshot artifact was empty");
-  const screenshotDiff = await provider.compareScreenshots(
+  const screenshotDiff = await compareWebScreenshotEvidence(
     compareWebScreenshotsInputSchema.parse({
       before: screenshot.value.artifact,
       after: screenshot.value.artifact,
@@ -193,8 +201,8 @@ await withVerifierCleanup(async () => {
   );
   if (!screenshotDiff.ok) throw screenshotDiff.error;
   if (
-    screenshotDiff.value.status !== "identical" ||
-    screenshotDiff.value.changed_pixels !== 0
+    screenshotDiff.value.normalized_result.status !== "identical" ||
+    screenshotDiff.value.normalized_result.changed_pixels !== 0
   )
     throw new Error("Real Chrome PNG artifact did not compare identically");
 
@@ -447,10 +455,15 @@ async function verifyPublicBundle(endpoint, target, origin) {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [fileURLToPath(new URL("./rea.mjs", import.meta.url)), "mcp"],
-    env: { PATH: process.env.PATH ?? "", REA_LOG_LEVEL: "silent" },
+    env: {
+      PATH: process.env.PATH ?? "",
+      REA_LOG_LEVEL: "silent",
+    },
     stderr: "pipe",
   });
-  const client = new Client({ name: "browser-bundle-e2e", version: "1" });
+  const client = completeEvidenceClient(
+    new Client({ name: "browser-bundle-e2e", version: "1" }),
+  );
   try {
     await client.connect(transport);
     const result = await artifactMcpResult(client, "analyze_web_bundle", {

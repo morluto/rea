@@ -31,7 +31,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 import { ModelArtifactProvider } from "../../src/model/ModelArtifactProvider.js";
 import { ModelArtifactService } from "../../src/application/model/ModelArtifactService.js";
 import { EvidenceMcpServer } from "../../src/server/EvidenceMcpServer.js";
-import { registerModelArtifactTools } from "../../src/server/registerModelArtifactTools.js";
+import { registerServiceTools } from "../../src/server/serviceToolBindings.js";
 import { createToolResultDelivery } from "../../src/server/toolResult.js";
 import { silentLogger } from "../../src/logger.js";
 import { ggufFixture, safetensorsFixture } from "../fixtures/model/model.js";
@@ -62,10 +62,11 @@ mcpTest.for(["gguf", "safetensors"] as const)(
       undefined,
       createToolResultDelivery(undefined),
     );
-    registerModelArtifactTools(
+    const service = new ModelArtifactService(provider);
+    registerServiceTools(
       server,
-      new ModelArtifactService(provider),
-      silentLogger,
+      { modelArtifact: service },
+      { logger: silentLogger },
     );
     const client = await mcp.connect(server);
     const call = (selected = path) =>
@@ -86,25 +87,39 @@ mcpTest.for(["gguf", "safetensors"] as const)(
           { code },
         );
         const { error } = parseMcpToolError(await call());
-        expect(error).toMatchObject({
-          code: "execution_failure",
-          category: "execution_failure",
-          retryable: false,
-          details: {
-            provider_id: "model-artifact",
-            diagnostics: {
-              path,
-              reason: `controlled ${stage} failure (${code})`,
-            },
-          },
-        });
+        // Descriptor pressure is occupied host capacity: the unchanged call
+        // succeeds once it clears, as the accepted retry below shows.
+        expect(error).toMatchObject(
+          code === "EMFILE"
+            ? {
+                code: "resource_constraint",
+                retryable: true,
+                details: {
+                  resource: "capacity",
+                  reported_limits: { path, system_code: code },
+                },
+              }
+            : {
+                code: "execution_failure",
+                category: "execution_failure",
+                retryable: false,
+                details: {
+                  provider_id: "model-artifact",
+                  diagnostics: {
+                    path,
+                    reason: `controlled ${stage} failure (${code})`,
+                  },
+                },
+              },
+        );
         expect(error.message).not.toContain("Check that the path exists");
         if (stage === "read") expect(fault.handles.length).toBeGreaterThan(0);
         expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
         fault.stage = "";
         expect((await call()).isError).not.toBe(true);
       }
-      // Errors about the selected path itself remain target refusals.
+      // Errors about the selected path itself are the shared selected-file
+      // refusal: the caller selects another file.
       for (const code of [
         "ENOENT",
         "ENOTDIR",
@@ -118,8 +133,8 @@ mcpTest.for(["gguf", "safetensors"] as const)(
         fault.cause = Object.assign(new Error(`controlled ${code}`), { code });
         const { error } = parseMcpToolError(await call());
         expect(error, code).toMatchObject({
-          code: "target_unavailable",
-          category: "unavailable",
+          code: "invalid_request",
+          category: "invalid_input",
         });
       }
       fault.stage = "";
@@ -127,8 +142,8 @@ mcpTest.for(["gguf", "safetensors"] as const)(
         await call(join(root, `missing.${format}`)),
       );
       expect(error).toMatchObject({
-        code: "target_unavailable",
-        category: "unavailable",
+        code: "invalid_request",
+        category: "invalid_input",
       });
     } finally {
       await provider.close();

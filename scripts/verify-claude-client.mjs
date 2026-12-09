@@ -1,23 +1,16 @@
+import { clientCatalogFixture } from "./verify/clients/catalog.mjs";
 import assert from "node:assert/strict";
+import { verifyClientSetupAndReadSkillBody } from "./verify/clients/setup.mjs";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
-import { createCatalogIdentity } from "../dist/catalogIdentity.js";
-import {
-  compactPresentationForMcpInputSchemaProfile,
-  parseMcpInputSchemaProfile,
-} from "../dist/config/mcpInputSchemaProfile.js";
-import { parseMcpOutputSchemaProfile } from "../dist/config/mcpOutputSchemaProfile.js";
-import {
-  TOOL_CONTRACTS,
-  toolContract,
-} from "../dist/contracts/toolContracts.js";
-import { isPathWithinRoot } from "../dist/domain/localPath.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
+import { readClientVersion } from "./verify/clients/version.mjs";
+import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import {
   CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
@@ -28,22 +21,51 @@ import {
   sortVerifierNames,
 } from "./lib/mcp-verifier-results.mjs";
 import {
+  containsText,
   findClientResult,
   isClientJavaScriptEvidence,
 } from "./verify/clients/result-discovery.mjs";
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
 import { createAnthropicModelFixture } from "./verify/clients/anthropic-model-fixture.mjs";
+import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const [
+  { TOOL_CONTRACTS, toolContract },
+  { contractsForToolFamilies },
+  { createCatalogIdentity },
+  { parseMcpOutputSchemaProfile },
+  { resolveMcpOutputSchemaProfile },
+] = await Promise.all([
+  importSelectedRuntime(runtimeRoot, "contracts/toolContracts.js", [
+    "TOOL_CONTRACTS",
+    "toolContract",
+  ]),
+  importSelectedRuntime(runtimeRoot, "contracts/toolFamilies.js", [
+    "contractsForToolFamilies",
+  ]),
+  importSelectedRuntime(runtimeRoot, "contracts/catalog/catalogIdentity.js", [
+    "createCatalogIdentity",
+  ]),
+  importSelectedRuntime(runtimeRoot, "config/mcpOutputSchemaProfile.js", [
+    "parseMcpOutputSchemaProfile",
+  ]),
+  importSelectedRuntime(runtimeRoot, "contracts/mcpSchemaPresentation.js", [
+    "resolveMcpOutputSchemaProfile",
+  ]),
+]);
 const command = process.env.REA_VERIFY_CLAUDE_COMMAND ?? "claude";
 const mode = process.argv[2] ?? "call";
 assert(
-  ["chat", "call"].includes(mode),
-  "Usage: verify-claude-client.mjs [chat|call]",
+  ["chat", "scoped-chat", "call"].includes(mode),
+  "Usage: verify-claude-client.mjs [chat|scoped-chat|call]",
 );
+const catalogFixture = clientCatalogFixture(mode, contractsForToolFamilies);
 const verifier = createVerifierRun();
-const lab = await mkdtemp(join(tmpdir(), "rea-claude-client-"));
+const { path: lab } = await VerifierFixture.keepArtifacts({
+  prefix: "rea-claude-client-",
+});
 const profile = join(lab, "selected profile");
 const workspace = join(lab, "workspace");
 const configPath = join(profile, ".claude.json");
@@ -77,14 +99,9 @@ await withVerifierCleanup(async () => {
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       REA_PROCESS_RUN_ID: verifier.run_id,
     };
+    delete environment.REA_MCP_TOOL_FAMILIES;
     try {
-      clientVersion = (
-        await commands.exec(command, ["--version"], {
-          env: environment,
-          timeout: 30_000,
-          stdin: "pipe",
-        })
-      ).stdout.trim();
+      clientVersion = await readClientVersion(commands, command, environment);
     } catch (cause) {
       // npm installs put only a claude.cmd shim on PATH, which Node does not spawn without a shell.
       const windowsHint =
@@ -103,14 +120,6 @@ await withVerifierCleanup(async () => {
       strict: false,
       validateFormats: false,
     });
-    const containsText = (value, text) => {
-      if (typeof value === "string") return value.includes(text);
-      if (value && typeof value === "object")
-        return Object.values(value).some((nested) =>
-          containsText(nested, text),
-        );
-      return false;
-    };
     const decodeClaudeResult = (text) =>
       JSON.parse(
         // Native Claude appends this resource hint. Original bodies remain in request artifacts.
@@ -134,6 +143,38 @@ await withVerifierCleanup(async () => {
         const analysis = tools.find((t) =>
           t.name.endsWith("analyze_javascript_application"),
         );
+        if (
+          mode === "scoped-chat" &&
+          tools.some((tool) => tool.name === "ToolSearch")
+        ) {
+          // Claude advertises deferred names in its own reminder before loading schemas.
+          const prefix = "mcp__rea__";
+          const names = new Set(
+            tools
+              .map(({ name }) => name)
+              .filter((name) => name.startsWith(prefix)),
+          );
+          const visibleCount = names.size;
+          for (const message of body.messages) {
+            if (message.role !== "user" || !Array.isArray(message.content))
+              continue;
+            for (const part of message.content) {
+              if (
+                part.type !== "text" ||
+                !part.text.startsWith("<system-reminder>")
+              )
+                continue;
+              for (const line of part.text.split("\n"))
+                if (line.startsWith(prefix)) names.add(line);
+            }
+          }
+          if (names.size > visibleCount) {
+            catalogFixture.assertNames(names, prefix);
+            catalogSize = names.size;
+            finalSeen = true;
+            return [{ type: "text", text: "REA_CLIENT_COMPATIBILITY_OK" }];
+          }
+        }
         if (!analysis) {
           // Native automatic discovery can begin the conversation while MCP is still connecting.
           const wait = tools.find((t) => t.name === "WaitForMcpServers");
@@ -148,16 +189,8 @@ await withVerifierCleanup(async () => {
           0,
           -"analyze_javascript_application".length,
         );
-        const expected = sortVerifierNames(
-          TOOL_CONTRACTS.map((t) => prefix + t.name),
-        );
-        const reaTools = tools.filter((t) => t.name.startsWith(prefix));
+        const reaTools = catalogFixture.check(tools, prefix);
         catalogSize = reaTools.length;
-        assert.deepEqual(
-          sortVerifierNames(reaTools.map((t) => t.name)),
-          expected,
-          "Claude must forward the complete REA catalog after connection",
-        );
         if (schemasChecked === 0) {
           for (const tool of reaTools) {
             assert(
@@ -186,24 +219,18 @@ await withVerifierCleanup(async () => {
               ...parsedStatus,
               result: expandMcpSessionStatus(parsedStatus.result),
             };
-            const inputProfile = parseMcpInputSchemaProfile(
-              environment.REA_MCP_INPUT_SCHEMA_PROFILE,
-            );
             const outputProfile = parseMcpOutputSchemaProfile(
               environment.REA_MCP_OUTPUT_SCHEMA_PROFILE,
             );
-            assert.ok(inputProfile.ok);
             assert.ok(outputProfile.ok);
             assert.deepEqual(
               status.result.server_identity.catalog,
               createCatalogIdentity({
-                compactPresentation:
-                  compactPresentationForMcpInputSchemaProfile(
-                    inputProfile.value,
-                  ),
-                outputSchemaProfile: outputProfile.value ?? "full",
+                outputSchemaProfile: resolveMcpOutputSchemaProfile(
+                  outputProfile.value,
+                ),
               }),
-              "binary_session must return the selected input/output profile's catalog identity",
+              "binary_session must return the selected output profile's catalog identity",
             );
             assert.equal(
               Object.hasOwn(status.result.server_identity.catalog, "tools"),
@@ -246,13 +273,14 @@ await withVerifierCleanup(async () => {
           const { evidence } = await assertClientJavaScriptFixtureEvidence(
             observed,
             target,
+            toolContract,
           );
           const bytes = JSON.stringify(evidence);
           artifactDigest = createHash("sha256").update(bytes).digest("hex");
           await writeFile(join(lab, "claude-evidence.json"), bytes);
           evidenceSeen = true;
         }
-        if (mode === "chat" || (sessionStatusSeen && evidenceSeen)) {
+        if (mode !== "call" || (sessionStatusSeen && evidenceSeen)) {
           finalSeen = true;
           return [{ type: "text", text: "REA_CLIENT_COMPATIBILITY_OK" }];
         }
@@ -275,80 +303,21 @@ await withVerifierCleanup(async () => {
       2,
     );
     await writeFile(configPath, original);
-    for (const args of [
-      ["setup", "--client", "claude_code", "--dry-run"],
-      ["setup", "--client", "claude_code", "--yes"],
-      ["doctor", "--client", "claude_code", "--skill"],
-    ]) {
-      const result = await commands.exec(
-        process.execPath,
-        [join(runtimeRoot, "scripts/rea.mjs"), ...args, "--json"],
-        { env: environment, cwd: workspace, timeout: 60_000, stdin: "pipe" },
-      );
-      await writeFile(
-        join(
-          lab,
-          `${args[0]}${args.includes("--dry-run") ? "-plan" : ""}.json`,
-        ),
-        result.stdout,
-      );
-      const parsed = JSON.parse(result.stdout);
-      if (args[0] === "doctor") assert.equal(parsed.healthy, true);
-      else {
-        assert.equal(
-          parsed.status,
-          args.includes("--dry-run") ? "planned" : "ready",
-        );
-        if (args.includes("--dry-run")) {
-          assert(parsed.plannedActions.some((a) => a.target === configPath));
-          assert(
-            parsed.plannedActions.some((a) => a.target === skillDirectory),
-          );
-          assert(
-            parsed.plannedActions.every(
-              (a) =>
-                a.target === configPath ||
-                (isAbsolute(a.target) &&
-                  isPathWithinRoot(skillDirectory, a.target)),
-            ),
-          );
-        }
-      }
-    }
-    assert.equal(await readFile(`${configPath}.rea.backup`, "utf8"), original);
-    const configured = await readFile(configPath, "utf8");
-    assert.equal(JSON.parse(configured).theme, "light");
-    const repeated = await commands.exec(
-      process.execPath,
-      [
-        join(runtimeRoot, "scripts/rea.mjs"),
-        "setup",
-        "--client",
-        "claude_code",
-        "--yes",
-        "--json",
-      ],
-      { env: environment, cwd: workspace, timeout: 60_000, stdin: "pipe" },
-    );
-    assert.deepEqual(JSON.parse(repeated.stdout).appliedActions, []);
-    assert.equal(await readFile(configPath, "utf8"), configured);
-    assert.equal(await readFile(`${configPath}.rea.backup`, "utf8"), original);
-    const installedSkill = await readFile(
-      join(skillDirectory, "SKILL.md"),
-      "utf8",
-    );
-    assert(installedSkill.includes("name: reverse-engineer-anything"));
-    const lines = installedSkill.split("\n");
-    const headerEnd = lines.indexOf("---", 1);
-    assert(
-      lines[0] === "---" && headerEnd > 0,
-      "Installed skill must have its authored frontmatter",
-    );
-    expectedSkillBody = lines
-      .slice(headerEnd + 1)
-      .join("\n")
-      .trim();
-    assert(expectedSkillBody.length > 0);
+    expectedSkillBody = await verifyClientSetupAndReadSkillBody({
+      setupArguments: catalogFixture.setupArguments,
+      client: "claude_code",
+      commands,
+      runtimeRoot,
+      environment,
+      workspace,
+      lab,
+      configPath,
+      original,
+      skillDirectory,
+      checkConfigured: (configured) => {
+        assert.equal(JSON.parse(configured).theme, "light");
+      },
+    });
     const response = await saveVerifierCommandOutput(
       () =>
         commands.exec(
@@ -377,7 +346,7 @@ await withVerifierCleanup(async () => {
                 ],
               },
             }),
-            mode === "chat"
+            mode !== "call"
               ? "Say hello briefly."
               : `Use the REA skill and tools to analyze the JavaScript directory ${target}. Report the result.`,
           ],
@@ -417,18 +386,12 @@ await withVerifierCleanup(async () => {
   passed = true;
 }, [
   async () => {
-    const receipt = {
+    await publishReceipt({
       client: "Claude Code",
       clientVersion,
       mode,
       passed,
-      artifacts: lab,
-      runtimeRoot,
-      host: {
-        platform: process.platform,
-        architecture: process.arch,
-        node: process.versions.node,
-      },
+      ...receiptContext(lab, runtimeRoot),
       modelFixture:
         "loopback Anthropic Messages/SSE; synthetic usage and native resource hints; no live API claim",
       discovery:
@@ -447,15 +410,6 @@ await withVerifierCleanup(async () => {
       probes: fixture?.probes,
       fixtureFailure: fixture?.failure,
       verifier: await completeVerifierRun(verifier),
-    };
-    await withVerifierCleanup(
-      () =>
-        writeFile(join(lab, "receipt.json"), JSON.stringify(receipt, null, 2)),
-      [
-        () => {
-          console.log(JSON.stringify(receipt));
-        },
-      ],
-    );
+    });
   },
 ]);

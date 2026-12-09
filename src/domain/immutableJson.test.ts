@@ -1,14 +1,105 @@
+import assert from "node:assert/strict";
+
 import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "./jsonValue.js";
 import {
+  cachedImmutableJsonIndex,
   freezeJsonSnapshot,
+  freezeOwnedJsonTreeSnapshot,
   canBorrowParsedJsonSnapshot,
   immutableJsonSnapshotMember,
   isImmutableJsonSnapshot,
 } from "./immutableJson.js";
+import { proxySnapshotFixture } from "./immutableJson.fixture.js";
 
 describe("owned immutable JSON snapshots", () => {
+  it("builds an index only for sealed snapshots and retries thrown builds", () => {
+    const failure = new Error("index build failed");
+    const build = vi.fn((snapshot: { value: number }) => ({ snapshot }));
+    build.mockImplementationOnce(() => {
+      throw failure;
+    });
+    const index = cachedImmutableJsonIndex(build);
+    expect(index(Object.freeze({ value: 1 }))).toBeUndefined();
+    expect(build).not.toHaveBeenCalled();
+    const first = freezeOwnedJsonTreeSnapshot({ value: 1 });
+    const second = freezeOwnedJsonTreeSnapshot({ value: 1 });
+    assert.throws(
+      () => index(first),
+      (cause) => cause === failure,
+    );
+    expect(index(first)).toBe(index(first));
+    expect(index(second)).not.toBe(index(first));
+    expect(build).toHaveBeenCalledTimes(3);
+  });
+
+  it("never borrows a member that sealing did not visit", () => {
+    const hidden = { mutable: true };
+    const named = { mutable: true };
+    const items: JsonValue[] = [1];
+    Object.defineProperty(items, "named", { value: named, enumerable: true });
+    const record: Record<string, JsonValue> = { items };
+    Object.defineProperty(record, "hidden", { value: hidden });
+    const sealed = freezeOwnedJsonTreeSnapshot(record);
+    expect(immutableJsonSnapshotMember(sealed, "hidden")).toBeUndefined();
+    const borrowed = immutableJsonSnapshotMember(sealed, "items");
+    expect(borrowed).toBe(items);
+    expect(immutableJsonSnapshotMember(borrowed, "named")).toBeUndefined();
+    expect(immutableJsonSnapshotMember(borrowed, "0")).toBe(1);
+    expect(isImmutableJsonSnapshot(hidden)).toBe(false);
+    expect(isImmutableJsonSnapshot(named)).toBe(false);
+    expect(Object.isFrozen(named)).toBe(false);
+  });
+
+  it("seals a shared subtree once rather than once per path", () => {
+    // Each level references the next twice: 2^60 paths and 61 objects. The
+    // seal is synchronous, so a lost visited set would expand those paths on
+    // this worker before Vitest can time the test out. The budget is one
+    // descriptor per owned edge of this call.
+    const sharingDepth = 60;
+    let level: JsonValue = { leaf: true };
+    for (let depth = 0; depth < sharingDepth; depth += 1)
+      level = [level, level];
+    const inspectionBudget = sharingDepth * 2 + 1;
+    const describeProperty = Object.getOwnPropertyDescriptor;
+    let inspections = 0;
+    const observed = vi
+      .spyOn(Object, "getOwnPropertyDescriptor")
+      .mockImplementation((target, property) => {
+        inspections += 1;
+        if (inspections > inspectionBudget)
+          throw Object.assign(
+            new Error("Shared JSON sealing exceeded its inspection budget"),
+            {
+              code: "inspection_budget_exceeded" as const,
+              inspections,
+              budget: inspectionBudget,
+            },
+          );
+        return describeProperty(target, property);
+      });
+    let sealed: JsonValue;
+    try {
+      sealed = freezeOwnedJsonTreeSnapshot(level);
+    } finally {
+      observed.mockRestore();
+    }
+    expect(inspections).toBe(inspectionBudget);
+    expect(isImmutableJsonSnapshot(sealed)).toBe(true);
+    let cursor: JsonValue = sealed;
+    for (let depth = 0; depth < sharingDepth; depth += 1) {
+      expect(Array.isArray(cursor)).toBe(true);
+      const pair = cursor as readonly JsonValue[];
+      expect(pair).toHaveLength(2);
+      expect(pair[0]).toBe(pair[1]);
+      expect(Object.isFrozen(pair)).toBe(true);
+      cursor = pair[0] as JsonValue;
+    }
+    expect(cursor).toEqual({ leaf: true });
+    expect(Object.isFrozen(cursor)).toBe(true);
+  });
+
   it("borrows only the selected own child of a completed sealed root", () => {
     const value = freezeJsonSnapshot({
       selected: { values: [1, 2] },
@@ -106,23 +197,14 @@ describe("owned immutable JSON snapshots", () => {
   });
 
   it("rejects proxy snapshots before reflecting on their mutable behavior", () => {
-    let reflected = false;
-    const proxy = new Proxy(
-      { value: 1 },
-      {
-        getPrototypeOf() {
-          reflected = true;
-          throw new Error("must not reflect on a proxy");
-        },
-      },
-    );
+    const { proxy, reflected } = proxySnapshotFixture();
     const root = { child: proxy };
     for (const input of [proxy, root]) {
       expect(() => freezeJsonSnapshot(input)).toThrow("proxies");
       expect(isImmutableJsonSnapshot(input)).toBe(false);
     }
     expect(Object.isFrozen(root)).toBe(false);
-    expect(reflected).toBe(false);
+    expect(reflected()).toBe(false);
   });
 });
 
@@ -181,20 +263,11 @@ describe("borrowing a parsed JSON snapshot", () => {
   });
 
   it("declines parser-introduced proxies without reflecting on them", () => {
-    let reflected = false;
-    const parsed = new Proxy(
-      { value: 1 },
-      {
-        getPrototypeOf() {
-          reflected = true;
-          throw new Error("must not reflect on a proxy");
-        },
-      },
-    );
+    const { proxy: parsed, reflected } = proxySnapshotFixture();
     expect(
       canBorrowParsedJsonSnapshot(freezeJsonSnapshot({ value: 1 }), parsed),
     ).toBe(false);
-    expect(reflected).toBe(false);
+    expect(reflected()).toBe(false);
   });
 
   it("compares deeply nested snapshots without depending on the call stack", () => {

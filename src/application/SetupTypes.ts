@@ -1,4 +1,6 @@
+import type { SetupNextStep } from "./SetupNextStep.js";
 import type { ClientConfigurationWriteProblem } from "./ClientConfigurationPublication.js";
+import type { McpToolCatalogProfile } from "../config/mcpToolCatalogProfile.js";
 import type { DoctorReport, DoctorScope, runDoctor } from "./Doctor.js";
 import type { LinuxDistribution } from "./LinuxHopper.js";
 import type { HopperRequestFailure } from "./HopperDownload.js";
@@ -14,6 +16,7 @@ import type {
   AnalysisError,
 } from "../domain/analysisErrorBase.js";
 import type { SetupClient } from "./SupportedClients.js";
+import type { DesktopBuildSetupHost } from "../ports/DesktopBuildHost.js";
 import type {
   SetupFailureCode,
   SetupHopperInstallResult,
@@ -37,7 +40,13 @@ export interface SetupInitialState {
 export type ClientConfigurationResult =
   | {
       readonly status: "failed";
-      readonly reason: "registration_ownership";
+      readonly reason: "registration_ownership" | "invalid_configuration";
+      readonly detail: string;
+    }
+  | {
+      readonly status: "failed";
+      /** A read-only layer above the write target overrides REA's entry. */
+      readonly reason: "read_only_override";
       readonly detail: string;
     }
   | {
@@ -93,10 +102,14 @@ export type ClientConfigurationResult =
 
 /** Read-only state used to block unsafe setup plans before any mutation. */
 export type ClientConfigurationInspection =
-  | { readonly status: "already_current" }
+  | {
+      readonly status: "already_current";
+      readonly targetClient?: SetupClient;
+    }
   | {
       readonly status: "create" | "update";
       readonly backupPath?: string;
+      readonly targetClient?: SetupClient;
     }
   | {
       readonly status: "invalid";
@@ -115,7 +128,11 @@ export interface SetupHost {
   macosVersion(): Promise<string | undefined>;
   linuxDistribution(): Promise<LinuxDistribution | undefined>;
   initialSetupState(scope?: DoctorScope): Promise<SetupInitialState>;
-  installHopper(replaceExisting: boolean): Promise<SetupHopperInstallResult>;
+  /** Cancellation stops downloads and later steps; a started package transaction finishes. */
+  installHopper(
+    replaceExisting: boolean,
+    signal?: AbortSignal,
+  ): Promise<SetupHopperInstallResult>;
   /** Retry retained owners. Returned or thrown errors with explicit cleanup
    * owners follow live release state; ownerless failures remain unconfirmed.
    * runSetup does not observe later direct calls to a caller-supplied host. */
@@ -143,6 +160,8 @@ export interface SetupHost {
   ): Promise<Result<void, SetupSkillInstallError>>;
   installSkill(clientIds: readonly string[]): Promise<SkillInstallResult>;
   doctor(scope?: DoctorScope): Promise<Awaited<ReturnType<typeof runDoctor>>>;
+  /** Present where setup can prepare this host for desktop builds. */
+  readonly desktopBuild?: DesktopBuildSetupHost;
 }
 /** Structured setup outcome carrying remediation instead of prompting. */
 export interface SetupResult {
@@ -159,6 +178,8 @@ export interface SetupResult {
   /** Supported-client discovery state captured before setup mutations. */
   readonly clientStates: readonly SetupClientState[];
   readonly remediation?: string;
+  /** Present when setup is ready: what the person does next. */
+  readonly nextStep?: SetupNextStep;
   readonly code?: SetupFailureCode;
   /** The Hopper vendor request (stage, URL and observed outcome) whose failure stopped installation. */
   readonly download?: HopperRequestFailure;
@@ -209,14 +230,24 @@ export interface SetupClientState {
     | "configured"
     | "missing"
     | "needs_configuration"
+    /** Its "rea" entry launches another program; setup will not replace it. */
+    | "foreign"
     | "invalid"
     | "unknown";
 }
 
+/** Hopper's Linux install target: packages, not a single path. */
+export const SYSTEM_PACKAGE_MANAGER_TARGET = "system package manager";
+
 /** One concrete setup mutation disclosed before approval. */
 export interface SetupAction {
   readonly id: string;
-  readonly kind: "install_hopper" | "configure_client" | "install_skill";
+  readonly kind:
+    | "install_hopper"
+    | "configure_client"
+    | "install_skill"
+    | "install_agentenv"
+    | "pack_build_runtime";
   readonly label: string;
   readonly target: string;
   readonly detail: string;
@@ -226,10 +257,14 @@ export interface SetupAction {
   readonly networkOrigins?: readonly string[];
   readonly commands?: readonly string[];
   readonly integrity?: string;
+  /** A short action the person must take before approving. */
+  readonly prerequisite?: string;
 }
 
 /** Explicit authorization supplied by an interactive or unattended CLI adapter. */
 export interface SetupOptions {
+  /** Caller cancellation, carried through approved effects and cleanup. */
+  readonly signal?: AbortSignal;
   readonly approved: boolean;
   readonly installHopper: boolean;
   readonly structured: boolean;
@@ -240,9 +275,15 @@ export interface SetupOptions {
   readonly installSkill?: boolean;
   /** Comma-separated tool families the MCP registration advertises. */
   readonly toolFamilies?: string;
+  /** Explicit catalog loading policy; omitted preserves the saved selection. */
+  readonly toolCatalogProfile?: McpToolCatalogProfile;
   readonly readinessScope?: DoctorScope;
   readonly dryRun?: boolean;
   readonly allDetectedClients?: boolean;
+  /** Pack the build-computer runtime and record the build settings in the selected registrations. */
+  readonly desktopBuild?: boolean;
+  /** With desktopBuild, install the pinned agentenv-framework with uv. */
+  readonly installAgentenv?: boolean;
   readonly onProgress?: (event: SetupProgressEvent) => void;
 }
 
@@ -267,6 +308,8 @@ export interface SetupConfirmationContext {
   readonly clientStates: readonly SetupClientState[];
   readonly selectedClientIds: readonly string[];
   readonly clientSelectionAllowed: boolean;
+  /** Known manual completion required after the approved local changes. */
+  readonly remediation?: string;
 }
 
 /** Adapter-owned selection and confirmation for the setup workflow. */

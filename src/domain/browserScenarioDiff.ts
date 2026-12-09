@@ -28,7 +28,6 @@ import {
 import {
   commitBrowserScenarioNormalization,
   digestNormalizedScenarioValue,
-  normalizeScenarioValue,
 } from "./browserScenarioNormalization.js";
 
 const scenarioEventsValueSchema = z.strictObject({
@@ -52,7 +51,6 @@ type ComparableArtifact = {
 interface ScenarioAlignment {
   readonly before: ReadonlyMap<string, BrowserScenarioStep>;
   readonly after: ReadonlyMap<string, BrowserScenarioStep>;
-  readonly orderedStepIds: readonly string[];
   readonly beforeOnly: readonly string[];
   readonly afterOnly: readonly string[];
   readonly failures: readonly BrowserScenarioAlignmentFailure[];
@@ -81,7 +79,7 @@ export const compareBrowserScenarios = (
     input.before_scenario,
     input.after_scenario,
   );
-  const incomparableReason = eventCoverageReason(
+  const incomparableReason = joinIncomparableReasons(
     familyIncomparableReason,
     networkContentCoverageReason(input.before_scenario, input.after_scenario),
     beforeEvents.coverageReason,
@@ -151,11 +149,14 @@ const alignScenarioSteps = (
   const afterDuplicates = duplicateStepIds(afterCapture.steps);
   const before = uniqueSteps(beforeCapture.steps, beforeDuplicates);
   const after = uniqueSteps(afterCapture.steps, afterDuplicates);
+  // A duplicated step_id keeps its ambiguous presence on that side: it stays
+  // ineligible for alignment, but its counterpart capture must not classify
+  // the id as absent when the duplicate side still retains it.
   const beforeOnly = [...before.keys()]
-    .filter((stepId) => !after.has(stepId))
+    .filter((stepId) => !after.has(stepId) && !afterDuplicates.has(stepId))
     .sort();
   const afterOnly = [...after.keys()]
-    .filter((stepId) => !before.has(stepId))
+    .filter((stepId) => !before.has(stepId) && !beforeDuplicates.has(stepId))
     .sort();
   const failures: BrowserScenarioAlignmentFailure[] = [
     ...duplicateFailures("before", beforeDuplicates),
@@ -176,14 +177,6 @@ const alignScenarioSteps = (
     beforeOnly,
     afterOnly,
     failures,
-    orderedStepIds: beforeCapture.steps
-      .map(({ step_id }) => step_id)
-      .filter(
-        (stepId, index, values) =>
-          values.indexOf(stepId) === index &&
-          before.has(stepId) &&
-          after.has(stepId),
-      ),
   };
 };
 
@@ -204,27 +197,16 @@ const compareAlignedSteps = (
   let totalArtifactDiffs = 0;
   const steps: BrowserScenarioDiff["steps"] = [];
   const failures: BrowserScenarioAlignmentFailure[] = [];
-  for (const stepId of input.alignment.orderedStepIds) {
-    const beforeStep = input.alignment.before.get(stepId);
+  for (const [stepId, beforeStep] of input.alignment.before) {
     const afterStep = input.alignment.after.get(stepId);
-    if (beforeStep === undefined || afterStep === undefined) continue;
+    if (afterStep === undefined) continue;
     if (beforeStep.action !== afterStep.action)
       failures.push({
         code: "action_mismatch",
         step_id: stepId,
         reason: `Aligned step action changed from ${beforeStep.action} to ${afterStep.action}.`,
       });
-    const artifacts = compareStepArtifacts({
-      beforeCapture: input.beforeCapture,
-      beforeStep,
-      afterCapture: input.afterCapture,
-      afterStep,
-      rules: input.rules,
-      beforeEvents: input.beforeEvents,
-      afterEvents: input.afterEvents,
-      incomparableReason: input.incomparableReason,
-      familyIncomparableReason: input.familyIncomparableReason,
-    });
+    const artifacts = compareStepArtifacts(input, beforeStep, afterStep);
     const reportable = artifacts.flatMap(({ diff }) =>
       diff === null ? [] : [diff],
     );
@@ -300,89 +282,91 @@ const captureContextsMatch = (
   before.browser.version === after.browser.version &&
   before.scenario.start_origin === after.scenario.start_origin;
 
-interface CompareStepArtifactsInput {
-  readonly beforeCapture: RetainedBrowserScenarioCapture;
-  readonly beforeStep: BrowserScenarioStep;
-  readonly afterCapture: RetainedBrowserScenarioCapture;
-  readonly afterStep: BrowserScenarioStep;
-  readonly rules: readonly BrowserScenarioNormalizationRule[];
-  readonly beforeEvents: ReturnType<typeof prepareScenarioEvents>;
-  readonly afterEvents: ReturnType<typeof prepareScenarioEvents>;
-  readonly incomparableReason: string | undefined;
-  readonly familyIncomparableReason: string | undefined;
-}
-
 const compareStepArtifacts = (
-  input: CompareStepArtifactsInput,
+  input: Omit<CompareAlignedStepsInput, "alignment">,
+  beforeStep: BrowserScenarioStep,
+  afterStep: BrowserScenarioStep,
 ): ComparableArtifact[] => {
   const common = {
-    beforeStep: input.beforeStep,
-    afterStep: input.afterStep,
+    beforeStep,
+    afterStep,
     rules: input.rules,
   };
+  const capturedPair = <Kind extends keyof BrowserScenarioStep["artifacts"]>(
+    artifact: Kind,
+  ) => ({
+    ...common,
+    artifact,
+    before: beforeStep.artifacts[artifact],
+    after: afterStep.artifacts[artifact],
+  });
   return [
     compareCapturedValues({
       ...common,
       artifact: "action_state",
-      before: captured(actionState(input.beforeStep)),
-      after: captured(actionState(input.afterStep)),
+      before: captured(actionState(beforeStep)),
+      after: captured(actionState(afterStep)),
     }),
     compareCapturedValues({
-      ...common,
-      artifact: "screenshot",
-      before: input.beforeStep.artifacts.screenshot,
-      after: input.afterStep.artifacts.screenshot,
+      ...capturedPair("screenshot"),
       project: screenshotProjection,
     }),
     compareCapturedValues({
-      ...common,
-      artifact: "dom",
-      before: input.beforeStep.artifacts.dom,
-      after: input.afterStep.artifacts.dom,
+      ...capturedPair("dom"),
       project: ({ text }) => text,
     }),
     compareCapturedValues({
-      ...common,
-      artifact: "accessibility",
-      before: input.beforeStep.artifacts.accessibility,
-      after: input.afterStep.artifacts.accessibility,
+      ...capturedPair("accessibility"),
       project: ({ text }) => text,
     }),
+    compareCapturedValues(capturedPair("url")),
+    compareCapturedValues(capturedPair("history")),
     compareCapturedValues({
-      ...common,
-      artifact: "url",
-      before: input.beforeStep.artifacts.url,
-      after: input.afterStep.artifacts.url,
-    }),
-    compareCapturedValues({
-      ...common,
-      artifact: "history",
-      before: input.beforeStep.artifacts.history,
-      after: input.afterStep.artifacts.history,
-    }),
-    compareCapturedValues({
-      ...common,
-      artifact: "storage",
-      before: input.beforeStep.artifacts.storage,
-      after: input.afterStep.artifacts.storage,
+      ...capturedPair("storage"),
       project: storageProjection,
       incomparableReason: storageFingerprintCoverageReason(
-        input.beforeStep.artifacts.storage,
-        input.afterStep.artifacts.storage,
+        beforeStep.artifacts.storage,
+        afterStep.artifacts.storage,
       ),
     }),
     compareScenarioEvents({
       ...common,
       artifact: "events",
-      before: captured(input.beforeEvents.forStep(input.beforeStep.step_index)),
-      after: captured(input.afterEvents.forStep(input.afterStep.step_index)),
-      beforeState: eventEvidenceState(input.beforeCapture, input.beforeStep),
-      afterState: eventEvidenceState(input.afterCapture, input.afterStep),
+      before: captured(input.beforeEvents.forStep(beforeStep.step_index)),
+      after: captured(input.afterEvents.forStep(afterStep.step_index)),
+      beforeState: eventEvidenceState(input.beforeCapture, beforeStep),
+      afterState: eventEvidenceState(input.afterCapture, afterStep),
       incomparableReason: input.incomparableReason,
       familyIncomparableReason: input.familyIncomparableReason,
     }),
   ];
 };
+
+const artifactDifference = (
+  artifact: BrowserScenarioArtifactKind,
+  status: BrowserScenarioArtifactDiff["status"],
+  beforeState: BrowserScenarioEvidenceState,
+  afterState: BrowserScenarioEvidenceState,
+  beforeSha256: string | null,
+  afterSha256: string | null,
+  reason?: string,
+): ComparableArtifact => ({
+  artifact,
+  status,
+  diff: {
+    artifact,
+    status,
+    before_state: beforeState,
+    after_state: afterState,
+    before_sha256: beforeSha256,
+    after_sha256: afterSha256,
+    reason:
+      reason ??
+      (status === "unknown"
+        ? `Artifact coverage is not comparable (${beforeState} before, ${afterState} after).`
+        : null),
+  },
+});
 
 const compareScenarioEvents = (
   input: CompareCapturedValuesInput<{
@@ -407,20 +391,12 @@ const compareScenarioEvents = (
     afterState === "captured" &&
     beforeValue !== undefined &&
     afterValue !== undefined;
-  const ordinaryBeforeDigest =
-    beforeValue === undefined
+  const ordinaryEventsDigest = (value: typeof beforeValue) =>
+    value === undefined
       ? null
-      : digestCanonicalValue(
-          normalizeScenarioValue(beforeValue.events, "events", input.rules),
-          "Browser scenario",
-        );
-  const ordinaryAfterDigest =
-    afterValue === undefined
-      ? null
-      : digestCanonicalValue(
-          normalizeScenarioValue(afterValue.events, "events", input.rules),
-          "Browser scenario",
-        );
+      : digestNormalizedScenarioValue(value.events, "events", input.rules);
+  const ordinaryBeforeDigest = ordinaryEventsDigest(beforeValue);
+  const ordinaryAfterDigest = ordinaryEventsDigest(afterValue);
   const beforeSha256 =
     beforeState === "captured" && beforeValue !== undefined
       ? digestScenarioEvents(beforeValue, ordinaryBeforeDigest)
@@ -430,58 +406,29 @@ const compareScenarioEvents = (
       ? digestScenarioEvents(afterValue, ordinaryAfterDigest)
       : null;
   const changedOrdinaryEvents =
-    isCaptured && ordinaryBeforeDigest !== ordinaryAfterDigest;
-  if (changedOrdinaryEvents && input.familyIncomparableReason === undefined)
-    return {
-      artifact: input.artifact,
-      status: "changed",
-      diff: {
-        artifact: input.artifact,
-        status: "changed",
-        before_state: beforeState,
-        after_state: afterState,
-        before_sha256: beforeSha256,
-        after_sha256: afterSha256,
-        reason: input.incomparableReason ?? null,
-      },
-    };
-  if (
-    !isCaptured ||
-    input.incomparableReason !== undefined ||
-    input.familyIncomparableReason !== undefined
-  )
-    return {
-      artifact: input.artifact,
-      status: "unknown",
-      diff: {
-        artifact: input.artifact,
-        status: "unknown",
-        before_state: beforeState,
-        after_state: afterState,
-        before_sha256: beforeSha256,
-        after_sha256: afterSha256,
-        reason:
-          input.incomparableReason ??
-          `Artifact coverage is not comparable (${beforeState} before, ${afterState} after).`,
-      },
-    };
-  if (beforeSha256 === null || afterSha256 === null)
-    throw new TypeError("Captured event digest refinement failed");
-  if (beforeSha256 === afterSha256)
-    return { artifact: input.artifact, status: "unchanged", diff: null };
-  return {
-    artifact: input.artifact,
-    status: "changed",
-    diff: {
-      artifact: input.artifact,
-      status: "changed",
-      before_state: beforeState,
-      after_state: afterState,
-      before_sha256: beforeSha256,
-      after_sha256: afterSha256,
-      reason: null,
-    },
-  };
+    isCaptured &&
+    ordinaryBeforeDigest !== ordinaryAfterDigest &&
+    input.familyIncomparableReason === undefined;
+  const incomparable =
+    !changedOrdinaryEvents &&
+    (!isCaptured ||
+      input.incomparableReason !== undefined ||
+      input.familyIncomparableReason !== undefined);
+  if (!changedOrdinaryEvents && !incomparable) {
+    if (beforeSha256 === null || afterSha256 === null)
+      throw new TypeError("Captured event digest refinement failed");
+    if (beforeSha256 === afterSha256)
+      return { artifact: input.artifact, status: "unchanged", diff: null };
+  }
+  return artifactDifference(
+    input.artifact,
+    incomparable ? "unknown" : "changed",
+    beforeState,
+    afterState,
+    beforeSha256,
+    afterSha256,
+    input.incomparableReason,
+  );
 };
 
 const digestScenarioEvents = (
@@ -499,20 +446,6 @@ const digestScenarioEvents = (
   );
 };
 
-const eventCoverageReason = (
-  familyReason: string | undefined,
-  networkContentReason: string | undefined,
-  beforeNetworkReason: string | undefined,
-  afterNetworkReason: string | undefined,
-): string | undefined => {
-  return joinIncomparableReasons(
-    familyReason,
-    networkContentReason,
-    beforeNetworkReason,
-    afterNetworkReason,
-  );
-};
-
 interface CompareCapturedValuesInput<Value> {
   readonly artifact: BrowserScenarioArtifactKind;
   readonly before: CaptureState<Value>;
@@ -521,7 +454,6 @@ interface CompareCapturedValuesInput<Value> {
   readonly afterStep: BrowserScenarioStep;
   readonly rules: readonly BrowserScenarioNormalizationRule[];
   readonly project?: (value: Value) => unknown;
-  readonly order?: (normalized: unknown) => unknown;
   readonly beforeState?: BrowserScenarioEvidenceState;
   readonly afterState?: BrowserScenarioEvidenceState;
   readonly incomparableReason?: string | undefined;
@@ -538,7 +470,6 @@ const compareCapturedValues = <Value>(
     afterStep,
     rules,
     project = (value) => value,
-    order,
   } = input;
   const beforeState =
     input.beforeState ?? artifactEvidenceState(artifact, before, beforeStep);
@@ -548,61 +479,33 @@ const compareCapturedValues = <Value>(
     return { artifact, status: "not_compared", diff: null };
   const beforeSha256 =
     beforeState === "captured" && before.state === "captured"
-      ? digestNormalizedScenarioValue(
-          project(before.value),
-          artifact,
-          rules,
-          order,
-        )
+      ? digestNormalizedScenarioValue(project(before.value), artifact, rules)
       : null;
   const afterSha256 =
     afterState === "captured" && after.state === "captured"
-      ? digestNormalizedScenarioValue(
-          project(after.value),
-          artifact,
-          rules,
-          order,
-        )
+      ? digestNormalizedScenarioValue(project(after.value), artifact, rules)
       : null;
-  if (
+  const incomparable =
     beforeState !== "captured" ||
     afterState !== "captured" ||
     before.state !== "captured" ||
     after.state !== "captured" ||
-    input.incomparableReason !== undefined
-  )
-    return {
-      artifact,
-      status: "unknown",
-      diff: {
-        artifact,
-        status: "unknown",
-        before_state: beforeState,
-        after_state: afterState,
-        before_sha256: beforeSha256,
-        after_sha256: afterSha256,
-        reason:
-          input.incomparableReason ??
-          `Artifact coverage is not comparable (${beforeState} before, ${afterState} after).`,
-      },
-    };
-  if (beforeSha256 === null || afterSha256 === null)
-    throw new TypeError("Captured artifact digest refinement failed");
-  if (beforeSha256 === afterSha256)
-    return { artifact, status: "unchanged", diff: null };
-  return {
+    input.incomparableReason !== undefined;
+  if (!incomparable) {
+    if (beforeSha256 === null || afterSha256 === null)
+      throw new TypeError("Captured artifact digest refinement failed");
+    if (beforeSha256 === afterSha256)
+      return { artifact, status: "unchanged", diff: null };
+  }
+  return artifactDifference(
     artifact,
-    status: "changed",
-    diff: {
-      artifact,
-      status: "changed",
-      before_state: beforeState,
-      after_state: afterState,
-      before_sha256: beforeSha256,
-      after_sha256: afterSha256,
-      reason: null,
-    },
-  };
+    incomparable ? "unknown" : "changed",
+    beforeState,
+    afterState,
+    beforeSha256,
+    afterSha256,
+    input.incomparableReason,
+  );
 };
 
 const joinIncomparableReasons = (

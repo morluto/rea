@@ -1,7 +1,11 @@
+import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { DesktopStateFormat } from "./stateFormats.js";
-import { memberLookup, pairMembers } from "./viewPointer.js";
-import { zipLeavesOut } from "./zipView.js";
+import { holdsTagOnly, pairMembers } from "./memberPairing.js";
+import { memberLookup } from "./viewPointer.js";
+import { zipEntryFormatAt, zipLeavesOut } from "./zipView.js";
+import { textViewLines } from "./desktopTextSyntax.js";
+import { isRecord } from "../../kernel/isRecord.js";
 
 const MAX_LISTED = 100;
 
@@ -17,14 +21,6 @@ export interface DesktopStateDifference {
   /** False when either view was truncated, so absences may be outside the sample. */
   readonly complete: boolean;
 }
-
-const isRecord = (
-  value: JsonValue | undefined,
-): value is Record<string, JsonValue> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const escapePointer = (segment: string) =>
-  segment.replaceAll("~", "~0").replaceAll("/", "~1");
 
 /** Longest JSON pointer listed; a longer one is only counted, so deep paths never fill the lists. */
 const MAX_LISTED_POINTER = 4096;
@@ -43,11 +39,19 @@ interface PointerPath {
 
 const found = (): Found => ({ listed: [], count: 0 });
 
+const countListed = (into: Found, value: string): void => {
+  into.count += 1;
+  if (into.listed.length < MAX_LISTED) into.listed.push(value);
+};
+
+const pointerOf = (path: PointerPath): string =>
+  path.segments.map((segment) => `/${segment}`).join("");
+
 /** Count a value, building its pointer only when it is listed. */
 const note = (into: Found, path: PointerPath): void => {
   into.count += 1;
   if (into.listed.length < MAX_LISTED && path.length <= MAX_LISTED_POINTER)
-    into.listed.push(path.segments.map((segment) => `/${segment}`).join(""));
+    into.listed.push(pointerOf(path));
 };
 
 /**
@@ -63,6 +67,10 @@ const ownEntry = (value: JsonValue): string => {
 interface WalkOptions {
   readonly keyed?: boolean;
   readonly outermost?: boolean;
+  readonly format?: (
+    pointer: string,
+    older: boolean,
+  ) => string | null | undefined;
 }
 
 /** What a walk notes, and how; `older` when it walks the earlier version against the later one. */
@@ -76,12 +84,33 @@ interface Noting extends WalkOptions {
 const keyedMembers = (
   from: readonly JsonValue[],
   other: JsonValue | undefined,
-  older: boolean,
+  at: {
+    readonly older: boolean;
+    readonly list: string;
+    readonly format: string | null | undefined;
+    readonly otherFormat: string | null | undefined;
+  },
 ) => {
   const others = Array.isArray(other) ? other : [];
-  const pairing = older ? pairMembers(others, from) : pairMembers(from, others);
+  // Different entry formats cannot share selector semantics. Preserve each
+  // side's resolvable positions instead of inventing cross-format identities.
+  if (
+    Array.isArray(other) &&
+    at.format !== at.otherFormat &&
+    at.format != null &&
+    at.otherFormat != null
+  )
+    return from.map((_item, index) => ({
+      key: String(index),
+      counterpart: others[index],
+    }));
+  const hold = holdsTagOnly(at.list);
+  const pairing = at.older
+    ? pairMembers(others, from, hold, at.format)
+    : pairMembers(from, others, hold, at.format);
+  const older = at.older;
   const side = older ? pairing.older : pairing.newer;
-  const lookup = memberLookup(other);
+  const lookup = memberLookup(other, [], at.otherFormat);
   return side.keys.map((key, index) => {
     const partner = side.partners[index];
     // Once the array became another type, a member's counterpart is what its pointer names there.
@@ -111,7 +140,7 @@ const walk = (
   } else if (into.changed !== undefined && ownEntry(from) !== ownEntry(other))
     note(into.changed, path);
   const visit = (key: string, item: JsonValue, counterpart?: JsonValue) => {
-    const segment = escapePointer(key);
+    const segment = escapeJsonPointerToken(key);
     path.segments.push(segment);
     path.length += segment.length + 1;
     walk(item, counterpart, path, into);
@@ -119,21 +148,31 @@ const walk = (
     path.length -= segment.length + 1;
   };
   if (Array.isArray(from) && into.keyed === true) {
-    const members = keyedMembers(from, other, into.older === true);
+    const list = pointerOf(path);
+    const members = keyedMembers(from, other, {
+      older: into.older === true,
+      list,
+      format: into.format?.(list, into.older === true),
+      otherFormat: into.format?.(list, into.older !== true),
+    });
     from.forEach((item, index) => {
       const member = members[index];
       if (member !== undefined) visit(member.key, item, member.counterpart);
     });
-  } else if (Array.isArray(from)) {
-    const lookup = memberLookup(other);
-    from.forEach((item, index) =>
-      visit(String(index), item, lookup(String(index))),
+  } else if (Array.isArray(from) || isRecord(from)) {
+    // Give object keys to the lookup together so an array is searched once.
+    const lookup = memberLookup(
+      other,
+      Array.isArray(from) ? [] : Object.keys(from),
+      into.format?.(pointerOf(path), into.older !== true),
     );
-  } else if (isRecord(from)) {
-    // The keys go to the lookup together, so an array compared with an object is searched once per field set.
-    const lookup = memberLookup(other, Object.keys(from));
-    for (const [key, item] of Object.entries(from))
-      visit(key, item, lookup(key));
+    if (Array.isArray(from))
+      from.forEach((item, index) =>
+        visit(String(index), item, lookup(String(index))),
+      );
+    else
+      for (const [key, item] of Object.entries(from))
+        visit(key, item, lookup(key));
   }
 };
 
@@ -151,42 +190,40 @@ const compareTrees = (
   const start = () => ({ segments: [], length: 0 });
   walk(after, before, start(), { ...options, missing: added, changed });
   walk(before, after, start(), { ...options, missing: removed, older: true });
-  return {
-    kind: "values",
-    added: added.listed,
-    removed: removed.listed,
-    changed: changed.listed,
-    added_count: added.count,
-    removed_count: removed.count,
-    changed_count: changed.count,
-    complete: true,
-  };
+  return listedDifference("values", added, removed, changed);
 };
+
+/** Each list bounded to `MAX_LISTED`, with how many it held in all. */
+const listedDifference = (
+  kind: DesktopStateDifference["kind"],
+  added: Found,
+  removed: Found,
+  changed: Found,
+): DesktopStateDifference => ({
+  kind,
+  added: added.listed,
+  removed: removed.listed,
+  changed: changed.listed,
+  added_count: added.count,
+  removed_count: removed.count,
+  changed_count: changed.count,
+  complete: true,
+});
 
 const compareMaps = (
   kind: DesktopStateDifference["kind"],
   before: ReadonlyMap<string, string>,
   after: ReadonlyMap<string, string>,
 ): DesktopStateDifference => {
-  const added: string[] = [];
-  const removed: string[] = [];
-  const changed: string[] = [];
+  const [added, removed, changed] = [found(), found(), found()];
   for (const [key, value] of after) {
     const previous = before.get(key);
-    if (previous === undefined) added.push(key);
-    else if (previous !== value) changed.push(key);
+    if (previous === undefined) countListed(added, key);
+    else if (previous !== value) countListed(changed, key);
   }
-  for (const key of before.keys()) if (!after.has(key)) removed.push(key);
-  return {
-    kind,
-    added: added.slice(0, MAX_LISTED),
-    removed: removed.slice(0, MAX_LISTED),
-    changed: changed.slice(0, MAX_LISTED),
-    added_count: added.length,
-    removed_count: removed.length,
-    changed_count: changed.length,
-    complete: true,
-  };
+  for (const key of before.keys())
+    if (!after.has(key)) countListed(removed, key);
+  return listedDifference(kind, added, removed, changed);
 };
 
 /** Lines whose count differs between versions, as a multiset difference. */
@@ -194,31 +231,17 @@ const lineDifference = (
   before: JsonValue,
   after: JsonValue,
 ): DesktopStateDifference => {
-  const lines = (view: JsonValue) =>
-    isRecord(view) && Array.isArray(view.lines)
-      ? view.lines.filter((line): line is string => typeof line === "string")
-      : [];
   const counts = new Map<string, number>();
-  for (const line of lines(before))
+  for (const line of textViewLines(before))
     counts.set(line, (counts.get(line) ?? 0) - 1);
-  for (const line of lines(after))
+  for (const line of textViewLines(after))
     counts.set(line, (counts.get(line) ?? 0) + 1);
-  const added: string[] = [];
-  const removed: string[] = [];
+  const [added, removed] = [found(), found()];
   for (const [line, count] of counts) {
-    for (let index = 0; index < count; index += 1) added.push(line);
-    for (let index = 0; index > count; index -= 1) removed.push(line);
+    for (let index = 0; index < count; index += 1) countListed(added, line);
+    for (let index = 0; index > count; index -= 1) countListed(removed, line);
   }
-  return {
-    kind: "lines",
-    added: added.slice(0, MAX_LISTED),
-    removed: removed.slice(0, MAX_LISTED),
-    changed: [],
-    added_count: added.length,
-    removed_count: removed.length,
-    changed_count: 0,
-    complete: true,
-  };
+  return listedDifference("lines", added, removed, found());
 };
 
 /**
@@ -232,8 +255,18 @@ const keyEntries = (view: JsonValue): Map<string, string> => {
   for (const [group, keys] of Object.entries(groups))
     if (isRecord(keys))
       for (const [key, value] of Object.entries(keys))
-        entries.set(`${group}/${escapePointer(key)}`, JSON.stringify(value));
+        entries.set(
+          `${group}/${escapeJsonPointerToken(key)}`,
+          JSON.stringify(value),
+        );
   return entries;
+};
+
+/** Convert a keyEntries identifier into a pointer into the key file view. */
+export const keyEntryPointer = (entry: string): string => {
+  const separator = entry.lastIndexOf("/");
+  const group = escapeJsonPointerToken(entry.slice(0, separator));
+  return `/groups/${group}${entry.slice(separator)}`;
 };
 
 const tablesOf = (view: JsonValue): Record<string, JsonValue> =>
@@ -245,22 +278,17 @@ const unreadTables = (view: JsonValue): string[] =>
     .filter(([, table]) => isRecord(table) && typeof table.error === "string")
     .map(([name]) => name);
 
-/** A nullable SQLite primary key cannot identify a row on its own. */
-export const sqliteRowIdentity = (
+/** Resolve primary-key columns once. A nullable key cannot identify a row. */
+export const sqliteRowKey = (
   columns: readonly JsonValue[],
   key: readonly JsonValue[],
-  row: readonly JsonValue[],
-): { value: string; keyed: boolean } => {
+) => {
   const indexes = key.map((column) => columns.indexOf(column));
-  const keyed =
-    indexes.length > 0 &&
-    indexes.every(
-      (index) => index >= 0 && row[index] !== null && row[index] !== undefined,
-    );
-  return {
-    value: JSON.stringify(keyed ? indexes.map((index) => row[index]) : row),
-    keyed,
-  };
+  if (indexes.length === 0 || indexes.includes(-1)) return () => undefined;
+  return (row: readonly JsonValue[]): string | undefined =>
+    indexes.every((index) => row[index] !== null && row[index] !== undefined)
+      ? JSON.stringify(indexes.map((index) => row[index]))
+      : undefined;
 };
 
 /**
@@ -279,16 +307,18 @@ const rowEntries = (
     const keyColumns = Array.isArray(table.primary_key)
       ? table.primary_key
       : [];
+    const keyOf = sqliteRowKey(columns, keyColumns);
     const seen = new Map<string, number>();
     for (const row of table.rows) {
       if (!Array.isArray(row)) continue;
-      const identity = sqliteRowIdentity(columns, keyColumns, row).value;
+      const value = JSON.stringify(row);
       // Rows without a key are compared as a multiset of whole rows.
+      const identity = keyOf(row) ?? value;
       const occurrence = seen.get(identity) ?? 0;
       seen.set(identity, occurrence + 1);
       entries.set(
         `${name}:${identity}${occurrence === 0 ? "" : `#${String(occurrence)}`}`,
-        JSON.stringify(row),
+        value,
       );
     }
   }
@@ -307,13 +337,22 @@ const truncatedView = (view: JsonValue): boolean => {
   );
 };
 
-/** Describe how one state file changed between two readable versions. */
+/**
+ * Describe how one state file changed between two readable versions. With
+ * `named`, XML members are listed by the selectors naming them, as a check
+ * names them, and by position only where nothing names them or where only
+ * their order changed, which no selector shows.
+ */
 export const diffStateViews = (
   format: DesktopStateFormat,
   before: JsonValue,
   after: JsonValue,
+  options: { readonly named?: boolean } = {},
 ): DesktopStateDifference => {
-  const difference = compareViews(format, before, after);
+  const difference =
+    (format === "xml" || format === "json") && options.named === true
+      ? namedOrPositional(before, after, format)
+      : compareViews(format, before, after);
   // Only REA's own readers write coverage flags; JSON and key files are data.
   const flagged = format === "text" || format === "xml" || format === "sqlite";
   const partial =
@@ -321,6 +360,21 @@ export const diffStateViews = (
       ? zipLeavesOut(before) || zipLeavesOut(after)
       : flagged && (truncatedView(before) || truncatedView(after));
   return partial ? { ...difference, complete: false } : difference;
+};
+
+/** An XML change keyed by selector, or by position when keying shows none, as when siblings only moved. */
+const namedOrPositional = (
+  before: JsonValue,
+  after: JsonValue,
+  format: "xml" | "json",
+): DesktopStateDifference => {
+  const named = compareTrees(before, after, {
+    keyed: true,
+    format: () => format,
+  });
+  return named.added_count + named.removed_count + named.changed_count > 0
+    ? named
+    : compareTrees(before, after);
 };
 
 const compareViews = (
@@ -335,7 +389,10 @@ const compareViews = (
     case "xml":
       return compareTrees(before, after);
     case "zip":
-      return compareTrees(before, after, { keyed: true });
+      return compareTrees(before, after, {
+        keyed: true,
+        format: archiveFormat(after, before),
+      });
     case "keyfile":
     case "dconf":
       return compareMaps("keys", keyEntries(before), keyEntries(after));
@@ -359,5 +416,15 @@ const compareViews = (
 export const diffNamedMembers = (
   before: JsonValue,
   after: JsonValue,
+  format: "json" | "xml" | "zip" = "xml",
 ): DesktopStateDifference =>
-  compareTrees(before, after, { keyed: true, outermost: true });
+  compareTrees(before, after, {
+    keyed: true,
+    outermost: true,
+    format: format === "zip" ? archiveFormat(after, before) : () => format,
+  });
+
+const archiveFormat =
+  (after: JsonValue, before: JsonValue) =>
+  (pointer: string, older: boolean): string | undefined =>
+    zipEntryFormatAt(older ? before : after, pointer);

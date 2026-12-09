@@ -1,11 +1,11 @@
+import { unknownTarget } from "./targetIdentity.js";
 import { expect, it } from "vitest";
 
 import { createEvidence, type Evidence } from "./evidence.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
 import {
   completeReconstructionCoverageFixture,
-  assertReconstructionCoverageEvaluation,
-  RECONSTRUCTION_COVERAGE_NOW,
+  assertReconstructionCoverageEvaluation as evaluate,
   reconstructionCoverageDataFixture,
   reconstructionVerifierContractFixture,
 } from "./reconstructionCoverage.fixture.js";
@@ -16,7 +16,7 @@ const proof = (
   confidence: Evidence["confidence"],
 ) =>
   createEvidence(
-    undefined,
+    unknownTarget("not-observed"),
     { id: "proof-test", name: "Proof fixture", version: "1" },
     {
       operation: "verify",
@@ -75,13 +75,6 @@ const withPackageProof = (
     })),
   });
 };
-
-const evaluate = (coverage: ReconstructionCoverageData) =>
-  assertReconstructionCoverageEvaluation(
-    coverage,
-    "replacement.cli",
-    RECONSTRUCTION_COVERAGE_NOW,
-  );
 
 it.each([
   ["analyst-inference", "inferred"],

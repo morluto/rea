@@ -1,6 +1,7 @@
 import { err, ok, type Result } from "../result.js";
-
-const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+import { decodeStrictUtf8 } from "../strictUtf8.js";
+import { invariantViolation } from "../internalInvariant.js";
+import { splitsSurrogatePair } from "../../kernel/hasUnpairedSurrogate.js";
 
 export interface DecodedMarshalUtf8 {
   readonly text: string;
@@ -11,14 +12,7 @@ export interface DecodedMarshalUtf8 {
 /** This span contains valid scalars, or one separately encoded surrogate. */
 const spanPrefixEnd = (text: string, limit: number): number => {
   const end = Math.min(text.length, limit);
-  return end > 0 &&
-    end < text.length &&
-    text.charCodeAt(end - 1) >= 0xd800 &&
-    text.charCodeAt(end - 1) <= 0xdbff &&
-    text.charCodeAt(end) >= 0xdc00 &&
-    text.charCodeAt(end) <= 0xdfff
-    ? end - 1
-    : end;
+  return splitsSurrogatePair(text, end) ? end - 1 : end;
 };
 
 /** CPython marshal uses UTF-8 surrogatepass; all other malformed bytes fail. */
@@ -30,7 +24,7 @@ export const decodeMarshalUtf8 = (
     maximumPrefixUnits !== Infinity &&
     (!Number.isSafeInteger(maximumPrefixUnits) || maximumPrefixUnits < 0)
   )
-    throw new RangeError(
+    throw invariantViolation(
       "Marshal prefix limit must be a nonnegative safe integer.",
     );
   const chunks: string[] = [];
@@ -63,7 +57,7 @@ export const decodeMarshalUtf8 = (
         continue;
       // Only ED A0..BF 80..BF encodes a surrogate. The fatal decoder owns
       // every unchanged span, including incomplete scalars on either side.
-      append(UTF8.decode(bytes.subarray(start, offset)));
+      append(decodeStrictUtf8(bytes.subarray(start, offset), "preserve"));
       append(
         String.fromCharCode(0xd000 | ((second & 0x3f) << 6) | (third & 0x3f)),
       );
@@ -71,10 +65,10 @@ export const decodeMarshalUtf8 = (
       offset += 2;
     }
     if (start === 0) {
-      const text = UTF8.decode(bytes);
+      const text = decodeStrictUtf8(bytes, "preserve");
       return ok({ text, prefixEnd: spanPrefixEnd(text, maximumPrefixUnits) });
     }
-    append(UTF8.decode(bytes.subarray(start)));
+    append(decodeStrictUtf8(bytes.subarray(start), "preserve"));
     return ok({ text: chunks.join(""), prefixEnd });
   } catch (cause: unknown) {
     if (cause instanceof TypeError)

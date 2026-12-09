@@ -3,15 +3,16 @@ import { javascriptSourceRangeKey } from "../../domain/javascript/javascriptSour
 import type { ElectronNativeAddonBindingFinding } from "../../domain/javascript/electronStaticAnalysisTypes.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import {
+  artifactLocalIdentity,
   javascriptAnalysisCoverage,
   type JavaScriptArtifactGraphContext,
   type JavaScriptArtifactGraphCoverage,
 } from "./JavaScriptArtifactGraphContext.js";
-import { astObservationEvidence } from "./JavaScriptArtifactGraphEvidence.js";
 import { compositeKey } from "../../domain/unicodeCodePointOrder.js";
 import { javascriptDisplayText } from "../../domain/javascript/javascriptAstValues.js";
 import {
   addElectronInferenceEdge,
+  electronFindingEvidence,
   electronFindingSourceNode,
   electronObservationIdentity,
 } from "./ElectronBoundaryGraphContext.js";
@@ -38,22 +39,20 @@ export const addElectronNativeBoundaries = (
 
 const addNativeBinding = (input: NativeBindingInput): void => {
   const { context, file, value, coverage } = input;
-  const source = electronFindingSourceNode(
-    context,
-    file,
-    value.module_key,
-    value.module_runtime,
-  );
+  const source = electronFindingSourceNode(context, file, value);
   if (source === undefined) return;
-  const resolved = resolveArtifactPathByContext({
-    declaredPath: value.specifier,
-    sourcePath: file.path,
-    context: "module-specifier",
-    files: context.filesByPath,
-    jsonDocuments: context.analysis.jsonDocuments,
-    directoryPaths: context.directoryPaths,
-    moduleKind: value.module_kind,
-  }).resolved_path;
+  const resolved =
+    value.loader_authority === "candidate"
+      ? null
+      : resolveArtifactPathByContext({
+          declaredPath: value.specifier,
+          sourcePath: file.path,
+          context: "module-specifier",
+          files: context.filesByPath,
+          jsonDocuments: context.analysis.jsonDocuments,
+          directoryPaths: context.directoryPaths,
+          moduleKind: value.module_kind,
+        }).resolved_path;
   // Extension probing can resolve `./addon.node` to `addon.node.js`; only a
   // native-addon artifact can expose the requested binding.
   const addon =
@@ -61,21 +60,29 @@ const addNativeBinding = (input: NativeBindingInput): void => {
     context.filesByPath.get(resolved)?.kind !== "native-addon"
       ? undefined
       : context.fileNodes.get(resolved);
+  const bindingKey = compositeKey([
+    file.path,
+    value.specifier,
+    value.binding_kind,
+    value.members,
+    value.namespace_access ?? null,
+    value.dynamic_member_access ?? null,
+    javascriptSourceRangeKey(value.location),
+  ]);
   const binding = context.accumulator.addNode({
     kind: "native-export",
-    identity: electronObservationIdentity(
-      context,
-      "javascript-requested-native-export",
-      compositeKey([
-        file.path,
-        value.specifier,
-        value.binding_kind,
-        value.members,
-        value.namespace_access ?? null,
-        value.dynamic_member_access ?? null,
-        javascriptSourceRangeKey(value.location),
-      ]),
-    ),
+    identity:
+      value.loader_authority === "candidate"
+        ? artifactLocalIdentity(
+            file.sha256,
+            "javascript-requested-native-export",
+            bindingKey,
+          )
+        : electronObservationIdentity(
+            context,
+            "javascript-requested-native-export",
+            bindingKey,
+          ),
     observations: [
       {
         label:
@@ -89,17 +96,23 @@ const addNativeBinding = (input: NativeBindingInput): void => {
           dynamic_member_access: value.dynamic_member_access ?? null,
           resolved_path: resolved,
           native_export_verification: "not-performed",
+          ...(value.loader_authority === "candidate"
+            ? { loader_authority: "candidate" }
+            : {}),
         },
-        evidence: astObservationEvidence({
-          sha256: file.sha256,
-          path: file.path,
-          range: value.location,
-          operation: "observe-native-addon-binding",
-          coverage,
-          limitations: [
-            "JavaScript syntax identifies requested member names; it does not prove that the native binary exports or implements them.",
-          ],
-        }),
+        evidence: electronFindingEvidence(
+          {
+            sha256: file.sha256,
+            path: file.path,
+            range: value.location,
+            operation: "observe-native-addon-binding",
+            coverage,
+            limitations: [
+              "JavaScript syntax identifies requested member names; it does not prove that the native binary exports or implements them.",
+            ],
+          },
+          value.loader_authority,
+        ),
       },
     ],
   });
@@ -111,6 +124,7 @@ const addNativeBinding = (input: NativeBindingInput): void => {
     coverage,
     relation: value.binding_kind === "re-export" ? "exposes" : "imports",
     operation: "map-native-addon-binding",
+    loaderAuthority: value.loader_authority,
     properties: {
       specifier: value.specifier,
       binding_kind: value.binding_kind,

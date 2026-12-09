@@ -1,42 +1,24 @@
 import { randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { crc32, deflateSync } from "node:zlib";
+import { deflateSync } from "node:zlib";
 
 import { describe, expect } from "vitest";
 
 import { createWebScreenshotArtifact } from "../../../src/domain/webScreenshot.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { pngChunk, pngFromIdat } from "../../fixtures/pngChunk.js";
 
-const INTEGRATION_TEST_TIMEOUT_MS = 60_000;
 // Linux limits one argument to 128 KiB and macOS all arguments to 1 MiB.
 const COMMAND_LINE_LIMIT_BYTES = 1024 * 1024;
 
-const pngChunk = (type: string, data: Buffer): Buffer => {
-  const typed = Buffer.concat([Buffer.from(type, "latin1"), data]);
-  const length = Buffer.alloc(4);
-  length.writeUInt32BE(data.length);
-  const checksum = Buffer.alloc(4);
-  checksum.writeUInt32BE(crc32(typed));
-  return Buffer.concat([length, typed, checksum]);
-};
-
 /** An incompressible RGB PNG whose artifact JSON exceeds command-line limits. */
 const noisePng = (width: number, height: number): Buffer => {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header.set([8, 2, 0, 0, 0], 8);
   const rows = Array.from({ length: height }, () =>
     Buffer.concat([Buffer.of(0), randomBytes(width * 3)]),
   );
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    pngChunk("IHDR", header),
-    pngChunk("IDAT", deflateSync(Buffer.concat(rows))),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
+  return pngFromIdat(width, height, 2, deflateSync(Buffer.concat(rows)));
 };
 
 describe("browser comparison JSON file inputs", () => {
@@ -66,7 +48,6 @@ describe("browser comparison JSON file inputs", () => {
         normalized_result: { status: "identical", changed_pixels: 0 },
       });
     },
-    INTEGRATION_TEST_TIMEOUT_MS,
   );
 
   cliTest(
@@ -88,21 +69,52 @@ describe("browser comparison JSON file inputs", () => {
       });
       expect(invalidArtifact.exitCode, invalidArtifact.stderr).toBe(1);
       expect(invalidArtifact.signal).toBeNull();
+      // The contract refuses the decoded artifact before analysis.
       expect(invalidArtifact.json).toMatchObject({
-        error: "Browser observation failed",
         code: "invalid_request",
         details: {
           operation: "compare_web_screenshots",
           issues: [
             {
-              path: ["before"],
+              path: ["beforeJson"],
               message: "Screenshot artifact digest or size mismatch",
             },
           ],
         },
       });
     },
-    INTEGRATION_TEST_TIMEOUT_MS,
+  );
+
+  cliTest(
+    "refuses inline text that is not JSON under its CLI key and keeps a missing file's own failure",
+    async ({ cli }) => {
+      const root = await createTestTempDirectory("rea-screenshot-json-");
+      const valid = JSON.stringify(createWebScreenshotArtifact(noisePng(2, 2)));
+      const malformed = await cli.run({
+        arguments: ["compare-web-screenshots", valid, "{", "--json"],
+        environment: process.env,
+      });
+      expect(malformed.exitCode, malformed.stderr).toBe(1);
+      expect(malformed.json).toMatchObject({
+        code: "invalid_request",
+        details: {
+          operation: "compare_web_screenshots",
+          issues: [
+            expect.objectContaining({
+              path: ["afterJson"],
+              reason: "invalid_format",
+            }),
+          ],
+        },
+      });
+      const missing = join(root, "missing.json");
+      const absent = await cli.run({
+        arguments: ["compare-web-screenshots", missing, valid, "--json"],
+        environment: process.env,
+      });
+      expect(absent.exitCode, absent.stderr).toBe(1);
+      expect(absent.json).toMatchObject({ input_path: missing });
+    },
   );
 
   cliTest(
@@ -110,7 +122,6 @@ describe("browser comparison JSON file inputs", () => {
     async ({ cli }) => {
       await assertPngInputErrorProjections(cli);
     },
-    INTEGRATION_TEST_TIMEOUT_MS,
   );
 
   cliTest(
@@ -140,7 +151,6 @@ describe("browser comparison JSON file inputs", () => {
         input_reason: "read-failed",
       });
     },
-    INTEGRATION_TEST_TIMEOUT_MS,
   );
 });
 
@@ -197,18 +207,9 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
     },
   });
 
-  const grayscaleHeader = Buffer.alloc(13);
-  grayscaleHeader.writeUInt32BE(1, 0);
-  grayscaleHeader.writeUInt32BE(1, 4);
-  grayscaleHeader.set([8, 0, 0, 0, 0], 8);
   const grayscale = JSON.stringify(
     createWebScreenshotArtifact(
-      Buffer.concat([
-        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-        pngChunk("IHDR", grayscaleHeader),
-        pngChunk("IDAT", deflateSync(Buffer.from([0, 30]))),
-        pngChunk("IEND", Buffer.alloc(0)),
-      ]),
+      pngFromIdat(1, 1, 0, deflateSync(Buffer.from([0, 30]))),
     ),
   );
   const unsupportedPng = await cli.run({
@@ -254,7 +255,7 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
       resource: "memory",
       reported_limits: {
         maximum_working_memory_bytes: 256 * 1024 * 1024,
-        estimated_working_memory_bytes: "34359738499",
+        estimated_working_memory_bytes: "25769803911",
         before_dimensions: { width: 0x7fffffff, height: 1 },
         after_dimensions: { width: 0x7fffffff, height: 1 },
       },

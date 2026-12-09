@@ -1,48 +1,26 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import {
+  createKeyedArchiveLeafBundle,
+  inspectKeyedArchiveLeafBundle as inspect,
+  keyedArchiveLeafPath as selectedPath,
+} from "./KeyedArchiveReader.fixture.js";
 import { join } from "node:path";
 
-import { build } from "plist";
 import { describe, expect, it, vi } from "vitest";
 
 import {
   ArtifactReaderFailure,
   type ArtifactEntry,
-} from "../ArtifactReader.js";
+} from "../../resources/ArtifactReader.js";
+import { AnalysisAccessDeniedError } from "../../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import {
   DirectoryArtifactEntryAccessDenied,
   DirectoryArtifactReader,
   DirectoryArtifactRootFailure,
-} from "../DirectoryArtifactReader.js";
-import { inspectBundleKeyedArchive } from "./KeyedArchiveReader.js";
-import { AnalysisAccessDeniedError } from "../../domain/analysisErrorCore.js";
-import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+} from "../../resources/index.js";
 
-const archive = build({
-  $archiver: "NSKeyedArchiver",
-  $version: 100000,
-  $objects: ["$null", "leaf"],
-  $top: { root: { CF$UID: 1 } },
-});
-const selectedPath = "Contents/Resources/Model.plist";
-
-const bundle = async () => {
-  const root = await createTestTempDirectory("rea-keyed-access-denied-");
-  await mkdir(join(root, "Contents", "Resources"), { recursive: true });
-  await writeFile(
-    join(root, "Contents", "Resources", "Model.plist"),
-    Buffer.from(archive),
-  );
-  return root;
-};
-
-const inspect = (bundlePath: string) =>
-  inspectBundleKeyedArchive({
-    bundlePath,
-    targetSha256: "a".repeat(64),
-    parameters: { path: selectedPath },
-    platform: "darwin",
-  });
+const bundle = async () =>
+  (await createKeyedArchiveLeafBundle("rea-keyed-access-denied-")).root;
 
 /** Replace the selected entry's real open with the refusal under test. */
 const refuseSelectedOpen = (refusal: (entry: ArtifactEntry) => Error) => {

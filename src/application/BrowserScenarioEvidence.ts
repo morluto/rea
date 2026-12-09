@@ -1,30 +1,30 @@
+import { unknownTarget } from "../domain/targetIdentity.js";
+import { isDeepStrictEqual } from "node:util";
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
-import type { ProviderIdentity } from "./AnalysisProvider.js";
-import type { BrowserScenario } from "../domain/browserScenario.js";
+import type { ProviderIdentity } from "../ports/AnalysisProvider.js";
+import {
+  scenarioWithRedactedLiteralCredentials,
+  type BrowserScenario,
+} from "../domain/browserScenario.js";
 import type { BrowserScenarioCapture } from "../domain/browserScenarioCapture.js";
 import {
   createEvidence,
   type Evidence,
   type EvidenceObservation,
 } from "../domain/evidence.js";
-import { jsonObjectSchema } from "../domain/jsonValue.js";
+import { jsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 
-/** A step as Evidence records it: a request step leaves out an empty `save`, so a scenario that saves nothing records and hashes as it did before saved values existed. */
-const recordedAction = (
-  action: BrowserScenario["actions"][number],
-): Record<string, unknown> => {
-  if (action.action !== "request" || action.save.length > 0) return action;
-  const { save, ...rest } = action;
-  return rest;
-};
+/** The own JSON capture and the facts admitted by its named output contract. */
+export interface BrowserScenarioEvidenceReport {
+  readonly source: JsonValue;
+  readonly facts: BrowserScenarioCapture;
+}
 
+/** Recorded parameters and their digest never contain redacted literal credentials. */
 const browserScenarioParameters = (
   scenario: BrowserScenario,
 ): EvidenceObservation["parameters"] => {
-  const recorded = {
-    ...scenario,
-    actions: scenario.actions.map(recordedAction),
-  };
+  const recorded = scenarioWithRedactedLiteralCredentials(scenario);
   return {
     ...jsonObjectSchema.parse(recorded),
     scenario_sha256: digestCanonicalValue(recorded, "Browser scenario"),
@@ -34,14 +34,16 @@ const browserScenarioParameters = (
 /** Create Evidence without retaining resolved scenario secret values. */
 export const createBrowserScenarioEvidence = (
   scenario: BrowserScenario,
-  capture: BrowserScenarioCapture,
+  report: BrowserScenarioEvidenceReport,
   provider: ProviderIdentity,
-): Evidence =>
-  createEvidence(undefined, provider, {
+): Evidence => {
+  const capture = report.facts;
+  return createEvidence(unknownTarget("not-observed"), provider, {
     predicateType: "rea.browser-scenario-capture",
     operation: "capture_browser_scenario",
     parameters: browserScenarioParameters(scenario),
     result: capture,
+    rawResult: isDeepStrictEqual(report.source, capture) ? null : report.source,
     confidence: "observed",
     authority: "controlled-replay",
     environment: {
@@ -58,3 +60,4 @@ export const createBrowserScenarioEvidence = (
       "Browser host platform and architecture were not observed.",
     ],
   });
+};

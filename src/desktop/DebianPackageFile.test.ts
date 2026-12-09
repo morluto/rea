@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -22,10 +22,17 @@ const INSTALLED: DesktopPackage = {
 
 const BYTES = "!<arch>\ndebian-binary\n";
 
-/** A package file on disk and a runner that answers dpkg-deb with `reply`, recording each call. */
+/** `dpkg-query -W` on a host where libgl1-mesa-glx is gone and libgl1 provides nothing extra. */
+const INSTALLED_PACKAGES = {
+  stdout: "libc6\tinstalled\t\nlibgl1\tinstalled\t\ndpkg\tinstalled\t\n",
+  exitCode: 0,
+} as const;
+
+/** A package file on disk and a runner that answers dpkg-deb with `reply` and dpkg-query with `packages`, recording each call. */
 const inspect = async (
   reply: QueryOutcome,
   installed: DesktopPackage = INSTALLED,
+  packages: QueryOutcome = INSTALLED_PACKAGES,
 ) => {
   const folder = await createTestTempDirectory("desktop-deb-");
   const path = join(folder, "varicad2026-en_2.03_amd64.deb");
@@ -34,9 +41,12 @@ const inspect = async (
   const facts = await inspectPackageFile(
     path,
     installed,
-    async (command, argv) => {
+    async (command, argv, _signal, options) => {
       calls.push([command, ...argv]);
-      return reply;
+      const answer = command === "dpkg-query" ? packages : reply;
+      return typeof answer === "object" && !options?.preserveStdoutBytes
+        ? { stdout: answer.stdout, exitCode: answer.exitCode }
+        : answer;
     },
     undefined,
   );
@@ -61,6 +71,11 @@ describe("inspectPackageFile", () => {
         "Depends",
         "Pre-Depends",
       ],
+      [
+        "dpkg-query",
+        "-W",
+        "-f=${Package}\\t${db:Status-Status}\\t${Provides}\\n",
+      ],
     ]);
     expect(facts).toEqual({
       package_file: {
@@ -72,7 +87,86 @@ describe("inspectPackageFile", () => {
         architecture: "amd64",
         depends: expect.arrayContaining(["libgl1 | libgl1-mesa-glx"]),
         pre_depends: ["dpkg (>= 1.15.6)"],
+        dependency_providers: {},
       },
+    });
+  });
+
+  it("records the installed packages that provide a dependency the host has no package of", async () => {
+    const { facts } = await inspect(
+      {
+        stdout: [
+          "Package: google-chrome-stable",
+          "Version: 1:2.03-1",
+          "Architecture: amd64",
+          "Depends: libasound2 (>= 1.0.17), libc6 (>= 2.17)",
+          "",
+        ].join("\n"),
+        exitCode: 0,
+      },
+      { ...INSTALLED, name: "google-chrome-stable" },
+      {
+        stdout:
+          "libasound2t64\tinstalled\tlibasound2 (= 1.2.11-1build2)\nlibc6\tinstalled\t\n",
+        exitCode: 0,
+      },
+    );
+
+    expect(facts.package_file).toMatchObject({
+      depends: ["libasound2 (>= 1.0.17)", "libc6 (>= 2.17)"],
+      dependency_providers: { libasound2: ["libasound2t64"] },
+    });
+  });
+
+  it("records why the providers are unknown when dpkg-query cannot say, keeping the file", async () => {
+    const reasons = [];
+    for (const packages of [
+      "missing",
+      { stdout: "", exitCode: 2 },
+      { stdout: "libc6 installed\n", exitCode: 0 },
+    ] as const) {
+      const { facts } = await inspect(
+        { stdout: DPKG_DEB_OUTPUT, exitCode: 0 },
+        INSTALLED,
+        packages,
+      );
+      expect(facts.package_file).toMatchObject({ package: "varicad2026-en" });
+      expect(facts.package_file?.dependency_providers).toBeUndefined();
+      reasons.push(facts.package_file?.dependency_providers_reason);
+    }
+
+    const consequence =
+      "so a dependency the host had no package of is installed by its own name, which apt refuses when it is virtual";
+    expect(reasons).toEqual([
+      `dpkg-query is not installed, ${consequence}`,
+      `dpkg-query could not list the installed packages, ${consequence}`,
+      `dpkg-query listed installed packages REA could not read, ${consequence}`,
+    ]);
+  });
+
+  it("withholds package-file evidence for undecodable control fields", async () => {
+    const stdoutBuffer = Buffer.concat([
+      Buffer.from(DPKG_DEB_OUTPUT.trimEnd()),
+      Buffer.from([0xff, 0x0a]),
+    ]);
+    const invalid = await inspect({
+      stdout: stdoutBuffer.toString("utf8"),
+      stdoutBuffer,
+      exitCode: 0,
+    });
+    expect(invalid.facts).toEqual({
+      package_file_reason: `dpkg-deb returned invalid UTF-8 in the control fields of ${invalid.path}`,
+    });
+
+    const valid = await inspect({
+      stdout: "",
+      stdoutBuffer: Buffer.from(DPKG_DEB_OUTPUT),
+      exitCode: 0,
+    });
+    expect(valid.facts.package_file).toMatchObject({
+      package: INSTALLED.name,
+      version: INSTALLED.version,
+      architecture: INSTALLED.architecture,
     });
   });
 
@@ -122,6 +216,34 @@ describe("inspectPackageFile", () => {
     });
   });
 });
+
+describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "inspectPackageFile when a parent folder denies the check",
+  () => {
+    it("says the file could not be checked rather than that it is not a regular file", async () => {
+      const folder = await createTestTempDirectory("desktop-deb-denied-");
+      const blocked = join(folder, "blocked");
+      const path = join(blocked, "notes.deb");
+      await mkdir(blocked);
+      await writeFile(path, BYTES);
+      await chmod(blocked, 0o000);
+      try {
+        const facts = await inspectPackageFile(
+          path,
+          INSTALLED,
+          runHostQuery,
+          undefined,
+        );
+
+        expect(facts).toEqual({
+          package_file_reason: `${path} could not be checked, so it was not read as a file`,
+        });
+      } finally {
+        await chmod(blocked, 0o755);
+      }
+    });
+  },
+);
 
 const hasDpkgDeb =
   (await runHostQuery("dpkg-deb", ["--version"], undefined)) !== "missing";

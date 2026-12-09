@@ -12,18 +12,20 @@ import {
   ghidraInstallationHost,
   sessionEvidence,
 } from "./ghidraMcpHarness.js";
-import { spawn } from "node:child_process";
+import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { fileURLToPath } from "node:url";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
+import { GHIDRA_LITERAL_CANDIDATES_LIMITATION } from "../../../src/ghidra/GhidraLiteralSearch.js";
+import { ghidraProducerIdentity } from "../../../src/ghidra/GhidraProducerIdentity.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import { silentLogger } from "../../../src/logger.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { waitForExit } from "../../support/process/processFixture.js";
 import { GhidraSessionError } from "../../../src/ghidra/GhidraSessionError.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 it("delivers a complete Ghidra inventory within the existing MCP response budget", async () => {
   const items = Array.from({ length: 30_000 }, (_, index) => ({
@@ -42,7 +44,7 @@ it("delivers a complete Ghidra inventory within the existing MCP response budget
   try {
     const reply = await harness.mcp.callTool({
       name: "list_procedures",
-      arguments: {},
+      arguments: { detail: "complete" },
     });
     if (reply.isError) throw new Error(JSON.stringify(reply));
     const evidence = sessionEvidence(harness.session, reply.structuredContent);
@@ -227,13 +229,16 @@ it("projects cancelled byte searches as typed failures without successful partia
 });
 
 it("searches bytes through MCP and the socket bridge with pagination and skipped coverage", async () => {
-  const config = parseConfig({ GHIDRA_INSTALL_DIR: "/fixture/ghidra" });
+  const config = parseConfig({
+    GHIDRA_INSTALL_DIR:
+      process.platform === "win32" ? "C:\\fixture\\ghidra" : "/fixture/ghidra",
+  });
   if (!config.ok) throw config.error;
   const provider = new GhidraProvider(
     config.value,
     silentLogger,
     {},
-    ghidraInstallationHost(),
+    ghidraInstallationHost(process.platform),
     (options) =>
       new GhidraClient({
         ...options,
@@ -243,43 +248,32 @@ it("searches bytes through MCP and the socket bridge with pagination and skipped
           launch: async (launch) => {
             const projectRoot = join(launch.runtimeRoot, "project");
             await mkdir(projectRoot);
-            const child = spawn(
-              process.execPath,
-              [
+            const child = await spawnOwnedProviderProcess({
+              command: process.execPath,
+              arguments: [
                 fileURLToPath(
                   new URL("../../fixtures/fakeGhidra.mjs", import.meta.url),
                 ),
               ],
-              {
-                stdio: ["ignore", "pipe", "pipe"],
-                env: {
-                  ...process.env,
-                  REA_GHIDRA_FIXTURE_CONFIG: JSON.stringify({
-                    endpointPath: launch.endpointPath,
-                    token: launch.token,
-                    runId: launch.runId,
-                    providerVersion: launch.providerVersion,
-                    profileDigest: launch.profileDigest,
-                    targetSha256: launch.targetSha256,
-                    transport: launch.transport,
-                  }),
-                },
+              runId: launch.runId,
+              env: {
+                REA_GHIDRA_FIXTURE_CONFIG: JSON.stringify({
+                  endpointPath: launch.endpointPath,
+                  token: launch.token,
+                  runId: launch.runId,
+                  providerVersion: launch.providerVersion,
+                  profileDigest: launch.profileDigest,
+                  targetSha256: launch.targetSha256,
+                  transport: launch.transport,
+                }),
               },
-            );
+            });
             return ok({
-              process: child,
+              ...child,
               ownsProcessLifetime: true as const,
               projectRoot,
               ghidraLogPath: join(launch.runtimeRoot, "ghidra.log"),
               scriptLogPath: join(launch.runtimeRoot, "script.log"),
-              cleanup: async () => {
-                const signaled =
-                  child.exitCode === null && child.signalCode === null;
-                if (signaled) child.kill("SIGTERM");
-                return (await waitForExit(child, 2000))
-                  ? { cleaned: true as const, signaled }
-                  : { cleaned: false as const, reason: "Fixture did not exit" };
-              },
             });
           },
         },
@@ -292,7 +286,10 @@ it("searches bytes through MCP and the socket bridge with pagination and skipped
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = new Client({ name: "byte-search", version: "1" });
+  const client = new Client(
+    { name: "byte-search", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   try {
@@ -397,8 +394,8 @@ it("retains missing PDB coverage in empty PE name-search Evidence and snapshot r
     expect(reply.isError).not.toBe(true);
     const evidence = sessionEvidence(harness.session, reply.structuredContent);
     expect(evidence.normalized_result).toEqual([]);
-    expect(evidence.analysis_profile?.parameters.pdb_observations).toBe(
-      "program-info-v5",
+    expect(evidence.analysis_profile?.parameters.producer).toEqual(
+      ghidraProducerIdentity(),
     );
     const limitation = evidence.limitations.find((value) =>
       value.includes(pdb.file),
@@ -453,7 +450,7 @@ it("retains defined-string coverage in empty and matching search Evidence", asyn
       );
       expect(evidence.normalized_result).toEqual([]);
       expect(evidence.analysis_profile?.parameters).toMatchObject({
-        string_inventory_evidence: "defined-data-coverage-v1",
+        producer: ghidraProducerIdentity(),
       });
       const coverage = evidence.limitations.find((limitation) =>
         /Only Ghidra-defined string Data.*empty search does not establish/u.test(
@@ -654,7 +651,7 @@ it("returns a procedure once with the exact-entry names its search matched", asy
     ...(matched_aliases === undefined ? {} : { matched_aliases }),
   });
   let output = jsonValueSchema.parse([
-    row("0x1012a0", "audit_alias", ["audit_primary"]),
+    row("0x1012a0", "source_item_alias", ["source_item_primary"]),
   ]);
   const requests: unknown[] = [];
   const harness = await connectGhidraMcp(
@@ -677,44 +674,111 @@ it("returns a procedure once with the exact-entry names its search matched", asy
   try {
     // The bridge owns exact and regex matching over its entry symbols.
     const exact = await search({
-      pattern: "audit_primary",
+      pattern: "source_item_primary",
       case_sensitive: true,
     });
     expect(exact.normalized_result).toEqual(output);
     expect(exact.raw_result).toBeNull();
     expect(exact.analysis_profile?.parameters).toMatchObject({
-      procedure_search: "primary-and-exact-entry-symbol-names-v1",
+      producer: ghidraProducerIdentity(),
     });
 
     // Node owns Unicode folding: the bridge's non-ASCII candidates are kept
     // only when they match, for secondary names as for primary names.
     output = jsonValueSchema.parse([
-      row("0x1012a0", "audit_alias", ["audit_primary", "Äudit_label"]),
-      row("0x101300", "ÄUDIT_only", ["ünrelated"]),
-      row("0x101340", "FUN_00101340", ["AUDİT_x", "AUDIT_label"]),
-      row("0x101380", "Audit_plain"),
+      row("0x1012a0", "source_item_alias", [
+        "source_item_primary",
+        "Śource_item_label",
+      ]),
+      row("0x101300", "ŚOURCE_ITEM_only", ["ünrelated"]),
+      row("0x101340", "FUN_00101340", ["SOURCE_İTEM_x", "SOURCE_ITEM_label"]),
+      row("0x101380", "ſource_item_plain"),
     ]);
-    const folded = await search({ pattern: "audit" });
+    const folded = await search({ pattern: "source_item" });
     expect(folded.normalized_result).toEqual([
-      row("0x1012a0", "audit_alias", ["audit_primary"]),
-      row("0x101340", "FUN_00101340", ["AUDIT_label"]),
-      row("0x101380", "Audit_plain"),
+      row("0x1012a0", "source_item_alias", ["source_item_primary"]),
+      row("0x101340", "FUN_00101340", ["SOURCE_ITEM_label"]),
+      row("0x101380", "ſource_item_plain"),
     ]);
     expect(folded.raw_result).toEqual(output);
+    expect(folded.limitations).toContain(GHIDRA_LITERAL_CANDIDATES_LIMITATION);
+    expect(exact.limitations).not.toContain(
+      GHIDRA_LITERAL_CANDIDATES_LIMITATION,
+    );
     expect(requests).toEqual([
-      expect.objectContaining({ pattern: "audit_primary" }),
-      expect.objectContaining({ pattern: "audit", case_sensitive: false }),
+      expect.objectContaining({ pattern: "source_item_primary" }),
+      expect.objectContaining({
+        pattern: "source_item",
+        case_sensitive: false,
+      }),
     ]);
 
-    // An empty alias list is not a match report.
-    output = jsonValueSchema.parse([row("0x1012a0", "audit_alias", [])]);
-    const malformed = await harness.mcp.callTool({
-      name: "search_procedures",
-      arguments: { pattern: "audit_", mode: "regex" },
+    // The bridge folds ASCII exactly, so its candidates are usually the
+    // matches; an unnarrowed reply is not retained a second time as raw_result.
+    output = jsonValueSchema.parse([
+      row("0x1012a0", "SOURCE_ITEM_alias", ["source_item_primary"]),
+      row("0x101380", "ſource_item_plain"),
+    ]);
+    const unnarrowed = await search({ pattern: "source_item" });
+    expect(unnarrowed.normalized_result).toEqual(output);
+    expect(unnarrowed.raw_result).toBeNull();
+    expect(unnarrowed.limitations).not.toContain(
+      GHIDRA_LITERAL_CANDIDATES_LIMITATION,
+    );
+
+    // Narrowing a secondary name alone keeps every procedure but still makes
+    // the reply differ from the matches, so the candidates are retained.
+    output = jsonValueSchema.parse([
+      row("0x1012a0", "source_item_alias", [
+        "source_item_primary",
+        "Śource_item_label",
+      ]),
+      row("0x101380", "ſource_item_plain"),
+    ]);
+    const aliasNarrowed = await search({ pattern: "source_item" });
+    expect(aliasNarrowed.normalized_result).toEqual([
+      row("0x1012a0", "source_item_alias", ["source_item_primary"]),
+      row("0x101380", "ſource_item_plain"),
+    ]);
+    expect(aliasNarrowed.raw_result).toEqual(output);
+    expect(aliasNarrowed.limitations).toContain(
+      GHIDRA_LITERAL_CANDIDATES_LIMITATION,
+    );
+
+    output = jsonValueSchema.parse([row("0x101380", "ſource_item_plain")]);
+    const regex = await search({
+      pattern: "^ſource_item_plain$",
+      mode: "regex",
     });
-    expect(parseMcpToolError(malformed)).toMatchObject({
-      error: { code: "unreadable_output" },
-    });
+    expect(regex.normalized_result).toEqual(output);
+    expect(regex.raw_result).toBeNull();
+    expect(regex.limitations).not.toContain(
+      GHIDRA_LITERAL_CANDIDATES_LIMITATION,
+    );
+
+    const invalidRows = [
+      {
+        arguments: { pattern: "source_", mode: "regex" },
+        value: row("0x1012a0", "source_item_alias", []),
+      },
+      {
+        arguments: { pattern: "source_item" },
+        value: {
+          ...row("0x101440", "unrelated"),
+          procedure: { external: null },
+        },
+      },
+    ];
+    for (const invalid of invalidRows) {
+      output = jsonValueSchema.parse([invalid.value]);
+      const malformed = await harness.mcp.callTool({
+        name: "search_procedures",
+        arguments: invalid.arguments,
+      });
+      expect(parseMcpToolError(malformed)).toMatchObject({
+        error: { code: "unreadable_output" },
+      });
+    }
   } finally {
     await harness.close();
   }
@@ -766,6 +830,187 @@ it("keeps a namespaced entry name that matched by its leaf spelling", async () =
         JSON.stringify(arguments_),
       ).toEqual(expected);
     }
+  } finally {
+    await harness.close();
+  }
+});
+
+it("refuses a read_bytes length over the per-call ceiling and delivers a full read at it", async () => {
+  // (10 MiB minimum MCP response - 64 KiB envelope reserve) / 4: two hex
+  // characters per byte, in both structuredContent and the text block.
+  const ceiling = 2_605_056;
+  const reads: unknown[] = [];
+  const harness = await connectGhidraMcp(
+    "ghidra-read-bytes-ceiling",
+    (operation, parameters) => {
+      if (operation === "read_bytes") reads.push(parameters);
+      return Promise.resolve(
+        ok(
+          jsonValueSchema.parse({
+            address: "0x401000",
+            requested_bytes: ceiling,
+            returned_bytes: ceiling,
+            bytes_hex: "ab".repeat(ceiling),
+            complete: true,
+          }),
+        ),
+      );
+    },
+  );
+  try {
+    const listed = await harness.mcp.listTools();
+    const tool = listed.tools.find(({ name }) => name === "read_bytes");
+    expect(tool?.description).toContain(
+      "read a longer range as consecutive calls",
+    );
+    const refused = await harness.mcp.callTool({
+      name: "read_bytes",
+      arguments: { address: "0x401000", length: ceiling + 1 },
+    });
+    const { error } = parseMcpToolError(refused);
+    expect(error).toMatchObject({
+      code: "invalid_request",
+      details: { issues: [expect.objectContaining({ path: ["length"] })] },
+    });
+    expect(JSON.stringify(error)).toContain(
+      "read a longer range as consecutive calls",
+    );
+    expect(reads).toEqual([]);
+    // A complete read at the ceiling reaches the provider and is delivered.
+    const atCeiling = await harness.mcp.callTool({
+      name: "read_bytes",
+      arguments: { address: "0x401000", length: ceiling },
+    });
+    expect(
+      atCeiling.isError,
+      JSON.stringify(atCeiling).slice(0, 2000),
+    ).not.toBe(true);
+    expect(reads).toHaveLength(1);
+  } finally {
+    await harness.close();
+  }
+});
+
+it("pages instruction-search matches, retains budget truncation and refuses malformed queries before the bridge", async () => {
+  const match = (address: string) => ({
+    address,
+    procedure: { address: "0x401000", name: "main" },
+    mnemonic: "MOV",
+    operands: ["EAX", "0x5a827999"],
+    bytes: "b899798250",
+    matched_operand: 1,
+    matched_scalar: {
+      unsigned: "0x5a827999",
+      signed: "1518500249",
+      bit_width: 32,
+    },
+  });
+  const page = (matches: ReturnType<typeof match>[], next: string | null) => ({
+    matches,
+    searched: {
+      scope: "program",
+      ranges: [{ start: "0x401000", end: "0x401fff" }],
+      skipped: [{ segment: ".bss", reason: "uninitialized" }],
+      instructions: 4,
+      first: "0x401000",
+      last: "0x401010",
+    },
+    budget: {
+      setting: "ghidra.instruction_search_max_instructions",
+      max_instructions: 4,
+    },
+    truncated: next !== null,
+    complete: next === null,
+    next_cursor: next,
+  });
+  const inputs: unknown[] = [];
+  let output = jsonValueSchema.parse(
+    page([match("0x401004")], "binding:0x401014"),
+  );
+  const harness = await connectGhidraMcp(
+    "instruction-search-projection",
+    (_operation, input) => {
+      inputs.push(input);
+      return Promise.resolve(ok(output));
+    },
+  );
+  try {
+    const first = await harness.mcp.callTool({
+      name: "search_instructions",
+      arguments: { scalar: "0x5a827999" },
+    });
+    expect(first.isError).not.toBe(true);
+    const evidence = sessionEvidence(harness.session, first.structuredContent);
+    expect(evidence.normalized_result).toEqual(output);
+    expect(evidence.normalized_result).toMatchObject({
+      truncated: true,
+      budget: { setting: "ghidra.instruction_search_max_instructions" },
+    });
+    output = jsonValueSchema.parse(page([match("0x401020")], null));
+    const last = await harness.mcp.callTool({
+      name: "search_instructions",
+      arguments: { scalar: "0x5a827999", cursor: "binding:0x401014" },
+    });
+    expect(last.isError).not.toBe(true);
+    expect(inputs).toEqual([
+      {
+        scalar: "0x5a827999",
+        mode: "literal",
+        case_sensitive: false,
+        document: null,
+        limit: 100,
+        max_instructions: 1_000_000,
+      },
+      {
+        scalar: "0x5a827999",
+        mode: "literal",
+        case_sensitive: false,
+        document: null,
+        limit: 100,
+        cursor: "binding:0x401014",
+        max_instructions: 1_000_000,
+      },
+    ]);
+
+    const empty = await harness.mcp.callTool({
+      name: "search_instructions",
+      arguments: { procedure: "main" },
+    });
+    expect(parseMcpToolError(empty)).toMatchObject({
+      error: { code: "invalid_request" },
+    });
+    const misnamed = await harness.mcp.callTool({
+      name: "search_instructions",
+      arguments: { immediate: "0x2a" },
+    });
+    expect(parseMcpToolError(misnamed)).toMatchObject({
+      error: {
+        code: "invalid_request",
+        recovery: {
+          kind: "inspect_input_contract",
+          operation: "search_instructions",
+        },
+        details: {
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              path: ["immediate"],
+              reason: "unknown_argument",
+              expected: "scalar",
+            }),
+          ]),
+        },
+      },
+    });
+    expect(inputs).toHaveLength(2);
+
+    output = jsonValueSchema.parse({ ...page([], null), truncated: true });
+    const malformed = await harness.mcp.callTool({
+      name: "search_instructions",
+      arguments: { mnemonic: "^cpuid$", mode: "regex" },
+    });
+    expect(parseMcpToolError(malformed)).toMatchObject({
+      error: { code: "unreadable_output" },
+    });
   } finally {
     await harness.close();
   }

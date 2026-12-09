@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+import {
+  assertCanonicalOutput,
+  canonicalOutputSchema,
+} from "./lib/canonical-output-schema.mjs";
 import assert from "node:assert/strict";
 import {
   requireMcpEvidenceBundle,
@@ -6,19 +10,25 @@ import {
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
 import { estimateTokenCount } from "tokenx";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, writeFile, readdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { PrivateRuntimeRoot } from "../dist/process/PrivateRuntimeRoot.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
-import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
-import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
+import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "./lib/verifier-fixture.mjs";
+import {
+  assertVerifierCleanupComplete,
+  createVerifierRun,
+  completeVerifierRun,
+} from "./lib/verifier-run.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 if (process.platform !== "linux")
   throw new Error(
@@ -30,20 +40,35 @@ if (!isAbsolute(process.env.REA_SIGROK_COMMAND ?? ""))
   );
 const entrypoint =
   process.argv[2] ?? fileURLToPath(new URL("./rea.mjs", import.meta.url));
+// Read host limits before acquiring the root so a failure cannot leak it.
+const inheritedAddressSpace = (await readFile("/proc/self/limits", "utf8"))
+  .split("\n")
+  .find((line) => line.startsWith("Max address space "))
+  ?.trim()
+  .match(/^Max address space\s+(\S+)\s+(\S+)\s+bytes$/u);
+assert.ok(inheritedAddressSpace);
+const expectedAddressSpace = Math.min(
+  1073741824,
+  ...inheritedAddressSpace
+    .slice(1)
+    .map((value) => (value === "unlimited" ? Infinity : Number(value))),
+);
 const run = createVerifierRun();
-const root = await PrivateRuntimeRoot.create({
+const commands = await createVerifierCommands();
+const root = await VerifierFixture.open({
   prefix: "rea-signal-verifier-",
 });
 const path = join(root.path, "recording with spaces.vcd");
 const pagedPath = join(root.path, "paged.vcd");
-const execute = promisify(execFile);
 const environment = {
   ...process.env,
   TMPDIR: root.path,
   TMP: root.path,
   TEMP: root.path,
 };
-const client = new Client({ name: "signal-recording-verifier", version: "1" });
+const client = completeEvidenceClient(
+  new Client({ name: "signal-recording-verifier", version: "1" }),
+);
 // Real sigrok refusals of an unknown decoder ID must name the caller's field.
 const assertRejectedSelector = (
   response,
@@ -67,55 +92,81 @@ const transport = new StdioClientTransport({
   env: environment,
   stderr: "pipe",
 });
-// Independently synthesize 9600-baud 8N1 samples at 1 MHz: bytes 52 45 41.
-const lines = [
-  "$timescale 1 us $end",
-  "$scope module logic $end",
-  "$var wire 1 ! RX $end",
-  "$upscope $end",
-  "$enddefinitions $end",
-  "#0",
-  "1!",
-];
-let tick = 1000;
-for (const byte of Buffer.from("REA")) {
-  for (const bit of [
-    0,
-    ...Array.from({ length: 8 }, (_, i) => (byte >> i) & 1),
-    1,
-  ]) {
-    lines.push(`#${tick}`, `${bit}!`);
-    tick += 104;
+// The MCP server child reads files under the root until it has exited.
+root.releaseAfter(() => client.close());
+root.releaseAfter(() => transport.close());
+root.releaseAfter(() => commands.close());
+let verifier;
+root.releaseAfter(async () => {
+  verifier = await completeVerifierRun(run);
+  assertVerifierCleanupComplete(verifier.process_lineage);
+});
+// Independently synthesize 9600-baud 8N1 samples at 1 MHz.
+const uartRecording = (bytes) => {
+  const lines = [
+    "$timescale 1 us $end",
+    "$scope module logic $end",
+    "$var wire 1 ! RX $end",
+    "$upscope $end",
+    "$enddefinitions $end",
+    "#0",
+    "1!",
+  ];
+  let tick = 1000;
+  for (const byte of bytes) {
+    for (const bit of [
+      0,
+      ...Array.from({ length: 8 }, (_, i) => (byte >> i) & 1),
+      1,
+    ]) {
+      lines.push(`#${tick}`, `${bit}!`);
+      tick += 104;
+    }
+    tick += 208;
   }
-  tick += 208;
-}
-lines.push(`#${tick + 1000}`, "1!");
-const source = lines.join("\n") + "\n";
+  lines.push(`#${tick + 1000}`, "1!");
+  return lines.join("\n") + "\n";
+};
+const assertDecodeCliEvidence = async (input, evidence) => {
+  const flags = Object.entries(input)
+    .filter(([key]) => key !== "path")
+    .flatMap(([key, value]) =>
+      key === "line_limit" && value === null
+        ? ["--all_lines"]
+        : [`--${key}`, String(value)],
+    );
+  const { stdout } = await commands.exec(
+    process.execPath,
+    [
+      entrypoint,
+      "decode-signal-recording",
+      input.path,
+      ...flags,
+      "--format",
+      "json",
+    ],
+    { env: environment, timeout: 60000, maxBuffer: 16 * 1024 * 1024 },
+  );
+  assert.equal(
+    parseEvidence(JSON.parse(stdout)).evidence_id,
+    evidence.evidence_id,
+  );
+};
+
+const source = uartRecording(Buffer.from("REA"));
 let cases = 0;
 const discoveryMeasurements = [];
-const inheritedAddressSpace = (await readFile("/proc/self/limits", "utf8"))
-  .split("\n")
-  .find((line) => line.startsWith("Max address space "))
-  ?.trim()
-  .match(/^Max address space\s+(\S+)\s+(\S+)\s+bytes$/u);
-assert.ok(inheritedAddressSpace);
-const expectedAddressSpace = Math.min(
-  1073741824,
-  ...inheritedAddressSpace
-    .slice(1)
-    .map((value) => (value === "unlimited" ? Infinity : Number(value))),
-);
 
-await withVerifierCleanup(async () => {
+await withVerifierFixture(root, async () => {
   await writeFile(path, source);
   await client.connect(transport);
   const advertised = (await client.listTools()).tools.find(
     ({ name }) => name === "decode_signal_recording",
   );
-  assert.ok(advertised?.outputSchema);
+  assert.ok(advertised);
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   assert.ok(ajv.validateSchema(advertised.inputSchema));
-  assert.ok(ajv.validateSchema(advertised.outputSchema));
+  assert.ok(ajv.validateSchema(canonicalOutputSchema(advertised.name)));
   for (const extra of [
     { input_format: "vcd", annotations: "uart=rx-data" },
     {},
@@ -125,10 +176,7 @@ await withVerifierCleanup(async () => {
       name: advertised.name,
       arguments: input,
     });
-    assert.ok(
-      ajv.validate(advertised.outputSchema, response.structuredContent),
-      JSON.stringify(ajv.errors),
-    );
+    assertCanonicalOutput(ajv, advertised, response);
     const evidence = parseEvidence(
       requireMcpOutput(response, "decode_signal_recording"),
     );
@@ -155,26 +203,7 @@ await withVerifierCleanup(async () => {
       ),
     );
     assert.equal(report.diagnostics, "");
-    const flags = Object.entries(input)
-      .filter(([key]) => key !== "path")
-      .flatMap(([key, value]) => [`--${key}`, value]);
-    const cli = JSON.parse(
-      (
-        await execute(
-          process.execPath,
-          [
-            entrypoint,
-            "decode-signal-recording",
-            path,
-            ...flags,
-            "--format",
-            "json",
-          ],
-          { env: environment, timeout: 60000, maxBuffer: 16 * 1024 * 1024 },
-        )
-      ).stdout,
-    );
-    assert.equal(parseEvidence(cli).evidence_id, evidence.evidence_id);
+    await assertDecodeCliEvidence(input, evidence);
     const bundle = requireMcpEvidenceBundle(
       await client.callTool({
         name: "get_evidence_bundle",
@@ -209,21 +238,7 @@ await withVerifierCleanup(async () => {
   );
   assert.match(channelError.details.captured_output.stdout, /uart-1:/u);
   cases++;
-  const pagedLines = lines.slice(0, 7);
-  let pagedTick = 1000;
-  for (const byte of Array.from({ length: 120 }, (_, i) => i)) {
-    for (const bit of [
-      0,
-      ...Array.from({ length: 8 }, (_, i) => (byte >> i) & 1),
-      1,
-    ]) {
-      pagedLines.push(`#${pagedTick}`, `${bit}!`);
-      pagedTick += 104;
-    }
-    pagedTick += 208;
-  }
-  pagedLines.push(`#${pagedTick + 1000}`, "1!");
-  const pagedSource = pagedLines.join("\n") + "\n";
+  const pagedSource = uartRecording(Array.from({ length: 120 }, (_, i) => i));
   await writeFile(pagedPath, pagedSource);
   for (const [options, first, count] of [
     [{}, 0, 50],
@@ -241,10 +256,7 @@ await withVerifierCleanup(async () => {
       name: advertised.name,
       arguments: input,
     });
-    assert.ok(
-      ajv.validate(advertised.outputSchema, response.structuredContent),
-      JSON.stringify(ajv.errors),
-    );
+    assertCanonicalOutput(ajv, advertised, response);
     const evidence = parseEvidence(
       requireMcpOutput(response, "decode_signal_recording"),
     );
@@ -266,30 +278,7 @@ await withVerifierCleanup(async () => {
       observed,
       Array.from({ length: count }, (_, i) => first + i),
     );
-    const flags = Object.entries(input)
-      .filter(([key]) => key !== "path")
-      .flatMap(([key, value]) =>
-        key === "line_limit" && value === null
-          ? ["--all_lines"]
-          : [`--${key}`, String(value)],
-      );
-    const cli = JSON.parse(
-      (
-        await execute(
-          process.execPath,
-          [
-            entrypoint,
-            "decode-signal-recording",
-            pagedPath,
-            ...flags,
-            "--format",
-            "json",
-          ],
-          { env: environment, timeout: 60000, maxBuffer: 16 * 1024 * 1024 },
-        )
-      ).stdout,
-    );
-    assert.equal(parseEvidence(cli).evidence_id, evidence.evidence_id);
+    await assertDecodeCliEvidence(input, evidence);
     assert.equal(await readFile(pagedPath, "utf8"), pagedSource);
     cases++;
   }
@@ -318,11 +307,11 @@ await withVerifierCleanup(async () => {
   const discoveryTool = (await client.listTools()).tools.find(
     ({ name }) => name === "inspect_signal_decoders",
   );
-  assert.ok(discoveryTool?.outputSchema);
+  assert.ok(discoveryTool);
   assert.ok(ajv.validateSchema(discoveryTool.inputSchema));
-  assert.ok(ajv.validateSchema(discoveryTool.outputSchema));
+  assert.ok(ajv.validateSchema(canonicalOutputSchema(discoveryTool.name)));
   const nativeHelp = (
-    await execute(
+    await commands.exec(
       process.env.REA_SIGROK_COMMAND,
       ["--dont-scan", "--protocol-decoders=uart", "--show"],
       { env: environment, timeout: 30000, maxBuffer: 4 * 1024 * 1024 },
@@ -330,7 +319,7 @@ await withVerifierCleanup(async () => {
   ).stdout.split(/\r?\n/);
   if (nativeHelp.at(-1) === "") nativeHelp.pop();
   const nativeCatalogText = (
-    await execute(
+    await commands.exec(
       process.env.REA_SIGROK_COMMAND,
       ["--dont-scan", "--list-supported"],
       { env: environment, timeout: 30000, maxBuffer: 4 * 1024 * 1024 },
@@ -371,10 +360,7 @@ await withVerifierCleanup(async () => {
       name: discoveryTool.name,
       arguments: input,
     });
-    assert.ok(
-      ajv.validate(discoveryTool.outputSchema, response.structuredContent),
-      JSON.stringify(ajv.errors),
-    );
+    assertCanonicalOutput(ajv, discoveryTool, response);
     const evidence = parseEvidence(
       requireMcpOutput(response, "inspect_signal_decoders"),
     );
@@ -410,13 +396,15 @@ await withVerifierCleanup(async () => {
       matching: matched.length,
       returned: page.length,
       has_more: offset + page.length < matched.length,
+      // Verified selections fit one page; the page budget is covered by boundary tests.
+      record_budget_reached: false,
     });
     const flags = Object.entries(input).flatMap(([key, value]) =>
       value === null ? ["--all"] : [`--${key}`, String(value)],
     );
     const cli = JSON.parse(
       (
-        await execute(
+        await commands.exec(
           process.execPath,
           [entrypoint, "inspect-signal-decoders", ...flags, "--format", "json"],
           { env: environment, timeout: 60000, maxBuffer: 8 * 1024 * 1024 },
@@ -437,7 +425,7 @@ await withVerifierCleanup(async () => {
     "paged.vcd",
     "recording with spaces.vcd",
   ]);
-}, [() => client.close(), () => transport.close(), () => root.close()]);
+});
 console.log(
   JSON.stringify(
     {
@@ -449,7 +437,7 @@ console.log(
       host: `${process.platform}/${process.arch}`,
       scope:
         "real sigrok UART VCD through compiled CLI/MCP; no physical acquisition",
-      ...(await completeVerifierRun(run)),
+      ...verifier,
     },
     null,
     2,

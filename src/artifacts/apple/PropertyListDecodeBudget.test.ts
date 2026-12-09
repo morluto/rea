@@ -2,7 +2,26 @@ import { expect, it } from "vitest";
 
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import { parsePlistXmlSource } from "../../native/parsers/plist.js";
-import { preflightPropertyListDecode } from "./PropertyListDecodeBudget.js";
+import { preflightPropertyListDecode } from "../../domain/apple/propertyListDecodeBudget.js";
+
+const NATIVE_DECODE_BUDGET_BYTES = 64 * 1024 * 1024;
+
+/** The preflight refusal: its resource, boundary and the budget it applied. */
+const expectDecodeBudgetRefusal = (source: Buffer, error: unknown): void => {
+  expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(error).toMatchObject({
+    resource: "memory",
+    reason: "plist representation exceeds the native plist decode budget",
+    reportedLimits: {
+      boundary: "plist-decode-bytes",
+      maximum: NATIVE_DECODE_BUDGET_BYTES,
+    },
+  });
+  // The preflight estimate alone exceeds the budget, so no DOM is built.
+  expect(
+    preflightPropertyListDecode(source, Number.MAX_SAFE_INTEGER).estimatedBytes,
+  ).toBeGreaterThan(NATIVE_DECODE_BUDGET_BYTES);
+};
 
 const xmlPlist = (body: string): Buffer =>
   Buffer.from(
@@ -24,20 +43,20 @@ it("refuses an XML plist whose DOM exceeds the native decode budget", () => {
 it.each(["é", "_", ":", "雪", "\u{1d4b3}"])(
   "refuses 100,000 elements whose names start with %s before building the DOM",
   (name) => {
-    const parsed = parsePlistXmlSource(
-      xmlPlist(`<array>${`<${name}/>`.repeat(100_000)}</array>`),
-    );
+    const source = xmlPlist(`<array>${`<${name}/>`.repeat(100_000)}</array>`);
+    const parsed = parsePlistXmlSource(source);
     if (parsed.ok) throw new Error("Expected a decode budget refusal");
-    expect(parsed.error).toBeInstanceOf(AnalysisResourceConstraintError);
+    expectDecodeBudgetRefusal(source, parsed.error);
   },
 );
 
 it("refuses text whose entity references exceed the decode budget", () => {
-  const parsed = parsePlistXmlSource(
-    xmlPlist(`<array><string>${"&amp;".repeat(1_000_000)}</string></array>`),
+  const source = xmlPlist(
+    `<array><string>${"&amp;".repeat(1_000_000)}</string></array>`,
   );
+  const parsed = parsePlistXmlSource(source);
   if (parsed.ok) throw new Error("Expected a decode budget refusal");
-  expect(parsed.error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expectDecodeBudgetRefusal(source, parsed.error);
 });
 
 // Opaque sections hold literal ampersands, not references the parser expands.

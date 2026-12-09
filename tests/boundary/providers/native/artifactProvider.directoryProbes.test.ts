@@ -1,11 +1,12 @@
 import { projectCliAnalysisResult } from "../../../../src/cli/projectCliAnalysisResult.js";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 import { createPackageWithOptions } from "@electron/asar";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { writeFixtureFiles } from "../../../support/workspace/writeFixtureFiles.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
 import { artifactInspectionResultSchema } from "../../../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
@@ -21,15 +22,13 @@ const INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>CFBundleExecutable</key><string>Fixture</string></dict></plist>
 `;
 
-const writeTree = async (
-  root: string,
-  files: Readonly<Record<string, string | Buffer>>,
-): Promise<void> => {
-  for (const [path, contents] of Object.entries(files)) {
-    await mkdir(dirname(join(root, path)), { recursive: true });
-    await writeFile(join(root, path), contents);
-  }
-};
+// Execution-free readers for the bundle's Mach-O precede the deep provider.
+const MACH_O_STATIC_READERS = [
+  "inspect_macho",
+  "inspect_signature",
+  "inspect_binary_hardening",
+  "audit_release_exposure",
+];
 
 const probeOperations = async (path: string): Promise<string[]> => {
   const evidence = parseEvidence(
@@ -51,14 +50,15 @@ describe("directory inspection probes", () => {
   it("proposes native and plist probes for an application bundle without JavaScript", async () => {
     const root = await createTestTempDirectory("rea-artifact-bundle-");
     const bundle = join(root, "Fixture.app");
-    await writeTree(bundle, {
+    await writeFixtureFiles(bundle, {
       "Contents/MacOS/Fixture": MACH_O_64,
       "Contents/Info.plist": INFO_PLIST,
     });
 
     expect(await probeOperations(bundle)).toEqual([
-      "open_binary",
+      ...MACH_O_STATIC_READERS,
       "inspect_plist",
+      "open_binary",
     ]);
   });
 
@@ -66,8 +66,8 @@ describe("directory inspection probes", () => {
     const root = await createTestTempDirectory("rea-artifact-electron-");
     const source = join(root, "source");
     const bundle = join(root, "Fixture.app");
-    await writeTree(source, { "main.js": "console.log('ok');\n" });
-    await writeTree(bundle, {
+    await writeFixtureFiles(source, { "main.js": "console.log('ok');\n" });
+    await writeFixtureFiles(bundle, {
       "Contents/MacOS/Fixture": MACH_O_64,
       "Contents/Info.plist": INFO_PLIST,
     });
@@ -79,8 +79,9 @@ describe("directory inspection probes", () => {
 
     expect(await probeOperations(bundle)).toEqual([
       "analyze_javascript_application",
-      "open_binary",
+      ...MACH_O_STATIC_READERS,
       "inspect_plist",
+      "open_binary",
     ]);
   });
 
@@ -89,7 +90,7 @@ describe("directory inspection probes", () => {
     async (extension) => {
       const root = await createTestTempDirectory("rea-artifact-typescript-");
       const bundle = join(root, "Fixture.app");
-      await writeTree(bundle, {
+      await writeFixtureFiles(bundle, {
         "Contents/MacOS/Fixture": MACH_O_64,
         "Contents/Info.plist": INFO_PLIST,
         [`Contents/Resources/app/main.${extension}`]:
@@ -98,8 +99,9 @@ describe("directory inspection probes", () => {
 
       expect(await probeOperations(bundle)).toEqual([
         "analyze_javascript_application",
-        "open_binary",
+        ...MACH_O_STATIC_READERS,
         "inspect_plist",
+        "open_binary",
       ]);
     },
   );
@@ -107,26 +109,29 @@ describe("directory inspection probes", () => {
   it("preserves plist inspection for a readable Info.plist symlink", async () => {
     const root = await createTestTempDirectory("rea-artifact-plist-link-");
     const bundle = join(root, "Fixture.app");
-    await writeTree(bundle, { "Contents/MacOS/Fixture": MACH_O_64 });
+    await writeFixtureFiles(bundle, { "Contents/MacOS/Fixture": MACH_O_64 });
     await writeFile(join(root, "bundle-metadata"), INFO_PLIST);
     await symlink(
       join(root, "bundle-metadata"),
       join(bundle, "Contents/Info.plist"),
     );
     expect(await probeOperations(bundle)).toEqual([
-      "open_binary",
+      ...MACH_O_STATIC_READERS,
       "inspect_plist",
+      "open_binary",
     ]);
   });
 
   it("does not propose JavaScript analysis for a symlink the analyzers never follow", async () => {
     const root = await createTestTempDirectory("rea-artifact-symlink-");
     const bundle = join(root, "Fixture.app");
-    await writeTree(bundle, {
+    await writeFixtureFiles(bundle, {
       "Contents/MacOS/Fixture": MACH_O_64,
       "Contents/Info.plist": INFO_PLIST,
     });
-    await writeTree(root, { "outside.js": "console.log('outside');\n" });
+    await writeFixtureFiles(root, {
+      "outside.js": "console.log('outside');\n",
+    });
     await mkdir(join(bundle, "Contents/Resources"));
     await symlink(
       join(root, "outside.js"),
@@ -134,8 +139,9 @@ describe("directory inspection probes", () => {
     );
 
     expect(await probeOperations(bundle)).toEqual([
-      "open_binary",
+      ...MACH_O_STATIC_READERS,
       "inspect_plist",
+      "open_binary",
     ]);
   });
 });

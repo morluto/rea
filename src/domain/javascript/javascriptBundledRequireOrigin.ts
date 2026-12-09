@@ -11,13 +11,12 @@ import {
 } from "./javascriptAstValues.js";
 import { collectJavaScriptIdentityWritesSteps } from "./javascriptElectronMemberWrites.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
-import { SEMANTIC_ALIAS_SELECTION_LIMIT } from "./javascriptSemanticResourceLimits.js";
 import { createSemanticModuleInterop } from "./javascriptModuleInterop.js";
+import { semanticRequireOriginCandidate } from "./javascriptSemanticRequireOrigin.js";
+import type { JavaScriptRequireOrigin } from "./javascriptSemanticRequireOriginSlot.js";
+import type { JavaScriptModuleOrigin } from "./javascriptSemanticIr.js";
 import {
-  semanticRequireOrigin,
-  type JavaScriptRequireOrigin,
-} from "./javascriptSemanticRequireOrigin.js";
-import {
+  identifierBindingId,
   resolveSemanticBindingState,
   semanticResolutionBlocked,
   type JavaScriptSemanticAnalysisState,
@@ -31,6 +30,7 @@ import {
   completeSemanticSteps,
   traverseJavaScriptValueAst,
 } from "./javascriptSemanticTraversal.js";
+import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
 
 /** A standalone Webpack bootstrap uses the module, exports, loader convention. */
 const BOOTSTRAP_RUNTIME = "webpack-bootstrap";
@@ -42,13 +42,11 @@ interface BootstrapExternals {
   /** Loader bindings with the canonical n.n getter installed before dispatch. */
   readonly interopGetterBindingIds: ReadonlySet<string>;
   /** Table keys whose factory only re-exports one unshadowed literal require; null when a key repeats. */
-  readonly externals: ReadonlyMap<string, string | null>;
+  readonly externals: ReadonlyMap<string, JavaScriptModuleOrigin | null>;
 }
 
-const proofs = new WeakMap<
-  JavaScriptSemanticAnalysisState,
-  WeakMap<t.CallExpression, BootstrapExternals | null>
->();
+const proofs =
+  semanticConsumerMemo<WeakMap<t.CallExpression, BootstrapExternals | null>>();
 
 /**
  * Recover a literal require reached through a proven Webpack bootstrap.
@@ -60,6 +58,15 @@ const proofs = new WeakMap<
  * the keyed factory consists solely of that re-export.
  */
 export const semanticBundledRequireOrigin = (
+  node: t.Node | null | undefined,
+  state: JavaScriptSemanticAnalysisState,
+): JavaScriptRequireOrigin | undefined => {
+  const result = semanticBundledRequireOriginCandidate(node, state);
+  return result?.origin.loaderAuthority === "candidate" ? undefined : result;
+};
+
+/** Retain conditional externals without treating the bootstrap as host proof. */
+export const semanticBundledRequireOriginCandidate = (
   node: t.Node | null | undefined,
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptRequireOrigin | undefined => {
@@ -80,7 +87,10 @@ export const semanticBundledRequireOrigin = (
     // CommonJS external, invoking that getter yields the exact exports object;
     // bind its identity to the proven registry result while retaining the
     // nested loader call as the source of provenance.
-    const nested = semanticBundledRequireOrigin(current.arguments[0], state);
+    const nested = semanticBundledRequireOriginCandidate(
+      current.arguments[0],
+      state,
+    );
     const loaderBinding = resolveSemanticBindingState(
       state,
       current.callee.object,
@@ -101,9 +111,7 @@ export const semanticBundledRequireOrigin = (
       nested.origin.importedPath.length === 0 &&
       t.isIdentifier(nestedCallee) &&
       loaderBindingId !== undefined &&
-      loaderBindingId ===
-        resolveSemanticBindingState(state, nestedCallee, nestedCallee.name)
-          ?.bindingId &&
+      loaderBindingId === identifierBindingId(state, nestedCallee) &&
       proof?.loaderBindingIds.has(loaderBindingId) === true &&
       proof.interopGetterBindingIds.has(loaderBindingId)
     )
@@ -136,11 +144,11 @@ export const semanticBundledRequireOrigin = (
     const proof = bootstrapExternals(ancestor, state);
     if (proof === null || !proof.loaderBindingIds.has(binding.bindingId))
       continue;
-    const specifier = proof.externals.get(key);
-    return typeof specifier === "string"
+    const origin = proof.externals.get(key);
+    return origin !== null && origin !== undefined
       ? {
           origin: {
-            specifier,
+            ...origin,
             importedPath: chain.members,
             resolutionMode: "require",
           },
@@ -174,8 +182,8 @@ const canonicalWebpackInteropBindings = (
       const node = pending.pop();
       if (node === undefined || seen.has(node)) continue;
       seen.add(node);
-      if (seen.size > SEMANTIC_ALIAS_SELECTION_LIMIT) {
-        state.valueResourceLimits.add("alias-selections");
+      if (seen.size > state.precision.alias_selections) {
+        state.observations.valueResourceLimits.add("alias-selections");
         return true;
       }
       const binding = resolveSemanticBindingState(state, node, node.name);
@@ -248,19 +256,26 @@ const isCanonicalGetter = (
     parameter.name,
   );
   const body = write.right.body;
+  if (parameterBinding === undefined || !t.isConditionalExpression(body))
+    return false;
+  const { bindingId } = parameterBinding;
+  const { test, consequent, alternate } = body;
   return (
-    parameterBinding !== undefined &&
-    t.isConditionalExpression(body) &&
-    t.isLogicalExpression(body.test, { operator: "&&" }) &&
-    sameBinding(body.test.left, parameterBinding.bindingId, state) &&
-    t.isMemberExpression(body.test.right) &&
+    t.isLogicalExpression(test, { operator: "&&" }) &&
+    sameBinding(test.left, bindingId, state) &&
+    t.isMemberExpression(test.right) &&
+    semanticStaticPropertyKey(test.right.property, test.right.computed) ===
+      "__esModule" &&
+    sameBinding(test.right.object, bindingId, state) &&
+    isParameterlessArrow(consequent) &&
+    t.isMemberExpression(consequent.body) &&
     semanticStaticPropertyKey(
-      body.test.right.property,
-      body.test.right.computed,
-    ) === "__esModule" &&
-    sameBinding(body.test.right.object, parameterBinding.bindingId, state) &&
-    getterReturnsDefault(body.consequent, parameterBinding.bindingId, state) &&
-    getterReturnsModule(body.alternate, parameterBinding.bindingId, state)
+      consequent.body.property,
+      consequent.body.computed,
+    ) === "default" &&
+    sameBinding(consequent.body.object, bindingId, state) &&
+    isParameterlessArrow(alternate) &&
+    sameBinding(alternate.body, bindingId, state)
   );
 };
 
@@ -285,10 +300,7 @@ const isInstalledBeforeEntryDispatch = (
           t.isCallExpression(node) &&
           t.isIdentifier(node.callee) &&
           ancestors().every((ancestor) => !t.isFunction(ancestor)) &&
-          loaderBindingIds.has(
-            resolveSemanticBindingState(state, node.callee, node.callee.name)
-              ?.bindingId ?? "",
-          )
+          loaderBindingIds.has(identifierBindingId(state, node.callee) ?? "")
         )
           entryIndex = index;
       },
@@ -299,7 +311,7 @@ const isInstalledBeforeEntryDispatch = (
 };
 
 const bootstrapProofForLoaderCall = (
-  call: t.CallExpression,
+  call: t.CallExpression | t.OptionalCallExpression,
   loaderBindingId: string,
   state: JavaScriptSemanticAnalysisState,
 ): BootstrapExternals | undefined => {
@@ -320,29 +332,12 @@ const sameBinding = (
   bindingId: string,
   state: JavaScriptSemanticAnalysisState,
 ): boolean =>
-  t.isIdentifier(node) &&
-  resolveSemanticBindingState(state, node, node.name)?.bindingId === bindingId;
+  t.isIdentifier(node) && identifierBindingId(state, node) === bindingId;
 
-const getterReturnsDefault = (
+const isParameterlessArrow = (
   node: t.Node,
-  bindingId: string,
-  state: JavaScriptSemanticAnalysisState,
-): boolean =>
-  t.isArrowFunctionExpression(node) &&
-  node.params.length === 0 &&
-  t.isMemberExpression(node.body) &&
-  semanticStaticPropertyKey(node.body.property, node.body.computed) ===
-    "default" &&
-  sameBinding(node.body.object, bindingId, state);
-
-const getterReturnsModule = (
-  node: t.Node,
-  bindingId: string,
-  state: JavaScriptSemanticAnalysisState,
-): boolean =>
-  t.isArrowFunctionExpression(node) &&
-  node.params.length === 0 &&
-  sameBinding(node.body, bindingId, state);
+): node is t.ArrowFunctionExpression =>
+  t.isArrowFunctionExpression(node) && node.params.length === 0;
 
 const bootstrapExternals = (
   call: t.CallExpression,
@@ -385,11 +380,7 @@ const proveBootstrapExternals = (
     const bindingId =
       loaderParameter === undefined
         ? undefined
-        : resolveSemanticBindingState(
-            state,
-            loaderParameter,
-            loaderParameter.name,
-          )?.bindingId;
+        : identifierBindingId(state, loaderParameter);
     if (
       bindingId !== undefined &&
       singleDefinition(state, bindingId, "parameter")
@@ -403,7 +394,7 @@ const proveBootstrapExternals = (
     state,
   );
   if (integrity === undefined) return null;
-  const externals = new Map<string, string | null>();
+  const externals = new Map<string, JavaScriptModuleOrigin | null>();
   for (const { property, factory } of factories) {
     const key = modulePropertyName(property);
     const specifier = integrity.replacedKeys.has(key)
@@ -430,7 +421,7 @@ const proveBootstrapExternals = (
 const externalSpecifier = (
   factory: t.FunctionExpression | t.ArrowFunctionExpression | t.ObjectMethod,
   state: JavaScriptSemanticAnalysisState,
-): string | undefined => {
+): JavaScriptModuleOrigin | undefined => {
   const moduleParameter = javascriptBundlerFactoryRoles(
     factory,
     BOOTSTRAP_RUNTIME,
@@ -474,9 +465,12 @@ const externalSpecifier = (
     target?.bindingId !== moduleBinding.bindingId
   )
     return undefined;
-  const required = semanticRequireOrigin(expression.right, state)?.origin;
+  const required = semanticRequireOriginCandidate(
+    expression.right,
+    state,
+  )?.origin;
   return required !== undefined && required.importedPath.length === 0
-    ? required.specifier
+    ? required
     : undefined;
 };
 

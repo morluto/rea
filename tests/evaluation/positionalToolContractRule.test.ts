@@ -1,14 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { fileURLToPath } from "node:url";
-import { RuleTester } from "oxlint/plugins-dev";
+import { createRuleTester } from "../support/createRuleTester.js";
 import rule from "../../scripts/lint/rules/no-positional-tool-contract.mjs";
 import { collectToolCatalogSources } from "../../scripts/lint/rules/tool-catalog-sources.mjs";
 
-RuleTester.describe = describe;
-RuleTester.it = it;
-const tester = new RuleTester({
-  languageOptions: { parserOptions: { lang: "ts" } },
-});
+const tester = createRuleTester();
 const filename = fileURLToPath(
   new URL("../../src/server/ruleControl.ts", import.meta.url),
 );
@@ -78,6 +74,35 @@ tester.run("no-positional-tool-contract", rule, {
 const sourcePath = (name: string) =>
   fileURLToPath(new URL(`./catalog-rule-fixture/${name}`, import.meta.url));
 
+/** Catalog sources the rule cannot read statically, with the refusal each one gets. */
+const UNSUPPORTED_COMPOSITIONS = [
+  [
+    "export const TOOL_CONTRACTS = buildCatalog();",
+    "Expected exported tool catalog array",
+  ],
+  [
+    "export const TOOL_CONTRACTS = Object.values(groups).flat();",
+    "Expected static catalog groups",
+  ],
+  [
+    "const groups = buildGroups(); export const TOOL_CONTRACTS = Object.values(groups).flat();",
+    "Expected static catalog groups",
+  ],
+  [
+    "const groups = { get X() { return []; } }; export const TOOL_CONTRACTS = Object.values(groups).flat();",
+    "Unsupported catalog group member",
+  ],
+  ["export const OTHER = [];", "Expected exported tool catalog array"],
+  [
+    "const alias = alias; export const TOOL_CONTRACTS = [...alias];",
+    "Cyclic local catalog composition",
+  ],
+  [
+    "export const TOOL_CONTRACTS = [...unresolved];",
+    "Unresolved local catalog spread",
+  ],
+] as const;
+
 describe("canonical catalog source composition", () => {
   it("discovers newly composed exports and nested groups without evaluating modules", () => {
     const sources = new Map([
@@ -131,6 +156,36 @@ describe("canonical catalog source composition", () => {
     );
   });
 
+  it("discovers groups composed as flattened static object values", () => {
+    const sources = new Map([
+      [
+        sourcePath("toolContracts.ts"),
+        `
+        import { FIRST } from "./first.js";
+        import { SECOND as second } from "./second.js";
+        const GROUPS = { FIRST, ...{ renamed: second } } as const;
+        export const TOOL_CONTRACTS: readonly unknown[] = Object.values(GROUPS).flat();
+      `,
+      ],
+      [sourcePath("first.ts"), 'export const FIRST = [{name: "first"}];'],
+      [sourcePath("second.ts"), 'export const SECOND = [{name: "second"}];'],
+    ]);
+    expect(
+      collectToolCatalogSources(sourcePath("toolContracts.ts"), (path) => {
+        const source = sources.get(path);
+        if (source === undefined)
+          throw new Error(`Unexpected source read: ${path}`);
+        return source;
+      }),
+    ).toEqual(
+      new Map([
+        [sourcePath("toolContracts"), new Set(["TOOL_CONTRACTS"])],
+        [sourcePath("first"), new Set(["FIRST"])],
+        [sourcePath("second"), new Set(["SECOND"])],
+      ]),
+    );
+  });
+
   it("accepts official computed definitions while discovering imported catalog groups", () => {
     const actual = collectToolCatalogSources(
       fileURLToPath(
@@ -168,17 +223,15 @@ describe("canonical catalog source composition", () => {
         sourcePath("toolContracts.ts"),
         () => "export const TOOL_CONTRACTS = [",
       ),
-    ).toThrow();
+    ).toThrow(expect.objectContaining({ code: "BABEL_PARSER_SYNTAX_ERROR" }));
   });
 
-  it.each([
-    "export const TOOL_CONTRACTS = buildCatalog();",
-    "export const OTHER = [];",
-    "const alias = alias; export const TOOL_CONTRACTS = [...alias];",
-    "export const TOOL_CONTRACTS = [...unresolved];",
-  ])("refuses unsupported or missing canonical composition: %s", (source) => {
-    expect(() =>
-      collectToolCatalogSources(sourcePath("toolContracts.ts"), () => source),
-    ).toThrow();
-  });
+  it.each(UNSUPPORTED_COMPOSITIONS)(
+    "refuses unsupported or missing canonical composition: %s",
+    (source, failure) => {
+      expect(() =>
+        collectToolCatalogSources(sourcePath("toolContracts.ts"), () => source),
+      ).toThrow(failure);
+    },
+  );
 });
