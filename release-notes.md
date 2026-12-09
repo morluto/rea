@@ -1680,6 +1680,7 @@
 * share TOML configuration edit finalization ([#18232](https://github.com/morluto/rea/issues/18232)) ([65f48c3](https://github.com/morluto/rea/commit/65f48c3ccc3d662d2dbee48d53421c4c550e98fd))
 * share TOML edit validation across clients ([#18139](https://github.com/morluto/rea/issues/18139)) ([59f4654](https://github.com/morluto/rea/commit/59f4654e303e9f1aaa8965c18d3988b9a0515db7))
 * share UEFI offset formatting ([#18168](https://github.com/morluto/rea/issues/18168)) ([40b995b](https://github.com/morluto/rea/commit/40b995bc7fb1fef110865a7eb4cd258c5105e4ba))
+* share unflagged view page envelopes ([#18389](https://github.com/morluto/rea/issues/18389)) ([b3e1d27](https://github.com/morluto/rea/commit/b3e1d2727163fbfc8f412c1cf3bbb6d5879e85ea))
 * share unknown toolchain verdict construction ([#17757](https://github.com/morluto/rea/issues/17757)) ([f196a5e](https://github.com/morluto/rea/commit/f196a5e46de55d2692b5167adb049513de3c9565))
 * share unpaired export shape projection ([#17981](https://github.com/morluto/rea/issues/17981)) ([f61e631](https://github.com/morluto/rea/commit/f61e631e7ac12640052ee923fd4863f80c4df1e8))
 * share unresolved file candidate results ([#18067](https://github.com/morluto/rea/issues/18067)) ([1fe0af5](https://github.com/morluto/rea/commit/1fe0af59e250d6681f78cf9facec83ecc104fa70))
