@@ -1289,6 +1289,7 @@
 * reuse count and grouping helpers in trace comparison ([#18157](https://github.com/morluto/rea/issues/18157)) ([9c5b447](https://github.com/morluto/rea/commit/9c5b4473c5dc95110113a081b0e9f45f5bd13a22))
 * reuse counted summaries for Mach-O and inventories ([#18164](https://github.com/morluto/rea/issues/18164)) ([c233c42](https://github.com/morluto/rea/commit/c233c420587827457e680202e482141912bcccc4))
 * reuse description sample byte bound ([#17698](https://github.com/morluto/rea/issues/17698)) ([fe675dd](https://github.com/morluto/rea/commit/fe675dd3a2931a9e32334b4b11fbcb363e08d755))
+* reuse desktop draft field exclusions ([#18335](https://github.com/morluto/rea/issues/18335)) ([a6c829f](https://github.com/morluto/rea/commit/a6c829f4bb41d28dcf750ced44babf3df3e16d83))
 * reuse desktop selected path membership ([#17890](https://github.com/morluto/rea/issues/17890)) ([ae6d3c0](https://github.com/morluto/rea/commit/ae6d3c00e6e4201359a92e141520dd379e42b40a))
 * reuse doctor host platform probes ([#17974](https://github.com/morluto/rea/issues/17974)) ([f6afa36](https://github.com/morluto/rea/commit/f6afa366329da7b0b3a59af8f0c467ace6cb3238))
 * reuse ELF dependency path validation ([#17954](https://github.com/morluto/rea/issues/17954)) ([1deedbf](https://github.com/morluto/rea/commit/1deedbf4dddaf87be0d262f83610e3719f3940cc))
