@@ -464,6 +464,32 @@ describe("Mach-O metadata span mapping", () => {
     );
   });
 
+  it("establishes no class-list bytes for a header that declares none", () => {
+    const main = Buffer.concat([
+      mappingSegment(0x1000n, 0, 512),
+      Buffer.alloc(80),
+    ]);
+    main.writeUInt32LE(main.length, 4);
+    main.writeUInt32LE(1, 64);
+    main.write("__objc_classlist", 72, "ascii");
+    main.writeBigUInt64LE(0x1100n, 72 + 32);
+    main.writeBigUInt64LE(8n, 72 + 40);
+    // Offset 0 declares no file bytes, although the segment maps 0x1100.
+    const result = decodeAppleDispatchMetadata(mappingImage([main]), 10, {
+      path: "/no-file-bytes",
+      sha256: "fixture",
+    });
+    expect(
+      result.coverage.find(({ facet }) => facet === "objc_class_list"),
+    ).toMatchObject({
+      status: "partial",
+      examined: 0,
+      reason: expect.stringContaining(
+        "__objc_classlist at 0x1100 declares 1 records, but file bytes back only 0",
+      ),
+    });
+  });
+
   it("establishes no class-list bytes that only another segment maps", () => {
     const declaring = Buffer.concat([
       mappingSegment(0x1000n, 0, 256),
@@ -474,6 +500,8 @@ describe("Mach-O metadata span mapping", () => {
     declaring.write("__objc_classlist", 72, "ascii");
     declaring.writeBigUInt64LE(0x1100n, 72 + 32);
     declaring.writeBigUInt64LE(8n, 72 + 40);
+    // The header names the bytes the other segment maps for this address.
+    declaring.writeUInt32LE(384, 72 + 48);
     const result = decodeAppleDispatchMetadata(
       mappingImage([declaring, mappingSegment(0x1100n, 384, 128)]),
       10,

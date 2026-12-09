@@ -1081,6 +1081,7 @@ const withProtocolListSection = (bytes: Buffer): Buffer => {
   bytes.write("__DATA", 200);
   pointer(216, 0x6c0);
   bytes.writeBigUInt64LE(8n, 224);
+  bytes.writeUInt32LE(0x6c0, 232);
   pointer(0x6c0, 0x740);
   return bytes;
 };
@@ -1108,9 +1109,11 @@ const partialSiblingsFixture = (
   bytes.write("__objc_classlist", 104);
   bytes.writeBigUInt64LE(imageBase + 0x200n, 136);
   bytes.writeBigUInt64LE(24n, 144);
+  bytes.writeUInt32LE(0x200, 152);
   bytes.write("__objc_protolist", 184);
   bytes.writeBigUInt64LE(imageBase + 0x300n, 216);
   bytes.writeBigUInt64LE(8n, 224);
+  bytes.writeUInt32LE(0x300, 232);
   for (const [slot, record, ro, name] of [
     [0x200, 0x400, 0x500, 0x600],
     [0x208, 0x440, 0x540, 0x620],
@@ -2780,12 +2783,14 @@ const unmappedProtocolImage = (bad: "protocol" | "class" | "neither") => {
     136,
   );
   bytes.writeBigUInt64LE(8n, 144);
+  bytes.writeUInt32LE(bad === "class" ? 0x9000 : 0x200, 152);
   bytes.write("__objc_protolist", 184);
   bytes.writeBigUInt64LE(
     unmappedProtocolSectionBase + (bad === "protocol" ? 0x9000n : 0x300n),
     216,
   );
   bytes.writeBigUInt64LE(8n, 224);
+  bytes.writeUInt32LE(bad === "protocol" ? 0x9000 : 0x300, 232);
   bytes.writeBigUInt64LE(unmappedProtocolSectionBase + 0x400n, 0x200);
   bytes.writeBigUInt64LE(unmappedProtocolSectionBase + 0x500n, 0x420);
   bytes.writeUInt32LE(2, 0x500);
@@ -3444,6 +3449,16 @@ describe("Objective-C category class properties", () => {
       "image info is unmapped",
       (bytes: Buffer) => bytes.writeBigUInt64LE(base + 0x2000n, 296),
       "0x100002000",
+    ],
+    [
+      "image info is zero-fill over file bytes",
+      (bytes: Buffer) => bytes.writeUInt32LE(1, 264 + 64),
+      "0x100000c00",
+    ],
+    [
+      "image info's header names no file bytes over mapped ones",
+      (bytes: Buffer) => bytes.writeUInt32LE(0, 312),
+      "0x100000c00",
     ],
     [
       "image info's declaring segment backs only the first 4 of its 8 bytes",

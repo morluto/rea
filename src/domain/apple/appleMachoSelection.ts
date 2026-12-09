@@ -252,15 +252,15 @@ export const parseMachoLayout = (
   /**
    * A section's bytes are those its declaring segment maps for its address,
    * and the image-wide map and the section's own header offset must name the
-   * same bytes. Offset 0 is the Mach-O header itself, which no section starts
-   * at; zero-fill and stripped (dSYM) headers use it to name no file bytes, so
-   * it makes no competing claim.
+   * same bytes. A zero-fill section, and one whose header offset is 0 (the
+   * Mach-O header itself, which stripped dSYM headers use), declares no file
+   * bytes, so it has no file backing whatever its segment maps.
    */
   const fileBackingConflict = (
     section: DeclaredSection,
     backedSize: number,
   ): string | null => {
-    if (section.zeroFill || backedSize === 0) return null;
+    if (backedSize === 0) return null;
     const name = `${section.name} at ${hex(section.address)}`;
     const { segment } = section;
     const relative = section.address - segment.address;
@@ -270,12 +270,13 @@ export const parseMachoLayout = (
     const mapped = mappings.offset(section.address, 1) - state.slice;
     if (mapped !== declared)
       return `${name} is at file offset ${String(declared)} in the segment that declares it, but the image maps that address to file offset ${String(mapped)}`;
-    return section.fileOffset === 0 || section.fileOffset === declared
+    return section.fileOffset === declared
       ? null
       : `${name} declares file offset ${String(section.fileOffset)}, but its segment maps that address to file offset ${String(declared)}`;
   };
   const sections = state.sections.map((declared): Section => {
-    const imageBacked = fileBackedSize(declared);
+    const declaresFileBytes = !declared.zeroFill && declared.fileOffset !== 0;
+    const imageBacked = declaresFileBytes ? fileBackedSize(declared) : 0;
     const conflict = fileBackingConflict(declared, imageBacked);
     // Bytes past the declaring segment's file range belong to another segment.
     const segmentBacked = Math.max(
