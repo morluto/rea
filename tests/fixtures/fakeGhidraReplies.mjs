@@ -42,6 +42,7 @@ export const FAKE_GHIDRA_CAPABILITIES = Object.freeze([
   "inspect_native_load_image",
   "read_bytes",
   "search_bytes",
+  "search_instructions",
   "address_to_file_offset",
   "address_name",
   "list_documents",
@@ -252,6 +253,69 @@ const searchBytesReply = (params) => {
 };
 
 /**
+ * Two fixture instructions in fixture_main: mov eax, 0x2a at 0x1000 and
+ * cpuid at 0x1005. A one-match page continues at the second instruction.
+ */
+const FIXTURE_INSTRUCTIONS = [
+  {
+    address: "0x1000",
+    procedure: { address: "0x1000", name: "fixture_main" },
+    mnemonic: "MOV",
+    operands: ["EAX", "0x2a"],
+    bytes: "b82a000000",
+    matched_operand: 1,
+    matched_scalar: { unsigned: "0x2a", signed: "42", bit_width: 32 },
+  },
+  {
+    address: "0x1005",
+    procedure: { address: "0x1000", name: "fixture_main" },
+    mnemonic: "CPUID",
+    operands: [],
+    bytes: "0fa2",
+    matched_operand: null,
+    matched_scalar: null,
+  },
+];
+
+const searchInstructionsReply = (params) => {
+  const continued = params.cursor === "fixture-instruction-page";
+  const paged = params.limit === 1 && !continued;
+  const matches = continued
+    ? FIXTURE_INSTRUCTIONS.slice(1)
+    : paged
+      ? FIXTURE_INSTRUCTIONS.slice(0, 1)
+      : FIXTURE_INSTRUCTIONS;
+  // The provider client always sends the effective budget.
+  const maxInstructions =
+    typeof params.max_instructions === "number"
+      ? params.max_instructions
+      : 1_000_000;
+  return {
+    matches,
+    searched: {
+      scope: "program",
+      ranges: [
+        {
+          start: hex(TEXT_BLOCK.start),
+          end: hex(TEXT_BLOCK.start + TEXT_BLOCK.size - 1n),
+        },
+      ],
+      skipped: [{ segment: BSS_BLOCK.name, reason: "uninitialized" }],
+      instructions: matches.length,
+      first: matches[0].address,
+      last: matches.at(-1).address,
+    },
+    budget: {
+      setting: "ghidra.instruction_search_max_instructions",
+      max_instructions: maxInstructions,
+    },
+    truncated: false,
+    complete: !paged,
+    next_cursor: paged ? "fixture-instruction-page" : null,
+  };
+};
+
+/**
  * Inventory reply factories keyed by bridge method. The keys are the single
  * list of inventory methods the fake answers, so the contract test covers
  * every reply. A factory may read the request's params.
@@ -264,6 +328,7 @@ export const FAKE_GHIDRA_INVENTORY_REPLIES = Object.freeze({
     string_count: fakeGhidraInventoryReply("list_strings").length,
   }),
   search_bytes: searchBytesReply,
+  search_instructions: searchInstructionsReply,
   address_name: () => "fixture_main",
   list_documents: () => ["fixture"],
   list_names: () => [nameItem()],

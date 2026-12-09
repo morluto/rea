@@ -13,6 +13,7 @@ import {
   ghidraValueFlowCountSchema,
   ghidraDecompilePayloadMiBSchema,
 } from "./ghidraValueFlowLimits.js";
+import { ghidraInstructionSearchBudgetSchema } from "./ghidraInstructionSearchLimits.js";
 import {
   providerStartupTimeoutSchema,
   ghidraDecompileTimeoutSchema,
@@ -50,6 +51,8 @@ const environmentSchemas: Readonly<Record<string, z.ZodType<number, string>>> =
     REA_GHIDRA_VALUE_FLOW_MAX_OPERATIONS: ghidraValueFlowCountSchema,
     REA_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION: ghidraValueFlowCountSchema,
     REA_GHIDRA_VALUE_FLOW_MAX_EDGES: ghidraValueFlowCountSchema,
+    REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS:
+      ghidraInstructionSearchBudgetSchema,
     REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB: ghidraDecompilePayloadMiBSchema,
     REA_GHIDRA_STARTUP_TIMEOUT_MS: providerStartupTimeoutSchema,
     REA_HOPPER_STARTUP_TIMEOUT_MS: providerStartupTimeoutSchema,

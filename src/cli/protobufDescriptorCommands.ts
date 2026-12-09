@@ -2,7 +2,7 @@ import type { Logger } from "pino";
 
 import { createProtobufDescriptorsService } from "../composition/protobufDescriptors.js";
 import { PROTOBUF_DESCRIPTOR_TOOL_CONTRACTS } from "../contracts/managed/protobufDescriptorToolContracts.js";
-import { contractNamed } from "./contractCliDescription.js";
+import { contractNamed, pathWithEvidence } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
@@ -22,9 +22,7 @@ export const registerProtobufDescriptorCommands = (
     {
       description:
         "Recover protobuf FileDescriptorProtos and a FileDescriptorSet from a managed assembly without loading it",
-      positionals: ["path"],
-      callerPaths: ["path"],
-      evidenceDelivery: true,
+      ...pathWithEvidence,
       fields: { path: { description: "Local managed PE assembly" } },
     },
     deliverWithService(
