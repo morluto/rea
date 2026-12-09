@@ -248,6 +248,29 @@ it("keeps symbol names and debug presence", () => {
   });
 });
 
+it("skips a SAS/C debug block that comes before the first hunk", () => {
+  const longs = (...values: number[]) => {
+    const bytes = Buffer.alloc(values.length * 4);
+    values.forEach((value, index) =>
+      bytes.writeUInt32BE(value >>> 0, index * 4),
+    );
+    return bytes;
+  };
+  // Header, a two-longword HEADDBGV01 debug block, then one code hunk.
+  const file = parseAmigaHunk(
+    Buffer.concat([
+      longs(0x3f3, 0, 1, 0, 0, 1),
+      longs(0x3f1, 2),
+      Buffer.from("HEADDBGV"),
+      longs(0x3e9, 1, 0x4e75_0000, 0x3f2),
+    ]),
+  );
+  expect(file.limitations).toEqual([]);
+  expect(
+    file.hunks.map((hunk) => [hunk.type, hunk.storedBytes, hunk.debug]),
+  ).toEqual([["code", 4, false]]);
+});
+
 it.each([
   { missingLongwords: 1, missing: "payload", debug: true },
   { missingLongwords: 3, missing: "length and payload", debug: false },
