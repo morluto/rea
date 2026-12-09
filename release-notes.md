@@ -1268,6 +1268,7 @@
 * **reference:** share source graph index checks ([#16005](https://github.com/morluto/rea/issues/16005)) ([2fb9c2d](https://github.com/morluto/rea/commit/2fb9c2d6b0e5870715c3c1b105fe5fb5a340f2e2))
 * **regex:** share literal candidate quantifier decoding ([#17119](https://github.com/morluto/rea/issues/17119)) ([93d5ab3](https://github.com/morluto/rea/commit/93d5ab31e21bb858e8b0c80332c527c37b9ca7fc))
 * register managed graph nodes at construction ([#18008](https://github.com/morluto/rea/issues/18008)) ([703fe8e](https://github.com/morluto/rea/commit/703fe8e1430bc8b546ede6bf779f43029a04075a))
+* register retained capture view projectors ([#18441](https://github.com/morluto/rea/issues/18441)) ([93cf6c6](https://github.com/morluto/rea/commit/93cf6c635ea1246949bca2433b01249c112ccab2))
 * **release:** bind checkpoint reads to the candidate ([#16107](https://github.com/morluto/rea/issues/16107)) ([37e47cd](https://github.com/morluto/rea/commit/37e47cd7bc4942a69e256d29253d48340b726414))
 * **release:** render only the selected contribution format ([#16469](https://github.com/morluto/rea/issues/16469)) ([2f0bfa1](https://github.com/morluto/rea/commit/2f0bfa1f3165d0551df3dad13c495dfa2eff724b))
 * **release:** share editorial reference membership ([#16398](https://github.com/morluto/rea/issues/16398)) ([c3634c7](https://github.com/morluto/rea/commit/c3634c71fb4738f751543c6de4b8178f0e4ac523))
