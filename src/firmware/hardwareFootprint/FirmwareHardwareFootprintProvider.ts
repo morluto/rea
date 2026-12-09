@@ -7,18 +7,16 @@ import {
 import {
   DEFAULT_FOOTPRINT_MAX_APERTURES,
   DEFAULT_FOOTPRINT_MAX_REPRESENTATION_BYTES,
-  FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS,
   FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
   FIRMWARE_MAX_ENTRIES_SETTING,
   FIRMWARE_MAX_REPRESENTATION_BYTES_SETTING,
   firmwareHardwareFootprintBudgetLimit,
-  type FirmwareHardwareFootprintBudget,
   type FirmwareHardwareFootprintReport,
   type InspectFirmwareHardwareFootprintInput,
 } from "../../domain/firmware/firmwareHardwareFootprint.js";
 import { inspectFirmwareHardwareFootprintSteps } from "../../domain/firmware/firmwareHardwareFootprintParser.js";
 import { FIRMWARE_HARDWARE_FOOTPRINT_PROVIDER } from "../../domain/investigationProviders.js";
-import { decodeLimit, malformedInput } from "../../domain/parseFailure.js";
+import { malformedInput } from "../../domain/parseFailure.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -27,7 +25,10 @@ import { err, ok } from "../../domain/result.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { FirmwareHardwareFootprintPort } from "../../ports/binaryDiagnostics/FirmwareHardwareFootprintPort.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import {
+  artifactFileSizeConstraintFor,
+  offlineArtifactFailureDialect,
+} from "../../providers/offlineArtifactFailure.js";
 import {
   ArtifactResourceScope,
   artifactFilePrimaryFacts,
@@ -248,30 +249,25 @@ export class FirmwareHardwareFootprintProvider implements FirmwareHardwareFootpr
   }
 }
 
-const withParameterBudgetReq = (
-  parameter: FirmwareHardwareFootprintBudget,
-  effectiveValue: number,
+const safeNumericRequirement = (
   required: number | bigint | undefined,
-) => ({
-  ...firmwareHardwareFootprintBudgetLimit(parameter, effectiveValue),
-  ...(typeof required === "number" &&
-  required <= FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS[parameter].maximum
+): { readonly required_value?: number } =>
+  typeof required === "number" && Number.isSafeInteger(required)
     ? { required_value: required }
-    : {}),
-});
+    : typeof required === "bigint" &&
+        required <= BigInt(Number.MAX_SAFE_INTEGER)
+      ? { required_value: Number(required) }
+      : {};
 
 const withSettingBudgetReq = (
   setting:
     | typeof FIRMWARE_MAX_ENTRIES_SETTING
     | typeof FIRMWARE_MAX_REPRESENTATION_BYTES_SETTING,
   resolved: ResolvedSettingBudget,
-  maxCap: number,
   required: number | bigint | undefined,
 ) => ({
   ...analysisSettingLimit(setting, resolved.value, resolved.source),
-  ...(typeof required === "number" && required <= maxCap
-    ? { required_value: required }
-    : {}),
+  ...safeNumericRequirement(required),
 });
 
 const footprintFailure = (
@@ -304,7 +300,6 @@ const footprintFailure = (
               limit: withSettingBudgetReq(
                 FIRMWARE_MAX_ENTRIES_SETTING,
                 budgets.maxApertures,
-                FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_apertures.maximum,
                 required,
               ),
             });
@@ -315,8 +310,6 @@ const footprintFailure = (
               limit: withSettingBudgetReq(
                 FIRMWARE_MAX_REPRESENTATION_BYTES_SETTING,
                 budgets.maxRepresentationBytes,
-                FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_representation_bytes
-                  .maximum,
                 required,
               ),
             });
@@ -324,38 +317,15 @@ const footprintFailure = (
         }
         return undefined;
       },
-      fileSize: (failure) => {
-        const requiredBytes =
-          failure.observedBytes === undefined
-            ? undefined
-            : failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-              ? Number(failure.observedBytes)
-              : failure.observedBytes;
-        return parseLimitConstraint(
-          OPERATION,
-          "file-size",
-          decodeLimit(
-            FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
-            failure.message,
-            {
-              name: "max_file_bytes",
-              maximum: input.max_file_bytes,
-              ...(requiredBytes === undefined
-                ? {}
-                : { required: requiredBytes }),
-            },
-            { cause: failure },
+      fileSize: artifactFileSizeConstraintFor(
+        OPERATION,
+        FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
+        () =>
+          firmwareHardwareFootprintBudgetLimit(
+            "max_file_bytes",
+            input.max_file_bytes,
           ),
-          {
-            retryable: false,
-            limit: withParameterBudgetReq(
-              "max_file_bytes",
-              input.max_file_bytes,
-              requiredBytes,
-            ),
-          },
-        );
-      },
+      ),
     }),
   );
   if (completed !== undefined) primary.retainPartialObservation(completed);

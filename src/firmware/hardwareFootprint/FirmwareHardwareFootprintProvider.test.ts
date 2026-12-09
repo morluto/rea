@@ -66,6 +66,71 @@ describe("FirmwareHardwareFootprintProvider", () => {
     const projFile = projectAnalysisError(tooSmallFile.error);
     expect(projFile.remediation.action).toBe(formattedRecovery(projFile));
 
+    // Files exceeding the 64 MiB maximum preserve required_value so recovery recommends narrowing rather than raising max_file_bytes.
+    const overMaxBytes = 70 * 1024 * 1024;
+    const overMaxProvider = new FirmwareHardwareFootprintProvider({
+      fileSystem: {
+        lstat: async (p) => {
+          const stat = await handleBackedLstat(p);
+          return new Proxy(stat, {
+            get(target, prop, receiver) {
+              if (prop === "size") return BigInt(overMaxBytes);
+              const val = Reflect.get(target, prop, receiver);
+              return typeof val === "function" ? val.bind(target) : val;
+            },
+          });
+        },
+        realpath,
+        open: async (p, flags, mode) => {
+          const fh = await open(p, flags, mode);
+          const origStat = fh.stat.bind(fh);
+          return new Proxy(fh, {
+            get(target, prop, receiver) {
+              if (prop === "stat") {
+                return async (opts?: Parameters<typeof origStat>[0]) => {
+                  const stat = await origStat(opts);
+                  return new Proxy(stat, {
+                    get(sTarget, sProp, sReceiver) {
+                      if (sProp === "size") {
+                        return opts?.bigint === true
+                          ? BigInt(overMaxBytes)
+                          : overMaxBytes;
+                      }
+                      const sVal = Reflect.get(sTarget, sProp, sReceiver);
+                      return typeof sVal === "function"
+                        ? sVal.bind(sTarget)
+                        : sVal;
+                    },
+                  });
+                };
+              }
+              const val = Reflect.get(target, prop, receiver);
+              return typeof val === "function" ? val.bind(target) : val;
+            },
+          });
+        },
+      },
+    });
+    const overMaxRes = await overMaxProvider.inspect(
+      inspectFirmwareHardwareFootprintInputSchema.parse({ path: fwPath }),
+    );
+    await overMaxProvider.close();
+    if (
+      overMaxRes.ok ||
+      !(overMaxRes.error instanceof AnalysisResourceConstraintError)
+    ) {
+      throw new Error("Expected >64 MiB max_file_bytes refusal");
+    }
+    expect(overMaxRes.error.limit).toMatchObject({
+      parameter: "max_file_bytes",
+      required_value: overMaxBytes,
+    });
+    const projOverMax = projectAnalysisError(overMaxRes.error);
+    expect(projOverMax.remediation.action).toBe(formattedRecovery(projOverMax));
+    expect(projOverMax.remediation.action).toContain(
+      "above the max_file_bytes maximum",
+    );
+
     const tooManyApertures = await provider.inspect(
       inspectFirmwareHardwareFootprintInputSchema.parse({
         path: fwPath,
