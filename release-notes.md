@@ -1529,6 +1529,7 @@
 * share desktop export path-list formatting ([#17788](https://github.com/morluto/rea/issues/17788)) ([9a16e7e](https://github.com/morluto/rea/commit/9a16e7ef5875158300915ad9fa73aa385a61dda6))
 * share desktop file marker grouping ([#17936](https://github.com/morluto/rea/issues/17936)) ([1805b3a](https://github.com/morluto/rea/commit/1805b3af0c127a656a13b5b189bda607117633a7))
 * share desktop file presence verdict ([#17774](https://github.com/morluto/rea/issues/17774)) ([537d6fb](https://github.com/morluto/rea/commit/537d6fb8e71395507f90d590985d5554e3d405f5))
+* share desktop input refusals ([#18368](https://github.com/morluto/rea/issues/18368)) ([7318803](https://github.com/morluto/rea/commit/7318803874aa02027703be78e9a78a2e356875d1))
 * share desktop library diagnostic formatting ([#17895](https://github.com/morluto/rea/issues/17895)) ([5ecb0ab](https://github.com/morluto/rea/commit/5ecb0ab1de3b066faafdbce7e4cd270ab1d533a6))
 * share desktop own-field lookups ([#17888](https://github.com/morluto/rea/issues/17888)) ([19c2e2a](https://github.com/morluto/rea/commit/19c2e2aba267b4d2e01febe5dcf336d8a0873d06))
 * share desktop state difference lists ([#17990](https://github.com/morluto/rea/issues/17990)) ([66e76d3](https://github.com/morluto/rea/commit/66e76d39079b7c2e33e73f2ebf9a3293f4b9be84))
