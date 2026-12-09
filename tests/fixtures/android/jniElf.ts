@@ -1,21 +1,9 @@
+import { integerWriter } from "../../../src/native/BinaryInteger.fixture.js";
 import { aps2Relocations } from "../elfAndroidPacked.js";
 
 type FixtureEncoding = "rel" | "rela" | "relr";
 
-const fixtureWriter = (bytes: Buffer, bits: 32 | 64, little: boolean) => {
-  const u16 = (at: number, value: number) =>
-    little ? bytes.writeUInt16LE(value, at) : bytes.writeUInt16BE(value, at);
-  const u32 = (at: number, value: number) =>
-    little ? bytes.writeUInt32LE(value, at) : bytes.writeUInt32BE(value, at);
-  const u64 = (at: number, value: bigint) =>
-    little
-      ? bytes.writeBigUInt64LE(value, at)
-      : bytes.writeBigUInt64BE(value, at);
-  const ptr = (at: number, value: bigint) =>
-    bits === 64 ? u64(at, value) : u32(at, Number(value));
-  return { u16, u32, u64, ptr };
-};
-type FixtureWriter = ReturnType<typeof fixtureWriter>;
+type FixtureWriter = ReturnType<typeof integerWriter>;
 
 /** Header declarations have one owner for both pointer widths. */
 const writeHeaders = (
@@ -236,7 +224,7 @@ export const jniElfFixture = (
   const encoding = options.encoding ?? (bits === 64 ? "rela" : "rel");
   const bytes = Buffer.alloc(0x1800);
   const base = 0x10000n;
-  const writer = fixtureWriter(bytes, bits, little);
+  const writer = integerWriter(bytes, bits, little);
   const { ptr } = writer;
   const functions = [base + 0x100n, base + 0x110n, base + 0x120n].map((x) =>
     machine === 40 ? x | 1n : x,

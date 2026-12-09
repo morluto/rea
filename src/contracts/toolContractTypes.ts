@@ -70,8 +70,6 @@ export interface ToolContract<
    * CLI command inventory is derived from this declaration.
    */
   readonly cli?: true;
-  /** This handler dispatches through the active binary-analysis session. */
-  readonly requiresActiveTarget?: boolean;
   /** Adapter delivery of a retained summary; detail never reaches analysis. */
   readonly retainedSummary?: {
     readonly evidenceParameters: "omit-detail" | "preserve-detail";

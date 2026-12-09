@@ -501,6 +501,7 @@ async function verifyNativeValueAdapters(
     procedure,
     entrypoint,
     env,
+    commands,
   });
   const closed = await client.callTool({
     name: "close_binary",

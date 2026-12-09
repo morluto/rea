@@ -1,3 +1,4 @@
+import { BINARY_GUID_BYTES, formatBinaryGuid } from "../binaryGuid.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { decodeStrictUtf8 } from "../strictUtf8.js";
 import type { ManagedParseIssue } from "./managedArtifact.js";
@@ -52,6 +53,14 @@ export class MetadataRowCursor {
 
   readIndex(size: 2 | 4): number {
     return size === 2 ? this.u16() : this.u32();
+  }
+
+  readString(layout: ManagedMetadataLayout): string {
+    return readMetadataString(
+      this.#reader.bytes,
+      layout,
+      this.readIndex(layout.stringIndexSize),
+    );
   }
 
   private require(length: number): void {
@@ -310,13 +319,10 @@ export const readMetadataUserString = (
   const start = heap.offset + index;
   const decoded = compressedLength(bytes, start, scope, "userString");
   const content = start + decoded.prefix;
+  const invalidUserString = (detail: string) =>
+    managedFailure("invalid-string", scope, detail, start);
   if (content > heap.offset + heap.size - decoded.length)
-    throw managedFailure(
-      "invalid-string",
-      scope,
-      "User string leaves #US",
-      start,
-    );
+    throw invalidUserString("User string leaves #US");
   const budget = managedDecodeBudget(layout);
   // A wider length prefix than the value needs still reads unambiguously, so
   // it is reported like the flag rather than discarding the literal. It is
@@ -339,19 +345,13 @@ export const readMetadataUserString = (
   if (index === 0) {
     if (decoded.length === 0)
       return { offset: start, value: "", issues: conformance() };
-    throw managedFailure(
-      "invalid-string",
-      scope,
+    throw invalidUserString(
       `#US offset 0 is the reserved empty entry, but it encodes ${String(decoded.length)} byte(s)`,
-      start,
     );
   }
   if (decoded.length % 2 !== 1)
-    throw managedFailure(
-      "invalid-string",
-      scope,
+    throw invalidUserString(
       "User string length is not UTF-16 code units plus one terminal flag byte",
-      start,
     );
   const units = (decoded.length - 1) / 2;
   // Admit the literal before scanning it: JSON spends at most six bytes per
@@ -403,8 +403,8 @@ export const readMetadataGuid = (
   if (index === 0) return null;
   if (layout.guid.kind === "ambiguous") return undefined;
   const { offset: heapOffset, size } = layout.guid.stream;
-  const relative = (index - 1) * 16;
-  if (relative < 0 || relative > size - 16)
+  const relative = (index - 1) * BINARY_GUID_BYTES;
+  if (relative < 0 || relative > size - BINARY_GUID_BYTES)
     throw managedFailure(
       "invalid-guid",
       "metadata.#GUID",
@@ -412,19 +412,7 @@ export const readMetadataGuid = (
       heapOffset + Math.max(relative, 0),
     );
   const offset = heapOffset + relative;
-  const reader = new BinaryReader(bytes, true, "managed");
-  const part1 = reader.u32(offset).toString(16).padStart(8, "0");
-  const part2 = reader
-    .u16(offset + 4)
-    .toString(16)
-    .padStart(4, "0");
-  const part3 = reader
-    .u16(offset + 6)
-    .toString(16)
-    .padStart(4, "0");
-  const part4 = bytes.subarray(offset + 8, offset + 10).toString("hex");
-  const part5 = bytes.subarray(offset + 10, offset + 16).toString("hex");
-  return `${part1}-${part2}-${part3}-${part4}-${part5}`;
+  return formatBinaryGuid(new BinaryReader(bytes, true, "managed"), offset);
 };
 
 /** Format one metadata table/row pair as an exact build-local token. */

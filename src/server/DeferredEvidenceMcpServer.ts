@@ -268,16 +268,19 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
   }
 
   /**
-   * Recorded tools already list their presented description; keep it rather
-   * than project every canonical input schema when the runtime materializes.
+   * Recorded tools already list their presented description, or its absence;
+   * keep it rather than project every canonical input schema when the
+   * runtime materializes, so discovery and the loaded listing agree.
    */
   protected override describeTool(
     name: string,
     advertised: () => string | undefined,
   ): { description?: string } {
-    const recorded = this.tools.get(name)?.registered.description;
-    if (this.materializing && recorded !== undefined)
-      return { description: recorded };
+    const binding = this.tools.get(name);
+    if (this.materializing && binding !== undefined) {
+      const recorded = binding.registered.description;
+      return recorded === undefined ? {} : { description: recorded };
+    }
     return super.describeTool(name, advertised);
   }
 

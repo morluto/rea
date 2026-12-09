@@ -1,7 +1,8 @@
-import type { Node } from "@xmldom/xmldom";
+import type { Element, Node } from "@xmldom/xmldom";
 import { parseDecodedAndroidManifest } from "../domain/android/decodedAndroidManifest.js";
 import {
   isUnqualifiedXmlElement,
+  iterateXmlChildElements,
   parseXmlDocument,
   type XmlParseFailure,
 } from "../domain/xmlDocument.js";
@@ -151,10 +152,15 @@ const apktool3String = (source: string): string => {
   // Every escape emitted by YamlStringEscapeUtils is also a JSON string
   // escape, including UTF-16 surrogate pairs. Decode once, preserving a
   // doubled backslash followed by literal `u` or `n` as source text.
-  const decoded: unknown = JSON.parse(`"${source}"`);
-  if (typeof decoded !== "string")
-    throw new TypeError("apktool.yml has an invalid Apktool 3 string");
-  return decoded;
+  try {
+    const decoded: unknown = JSON.parse(`"${source}"`);
+    if (typeof decoded === "string") return decoded;
+  } catch (cause) {
+    throw new TypeError("apktool.yml has an invalid Apktool 3 string", {
+      cause,
+    });
+  }
+  throw new TypeError("apktool.yml has an invalid Apktool 3 string");
 };
 
 /** Read the package attribute from the decoded Android manifest root. */
@@ -214,41 +220,32 @@ export const parseDecodedStrings = (
   const entries: DecodedStringEntry[] = [];
   let unparsedCount = 0;
   const offsets = sourceLineOffsets(stringsXml);
-  for (const child of childNodes(root)) {
-    if (!isUnqualifiedXmlElement(child) || child.localName !== "string")
-      continue;
-    const name = child.getAttributeNS(null, "name");
-    if (name === null || name.length === 0) {
-      unparsedCount += 1;
-      continue;
-    }
-    const content = childNodes(child);
-    if (content.some((node) => node.nodeType !== 3 && node.nodeType !== 8)) {
-      unparsedCount += 1;
-      continue;
-    }
-    if (content.every((node) => node.nodeType === 8)) {
-      entries.push({ name, value: "" });
-      continue;
-    }
-    const value = content
-      .filter((node) => node.nodeType === 3)
-      .map((node) => {
-        const start = sourceOffset(node, offsets);
-        if (start === undefined) return null;
-        // A literal '<' cannot appear in well-formed XML text. Ending here
-        // also excludes comments after the document element from this value.
-        const end = stringsXml.indexOf("<", start);
-        if (end < start) return null;
-        return stringsXml.slice(start, end);
-      });
-    if (value.some((part) => part === null)) {
-      unparsedCount += 1;
-      continue;
-    }
-    entries.push({ name, value: value.join("") });
+  for (const child of iterateXmlChildElements(root, "string", "")) {
+    const entry = readEntry(child);
+    if (entry === null) unparsedCount += 1;
+    else entries.push(entry);
   }
   return ok({ entries, unparsedCount });
+
+  function readEntry(child: Element): DecodedStringEntry | null {
+    const name = child.getAttributeNS(null, "name");
+    if (name === null || name.length === 0) return null;
+    for (let node = child.firstChild; node !== null; node = node.nextSibling) {
+      if (node.nodeType !== 3 && node.nodeType !== 8) return null;
+    }
+    const parts: string[] = [];
+    for (let node = child.firstChild; node !== null; node = node.nextSibling) {
+      if (node.nodeType !== 3) continue;
+      const start = sourceOffset(node, offsets);
+      if (start === undefined) return null;
+      // A literal '<' cannot appear in well-formed XML text. Ending here
+      // also excludes comments after the document element from this value.
+      const end = stringsXml.indexOf("<", start);
+      if (end < start) return null;
+      parts.push(stringsXml.slice(start, end));
+    }
+    return { name, value: parts.join("") };
+  }
 };
 
 const yamlPackageName = (
@@ -271,13 +268,6 @@ const yamlScalar = (
   return range === null || range === undefined
     ? String(node.value)
     : source.slice(range[0], range[1]);
-};
-
-const childNodes = (node: Node): Node[] => {
-  const children: Node[] = [];
-  for (let child = node.firstChild; child !== null; child = child.nextSibling)
-    children.push(child);
-  return children;
 };
 
 const sourceLineOffsets = (source: string): readonly number[] => {

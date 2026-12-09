@@ -9,6 +9,7 @@ import {
   machoImage,
 } from "../../artifacts/apple/MachoImage.fixture.js";
 import { expect, it } from "vitest";
+import { writeMinimalElfHeader } from "../../../tests/fixtures/nativeHeaders.js";
 import {
   BinaryFormatFailure,
   BinaryMappingFailure,
@@ -284,18 +285,20 @@ it("maps a span crossing adjacent ranges with one consistent file translation", 
   expect(mappedFileOffset(mappings, 102n, 4)).toBe(2);
   expect(mappedFileOffset(mappings, 108n, 0)).toBe(8);
 });
-it.each(
-  [
-    [{ address: 105n, offset: 5, size: 3 }],
-    [{ address: 104n, offset: 7, size: 4 }],
-    [...mappings, { address: 103n, offset: 7, size: 2 }],
-  ].map((ranges) => [ranges] as const),
-)(
+it.each([
+  [[{ address: 105n, offset: 5, size: 3 }], "unmapped"],
+  [[{ address: 104n, offset: 7, size: 4 }], "ambiguous"],
+  [[...mappings, { address: 103n, offset: 7, size: 2 }], "ambiguous"],
+] as const)(
   "refuses gaps or inconsistent translations across the selected span",
-  (ranges) => {
-    expect(() =>
-      mappedFileOffset([mappings[0]!, ...ranges], 102n, 4),
-    ).toThrow();
+  (ranges, reason) => {
+    expect(() => mappedFileOffset([mappings[0]!, ...ranges], 102n, 4)).toThrow(
+      expect.objectContaining({
+        _tag: "ParseFailureError",
+        kind: "malformed",
+        reason,
+      }),
+    );
   },
 );
 it("refuses a zero-fill alias inside a span spanning multiple mappings", () => {
@@ -415,12 +418,8 @@ it("requires an observed thin slice before identifying a FAT image", () => {
 /** An x86-64 ELF executable with one PT_LOAD declaring `fileSize` bytes. */
 const elfWithLoadSegment = (fileSize: bigint): Buffer => {
   const bytes = Buffer.alloc(64 + 56);
-  bytes.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
-  bytes.writeUInt16LE(2, 16); // ET_EXEC
-  bytes.writeUInt16LE(0x3e, 18); // EM_X86_64
-  bytes.writeUInt32LE(1, 20);
+  writeMinimalElfHeader(bytes);
   bytes.writeBigUInt64LE(64n, 32); // e_phoff
-  bytes.writeUInt16LE(64, 52);
   bytes.writeUInt16LE(56, 54);
   bytes.writeUInt16LE(1, 56); // e_phnum
   bytes.writeUInt16LE(64, 58);

@@ -83,7 +83,12 @@ public class ClearImportDigest extends GhidraScript {
       { env: fixtureEnv, timeout: 180000, maxBuffer: 8 * 1024 * 1024 },
     );
     assert.match(cleared.stdout, /REA_DIGEST_AFTER=unknown/u);
-    const before = await projectState([known, unknown, targetPath, different]);
+    const before = await snapshotGhidraProjectFiles([
+      known,
+      unknown,
+      targetPath,
+      different,
+    ]);
 
     const knownEnv = {
       ...env,
@@ -139,7 +144,7 @@ public class ClearImportDigest extends GhidraScript {
       assert.equal(failed.details.diagnostics.remote_code, expected);
     }
     assert.deepEqual(
-      await projectState([known, unknown, targetPath, different]),
+      await snapshotGhidraProjectFiles([known, unknown, targetPath, different]),
       before,
     );
     assert.deepEqual(
@@ -228,7 +233,8 @@ async function selectedProjectMcp({
   }
 }
 
-async function projectState(paths) {
+/** Hash the selected files and regular entries in each project's companion directory. */
+export async function snapshotGhidraProjectFiles(paths) {
   const files = [];
   const walk = async (dir) => {
     for (const entry of await readdir(dir, { withFileTypes: true })) {

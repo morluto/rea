@@ -4,6 +4,7 @@ import {
   type ToolFamilyMeta,
 } from "../contracts/toolContractTypes.js";
 import { toolFamilyId } from "../contracts/toolFamilies.js";
+import { describeToolPrerequisite } from "../contracts/toolAvailability.js";
 import type { StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 import type { z } from "zod";
 import {
@@ -24,7 +25,7 @@ export const toolRegistrationOptions = <Contract extends ToolContract>(
   contract: Contract,
 ): {
   readonly title: Contract["title"];
-  readonly description: Contract["description"];
+  readonly description: string;
   readonly inputSchema: StandardSchemaWithJSON<
     z.input<Contract["inputSchema"]>,
     EvidenceRequestFrameInput<z.output<Contract["inputSchema"]>>
@@ -52,7 +53,10 @@ export const toolRegistrationOptions = <Contract extends ToolContract>(
   };
   return {
     title: contract.title,
-    description: contract.description,
+    description: describeToolPrerequisite(
+      contract.description,
+      contract.availability,
+    ),
     inputSchema: evidenceInputs.hasEvidenceReferenceAlternative
       ? markEvidenceInput(inputSchema)
       : inputSchema,

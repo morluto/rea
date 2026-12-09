@@ -10,6 +10,7 @@ import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { inspectNtfsJournalEvidence } from "./NtfsJournalService.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { emptyJournalMftRecord } from "../../../tests/fixtures/ntfsMftExtension.js";
 
 it.each([
   ["EACCES", "access_denied"],
@@ -114,15 +115,7 @@ it("retains both acquisitions through a failed journal close and cleanup retry",
   const directory = await createTestTempDirectory("rea-ntfs-partial-");
   const mftPath = join(directory, "mft");
   const journalPath = join(directory, "journal");
-  const mft = Buffer.alloc(1024);
-  mft.write("FILE");
-  mft.writeUInt16LE(48, 4);
-  mft.writeUInt16LE(3, 6);
-  mft.writeUInt16LE(56, 20);
-  mft.writeUInt32LE(64, 24);
-  mft.writeUInt32LE(1024, 28);
-  mft.writeUInt32LE(0xffffffff, 56);
-  for (const offset of [48, 510, 1022]) mft.writeUInt16LE(1, offset);
+  const mft = emptyJournalMftRecord(0);
   const journal = Buffer.from("acquired journal bytes");
   await writeFile(mftPath, mft);
   await writeFile(journalPath, journal);

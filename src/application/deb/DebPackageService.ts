@@ -1,7 +1,8 @@
+import { fileOffsetRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { DebPackagePort } from "../../ports/deb/DebPackagePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import {
   inspectDebPackageInputSchema,
   debPackageSchema,
@@ -9,6 +10,7 @@ import {
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 
 const OPERATION = "inspect_deb_package";
 
@@ -32,7 +34,6 @@ export class DebPackageService {
         provider: this.provider,
         invalidOutputMessage:
           "Debian package provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, input) =>
           report.artifact.path === input.path &&
           report.artifact.bytes <= input.max_file_bytes &&
@@ -40,28 +41,12 @@ export class DebPackageService {
           report.coverage.control_entries <= input.max_control_entries &&
           report.coverage.data_entries <= input.max_data_entries,
         buildEvidence: (value, identity, parameters) =>
-          createEvidence(
-            {
-              path: value.artifact.path,
-              format: "file",
-              sha256: value.artifact.sha256,
-            },
+          observedFileEvidence(
+            value,
             identity,
-            {
-              operation: OPERATION,
-              parameters: callerAnalysisParameters(rawInput)(parameters),
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations: [
-                { kind: "artifact-path", path: value.artifact.path },
-                {
-                  kind: "file-offset-range",
-                  start: 0,
-                  end: value.artifact.bytes,
-                },
-              ],
-            },
+            OPERATION,
+            callerAnalysisParameters(rawInput)(parameters),
+            [fileOffsetRangeLocation(0, value.artifact.bytes)],
           ),
       },
       rawInput,

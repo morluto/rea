@@ -6,6 +6,11 @@ import { compareAnswers } from "./environmentCompareDiff.js";
 import { IdMap, learnIds } from "./environmentCompareIds.js";
 import { bookmark } from "../../../tests/fixtures/environmentStateDerivedValues.js";
 
+const okJson = (value: JsonValue) => ({
+  status: 200,
+  body: { kind: "json" as const, value },
+});
+
 const compare = (
   live: unknown,
   env: unknown,
@@ -735,18 +740,14 @@ describe("scalar sets of mapped ids", () => {
     const map = new IdMap();
     map.learn(101, 1, "/api/books");
     map.learn(101, 2, "/api/authors");
-    const answer = (body: JsonValue) => ({
-      status: 200,
-      body: { kind: "json" as const, value: body },
-    });
-    const live = answer({
+    const live = okJson({
       data: [{ ids: [101, "101"], books: { ids: [101] }, counts: [101] }],
       books: { ids: [101] },
     });
     const entity = { scope: "/api/authors", at: "/data" };
     const compared = compareAnswers(
       live,
-      answer({
+      okJson({
         data: [{ ids: [2, "2"], books: { ids: [1] }, counts: [101] }],
         books: { ids: [1] },
       }),
@@ -758,7 +759,7 @@ describe("scalar sets of mapped ids", () => {
 
     const differs = compareAnswers(
       live,
-      answer({
+      okJson({
         data: [{ ids: [2, "2"], books: { ids: [2] }, counts: [2] }],
         books: { ids: [2] },
       }),
@@ -883,10 +884,6 @@ describe("scalar sets of mapped ids", () => {
 
 describe("scalar identifier list ownership and ambiguity", () => {
   const entity = { at: "/data", scope: "/api/authors" };
-  const answer = (value: JsonValue) => ({
-    status: 200,
-    body: { kind: "json" as const, value },
-  });
   const collectionMap = () => {
     const map = new IdMap();
     map.learn(101, 1, "/api/books");
@@ -898,8 +895,8 @@ describe("scalar identifier list ownership and ambiguity", () => {
 
   it("uses scoped mapping and learned cross-type equality for shifted survivors", () => {
     const result = compareAnswers(
-      answer({ data: { ids: [101, 102] }, books: { ids: [101, 102] } }),
-      answer({ data: { ids: ["4"] }, books: { ids: [3] } }),
+      okJson({ data: { ids: [101, 102] }, books: { ids: [101, 102] } }),
+      okJson({ data: { ids: ["4"] }, books: { ids: [3] } }),
       collectionMap(),
       entity,
     );
@@ -913,7 +910,7 @@ describe("scalar identifier list ownership and ambiguity", () => {
   });
 
   it("rejects a reassigned owned ID but keeps unknown references and literal fields", () => {
-    const response = answer({
+    const response = okJson({
       data: { ids: [101, 900], counts: [101] },
       books: { ids: [101] },
     });
@@ -929,8 +926,8 @@ describe("scalar identifier list ownership and ambiguity", () => {
     map.learn(1, 2, "/api/books");
     map.learn(2, 3, "/api/books");
     const result = compareAnswers(
-      answer({ books: { ids: [1, 2, 4] } }),
-      answer({ books: { ids: [1, 2] } }),
+      okJson({ books: { ids: [1, 2, 4] } }),
+      okJson({ books: { ids: [1, 2] } }),
       map,
       entity,
     );
@@ -944,8 +941,8 @@ describe("scalar identifier list ownership and ambiguity", () => {
     const map = new IdMap();
     for (const id of [1, 2, 10, 11, 12]) map.learn(id, id + 1);
     const result = compareAnswers(
-      answer({ books: { ids: [1, 1, 2, 2, 10, 11, 12, 50] } }),
-      answer({ books: { ids: [1, 1, 2, 2, 11, 12, 13] } }),
+      okJson({ books: { ids: [1, 1, 2, 2, 10, 11, 12, 50] } }),
+      okJson({ books: { ids: [1, 1, 2, 2, 11, 12, 13] } }),
       map,
       entity,
     );
@@ -960,8 +957,8 @@ describe("scalar identifier list ownership and ambiguity", () => {
     map.learn(4, 5);
     map.learn(5, 6);
     const result = compareAnswers(
-      answer({ books: { ids: [5, 5, "4", "4", 2] } }),
-      answer({ books: { ids: [5, 5, "5", "5"] } }),
+      okJson({ books: { ids: [5, 5, "4", "4", 2] } }),
+      okJson({ books: { ids: [5, 5, "5", "5"] } }),
       map,
       entity,
     );
@@ -973,8 +970,8 @@ describe("scalar identifier list ownership and ambiguity", () => {
 
   it("keeps unrelated numeric and string literal representations distinct", () => {
     const result = compareAnswers(
-      answer({ data: { ids: [101], counts: [101] } }),
-      answer({ data: { ids: ["101"], counts: ["101"] } }),
+      okJson({ data: { ids: [101], counts: [101] } }),
+      okJson({ data: { ids: ["101"], counts: ["101"] } }),
       new IdMap(),
       entity,
     );
@@ -986,8 +983,8 @@ describe("scalar identifier list ownership and ambiguity", () => {
 
   it("does not report order when a duplicate made survivor identity ambiguous", () => {
     const result = compareAnswers(
-      answer({ books: { ids: [101, 102, 101] } }),
-      answer({ books: { ids: [3, 1, 9] } }),
+      okJson({ books: { ids: [101, 102, 101] } }),
+      okJson({ books: { ids: [3, 1, 9] } }),
       collectionMap(),
       entity,
     );
@@ -1000,10 +997,6 @@ describe("scalar identifier list ownership and ambiguity", () => {
 
 describe("forced identifier list order", () => {
   const entity = { at: "/data", scope: "/api/authors" };
-  const answer = (value: JsonValue) => ({
-    status: 200,
-    body: { kind: "json" as const, value },
-  });
 
   it.each([
     { duplicates: [], extraLive: [], categories: ["order"] },
@@ -1019,8 +1012,8 @@ describe("forced identifier list order", () => {
       map.learn(1, 2);
       map.learn(2, 3);
       const result = compareAnswers(
-        answer({ books: { ids: [1, 2, ...duplicates, ...extraLive] } }),
-        answer({ books: { ids: [3, 2, ...duplicates] } }),
+        okJson({ books: { ids: [1, 2, ...duplicates, ...extraLive] } }),
+        okJson({ books: { ids: [3, 2, ...duplicates] } }),
         map,
         entity,
       );
@@ -1041,8 +1034,8 @@ describe("forced identifier list order", () => {
       map.learn(1, 2);
       map.learn(2, 3);
       const result = compareAnswers(
-        answer({ books: { ids: live } }),
-        answer({ books: { ids: env } }),
+        okJson({ books: { ids: live } }),
+        okJson({ books: { ids: env } }),
         map,
         entity,
       );
@@ -1085,17 +1078,13 @@ describe("ids two collections reuse", () => {
     const map = new IdMap();
     map.learn(101, 1, "/api/books");
     map.learn(101, 2, "/api/authors");
-    const answer = (body: JsonValue) => ({
-      status: 200,
-      body: { kind: "json" as const, value: body },
-    });
     expect(
-      compareAnswers(answer({ id: 101 }), answer({ id: 2 }), map, {
+      compareAnswers(okJson({ id: 101 }), okJson({ id: 2 }), map, {
         scope: "/api/authors",
       }).differences,
     ).toEqual([]);
     expect(
-      compareAnswers(answer({ book_id: 101 }), answer({ book_id: 2 }), map)
+      compareAnswers(okJson({ book_id: 101 }), okJson({ book_id: 2 }), map)
         .differences,
     ).toEqual([
       { category: "value", pointer: "/book_id", live: "101", env: "2" },
@@ -1203,22 +1192,17 @@ describe("wrapped answers", () => {
 });
 
 describe("raw ids a mapping gives to other entities", () => {
-  const answer = (body: JsonValue) => ({
-    status: 200,
-    body: { kind: "json" as const, value: body },
-  });
-
   it("reports an entity's own identity equal on both sides that its collection's mapping gives to another entity", () => {
     const map = new IdMap();
     map.learn(101, 1, "/api/books");
     map.learn(102, 101, "/api/books");
     const books = { scope: "/api/books" };
     expect(
-      compareAnswers(answer({ id: 101 }), answer({ id: 101 }), map, books)
+      compareAnswers(okJson({ id: 101 }), okJson({ id: 101 }), map, books)
         .differences,
     ).toEqual([{ category: "value", pointer: "/id", live: "101", env: "101" }]);
     expect(
-      compareAnswers(answer({ id: 102 }), answer({ id: 101 }), map, books)
+      compareAnswers(okJson({ id: 102 }), okJson({ id: 101 }), map, books)
         .differences,
     ).toEqual([]);
   });
@@ -1230,8 +1214,8 @@ describe("raw ids a mapping gives to other entities", () => {
     map.learn(5, 2);
     expect(
       compareAnswers(
-        answer({ project_id: "2" }),
-        answer({ project_id: "2" }),
+        okJson({ project_id: "2" }),
+        okJson({ project_id: "2" }),
         map,
       ).differences,
     ).toEqual([]);

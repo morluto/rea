@@ -357,10 +357,25 @@ describe("function comparison MCP integration", () => {
       },
     });
     expect(result.isError).not.toBe(true);
+    const leftId = FUNCTION_COMPARISON_EXAMPLE.left.evidence_id;
+    const rightId = FUNCTION_COMPARISON_EXAMPLE.right.evidence_id;
     expect(result.structuredContent).toMatchObject({
-      normalized_result: { status: expect.any(String) },
+      parameters: { left_evidence_id: leftId, right_evidence_id: rightId },
+      normalized_result: {
+        status: "changed",
+        summary: { unchanged: 7, changed: 1, unknown: 0 },
+      },
       evidence_id: expect.stringMatching(/^ev_[a-f0-9]{64}$/u),
     });
+    // Every compared dimension links both input dossiers.
+    expect(result.structuredContent).toMatchObject({
+      normalized_result: {
+        dimensions: Array.from({ length: 8 }, () =>
+          expect.objectContaining({ evidence_links: [leftId, rightId] }),
+        ),
+      },
+    });
+    const comparison = parseEvidence(result.structuredContent);
     const unknowns = await client.callTool({
       name: "list_unknowns",
       arguments: { domain: "function-comparison" },
@@ -370,6 +385,13 @@ describe("function comparison MCP integration", () => {
         items: [
           expect.objectContaining({
             domain: "function-comparison",
+            status: "contradicted",
+            comparison_conclusion_scope: {
+              comparison_evidence_id: comparison.evidence_id,
+              dimensions: ["calls", "pseudocode"],
+            },
+            supporting_evidence_ids: [leftId, comparison.evidence_id],
+            contradicting_evidence_ids: [rightId],
             recommended_probes: [
               expect.objectContaining({
                 rationale:

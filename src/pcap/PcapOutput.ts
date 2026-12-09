@@ -1,3 +1,4 @@
+import { consumeCount } from "../domain/valueCounts.js";
 import { appendToMapList } from "../domain/appendToMapList.js";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import {
@@ -265,9 +266,8 @@ const validateSelectedLayerFields = (
 const joinDnsPackets = (
   packets: readonly TsharkPacketLayers[],
   dnsPackets: readonly TsharkPacketLayers[],
-): number[] => {
+): Set<number> => {
   const seen = new Set<number>();
-  const joinedIndices: number[] = [];
   for (const layers of dnsPackets) {
     const frame = object(layers.frame)
       ? layers.frame["frame.number"]
@@ -275,13 +275,13 @@ const joinDnsPackets = (
     if (typeof frame !== "string" || !/^[1-9][0-9]*$/u.test(frame))
       return protocolFailure("DNS packet lacks a unique frame number");
     const number = Number(frame);
-    const base = packets[number - 1];
-    if (!Number.isSafeInteger(number) || seen.has(number) || base === undefined)
+    const index = number - 1;
+    const base = packets[index];
+    if (!Number.isSafeInteger(number) || base === undefined || seen.has(index))
       return protocolFailure(
         "DNS frame is duplicated or outside the capture inventory",
       );
-    seen.add(number);
-    joinedIndices.push(number - 1);
+    seen.add(index);
     for (let i = 0; i < DNS_FAMILIES.length; i += 1) {
       const family = DNS_FAMILIES[i]!;
       const rawFamily = DNS_RAW_FAMILIES[i]!;
@@ -289,7 +289,7 @@ const joinDnsPackets = (
       base[rawFamily] = layers[rawFamily];
     }
   }
-  return joinedIndices;
+  return seen;
 };
 
 const appendFieldArray = (
@@ -486,13 +486,7 @@ const recordPacketEndpoints = (
         scratch.add(addr1);
         scratch.add(address);
       }
-      const prev = state.endpoints.get(address);
-      if (prev === undefined) {
-        chargeRetainedString(state, address);
-        state.endpoints.set(address, 1);
-      } else {
-        state.endpoints.set(address, prev + 1);
-      }
+      countValue(state.endpoints, address, state);
     }
   };
   visit(field("ip.src"));
@@ -627,15 +621,7 @@ const processPacketNonDns = (
   for (let i = 0; i < snis.length; i += 1) {
     if (snis[i] !== "") addChargedString(state, state.sni, snis[i]!);
   }
-  if (protocol !== "") {
-    const prev = state.protocols.get(protocol);
-    if (prev === undefined) {
-      chargeRetainedString(state, protocol);
-      state.protocols.set(protocol, 1);
-    } else {
-      state.protocols.set(protocol, prev + 1);
-    }
-  }
+  if (protocol !== "") countValue(state.protocols, protocol, state);
   recordPacketHttpUris(state, field);
   return (
     layers.dns !== undefined ||
@@ -647,16 +633,15 @@ const processPacketNonDns = (
   );
 };
 
-const countValue = (counts: Map<string, number>, value: string): void => {
-  counts.set(value, (counts.get(value) ?? 0) + 1);
-};
-
-const consumeCount = (counts: Map<string, number>, value: string): boolean => {
-  const remaining = counts.get(value) ?? 0;
-  if (remaining === 0) return false;
-  if (remaining === 1) counts.delete(value);
-  else counts.set(value, remaining - 1);
-  return true;
+const countValue = (
+  counts: Map<string, number>,
+  value: string,
+  retained?: NonDnsAccumulator,
+): void => {
+  const previous = counts.get(value);
+  if (previous === undefined && retained !== undefined)
+    chargeRetainedString(retained, value);
+  counts.set(value, (previous ?? 0) + 1);
 };
 
 const dnsQueryKey = (
@@ -848,11 +833,11 @@ const processPacketDns = (
 
 const hasTargetFieldInDnsSubtrees = (
   packets: readonly TsharkPacketLayers[],
-  joinedIndices: readonly number[],
+  joinedIndices: ReadonlySet<number>,
 ): boolean => {
   const check = new Map<string, string[]>();
-  for (let i = 0; i < joinedIndices.length; i += 1) {
-    const layers = packets[joinedIndices[i]!]!;
+  for (const index of joinedIndices) {
+    const layers = packets[index]!;
     const roots: unknown[] = [];
     for (const family of DNS_FAMILIES) {
       if (layers[family] !== undefined) roots.push(layers[family]);
@@ -1005,10 +990,8 @@ export const finalizeTsharkWithDns = async (
     assertOutputReadActive(signal);
     return projectTsharkFields(fullState, fullDns);
   }
-  const activeSet = new Set<number>(prepared.dnsFrameIndices);
-  for (let i = 0; i < joinedIndices.length; i += 1)
-    activeSet.add(joinedIndices[i]!);
-  const activeIndices = [...activeSet].sort((a, b) => a - b);
+  for (const index of prepared.dnsFrameIndices) joinedIndices.add(index);
+  const activeIndices = [...joinedIndices].sort((a, b) => a - b);
   prepared.state.retainedBytes = prepared.nonDnsRetainedBytes;
   const dnsState = createDnsAccumulator();
   for (let i = 0; i < activeIndices.length; i += 1) {

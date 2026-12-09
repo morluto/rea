@@ -52,6 +52,10 @@ import { decodeStrictUtf8 } from "../strictUtf8.js";
 export type ReadAt = (offset: number, length: number) => Promise<Uint8Array>;
 
 export { MAX_LOAD_COMMAND_BYTES };
+
+/** A 32-bit FAT architecture row, including Apple's hidden ARM64 row. */
+const FAT_ARCH_ROW_BYTES = 20;
+
 /**
  * Identical `LC_LAZY_LOAD_DYLIB_INFO` commands are 16 bytes, so the load-command
  * byte cap alone would retain about a million dependency results. Stop before
@@ -266,6 +270,7 @@ export const readMachoImage = async (
   readAt: ReadAt,
   size: number,
 ): Promise<MachoImageFacts> => {
+  const layout: { fatTableEnd?: number } = {};
   try {
     const container = await readMachoContainer(readAt, size);
     if (container.kind === "not-mach-o") return { status: "not-mach-o" };
@@ -273,21 +278,25 @@ export const readMachoImage = async (
       return { status: "failed", failure: container.failure };
     if (container.kind === "thin")
       return { status: "parsed", slices: [await readSlice(readAt, 0, size)] };
-    const { header } = container;
+    const { header, hidden } = container;
+    if (hidden?.status !== "failed")
+      layout.fatTableEnd =
+        header.tableEnd + (hidden === null ? 0 : FAT_ARCH_ROW_BYTES);
     const rangeIssue = header.rangeIssues.find(
       (issue): issue is FatSliceRangeFailure => issue !== null,
     );
     if (rangeIssue !== undefined)
-      return { status: "failed", failure: rangeIssue };
-    const hiddenSlice = await readHiddenSlice(readAt, container.hidden);
+      return { status: "failed", failure: rangeIssue, ...layout };
+    const hiddenSlice = await readHiddenSlice(readAt, hidden);
     return {
       status: "parsed",
       slices: await readFatSlices(readAt, header.slices),
       ...(hiddenSlice === null ? {} : { hiddenSlices: [hiddenSlice] }),
+      ...layout,
     };
   } catch (cause: unknown) {
     if (cause instanceof MachoReadError)
-      return { status: "failed", failure: cause.failure };
+      return { status: "failed", failure: cause.failure, ...layout };
     throw cause;
   }
 };
@@ -309,11 +318,11 @@ const readAppleHiddenArm64Row = async (
 ): Promise<HiddenFatRow | null> => {
   if (header.wide) return null;
   const firstOffset = Math.min(...header.slices.map(({ offset }) => offset));
-  const end = header.tableEnd + 20;
+  const end = header.tableEnd + FAT_ARCH_ROW_BYTES;
   if (end > fileSize || end > firstOffset) return null;
-  const bytes = await readAt(header.tableEnd, 20);
+  const bytes = await readAt(header.tableEnd, FAT_ARCH_ROW_BYTES);
   // `end` lies inside the measured file, so a short read means it changed.
-  if (bytes.byteLength < 20)
+  if (bytes.byteLength < FAT_ARCH_ROW_BYTES)
     return {
       status: "failed",
       failure: machoFailure.changed(
@@ -351,17 +360,12 @@ const readHiddenSlice = async (
   if (row.status !== "declared") throw new MachoReadError(row.failure);
   const { declaration, rangeIssue } = row;
   if (rangeIssue !== null) throw new MachoReadError(rangeIssue);
-  const slice = await readSlice(readAt, declaration.offset, declaration.size, {
-    fatCpuType: declaration.cpuType,
-    fatCpuSubtype: declaration.cpuSubtype,
-    alignmentExponent: declaration.alignmentExponent,
-  });
-  const identityIssue = validateFatSliceIdentity(declaration, {
-    cpuType: slice.cpu_type,
-    cpuSubtype: slice.cpu_subtype,
-  });
-  if (identityIssue !== null)
-    throw new MachoReadError(machoFailure.malformed(identityIssue));
+  const slice = await readSlice(
+    readAt,
+    declaration.offset,
+    declaration.size,
+    declaration,
+  );
   return { ...slice, hidden: true };
 };
 
@@ -374,14 +378,10 @@ const readFatSlices = async (
   // reported as malformed whatever the slice order.
   let unsupported: MachoReadFailure | undefined;
   for (const declaration of declarations) {
-    const { offset, size: length, cpuType, cpuSubtype } = declaration;
+    const { offset, size } = declaration;
     let slice: MachoSlice;
     try {
-      slice = await readSlice(readAt, offset, length, {
-        fatCpuType: cpuType,
-        fatCpuSubtype: cpuSubtype,
-        alignmentExponent: declaration.alignmentExponent,
-      });
+      slice = await readSlice(readAt, offset, size, declaration);
     } catch (cause: unknown) {
       if (
         !(cause instanceof MachoReadError) ||
@@ -391,12 +391,6 @@ const readFatSlices = async (
       unsupported ??= cause.failure;
       continue;
     }
-    const identityIssue = validateFatSliceIdentity(declaration, {
-      cpuType: slice.cpu_type,
-      cpuSubtype: slice.cpu_subtype,
-    });
-    if (identityIssue !== null)
-      throw new MachoReadError(machoFailure.malformed(identityIssue));
     slices.push(slice);
   }
   if (unsupported !== undefined) throw new MachoReadError(unsupported);
@@ -581,11 +575,7 @@ const readSlice = async (
   readAt: ReadAt,
   base: number,
   length: number,
-  fat: {
-    readonly fatCpuType: number;
-    readonly fatCpuSubtype: number;
-    readonly alignmentExponent: number;
-  } | null = null,
+  fat: FatSliceDeclaration | null = null,
 ): Promise<MachoSlice> => {
   const table = await readSliceCommandTable(readAt, base, length);
   if (table.status !== "read") throw new MachoReadError(table.failure);
@@ -596,8 +586,8 @@ const readSlice = async (
     slice_size: length,
     cpu_type: header.cpuType,
     cpu_subtype: header.cpuSubtype,
-    fat_cpu_type: fat?.fatCpuType ?? null,
-    fat_cpu_subtype: fat?.fatCpuSubtype ?? null,
+    fat_cpu_type: fat?.cpuType ?? null,
+    fat_cpu_subtype: fat?.cpuSubtype ?? null,
     fat_alignment_exponent: fat?.alignmentExponent ?? null,
     file_type: fileTypeName(header.fileType),
     file_type_code: header.fileType,
@@ -651,6 +641,11 @@ const readSlice = async (
   const distinctPlatforms = [...new Set(slice.platforms)];
   slice.platform =
     distinctPlatforms.length === 1 ? (distinctPlatforms[0] ?? null) : null;
+  if (fat !== null) {
+    const identityIssue = validateFatSliceIdentity(fat, header);
+    if (identityIssue !== null)
+      throw new MachoReadError(machoFailure.malformed(identityIssue));
+  }
   return slice;
 };
 

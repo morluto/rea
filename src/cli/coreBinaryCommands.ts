@@ -21,7 +21,7 @@ import {
 import { registerDecompileDirectoryCommand } from "./decompileDirectoryCommand.js";
 import { OFFICIAL_TOOL_CONTRACTS } from "../contracts/officialToolContracts.js";
 import { ENHANCED_TOOL_CONTRACTS } from "../contracts/enhancedToolContracts.js";
-import { ELECTRON_TOOL_CONTRACTS } from "../contracts/javascript/electronToolContracts.js";
+import { JAVASCRIPT_APPLICATION_CONTRACT } from "../contracts/javascript/javascriptApplicationContract.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { runDirectOnTarget } from "./contractCommandRunners.js";
 import {
@@ -201,7 +201,7 @@ const registerOverviewCommands = (
   const target = "App, program, or analysis database path";
   registerRoutedCommand(cli, logger, { description }, [
     commandRoute(
-      contractNamed(ELECTRON_TOOL_CONTRACTS, "analyze_javascript_application"),
+      JAVASCRIPT_APPLICATION_CONTRACT,
       {
         command: CLI_COMMANDS.analyze,
         description,
