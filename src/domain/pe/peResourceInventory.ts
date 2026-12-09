@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import {
   PE_RESOURCE_DATA_ENTRY_BYTES,
   PE_RESOURCE_DIRECTORY_BYTES,
@@ -446,9 +447,7 @@ const readIconGroups = async (
       resource.name.kind !== "id"
     )
       continue;
-    const candidates = imagesById.get(resource.name.id) ?? [];
-    candidates.push(resource);
-    imagesById.set(resource.name.id, candidates);
+    appendToMapList(imagesById, resource.name.id, resource);
   }
   const groups: PeResources["icon_groups"] = [];
   for (const group of resources) {

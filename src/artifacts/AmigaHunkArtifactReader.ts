@@ -44,11 +44,6 @@ export class AmigaHunkArtifactReader extends PositionalArtifactReader<AmigaHunkM
     super(path, "Amiga Hunk", admitted);
   }
 
-  formatMetadata(): AmigaHunkMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<AmigaHunkMetadata>> {

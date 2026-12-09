@@ -1,4 +1,4 @@
-import { appendToMapList } from "../appendToMapList.js";
+import { groupByNonNullKey } from "../appendToMapList.js";
 import { nativeExportCorrespondenceKey } from "./javascriptNativeExportFacts.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import {
@@ -6,26 +6,19 @@ import {
   compositeKey,
 } from "../unicodeCodePointOrder.js";
 import type { ApplicationNode } from "./javascriptApplicationGraphSchemas.js";
+import type { ApplicationVersionComparisonItem } from "./javascriptApplicationVersionComparisonSchemas.js";
 import type { JsonValue } from "../jsonValue.js";
 import { applicationEndpointCorrespondence } from "./javascriptApplicationEndpointCorrespondence.js";
 
 /** One deterministic one-to-one match between two graph versions. */
-type ApplicationVersionPairMatch =
-  | {
-      readonly basis:
-        | "exact-node-identity"
-        | "exact-content-digest"
-        | "exact-module-source-digest";
-      readonly confidence: "exact";
-    }
-  | {
-      readonly basis: "source-map-identity";
-      readonly confidence: "high";
-    }
-  | {
-      readonly basis: "structural-fingerprint" | "semantic-key";
-      readonly confidence: "medium";
-    };
+type ApplicationVersionPairMatch<
+  Match = Extract<
+    ApplicationVersionComparisonItem["match"],
+    { status: "matched" }
+  >,
+> = {
+  readonly [K in keyof Match as Extract<K, "basis" | "confidence">]: Match[K];
+};
 
 export type ApplicationVersionNodePair = {
   readonly left: ApplicationNode;
@@ -125,8 +118,9 @@ interface TierContext {
 }
 
 const applyTier = (context: TierContext): void => {
-  const leftByKey = nodesByKey(context.left.values(), context.tier.key);
-  const rightByKey = nodesByKey(context.right.values(), context.tier.key);
+  const { key: keyFor, match } = context.tier;
+  const leftByKey = groupByNonNullKey(context.left.values(), keyFor);
+  const rightByKey = groupByNonNullKey(context.right.values(), keyFor);
   for (const key of [...leftByKey.keys()].sort(compareUnicodeCodePoints)) {
     const leftGroup = leftByKey.get(key) ?? [];
     const rightGroup = rightByKey.get(key);
@@ -141,24 +135,11 @@ const applyTier = (context: TierContext): void => {
     context.pairs.push({
       left: leftNode,
       right: rightNode,
-      ...context.tier.match,
+      ...match,
     });
     context.left.delete(leftNode.node_id);
     context.right.delete(rightNode.node_id);
   }
-};
-
-const nodesByKey = (
-  nodes: Iterable<ApplicationNode>,
-  keyFor: (node: ApplicationNode) => string | null,
-): Map<string, ApplicationNode[]> => {
-  const output = new Map<string, ApplicationNode[]>();
-  for (const node of nodes) {
-    const key = keyFor(node);
-    if (key === null) continue;
-    appendToMapList(output, key, node);
-  }
-  return output;
 };
 
 const recordCandidates = (

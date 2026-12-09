@@ -1,6 +1,7 @@
 import { ANDROID_SUPER_RECOGNITION_BYTES } from "../domain/firmware/androidSuperImage.js";
 import { probeUefiFlashImage } from "../uefi/UefiFormatProbe.js";
 import { BINARY_TARGET_FORMAT_KINDS } from "../domain/targetFormats.js";
+import type { TargetFormatsOfKind } from "../domain/targetFormats.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   artifactNameForClassification,
@@ -98,6 +99,10 @@ import {
 } from "../domain/firmware/espFlashLocation.js";
 import { espFlashSelectionError } from "../domain/firmware/espFlashSelection.js";
 import { zipDeclaresAndroidPackage } from "../domain/zip/androidPackageDirectory.js";
+import {
+  ESP8266_IMAGE_HEADER_BYTES,
+  admitEsp8266ImageHeader,
+} from "../domain/firmware/espImage.js";
 import {
   hasTrailingZipArchive,
   zipRootPackageFormat,
@@ -486,6 +491,38 @@ const readOpenedBinaryTarget = async (
       availableArchitectures: ["x86"],
     });
   }
+  if (formatHint === "esp8266-image") {
+    if (targetKind !== undefined && targetKind !== "archive")
+      return err(
+        new BinaryTargetError(
+          path,
+          "ESP8266 image format requires an archive target kind",
+          { constraint: "load_selection_rejected" },
+        ),
+      );
+    // The caller names the chip, which the shared 0xE9 magic cannot.
+    const admitted = admitEsp8266ImageHeader(
+      await readLeadingBytes(
+        handle,
+        Math.min(metadata.size, ESP8266_IMAGE_HEADER_BYTES),
+        path,
+        signal,
+      ),
+      metadata.size,
+    );
+    if (!admitted.ok)
+      return err(
+        new BinaryTargetError(path, admitted.error.message, {
+          constraint: "file_format_rejected",
+        }),
+      );
+    return ok({
+      ...(await identity()),
+      artifactSelectedPath: selectedPath,
+      kind: "archive",
+      format: "esp8266-image",
+    });
+  }
   // Probe WASM content before suffix-only database routing; an explicit
   // database selection keeps the caller's chosen interpretation. Formats
   // recognized by a fixed content signature (iNES, UEFI, plist, ISO 9660)
@@ -748,21 +785,7 @@ const detectArtifactFormat = async (
   source: StableRegularFileDescriptor,
   signal: AbortSignal | undefined,
   sourcePath: string,
-): Promise<
-  | Exclude<
-      BinaryTarget["format"],
-      | "analysis-database"
-      | "mach-o"
-      | "mach-o-universal"
-      | "elf"
-      | "pe"
-      | "dos-mz"
-      | "dos-com"
-      | "raw-binary"
-      | "gamecube-dol"
-    >
-  | undefined
-> => {
+): Promise<TargetFormatsOfKind<"archive" | "artifact"> | undefined> => {
   const { handle, initial } = source;
   throwIfTargetResolutionCancelled(signal);
   const lower = path.toLowerCase();
@@ -957,19 +980,8 @@ const detectArtifactFormat = async (
 };
 
 const isArchiveFormat = (
-  format: Exclude<
-    BinaryTarget["format"],
-    | "analysis-database"
-    | "mach-o"
-    | "mach-o-universal"
-    | "elf"
-    | "pe"
-    | "dos-mz"
-    | "dos-com"
-    | "raw-binary"
-    | "gamecube-dol"
-  >,
-): format is Extract<BinaryTarget, { kind: "archive" }>["format"] =>
+  format: TargetFormatsOfKind<"archive" | "artifact">,
+): format is TargetFormatsOfKind<"archive"> =>
   BINARY_TARGET_FORMAT_KINDS[format] === "archive";
 
 /** Whether the leading bytes begin any executable header family, valid or not. */

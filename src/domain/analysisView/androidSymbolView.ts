@@ -1,6 +1,6 @@
 import { androidResultSchemas } from "../android/androidAnalysis.js";
 import type { JsonValue } from "../jsonValue.js";
-import { err, ok } from "../result.js";
+import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -14,7 +14,7 @@ import {
 import {
   ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
   analysisViewPageTooLarge,
-  analysisViewInputError,
+  invalidAnalysisViewOperation,
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
@@ -49,15 +49,8 @@ export const projectAndroidSymbolSummary = (
       "Android method Evidence supports summary views.",
     );
   if (parent.operation !== "inspect_android_method")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "operation"],
-          reason: "invalid_value",
-          message:
-            "Android method summaries require method inspection Evidence.",
-        },
-      ]),
+    return invalidAnalysisViewOperation(
+      "Android method summaries require method inspection Evidence.",
     );
   // The engine artifact digest is the JAR; it cannot identify the APK.
   const subject = evidenceSubjectTarget(parent.subject);
@@ -65,7 +58,9 @@ export const projectAndroidSymbolSummary = (
     return invalidAnalysisViewSubject(
       "Android symbol summaries require the recorded APK subject identity.",
     );
-  const shared = {
+  const parsed = readMethod(parent);
+  if (!parsed.ok) return parsed;
+  return boundedSummary({
     kind: "summary" as const,
     view,
     parent_evidence_id: parent.evidenceId,
@@ -75,16 +70,6 @@ export const projectAndroidSymbolSummary = (
     limitations: boundedViewLimitations(parent),
     unknowns: [
       "Static class and method analysis does not establish runtime behavior or APK authenticity.",
-    ],
-  };
-  const parsed = readMethod(parent);
-  if (!parsed.ok) return parsed;
-  return boundedSummary({
-    ...shared,
-    parent_operation: "inspect_android_method" as const,
-    summary: parsed.value,
-    unknowns: [
-      ...shared.unknowns,
       ...(parsed.value.source === null
         ? [parsed.value.body_unavailable_reason]
         : []),
@@ -94,5 +79,7 @@ export const projectAndroidSymbolSummary = (
           ]
         : []),
     ],
+    parent_operation: "inspect_android_method" as const,
+    summary: parsed.value,
   });
 };

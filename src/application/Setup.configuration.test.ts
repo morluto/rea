@@ -3,7 +3,11 @@ import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { FakeSetupHost, options } from "./Setup.fixture.js";
+import {
+  createSupportedUbuntu,
+  FakeSetupHost,
+  options,
+} from "./Setup.fixture.js";
 import { runSetup } from "./Setup.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
@@ -82,12 +86,7 @@ describe("setup workflow", () => {
 
   it("installs missing Linux demo dependencies for existing Hopper", async () => {
     const host = new FakeSetupHost("linux");
-    host.distribution = {
-      id: "ubuntu",
-      versionId: "24.04",
-      packageFamily: "deb",
-      hopperSetupSupported: true,
-    };
+    host.distribution = createSupportedUbuntu();
     host.hopper = "/opt/hopper/bin/Hopper";
     host.linuxDemoRuntimeMissing = true;
     const result = await runSetup(
@@ -104,12 +103,7 @@ describe("setup workflow", () => {
 
   it("does not reinstall Hopper for an unsupported configured path", async () => {
     const host = new FakeSetupHost("linux");
-    host.distribution = {
-      id: "ubuntu",
-      versionId: "24.04",
-      packageFamily: "deb",
-      hopperSetupSupported: true,
-    };
+    host.distribution = createSupportedUbuntu();
     host.hopper = "/custom/Hopper";
     host.unsupportedHopperVersion = true;
     const result = await runSetup(
@@ -365,12 +359,7 @@ describe("optional Hopper installation failures", () => {
 describe("configured Linux Hopper selection", () => {
   it("keeps an explicitly configured launcher even when demo checks fail", async () => {
     const host = new FakeSetupHost("linux");
-    host.distribution = {
-      id: "ubuntu",
-      versionId: "24.04",
-      packageFamily: "deb",
-      hopperSetupSupported: true,
-    };
+    host.distribution = createSupportedUbuntu();
     host.hopper = "/opt/hopper/bin/Hopper";
     host.hopperLauncherConfigured = true;
     host.linuxDemoRuntimeMissing = true;
@@ -389,12 +378,7 @@ describe("configured Linux Hopper selection", () => {
 
   it("still offers repair for an unconfigured REA managed install", async () => {
     const host = new FakeSetupHost("linux");
-    host.distribution = {
-      id: "ubuntu",
-      versionId: "24.04",
-      packageFamily: "deb",
-      hopperSetupSupported: true,
-    };
+    host.distribution = createSupportedUbuntu();
     host.hopper = "/opt/hopper/bin/Hopper";
     host.unsupportedHopperVersion = true;
     const initial = await host.initialSetupState();

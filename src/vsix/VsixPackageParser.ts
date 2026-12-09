@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
@@ -260,24 +261,6 @@ const packageJsonEntryPath = (value: unknown): PackageJsonEntry | null => {
     path:
       segments.length === 0 ? "extension" : `extension/${segments.join("/")}`,
   };
-};
-
-/**
- * True when a package.json entry point can only name a directory: a trailing
- * `/`, `.`, `..`, or a final `/.` or `/..` segment. Node's loader skips the
- * file lookup for such a specifier (a trailing `\` is a literal filename
- * character on POSIX, not a directory marker), so normalizing it to a bare
- * path must not let a sibling file such as `out.js` match `./out/`.
- */
-const packageJsonEntryDirectoryOnly = (value: unknown): boolean => {
-  if (typeof value !== "string") return false;
-  return (
-    value.endsWith("/") ||
-    value === "." ||
-    value === ".." ||
-    value.endsWith("/.") ||
-    value.endsWith("/..")
-  );
 };
 
 /**
@@ -556,12 +539,8 @@ const parseVsixManifestDocument = (
               logical === null ? null : presentPaths.has(logical.toLowerCase()),
           };
         });
-  const metadataText = (name: string) => {
-    const element = metadataChild(name);
-    return element === undefined ? null : xmlTrimmedDirectText(element);
-  };
-  const displayName = metadataText("DisplayName");
-  const description = metadataText("Description");
+  const displayName = xmlTrimmedDirectText(metadataChild("DisplayName"));
+  const description = xmlTrimmedDirectText(metadataChild("Description"));
   const identityAttribute = (name: string) =>
     identityElement === undefined
       ? null
@@ -595,16 +574,15 @@ const parseVsixManifestDocument = (
 };
 
 interface ParsedPackageJson {
-  readonly identity: VsixPackage["package_identity"];
+  readonly identity: NonNullable<VsixPackage["package_identity"]>;
   readonly engine: string | null;
   readonly main: PackageJsonEntry | null;
   readonly mainDirectoryOnly: boolean;
   readonly browser: PackageJsonEntry | null;
   readonly activationEvents: string[];
   readonly contributes: VsixPackage["contributes"];
-  // null when the document could not be parsed, so its ids are unknown.
-  readonly extensionDependencies: string[] | null;
-  readonly extensionPack: string[] | null;
+  readonly extensionDependencies: string[];
+  readonly extensionPack: string[];
   readonly extensionKind: string[];
   readonly capabilities: VsixPackage["capabilities"];
   readonly enabledApiProposals: string[];
@@ -613,39 +591,17 @@ interface ParsedPackageJson {
 const parsePackageJsonDocument = (
   text: string,
   limitations: string[],
-): ParsedPackageJson => {
-  const empty: ParsedPackageJson = {
-    identity: null,
-    engine: null,
-    main: null,
-    mainDirectoryOnly: false,
-    browser: null,
-    activationEvents: [],
-    contributes: {
-      keys: [],
-      commands: [],
-      commands_total: 0,
-      commands_omitted: 0,
-    },
-    extensionDependencies: null,
-    extensionPack: null,
-    extensionKind: [],
-    capabilities: {
-      untrusted_workspaces: null,
-      virtual_workspaces: null,
-    },
-    enabledApiProposals: [],
-  };
+): ParsedPackageJson | undefined => {
   let record: unknown;
   try {
     record = JSON.parse(text) as unknown;
   } catch {
     limitations.push(VSIX_LIMITATIONS.malformedPackageJson);
-    return empty;
+    return undefined;
   }
   if (!isRecord(record)) {
     limitations.push(VSIX_LIMITATIONS.malformedPackageJson);
-    return empty;
+    return undefined;
   }
   const engines = isRecord(record.engines) ? record.engines : undefined;
   const engine = nonempty(engines?.vscode);
@@ -694,7 +650,9 @@ const parsePackageJsonDocument = (
     },
     engine,
     main: packageJsonEntryPath(record.main),
-    mainDirectoryOnly: packageJsonEntryDirectoryOnly(record.main),
+    // CommonJS skips the file lookup for an explicitly directory-form main.
+    mainDirectoryOnly:
+      typeof record.main === "string" && isDirectoryPathForm(record.main),
     browser: packageJsonEntryPath(record.browser),
     activationEvents: asLiteralStringArray(record.activationEvents),
     contributes: {
@@ -724,24 +682,17 @@ const identityDisagreements = (
     pkg.publisher !== null && pkg.name !== null
       ? `${pkg.publisher}.${pkg.name}`
       : pkg.name;
-  if (
-    vsix.id !== null &&
-    expectedId !== null &&
-    vsix.id !== expectedId &&
-    vsix.id !== pkg.name
-  )
-    disagreements.push({
-      field: "id",
-      vsixmanifest: vsix.id,
-      package_json: expectedId,
-    });
-  for (const field of ["publisher", "version"] as const) {
-    const manifestValue = vsix[field];
-    const packageValue = pkg[field];
+  const fields = [
+    ["id", vsix.id, expectedId],
+    ["publisher", vsix.publisher, pkg.publisher],
+    ["version", vsix.version, pkg.version],
+  ] as const;
+  for (const [field, manifestValue, packageValue] of fields) {
     if (
       manifestValue !== null &&
       packageValue !== null &&
-      manifestValue !== packageValue
+      manifestValue !== packageValue &&
+      (field !== "id" || manifestValue !== pkg.name)
     )
       disagreements.push({
         field,

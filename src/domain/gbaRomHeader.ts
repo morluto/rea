@@ -1,11 +1,11 @@
-import { byteToHex } from "../kernel/byteToHex.js";
+import { hexBytes } from "../kernel/byteToHex.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import type {
   GbaRomEntryMetadata,
   GbaRomMetadata,
 } from "./formatMetadata/handheldRomMetadata.js";
-import { handheldText } from "./gameBoyRomHeader.js";
+import { handheldText, hex } from "./gameBoyRomHeader.js";
 import { malformedInput, truncatedInput } from "./parseFailure.js";
 
 export type { GbaRomMetadata };
@@ -55,19 +55,9 @@ const LOGO_SHA256 =
 export const GBA_HEADER_ENTRY = "header.bin";
 export const GBA_PROGRAM_ENTRY = "program.bin";
 
-const hexBytes = (bytes: Uint8Array): string =>
-  Array.from(bytes, (byte) => byteToHex(byte)).join("");
-
-const hex = (value: number, digits: number): string =>
-  `0x${value.toString(16).padStart(digits, "0")}`;
-
 /** A little-endian {@link BinaryReader} over caller-validated header bytes. */
 const headerReader = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    GBA_FORMAT,
-  );
+  BinaryReader.fromView(bytes, true, GBA_FORMAT);
 
 /** Whether `word` is ARM `B` with condition AL (top byte 0xEA). */
 const isArmBranch = (word: number): boolean => word >>> 24 === 0xea;
@@ -116,20 +106,17 @@ const logoMatches = (header: Uint8Array): boolean => {
   return digest === LOGO_SHA256 || testLogos.has(digest);
 };
 
-/**
- * Claim a GBA image from a header-length prefix: an ARM `B` at 0, the fixed
- * value 0x96 at 0xB2, and either the boot logo or a matching complement
- * check. A prefix shorter than the header does not claim the format.
- */
-export const hasGbaRomHeader = (prefix: Uint8Array): boolean => {
-  if (prefix.length < GBA_HEADER_BYTES) return false;
-  if (!isArmBranch(headerReader(prefix).u32(GBA_FIELD.entry))) return false;
-  if (prefix[GBA_FIELD.fixedValue] !== GBA_FIXED_VALUE) return false;
-  return (
-    logoMatches(prefix) ||
-    gbaComplementCheck(prefix) === prefix[GBA_FIELD.complement]
-  );
-};
+const hasGbaEntry = (prefix: Uint8Array): boolean =>
+  prefix.length > GBA_FIELD.fixedValue &&
+  isArmBranch(headerReader(prefix).u32(GBA_FIELD.entry)) &&
+  prefix[GBA_FIELD.fixedValue] === GBA_FIXED_VALUE;
+
+/** Check a complete header for the ARM branch, fixed byte, and logo or complement. */
+export const hasGbaRomHeader = (prefix: Uint8Array): boolean =>
+  prefix.length >= GBA_HEADER_BYTES &&
+  hasGbaEntry(prefix) &&
+  (logoMatches(prefix) ||
+    gbaComplementCheck(prefix) === prefix[GBA_FIELD.complement]);
 
 export type GbaRomClaim =
   | { readonly state: "recognized" }
@@ -144,14 +131,13 @@ export const gbaRomRecognition = (
   prefix: Uint8Array,
   fileSize: number,
 ): GbaRomClaim | undefined => {
-  if (prefix.length <= GBA_FIELD.fixedValue) return undefined;
-  if (!isArmBranch(headerReader(prefix).u32(GBA_FIELD.entry))) return undefined;
-  if (prefix[GBA_FIELD.fixedValue] !== GBA_FIXED_VALUE) return undefined;
   if (fileSize < GBA_HEADER_BYTES)
-    return {
-      state: "refused",
-      reason: `GBA cartridge header ends at ${hex(GBA_HEADER_BYTES, 2)}; the file ends at offset ${hex(fileSize, 2)}`,
-    };
+    return hasGbaEntry(prefix)
+      ? {
+          state: "refused",
+          reason: `GBA cartridge header ends at ${hex(GBA_HEADER_BYTES, 2)}; the file ends at offset ${hex(fileSize, 2)}`,
+        }
+      : undefined;
   return hasGbaRomHeader(prefix) ? { state: "recognized" } : undefined;
 };
 

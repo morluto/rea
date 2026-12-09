@@ -1,3 +1,8 @@
+import type {
+  AnalysisError,
+  AnalysisPartialObservation,
+} from "../domain/analysisErrorBase.js";
+import type { Result } from "../domain/result.js";
 import {
   ArtifactReaderFailure,
   type readStableArtifact,
@@ -15,6 +20,7 @@ import {
   classifyProviderFailure,
   type ProviderFailureDialect,
 } from "./classifyProviderFailure.js";
+import { finalizedResult, runOwned } from "./runOwned.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 /**
@@ -132,3 +138,21 @@ export const createArtifactAnalysisResources = (
   );
   return resources;
 };
+
+/** Finalize a completed result with the artifact resources that own its release. */
+export const finishArtifactRun = async <Value>(
+  resources: ArtifactAnalysisResources,
+  result: Result<Value, AnalysisError>,
+  partial: (value: Value) => AnalysisPartialObservation,
+  operation = resources.operation,
+  signal?: AbortSignal,
+): Promise<Result<Value, AnalysisError>> =>
+  finalizedResult(
+    await runOwned(async () => result, {
+      providerId: resources.providerId,
+      operation,
+      signal,
+      close: () => resources.release(),
+      partial,
+    }),
+  );

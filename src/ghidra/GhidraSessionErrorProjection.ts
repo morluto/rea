@@ -69,9 +69,9 @@ import {
   type GhidraSessionError,
 } from "./GhidraSessionError.js";
 import {
-  ghidraByteSearchCursorMismatch,
-  isGhidraByteSearchCursorMismatch,
-} from "./GhidraByteSearchCursorFailure.js";
+  ghidraSearchCursorMismatch,
+  isGhidraSearchCursorMismatchFor,
+} from "./GhidraSearchCursorFailure.js";
 import {
   ghidraFileOffsetOutcome,
   ghidraFileOffsetUnavailable,
@@ -279,11 +279,15 @@ const projectPrimarySessionError = (
   // A schema-valid cursor for another bound context is not a malformed
   // argument. The one-way digest cannot name the differing component.
   if (
-    operation === "search_bytes" &&
     failure.kind === "remote" &&
-    isGhidraByteSearchCursorMismatch(failure.remoteCode)
+    isGhidraSearchCursorMismatchFor(operation, failure.remoteCode)
   )
-    return ghidraByteSearchCursorMismatch(operation, failure.message, context);
+    return ghidraSearchCursorMismatch(
+      operation,
+      failure.message,
+      context,
+      failure.remoteCode,
+    );
   if (
     operation === "annotate_native_function" &&
     failure.kind === "remote" &&
@@ -491,12 +495,18 @@ const projectPrimarySessionError = (
   if (
     failure.kind === "remote" &&
     failure.remoteCode === "invalid_regex_pattern"
-  )
+  ) {
+    const field =
+      failure.cause instanceof GhidraRemoteError
+        ? failure.cause.field
+        : undefined;
     // The bridge message already names the pattern and Java's syntax error.
     return invalidRegexPatternError(operation, failure.message, {
       ...context,
       userMessage: failure.message,
+      ...(field !== undefined ? { path: [field] } : {}),
     });
+  }
   // The bridge reports not_found only for a `document` that is not the
   // open program; the caller selects the current one.
   if (failure.kind === "remote" && failure.remoteCode === "not_found")

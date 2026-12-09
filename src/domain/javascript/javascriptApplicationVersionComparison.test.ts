@@ -14,6 +14,7 @@ import {
   canonicalModuleNode,
   fixtureNode,
   completeCoverage,
+  graphForNode,
 } from "./javascriptApplicationGraph.fixture.js";
 import { compareJavaScriptApplicationVersions } from "./javascriptApplicationVersionComparison.js";
 import {
@@ -128,14 +129,7 @@ const occurrenceGraph = (
     },
     artifactEvidence(sourceSha256, "main.js"),
   );
-  return createJavaScriptApplicationGraph({
-    schema: "JavaScriptApplicationGraph",
-    root_node_ids: [module.node_id],
-    nodes: [module],
-    edges: [],
-    coverage: completeCoverage,
-    limitations: [],
-  });
+  return graphForNode(module);
 };
 
 const occurrenceDifferences: readonly {

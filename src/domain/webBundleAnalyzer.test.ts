@@ -1998,6 +1998,16 @@ describe("web metadata key semantics", () => {
   });
 
   it("projects only exact input schema property names", () => {
+    const expectedSchemaFields = (
+      name: string,
+      propertyNames: readonly string[],
+      coverage: "partial" | "not_present" | "unknown",
+    ) => ({
+      name,
+      schema_property_names: propertyNames,
+      schema_property_names_coverage: coverage,
+    });
+
     const result = analyzeWebBundleFixture(
       inspection(`
       document.modelContext.registerTool({
@@ -2030,51 +2040,15 @@ describe("web metadata key semantics", () => {
         }),
       ),
     ).toEqual([
-      {
-        name: "literal",
-        schema_property_names: ["", "properties", "type"],
-        schema_property_names_coverage: "partial",
-      },
-      {
-        name: "missing properties",
-        schema_property_names: [],
-        schema_property_names_coverage: "not_present",
-      },
-      {
-        name: "dynamic properties",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "null properties",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "missing schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "not_present",
-      },
-      {
-        name: "dynamic schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "null schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "not_present",
-      },
-      {
-        name: "spread schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "computed literal keys",
-        schema_property_names: ["", "literal"],
-        schema_property_names_coverage: "partial",
-      },
+      expectedSchemaFields("literal", ["", "properties", "type"], "partial"),
+      expectedSchemaFields("missing properties", [], "not_present"),
+      expectedSchemaFields("dynamic properties", [], "unknown"),
+      expectedSchemaFields("null properties", [], "unknown"),
+      expectedSchemaFields("missing schema", [], "not_present"),
+      expectedSchemaFields("dynamic schema", [], "unknown"),
+      expectedSchemaFields("null schema", [], "not_present"),
+      expectedSchemaFields("spread schema", [], "unknown"),
+      expectedSchemaFields("computed literal keys", ["", "literal"], "partial"),
     ]);
   });
 });
