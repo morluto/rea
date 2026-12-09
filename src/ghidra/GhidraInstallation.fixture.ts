@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, realpath } from "node:fs/promises";
+import { parseConfig } from "../config/parseConfig.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { tmpdir } from "node:os";
 import { join, parse, relative } from "node:path";
@@ -31,6 +32,12 @@ export const verifiedGhidraJavaObservation = (
   osArch: "amd64",
   osName: "Linux",
 });
+
+export const ghidraProfileConfig = (environment: NodeJS.ProcessEnv) => {
+  const parsed = parseConfig({ GHIDRA_INSTALL_DIR: "/ghidra", ...environment });
+  if (!parsed.ok) throw parsed.error;
+  return parsed.value;
+};
 
 /** Simulated valid installation for profile tests; never starts Ghidra or Java. */
 export const ghidraProfileInstallationHost: GhidraInstallationHost = {

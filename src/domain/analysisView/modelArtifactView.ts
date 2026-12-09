@@ -1,4 +1,4 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import {
   modelArtifactViewRequestSchema,
   modelTypeRowSchema,
@@ -20,7 +20,7 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
 import { ok, type Result } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -30,8 +30,7 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
-  completeWithinViewCoverage,
-  boundedViewLimitations,
+  artifactReportContext,
   boundedViewMessages,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -191,20 +190,7 @@ type Checked = {
   keys: Map<string, number>;
   typeIndices: Map<string, number>;
 };
-const checked = new WeakMap<object, Checked>();
-const readReport = createAnalysisViewResultReader(modelArtifactSchema);
-const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const reusable = isImmutableJsonSnapshot(report);
-  const cached = reusable ? checked.get(report) : undefined;
-  const subject = evidenceFileTarget(parent);
-  if (subject != null && subject.sha256 !== report.artifact.sha256)
-    return invalidAnalysisViewSubject(
-      "Model full-file subject does not match its recorded artifact",
-    );
-  if (cached !== undefined) return ok(cached);
+const buildChecked = (report: ModelArtifact): Checked => {
   const summary = summarizeModel(report);
   const {
     artifact: _artifact,
@@ -212,7 +198,7 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
     limitations: _limitations,
     ...model
   } = summary;
-  const value = {
+  return {
     report,
     summary,
     model,
@@ -222,8 +208,19 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
     names: new Map(report.tensors.map((row) => [row.name, row.index])),
     keys: new Map(report.metadata.map((row) => [row.key, row.index])),
   };
-  if (reusable) checked.set(report, value);
-  return ok(value);
+};
+const checked = cachedImmutableJsonIndex(buildChecked);
+const readReport = createAnalysisViewResultReader(modelArtifactSchema);
+const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
+  const parsed = readReport(parent);
+  if (!parsed.ok) return parsed;
+  const report = parsed.value;
+  const subject = evidenceFileTarget(parent);
+  if (subject != null && subject.sha256 !== report.artifact.sha256)
+    return invalidAnalysisViewSubject(
+      "Model full-file subject does not match its recorded artifact",
+    );
+  return ok(checked(report) ?? buildChecked(report));
 };
 
 /** Historical pages never reopen weights or report a scoped header digest as full-file identity. */
@@ -242,9 +239,7 @@ export const projectModelArtifactView = (
   if (!parsed.ok) return parsed;
   const { report, summary, model, names, keys, typeIndices } = parsed.value;
   const shared = {
-    ...viewParentIdentity(parent, "inspect_model_artifact"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, report.limitations),
+    ...artifactReportContext(parent, "inspect_model_artifact", report),
     unknowns: [
       "Tensor values, runtime execution and inference quality were not inspected.",
       ...(report.artifact.sha256 === null
@@ -255,19 +250,13 @@ export const projectModelArtifactView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...summary,
-        limitations: boundedViewMessages(
-          summary.limitations,
-          parent.evidenceId,
-          "limitations",
-        ),
-      },
-      coverage: completeWithinViewCoverage(1),
+    return completeSummaryView(shared, view, {
+      ...summary,
+      limitations: boundedViewMessages(
+        summary.limitations,
+        parent.evidenceId,
+        "limitations",
+      ),
     });
   const [rows, selectedNames, lookup] =
     view.collection === "tensors"
@@ -295,17 +284,14 @@ export const projectModelArtifactView = (
           (storageStates === undefined ||
             ("storage_validation" in row &&
               storageStates.has(row.storage_validation)));
-  let candidateIndices: ReadonlySet<number> | undefined;
+  let candidateIndices = indices;
   if (selectedNames !== undefined) {
-    const matched = new Set<number>();
+    candidateIndices = new Set<number>();
     for (const name of selectedNames) {
       const index = lookup.get(name);
       if (index !== undefined && (indices === undefined || indices.has(index)))
-        matched.add(index);
+        candidateIndices.add(index);
     }
-    candidateIndices = matched;
-  } else if (indices !== undefined) {
-    candidateIndices = indices;
   }
   const paged = selectViewRows(
     rows,

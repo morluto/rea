@@ -1,5 +1,8 @@
 import { invariantViolation } from "../internalInvariant.js";
-import { readBinaryPlistLayout } from "./binaryPlistLayout.js";
+import {
+  readBinaryPlistLayout,
+  writeBinaryPlistUnsigned,
+} from "./binaryPlistLayout.js";
 import { parseBinary } from "plist";
 import { markPlistDictionary } from "./plistUid.js";
 import {
@@ -47,12 +50,8 @@ const scalarArrayInput = (
       compatibleLayout.objectOffset(object),
       tableOffset + index * 8,
     );
-    let reference = BigInt(index);
     const offset = rootOffset + 10 + index * referenceWidth;
-    for (let byte = referenceWidth - 1; byte >= 0; byte -= 1) {
-      output[offset + byte] = Number(reference & 0xffn);
-      reference >>= 8n;
-    }
+    writeBinaryPlistUnsigned(output, offset, referenceWidth, BigInt(index));
   }
   output.writeBigUInt64BE(BigInt(rootOffset), tableOffset + objectCount * 8);
   const nextTrailer = output.length - 32;

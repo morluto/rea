@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { chmod, readFile, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import { describe, expect } from "vitest";
 
@@ -19,6 +19,7 @@ import {
 import { dylibResolutionResultSchema } from "../../../src/domain/apple/dylibResolution.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
 const ENVIRONMENT = { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" };
@@ -33,16 +34,6 @@ const dylibForPlatform = (platform: number): Uint8Array =>
     fileType: FILE_TYPE.dylib,
     commands: [buildVersionCommand(platform)],
   });
-
-const writeFiles = async (
-  root: string,
-  files: Readonly<Record<string, string | Uint8Array>>,
-): Promise<void> => {
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(dirname(join(root, path)), { recursive: true });
-    await writeFile(join(root, path), content);
-  }
-};
 
 /** A caller-selected root that cannot be traced is an input issue on that root. */
 const expectRootInputError = async (
@@ -110,7 +101,7 @@ const fixtureApp = async (): Promise<string> => {
     await createTestTempDirectory("rea-dylib-cli-"),
     "Fixture.app",
   );
-  await writeFiles(app, {
+  await writeFixtureFiles(app, {
     "Contents/Info.plist":
       "<plist><dict><key>CFBundleExecutable</key><string>App</string></dict></plist>",
     "Contents/MacOS/App": machoImage({
@@ -142,7 +133,7 @@ const withBrokenHelper = async (app: string): Promise<void> => {
   const broken = machoImage({ commands: [rpathCommand("x")] });
   // cmdsize 0 makes the command table unreadable.
   new DataView(broken.buffer).setUint32(32 + 4, 0, true);
-  await writeFiles(app, { "Contents/Helpers/broken": broken });
+  await writeFixtureFiles(app, { "Contents/Helpers/broken": broken });
 };
 
 cliTest.skipIf(process.platform !== "linux")(
@@ -191,7 +182,7 @@ cliTest(
   "does not turn U+FEFF-prefixed strings into dyld path tokens",
   async ({ cli }) => {
     const app = await fixtureApp();
-    await writeFiles(app, {
+    await writeFixtureFiles(app, {
       "Contents/MacOS/App": machoImage({
         commands: [
           buildVersionCommand(1),
@@ -241,7 +232,7 @@ cliTest(
     const app = await fixtureApp();
     const library = "lib\u2028core.dylib";
     const directory = "Libraries\u2029Nested";
-    await writeFiles(app, {
+    await writeFixtureFiles(app, {
       "Contents/MacOS/App": machoImage({
         commands: [
           buildVersionCommand(1),
@@ -291,7 +282,7 @@ const loadedSiblingFixture = async (
   const nested = dependency === "eager" || uncertain;
   const app = await createTestTempDirectory("rea-dyld-sibling-chain-");
   const root = "App";
-  await writeFiles(app, {
+  await writeFixtureFiles(app, {
     [root]: machoImage({
       commands: [
         buildVersionCommand(1),
@@ -352,7 +343,7 @@ const loadedSiblingFixture = async (
     "fallback/other.dylib": dylibForPlatform(1),
   });
   if (uncertain) {
-    await writeFiles(app, {
+    await writeFixtureFiles(app, {
       // Unknown platform compatibility prevents ruling this candidate out.
       "search/B.dylib": dylibForPlatform(999),
       "fallback/fallback-leaf.dylib": dylibForPlatform(1),
@@ -534,7 +525,7 @@ describe("trace-dylib-resolution CLI", () => {
       ).toEqual([{ image: "Contents/MacOS/App", architecture: "arm64" }]);
       // A root below a symlinked directory that points outside the bundle.
       const outside = await createTestTempDirectory("rea-dylib-outside-");
-      await writeFiles(outside, { Tool: machoImage({}) });
+      await writeFixtureFiles(outside, { Tool: machoImage({}) });
       await symlink(outside, join(app, "Contents/Linked"), "dir");
       await expectEscapingRootRefusedByCli(cli, app);
       for (const [root, reason, message] of [
@@ -557,7 +548,7 @@ describe("trace-dylib-resolution CLI", () => {
     "resolves a standalone Mach-O against its own directory",
     async ({ cli }) => {
       const directory = await createTestTempDirectory("rea-dylib-standalone-");
-      await writeFiles(directory, {
+      await writeFixtureFiles(directory, {
         tool: machoImage({
           commands: [
             buildVersionCommand(1),
@@ -612,7 +603,7 @@ cliTest(
       ["short-header", [shortHeader], "malformed"],
     ] as const;
     for (const [name, commands] of cases) {
-      await writeFiles(app, {
+      await writeFixtureFiles(app, {
         [`Contents/Helpers/${name}`]: machoImage({ commands }),
       });
     }
@@ -653,7 +644,7 @@ cliTest(
     oversized.writeUInt32LE(oversized.length, 4);
     const validPath = "Contents/Helpers/minimum-version";
     const invalidPath = "Contents/Helpers/oversized-minimum-version";
-    await writeFiles(app, {
+    await writeFixtureFiles(app, {
       [validPath]: machoImage({ commands: [exact] }),
       [invalidPath]: machoImage({ commands: [oversized] }),
     });
@@ -694,7 +685,7 @@ cliTest(
       "@loader_path/lib/./libhelper.dylib",
       "@loader_path/lib//libhelper.dylib",
     ];
-    await writeFiles(directory, {
+    await writeFixtureFiles(directory, {
       tool: machoImage({
         commands: [
           buildVersionCommand(1),
@@ -742,7 +733,7 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       "reports an unreadable dependency as a permission failure",
       async ({ cli }) => {
         const directory = await createTestTempDirectory("rea-dylib-denied-");
-        await writeFiles(directory, {
+        await writeFixtureFiles(directory, {
           tool: machoImage({
             commands: [
               dylibCommand(LC.LOAD_DYLIB, "@loader_path/libsecret.dylib"),
@@ -777,7 +768,7 @@ cliTest(
   async ({ cli }) => {
     const setting = "DYLD_LIBRARY_PATH=/external";
     const app = await fixtureApp();
-    await writeFiles(app, {
+    await writeFixtureFiles(app, {
       "Contents/MacOS/App": machoImage({
         commands: [
           dyldEnvironmentCommand(setting),
@@ -833,7 +824,7 @@ cliTest(
       ],
     ] as const) {
       const app = await fixtureApp();
-      await writeFiles(app, {
+      await writeFixtureFiles(app, {
         "Contents/MacOS/App": fatImage([
           ...[
             CPU.arm64e,
@@ -887,7 +878,7 @@ cliTest(
   "preserves the architecture of a thin trace subject",
   async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-dylib-thin-subject-");
-    await writeFiles(directory, {
+    await writeFixtureFiles(directory, {
       tool: machoImage({ cpu: CPU.arm64 }),
     });
     const result = await cli.run(dylibJsonRequest(join(directory, "tool")));
@@ -908,7 +899,7 @@ cliTest(
     const directory = await createTestTempDirectory(
       "rea-dylib-universal-subject-",
     );
-    await writeFiles(directory, {
+    await writeFixtureFiles(directory, {
       tool: fatImage([
         { cpu: CPU.arm64, bytes: machoImage({ cpu: CPU.arm64 }) },
         { cpu: CPU.x86_64, bytes: machoImage({ cpu: CPU.x86_64 }) },
@@ -946,7 +937,7 @@ cliTest(
       "DYLD_LIBRARY_PATH=/external",
       "DYLD_INSERT_LIBRARIES=/external/injected.dylib",
     ];
-    await writeFiles(app, {
+    await writeFixtureFiles(app, {
       "Contents/Frameworks/libcore.dylib": machoImage({
         fileType: FILE_TYPE.dylib,
         commands: [
@@ -1004,7 +995,7 @@ const crowdedApp = async (): Promise<string> => {
   resources["Contents/Resources/r3/libextra.dylib"] = machoImage({
     fileType: FILE_TYPE.dylib,
   });
-  await writeFiles(app, resources);
+  await writeFixtureFiles(app, resources);
   return app;
 };
 

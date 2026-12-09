@@ -10,6 +10,7 @@ import { sourceRangesEqual } from "../../domain/javascript/javascriptStaticAnaly
 import type { JavaScriptSourceRange } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import {
+  indexRetainedSemanticNodes,
   retainSemanticGraphNode,
   addSemanticGraphRelation,
   addSemanticGraphUnknown,
@@ -72,9 +73,10 @@ export const projectSemanticResultBindings = (
 export const projectSemanticPromises = (
   context: SemanticFlowProjectionContext,
 ): void => {
-  const promiseNodes = new Map(
-    context.ir.promiseOperations.flatMap((operation) => {
-      const node = retainSemanticGraphNode(context.state, context.file, {
+  const promiseNodes = indexRetainedSemanticNodes(
+    context.ir.promiseOperations,
+    (operation) =>
+      retainSemanticGraphNode(context.state, context.file, {
         kind: operation.kind === "awaited-expression" ? "task" : "promise",
         roleKey: operation.promiseId,
         location: operation.location,
@@ -86,9 +88,7 @@ export const projectSemanticPromises = (
           ownership: operation.ownership,
           source_resolution: operation.sourceResolution,
         },
-      });
-      return node === null ? [] : [[operation.promiseId, node] as const];
-    }),
+      }),
   );
   for (const operation of context.ir.promiseOperations) {
     const promise = promiseNodes.get(operation.promiseId);

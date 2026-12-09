@@ -88,6 +88,10 @@ it("inventories each resource with its value facts", async () => {
     value_kind: "serialized",
     user_type_name: "Contoso.Layout, Contoso",
   });
+  expect(inspection.next_probes.map(({ operation }) => operation)).toEqual([
+    "extract_artifact",
+    "inspect_baml",
+  ]);
   expect(row(".")?.format_metadata).toMatchObject({
     kind: "dotnet-resources",
     resource_count: 4,

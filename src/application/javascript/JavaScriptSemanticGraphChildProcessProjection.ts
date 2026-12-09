@@ -4,6 +4,7 @@ import type {
   JavaScriptSemanticChildProcessSpawn,
 } from "../../domain/javascript/javascriptSemanticIr.js";
 import {
+  indexRetainedSemanticNodes,
   retainSemanticGraphNode,
   addSemanticGraphRelation,
   addSemanticGraphUnknown,
@@ -38,11 +39,9 @@ interface ChildUnknownInput {
 export const projectSemanticChildProcesses = (
   context: SemanticFlowProjectionContext,
 ): void => {
-  const processNodes = new Map(
-    context.ir.childProcessSpawns.flatMap((spawn) => {
-      const node = addChildProcessNode(context, spawn);
-      return node === null ? [] : [[spawn.processId, node] as const];
-    }),
+  const processNodes = indexRetainedSemanticNodes(
+    context.ir.childProcessSpawns,
+    (spawn) => addChildProcessNode(context, spawn),
   );
   for (const spawn of context.ir.childProcessSpawns) {
     const child = processNodes.get(spawn.processId);

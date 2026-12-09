@@ -44,11 +44,16 @@ export const onlyCallable = (ir: JavaScriptSemanticIr, name: string) => {
   return callables[0];
 };
 
-export const resultValue = (body: string) =>
+const returnedValue = (name: string, body: string) =>
   onlyCallable(
-    analyzeJavaScriptSemantics(`export function result() { ${body} }`),
-    "result",
+    analyzeJavaScriptSemantics(`export function ${name}() { ${body} }`),
+    name,
   ).returnSites[0]?.value;
+
+export const resultValue = (body: string) => returnedValue("result", body);
+
+export const observedReturnValue = (body: string) =>
+  returnedValue("observe", body);
 
 export const topLevelBinding = (
   ir: JavaScriptSemanticIr,
@@ -72,3 +77,8 @@ export const origin = (binding: JavaScriptSemanticBinding) => {
     throw new Error(`Missing origin for ${binding.name}`);
   return value;
 };
+
+export const requestsFor = (body: string) =>
+  analyzeJavaScriptSemantics(
+    `import http from "node:http";\nimport https from "node:https";\nfunction f() { ${body}; }`,
+  ).requestOperations;

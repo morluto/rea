@@ -1,3 +1,4 @@
+import { flagNames } from "../kernel/flagNames.js";
 import {
   admitManagedProjection,
   managedDecodeBudget,
@@ -31,22 +32,18 @@ import {
   ManagedReaderFailure,
   isManagedCoverageGap,
   managedMetadataFailureStatus,
+  type ManagedMetadataHeaderFacts,
 } from "../domain/managed/managedReaderFailure.js";
 
-const flagNames = (flags: number): string[] => {
-  const names: string[] = [];
-  for (const [mask, name] of [
-    [0x0000_0001, "il-only"],
-    [0x0000_0002, "32-bit-required"],
-    [0x0000_0004, "il-library"],
-    [0x0000_0008, "strong-name-signed"],
-    [0x0000_0010, "native-entry-point"],
-    [0x0001_0000, "track-debug-data"],
-    [0x0002_0000, "32-bit-preferred"],
-  ] as const)
-    if ((flags & mask) !== 0) names.push(name);
-  return names;
-};
+const CLI_FLAG_BITS = [
+  [0x0000_0001, "il-only"],
+  [0x0000_0002, "32-bit-required"],
+  [0x0000_0004, "il-library"],
+  [0x0000_0008, "strong-name-signed"],
+  [0x0000_0010, "native-entry-point"],
+  [0x0001_0000, "track-debug-data"],
+  [0x0002_0000, "32-bit-preferred"],
+] as const;
 
 const cliProjection = (
   cli: ManagedCliHeader,
@@ -55,7 +52,7 @@ const cliProjection = (
   header_size: cli.headerSize,
   runtime_version: `${String(cli.runtimeMajor)}.${String(cli.runtimeMinor)}`,
   flags: cli.flags,
-  flag_names: flagNames(cli.flags),
+  flag_names: flagNames(cli.flags, CLI_FLAG_BITS),
   entry_point:
     cli.entryPoint === 0
       ? { kind: "none", value: null }
@@ -105,6 +102,24 @@ const base = (
   pe: peProjection(layout),
 });
 
+const unreadInventory = (
+  status: "absent" | "malformed" | "partial",
+  header: ManagedMetadataHeaderFacts | null = null,
+) => ({
+  metadata: {
+    status,
+    version: header?.version ?? null,
+    stream_names: header === null ? [] : [...header.streamNames],
+    table_row_counts: {},
+  },
+  module: null,
+  assembly: null,
+  target_frameworks: [],
+  references: [],
+  resources: [],
+  attributes: [],
+});
+
 const unavailableResult = (
   target: BinaryTarget,
   bytes: Buffer,
@@ -137,18 +152,7 @@ const unavailableResult = (
           },
         ],
       },
-      metadata: {
-        status: malformed ? "malformed" : "absent",
-        version: null,
-        stream_names: [],
-        table_row_counts: {},
-      },
-      module: null,
-      assembly: null,
-      target_frameworks: [],
-      references: [],
-      resources: [],
-      attributes: [],
+      ...unreadInventory(malformed ? "malformed" : "absent"),
       coverage: {
         state: malformed ? "partial" : "unavailable",
         issues,
@@ -338,18 +342,7 @@ const partialMetadataResult = (
         },
       ],
     },
-    metadata: {
-      status,
-      version: metadataHeader?.version ?? null,
-      stream_names: [...(metadataHeader?.streamNames ?? [])],
-      table_row_counts: {},
-    },
-    module: null,
-    assembly: null,
-    target_frameworks: [],
-    references: [],
-    resources: [],
-    attributes: [],
+    ...unreadInventory(status, metadataHeader),
     coverage: { state: "partial", issues: [issue] },
     limitations: [
       isManagedCoverageGap(issue.code)
