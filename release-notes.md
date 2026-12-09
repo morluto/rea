@@ -537,6 +537,7 @@
 * **capture:** share JSON digit scanning ([#16129](https://github.com/morluto/rea/issues/16129)) ([73db34b](https://github.com/morluto/rea/commit/73db34bf42d983123e174a38e079f26a7d2aab08))
 * **capture:** share JSON value dispatch ([#15539](https://github.com/morluto/rea/issues/15539)) ([91a6856](https://github.com/morluto/rea/commit/91a6856c0781b92a5d50f22d81e98b919cefe2d5))
 * **capture:** share literal normalization finalization ([#15891](https://github.com/morluto/rea/issues/15891)) ([d86ff13](https://github.com/morluto/rea/commit/d86ff13135ee994bd97e0a79bb6991cb392fc7fe))
+* carry reconciliation coverage from the graph ([#18384](https://github.com/morluto/rea/issues/18384)) ([ac3aac1](https://github.com/morluto/rea/commit/ac3aac1201e4202d8220062e4a3ae60c591ef58d))
 * **catalog:** consolidate digest presentation ([#17447](https://github.com/morluto/rea/issues/17447)) ([74712cd](https://github.com/morluto/rea/commit/74712cde2b45693953d36bf295eccaea80face3b))
 * centralize CLI requests for complete Evidence ([#18263](https://github.com/morluto/rea/issues/18263)) ([5421992](https://github.com/morluto/rea/commit/5421992fb96014e4aed7c6bff988b16809efabbb))
 * centralize Electron finding source lookups ([#17975](https://github.com/morluto/rea/issues/17975)) ([ea3789e](https://github.com/morluto/rea/commit/ea3789e544bcec4295f071c91944e5a0831b51b8))
