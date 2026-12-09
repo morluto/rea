@@ -103,6 +103,7 @@ import type { GhidraProviderClientFactory } from "./GhidraProviderClient.js";
 import {
   ghidraMissingProgramGuidance,
   ghidraProjectOwnerGuidance,
+  ghidraRejectedSettingGuidance,
   ghidraStartupTimeoutGuidance,
 } from "./GhidraSessionErrorProjection.js";
 import { GhidraLaunchError, GhidraHeadlessLauncher } from "./GhidraLauncher.js";
@@ -5937,6 +5938,48 @@ describe("Ghidra missing project program", () => {
     expect(projected.remediation.action).not.toMatch(
       /TMP and TEMP.*allowed tree/iu,
     );
+  });
+});
+
+describe("Ghidra pre-script setting refusal", () => {
+  const refusal = `ERROR REPORT SCRIPT ERROR:  (HeadlessAnalyzer) java.lang.IllegalArgumentException: REA setting rejected: ${JSON.stringify(
+    {
+      setting: "REA_GHIDRA_DISABLED_ANALYZERS",
+      constraint:
+        "names No Such Analyzer, which is not an analyzer in this Ghidra installation",
+    },
+  )}`;
+
+  it("reports the refused setting as a configuration error", async () => {
+    const projected = await startFailure(
+      refusal,
+      { REA_GHIDRA_DISABLED_ANALYZERS: "No Such Analyzer" },
+      "",
+      false,
+    );
+    const guidance = ghidraRejectedSettingGuidance(
+      "REA_GHIDRA_DISABLED_ANALYZERS",
+      "names No Such Analyzer, which is not an analyzer in this Ghidra installation",
+    );
+    expect(projected).toMatchObject({
+      code: "configuration_invalid",
+      retryable: false,
+      remediation: { action: guidance.remediationAction },
+      details: {
+        settings: [
+          {
+            setting: "REA_GHIDRA_DISABLED_ANALYZERS",
+            constraint: guidance.constraint,
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(projected.details)).toContain("REA setting rejected");
+  });
+
+  it("keeps the generic start failure for a setting the session did not pass", async () => {
+    const projected = await startFailure(refusal, {}, "", false);
+    expect(projected.code).toBe("execution_failure");
   });
 });
 

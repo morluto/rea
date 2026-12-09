@@ -116,7 +116,10 @@ await withVerifierFixture(workspaceFixture, async () => {
   ]);
   assert.ok(
     rejected.includes(
-      `REA_GHIDRA_DISABLED_ANALYZERS names ${unknownAnalyzer}, which is not an analyzer in this Ghidra installation`,
+      `REA setting rejected: ${JSON.stringify({
+        setting: "REA_GHIDRA_DISABLED_ANALYZERS",
+        constraint: `names ${unknownAnalyzer}, which is not an analyzer in this Ghidra installation`,
+      })}`,
     ),
     rejected,
   );
