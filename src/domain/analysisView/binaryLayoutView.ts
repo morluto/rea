@@ -1,11 +1,6 @@
-import type { JsonValue } from "../jsonValue.js";
-import {
-  PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { appendToMapList } from "../appendToMapList.js";
-import { selectViewRows } from "./selectViewRows.js";
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import {
   analysisViewInputError,
   invalidAnalysisView,
@@ -225,30 +220,14 @@ export const projectBinaryLayoutView = (
   }
   const base = { kind: "page" as const, view, ...shared };
   type Row = (typeof rows)[number];
-  const selected = selectByteBoundedViewRows<Row, Row>(
+  const page = selectViewPageWithSingleRowFallback<Row, Row>(
     rows,
     view,
     { matches: undefined, project: (row) => row },
-    {
-      parentEvidenceId: parent.evidenceId,
-      envelope: {
-        ...base,
-        items: [],
-        coverage: PLACEHOLDER_COVERAGE,
-      } as unknown as JsonValue,
-      facet: `binary layout ${view.collection}`,
-    },
+    base,
+    `binary layout ${view.collection}`,
   );
-  // Preserve one oversized row for transport delivery and retained-Evidence recovery.
-  const page = selected.ok
-    ? selected.value
-    : selectViewRows<Row, Row>(
-        rows,
-        { ...view, limit: 1 },
-        undefined,
-        (row) => row,
-      );
-  return selectedReportView(shared, view, {}, page);
+  return ok({ ...base, ...page });
 };
 
 const selectLayoutItem = (
