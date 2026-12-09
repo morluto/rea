@@ -3,7 +3,7 @@
   "repository": "morluto/rea",
   "version": "7.1.0",
   "base": "fc6867c5145d81031fe7637a56b75e4b720f20c9",
-  "target": "1d97c9726f25a87cc7cf4210c54c8d767b4f5508",
+  "target": "14c058fe4a048070471e100c480fd10cd8a27a7d",
   "commits": [
     {
       "sha": "4446a71d705d840c4d4cf2a1a864e200d02ff520",
@@ -49633,6 +49633,358 @@
         }
       ],
       "pullRequests": [15423]
+    },
+    {
+      "sha": "105eec1a8514e28e4e72bd44c0458e84727a4daa",
+      "subject": "fix(browser): name inspect_web_page when HTTP-only CDP fields reject ws (#15880)",
+      "body": "fix(browser): name inspect_web_page when HTTP-only CDP fields reject ws (#15880)\n\n* fix(browser): name inspect_web_page when HTTP-only CDP fields reject ws\n\nobserve_web_execution and Electron tools accept only HTTP discovery\norigins. When a browser WebSocket URL is supplied, say which tools accept\nthat form instead of repeating a bare HTTP requirement.\n\nAddresses #15319.\n\n* test(browser): cover WebSocket refusal for HTTP-only CDP endpoints\n\nAssert browserEndpointSchema rejects a loopback browser WebSocket with the\ninspect_web_page guidance, not only a malformed URL string.",
+      "parents": ["1d97c9726f25a87cc7cf4210c54c8d767b4f5508"],
+      "authors": [
+        {
+          "name": "Beqa",
+          "email": "91750923+BeqaKs@users.noreply.github.com",
+          "user": {
+            "login": "BeqaKs",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [15880]
+    },
+    {
+      "sha": "35b0c40a7f564ab5f68a838cf439f83ac0822958",
+      "subject": "fix(hopper): name list_documents for unknown document refusals (#17130)",
+      "body": "fix(hopper): name list_documents for unknown document refusals (#17130)\n\n* fix(hopper): name list_documents for unknown document refusals\n\nRefs #15319\n\n* fix(hopper): match unknown-document refusals before list_documents guidance\n\nRequire the \"unknown document\" phrasing so other document-bearing Hopper\nerrors keep generic invalid_request recovery instead of document selection.\n\n* fix(hopper): match Unknown Hopper document bridge refusals\n\nThe bridge reports \"Unknown Hopper document\"; require that phrasing (with\nan optional short form) so list_documents recovery attaches to real misses.",
+      "parents": ["105eec1a8514e28e4e72bd44c0458e84727a4daa"],
+      "authors": [
+        {
+          "name": "Beqa",
+          "email": "91750923+BeqaKs@users.noreply.github.com",
+          "user": {
+            "login": "BeqaKs",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [17130]
+    },
+    {
+      "sha": "0939fd86390315ad2106b04891a521db52f394ab",
+      "subject": "fix(analysis-view): fit Go binary pages to byte budget (#18073)",
+      "body": "fix(analysis-view): fit Go binary pages to byte budget (#18073)\n\n* fix(analysis-view): fit Go binary pages to byte budget\n\n* fix(analysis-view): bound Go page envelopes before fallback\n\n---------\n\nCo-authored-by: hhang <169027046+xu91102@users.noreply.github.com>\nCo-authored-by: Vincent Koc <vincentkoc@ieee.org>",
+      "parents": ["35b0c40a7f564ab5f68a838cf439f83ac0822958"],
+      "authors": [
+        {
+          "name": "hhang",
+          "email": "17309584214@163.com",
+          "user": {
+            "login": "xu91102",
+            "__typename": "User"
+          }
+        },
+        {
+          "name": "hhang",
+          "email": "169027046+xu91102@users.noreply.github.com",
+          "user": {
+            "login": "xu91102",
+            "__typename": "User"
+          }
+        },
+        {
+          "name": "Vincent Koc",
+          "email": "vincentkoc@ieee.org",
+          "user": {
+            "login": "vincentkoc",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [18073]
+    },
+    {
+      "sha": "5c87fe6a79c9ad97924076876a8f43df9516d641",
+      "subject": "fix(domain): validate full 16-byte GUID range in formatBinaryGuid (#18347)",
+      "body": "fix(domain): validate full 16-byte GUID range in formatBinaryGuid (#18347)\n\n* fix(domain): validate full 16-byte GUID range in formatBinaryGuid\n\nSigned-off-by: Aryan Sachin <aryansachinixd@gmail.com>\n\n* test(domain): cover truncated GUID offsets and failure facts\n\n---------\n\nSigned-off-by: Aryan Sachin <aryansachinixd@gmail.com>\nCo-authored-by: Vincent Koc <vincentkoc@ieee.org>",
+      "parents": ["0939fd86390315ad2106b04891a521db52f394ab"],
+      "authors": [
+        {
+          "name": "Aryan Sachin",
+          "email": "aryansachinixd@gmail.com",
+          "user": {
+            "login": "Aryan9891",
+            "__typename": "User"
+          }
+        },
+        {
+          "name": "Vincent Koc",
+          "email": "vincentkoc@ieee.org",
+          "user": {
+            "login": "vincentkoc",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [18347]
+    },
+    {
+      "sha": "2d62d5d5186c2441f8add6b4c76fd077b8db7310",
+      "subject": "fix(doctor): report configured WABT directory and origin (#18189)",
+      "body": "fix(doctor): report configured WABT directory and origin (#18189)\n\n* fix(config): persist the configured WABT tools directory\n\n* fix(config): reuse WABT path validation and consolidate coverage\n\n* docs(wasm): consolidate persisted WABT configuration guidance\n\n---------\n\nCo-authored-by: Vincent Koc <vincentkoc@ieee.org>",
+      "parents": ["5c87fe6a79c9ad97924076876a8f43df9516d641"],
+      "authors": [
+        {
+          "name": "Shuaixin Huang",
+          "email": "3937061056@qq.com",
+          "user": {
+            "login": "ShuaixinHuang01",
+            "__typename": "User"
+          }
+        },
+        {
+          "name": "Vincent Koc",
+          "email": "vincentkoc@ieee.org",
+          "user": {
+            "login": "vincentkoc",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [18189]
+    },
+    {
+      "sha": "9bedf8f0c59e9902de7eff5fc1441cb0d26244fc",
+      "subject": "fix(managed): resolve analysis-view summaries for retained Evidence (#17125)",
+      "body": "fix(managed): resolve analysis-view summaries for retained Evidence (#17125)\n\n* fix(managed): resolve analysis-view summaries for retained Evidence\n\nRefs #15319\n\n* test(managed): cover retained summary IDs through MCP\n\n---------\n\nCo-authored-by: Vincent Koc <vincentkoc@ieee.org>",
+      "parents": ["2d62d5d5186c2441f8add6b4c76fd077b8db7310"],
+      "authors": [
+        {
+          "name": "Beqa",
+          "email": "91750923+BeqaKs@users.noreply.github.com",
+          "user": {
+            "login": "BeqaKs",
+            "__typename": "User"
+          }
+        },
+        {
+          "name": "Vincent Koc",
+          "email": "vincentkoc@ieee.org",
+          "user": {
+            "login": "vincentkoc",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [17125]
+    },
+    {
+      "sha": "5ec534a4e88e60d6ce913c10178759d4921442e4",
+      "subject": "fix(artifacts): identify unmaterialized Git LFS pointers (#18195)",
+      "body": "fix(artifacts): identify unmaterialized Git LFS pointers (#18195)\n\n* fix(artifacts): identify unmaterialized Git LFS pointers\n\n* fix(artifacts): recognize every Git LFS pointer version alias\n\n---------\n\nCo-authored-by: Vincent Koc <vincentkoc@ieee.org>",
+      "parents": ["9bedf8f0c59e9902de7eff5fc1441cb0d26244fc"],
+      "authors": [
+        {
+          "name": "Shuaixin Huang",
+          "email": "3937061056@qq.com",
+          "user": {
+            "login": "ShuaixinHuang01",
+            "__typename": "User"
+          }
+        },
+        {
+          "name": "Vincent Koc",
+          "email": "vincentkoc@ieee.org",
+          "user": {
+            "login": "vincentkoc",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [18195]
+    },
+    {
+      "sha": "831fcb59de4661183cb710f1cd27240c81411d66",
+      "subject": "fix(javascript): widen growing getters on unowned object literals (#17672)",
+      "body": "fix(javascript): widen growing getters on unowned object literals (#17672)\n\nWiden growing getters on unowned receivers\n\n- Resolve reads below an unowned object literal in the asking query\n- 'get a() { return this.a.b }' on such a literal grew its path\n  forever and ran the worker out of heap",
+      "parents": ["5ec534a4e88e60d6ce913c10178759d4921442e4"],
+      "authors": [
+        {
+          "name": "1C0D3R",
+          "email": "161431598+1c0d3r@users.noreply.github.com",
+          "user": {
+            "login": "1c0d3r",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [17672]
+    },
+    {
+      "sha": "50f1d9fadae58ff48368a1bb6dd566035625f6ea",
+      "subject": "refactor: reuse batch decompile unknown identity count (#18450)",
+      "body": "refactor: reuse batch decompile unknown identity count (#18450)",
+      "parents": ["831fcb59de4661183cb710f1cd27240c81411d66"],
+      "authors": [
+        {
+          "name": "Vincent Koc",
+          "email": "vincentkoc@ieee.org",
+          "user": {
+            "login": "vincentkoc",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [18450]
+    },
+    {
+      "sha": "bf3bc6d6c82f453ac22105372a67becbb946508b",
+      "subject": "perf(ci): upload Windows test fixtures only for their consumer (#18448)",
+      "body": "perf(ci): upload Windows test fixtures only for their consumer (#18448)",
+      "parents": ["50f1d9fadae58ff48368a1bb6dd566035625f6ea"],
+      "authors": [
+        {
+          "name": "Vincent Koc",
+          "email": "vincentkoc@ieee.org",
+          "user": {
+            "login": "vincentkoc",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [18448]
+    },
+    {
+      "sha": "269a039855375b2d29054657ca5a368eab481893",
+      "subject": "docs(skill): explain target failure recovery (#18191)",
+      "body": "docs(skill): explain target failure recovery (#18191)\n\n* docs(skill): explain target failure recovery\n\n* docs(cursor): sync target failure recovery guide",
+      "parents": ["bf3bc6d6c82f453ac22105372a67becbb946508b"],
+      "authors": [
+        {
+          "name": "ShuaixinHuang",
+          "email": "1836656514@qq.com",
+          "user": {
+            "login": "ShuaixinHuang",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [18191]
+    },
+    {
+      "sha": "5a63ac77c26a253daf8b249a6cd06706627106cb",
+      "subject": "fix(unknowns): name existing_unknown_id on record_unknown duplicates (#17121)",
+      "body": "fix(unknowns): name existing_unknown_id on record_unknown duplicates (#17121)\n\n* fix(unknowns): name existing_unknown_id on record_unknown duplicates\n\nRefs #15324\n\n* fix(unknowns): discover duplicate identity when details omit it\n\n---------\n\nCo-authored-by: Vincent Koc <vincentkoc@ieee.org>",
+      "parents": ["269a039855375b2d29054657ca5a368eab481893"],
+      "authors": [
+        {
+          "name": "Beqa",
+          "email": "91750923+BeqaKs@users.noreply.github.com",
+          "user": {
+            "login": "BeqaKs",
+            "__typename": "User"
+          }
+        },
+        {
+          "name": "Vincent Koc",
+          "email": "vincentkoc@ieee.org",
+          "user": {
+            "login": "vincentkoc",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [17121]
+    },
+    {
+      "sha": "64251b34a3831c9836170367739e376307f6390b",
+      "subject": "feat(artifacts): read precompiled Lua chunks as lua-bytecode (#18416)",
+      "body": "feat(artifacts): read precompiled Lua chunks as lua-bytecode (#18416)\n\n* feat(artifacts): read precompiled Lua chunks as lua-bytecode\n\nAdd a reader for Lua 5.1-5.4 precompiled chunks (`.luac`, as written by the\nreference `luac`). The chunk is inventoried as a container: the root carries\nthe header facts the chunk declares, and one member per function prototype\nholds that prototype's instruction array, so a single function's code can be\nhashed and extracted on its own. Nothing is executed and no Lua installation\nis needed.\n\n- Recognize the `\\x1bLua` signature, then read the version-specific header\n  from each version's `lundump.c`, including the conversion checks and the\n  declared `int`, `size_t`, `instruction`, `integer` and `number` sizes.\n- Walk the prototype tree, honouring the layout differences between versions:\n  nested prototype lists in 5.1 and 5.2, upvalue descriptor widths, trailing\n  NUL storage in strings, and 5.4's unsigned varints.\n- Record coverage as `unknown` with a limitation for a source name that is\n  not UTF-8 or longer than the text allowance, a constant tag the version\n  does not write, and bytes after the main prototype. A declared size the\n  reader cannot honour is refused, naming the field and its header byte, and\n  is settled before the conversion checks are read.\n- Skip constant strings and debug names without decoding them, keep a\n  prototype whose declared source cannot be read unknown instead of lending\n  it the enclosing name, and bound the limitations one chunk retains.\n- Register the format with the recognizer, target formats, artifact metadata,\n  inventory view, format vocabulary and the fixed-ceiling registry, and add a\n  guide under `docs/guides/artifacts/`.\n\nTests cover the parser for all four versions, the reader and inventory paths,\nand the CLI boundary.\n\nCo-authored-by: GeneralTony007 <144252170+GeneralTony007@users.noreply.github.com>\n\n* test(artifacts): assert Lua bytecode limits and refusals by structured fields\n\nExercise the prototype and nesting allowances at and past their ceilings and assert the named limit, and check refusals by kind, field and offset instead of message text.\n\n* fix(artifacts): refuse out-of-range Lua line numbers and complete the format docs\n\nRefuse a negative or past-uint32 linedefined or lastlinedefined as a malformed chunk instead of failing later on the metadata schema. Add the supported-targets row, CLI example, fixed-ceiling paragraph and agent reference, and a recognition test.\n\n---------\n\nCo-authored-by: GeneralTony007 <144252170+GeneralTony007@users.noreply.github.com>\nCo-authored-by: REA Bot <bot@users.noreply.github.com>",
+      "parents": ["5a63ac77c26a253daf8b249a6cd06706627106cb"],
+      "authors": [
+        {
+          "name": "MADHAV",
+          "email": "191973953+hakarrr@users.noreply.github.com",
+          "user": {
+            "login": "hakarrr",
+            "__typename": "User"
+          }
+        },
+        {
+          "name": "GeneralTony007",
+          "email": "144252170+GeneralTony007@users.noreply.github.com",
+          "user": {
+            "login": "GeneralTony007",
+            "__typename": "User"
+          }
+        },
+        {
+          "name": "REA Bot",
+          "email": "bot@users.noreply.github.com",
+          "user": {
+            "login": "bot",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [18416]
+    },
+    {
+      "sha": "1bd5c7b72ab8a7f782e575fc9a6cca8e9d837952",
+      "subject": "refactor: scan unique binary plist scalar offsets (#18452)",
+      "body": "refactor: scan unique binary plist scalar offsets (#18452)",
+      "parents": ["64251b34a3831c9836170367739e376307f6390b"],
+      "authors": [
+        {
+          "name": "Vincent Koc",
+          "email": "vincentkoc@ieee.org",
+          "user": {
+            "login": "vincentkoc",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [18452]
+    },
+    {
+      "sha": "92eab9d3501c4a205a90d42dd114ed79d4f906a9",
+      "subject": "fix(rizin)!: restrict asm_bits to 4, 8, 16, 32 or 64 (#10005)",
+      "body": "fix(rizin)!: restrict asm_bits to 4, 8, 16, 32 or 64 (#10005)\n\n* fix(rizin): restrict asm_bits to 4, 8, 16, 32 or 64\n\nRizin applies a -b value that shares a bit with any width its arch plugin\ndeclares. On ARM, Rizin 0.9.1 accepts 17 or 48, echoes it in e asm.bits,\nand decodes Thumb code as ARM32 with an empty stderr and exit status 0.\nexecute_rizin_command admitted any integer from 1 to 64, and the docs said\nthat Rizin 0.9.1 reports a bits value it cannot apply on stderr.\n\nasm_bits now admits only the widths that Rizin's arch plugins declare.\nThe MCP schema advertises them as an enum. The CLI decimal parser accepts\na numeric literal set, advertises only its members in --schema, and names\nthem in the error. The docs scope each claim to what was observed on\nHomebrew Rizin 0.9.1 (63 plugins) or read in the Rizin 0.7.4 source.\n\nasm_bits came in with #8991, which is in no release, so no released call\nchanges.\n\nValidation: typecheck, oxlint and Prettier on the changed files.\nComposition, CLI decimal admission, MCP boundary and the real-provider\ngate (Rizin 0.9.1, Homebrew, macOS arm64) pass under Node 26.13.0 through\nvitest directly. The repository lanes (test:focused, build:cached,\ndocs:check) and the CLI target-input boundary test did not run:\nmetadata:check fails on Node 26.13.0, and the pinned Node 24.22.1 is not\ninstalled on this host. Rizin 0.7.4 was not run.\n\n* ci(rizin): run the real-provider Rizin gates on 0.9.1 and 0.7.4\n\nNo workflow installed Rizin, so RizinDecoderInputs and the RizinInferiorTty\nreal-provider gate skipped in CI, and the 0.7.4 claims in\ndocs/testing-lanes.md came only from local runs.\n\nreal-rizin.yml runs on workflow_dispatch and on pull requests that change\nsrc/rizin/**, the Rizin input contract or CLI, these tests, or the workflow.\nIts matrix downloads the official static Linux x86_64 releases of Rizin\n0.9.1 and 0.7.4, checks a pinned SHA-256 before extracting, and puts bin/\nfirst on PATH. The 0.9.1 hash is GitHub's asset digest. The 0.7.4 asset has\nno digest; its hash is from a download on 2026-11-11 (size 109,416,864\nbytes, matching the release metadata). The decoder gate runs on both legs,\nthe TTY gate on 0.7.4.\n\nREA_REQUIRE_RIZIN=<version> makes both suites fail, instead of skipping,\nwhen no Rizin is on PATH or the one there reports another version. The TTY\nsuite also fails with REA_REQUIRE_RIZIN=0.7.4 on a host other than Linux.\n\n* test(rizin): read both La layouts in the width gate\n\nThe width gate parsed La with 0.9.1's layout, a five-letter feature column\nand one space. Rizin 0.7.4 prints four letters and two spaces, so no line\nmatched, and the gate failed on 0.7.4 with an empty list of plugins\n(`expected undefined to deeply equal [ 16, 32, 64 ]`). Laj is not valid\nJSON in either version, so the gate still reads La.\n\nThe pattern now accepts both layouts, and the gate fails with the La output\nwhen it parses no plugins.\n\n* docs(rizin): record the Rizin 0.7.4 width check\n\nThe official static Linux build of Rizin 0.7.4 was checked on Linux\nx86_64: its 70 arch plugins declare only 4, 8, 16, 32 and 64, and arm\ndeclares 16, 32 and 64. The guide now says so, and still says that the\n17 and 48 case was not run on 0.7.4. The testing-lanes note that the width\ncase ran only on 0.9.1 is removed.\n\n* ci(rizin): run the real-Rizin gates when their helpers change\n\nThe workflow's path filter listed the two gates and requiredRizin.ts but\nnot the other helpers they import directly: the MCP harness\n(reverseDebuggerMcpTestHelpers.ts), mcpToolError.ts and pidFile.ts. A PR\nchanging only one of them skipped both Rizin legs, while the lanes guide\nsays helper changes run the gates.\n\n* test(rizin): check asm_bits widths on the full input advertisement\n\nmain's newer contract fields put execute_rizin_command past the compact\nprofile's inline budget, so the default MCP listing now reduces its schema\nto shallow property types and keeps no enum. Validation still rejects 17.\nCheck the declared widths on the full advertisement instead, and only the\nproperty's type on the compact listing.\n\n* test(rizin): fail on unread La rows and check widths, not wording\n\nThe width gate dropped any La row its pattern could not read and checked\nonly the rest, so a layout change in some rows could leave their widths\nunchecked while arm stayed readable. La prints no header, so every\nnon-empty line is now a plugin row, and an unread row fails the gate. All\n63 rows of Homebrew Rizin 0.9.1 match.\n\nThe CLI refusal of --asm-bits 17 asserted the whole message. It now\nchecks VALIDATION_ERROR on asmBits and that the message lists exactly the\nwidths rizinInputSchema admits, so wording can change.\n\n* ci(rizin): rerun the real Rizin gates when the temporary-directory fixture changes\n\nRizinInferiorTty now imports tests/fixtures/temporaryDirectory.ts from main (#12722), so the workflow's direct-import path list names it too.\n\n* test(cli): give a literal-set field the in-range candidate that main's probe reads\n\nMain's decimal-argument probe now reads a candidate from every numeric bound. The Rizin width set's branch returned only min and max, so the catalog test did not typecheck.\n\n* fix(cli): project a numeric literal set such as asm_bits as a decimal flag\n\nMain's contract CLI admits only numbers among numeric fields, so\nexecute_rizin_command.asm_bits, a set of width literals, had no argv\nprojection and the CLI catalog failed to build. Reuse the numeric-core\npredicate options.ts owns, which already gives literal sets their\ndecimal token grammar.\n\n* chore(verify): record execute_rizin_command's input schema with asm_bits\n\nCI's package build compares the committed advertised-schema summaries with\nthe packaged catalog; regenerated with\n`node scripts/verify-advertised-schemas.mjs --update-summary`.\n\n* test(rizin): assert the exact ARM32 decode in the width gate\n\nThe gate checked only that asm.bits read 32 and that the decode was not the Thumb one, so an empty pi 2 passed. Rizin 0.7.4 and 0.9.1 both decode the Thumb returns as ARM32 'invalid' then 'svclt 0xbf00'.\n\n* ci: select the real Rizin gates through a CI change scope\n\nreal-rizin.yml kept its own pull_request.paths, which missed the process owners the gates import directly, such as ownedDebuggerSession.ts and ProviderProcess.ts. The workflow is now a workflow_call lane like its real-provider siblings: CI calls it when the rizin_provider scope is selected and passes the portable build cache. The two process owners are early inputs, because the fast tier's shared process boundary selects a lane only when one lane alone names the file, and reverse_tools and several other lanes name them.\n\n* fix(contracts): name dropped literal sets in tool guidance\n\nThe portable dialect keeps only non-empty string enums, so projectToAdvertisedDialect dropped numeric, boolean and empty-string literal sets without a word, and MCP clients saw asm_bits as any number. The projection now adds a tool-description sentence that names the field and its values, as it already does for not.enum, so execute_rizin_command lists '`asm_bits` must be 4, 8, 16, 32 or 64.'\n\n* test(rizin): expect the width guidance in the listed tool description\n\nThe acceptance test compared execute_rizin_command's listed description with the contract's, but the advertised projection now adds the sentence naming the accepted asm_bits widths, as the MCP boundary test already asserts.\n\n* test(rizin): compare the listed description with the advertised projection\n\nThe MCP boundary and acceptance tests hard-coded the generated asm_bits sentence, so a harmless wording change in the projection would fail them. Both now compare the listed description with advertiseToolInput over the contract's registered input schema and the compact presentation, which the server uses. The MCP test checks the facts separately: asm_bits is listed as a plain number, the contract admits exactly 4, 8, 16, 32 and 64, and the guidance after the contract description names asm_bits and exactly those widths. The projection unit test still owns the wording.\n\n* fix(cli): keep a rejected --asm-bits width when a later one is valid\n\nmain's #14763 keeps a rejected number literal bound when a later occurrence\nof the flag is valid, so the caller's text is reported. Its\nisNumericOptionType recognised only ZodNumber, so a literal-set field such\nas asm_bits took the later value: --asm-bits 17 --asm-bits 16 ran with 16.\nUse the decimal-core predicate that options.ts owns.\n\n* ci(rizin): select the real Rizin lane for every file its gates import\n\nRizinInferiorTty.test.ts gained an import of\ntests/support/process/observePosixProcess.ts on main (#10462), and it already\nimported src/domain/evidence.ts; neither selected rizin_provider, so a change\nto either skipped the real Rizin gates. Name both.\n\nA ciChangeScope case now reads the gates that real-rizin.yml runs, collects\neach gate's relative imports, and fails when planChanges does not select\nrizin_provider for one on the fast tier. It replaces the fixed rows it\ncovers; the ownedDebuggerSession.ts rows stay, since only the gates' helpers\nimport it.\n\n* ci(rizin): pin checkout and setup-node to the versions main uses\n\nmain moved every actions/checkout step to v7.0.1 (#15409) and every\nactions/setup-node step to v7.1.0 (#8133), with package-manager-cache off.\nUse the same SHAs and setting in real-rizin.yml.\n\n* test(cli): check the retained width by path and code, not wording\n\nThe repeated-flag case for a literal set froze the union's error sentence,\nwhich the CLI boundary test and literalTokenGrammar own. Assert the field\nand issue code, as the decimal case beside it does.\n\n* docs(rizin): name who hashed 0.7.4 and which files import the process owners\n\nThe 0.7.4 archive hash came from a contributor's download, not a\nmaintainer's, so the testing-lanes table and the workflow comment now say\nso. The RIZIN_SHARED_INPUTS comment said the gates import both files\ndirectly; only the gates' helpers import ownedDebuggerSession.ts.\n\n---------\n\nCo-authored-by: REA Bot <rea-bot@users.noreply.github.com>",
+      "parents": ["1bd5c7b72ab8a7f782e575fc9a6cca8e9d837952"],
+      "authors": [
+        {
+          "name": "Entrpi",
+          "email": "133157614+Entrpi@users.noreply.github.com",
+          "user": {
+            "login": "Entrpi",
+            "__typename": "User"
+          }
+        },
+        {
+          "name": "REA Bot",
+          "email": "rea-bot@users.noreply.github.com",
+          "user": {
+            "login": "rea-bot",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [10005]
+    },
+    {
+      "sha": "14c058fe4a048070471e100c480fd10cd8a27a7d",
+      "subject": "fix(native): point unresolved xrefs names at data inventories (#17127)",
+      "body": "fix(native): point unresolved xrefs names at data inventories (#17127)\n\n* fix(native): point unresolved xrefs names at data inventories\n\nRefs #15319\n\n* test(native): type the xrefs unresolved-name remediation assertion\n\n* test(native): expect data-inventory recovery for unknown xrefs names\n\n* test(native): avoid typed remediation access in xrefs composition test",
+      "parents": ["92eab9d3501c4a205a90d42dd114ed79d4f906a9"],
+      "authors": [
+        {
+          "name": "Beqa",
+          "email": "91750923+BeqaKs@users.noreply.github.com",
+          "user": {
+            "login": "BeqaKs",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [17127]
     }
   ],
   "pullRequests": [
@@ -49877,6 +50229,19 @@
       },
       "mergeCommit": {
         "oid": "acce96912d7bf048f9a5499ecd960c370062306f"
+      },
+      "issues": []
+    },
+    {
+      "number": 10005,
+      "title": "fix(rizin)!: restrict asm_bits to 4, 8, 16, 32 or 64",
+      "url": "https://github.com/morluto/rea/pull/10005",
+      "author": {
+        "login": "Entrpi",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "92eab9d3501c4a205a90d42dd114ed79d4f906a9"
       },
       "issues": []
     },
@@ -57258,6 +57623,19 @@
       },
       "mergeCommit": {
         "oid": "9df3dd2fbab4d1ec568284c7e0d5ef05041d1a71"
+      },
+      "issues": []
+    },
+    {
+      "number": 15880,
+      "title": "fix(browser): name inspect_web_page when HTTP-only CDP fields reject ws",
+      "url": "https://github.com/morluto/rea/pull/15880",
+      "author": {
+        "login": "BeqaKs",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "105eec1a8514e28e4e72bd44c0458e84727a4daa"
       },
       "issues": []
     },
@@ -71324,6 +71702,19 @@
       "issues": []
     },
     {
+      "number": 17121,
+      "title": "fix(unknowns): name existing_unknown_id on record_unknown duplicates",
+      "url": "https://github.com/morluto/rea/pull/17121",
+      "author": {
+        "login": "BeqaKs",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "5a63ac77c26a253daf8b249a6cd06706627106cb"
+      },
+      "issues": []
+    },
+    {
       "number": 17122,
       "title": "test(apple): share keyed nib fixture envelopes",
       "url": "https://github.com/morluto/rea/pull/17122",
@@ -71363,6 +71754,19 @@
       "issues": []
     },
     {
+      "number": 17125,
+      "title": "fix(managed): resolve analysis-view summaries for retained Evidence",
+      "url": "https://github.com/morluto/rea/pull/17125",
+      "author": {
+        "login": "BeqaKs",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "9bedf8f0c59e9902de7eff5fc1441cb0d26244fc"
+      },
+      "issues": []
+    },
+    {
       "number": 17126,
       "title": "test(vsix): share main-file fixtures",
       "url": "https://github.com/morluto/rea/pull/17126",
@@ -71372,6 +71776,19 @@
       },
       "mergeCommit": {
         "oid": "b218630ec087bafa1a616b7c3f6a84813f4afd56"
+      },
+      "issues": []
+    },
+    {
+      "number": 17127,
+      "title": "fix(native): point unresolved xrefs names at data inventories",
+      "url": "https://github.com/morluto/rea/pull/17127",
+      "author": {
+        "login": "BeqaKs",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "14c058fe4a048070471e100c480fd10cd8a27a7d"
       },
       "issues": []
     },
@@ -71398,6 +71815,19 @@
       },
       "mergeCommit": {
         "oid": "23a12565688b3e36cc10de4d468fac5a9b958144"
+      },
+      "issues": []
+    },
+    {
+      "number": 17130,
+      "title": "fix(hopper): name list_documents for unknown document refusals",
+      "url": "https://github.com/morluto/rea/pull/17130",
+      "author": {
+        "login": "BeqaKs",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "35b0c40a7f564ab5f68a838cf439f83ac0822958"
       },
       "issues": []
     },
@@ -77652,6 +78082,19 @@
       "issues": []
     },
     {
+      "number": 17672,
+      "title": "fix(javascript): widen growing getters on unowned object literals",
+      "url": "https://github.com/morluto/rea/pull/17672",
+      "author": {
+        "login": "1c0d3r",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "831fcb59de4661183cb710f1cd27240c81411d66"
+      },
+      "issues": []
+    },
+    {
       "number": 17673,
       "title": "refactor: share web inference source locations",
       "url": "https://github.com/morluto/rea/pull/17673",
@@ -82212,6 +82655,19 @@
       "issues": []
     },
     {
+      "number": 18073,
+      "title": "fix(analysis-view): fit Go binary pages to byte budget",
+      "url": "https://github.com/morluto/rea/pull/18073",
+      "author": {
+        "login": "xu91102",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "0939fd86390315ad2106b04891a521db52f394ab"
+      },
+      "issues": []
+    },
+    {
       "number": 18074,
       "title": "fix(analysis-view): fit Rust binary pages to byte budget",
       "url": "https://github.com/morluto/rea/pull/18074",
@@ -83484,6 +83940,31 @@
       ]
     },
     {
+      "number": 18189,
+      "title": "fix(doctor): report configured WABT directory and origin",
+      "url": "https://github.com/morluto/rea/pull/18189",
+      "author": {
+        "login": "ShuaixinHuang01",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "2d62d5d5186c2441f8add6b4c76fd077b8db7310"
+      },
+      "issues": [
+        {
+          "number": 15658,
+          "url": "https://github.com/morluto/rea/issues/15658",
+          "author": {
+            "login": "youheng-alan-liu",
+            "__typename": "User"
+          },
+          "repository": {
+            "nameWithOwner": "morluto/rea"
+          }
+        }
+      ]
+    },
+    {
       "number": 18190,
       "title": "refactor: share config missing-path classification",
       "url": "https://github.com/morluto/rea/pull/18190",
@@ -83495,6 +83976,44 @@
         "oid": "0f3a523f1b45c75ae2c6b0e08be6a365a2d5f285"
       },
       "issues": []
+    },
+    {
+      "number": 18191,
+      "title": "docs(skill): explain target failure recovery",
+      "url": "https://github.com/morluto/rea/pull/18191",
+      "author": {
+        "login": "ShuaixinHuang",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "269a039855375b2d29054657ca5a368eab481893"
+      },
+      "issues": []
+    },
+    {
+      "number": 18195,
+      "title": "fix(artifacts): identify unmaterialized Git LFS pointers",
+      "url": "https://github.com/morluto/rea/pull/18195",
+      "author": {
+        "login": "ShuaixinHuang01",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "5ec534a4e88e60d6ce913c10178759d4921442e4"
+      },
+      "issues": [
+        {
+          "number": 15660,
+          "url": "https://github.com/morluto/rea/issues/15660",
+          "author": {
+            "login": "Plastic-time",
+            "__typename": "User"
+          },
+          "repository": {
+            "nameWithOwner": "morluto/rea"
+          }
+        }
+      ]
     },
     {
       "number": 18198,
@@ -85341,6 +85860,19 @@
       ]
     },
     {
+      "number": 18347,
+      "title": "fix(domain): validate full 16-byte GUID range in formatBinaryGuid",
+      "url": "https://github.com/morluto/rea/pull/18347",
+      "author": {
+        "login": "Aryan9891",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "5c87fe6a79c9ad97924076876a8f43df9516d641"
+      },
+      "issues": []
+    },
+    {
       "number": 18349,
       "title": "refactor: reuse desktop upkeep change pointers",
       "url": "https://github.com/morluto/rea/pull/18349",
@@ -86147,6 +86679,19 @@
       "issues": []
     },
     {
+      "number": 18416,
+      "title": "feat(artifacts): read precompiled Lua chunks as lua-bytecode",
+      "url": "https://github.com/morluto/rea/pull/18416",
+      "author": {
+        "login": "hakarrr",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "64251b34a3831c9836170367739e376307f6390b"
+      },
+      "issues": []
+    },
+    {
       "number": 18417,
       "title": "refactor: reuse ordered observation grouping",
       "url": "https://github.com/morluto/rea/pull/18417",
@@ -86557,6 +87102,45 @@
       },
       "mergeCommit": {
         "oid": "372f7345add770baf6ca48b0c467d2a89ba04726"
+      },
+      "issues": []
+    },
+    {
+      "number": 18448,
+      "title": "perf(ci): upload Windows test fixtures only for their consumer",
+      "url": "https://github.com/morluto/rea/pull/18448",
+      "author": {
+        "login": "vincentkoc",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "bf3bc6d6c82f453ac22105372a67becbb946508b"
+      },
+      "issues": []
+    },
+    {
+      "number": 18450,
+      "title": "refactor: reuse batch decompile unknown identity count",
+      "url": "https://github.com/morluto/rea/pull/18450",
+      "author": {
+        "login": "vincentkoc",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "50f1d9fadae58ff48368a1bb6dd566035625f6ea"
+      },
+      "issues": []
+    },
+    {
+      "number": 18452,
+      "title": "refactor: scan unique binary plist scalar offsets",
+      "url": "https://github.com/morluto/rea/pull/18452",
+      "author": {
+        "login": "vincentkoc",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "1bd5c7b72ab8a7f782e575fc9a6cca8e9d837952"
       },
       "issues": []
     }
