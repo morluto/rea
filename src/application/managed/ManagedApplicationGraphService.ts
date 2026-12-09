@@ -90,14 +90,7 @@ const createManagedApplicationGraphEvidence = (
     {
       predicateType: "rea.managed-application-graph",
       operation: OPERATION,
-      parameters: {
-        managed_artifact_evidence_id:
-          input.artifact?.evidence.evidence_id ?? null,
-        managed_members_evidence_id:
-          input.members?.evidence.evidence_id ?? null,
-        managed_native_boundaries_evidence_id:
-          input.boundaries?.evidence.evidence_id ?? null,
-      },
+      parameters: { ...result.source_evidence },
       ...inferredWorkflowObservation(result),
     },
     { immutable: true },
