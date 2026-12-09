@@ -155,7 +155,7 @@ describe("analysis error projection: Hopper provider failures", () => {
   it("names list_documents when an invalid_request names the document", () => {
     expect(
       projectAnalysisError(
-        new HopperRemoteError(7, "Unknown document Missing.doc", {
+        new HopperRemoteError(7, "Unknown Hopper document", {
           diagnosticType: "invalid_request",
           operation: "xrefs",
         }),

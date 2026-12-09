@@ -414,7 +414,7 @@ export class HopperRemoteError extends HopperError {
     const lookupMiss = this.diagnosticType === "selector_not_found";
     const documentRefusal =
       this.diagnosticType === "invalid_request" &&
-      /\bunknown document\b/iu.test(this.safeMessage);
+      /\bunknown(?:\s+hopper)?\s+document\b/iu.test(this.safeMessage);
     return {
       ...hopperRemoteClassification(this.diagnosticType),
       message: `Hopper ${this.operation ?? "analysis"} failed (${String(this.code)}, ${this.diagnosticType}): ${this.safeMessage}`,
