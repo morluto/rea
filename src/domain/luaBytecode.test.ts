@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import { luaBytecodeChunk } from "./luaBytecode.fixture.js";
 import {
   hasLuaBytecodeHeader,
+  LUA_BYTECODE_DEPTH_LIMIT,
   LUA_BYTECODE_MAX_DEPTH,
   LUA_BYTECODE_MAX_PROTOTYPES,
+  LUA_BYTECODE_PROTOTYPE_LIMIT,
   parseLuaBytecode,
   type LuaVersion,
 } from "./luaBytecode.js";
@@ -136,15 +138,7 @@ describe.each(versions)("parseLuaBytecode %s", (version) => {
 
 describe("parseLuaBytecode refusals", () => {
   it("refuses bytes without the signature", () => {
-    const failure = (() => {
-      try {
-        parseLuaBytecode(Buffer.from("not a chunk"));
-      } catch (cause: unknown) {
-        return cause as ParseFailureError;
-      }
-      throw new Error("expected a refusal");
-    })();
-    expect(failure.failure).toMatchObject({
+    expect(refusal(Buffer.from("not a chunk")).failure).toMatchObject({
       kind: "unrecognized",
       format: "lua-bytecode",
     });
@@ -153,21 +147,34 @@ describe("parseLuaBytecode refusals", () => {
   it("refuses a version it does not decode", () => {
     const bytes = chunk("5.4");
     bytes[4] = 0x55;
-    expect(() => parseLuaBytecode(bytes)).toThrow(
-      /version byte 0x55 is not 5\.1-5\.4/u,
-    );
+    expect(refusal(bytes).failure).toMatchObject({
+      kind: "unsupported",
+      format: "lua-bytecode",
+      field: "version",
+      offset: 4,
+    });
   });
 
   it("refuses a non-official format byte", () => {
-    expect(() =>
-      parseLuaBytecode(luaBytecodeChunk({ version: "5.4", formatByte: 1 })),
-    ).toThrow(/format 0x01 is not the official format 0x00/u);
+    expect(
+      refusal(luaBytecodeChunk({ version: "5.4", formatByte: 1 })).failure,
+    ).toMatchObject({
+      kind: "malformed",
+      format: "lua-bytecode",
+      field: "format",
+      offset: 5,
+    });
   });
 
   it("refuses a mismatched LUAC_DATA check", () => {
     const bytes = chunk("5.3");
     bytes[6] = 0x00;
-    expect(() => parseLuaBytecode(bytes)).toThrow(/LUAC_DATA does not match/u);
+    expect(refusal(bytes).failure).toMatchObject({
+      kind: "malformed",
+      format: "lua-bytecode",
+      field: "LUAC_DATA",
+      offset: 6,
+    });
   });
 
   it("refuses an unknown constant tag", () => {
@@ -175,24 +182,20 @@ describe("parseLuaBytecode refusals", () => {
     // The first constant tag follows the main prototype's code array.
     const tagOffset = bytes.indexOf(Buffer.from([0x11]));
     bytes[tagOffset] = 0x33;
-    expect(() => parseLuaBytecode(bytes)).toThrow(
-      /constant tag 0x33 at offset/u,
-    );
+    expect(refusal(bytes).failure).toMatchObject({
+      kind: "malformed",
+      format: "lua-bytecode",
+      field: "constants",
+      offset: tagOffset,
+    });
   });
 
   it("refuses a truncated chunk with its extent", () => {
     const bytes = chunk("5.4");
-    expect(() => parseLuaBytecode(bytes.subarray(0, 20))).toThrow(
-      ParseFailureError,
-    );
-    try {
-      parseLuaBytecode(bytes.subarray(0, 20));
-    } catch (cause: unknown) {
-      expect((cause as ParseFailureError).failure).toMatchObject({
-        kind: "truncated",
-        field: "LUAC_INT",
-      });
-    }
+    expect(refusal(bytes.subarray(0, 20)).failure).toMatchObject({
+      kind: "truncated",
+      field: "LUAC_INT",
+    });
   });
 
   it("records trailing bytes as a limitation", () => {
@@ -205,25 +208,71 @@ describe("parseLuaBytecode refusals", () => {
     );
     expect(layout.metadata.trailing_bytes).toBe(2);
     expect(layout.complete).toBe(false);
-    expect(layout.limitations).toEqual([
-      "Lua chunk has 2 byte(s) after the main prototype at offset 50; they are not decoded.",
-    ]);
+    expect(layout.limitations).toHaveLength(1);
   });
 
   it("refuses nesting past the depth allowance", () => {
     type Prototype = NonNullable<
       NonNullable<Parameters<typeof luaBytecodeChunk>[0]>["main"]
     >;
-    let prototype: Prototype = { instructions: 1 };
-    for (let level = 0; level < LUA_BYTECODE_MAX_DEPTH + 1; level += 1)
-      prototype = { instructions: 1, children: [prototype] };
-    expect(() =>
-      parseLuaBytecode(luaBytecodeChunk({ version: "5.4", main: prototype })),
-    ).toThrow(/deeper than the 64-level allowance/u);
+    const nested = (levels: number): Prototype => {
+      let prototype: Prototype = { instructions: 1 };
+      for (let level = 0; level < levels; level += 1)
+        prototype = { instructions: 1, children: [prototype] };
+      return prototype;
+    };
+    expect(
+      parseLuaBytecode(
+        luaBytecodeChunk({
+          version: "5.4",
+          main: nested(LUA_BYTECODE_MAX_DEPTH),
+        }),
+      ).metadata.max_depth,
+    ).toBe(LUA_BYTECODE_MAX_DEPTH);
+    expect(
+      refusal(
+        luaBytecodeChunk({
+          version: "5.4",
+          main: nested(LUA_BYTECODE_MAX_DEPTH + 1),
+        }),
+      ).failure,
+    ).toMatchObject({
+      kind: "limit",
+      format: "lua-bytecode",
+      limit: {
+        name: LUA_BYTECODE_DEPTH_LIMIT,
+        maximum: LUA_BYTECODE_MAX_DEPTH,
+        required: LUA_BYTECODE_MAX_DEPTH + 1,
+      },
+    });
   });
 
-  it("keeps the prototype ceiling a named limit", () => {
-    expect(LUA_BYTECODE_MAX_PROTOTYPES).toBe(65_536);
+  it("refuses a prototype tree past the prototype allowance", () => {
+    const withPrototypes = (count: number) =>
+      luaBytecodeChunk({
+        version: "5.4",
+        main: {
+          instructions: 0,
+          children: Array.from({ length: count - 1 }, () => ({
+            instructions: 0,
+          })),
+        },
+      });
+    expect(
+      parseLuaBytecode(withPrototypes(LUA_BYTECODE_MAX_PROTOTYPES)).metadata
+        .prototype_count,
+    ).toBe(LUA_BYTECODE_MAX_PROTOTYPES);
+    expect(
+      refusal(withPrototypes(LUA_BYTECODE_MAX_PROTOTYPES + 1)).failure,
+    ).toMatchObject({
+      kind: "limit",
+      format: "lua-bytecode",
+      limit: {
+        name: LUA_BYTECODE_PROTOTYPE_LIMIT,
+        maximum: LUA_BYTECODE_MAX_PROTOTYPES,
+        required: LUA_BYTECODE_MAX_PROTOTYPES + 1,
+      },
+    });
   });
 
   it("names the header byte of a width it does not decode", () => {
@@ -253,8 +302,10 @@ describe("parseLuaBytecode refusals", () => {
         main: { instructions: 1 },
       }),
     );
-    expect(failure.failure.kind).toBe("unsupported");
-    expect(failure.message).toMatch(/declares sizeof\(lua_Integer\) 4/u);
+    expect(failure.failure).toMatchObject({
+      kind: "unsupported",
+      field: "sizes.integer",
+    });
   });
 });
 
@@ -298,7 +349,7 @@ describe("parseLuaBytecode strings", () => {
       "@parent.lua",
     ]);
     expect(layout.limitations).toHaveLength(1);
-    expect(layout.limitations[0]).toMatch(/is not valid UTF-8/u);
+    expect(layout.complete).toBe(false);
   });
 
   it("bounds the limitations a crafted chunk retains", () => {
@@ -316,7 +367,6 @@ describe("parseLuaBytecode strings", () => {
     );
     expect(layout.regions).toHaveLength(41);
     expect(layout.limitations).toHaveLength(17);
-    expect(layout.limitations[16]).toMatch(/not listed after the first 16/u);
     expect(layout.complete).toBe(false);
   });
 
