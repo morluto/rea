@@ -9,6 +9,7 @@ import {
 } from "./appTaskDraftNoise.js";
 import { isPlacedItem, placedItemCheck } from "./appTaskDraftItems.js";
 import { valueEqualsCheck } from "./appTaskDraftScalars.js";
+import { outermostBy } from "./appTaskDraftSteps.js";
 import { rankAttributes } from "./attributeRank.js";
 import type { DesktopStateDifference } from "./stateChanges.js";
 import {
@@ -724,12 +725,10 @@ export const wholeTextSuggestions = (
           true,
         ),
       );
-  const suggested = placed
-    .filter(
-      ({ element }) =>
-        !placed.some((other) => element.startsWith(`${other.element}/`)),
-    )
-    .slice(0, place.limit.suggestions);
+  const suggested = outermostBy(placed, ({ element }) => element).slice(
+    0,
+    place.limit.suggestions,
+  );
   return {
     suggestions: suggested.map(({ check }) => check),
     guards: suggested.flatMap(({ guards }) => guards ?? []),

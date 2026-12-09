@@ -1,6 +1,7 @@
 import { crc32 } from "node:zlib";
 
 import { hexBytes } from "../kernel/byteToHex.js";
+import { printableAscii } from "./printableAscii.js";
 import type {
   N64RomEntryMetadata,
   N64RomMetadata,
@@ -460,13 +461,6 @@ const DESTINATION_NAMES: Readonly<Record<number, N64DestinationName>> = {
   0x37: "Beta",
 };
 
-const renderBytes = (bytes: Uint8Array, blank: string): string => {
-  let text = "";
-  for (const byte of bytes)
-    text += byte >= 0x20 && byte <= 0x7e ? String.fromCharCode(byte) : blank;
-  return text;
-};
-
 const fieldBytes = (
   header: Uint8Array,
   [start, end]: readonly [number, number],
@@ -628,13 +622,13 @@ export const parseN64Rom = (
     ipl3_crc32: ipl3Crc32,
     cic: variant?.id ?? "unknown",
     title_raw_hex: hexBytes(title),
-    title_ascii: renderBytes(title, "."),
+    title_ascii: printableAscii(title, "."),
     media_byte: mediaByte,
     media_name: MEDIA_NAMES[mediaByte] ?? null,
-    cartridge_id: renderBytes(cartridge, "?"),
+    cartridge_id: printableAscii(cartridge),
     cartridge_id_hex: hexBytes(cartridge),
     destination_byte: destinationByte,
-    destination_code: renderBytes(Uint8Array.of(destinationByte), "?"),
+    destination_code: printableAscii(Uint8Array.of(destinationByte)),
     destination_name: DESTINATION_NAMES[destinationByte] ?? null,
     version: normalized[N64_HEADER_FIELD.version] ?? 0,
   } satisfies N64RomMetadata;

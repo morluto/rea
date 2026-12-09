@@ -18,6 +18,7 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { completeWithinViewCoverage } from "./analysisViewCoverage.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { procedurePseudocodeSelectionSchema } from "./procedurePseudocodeSchemas.js";
 
@@ -77,22 +78,16 @@ export const projectProcedurePseudocodeView = (
         : [],
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...common,
-      summary: {
-        selection: selection.data,
-        pseudocode:
-          text === null
-            ? unavailable
-            : {
-                available: true as const,
-                code_units: text.length,
-                unit: "utf16-code-units" as const,
-              },
-      },
-      coverage: completeWithinViewCoverage(1),
+    return completeSummaryView(common, view, {
+      selection: selection.data,
+      pseudocode:
+        text === null
+          ? unavailable
+          : {
+              available: true as const,
+              code_units: text.length,
+              unit: "utf16-code-units" as const,
+            },
     });
   if (text === null)
     return ok({

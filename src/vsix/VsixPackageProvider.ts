@@ -39,22 +39,6 @@ import { parseVsixPackage } from "./VsixPackageParser.js";
 
 const OPERATION = "inspect_vsix_package";
 
-/**
- * The typed limit of an exhausted per-call budget, so the shared refusal
- * owner states the recovery. The parser names a requirement only when the
- * package declares it, so a present one is the `required_value`.
- */
-const budgetRecovery = (
-  parameter: VsixPackageBudget,
-  selected: number,
-  required?: number | bigint,
-) => ({
-  limit: {
-    ...vsixPackageBudgetLimit(parameter, selected),
-    ...(typeof required === "number" ? { required_value: required } : {}),
-  },
-});
-
 /** The VSIX parse ceilings, with recovery for each caller-selected budget. */
 const vsixParseLimit = (
   cause: Parameters<typeof parseLimitConstraint>[2],
@@ -88,15 +72,15 @@ const vsixParseLimit = (
     {
       path: input.path,
       retryable: false,
-      // parseLimitConstraint preserves the measured bound in
-      // details.reported_limits; budgetRecovery decides what it establishes.
       ...(parameter === undefined
         ? {}
-        : budgetRecovery(
-            parameter,
-            cause.failure.limit.maximum,
-            cause.failure.limit.required,
-          )),
+        : {
+            limit: vsixPackageBudgetLimit(
+              parameter,
+              cause.failure.limit.maximum,
+              cause.failure.limit.required,
+            ),
+          }),
     },
   );
 };

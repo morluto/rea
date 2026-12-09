@@ -414,7 +414,7 @@ export const anyLinkedSource = (
   plan.collection !== null &&
   normalizedPath(plan.collection) === plan.target &&
   !segmentsOf(plan.target).some(isParam) &&
-  [...pathParameterKeys(template).values()].every((name) =>
+  [...pathParameterKeys(segmentsOf(template)).values()].every((name) =>
     plan.rules.some((rule) => rule.rule === "path" && rule.from === name),
   );
 

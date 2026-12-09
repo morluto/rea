@@ -22,7 +22,7 @@ import {
 } from "../../domain/parseFailureAnalysisError.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
 import {
-  artifactFileSizeConstraint,
+  artifactFileSizeConstraintFor,
   offlineArtifactFailureDialect,
 } from "../../providers/offlineArtifactFailure.js";
 
@@ -72,13 +72,9 @@ const failureFor = (
             recovery(input, name, required),
           );
         },
-        fileSize: (failure) =>
-          artifactFileSizeConstraint(
-            OPERATION,
-            BAML_FORMAT,
-            failure,
-            bamlBudgetLimit("max_file_bytes", input.max_file_bytes),
-          ),
+        fileSize: artifactFileSizeConstraintFor(OPERATION, BAML_FORMAT, () =>
+          bamlBudgetLimit("max_file_bytes", input.max_file_bytes),
+        ),
       }),
     ),
     input.path,

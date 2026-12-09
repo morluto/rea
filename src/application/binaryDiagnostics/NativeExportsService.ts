@@ -1,13 +1,14 @@
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { NativeExportsPort } from "../../ports/binaryDiagnostics/NativeExportsPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import {
   inspectNativeExportsInputSchema,
   nativeExportsSchema,
 } from "../../domain/native/nativeExports.js";
 import type { Result } from "../../domain/result.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 
 const OPERATION = "inspect_native_exports";
 
@@ -35,22 +36,9 @@ export class NativeExportsService {
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path,
         buildEvidence: (value, identity, parameters) =>
-          createEvidence(
-            {
-              path: value.artifact.path,
-              format: value.format,
-              sha256: value.artifact.sha256,
-            },
-            identity,
-            {
-              operation: OPERATION,
-              parameters,
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations: [{ kind: "artifact-path", path: value.artifact.path }],
-            },
-          ),
+          observedFileEvidence(value, identity, OPERATION, parameters, [], {
+            format: value.format,
+          }),
       },
       rawInput,
       options,
