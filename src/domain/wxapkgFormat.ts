@@ -67,11 +67,7 @@ export const readWxapkgHeaderFacts = (
   bytes: Uint8Array,
 ): WxapkgHeaderFacts | undefined => {
   if (!hasWxapkgHeader(bytes)) return undefined;
-  const reader = new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    false,
-    "wxapkg",
-  );
+  const reader = BinaryReader.fromView(bytes, false, "wxapkg");
   const info = reader.u32(1);
   const indexLength = reader.u32(5);
   const dataLength = reader.u32(9);

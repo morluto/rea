@@ -1,3 +1,8 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import {
+  analysisViewInputError,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
@@ -20,7 +25,6 @@ import type { ArtifactOccurrence } from "../artifactGraph.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { z } from "zod";
 import { artifactReaderLimitsSchema } from "../artifactReaderLimits.js";
-import { AnalysisInputError } from "../analysisErrorCore.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { err, ok, type Result } from "../result.js";
@@ -32,17 +36,13 @@ import {
   type InventorySet,
 } from "../artifactInventoryEvidence.js";
 import type { ArtifactInspectionResult } from "../artifactInspection.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import { matchingViewFields, selectViewRows } from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   assertOwnedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
 import { analysisViewResultInputError } from "./analysisViewParent.js";
 import { ARTIFACT_INVENTORY_VIEW_CAVEATS } from "./artifactInventoryViewCaveats.js";
 import {
@@ -154,6 +154,9 @@ const FORMAT_RECORD_HEADER_TOTALS: Readonly<
     metadata.kind === "systemd-journal" ? metadata.object_count : null,
 };
 
+const INVENTORY_SOURCE_REQUIRED =
+  "Inventory views require inventory_artifact or inspect_artifact Evidence.";
+
 /** What a `format_record_headers` page must re-read, from the parent inventory. */
 export interface FormatRecordPageSource {
   readonly format: string;
@@ -171,12 +174,7 @@ export const formatRecordPageSource = (
 ): Result<FormatRecordPageSource, AnalysisError> => {
   const operation = parent.operation;
   if (operation !== "inventory_artifact" && operation !== "inspect_artifact")
-    return err(
-      inputError(
-        "source",
-        "Inventory views require inventory_artifact or inspect_artifact Evidence.",
-      ),
-    );
+    return invalidInventorySource(INVENTORY_SOURCE_REQUIRED);
   const parsed = parseSource(parent);
   if (!parsed.ok) return parsed;
   const {
@@ -188,11 +186,8 @@ export const formatRecordPageSource = (
       ? null
       : (FORMAT_RECORD_HEADER_TOTALS[manifest.root_format]?.(metadata) ?? null);
   if (total === null)
-    return err(
-      inputError(
-        "view",
-        `format_record_headers pages per-record headers of a root artifact that retains them; ${manifest.root_format} inventory declares none.`,
-      ),
+    return invalidAnalysisView(
+      `format_record_headers pages per-record headers of a root artifact that retains them; ${manifest.root_format} inventory declares none.`,
     );
   return ok({
     format: manifest.root_format,
@@ -254,17 +249,12 @@ export const artifactInventorySummarySchema = z.strictObject({
   limitation_count: z.number().int().nonnegative(),
 });
 
-const inputError = (
-  field: "source" | "view",
-  message: string,
-): AnalysisInputError =>
-  new AnalysisInputError("inspect_analysis_view", undefined, [
-    {
-      path: [field],
-      reason: "invalid_value",
-      message,
-    },
-  ]);
+const invalidInventorySource = (message: string) =>
+  err(
+    analysisViewInputError([
+      { path: ["source"], reason: "invalid_value", message },
+    ]),
+  );
 
 interface InventoryCounts {
   readonly kinds: Readonly<Record<ArtifactOccurrence["entry_kind"], number>>;
@@ -350,7 +340,7 @@ const sourceFailure = (
   if (cause instanceof z.ZodError)
     return err(analysisViewResultInputError(input, cause));
   if (!(cause instanceof ArtifactInventoryValidationError)) throw cause;
-  return err(inputError("source", cause.message));
+  return invalidInventorySource(cause.message);
 };
 
 /** Project exact source records; exhausted pages cover available records, not runtime behavior. */
@@ -360,18 +350,10 @@ export const projectArtifactInventoryView = (
 ) => {
   const operation = parent.operation;
   if (operation !== "inventory_artifact" && operation !== "inspect_artifact")
-    return err(
-      inputError(
-        "source",
-        "Inventory views require inventory_artifact or inspect_artifact Evidence.",
-      ),
-    );
+    return invalidInventorySource(INVENTORY_SOURCE_REQUIRED);
   if (view.kind !== "summary" && view.kind !== "inventory")
-    return err(
-      inputError(
-        "view",
-        "Artifact Evidence supports summary and inventory views.",
-      ),
+    return invalidAnalysisView(
+      "Artifact Evidence supports summary and inventory views.",
     );
   assertOwnedView<
     SummaryAnalysisView | z.output<typeof artifactInventoryViewRequestSchema>
@@ -463,10 +445,10 @@ export const projectArtifactInventoryView = (
       inventory.nodes.length +
       inventory.occurrences.length +
       inventory.edges.length;
-    return ok({
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: {
+      {
         ...(inventory.effectiveLimits === undefined
           ? {}
           : { effective_limits: inventory.effectiveLimits }),
@@ -504,38 +486,31 @@ export const projectArtifactInventoryView = (
               },
         limitation_count: limitations.length,
       },
-      coverage: completeWithinViewCoverage(examined),
-      ...shared,
-    });
+      examined,
+    );
   }
-  const inventoryPage = <Items extends readonly unknown[]>({
-    rows: items,
-    total,
-  }: {
+  const inventoryPage = <Items extends readonly unknown[]>(page: {
     rows: Items;
     total: number;
   }) =>
-    ok({
-      kind: "inventory" as const,
+    selectedReportView(
+      shared,
       view,
-      manifest: inventory.manifest,
-      inventory_evidence_ids: [...evidenceIds],
-      source_complete: inventory.complete,
-      ...sourceCoverage,
-      items,
-      coverage: pageViewCoverage(view.offset, items.length, total),
-      ...shared,
-    });
+      {
+        manifest: inventory.manifest,
+        inventory_evidence_ids: [...evidenceIds],
+        source_complete: inventory.complete,
+        ...sourceCoverage,
+      },
+      page,
+    );
   if (view.collection === "format_record_headers") {
     // The application read this page from the unchanged root file; the domain
     // only refuses a request that arrived without one.
     const page = parent.formatRecordPage;
     if (page === undefined)
-      return err(
-        inputError(
-          "view",
-          "format_record_headers pages are read from the inventoried root file; this source cannot reopen it.",
-        ),
+      return invalidAnalysisView(
+        "format_record_headers pages are read from the inventoried root file; this source cannot reopen it.",
       );
     return inventoryPage({ rows: [...page.items], total: page.total });
   }
@@ -552,18 +527,6 @@ export const projectArtifactInventoryView = (
   });
 };
 
-const selectInventoryRows = <Source, Row>(
-  rows: readonly Source[],
-  indices: readonly number[] | undefined,
-  view: { readonly offset: number; readonly limit: number },
-  project: (row: Source) => Row,
-) =>
-  indices === undefined
-    ? selectViewRows(rows, view, undefined, project)
-    : selectViewRows(indices, view, undefined, (index) =>
-        project(rows[index]!),
-      );
-
 const occurrencePage = (source: InventorySource, view: OccurrenceView) => {
   const rows = source.inventory.occurrences;
   const selected = occurrenceIndices(source, view);
@@ -571,8 +534,12 @@ const occurrencePage = (source: InventorySource, view: OccurrenceView) => {
     view.order_by === undefined
       ? selected
       : sizeOrder(rows, selected, view.order_by);
-  return selectInventoryRows(rows, indices, view, (row) =>
-    selectOccurrenceFields(row, view.fields),
+  return selectViewRows(
+    rows,
+    view,
+    undefined,
+    (row) => selectOccurrenceFields(row, view.fields),
+    indices,
   );
 };
 
@@ -602,10 +569,15 @@ const nodePage = (
 ) => {
   const indices = nodeIndices(source, view.artifact_ids);
   const rows = source.inventory.nodes;
-  return selectInventoryRows(rows, indices, view, (row) =>
-    view.fields === undefined
-      ? row
-      : { ...selectFields(row, view.fields), artifact_id: row.artifact_id },
+  return selectViewRows(
+    rows,
+    view,
+    undefined,
+    (row) =>
+      view.fields === undefined
+        ? row
+        : { ...selectFields(row, view.fields), artifact_id: row.artifact_id },
+    indices,
   );
 };
 
@@ -650,23 +622,22 @@ const occurrenceIndices = (
   if (selectors.every((selector) => selector === undefined)) return undefined;
   if (selectors.some((selector) => selector?.length === 0)) return [];
   const rows = source.inventory.occurrences;
-  const paths = filterSet(view.logical_paths);
-  const kinds = filterSet(view.entry_kinds);
-  const artifactKinds = filterSet(view.artifact_kinds);
+  const matchesFields = matchingViewFields<ArtifactOccurrence>([
+    ["logical_path", view.logical_paths],
+    ["entry_kind", view.entry_kinds],
+    ["artifact_kind", view.artifact_kinds],
+  ]);
   const globs = view.path_globs?.map(compileInventoryPathGlob);
-  const matches = (index: number) => {
-    const row = rows[index]!;
-    return (
-      (paths === undefined || paths.has(row.logical_path)) &&
-      (kinds === undefined || kinds.has(row.entry_kind)) &&
-      (artifactKinds === undefined || artifactKinds.has(row.artifact_kind)) &&
-      (globs === undefined ||
-        (row.logical_path !== "." &&
-          globs.some((glob) => glob(row.logical_path))))
-    );
-  };
   return exactCandidates(source, view)
-    .filter(matches)
+    .filter((index) => {
+      const row = rows[index]!;
+      return (
+        matchesFields?.(row) !== false &&
+        (globs === undefined ||
+          (row.logical_path !== "." &&
+            globs.some((glob) => glob(row.logical_path))))
+      );
+    })
     .sort((left, right) => left - right);
 };
 
@@ -720,9 +691,8 @@ const nodeIndices = (
 
 const selectFields = <Row extends object>(
   row: Row,
-  fields: (keyof Row)[] | undefined,
+  fields: readonly (keyof Row)[],
 ): Partial<Row> => {
-  if (fields === undefined) return row;
   const selected: Partial<Row> = {};
   for (const field of fields) {
     const value = row[field];

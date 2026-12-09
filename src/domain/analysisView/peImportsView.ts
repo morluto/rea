@@ -4,16 +4,7 @@ import { peImportsSchema } from "../native/peImports.js";
 import { ok } from "../result.js";
 import { artifactSummaryViewFields } from "./analysisViewBase.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import {
-  createAnalysisViewResultReader,
-  type AnalysisViewParent,
-} from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import { createSummaryReportProjector } from "./analysisViewParent.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 
 /**
@@ -52,47 +43,40 @@ export const peImportsSummarySchema = peImportsSchema
     limitation_count: count,
   });
 
-const readReport = createAnalysisViewResultReader(peImportsSchema);
-
 /** Summarize retained PE import facts without reopening the image. */
-export const projectPeImportsView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView("PE import Evidence supports the summary view.");
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const rows = (["imports", "delay_imports"] as const).flatMap((table) =>
-    report[table].map(({ name, functions }) => ({
-      name,
-      delay_load: table === "delay_imports",
-      function_count: functions.length,
-    })),
-  );
-  const summary: z.output<typeof peImportsSummarySchema> = {
-    artifact: report.artifact,
-    format: report.format,
-    machine: report.machine,
-    bits: report.bits,
-    architecture: report.architecture,
-    imphash: report.imphash,
-    coverage: report.coverage,
-    dlls: byteBoundedList(rows, DLL_LIST_BYTES),
-    issue_count: report.issues.length,
-    limitation_count: report.limitations.length,
-  };
-  return ok({
-    ...viewParentIdentity(parent, "inspect_pe_imports"),
-    limitations: boundedViewLimitations(parent, report.limitations),
-    unknowns:
-      report.coverage.reason === null
-        ? []
-        : [
-            `${report.coverage.reason}; a DLL or function missing from these rows is not proof the image does not import it.`,
-          ],
-    ...artifactSummaryViewFields(view, summary, rows.length),
-  });
-};
+export const projectPeImportsView = createSummaryReportProjector(
+  peImportsSchema,
+  "PE import Evidence supports the summary view.",
+  (parent, view, report) => {
+    const rows = (["imports", "delay_imports"] as const).flatMap((table) =>
+      report[table].map(({ name, functions }) => ({
+        name,
+        delay_load: table === "delay_imports",
+        function_count: functions.length,
+      })),
+    );
+    const summary: z.output<typeof peImportsSummarySchema> = {
+      artifact: report.artifact,
+      format: report.format,
+      machine: report.machine,
+      bits: report.bits,
+      architecture: report.architecture,
+      imphash: report.imphash,
+      coverage: report.coverage,
+      dlls: byteBoundedList(rows, DLL_LIST_BYTES),
+      issue_count: report.issues.length,
+      limitation_count: report.limitations.length,
+    };
+    return ok({
+      ...viewParentIdentity(parent, "inspect_pe_imports"),
+      limitations: boundedViewLimitations(parent, report.limitations),
+      unknowns:
+        report.coverage.reason === null
+          ? []
+          : [
+              `${report.coverage.reason}; a DLL or function missing from these rows is not proof the image does not import it.`,
+            ],
+      ...artifactSummaryViewFields(view, summary, rows.length),
+    });
+  },
+);

@@ -124,14 +124,6 @@ type Availability = AvailabilityFacts &
         readonly remediation: string | null;
       }
   );
-type AvailabilityModeResult =
-  | (Extract<ToolAvailabilityMode, { available: true }> & {
-      readonly reason: "available";
-    })
-  | (Extract<ToolAvailabilityMode, { available: false }> & {
-      readonly reason: ToolUnavailabilityReason;
-    });
-
 /** Recovery when unavailable modes require different actions. */
 export const MULTI_MODE_REMEDIATION =
   "No mode is currently advertised as available. Inspect each mode's missing operations and remediation.";
@@ -866,14 +858,14 @@ const electronProviderAvailability = (
   policy: AvailabilityPolicy,
 ): Availability | null => {
   if (kind !== "electron-provider") return null;
-  if (name === "capture_electron_scenario")
-    return configuredProviderAvailability(
-      policy.electronAutomationEnabled,
-      "Start REA with the Electron scenario provider available.",
-    );
+  const scenario = name === "capture_electron_scenario";
   return configuredProviderAvailability(
-    policy.electronObservationEnabled,
-    "Start REA with its Electron observation provider available.",
+    scenario
+      ? policy.electronAutomationEnabled
+      : policy.electronObservationEnabled,
+    scenario
+      ? "Start REA with the Electron scenario provider available."
+      : "Start REA with its Electron observation provider available.",
   );
 };
 
@@ -882,15 +874,13 @@ const browserProviderAvailability = (
   kind: ToolKind,
   policy: AvailabilityPolicy,
 ): Availability | null => {
-  if (name === "capture_browser_scenario")
-    return configuredProviderAvailability(
-      policy.browserScenarioEnabled,
-      "Start REA with its browser scenario provider available.",
-    );
-  if (kind !== "browser-provider") return null;
+  const scenario = name === "capture_browser_scenario";
+  if (!scenario && kind !== "browser-provider") return null;
   return configuredProviderAvailability(
-    policy.browserObservationEnabled,
-    "Start REA with its browser observation provider available.",
+    scenario ? policy.browserScenarioEnabled : policy.browserObservationEnabled,
+    scenario
+      ? "Start REA with its browser scenario provider available."
+      : "Start REA with its browser observation provider available.",
   );
 };
 
@@ -1163,34 +1153,24 @@ const availabilityForModes = (
   defaultMode: string | undefined,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
 ): Availability => {
-  const modeResults: AvailabilityModeResult[] = declarations.map((mode) => {
+  const failures: Exclude<Availability, { reason: "available" }>[] = [];
+  const modes: ToolAvailabilityMode[] = declarations.map((mode) => {
     const { availability, missingOperations } = composedAvailabilityFor(
       mode.requirements,
       descriptors,
     );
+    const name = mode.name;
+    const missing_operations = [...missingOperations];
     if (availability.reason === "available")
-      return {
-        name: mode.name,
-        available: true,
-        reason: availability.reason,
-        missing_operations: [],
-        remediation: null,
-      };
+      return { name, available: true, missing_operations, remediation: null };
+    failures.push(availability);
     return {
-      name: mode.name,
+      name,
       available: false,
-      reason: availability.reason,
-      missing_operations: [...missingOperations],
+      missing_operations,
       remediation: availability.remediation,
     };
   });
-  const modes: ToolAvailabilityMode[] = modeResults.map(
-    ({ reason: _reason, ...mode }) => mode,
-  );
-  const availableMode = modeResults.find((mode) => mode.available);
-  const failures = modeResults.flatMap((mode) =>
-    mode.available ? [] : [mode],
-  );
   const failure = failures.sort(
     (left, right) =>
       availabilityFailurePriority(left.reason) -
@@ -1211,7 +1191,7 @@ const availabilityForModes = (
         }),
     modes,
   };
-  if (availableMode !== undefined)
+  if (modes.some((mode) => mode.available))
     return { ...facts, reason: "available", remediation: null };
   const missingOperations = [
     ...new Set(modes.flatMap((mode) => mode.missing_operations)),

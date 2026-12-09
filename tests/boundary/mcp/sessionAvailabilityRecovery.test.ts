@@ -36,6 +36,18 @@ import {
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
 
+const readStatus = async (
+  client: Awaited<ReturnType<typeof createApplicationMcpHarness>>["client"],
+) => {
+  const reply = await client.callTool({
+    name: "binary_session",
+    arguments: {},
+  });
+  return toolContract("binary_session").outputSchema.parse(
+    reply.structuredContent,
+  ).result;
+};
+
 it("restores MCP tool availability after cancelling a target switch", async () => {
   const [first, second] = await createBinarySessionTargets();
   const providerClose = phaseGate();
@@ -85,15 +97,6 @@ it("restores MCP tool availability after cancelling a target switch", async () =
     serverOptions: { environment: {}, logger: silentLogger },
   });
   const controller = new AbortController();
-  const readStatus = async () => {
-    const reply = await client.callTool({
-      name: "binary_session",
-      arguments: {},
-    });
-    return toolContract("binary_session").outputSchema.parse(
-      reply.structuredContent,
-    ).result;
-  };
   try {
     const opened = await client.callTool({
       name: "open_binary",
@@ -105,7 +108,7 @@ it("restores MCP tool availability after cancelling a target switch", async () =
       (await client.callTool({ name: "address_name", arguments: query }))
         .isError,
     ).toBe(true);
-    const before = await readStatus();
+    const before = await readStatus(client);
     expect(
       expandToolAvailability(before.tool_availability).find(
         (tool) => tool.name === "address_name",
@@ -136,7 +139,7 @@ it("restores MCP tool availability after cancelling a target switch", async () =
       async () => null,
     );
     if (!settled.ok) throw settled.error;
-    const restored = await readStatus();
+    const restored = await readStatus(client);
     expect(restored).toMatchObject({ open: true, path: first });
     expect(before.analysis_run?.run_id).toEqual(expect.any(String));
     expect(restored.analysis_run?.run_id).toEqual(expect.any(String));
@@ -210,17 +213,8 @@ it("keeps a retired run and its lineage visible over MCP until cleanup succeeds"
     clientIdentity: { name: "retained-run", version: "1" },
     serverOptions: { environment: {}, logger: silentLogger },
   });
-  const readStatus = async () => {
-    const reply = await client.callTool({
-      name: "binary_session",
-      arguments: {},
-    });
-    return toolContract("binary_session").outputSchema.parse(
-      reply.structuredContent,
-    ).result;
-  };
   try {
-    expect((await readStatus()).analysis_run).toBeNull();
+    expect((await readStatus(client)).analysis_run).toBeNull();
     expect(
       (await client.callTool({ name: "open_binary", arguments: { path } }))
         .isError,
@@ -233,7 +227,7 @@ it("keeps a retired run and its lineage visible over MCP until cleanup succeeds"
         })
       ).isError,
     ).not.toBe(true);
-    const before = await readStatus();
+    const before = await readStatus(client);
     expect(before.analysis_run).toMatchObject({
       run_id: expect.any(String),
       process_lineage: { status: "snapshots" },
@@ -243,7 +237,7 @@ it("keeps a retired run and its lineage visible over MCP until cleanup succeeds"
         (await client.callTool({ name: "close_binary", arguments: {} }))
           .isError,
       ).toBe(true);
-      expect(await readStatus()).toMatchObject({
+      expect(await readStatus(client)).toMatchObject({
         open: false,
         cleanup_pending: true,
         analysis_run: before.analysis_run,
@@ -253,7 +247,7 @@ it("keeps a retired run and its lineage visible over MCP until cleanup succeeds"
     expect(
       (await client.callTool({ name: "close_binary", arguments: {} })).isError,
     ).not.toBe(true);
-    expect(await readStatus()).toMatchObject({
+    expect(await readStatus(client)).toMatchObject({
       open: false,
       cleanup_pending: false,
       analysis_run: null,
@@ -290,16 +284,8 @@ it("keeps provider tools available after one request reaches its deadline", asyn
     clientIdentity: { name: "request-timeout", version: "1" },
     serverOptions: { environment: {}, logger: silentLogger },
   });
-  const availability = async () => {
-    const reply = await client.callTool({
-      name: "binary_session",
-      arguments: {},
-    });
-    return expandToolAvailability(
-      toolContract("binary_session").outputSchema.parse(reply.structuredContent)
-        .result.tool_availability,
-    );
-  };
+  const availability = async () =>
+    expandToolAvailability((await readStatus(client)).tool_availability);
   try {
     expect(
       (await client.callTool({ name: "open_binary", arguments: { path } }))
@@ -478,16 +464,8 @@ const connectScripted = async (options: {
     (await client.callTool({ name, arguments: arguments_ })).isError === true
       ? "error"
       : "ok";
-  const tools = async () => {
-    const reply = await client.callTool({
-      name: "binary_session",
-      arguments: {},
-    });
-    return expandToolAvailability(
-      toolContract("binary_session").outputSchema.parse(reply.structuredContent)
-        .result.tool_availability,
-    );
-  };
+  const tools = async () =>
+    expandToolAvailability((await readStatus(client)).tool_availability);
   const availability = async (names: readonly string[]) => {
     const advertised = await tools();
     return Object.fromEntries(

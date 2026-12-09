@@ -2,7 +2,7 @@ import type { JsonValue } from "../jsonValue.js";
 import { isTimestamp, type DesktopTaskCheckInput } from "./appTask.js";
 import { countTaskRows } from "./appTaskChecks.js";
 import type { DesktopStatePath } from "./desktopState.js";
-import { sqliteRowIdentity } from "./stateChanges.js";
+import { sqliteRowKey } from "./stateChanges.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
 type Version = DesktopStatePath["versions"][number];
@@ -53,10 +53,11 @@ const rowWhere = (
 const indexRows = (table: TableView) => {
   const keyed = new Map<string, readonly JsonValue[]>();
   const conditions = new Map<string, Record<string, JsonValue>>();
+  const keyOf = sqliteRowKey(table.columns, table.key);
   for (const row of table.rows) {
-    const identity = sqliteRowIdentity(table.columns, table.key, row);
-    if (identity.keyed) {
-      keyed.set(identity.value, row);
+    const key = keyOf(row);
+    if (key !== undefined) {
+      keyed.set(key, row);
       continue;
     }
     const where = rowWhere(table, row, () => true);
@@ -109,24 +110,14 @@ export const rowSuggestions = (
     const newRows = indexRows(table);
     for (const [id, row] of newRows.keyed) {
       const previous = oldRows.keyed.get(id);
-      if (previous === undefined)
-        push(
-          "row_present",
-          rowWhere(table, row, (column) => !table.key.includes(column)),
-        );
-      else
-        push(
-          "row_present",
-          rowWhere(
-            table,
-            row,
-            (column) =>
+      const includeColumn =
+        previous === undefined
+          ? (column: string) => !table.key.includes(column)
+          : (column: string) =>
               table.key.includes(column) ||
               JSON.stringify(row[table.columns.indexOf(column)]) !==
-                JSON.stringify(previous[old.columns.indexOf(column)]),
-          ),
-          previous,
-        );
+                JSON.stringify(previous[old.columns.indexOf(column)]);
+      push("row_present", rowWhere(table, row, includeColumn), previous);
     }
     for (const [id, row] of oldRows.keyed)
       if (!newRows.keyed.has(id))

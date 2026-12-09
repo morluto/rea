@@ -35,7 +35,8 @@ import {
 } from "../domain/native/functionDossier.js";
 import {
   analysisBookmarkSchema,
-  nativeInventoryRowsSchemas,
+  nativeInventoryRowsSchemas as nativeRows,
+  type NativeInventoryOperation,
 } from "../domain/native/nativeInventory.js";
 import { z } from "zod";
 import {
@@ -44,6 +45,7 @@ import {
 } from "../domain/investigationLifecycle.js";
 import { jsonRecordSchema } from "../domain/jsonRecord.js";
 import { byteSearchResultSchema } from "../domain/native/bytePattern.js";
+import { instructionSearchResultSchema } from "../domain/native/nativeInstructionSearch.js";
 import {
   evidenceBundleSummarySchema,
   evidenceLinkInspectionSchema,
@@ -132,31 +134,37 @@ const contextFacetErrorSchema = z.discriminatedUnion("code", [
   analysisResourceErrorProjectionSchema,
   evidenceIntegrityErrorProjectionSchema,
 ]);
-const contextFacetSchema = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("available"), value: jsonValueSchema }),
-  z.object({
-    state: z.literal("unavailable"),
-    reason: z.string(),
-    remediation: z.string(),
-    error: contextFacetErrorSchema.optional(),
-  }),
-]);
-const bookmarkFacetSchema = z.discriminatedUnion("state", [
-  z.object({
-    state: z.literal("available"),
-    value: z.array(analysisBookmarkSchema),
-  }),
-  z.object({
-    state: z.literal("unavailable"),
-    reason: z.string(),
-    remediation: z.string(),
-    error: contextFacetErrorSchema.optional(),
-  }),
-]);
+const contextFacetOf = <Value extends z.ZodType>(value: Value) =>
+  z.discriminatedUnion("state", [
+    z.object({ state: z.literal("available"), value }),
+    z.object({
+      state: z.literal("unavailable"),
+      reason: z.string(),
+      remediation: z.string(),
+      error: contextFacetErrorSchema.optional(),
+    }),
+  ]);
+const contextFacetSchema = contextFacetOf(jsonValueSchema);
+const bookmarkFacetSchema = contextFacetOf(z.array(analysisBookmarkSchema));
+
+const inventoryOutput = <
+  Operation extends NativeInventoryOperation,
+  Rows extends z.ZodType,
+>(
+  operation: Operation,
+  rows: Rows,
+) =>
+  analysisDetailOutputSchemaOf(
+    rows,
+    nativeInventorySummaryViewResultSchema.extend({
+      parent_operation: z.literal(operation),
+    }),
+  );
 
 /** Exact structured-content schemas shared by direct analysis providers. */
 export const officialOutputSchemas = {
   search_bytes: evidenceResultOf(byteSearchResultSchema),
+  search_instructions: evidenceResultOf(instructionSearchResultSchema),
   annotate_native_function: evidenceResultOf(nativeFunctionAnnotationsSchema),
   inspect_native_load_image: analysisDetailOutputSchemaOf(
     nativeLoadImageSchema,
@@ -175,25 +183,10 @@ export const officialOutputSchemas = {
   inline_comment: evidenceResultOf(nullableText),
   list_bookmarks: evidenceResultOf(z.array(analysisBookmarkSchema)),
   list_documents: evidenceResultOf(z.array(z.string())),
-  list_names: analysisDetailOutputSchemaOf(
-    nativeInventoryRowsSchemas.names,
-    nativeInventorySummaryViewResultSchema.extend({
-      parent_operation: z.literal("list_names"),
-    }),
-  ),
-  list_procedures: analysisDetailOutputSchemaOf(
-    nativeInventoryRowsSchemas.names,
-    nativeInventorySummaryViewResultSchema.extend({
-      parent_operation: z.literal("list_procedures"),
-    }),
-  ),
+  list_names: inventoryOutput("list_names", nativeRows.names),
+  list_procedures: inventoryOutput("list_procedures", nativeRows.names),
   list_segments: segmentOutput,
-  list_strings: analysisDetailOutputSchemaOf(
-    nativeInventoryRowsSchemas.strings,
-    nativeInventorySummaryViewResultSchema.extend({
-      parent_operation: z.literal("list_strings"),
-    }),
-  ),
+  list_strings: inventoryOutput("list_strings", nativeRows.strings),
   next_address: evidenceResultOf(z.string()),
   prev_address: evidenceResultOf(z.string()),
   procedure_address: analysisDetailOutputSchemaOf(
@@ -252,19 +245,9 @@ export const officialOutputSchemas = {
     nativeObservationSourceSchemas.resolve_containing_procedure,
     nativeObservationSummaryViewResultSchemas.resolve_containing_procedure,
   ),
-  search_procedures: analysisDetailOutputSchemaOf(
-    nativeInventoryRowsSchemas.names,
-    nativeInventorySummaryViewResultSchema.extend({
-      parent_operation: z.literal("search_procedures"),
-    }),
-  ),
+  search_procedures: inventoryOutput("search_procedures", nativeRows.names),
 
-  search_strings: analysisDetailOutputSchemaOf(
-    nativeInventoryRowsSchemas.strings,
-    nativeInventorySummaryViewResultSchema.extend({
-      parent_operation: z.literal("search_strings"),
-    }),
-  ),
+  search_strings: inventoryOutput("search_strings", nativeRows.strings),
   set_address_name: evidenceResultOf(z.boolean()),
   set_addresses_names: evidenceResultOf(jsonRecordSchema(z.boolean())),
   set_bookmark: evidenceResultOf(z.boolean()),
@@ -442,8 +425,9 @@ export const nativeOutputSchemas = {
   capture_native_ui_scenario: evidenceResultOf(nativeUiResultSchema),
   sample_windows_process: evidenceResultOf(windowsProcessSamplingResultSchema),
   observe_native_calls: evidenceResultOf(nativeCallObservationResultSchema),
-  inspect_macho: evidenceResultOf(
-    z.union([inspectMachoSchema, machoSummaryViewResultSchema]),
+  inspect_macho: analysisDetailOutputSchemaOf(
+    inspectMachoSchema,
+    machoSummaryViewResultSchema,
   ),
   inspect_signature: evidenceResultOf(inspectSignatureSchema),
   inspect_plist: evidenceResultOf(inspectPlistSchema),
@@ -453,23 +437,17 @@ export const nativeOutputSchemas = {
 
 /** Exact Evidence schemas for provider-neutral artifact graph operations. */
 export const artifactOutputSchemas = {
-  inspect_artifact: evidenceResultOf(
-    z.union([
-      artifactInspectionResultSchema,
-      artifactInventorySummaryViewResultSchema,
-    ]),
+  inspect_artifact: analysisDetailOutputSchemaOf(
+    artifactInspectionResultSchema,
+    artifactInventorySummaryViewResultSchema,
   ),
-  extract_artifact: evidenceResultOf(
-    z.union([
-      artifactExtractionResultSchema,
-      artifactExtractionSummaryViewResultSchema,
-    ]),
+  extract_artifact: analysisDetailOutputSchemaOf(
+    artifactExtractionResultSchema,
+    artifactExtractionSummaryViewResultSchema,
   ),
-  decode_interface_builder: evidenceResultOf(
-    z.union([
-      interfaceBuilderAnalysisSchema,
-      interfaceBuilderSummaryViewResultSchema,
-    ]),
+  decode_interface_builder: analysisDetailOutputSchemaOf(
+    interfaceBuilderAnalysisSchema,
+    interfaceBuilderSummaryViewResultSchema,
   ),
   inspect_keyed_archive: evidenceResultOf(keyedArchiveResultSchema),
   inspect_asset_catalog: evidenceResultOf(appleAssetCatalogResultSchema),
@@ -478,17 +456,13 @@ export const artifactOutputSchemas = {
 
 /** Exact Evidence schema for execution-free managed static analysis. */
 export const managedOutputSchemas = {
-  inspect_managed_artifact: evidenceResultOf(
-    z.union([
-      managedArtifactInspectionSchema,
-      managedArtifactSummaryViewResultSchema,
-    ]),
+  inspect_managed_artifact: analysisDetailOutputSchemaOf(
+    managedArtifactInspectionSchema,
+    managedArtifactSummaryViewResultSchema,
   ),
-  inspect_managed_members: evidenceResultOf(
-    z.union([
-      managedMemberInspectionSchema,
-      managedMemberSummaryViewResultSchema,
-    ]),
+  inspect_managed_members: analysisDetailOutputSchemaOf(
+    managedMemberInspectionSchema,
+    managedMemberSummaryViewResultSchema,
   ),
   inspect_managed_native_boundaries: evidenceResultOf(
     managedNativeBoundaryInspectionSchema,
@@ -607,11 +581,9 @@ export const sessionOutputSchemas = {
   compare_process_captures: evidenceResultOf(processCaptureComparisonSchema),
   compare_artifacts: evidenceResultOf(artifactComparisonResultSchema),
   compare_functions: evidenceResultOf(functionComparisonResultSchema),
-  match_native_functions: evidenceResultOf(
-    z.union([
-      nativeFunctionMatchingSchema,
-      nativeFunctionMatchingSummaryViewResultSchema,
-    ]),
+  match_native_functions: analysisDetailOutputSchemaOf(
+    nativeFunctionMatchingSchema,
+    nativeFunctionMatchingSummaryViewResultSchema,
   ),
   compare_bundles: evidenceResultOf(bundleComparisonResultSchema),
   find_changed_behavior: evidenceResultOf(changedBehaviorResultSchema),

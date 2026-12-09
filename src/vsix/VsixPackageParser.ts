@@ -1,4 +1,6 @@
 import { posix } from "node:path";
+import { addToMapSet } from "../domain/addToMapSet.js";
+import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
@@ -263,24 +265,6 @@ const packageJsonEntryPath = (value: unknown): PackageJsonEntry | null => {
 };
 
 /**
- * True when a package.json entry point can only name a directory: a trailing
- * `/`, `.`, `..`, or a final `/.` or `/..` segment. Node's loader skips the
- * file lookup for such a specifier (a trailing `\` is a literal filename
- * character on POSIX, not a directory marker), so normalizing it to a bare
- * path must not let a sibling file such as `out.js` match `./out/`.
- */
-const packageJsonEntryDirectoryOnly = (value: unknown): boolean => {
-  if (typeof value !== "string") return false;
-  return (
-    value.endsWith("/") ||
-    value === "." ||
-    value === ".." ||
-    value.endsWith("/.") ||
-    value.endsWith("/..")
-  );
-};
-
-/**
  * Suffixes tried after the declared path, in order. VS Code loads `main`
  * through Node's CommonJS file and directory lookup.
  */
@@ -299,11 +283,11 @@ const NODE_INDEX_CANDIDATES = [
 const resolveEntryPoint = (
   declared: string,
   suffixes: readonly string[],
-  memberPaths: ReadonlySet<string>,
+  pathCounts: ReadonlyMap<string, number>,
 ): { path: string; present: boolean } => {
   for (const suffix of suffixes) {
     const candidate = `${declared}${suffix}`;
-    if (memberPaths.has(candidate)) return { path: candidate, present: true };
+    if (pathCounts.has(candidate)) return { path: candidate, present: true };
   }
   return { path: declared, present: false };
 };
@@ -409,7 +393,7 @@ const directoryManifestMain = (
  */
 const resolveNodeEntryPoint = (
   declared: string,
-  memberPaths: ReadonlySet<string>,
+  pathCounts: ReadonlyMap<string, number>,
   directoryMain: DirectoryManifestMain,
   directoryOnly: boolean,
 ): { path: string; present: boolean } => {
@@ -417,7 +401,7 @@ const resolveNodeEntryPoint = (
     const asFile = resolveEntryPoint(
       declared,
       NODE_FILE_CANDIDATES,
-      memberPaths,
+      pathCounts,
     );
     if (asFile.present) return asFile;
   }
@@ -429,11 +413,11 @@ const resolveNodeEntryPoint = (
       directoryMain.directoryOnly
         ? NODE_INDEX_CANDIDATES
         : [...NODE_FILE_CANDIDATES, ...NODE_INDEX_CANDIDATES],
-      memberPaths,
+      pathCounts,
     );
     if (viaManifest.present) return viaManifest;
   }
-  return resolveEntryPoint(declared, NODE_INDEX_CANDIDATES, memberPaths);
+  return resolveEntryPoint(declared, NODE_INDEX_CANDIDATES, pathCounts);
 };
 
 const sameIdSet = (
@@ -480,7 +464,7 @@ interface ParsedVsixManifest {
 const parseVsixManifestDocument = (
   xml: string,
   limitations: string[],
-  presentPaths: ReadonlySet<string>,
+  foldedMemberPaths: ReadonlyMap<string, string>,
 ): ParsedVsixManifest => {
   const empty: ParsedVsixManifest = {
     identity: null,
@@ -553,15 +537,13 @@ const parseVsixManifestDocument = (
             type: xmlTrimmedAttribute(asset, "Type"),
             path,
             present:
-              logical === null ? null : presentPaths.has(logical.toLowerCase()),
+              logical === null
+                ? null
+                : foldedMemberPaths.has(logical.toLowerCase()),
           };
         });
-  const metadataText = (name: string) => {
-    const element = metadataChild(name);
-    return element === undefined ? null : xmlTrimmedDirectText(element);
-  };
-  const displayName = metadataText("DisplayName");
-  const description = metadataText("Description");
+  const displayName = xmlTrimmedDirectText(metadataChild("DisplayName"));
+  const description = xmlTrimmedDirectText(metadataChild("Description"));
   const identityAttribute = (name: string) =>
     identityElement === undefined
       ? null
@@ -671,7 +653,9 @@ const parsePackageJsonDocument = (
     },
     engine,
     main: packageJsonEntryPath(record.main),
-    mainDirectoryOnly: packageJsonEntryDirectoryOnly(record.main),
+    // CommonJS skips the file lookup for an explicitly directory-form main.
+    mainDirectoryOnly:
+      typeof record.main === "string" && isDirectoryPathForm(record.main),
     browser: packageJsonEntryPath(record.browser),
     activationEvents: asLiteralStringArray(record.activationEvents),
     contributes: {
@@ -701,24 +685,17 @@ const identityDisagreements = (
     pkg.publisher !== null && pkg.name !== null
       ? `${pkg.publisher}.${pkg.name}`
       : pkg.name;
-  if (
-    vsix.id !== null &&
-    expectedId !== null &&
-    vsix.id !== expectedId &&
-    vsix.id !== pkg.name
-  )
-    disagreements.push({
-      field: "id",
-      vsixmanifest: vsix.id,
-      package_json: expectedId,
-    });
-  for (const field of ["publisher", "version"] as const) {
-    const manifestValue = vsix[field];
-    const packageValue = pkg[field];
+  const fields = [
+    ["id", vsix.id, expectedId],
+    ["publisher", vsix.publisher, pkg.publisher],
+    ["version", vsix.version, pkg.version],
+  ] as const;
+  for (const [field, manifestValue, packageValue] of fields) {
     if (
       manifestValue !== null &&
       packageValue !== null &&
-      manifestValue !== packageValue
+      manifestValue !== packageValue &&
+      (field !== "id" || manifestValue !== pkg.name)
     )
       disagreements.push({
         field,
@@ -810,6 +787,7 @@ export const parseVsixPackage = async (
     // distinct members on a case-sensitive file system, not duplicates.
     const pathCounts = new Map<string, number>();
     const caseVariants = new Map<string, Set<string>>();
+    const foldedMemberPaths = new Map<string, string>();
     for (const entry of entries) {
       if (!isZipFileEntry(entry)) continue;
       const sourceName = zipEntryPath(entry);
@@ -823,9 +801,8 @@ export const parseVsixPackage = async (
       if (traverses) limitations.push(VSIX_LIMITATIONS.traverses(sourceName));
       pathCounts.set(path, (pathCounts.get(path) ?? 0) + 1);
       const folded = path.toLowerCase();
-      const variants = caseVariants.get(folded) ?? new Set<string>();
-      variants.add(path);
-      caseVariants.set(folded, variants);
+      addToMapSet(caseVariants, folded, path);
+      foldedMemberPaths.set(folded, path);
       const kind = vsixPackagePathKind(path);
       files.push({
         entry,
@@ -853,7 +830,6 @@ export const parseVsixPackage = async (
     for (const variants of caseVariants.values())
       if (variants.size > 1)
         limitations.push(VSIX_LIMITATIONS.caseOnlyPaths([...variants]));
-    const presentPaths = new Set(files.map((file) => file.path.toLowerCase()));
     // A manifest is selected by its exact logical path. A member matching it
     // only when case is ignored is reported, never parsed in its place.
     const uniqueByPath = (logical: string): InventoriedMember | undefined => {
@@ -913,7 +889,7 @@ export const parseVsixPackage = async (
     const vsixParsed =
       vsix?.text === undefined
         ? undefined
-        : parseVsixManifestDocument(vsix.text, limitations, presentPaths);
+        : parseVsixManifestDocument(vsix.text, limitations, foldedMemberPaths);
     const packageManifest = await readManifest(
       packageMember,
       VSIX_LIMITATIONS.noPackageJson,
@@ -1047,7 +1023,6 @@ export const parseVsixPackage = async (
     const mainDirectoryOnly = packageParsed?.mainDirectoryOnly ?? false;
     const browserPath =
       browserDeclared?.kind === "resolved" ? browserDeclared.path : null;
-    const memberPaths = new Set(files.map((file) => file.path));
     // A `main` naming a directory resolves through that directory's own
     // package.json before its index files, as Node's loader does.
     let mainDirectoryMain: DirectoryManifestMain = { kind: "none" };
@@ -1060,8 +1035,7 @@ export const parseVsixPackage = async (
     const directoryLookupApplies =
       mainPath !== null &&
       (mainDirectoryOnly ||
-        !resolveEntryPoint(mainPath, NODE_FILE_CANDIDATES, memberPaths)
-          .present);
+        !resolveEntryPoint(mainPath, NODE_FILE_CANDIDATES, pathCounts).present);
     if (
       directoryLookupApplies &&
       mainManifestMatches.length > 0 &&
@@ -1166,7 +1140,7 @@ export const parseVsixPackage = async (
           ? { path: mainDeclared.path, present: false }
           : resolveNodeEntryPoint(
               mainPath,
-              memberPaths,
+              pathCounts,
               mainDirectoryMain,
               mainDirectoryOnly,
             );
@@ -1179,10 +1153,7 @@ export const parseVsixPackage = async (
         ? null
         : browserPath === null
           ? { path: browserDeclared.path, present: false }
-          : resolveEntryPoint(browserPath, [browserSuffix], memberPaths);
-    const foldedMemberPaths = new Map(
-      files.map((file) => [file.path.toLowerCase(), file.path]),
-    );
+          : resolveEntryPoint(browserPath, [browserSuffix], pathCounts);
     // Escaped entry points are skipped: no member lookup ran for them, so a
     // case-only match against a traversal member would be noise.
     for (const [entry, nestedPath, suffixes] of [
@@ -1219,8 +1190,8 @@ export const parseVsixPackage = async (
         );
     }
     const signatures = {
-      p7s: presentPaths.has("extension.signature.p7s"),
-      manifest: presentPaths.has(".signature.manifest"),
+      p7s: foldedMemberPaths.has("extension.signature.p7s"),
+      manifest: foldedMemberPaths.has(".signature.manifest"),
     };
     return {
       artifact: {

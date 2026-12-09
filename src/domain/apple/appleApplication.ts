@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { evidenceSubjectDisplay } from "../evidence.js";
 import { z } from "zod";
 import type { AnalysisInputError } from "../analysisErrorCore.js";
@@ -137,12 +138,11 @@ export const projectAppleInventory = (
     roots,
     rootFormat,
   );
-  const classified = classifyComponents(entries, all, roots, bundles);
-  const runtimeFamilies = identifyRuntimeFamilies(all);
+  const { families, ...components } = classify(entries, all, roots, bundles);
   const bridgeProjection = identifyBridgeCandidates(
-    classified.javascript,
+    components.javascript,
     uniqueSortedBy(
-      [...classified.executables, ...classified.native_libraries],
+      [...components.executables, ...components.native_libraries],
       (component) => component.path,
     ),
     roots,
@@ -175,13 +175,13 @@ export const projectAppleInventory = (
       .sort(compare),
     application_roots: roots,
     bundles,
-    components: classified,
+    components,
     unavailable_components: unavailable.all,
     symlinks: entries
       .filter(({ kind }) => kind === "symlink")
       .map(({ path }) => path)
       .sort(compare),
-    runtime_families: runtimeFamilies,
+    runtime_families: families,
     bridge_candidates: bridgeProjection.candidates,
     bridge_candidate_coverage: bridgeProjection.coverage,
     coverage,
@@ -228,7 +228,7 @@ const launchdDomain = (path: string): "agent" | "daemon" | undefined => {
   return undefined;
 };
 
-const classifyComponents = (
+const classify = (
   entries: readonly ProjectedInventoryEntry[],
   all: readonly Component[],
   roots: readonly string[],
@@ -249,17 +249,28 @@ const classifyComponents = (
   const native_libraries: Component[] = [];
   const javascript: Component[] = [];
   const signing: Component[] = [];
+  const families = new Set<
+    AppleApplicationProjectionResult["runtime_families"][number]
+  >();
   for (const component of all) {
     const { path, format } = component;
     const tail = lastSegment(path);
     const nativeLib = isNativeLibrary(path);
     if (anatomyNameIs(tail, "Info.plist")) bundle_metadata.push(component);
-    // An unrooted IPA library is listed only under native_libraries.
-    if (isMachOFormat(format) && (!nativeLib || withinApp(path)))
-      executables.push(component);
+    if (isMachOFormat(format)) {
+      families.add("native");
+      // An unrooted IPA library is listed only under native_libraries.
+      if (!nativeLib || withinApp(path)) executables.push(component);
+    } else if (format === "javascript-bundle") {
+      javascript.push(component);
+      families.add("javascript");
+    }
     if (isWithinAnyRoot(path, frameworkRootSet)) frameworks.push(component);
     if (nativeLib) native_libraries.push(component);
-    if (format === "javascript-bundle") javascript.push(component);
+    if (!families.has("swift-objective-c") && isSwiftRuntimeLibrary(path))
+      families.add("swift-objective-c");
+    const convention = nativeRuntimeConvention(path);
+    if (convention !== null) families.add(convention);
     if (
       anatomyTailMatches(path, ["_CodeSignature", "CodeResources"]) ||
       anatomyNameIs(tail, "embedded.mobileprovision") ||
@@ -299,24 +310,8 @@ const classifyComponents = (
     privileged_helpers,
     launchd_plists,
     helpers,
+    families: [...families].sort(compare),
   };
-};
-
-const identifyRuntimeFamilies = (all: readonly Component[]) => {
-  const families = new Set<
-    z.infer<
-      typeof appleApplicationProjectionResultSchema
-    >["runtime_families"][number]
-  >();
-  for (const { path, format } of all) {
-    if (isMachOFormat(format)) families.add("native");
-    else if (format === "javascript-bundle") families.add("javascript");
-    if (!families.has("swift-objective-c") && isSwiftRuntimeLibrary(path))
-      families.add("swift-objective-c");
-    const convention = nativeRuntimeConvention(path);
-    if (convention !== null) families.add(convention);
-  }
-  return [...families].sort(compare);
 };
 
 /** Pair scripts and native code within matching application-root groups. */
@@ -335,12 +330,8 @@ const identifyBridgeCandidates = (
     else scriptGroups.push({ root, left: [script] });
   }
   const nativeByRoot = new Map<string | null, Component[]>();
-  for (const item of native) {
-    const root = owner(item.path);
-    const scoped = nativeByRoot.get(root) ?? [];
-    scoped.push(item);
-    nativeByRoot.set(root, scoped);
-  }
+  for (const item of native)
+    appendToMapList(nativeByRoot, owner(item.path), item);
   const groups = scriptGroups.map(({ root, left }) => ({
     left,
     right: nativeByRoot.get(root) ?? [],

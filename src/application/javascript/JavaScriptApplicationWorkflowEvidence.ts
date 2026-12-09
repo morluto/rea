@@ -1,3 +1,4 @@
+import { inferredWorkflowObservation } from "../InferredWorkflowObservation.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import {
   createEvidence,
@@ -29,13 +30,9 @@ const workflowEvidence = (
       predicateType,
       operation,
       parameters,
-      result,
+      ...inferredWorkflowObservation(result),
       rawResult: null,
-      confidence: "inferred",
-      authority: "analyst-inference",
       environment: null,
-      limitations: result.limitations,
-      evidenceLinks: result.evidence_links,
     },
   );
 
