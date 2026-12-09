@@ -1285,6 +1285,7 @@
 * reuse binary report path validation ([#18264](https://github.com/morluto/rea/issues/18264)) ([83b4164](https://github.com/morluto/rea/commit/83b416404462248c3115da27c60b4777942bbb19))
 * reuse binary views in raw and APK readers ([#17962](https://github.com/morluto/rea/issues/17962)) ([79239dc](https://github.com/morluto/rea/commit/79239dc34cd778ce10e559e73f963b3813a4f5f2))
 * reuse bounded items page delivery ([#17772](https://github.com/morluto/rea/issues/17772)) ([5ba37bb](https://github.com/morluto/rea/commit/5ba37bb8e10cd2cc837ac4c82616b4ef3f161bf3))
+* reuse byte-budget envelopes for GPU and JNI views ([#18390](https://github.com/morluto/rea/issues/18390)) ([d54d942](https://github.com/morluto/rea/commit/d54d94268819ad349d1162f73469c0f6a05576ab))
 * reuse canonical artifact comparison ordering ([#17661](https://github.com/morluto/rea/issues/17661)) ([f85685c](https://github.com/morluto/rea/commit/f85685c8de1ba0b7a00167a5e5171b1352facc26))
 * reuse canonical callable ID ordering ([#17944](https://github.com/morluto/rea/issues/17944)) ([ad549d4](https://github.com/morluto/rea/commit/ad549d45cb0a65b3283126e69d9d441e0cbede19))
 * reuse canonical change-graph edge ordering ([#17775](https://github.com/morluto/rea/issues/17775)) ([cf096c7](https://github.com/morluto/rea/commit/cf096c71b75afd28784989850ee77bd09406c5b5))
