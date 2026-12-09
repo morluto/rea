@@ -190,6 +190,31 @@ describe("parseLuaBytecode refusals", () => {
     });
   });
 
+  it.each([
+    { version: "5.3", linedefined: -1, field: "linedefined" },
+    { version: "5.1", lastlinedefined: -5, field: "lastlinedefined" },
+    { version: "5.4", linedefined: 2 ** 32, field: "linedefined" },
+  ] as const)(
+    "refuses an out-of-range line number in $version $field",
+    ({ version, field, ...lines }) => {
+      expect(
+        refusal(
+          luaBytecodeChunk({ version, main: { instructions: 1, ...lines } }),
+        ).failure,
+      ).toMatchObject({ kind: "malformed", format: "lua-bytecode", field });
+    },
+  );
+
+  it("accepts the largest unsigned 32-bit line number in Lua 5.4", () => {
+    const layout = parseLuaBytecode(
+      luaBytecodeChunk({
+        version: "5.4",
+        main: { instructions: 1, linedefined: 2 ** 32 - 1 },
+      }),
+    );
+    expect(layout.regions[0]?.metadata.linedefined).toBe(2 ** 32 - 1);
+  });
+
   it("refuses a truncated chunk with its extent", () => {
     const bytes = chunk("5.4");
     expect(refusal(bytes.subarray(0, 20)).failure).toMatchObject({

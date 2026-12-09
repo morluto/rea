@@ -99,7 +99,9 @@ The reader retains the first 16 limitations of one chunk. A chunk that would
 produce more reports that the rest are not listed, so a crafted chunk cannot
 fill the report with repeated lines.
 
-A truncated chunk is refused with the field and offset that ran out. So is a
+A truncated chunk is refused with the field and offset that ran out. A
+`linedefined` or `lastlinedefined` that is negative, or above 4,294,967,295,
+is refused as malformed. So is a
 prototype tree that exceeds the prototype, nesting or path ceilings below.
 
 ## Limits
@@ -110,8 +112,8 @@ from the first byte, so the whole chunk is read in one pass. The prototype
 allowance is 65,536 records (`The Lua chunk prototype allowance`), nesting is
 bounded at 64 levels (`The Lua chunk prototype nesting allowance`), and the
 generated prototype paths are bounded at 8 MiB in total (`The Lua chunk
-prototype path allowance`). All four are fixed format ceilings with no
-runtime override.
+prototype path allowance`). All four are fixed ceilings with no runtime override. The aggregate
+instruction bytes also count toward `artifact_limits.expanded_bytes`.
 
 ## Using the extracted code
 

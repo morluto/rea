@@ -49,6 +49,8 @@ export const LUA_BYTECODE_PATH_BYTES_LIMIT = "lua_bytecode.path_bytes";
 const MAX_SOURCE_BYTES = 512;
 /** Most limitation lines one chunk retains, so a crafted chunk cannot fill memory. */
 const MAX_RETAINED_LIMITATIONS = 16;
+/** Largest line number the entry metadata schema (`uint32`) can carry. */
+const MAX_LINE_NUMBER = 0xffff_ffff;
 
 const VERSIONS = {
   0x51: "5.1",
@@ -497,6 +499,26 @@ const readCount = (context: ParseContext, field: string): number => {
   return value;
 };
 
+/**
+ * Read a declared line number. The report carries it as an unsigned 32-bit
+ * value, so a negative 5.1-5.3 integer or a 5.4 varint past that range is a
+ * malformed chunk rather than a value to pass on.
+ */
+const readLineNumber = (context: ParseContext, field: string): number => {
+  const at = context.cursor.at;
+  const value =
+    context.version === "5.4"
+      ? context.cursor.varUnsigned(field)
+      : context.cursor.int32(field);
+  if (value < 0 || value > MAX_LINE_NUMBER)
+    throw malformedInput(
+      LUA_BYTECODE_FORMAT,
+      `Lua chunk ${field} ${String(value)} at offset ${String(at)} is outside 0 to ${String(MAX_LINE_NUMBER)}`,
+      { offset: at, field },
+    );
+  return value;
+};
+
 /** Read a string's declared size: a 5.4 varint or a fixed-width integer. */
 const readStringSize = (context: ParseContext, field: string): number => {
   const { cursor } = context;
@@ -670,14 +692,8 @@ const parsePrototype = (
     if (declared.declared) source = declared.text;
   }
 
-  const linedefined =
-    version === "5.4"
-      ? cursor.varUnsigned("linedefined")
-      : cursor.int32("linedefined");
-  const lastlinedefined =
-    version === "5.4"
-      ? cursor.varUnsigned("lastlinedefined")
-      : cursor.int32("lastlinedefined");
+  const linedefined = readLineNumber(context, "linedefined");
+  const lastlinedefined = readLineNumber(context, "lastlinedefined");
   let upvalues = 0;
   if (version === "5.1") upvalues = cursor.byte("upvalues");
   const parameters = cursor.byte("parameters");

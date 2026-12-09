@@ -918,6 +918,15 @@ SMD block ceiling`). Both are fixed format ceilings. This release has no
 runtime override. See
 [Sega Mega Drive ROMs](../guides/firmware/mega-drive-roms.md).
 
+Lua precompiled chunk inventory admits a file of at most 32 MiB
+(`The Lua bytecode chunk byte ceiling`) and refuses a prototype tree beyond
+65,536 prototypes (`The Lua chunk prototype allowance`), 64 levels of nesting
+(`The Lua chunk prototype nesting allowance`) or 8 MiB of generated prototype
+paths (`The Lua chunk prototype path allowance`). All four are fixed format or
+representation ceilings with no runtime override. The aggregate instruction
+bytes also count toward `artifact_limits.expanded_bytes`. See
+[Lua precompiled chunks](../guides/artifacts/lua-bytecode.md).
+
 `artifact.member_count` (launch seed `REA_ARTIFACT_MEMBER_COUNT`, default
 100,000, range 1 to 2,147,483,647) is the session default for the per-call
 member counts `bun.module_count`, `dotnet_bundle.entry_count`,
