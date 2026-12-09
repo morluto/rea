@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   ENCRYPTED_UNIVERSAL_SLICE_OFFSET,
+  encryptedMacho,
   encryptedUniversalMacho,
 } from "./machoEncryption.fixture.js";
 import { machoTargetEncryptionLimitations } from "./machoEncryptionLimitations.js";
@@ -112,4 +113,49 @@ it("maps ciphertext to VM addresses however many section records the admitted lo
       "Bytes 458752-475136 (input file offsets, end exclusive) of the slice at offset 0 are ciphertext (cryptid 1), at VM addresses 0x100070000-0x100074000",
     ),
   ]);
+});
+
+/** A FAT file whose plaintext arm64 slice is at 0x4000 and encrypted x86_64 slice at 0xc000. */
+const plaintextBesideEncryptedSlice = (): Buffer => {
+  const arm64 = encryptedMacho(0);
+  const x86 = encryptedMacho(1);
+  x86.writeUInt32LE(0x01000007, 4);
+  x86.writeUInt32LE(3, 8);
+  const image = Buffer.alloc(0xc000 + x86.length);
+  image.writeUInt32BE(0xcafebabe, 0);
+  image.writeUInt32BE(2, 4);
+  for (const [index, [cpu, subtype, offset, slice]] of [
+    [0x0100000c, 0, 0x4000, arm64],
+    [0x01000007, 3, 0xc000, x86],
+  ].entries() as IterableIterator<[number, [number, number, number, Buffer]]>) {
+    const entry = 8 + index * 20;
+    image.writeUInt32BE(cpu, entry);
+    image.writeUInt32BE(subtype, entry + 4);
+    image.writeUInt32BE(offset, entry + 8);
+    image.writeUInt32BE(slice.length, entry + 12);
+    image.writeUInt32BE(14, entry + 16);
+    slice.copy(image, offset);
+  }
+  return image;
+};
+
+describe("a universal file whose loaded slice is not established", () => {
+  it("keeps encryption unknown when another slice is encrypted", async () => {
+    const notes = await limitations(plaintextBesideEncryptedSlice(), 0x4000, {
+      kind: "rea-universal-container",
+      engine: "Fixture",
+    });
+    expect(notes).toEqual([
+      "Encryption status of the analyzed Mach-O slice is unknown: Fixture loaded the universal container and selected this slice itself, and REA has not established which slice its program holds; the slice at offset 49152 is encrypted. Results may be derived from ciphertext.",
+    ]);
+  });
+
+  it("states no limitation for REA's thin image of a plaintext slice", async () => {
+    expect(
+      await limitations(plaintextBesideEncryptedSlice(), 0x4000, {
+        kind: "rea-thin-image-unverified-base",
+        engine: "Fixture",
+      }),
+    ).toEqual([]);
+  });
 });

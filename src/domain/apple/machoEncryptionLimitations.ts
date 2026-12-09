@@ -129,10 +129,32 @@ export const machoTargetEncryptionLimitations = async (
   const limitations = machoSliceEncryptionLimitations(slice, {
     vmAddresses: false,
   });
-  return slice.status === "encrypted"
-    ? [
-        ...limitations,
-        `${unestablished}; whether its program memory still holds this ciphertext, and at which addresses, is unknown.`,
-      ]
-    : limitations;
+  const selected =
+    slice.status === "encrypted"
+      ? [
+          ...limitations,
+          `${unestablished}; whether its program memory still holds this ciphertext, and at which addresses, is unknown.`,
+        ]
+      : limitations;
+  // Only REA's thin image of the selected slice, or a file with one slice,
+  // establishes which slice the program holds.
+  if (
+    facts.slices.length === 1 ||
+    program.kind === "rea-thin-image-unverified-base"
+  )
+    return selected;
+  const others = facts.slices.filter(
+    (candidate) =>
+      candidate !== slice &&
+      candidate.status !== "not-encrypted" &&
+      candidate.status !== "absent",
+  );
+  return others.length === 0
+    ? selected
+    : [
+        ...selected,
+        machoEncryptionUnknownLimitation(
+          `${unestablished}, and REA has not established which slice its program holds; ${others.map((other) => `the ${sliceName(other)} is ${other.status}`).join(", ")}`,
+        ),
+      ];
 };
