@@ -11,11 +11,18 @@ import { chromium } from "playwright-core";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../dist/domain/evidence.js";
-import { webScreenshotSchema } from "../../dist/domain/webScreenshot.js";
+import {
+  compareWebScreenshotsInputSchema,
+  webScreenshotSchema,
+} from "../../dist/domain/webScreenshot.js";
 import { comparePngScreenshots } from "../../dist/domain/pngVisualDiff.js";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { createVerifierCommands } from "./verify-commands.mjs";
 import { completeEvidenceClient } from "./complete-evidence.mjs";
+
+// Parse through the tool's input schema so its defaults apply.
+const compareScreenshots = (input) =>
+  comparePngScreenshots(compareWebScreenshotsInputSchema.parse(input));
 
 /** Verify a real, large PNG through production CLI and stdio MCP boundaries. */
 export async function verifyLargeScreenshotE2e(endpoint, origin) {
@@ -118,7 +125,7 @@ export async function verifyLargeScreenshotE2e(endpoint, origin) {
     );
     const mcpScreenshot = mcpEvidence.normalized_result;
     assert.deepEqual(mcpScreenshot.artifact, screenshot.artifact);
-    const compared = comparePngScreenshots({
+    const compared = compareScreenshots({
       before: screenshot.artifact,
       after: mcpScreenshot.artifact,
       channel_threshold: 0,

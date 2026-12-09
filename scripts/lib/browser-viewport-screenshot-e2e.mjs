@@ -5,7 +5,14 @@ import { discoverCdpEndpoint } from "../../dist/browser/CdpEndpoint.js";
 import { captureCdpScreenshot } from "../../dist/browser/CdpScreenshot.js";
 import { newPlaywrightCdpSession } from "../../dist/browser/PlaywrightCdpSession.js";
 import { comparePngScreenshots } from "../../dist/domain/pngVisualDiff.js";
-import { createWebScreenshotArtifact } from "../../dist/domain/webScreenshot.js";
+import {
+  compareWebScreenshotsInputSchema,
+  createWebScreenshotArtifact,
+} from "../../dist/domain/webScreenshot.js";
+
+// Parse through the tool's input schema so its defaults apply.
+const compareScreenshots = (input) =>
+  comparePngScreenshots(compareWebScreenshotsInputSchema.parse(input));
 
 /** Exercise the production capture boundary on a real, undersized surface. */
 export async function verifyViewportScreenshotE2e(endpoint, origin) {
@@ -132,7 +139,7 @@ export async function verifyViewportScreenshotE2e(endpoint, origin) {
           scale: cssVisualViewport.scale,
         },
       });
-      const compared = comparePngScreenshots({
+      const compared = compareScreenshots({
         before: recovered,
         after: createWebScreenshotArtifact(Buffer.from(control.data, "base64")),
         channel_threshold: 0,
@@ -164,7 +171,7 @@ export async function verifyViewportScreenshotE2e(endpoint, origin) {
       });
       assert.deepEqual(screenshot.viewport, expectedViewport);
       assert.equal(
-        comparePngScreenshots({
+        compareScreenshots({
           before: screenshot.artifact,
           after: recovered,
           channel_threshold: 0,
