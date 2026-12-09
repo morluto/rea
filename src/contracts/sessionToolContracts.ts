@@ -8,6 +8,7 @@ import {
   staticRuntimeCorrelationRequestSchema,
 } from "./investigationInputContracts.js";
 import { changedBehaviorInputSchema } from "../domain/changedBehavior.js";
+import { evidenceAuditInputSchema } from "../domain/evidenceAudit.js";
 import { functionComparisonInputSchema } from "../domain/functionComparisonSchemas.js";
 import { processScenarioSchema } from "../domain/process/processScenario.js";
 import {
@@ -51,6 +52,7 @@ const SESSION_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "compare_process_captures",
   "compare_artifacts",
   "match_native_functions",
+  "audit_evidence_bundle",
 ]);
 
 const session = <
@@ -184,6 +186,12 @@ export const SESSION_TOOL_CONTRACTS = [
     toolEffects({ mutatesSession: true }),
     "Compare two canonical Evidence bundles by exact record membership, explicit one-to-one observation pairs, and complete residual-unknown revision histories. Supply absolute local filesystem paths; relative paths are rejected. Missing bundle members describe omission only, never behavioral equivalence; output is digest-anchored and returns every change inline.",
     bundleComparisonMcpInputSchema,
+  ),
+  session(
+    "audit_evidence_bundle",
+    toolEffects(),
+    "Audit one canonical Evidence bundle for leaked credentials, host identifiers, and local paths without mutating anything. Findings report Evidence IDs, JSON pointers, lengths, and short hash prefixes; matched values are never printed, so the report is safe to paste into a public issue. A clean report does not prove a bundle is safe to publish.",
+    evidenceAuditInputSchema,
   ),
   session(
     "find_changed_behavior",

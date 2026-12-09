@@ -243,7 +243,7 @@ const saveResponseSchema = z
   );
 export type BrowserScenarioSaveResponse = z.infer<typeof saveResponseSchema>;
 
-const requestHeaderSchema = z.strictObject({
+export const requestHeaderSchema = z.strictObject({
   name: z
     .string()
     // Hex escapes retain HTTP token characters in Unicode-set client regexes.

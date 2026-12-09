@@ -3,6 +3,7 @@ import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 
 import {
   EvidenceFileError,
+  EvidenceIntegrityError,
   type PublishedEvidenceFile,
 } from "../domain/evidenceErrors.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -20,6 +21,7 @@ import {
   compareBundles,
   type BundleRecordPair,
 } from "../domain/bundleComparison.js";
+import { auditEvidenceBundle } from "../domain/evidenceAudit.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import {
   readEvidenceBundle,
@@ -247,6 +249,64 @@ export const compareEvidenceBundlesCommand = async (input: {
     },
     "compare_bundles",
     input.signal,
+  );
+};
+
+export const projectEvidenceAuditReadFailure = (
+  result: Result<EvidenceBundle, AnalysisError>,
+): Result<EvidenceBundle, AnalysisError> => {
+  if (result.ok || !(result.error instanceof EvidenceIntegrityError))
+    return result;
+  const error = result.error;
+  return err(
+    new EvidenceIntegrityError(error.message, {
+      userMessage:
+        "Evidence bundle validation failed. Recreate or re-export the bundle, then try the audit again.",
+      ...(error.issuePath === undefined ? {} : { issuePath: error.issuePath }),
+      ...(error.constraint === undefined
+        ? {}
+        : { constraint: error.constraint }),
+      ...(error.remainingIssueCount === undefined
+        ? {}
+        : { remainingIssueCount: error.remainingIssueCount }),
+    }),
+  );
+};
+
+/**
+ * Audit one canonical bundle for leaked secrets and local paths, read-only.
+ *
+ * Rules are heuristics. Each failure is a guess that a human must confirm
+ * against the matched value before acting on it, and a clean report does not
+ * prove a bundle is safe to publish.
+ */
+export const auditEvidenceBundleCommand = async (
+  path: string,
+  signal?: AbortSignal,
+): Promise<Result<JsonValue, AnalysisError>> => {
+  return withBundleReadResources(
+    async (resources) => {
+      const loaded = await readImmutableEvidenceBundle(
+        path,
+        signal,
+        resources,
+        "audit_evidence_bundle",
+      );
+      if (!loaded.ok) return projectEvidenceAuditReadFailure(loaded);
+      try {
+        return ok(
+          ownedJsonValueSchema.parse(auditEvidenceBundle(loaded.value)),
+        );
+      } catch (cause: unknown) {
+        return err(
+          new EvidenceIntegrityError("Evidence bundle audit failed", {
+            cause,
+          }),
+        );
+      }
+    },
+    "audit_evidence_bundle",
+    signal,
   );
 };
 
