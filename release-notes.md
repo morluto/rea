@@ -1266,6 +1266,7 @@
 * reuse artifact report path validation ([#17955](https://github.com/morluto/rea/issues/17955)) ([0712e1f](https://github.com/morluto/rea/commit/0712e1f39135d108c75519ea8a3df4e739e71d98))
 * reuse authenticated PCAP DNS index cache ([#18144](https://github.com/morluto/rea/issues/18144)) ([65a444a](https://github.com/morluto/rea/commit/65a444aa8ba7f36c5202579c90a952ebbcab6d01))
 * reuse BEAM report validation helpers ([#18145](https://github.com/morluto/rea/issues/18145)) ([2f5183c](https://github.com/morluto/rea/commit/2f5183c0f40c44671368a621c1f03aa8fb0648b7))
+* reuse binary report path validation ([#18264](https://github.com/morluto/rea/issues/18264)) ([83b4164](https://github.com/morluto/rea/commit/83b416404462248c3115da27c60b4777942bbb19))
 * reuse binary views in raw and APK readers ([#17962](https://github.com/morluto/rea/issues/17962)) ([79239dc](https://github.com/morluto/rea/commit/79239dc34cd778ce10e559e73f963b3813a4f5f2))
 * reuse bounded items page delivery ([#17772](https://github.com/morluto/rea/issues/17772)) ([5ba37bb](https://github.com/morluto/rea/commit/5ba37bb8e10cd2cc837ac4c82616b4ef3f161bf3))
 * reuse canonical artifact comparison ordering ([#17661](https://github.com/morluto/rea/issues/17661)) ([f85685c](https://github.com/morluto/rea/commit/f85685c8de1ba0b7a00167a5e5171b1352facc26))
