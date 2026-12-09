@@ -1016,6 +1016,21 @@ describe("interactive setup completion", () => {
       },
     );
     expect(ready.stderr).not.toContain("rea.tools/get-started");
+
+    const binaryNinja = await renderReady(
+      {},
+      connected,
+      {},
+      {
+        providers: ["binary-ninja"],
+        platform: "darwin",
+      },
+    );
+    expect(binaryNinja.stderr).toContain("Deep analysis: Binary Ninja");
+    expect(binaryNinja.stderr).not.toContain("rea.tools/get-started");
+    expect(binaryNinja.stderr).toContain(
+      "Next: Open Codex and ask it to use REA.",
+    );
   });
 
   it("tells a person to open an agent that was already connected", async () => {

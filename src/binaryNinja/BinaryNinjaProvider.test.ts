@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AnalysisProviderRegistry } from "../application/binary/AnalysisProviderRegistry.js";
 import { BinarySession } from "../application/binary/BinarySession.js";
+import { completedOperationEvidence } from "../application/binary/SessionEvidenceReuse.js";
 import { SessionProviderRouter } from "../application/binary/SessionProviderRouter.js";
 import { parseConfig } from "../config/parseConfig.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -131,7 +132,7 @@ it("reports malformed headers as unavailable and observes a repaired registratio
 
 describe("Binary Ninja provider", () => {
   it.each(["inline", "reference"] as const)(
-    "delivers session limitations as %s while preserving operation caveats",
+    "preserves native selection and operation caveats with %s session limitations",
     async (delivery) => {
       const { target, bytes } = await createBinaryNinjaTarget();
       const config = parseConfig({
@@ -174,6 +175,17 @@ describe("Binary Ninja provider", () => {
           return result.value;
         };
         const instructions = await analyze("read_function_instructions");
+        const evidence = completedOperationEvidence(
+          "read_function_instructions",
+          { procedure: "main" },
+          instructions,
+          { target: opened.value },
+        );
+        if (!evidence.ok) throw evidence.error;
+        expect(evidence.value.provider_selection).toMatchObject({
+          selection_source: "request",
+          candidates: [{ provider: { id: "binary-ninja" }, selected: true }],
+        });
         const dossier = await analyze("analyze_function");
         const xrefs = await analyze("xrefs");
         expect(instructions.result).toMatchObject({ limitations: [] });
