@@ -18,14 +18,6 @@ export const LF = 0x0a;
 export const CR = 0x0d;
 export const COLON = 0x3a;
 export const LETTER_S = 0x53;
-const INTEL_FIXED_DATA_BYTES: readonly (number | undefined)[] = [
-  undefined,
-  0,
-  2,
-  4,
-  2,
-  4,
-];
 const SREC_ADDRESS_BYTES: readonly (number | undefined)[] = [
   2,
   2,
@@ -45,7 +37,7 @@ export const SREC_DATA_LIMITS: Readonly<Record<string, number>> = {
   S3: 0xffff_ffff,
 };
 /** File variant implied by each data and termination record type. */
-export const SREC_WIDTH_OF: Readonly<Record<string, string>> = {
+export const SREC_WIDTH_OF: Readonly<Record<string, "S19" | "S28" | "S37">> = {
   S1: "S19",
   S2: "S28",
   S3: "S37",
@@ -65,8 +57,12 @@ const HEX_VALUES = ((): Int8Array => {
 export const hex = (value: number, digits: number): string =>
   value.toString(16).padStart(digits, "0");
 
-export const readBigEndian = (bytes: Uint8Array): number =>
-  bytes.reduce((value, byte) => value * 256 + byte, 0);
+export const readBigEndian = (bytes: Uint8Array): number => {
+  let value = 0;
+  for (let index = 0; index < bytes.length; index += 1)
+    value = value * 256 + bytes[index]!;
+  return value;
+};
 
 export const maxLineChars = (encoding: HexRecordEncoding): number =>
   encoding === "intel-hex" ? INTEL_HEX_MAX_LINE_CHARS : SREC_MAX_LINE_CHARS;
@@ -84,6 +80,7 @@ export const trimTrailingBlanks = (
 const decodeHexDigits = (
   line: Uint8Array,
   from: number,
+  scratch?: Uint8Array,
 ): Result<Uint8Array, string> => {
   for (let column = from; column < line.length; column += 1)
     if (HEX_VALUES[line[column] ?? 0] === -1)
@@ -92,23 +89,38 @@ const decodeHexDigits = (
       );
   if ((line.length - from) % 2 !== 0)
     return err(`odd number of hex digits (${String(line.length - from)})`);
-  const bytes = new Uint8Array((line.length - from) / 2);
-  for (let index = 0; index < bytes.length; index += 1)
+  const byteLength = (line.length - from) / 2;
+  const bytes =
+    scratch !== undefined && scratch.length >= byteLength
+      ? scratch.subarray(0, byteLength)
+      : new Uint8Array(byteLength);
+  for (let index = 0; index < byteLength; index += 1)
     bytes[index] =
       (HEX_VALUES[line[from + index * 2] ?? 0] ?? 0) * 16 +
       (HEX_VALUES[line[from + index * 2 + 1] ?? 0] ?? 0);
   return ok(bytes);
 };
 
-const byteSum = (bytes: Uint8Array): number =>
-  bytes.reduce((sum, byte) => sum + byte, 0);
+const byteSum = (bytes: Uint8Array, end = bytes.length): number => {
+  let sum = 0;
+  for (let index = 0; index < end; index += 1) sum += bytes[index]!;
+  return sum;
+};
 
 const startCharacterFailure = (line: Uint8Array, expected: string): string =>
   `invalid character 0x${hex(line[0] ?? 0, 2)} at column 1; a record starts with '${expected}'`;
 
-const parseIntelRecord = (line: Uint8Array): Result<HexRecord, string> => {
+const INTEL_RECORD_TYPES = [undefined, 0, 2, 4, 2, 4].map((fixed, code) => ({
+  name: hex(code, 2),
+  fixed,
+}));
+
+const parseIntelRecord = (
+  line: Uint8Array,
+  scratch?: Uint8Array,
+): Result<HexRecord, string> => {
   if (line[0] !== COLON) return err(startCharacterFailure(line, ":"));
-  const decoded = decodeHexDigits(line, 1);
+  const decoded = decodeHexDigits(line, 1, scratch);
   if (!decoded.ok) return decoded;
   const bytes = decoded.value;
   if (bytes.length < 5)
@@ -117,19 +129,20 @@ const parseIntelRecord = (line: Uint8Array): Result<HexRecord, string> => {
     );
   const count = bytes[0] ?? 0;
   const typeCode = bytes[3] ?? 0;
-  const type = hex(typeCode, 2);
+  const recordType = INTEL_RECORD_TYPES[typeCode];
+  const type = recordType?.name ?? hex(typeCode, 2);
   if (bytes.length !== count + 5)
     return err(
       `record type ${type} byte count 0x${hex(count, 2)} declares ${String(count)} data bytes, but the line holds ${String(bytes.length - 5)}`,
     );
   const declared = bytes[bytes.length - 1] ?? 0;
-  const computed = -byteSum(bytes.subarray(0, -1)) & 0xff;
+  const computed = -byteSum(bytes, bytes.length - 1) & 0xff;
   if (declared !== computed)
     return err(
       `record type ${type} checksum 0x${hex(declared, 2)} does not match computed 0x${hex(computed, 2)}`,
     );
-  if (typeCode > 5) return err(`unknown record type ${type}`);
-  const fixed = INTEL_FIXED_DATA_BYTES[typeCode];
+  if (recordType === undefined) return err(`unknown record type ${type}`);
+  const fixed = recordType.fixed;
   if (fixed !== undefined && count !== fixed)
     return err(
       `record type ${type} requires ${String(fixed)} data bytes, found ${String(count)}`,
@@ -147,7 +160,10 @@ const parseIntelRecord = (line: Uint8Array): Result<HexRecord, string> => {
   });
 };
 
-const parseSrecRecord = (line: Uint8Array): Result<HexRecord, string> => {
+const parseSrecRecord = (
+  line: Uint8Array,
+  scratch?: Uint8Array,
+): Result<HexRecord, string> => {
   if (line[0] !== LETTER_S) return err(startCharacterFailure(line, "S"));
   if (line.length < 2) return err("record has no type character");
   const digit = (line[1] ?? 0) - 0x30;
@@ -156,7 +172,7 @@ const parseSrecRecord = (line: Uint8Array): Result<HexRecord, string> => {
       `invalid record type character 0x${hex(line[1] ?? 0, 2)} at column 2`,
     );
   const type = `S${String(digit)}`;
-  const decoded = decodeHexDigits(line, 2);
+  const decoded = decodeHexDigits(line, 2, scratch);
   if (!decoded.ok) return decoded;
   const bytes = decoded.value;
   const count = bytes[0] ?? 0;
@@ -186,5 +202,8 @@ const parseSrecRecord = (line: Uint8Array): Result<HexRecord, string> => {
 export const parseRecord = (
   encoding: HexRecordEncoding,
   line: Uint8Array,
+  scratch?: Uint8Array,
 ): Result<HexRecord, string> =>
-  encoding === "intel-hex" ? parseIntelRecord(line) : parseSrecRecord(line);
+  encoding === "intel-hex"
+    ? parseIntelRecord(line, scratch)
+    : parseSrecRecord(line, scratch);

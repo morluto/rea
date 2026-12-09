@@ -1,6 +1,9 @@
 import { z } from "zod";
+import { peHeaderAnomaliesSchema } from "./peHeaderAnomalies.js";
+import { peImageBaseSchema } from "./peAddressSpace.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 
@@ -48,7 +51,9 @@ export const inspectPeCertificatesInputSchema = z.strictObject({
     .min(64)
     .max(MAX_INSPECT_PE_CERTIFICATE_FILE_BYTES)
     .default(67108864)
-    .describe("Maximum stable artifact bytes to read (default 64 MiB)"),
+    .describe(
+      "Maximum bytes this reader reads from the artifact: headers, directories and the ranges they reference (default 64 MiB). The file may be larger; its one hashing pass is not counted",
+    ),
   max_entries: z
     .number()
     .int()
@@ -129,13 +134,10 @@ const certificateEntrySchema = z.strictObject({
 
 /** Observed IMAGE_DIRECTORY_ENTRY_SECURITY table; absence is null, not unsigned-everywhere. */
 export const peCertificatesSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["pe32", "pe32-plus"]),
   machine: uint,
+  image_base: peImageBaseSchema,
   table: z
     .strictObject({
       location: range,
@@ -148,6 +150,8 @@ export const peCertificatesSchema = z.strictObject({
     examined_entries: uint,
     certificates: uint,
   }),
+  /** Evidence saved before this field existed omits it. */
+  header_anomalies: peHeaderAnomaliesSchema.optional(),
   limitations: z.array(z.string()),
 });
 

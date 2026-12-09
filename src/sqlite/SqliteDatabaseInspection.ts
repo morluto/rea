@@ -3,8 +3,11 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { Budget } from "../domain/budget.js";
 import { jsonParts } from "../domain/jsonSerialization.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import {
+  DEFAULT_SQLITE_INPUT_BYTES,
   SQLITE_ROW_LIMIT_DEFAULT,
+  sqliteCatalogSpelling,
   sqliteSchemaHasObjectDeclaration,
   sqliteSchemaScope,
   type InspectSqliteDatabaseInput,
@@ -70,6 +73,42 @@ const arrayRow = z.array(
 );
 const encodingSchema = z.enum(["UTF-8", "UTF-16le", "UTF-16be"]);
 const cellByteLengths = z.array(z.bigint().nonnegative());
+type ArrayRowValue = z.output<typeof arrayRow>[number];
+
+const parseCellByteLengthsFast = (raw: unknown): bigint[] => {
+  if (Array.isArray(raw)) {
+    let valid = true;
+    for (let index = 0; index < raw.length; index += 1) {
+      const value = raw[index];
+      if (typeof value !== "bigint" || value < 0n) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) return raw as bigint[];
+  }
+  return cellByteLengths.parse(raw);
+};
+
+const parseArrayRowFast = (raw: unknown): ArrayRowValue[] => {
+  if (Array.isArray(raw)) {
+    let valid = true;
+    for (let index = 0; index < raw.length; index += 1) {
+      const value = raw[index];
+      if (
+        value !== null &&
+        typeof value !== "bigint" &&
+        typeof value !== "string" &&
+        !(typeof value === "number" && !Number.isNaN(value))
+      ) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) return raw as ArrayRowValue[];
+  }
+  return arrayRow.parse(raw);
+};
 type DatabaseEncoding = z.output<typeof encodingSchema>;
 type Inspection = Pick<
   SqliteDatabase,
@@ -174,12 +213,21 @@ const sqliteNameBytes = (
     );
   return row?.name;
 };
-const textEncoding = (encoding: DatabaseEncoding): string =>
-  encoding === "UTF-8"
-    ? "utf-8"
-    : encoding === "UTF-16le"
-      ? "utf-16le"
-      : "utf-16be";
+// Stateless one-shot TextDecoder instances reset state after every decode()
+// call (including throws on fatal decoders), so sharing one per encoding and
+// fatal mode is equivalent to allocating fresh decoders per cell/schema field.
+const FATAL_UTF16_DECODERS: Readonly<
+  Record<Exclude<DatabaseEncoding, "UTF-8">, TextDecoder>
+> = {
+  "UTF-16le": new TextDecoder("utf-16le", { fatal: true, ignoreBOM: true }),
+  "UTF-16be": new TextDecoder("utf-16be", { fatal: true, ignoreBOM: true }),
+};
+
+const LENIENT_TEXT_DECODERS: Readonly<Record<DatabaseEncoding, TextDecoder>> = {
+  "UTF-8": new TextDecoder("utf-8", { ignoreBOM: true }),
+  "UTF-16le": new TextDecoder("utf-16le", { ignoreBOM: true }),
+  "UTF-16be": new TextDecoder("utf-16be", { ignoreBOM: true }),
+};
 
 const decodeSchemaText = (
   value: Uint8Array,
@@ -187,13 +235,12 @@ const decodeSchemaText = (
   label: string,
 ): string => {
   try {
-    return new TextDecoder(textEncoding(encoding), {
-      fatal: true,
-      ignoreBOM: true,
-    }).decode(value);
+    return encoding === "UTF-8"
+      ? decodeStrictUtf8(value, "preserve")
+      : FATAL_UTF16_DECODERS[encoding].decode(value);
   } catch (cause: unknown) {
     throw new SqliteInspectionFailure(
-      "format",
+      "malformed",
       `SQLite schema ${label} contains malformed ${encoding} text: ${errorMessage(cause)}`,
     );
   }
@@ -221,20 +268,18 @@ const cell = (
   const hex = value.slice(1).toLowerCase();
   if (!/^(?:[0-9a-f]{2})*$/.test(hex))
     throw new SqliteInspectionFailure(
-      "format",
+      "malformed",
       "SQLite returned an invalid encoded cell.",
     );
   if (value[0] === "b") return { type: "blob", hex };
   if (value[0] !== "t")
     throw new SqliteInspectionFailure(
-      "format",
+      "malformed",
       "SQLite returned an unknown encoded cell type.",
     );
   return {
     type: "text",
-    value: new TextDecoder(textEncoding(encoding), { ignoreBOM: true }).decode(
-      Buffer.from(hex, "hex"),
-    ),
+    value: LENIENT_TEXT_DECODERS[encoding].decode(Buffer.from(hex, "hex")),
     bytes_hex: hex,
     encoding,
   };
@@ -298,10 +343,7 @@ const readColumns = (
  * projection. Only a selected key needs to be decoded.
  */
 type RowKeyFacts = {
-  readonly primaryKey: readonly {
-    readonly name: string;
-    readonly position: number;
-  }[];
+  readonly primaryKeyColumns: readonly string[];
   readonly rowidAlias: string | undefined;
 };
 
@@ -318,29 +360,8 @@ const asciiLower = (
   bytes: Uint8Array,
   encoding: DatabaseEncoding,
 ): string | undefined => {
-  if (encoding === "UTF-8") {
-    let text = "";
-    for (const byte of bytes) {
-      if (byte >= 0x80) return undefined;
-      text += String.fromCharCode(
-        byte >= 0x41 && byte <= 0x5a ? byte + 0x20 : byte,
-      );
-    }
-    return text;
-  }
-  if (bytes.length % 2 !== 0) return undefined;
-  const lowFirst = encoding === "UTF-16le";
-  let text = "";
-  for (let index = 0; index < bytes.length; index += 2) {
-    const unit = lowFirst
-      ? bytes[index]! | (bytes[index + 1]! << 8)
-      : (bytes[index]! << 8) | bytes[index + 1]!;
-    if (unit >= 0x80) return undefined;
-    text += String.fromCharCode(
-      unit >= 0x41 && unit <= 0x5a ? unit + 0x20 : unit,
-    );
-  }
-  return text;
+  const text = LENIENT_TEXT_DECODERS[encoding].decode(bytes);
+  return /\P{ASCII}/u.test(text) ? undefined : text.toLowerCase();
 };
 
 const readPrimaryKeyIndexName = (
@@ -401,7 +422,7 @@ const readRowKeyFacts = (
     );
   const withoutRowid = row !== undefined && row.wr !== 0 && row.wr !== 0n;
   const shadowed = new Set<string>();
-  const primaryKey: { name: string; position: number }[] = [];
+  const primaryKeyColumns: string[] = [];
   let declaredKey: Uint8Array | undefined;
   for (const raw of db
     .prepare(
@@ -427,10 +448,9 @@ const readRowKeyFacts = (
     const pk = Number(value.pk);
     if (pk <= 0) continue;
     if (withoutRowid) {
-      primaryKey.push({
-        name: decodeSchemaText(value.name, encoding, "primary key column"),
-        position: pk,
-      });
+      primaryKeyColumns.push(
+        decodeSchemaText(value.name, encoding, "primary key column"),
+      );
     } else if (pk === 1) {
       declaredKey = value.name;
     }
@@ -439,12 +459,7 @@ const readRowKeyFacts = (
     ? undefined
     : (ROWID_ALIASES.find((spelling) => !shadowed.has(spelling)) ??
       readDeclaredRowidAlias(db, name, declaredKey, encoding));
-  return {
-    primaryKey: primaryKey.sort(
-      (left, right) => left.position - right.position,
-    ),
-    rowidAlias,
-  };
+  return { primaryKeyColumns, rowidAlias };
 };
 
 const readSchema = (
@@ -469,8 +484,12 @@ const readSchema = (
     );
   let selectedTable: SelectedTableFacts | undefined;
   const metadata = new Map<string, z.output<typeof tableRow>>();
+  // PRAGMA inventory lists the catalog under its canonical spelling only, so a recognized
+  // caller alias has to be resolved to it before the exact-name lookup.
   const selectedBytes =
-    selectedName === undefined ? undefined : sqliteNameBytes(db, selectedName);
+    selectedName === undefined
+      ? undefined
+      : sqliteNameBytes(db, sqliteCatalogSpelling(selectedName));
   const selectedKey =
     selectedBytes === undefined ? undefined : sqliteNameBytesKey(selectedBytes);
   const selectedIdentifierKey =
@@ -516,11 +535,10 @@ const readSchema = (
         unresolvedVirtualTables.push({ name: virtualName, prefix });
     }
   }
-  // Triggers store their target as written in CREATE TRIGGER, while SQLite DDL
-  // records an index under the table's canonical name. However, crafted or
-  // externally modified schemas can store an alternate casing for an index's
-  // target. A selected-table scan returns only the selected table's dependents,
-  // and other scopes fold stored names once, only when a spelling differs.
+  // SQLite resolves index and trigger owners by ASCII case folding; report
+  // the stored table or view name.
+  // A selected-table scan returns only the selected table's dependents, and
+  // other scopes fold stored names once, only when a spelling differs.
   let foldedNames: Map<string, string> | undefined;
   const dependentTable = (
     written: string,
@@ -537,7 +555,7 @@ const readSchema = (
         } catch (cause: unknown) {
           if (
             !(cause instanceof SqliteInspectionFailure) ||
-            cause.reason !== "format"
+            cause.reason !== "malformed"
           )
             throw cause;
           // The catalog walk reports malformed names at the schema row. Never
@@ -575,7 +593,9 @@ const readSchema = (
   // no self-row in its stored declaration table. Keep these row-source facts
   // separate from schema.tables rather than manufacturing a declaration.
   const inputTableBytes =
-    input.table === undefined ? undefined : sqliteNameBytes(db, input.table);
+    input.table === undefined
+      ? undefined
+      : sqliteNameBytes(db, sqliteCatalogSpelling(input.table));
   const inputTableKey =
     inputTableBytes === undefined
       ? undefined
@@ -643,7 +663,7 @@ const readSchema = (
       const listed = metadata.get(sqliteNameBytesKey(parsed.name));
       if (listed === undefined || listed.type === "view")
         throw new SqliteInspectionFailure(
-          "format",
+          "malformed",
           `SQLite schema/table inventory mismatch: ${value.name}`,
         );
       const possibleShadowParent =
@@ -924,8 +944,8 @@ const readRowOrder = (
       ? { order: "unspecified", clause: "" }
       : { order: "rowid", clause: ` ORDER BY ${quoteIdentifier(alias)}` };
   }
-  const key = facts.primaryKey;
-  if (key.length === 0) return { order: "unspecified", clause: "" };
+  if (facts.primaryKeyColumns.length === 0)
+    return { order: "unspecified", clause: "" };
   const primaryKey = readPrimaryKeyIndexName(db, table.name);
   if (primaryKey === undefined) return { order: "unspecified", clause: "" };
   // A WITHOUT ROWID key may repeat a column at different collations or
@@ -933,10 +953,7 @@ const readRowOrder = (
   // valid — so the terms must follow the index's own sequence. Keying these
   // by column name would collapse the repetition and advertise an order the
   // actual key does not establish.
-  const ordered = new Map<
-    string,
-    { readonly desc: boolean; readonly coll: string }
-  >();
+  const missingColumns = new Set(facts.primaryKeyColumns);
   const terms: string[] = [];
   for (const raw of db
     .prepare(
@@ -949,7 +966,7 @@ const readRowOrder = (
       desc: desc === 1n || desc === 1,
       coll: decodeSchemaText(coll, encoding, "collation"),
     };
-    ordered.set(column, detail);
+    missingColumns.delete(column);
     // The declared collation keeps NOCASE/RTRIM keys in index order; spelling
     // it explicitly also prevents a caller column's own collation from
     // re-sorting.
@@ -957,8 +974,7 @@ const readRowOrder = (
       `${quoteIdentifier(column)} COLLATE ${quoteIdentifier(detail.coll)}${detail.desc ? " DESC" : ""}`,
     );
   }
-  for (const column of key)
-    if (!ordered.has(column.name)) return { order: "unspecified", clause: "" };
+  if (missingColumns.size > 0) return { order: "unspecified", clause: "" };
   return { order: "primary_key", clause: ` ORDER BY ${terms.join(", ")}` };
 };
 
@@ -1031,11 +1047,11 @@ const readRows = (
     );
     lengths.setReturnArrays(true);
     for (const raw of lengths.iterate(limit, offset))
-      budget.beforeProjection(cellByteLengths.parse(raw));
+      budget.beforeProjection(parseCellByteLengthsFast(raw));
     const statement = db.prepare(`SELECT ${projection} FROM ${window}`);
     statement.setReturnArrays(true);
     for (const raw of statement.iterate(limit, offset)) {
-      const rawRow = arrayRow.parse(raw);
+      const rawRow = parseArrayRowFast(raw);
       // Hex expansion already belongs to the retained-output budget, before decoding/copying cells.
       budget.beforeDecode(rawRow);
       const values = rawRow.map((value) => cell(value, encoding));
@@ -1043,6 +1059,7 @@ const readRows = (
       rows.values.push(values);
     }
     rows.truncated =
+      rows.values.length === limit &&
       db
         .prepare(`SELECT 1 FROM ${source}${clause} LIMIT 1 OFFSET ?`)
         .get(offset + rows.values.length) !== undefined;
@@ -1076,7 +1093,7 @@ export const inspectSqliteDatabaseSnapshot = (
   // SQLite's Unix VFS reports a one-byte file as size zero, so the engine would
   // open it as an empty database and never reach its own header check.
   if (statSync(snapshotPath).size === 1)
-    throw new SqliteInspectionFailure("format", "file is not a database");
+    throw new SqliteInspectionFailure("malformed", "file is not a database");
   const db = new DatabaseSync(snapshotPath, {
     readOnly: true,
     allowExtension: false,
@@ -1099,7 +1116,7 @@ export const inspectSqliteDatabaseSnapshot = (
     if (!supported.success)
       throw new SqliteInspectionFailure(
         "unavailable",
-        "SQLite inspection requires the native DatabaseSync.limits API to bound untrusted values and SQL. Use Node.js 24.15 or newer in the supported 24.x line, or a compatible Node.js 26+ runtime.",
+        "SQLite inspection requires the native DatabaseSync.limits API to bound untrusted values and SQL. Run REA on a supported Node.js 24.x or 26.x runtime.",
       );
     db.exec(
       "PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA mmap_size=0; PRAGMA cell_size_check=ON; BEGIN;",
@@ -1116,7 +1133,7 @@ export const inspectSqliteDatabaseSnapshot = (
       "SQLite reports current schema and selected committed rows from its valid database/WAL state. Deleted records, uncommitted or invalid WAL tails, encrypted databases, forensic recovery, and full integrity verification are outside this profile.",
       "Stored CREATE statements preserve index/view/trigger definitions. Views, triggers, and virtual/shadow table rows are not executed; virtual-table column expansion is unsupported.",
       "Selected rows are a bounded sample; rows.order names the order they were read in, and rows.next_row_offset is null either when the window reaches the end or when rows.order is unspecified, so a truncated sample with no stated order cannot be paged further. Text display may replace invalid sequences; bytes_hex and encoding preserve SQLite's text byte representation, not original on-disk page offsets.",
-      `Resource boundaries: at most two concurrent inspections per provider; combined input 256 MiB per inspection, complete worker JSON 16 MiB, native SQLite value/record and SQL statement lengths 16 MiB, owned-worker JavaScript heap ${String(SQLITE_DATABASE_LIMITS.workerHeapMiB)} MiB. The parent applies a separate supervised worker deadline, reported in worker_timeout_ms. These are distinct from total resident memory; an overall native SQLite heap cap is not claimed. Failures return no partial success.`,
+      `Resource boundaries: at most two concurrent inspections per provider; combined input ${String(input.producer_limits?.input_bytes ?? DEFAULT_SQLITE_INPUT_BYTES)} bytes per inspection (producer_limits.input_bytes), complete worker JSON 16 MiB, native SQLite value/record and SQL statement lengths 16 MiB, owned-worker JavaScript heap ${String(SQLITE_DATABASE_LIMITS.workerHeapMiB)} MiB. The parent applies a separate supervised worker deadline, reported in worker_timeout_ms. These are distinct from total resident memory; an overall native SQLite heap cap is not claimed. Failures return no partial success.`,
     ];
     const budget = new OutputBudget();
     const { schema, selectedTable } = readSchema(db, input, {

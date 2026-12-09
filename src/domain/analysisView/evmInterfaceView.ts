@@ -1,19 +1,21 @@
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import {
+  invalidAnalysisViewSubject,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import { z } from "zod";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { evmInterfaceSchema } from "../evm/evmInterface.js";
-import { err, ok } from "../result.js";
-import { parseAnalysisViewResult } from "./analysisViewParent.js";
+import { ok } from "../result.js";
+import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
+import { pageViewCoverage } from "./analysisViewCoverage.js";
 import {
   analysisTextPage,
   analysisTextPageItemSchema,
@@ -49,6 +51,8 @@ export const evmSummarySchema = z.strictObject({
   limitations: evmInterfaceSchema.shape.limitations,
 });
 
+const readEvmInterface = createAnalysisViewResultReader(evmInterfaceSchema);
+
 /** Select already authenticated producer facts; no interpreter or provider is invoked. */
 export const projectEvmInterfaceView = (
   parent: AnalysisViewParent,
@@ -58,16 +62,8 @@ export const projectEvmInterfaceView = (
     SummaryAnalysisView | z.output<typeof evmViewRequestSchema>
   >(admitted, "summary", "evm");
   if (view === undefined)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message: "EVM Evidence supports summary and evm views.",
-        },
-      ]),
-    );
-  const parsed = parseAnalysisViewResult(evmInterfaceSchema, parent);
+    return invalidAnalysisView("EVM Evidence supports summary and evm views.");
+  const parsed = readEvmInterface(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const subject = evidenceFileTarget(parent);
@@ -76,20 +72,11 @@ export const projectEvmInterfaceView = (
     subject.format !== "file" ||
     subject.sha256 !== report.artifact.sha256
   )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "subject"],
-          reason: "invalid_value",
-          message:
-            "EVM parent subject must identify the report's carrier format and SHA-256.",
-        },
-      ]),
+    return invalidAnalysisViewSubject(
+      "EVM parent subject must identify the report's carrier format and SHA-256.",
     );
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_evm_interface" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_evm_interface"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
     unknowns: [
@@ -99,11 +86,10 @@ export const projectEvmInterfaceView = (
   if (view.kind === "summary") {
     const { hex: _hex, ...bytecode } = report.bytecode;
     const { stdout, ...diagnostics } = report.diagnostics;
-    return ok({
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      ...shared,
-      summary: {
+      {
         artifact: report.artifact,
         bytecode,
         evidence_kind: report.evidence_kind,
@@ -113,8 +99,8 @@ export const projectEvmInterfaceView = (
         diagnostics: { ...diagnostics, stdout_code_units: stdout.length },
         limitations: report.limitations,
       },
-      coverage: completeWithinViewCoverage(report.functions.length),
-    });
+      report.functions.length,
+    );
   }
   if (view.facet === "functions") {
     const item = report.functions.slice(view.offset, view.offset + view.limit);

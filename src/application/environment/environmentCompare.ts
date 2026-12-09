@@ -1,3 +1,4 @@
+import { isSuccessfulHttpStatus } from "../../domain/httpResponseStatus.js";
 import { boundedList } from "../../domain/boundedList.js";
 import {
   ownMember,
@@ -139,9 +140,6 @@ const emptyNormalised = (): Normalised => ({
   unobserved_bodies: 0,
 });
 
-const isSuccess = (status: number | null): boolean =>
-  status !== null && status >= 200 && status < 300;
-
 /** Where a call's answer holds its own entities, and the collection they belong to: a read view's entity or list pointer, a write's response pointer, else the root. A write that answers with only the new id learns that scalar. */
 const entityOf = (
   run: ProbeRun,
@@ -279,12 +277,11 @@ interface ProbeRun {
   readonly normalised: Normalised;
 }
 
+const EMPTY_HELD_IDS: ReadonlySet<string> = new Set();
+
 const heldIds = (
   store: EnvironmentStateStore | undefined,
-): ReadonlySet<string> =>
-  new Set(
-    store?.snapshot().rea_state.entities.map((entity) => entity.id) ?? [],
-  );
+): ReadonlySet<string> => store?.entityIds() ?? EMPTY_HELD_IDS;
 
 const stepOf = (
   base: Pick<CompareStep, "ordinal" | "method" | "path" | "live_status">,
@@ -407,7 +404,11 @@ const compareStep = (
   for (const key of NORMALISED_KEYS)
     run.normalised[key] += compared.normalised[key];
   const differences = [...compared.differences];
-  if (unknownPath && isSuccess(live.status) && !isSuccess(env.status))
+  if (
+    unknownPath &&
+    isSuccessfulHttpStatus(live.status) &&
+    !isSuccessfulHttpStatus(env.status)
+  )
     differences.unshift({ category: "unmapped-id", pointer: "" });
   return ok(stepOf(base, call, { env_status: env.status, differences }));
 };
@@ -429,60 +430,56 @@ const probeReport = (
   unobserved,
 });
 
-const summaryOf = (
+const reportFacts = (
   probes: readonly CompareProbeReport[],
-): CompareReport["summary"] => {
-  const steps = probes.flatMap((probe) => probe.results);
+): Pick<CompareReport, "summary" | "tools"> => {
   const categories = Object.fromEntries(
     DIFFERENCE_CATEGORIES.map((category) => [category, 0]),
   ) as Record<DifferenceCategory, number>;
-  for (const step of steps)
-    for (const category of step.categories) categories[category] += 1;
-  const equal = steps.filter((step) => step.equal).length;
-  const ratio = (count: number): number | null =>
-    steps.length === 0
-      ? null
-      : Math.round((count / steps.length) * 1000) / 1000;
   const normalised = emptyNormalised();
-  for (const probe of probes)
+  const tools = new Map<string, CompareReport["tools"][number]>();
+  let steps = 0;
+  let equal = 0;
+  let ignoringOrder = 0;
+  let unobserved = 0;
+  for (const probe of probes) {
+    steps += probe.steps;
+    equal += probe.equal;
+    unobserved += probe.unobserved.length;
     for (const key of NORMALISED_KEYS) normalised[key] += probe.normalised[key];
-  return {
-    probes: probes.length,
-    steps: steps.length,
-    equal,
-    agreement: ratio(equal),
-    agreement_ignoring_order: ratio(
-      steps.filter((step) => step.equal_ignoring_order).length,
-    ),
-    unobserved: probes.reduce((sum, probe) => sum + probe.unobserved.length, 0),
-    categories,
-    normalised,
-  };
-};
-
-const toolsOf = (
-  probes: readonly CompareProbeReport[],
-): CompareReport["tools"] => {
-  const tools = new Map<
-    string,
-    { tool: string; steps: number; equal: number }
-  >();
-  for (const step of probes.flatMap((probe) => probe.results)) {
-    if (step.tool === null) continue;
-    const entry = tools.get(step.tool) ?? {
-      tool: step.tool,
-      steps: 0,
-      equal: 0,
-    };
-    entry.steps += 1;
-    if (step.equal) entry.equal += 1;
-    tools.set(step.tool, entry);
+    for (const step of probe.results) {
+      for (const category of step.categories) categories[category] += 1;
+      if (step.equal_ignoring_order) ignoringOrder += 1;
+      if (step.tool === null) continue;
+      const entry = tools.get(step.tool) ?? {
+        tool: step.tool,
+        steps: 0,
+        equal: 0,
+      };
+      entry.steps += 1;
+      if (step.equal) entry.equal += 1;
+      tools.set(step.tool, entry);
+    }
   }
-  return [...tools.values()].sort(
-    (left, right) =>
-      left.equal / left.steps - right.equal / right.steps ||
-      (left.tool < right.tool ? -1 : 1),
-  );
+  const ratio = (count: number): number | null =>
+    steps === 0 ? null : Math.round((count / steps) * 1000) / 1000;
+  return {
+    summary: {
+      probes: probes.length,
+      steps,
+      equal,
+      agreement: ratio(equal),
+      agreement_ignoring_order: ratio(ignoringOrder),
+      unobserved,
+      categories,
+      normalised,
+    },
+    tools: [...tools.values()].sort(
+      (left, right) =>
+        left.equal / left.steps - right.equal / right.steps ||
+        (left.tool < right.tool ? -1 : 1),
+    ),
+  };
 };
 
 /** Compare an environment with probe captures of the application: each probe from a reset state, every request answered and compared. */
@@ -577,8 +574,7 @@ export const compareEnvironment = (input: {
       evidence_id: source.evidenceId,
       state: state === undefined ? "replay-only" : "served",
     },
-    summary: summaryOf(probes),
-    tools: toolsOf(probes),
+    ...reportFacts(probes),
     probes,
   });
 };

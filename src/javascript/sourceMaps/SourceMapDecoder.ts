@@ -1,6 +1,8 @@
+import { QueuedProviderClose } from "../../providers/QueuedProviderClose.js";
 import {
   selectedSourceMapLimits,
   localSourceMapLimitsSchema,
+  sourceMapBudgetLimit,
   sourceMapLimitRecovery,
 } from "../../domain/sourceMapLimits.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -22,51 +24,64 @@ import { sourceMapCodecInputSchema } from "./SourceMapCodecProtocol.js";
 import {
   runSourceMapCommand,
   type SourceMapCleanupOwner,
+  type SourceMapCodecSession,
   type SourceMapCleanupRetention,
   type SourceMapDecoderDependencies,
 } from "./SourceMapCommand.js";
 import { jsonParts } from "../../domain/jsonSerialization.js";
+import {
+  AbortedWait,
+  waitForAbortable,
+} from "../../process/AbortablePromise.js";
 const OPERATION = "trace_web_source_location";
 
 /** Integrate the pinned upstream codec through an independently bounded owned process. */
 export class SourceMapDecoder implements WebSourceMapPort {
   #tail: Promise<void> = Promise.resolve();
-  #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeState = new QueuedProviderClose();
   #pendingCleanup: SourceMapCleanupOwner | undefined;
 
-  constructor(readonly dependencies: SourceMapDecoderDependencies = {}) {}
+  readonly #session: SourceMapCodecSession | undefined;
+
+  constructor(
+    readonly dependencies: SourceMapDecoderDependencies = {},
+    reuseCodec = false,
+  ) {
+    this.#session = reuseCodec ? {} : undefined;
+  }
   /** Return complete point evidence after process and private-root cleanup. */
-  trace(
+  async trace(
     input: Parameters<WebSourceMapPort["trace"]>[0],
     options?: ExecutionOptions,
   ): Promise<Result<WebSourceMapReport, AnalysisError>> {
-    if (this.#closing)
-      return Promise.resolve(
-        err(
-          new AnalysisCapabilityUnavailableError(
-            "source-map-decoder",
-            OPERATION,
-            "Provider is closing",
-          ),
-        ),
-      );
-    const operation = this.#tail.then(() =>
-      this.#closing
-        ? err(
-            new AnalysisCapabilityUnavailableError(
-              "source-map-decoder",
-              OPERATION,
-              "Provider is closing",
-            ),
-          )
-        : this.#trace(input, options),
+    if (this.#closeState.requested) return err(this.#closedError());
+    const predecessor = this.#tail;
+    let releaseTurn!: () => void;
+    this.#tail = new Promise<void>((resolve) => {
+      releaseTurn = resolve;
+    });
+    const ready = await waitForAbortable(predecessor, options?.signal);
+    if (ready instanceof AbortedWait) {
+      // The caller can leave before admission, but later work still queues
+      // behind the request that owns the decoder and its cleanup.
+      void predecessor.then(releaseTurn);
+      return err(cancelledBy(OPERATION, ready));
+    }
+    try {
+      return this.#closeState.requested
+        ? err(this.#closedError())
+        : await this.#trace(input, options);
+    } finally {
+      releaseTurn();
+    }
+  }
+
+  #closedError(): AnalysisCapabilityUnavailableError {
+    return new AnalysisCapabilityUnavailableError(
+      "source-map-decoder",
+      OPERATION,
+      "Provider is closing",
     );
-    this.#tail = operation.then(
-      () => undefined,
-      () => undefined,
-    );
-    return operation;
   }
 
   async #trace(
@@ -99,6 +114,7 @@ export class SourceMapDecoder implements WebSourceMapPort {
     const capacityFailure = (
       field: "map_bytes" | "output_bytes",
       value: number,
+      requiredValue?: number,
     ) => {
       const recovery = sourceMapLimitRecovery(field, value);
       return new ArtifactOperationError(
@@ -106,11 +122,15 @@ export class SourceMapDecoder implements WebSourceMapPort {
         "limit",
         undefined,
         `${input.path}: Source-map admission exhausted. ${recovery}`,
-        { remediationAction: recovery },
+        {
+          limit: sourceMapBudgetLimit(field, value, requiredValue),
+          remediationAction: recovery,
+        },
       );
     };
-    if (Buffer.byteLength(input.text) > limits.mapBytes)
-      return err(capacityFailure("map_bytes", limits.mapBytes));
+    const inputBytes = Buffer.byteLength(input.text);
+    if (inputBytes > limits.mapBytes)
+      return err(capacityFailure("map_bytes", limits.mapBytes, inputBytes));
     const encoded: string[] = [];
     let encodedBytes = 0;
     for (const part of jsonParts(request.data)) {
@@ -132,6 +152,7 @@ export class SourceMapDecoder implements WebSourceMapPort {
       retainedCleanup,
       input.decodeTimeoutMs ?? DEFAULT_WEB_SOURCE_MAP_DECODE_TIMEOUT_MS,
       limits,
+      this.#session,
     );
     if (retainedCleanup.owner !== undefined)
       this.#pendingCleanup = retainedCleanup.owner;
@@ -139,17 +160,15 @@ export class SourceMapDecoder implements WebSourceMapPort {
   }
 
   async close(): Promise<void> {
-    this.#closing = true;
-    this.#closePromise ??= this.#tail
-      .then(async () => {
-        const failure = await this.#retryCleanup();
-        if (failure !== undefined) throw failure;
-      })
-      .catch((cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      });
-    return this.#closePromise;
+    return this.#closeState.closeAfter(this.#tail, async () => {
+      const pending = await this.#retryCleanup();
+      if (pending !== undefined) return pending;
+      const codec = this.#session?.codec;
+      const failure = await codec?.close();
+      if (failure === undefined && this.#session !== undefined)
+        this.#session.codec = undefined;
+      return failure;
+    });
   }
 
   async #retryCleanup(): Promise<AnalysisError | undefined> {

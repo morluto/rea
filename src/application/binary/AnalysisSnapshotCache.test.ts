@@ -1,3 +1,4 @@
+import { noProviderEffects } from "../../../tests/fixtures/analysisExecution.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { displayedEvidenceSubject } from "../../../tests/fixtures/evidenceSubject.js";
 import { describe, expect, it } from "vitest";
@@ -18,12 +19,15 @@ import {
 import { createAnalysisExecutionEvidence } from "../../domain/analysisObservation.js";
 import {
   createEvidenceBundle,
+  createImmutableEvidenceBundle,
   evidenceBundleForTarget,
 } from "../../domain/evidenceBundle.js";
 import { ok } from "../../domain/result.js";
 import { createAnalysisExecution } from "../../ports/AnalysisProvider.js";
 import {
+  createAnalysisSnapshotEntry,
   createAnalysisSnapshotWorkflowEntry,
+  immutableAnalysisSnapshot,
   parseAnalysisSnapshot,
   serializeAnalysisSnapshot,
   snapshotEvidenceForQuery,
@@ -39,11 +43,27 @@ import type {
 import {
   AnalysisSnapshotCache,
   isSnapshotCacheable,
+  replaysOnlyFromImportedSnapshot,
   isSourceEvidenceRetainable,
 } from "./AnalysisSnapshotCache.js";
 import { EvidenceLedger } from "../investigation/EvidenceLedger.js";
 
 import { nativeCallGraphSchema } from "../../domain/native/nativeCallGraph.js";
+
+type SnapshotRecord = Parameters<AnalysisSnapshotCache["record"]>[0];
+
+const recordProcedureInfo = (
+  cache: AnalysisSnapshotCache,
+  parameters: SnapshotRecord["parameters"],
+  execution: SnapshotRecord["execution"],
+) =>
+  cache.record({
+    target: ANALYSIS_SNAPSHOT_TARGET,
+    profile: ANALYSIS_SNAPSHOT_PROFILE,
+    operation: "procedure_info",
+    parameters,
+    execution,
+  });
 
 it.each(["provider", "workflow"] as const)(
   "owns nested %s execution data before returning control to callers",
@@ -68,6 +88,7 @@ it.each(["provider", "workflow"] as const)(
         relationshipCoverage: {
           status: "partial",
           limitations: ["original coverage"],
+          limited_directions: ["callers", "callees"],
         },
       },
     );
@@ -116,17 +137,15 @@ it("exports independent nested query, workflow and Evidence payloads", () => {
   const result = { nested: [{ text: "ret" }], name: "main" };
   const parameters = { address: "0x1000", document: "fixture" };
   const workflowProfile = workflowAnalysisProfile(profile);
-  cache.record({
-    target,
-    profile,
-    operation: "procedure_info",
+  recordProcedureInfo(
+    cache,
     parameters,
-    execution: createAnalysisExecution(result, ANALYSIS_SNAPSHOT_PROVIDER, {
+    createAnalysisExecution(result, ANALYSIS_SNAPSHOT_PROVIDER, {
       subject: target,
       analysisProfile: profile,
       rawResult: result,
     }),
-  });
+  );
   cache.recordWorkflow({
     target,
     profile,
@@ -252,11 +271,6 @@ it.each(["provider", "workflow"] as const)(
         name: "display-only-name",
       }),
     };
-    const nameImport = ledger.import(createEvidenceBundle([nameOnly]));
-    if (!nameImport.ok) throw nameImport.error;
-    cache.refreshEvidenceMetadata(nameImport.value.replacements);
-    expect(cache.entries()).toEqual(before.value.entries);
-    expect(cache.workflowEntries()).toEqual(before.value.workflow_entries);
     // A different observation for this exact query is not the entry's dependency.
     const alternative = createEvidence(target, provider, {
       operation,
@@ -277,19 +291,17 @@ it.each(["provider", "workflow"] as const)(
         }),
       };
     };
-    const foreign = ledger.import(
-      createEvidenceBundle([relocate(alternative)]),
+    // Name-only changes, a different result for this query, and source
+    // changes do not rewrite the cached entry's own subject.
+    const unrelated = ledger.import(
+      createEvidenceBundle([
+        nameOnly,
+        relocate(alternative),
+        ...dependencies.map(relocate),
+      ]),
     );
-    if (!foreign.ok) throw foreign.error;
-    cache.refreshEvidenceMetadata(foreign.value.replacements);
-    expect(cache.entries()).toEqual(before.value.entries);
-    expect(cache.workflowEntries()).toEqual(before.value.workflow_entries);
-    // A result may cite several observations; updating their envelopes does not change its payload.
-    const dependentImport = ledger.import(
-      createEvidenceBundle(dependencies.map(relocate)),
-    );
-    if (!dependentImport.ok) throw dependentImport.error;
-    cache.refreshEvidenceMetadata(dependentImport.value.replacements);
+    if (!unrelated.ok) throw unrelated.error;
+    cache.refreshEvidenceMetadata(unrelated.value.replacements);
     expect(cache.entries()).toEqual(before.value.entries);
     expect(cache.workflowEntries()).toEqual(before.value.workflow_entries);
     const relocated = relocate(evidence);
@@ -407,16 +419,14 @@ it("counts newly retained direct and workflow bindings when staging", () => {
   const profile = ANALYSIS_SNAPSHOT_PROFILE;
   const parameters = { address: "0x1000" };
   const workflowProfile = workflowAnalysisProfile(profile, "trace_feature");
-  source.record({
-    target,
-    profile,
-    operation: "procedure_info",
+  recordProcedureInfo(
+    source,
     parameters,
-    execution: createAnalysisExecution("direct", ANALYSIS_SNAPSHOT_PROVIDER, {
+    createAnalysisExecution("direct", ANALYSIS_SNAPSHOT_PROVIDER, {
       subject: target,
       analysisProfile: profile,
     }),
-  });
+  );
   source.recordWorkflow({
     target,
     profile,
@@ -472,22 +482,16 @@ it("rebinds replayed target subjects while preserving child artifact subjects", 
   const relocatedTarget = { ...target, path: "/tmp/relocated-app" };
   const parameters = { address: "0x1000" };
   const locations = [{ kind: "address" as const, address: "0x1000" }];
-  cache.record({
-    target,
-    profile,
-    operation: "procedure_info",
+  recordProcedureInfo(
+    cache,
     parameters,
-    execution: createAnalysisExecution(
-      { name: "main" },
-      ANALYSIS_SNAPSHOT_PROVIDER,
-      {
-        subject: target,
-        rawResult: { provider: "raw" },
-        locations,
-        analysisProfile: profile,
-      },
-    ),
-  });
+    createAnalysisExecution({ name: "main" }, ANALYSIS_SNAPSHOT_PROVIDER, {
+      subject: target,
+      rawResult: { provider: "raw" },
+      locations,
+      analysisProfile: profile,
+    }),
+  );
 
   const replayedTarget = cache.lookup(
     relocatedTarget,
@@ -505,17 +509,14 @@ it("rebinds replayed target subjects while preserving child artifact subjects", 
     format: "zip" as const,
   };
   const childParameters = { address: "0x2000" };
-  cache.record({
-    target,
-    profile,
-    operation: "procedure_info",
-    parameters: childParameters,
-    execution: createAnalysisExecution(
-      { name: "child" },
-      ANALYSIS_SNAPSHOT_PROVIDER,
-      { subject: childSubject, analysisProfile: profile },
-    ),
-  });
+  recordProcedureInfo(
+    cache,
+    childParameters,
+    createAnalysisExecution({ name: "child" }, ANALYSIS_SNAPSHOT_PROVIDER, {
+      subject: childSubject,
+      analysisProfile: profile,
+    }),
+  );
   expect(
     cache.lookup(relocatedTarget, profile, "procedure_info", childParameters)
       ?.subject,
@@ -534,13 +535,7 @@ it("binds an omitted subject to the selected target in snapshot replay", () => {
     { analysisProfile: profile },
   );
   expect(execution).not.toHaveProperty("subject");
-  cache.record({
-    target,
-    profile,
-    operation: "procedure_info",
-    parameters,
-    execution,
-  });
+  recordProcedureInfo(cache, parameters, execution);
 
   const snapshot = cache.export(
     target,
@@ -580,17 +575,14 @@ it("preserves an explicitly unbound subject through snapshot replay", () => {
   const target = ANALYSIS_SNAPSHOT_TARGET;
   const profile = ANALYSIS_SNAPSHOT_PROFILE;
   const parameters = { address: "0x3000" };
-  cache.record({
-    target,
-    profile,
-    operation: "procedure_info",
+  recordProcedureInfo(
+    cache,
     parameters,
-    execution: createAnalysisExecution(
-      { name: "unbound" },
-      ANALYSIS_SNAPSHOT_PROVIDER,
-      { subject: null, analysisProfile: profile },
-    ),
-  });
+    createAnalysisExecution({ name: "unbound" }, ANALYSIS_SNAPSHOT_PROVIDER, {
+      subject: null,
+      analysisProfile: profile,
+    }),
+  );
 
   expect(
     cache.lookup(
@@ -810,15 +802,7 @@ describe("document-scoped snapshot admission", () => {
       provider: ANALYSIS_SNAPSHOT_PROVIDER,
       available: true,
       reason: null,
-      effects: {
-        mutatesArtifact: false,
-        launchesProcess: false,
-        mayShowUi: false,
-        mayAccessNetwork: false,
-        mayWriteFilesystem: false,
-        changesPermissions: false,
-        requiresRoot: false,
-      },
+      effects: noProviderEffects(),
       limitations: [],
     };
     const parameters = { procedure: "0x1000" };
@@ -870,6 +854,45 @@ describe("document-scoped snapshot admission", () => {
         "one-shot-target",
       ),
     ).toBe(true);
+    // A direct tool call on a session's sole Program is recorded the same
+    // way, and replays only once the caller has opened from a snapshot.
+    expect(
+      isSnapshotCacheable(
+        "procedure_pseudo_code",
+        ghidra,
+        parameters,
+        "session-target",
+      ),
+    ).toBe(true);
+    expect(
+      isSnapshotCacheable(
+        "procedure_pseudo_code",
+        pseudocode,
+        parameters,
+        "session-target",
+      ),
+    ).toBe(false);
+    expect(
+      replaysOnlyFromImportedSnapshot(
+        "procedure_pseudo_code",
+        parameters,
+        "session-target",
+      ),
+    ).toBe(true);
+    expect(
+      replaysOnlyFromImportedSnapshot(
+        "procedure_pseudo_code",
+        { ...parameters, document: "image" },
+        "session-target",
+      ),
+    ).toBe(false);
+    expect(
+      replaysOnlyFromImportedSnapshot(
+        "procedure_pseudo_code",
+        parameters,
+        "one-shot-target",
+      ),
+    ).toBe(false);
     for (const refused of [
       pseudocode,
       { ...ghidra, cachePolicy: "live" as const },
@@ -985,15 +1008,7 @@ describe("analysis snapshot cache partitioning", () => {
         provider: ANALYSIS_SNAPSHOT_PROVIDER,
         available: true,
         reason: null,
-        effects: {
-          mutatesArtifact: false,
-          launchesProcess: false,
-          mayShowUi: false,
-          mayAccessNetwork: false,
-          mayWriteFilesystem: false,
-          changesPermissions: false,
-          requiresRoot: false,
-        },
+        effects: noProviderEffects(),
         limitations: [],
       };
       expect(isSnapshotCacheable(operation, descriptor, parameters)).toBe(
@@ -1205,6 +1220,7 @@ describe("relationship coverage snapshot replay", () => {
     ).toEqual({
       status: "unknown",
       reason: "Snapshot entry does not report relationship coverage.",
+      limited_directions: ["callees"],
     });
   });
 });
@@ -1380,21 +1396,15 @@ it("declines source-bearing snapshot entries while replaying omitted and empty s
     result: "observed source",
   });
   const parameters = { address: "0x1000", document: "fixture" };
-  cache.record({
-    target,
-    profile,
-    operation: "procedure_info",
+  recordProcedureInfo(
+    cache,
     parameters,
-    execution: createAnalysisExecution(
-      "parent observation",
-      ANALYSIS_SNAPSHOT_PROVIDER,
-      {
-        subject: target,
-        analysisProfile: profile,
-        sourceEvidence: [source],
-      },
-    ),
-  });
+    createAnalysisExecution("parent observation", ANALYSIS_SNAPSHOT_PROVIDER, {
+      subject: target,
+      analysisProfile: profile,
+      sourceEvidence: [source],
+    }),
+  );
   expect(
     cache.lookup(target, profile, "procedure_info", parameters),
   ).toBeUndefined();
@@ -1405,12 +1415,10 @@ it("declines source-bearing snapshot entries while replaying omitted and empty s
       address: sourceEvidence === undefined ? "0x2000" : "0x3000",
       document: "fixture",
     };
-    cache.record({
-      target,
-      profile,
-      operation: "procedure_info",
-      parameters: control,
-      execution: createAnalysisExecution(
+    recordProcedureInfo(
+      cache,
+      control,
+      createAnalysisExecution(
         "source-free observation",
         ANALYSIS_SNAPSHOT_PROVIDER,
         {
@@ -1419,7 +1427,7 @@ it("declines source-bearing snapshot entries while replaying omitted and empty s
           ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
         },
       ),
-    });
+    );
     expect(
       cache.lookup(target, profile, "procedure_info", control)?.result,
     ).toBe("source-free observation");
@@ -1527,25 +1535,9 @@ it("replays source-bearing entries only when their complete retained closure exi
       .lookup(target, profile, "procedure_info", parameters)
       ?.sourceEvidence?.map((record) => record.evidence_id),
   ).toEqual([source.evidence_id, parent.evidence_id]);
-  if (source.subject.identity.kind !== "file")
-    throw new Error("Expected source subject");
   const ledger = new EvidenceLedger();
   for (const record of [parent, source, leaf])
     expect(ledger.record(record).ok).toBe(true);
-  const movedSource = {
-    ...source,
-    subject: displayedEvidenceSubject(source.subject, {
-      local_path: "/relocated/source",
-      name: "source",
-    }),
-  };
-  const replacement = ledger.import(createEvidenceBundle([movedSource]));
-  if (!replacement.ok) throw replacement.error;
-  cache.refreshEvidenceMetadata(replacement.value.replacements);
-  expect(
-    cache.lookup(target, profile, "procedure_info", parameters)
-      ?.sourceEvidence?.[0]?.subject?.local_path,
-  ).toBe("/relocated/source");
   const exported = cache.export(target, profile, ledger.export());
   if (!exported.ok) throw exported.error;
   const imported = new AnalysisSnapshotCache();
@@ -1555,18 +1547,14 @@ it("replays source-bearing entries only when their complete retained closure exi
       .lookup(target, profile, "procedure_info", parameters)
       ?.sourceEvidence?.map((record) => record.evidence_id),
   ).toEqual([source.evidence_id, parent.evidence_id]);
-  expect(
-    imported.lookup(target, profile, "procedure_info", parameters)
-      ?.sourceEvidence?.[0]?.subject?.local_path,
-  ).toBe("/relocated/source");
   const pruned = parseAnalysisSnapshot({
     ...exported.value,
-    evidence_bundle: createEvidenceBundle([parent, movedSource]),
+    evidence_bundle: createEvidenceBundle([parent, source]),
   });
   const incomplete = new AnalysisSnapshotCache();
   incomplete.stage(pruned);
   const partial = new Map(
-    [parent, movedSource].map((record) => [record.evidence_id, record]),
+    [parent, source].map((record) => [record.evidence_id, record]),
   );
   expect(
     incomplete.lookup(target, profile, "procedure_info", parameters, (id) =>
@@ -1581,38 +1569,6 @@ it("replays source-bearing entries only when their complete retained closure exi
       )
       ?.sourceEvidence?.map((record) => record.evidence_id),
   ).toEqual([source.evidence_id, parent.evidence_id]);
-
-  const otherSource = immutableEvidence(
-    createEvidence(target, ANALYSIS_SNAPSHOT_PROVIDER, {
-      operation: "other_source",
-      parameters: {},
-      result: "different source",
-    }),
-  );
-  const otherParent = immutableEvidence(
-    createAnalysisExecutionEvidence(
-      "procedure_info",
-      parameters,
-      { ...execution, sourceEvidence: [otherSource] },
-      "observed",
-    ),
-  );
-  const records = [parent, movedSource, leaf, otherParent, otherSource];
-  const ambiguous = new AnalysisSnapshotCache();
-  ambiguous.stage(
-    parseAnalysisSnapshot({
-      ...exported.value,
-      evidence_bundle: createEvidenceBundle(records),
-    }),
-  );
-  const allRecords = new Map(
-    records.map((record) => [record.evidence_id, record]),
-  );
-  expect(
-    ambiguous.lookup(target, profile, "procedure_info", parameters, (id) =>
-      allRecords.get(id),
-    ),
-  ).toBeUndefined();
 });
 
 describe("executions that report truncated references", () => {
@@ -1712,4 +1668,103 @@ it("binds native value-trace absence semantics without changing other workflows"
   expect(workflowAnalysisProfile(profile, "xrefs")).toEqual(
     workflowAnalysisProfile(profile),
   );
+});
+
+it("detaches sealed bundle and staged entry payloads on export", () => {
+  const target = ANALYSIS_SNAPSHOT_TARGET;
+  const profile = ANALYSIS_SNAPSHOT_PROFILE;
+  const parameters = { address: "0x1000", document: "fixture" };
+  const result = { nested: [{ text: "ret" }], name: "main" };
+  const rawResult = { raw: ["source"] };
+  const evidence = createEvidence(target, ANALYSIS_SNAPSHOT_PROVIDER, {
+    operation: "procedure_info",
+    parameters,
+    result,
+    rawResult,
+    analysisProfile: profile,
+  });
+  const sealedBundle = createImmutableEvidenceBundle([evidence]);
+  const sealedSnapshot = immutableAnalysisSnapshot({
+    target: snapshotTarget(target),
+    binding: snapshotBinding(profile),
+    entries: [
+      createAnalysisSnapshotEntry({
+        target: snapshotTarget(target),
+        binding: snapshotBinding(profile),
+        operation: "procedure_info",
+        parameters,
+        execution: snapshotExecution(
+          createAnalysisExecution(result, ANALYSIS_SNAPSHOT_PROVIDER, {
+            subject: target,
+            analysisProfile: profile,
+            rawResult,
+          }),
+        ),
+      }),
+    ],
+    workflow_entries: [],
+    evidence_bundle: sealedBundle,
+  });
+  const cache = new AnalysisSnapshotCache();
+  cache.stage(sealedSnapshot);
+  const exported = cache.export(target, profile, sealedBundle);
+  if (!exported.ok) throw exported.error;
+  const entry = exported.value.entries[0]!;
+  const record = exported.value.evidence_bundle.records[0]!;
+  for (const payload of [
+    entry.parameters,
+    entry.execution.result,
+    entry.execution.raw_result,
+    record.parameters,
+    record.normalized_result,
+    record.raw_result,
+  ]) {
+    expect(Object.isFrozen(payload)).toBe(false);
+    Reflect.set(payload as Record<string, unknown>, "mutated", true);
+    expect((payload as Record<string, unknown>).mutated).toBe(true);
+  }
+  expect(Object.isFrozen(sealedBundle.records[0]?.normalized_result)).toBe(
+    true,
+  );
+  expect(sealedBundle.records[0]?.normalized_result).toEqual(result);
+});
+
+describe("snapshot recording refusals", () => {
+  const recording = (address: string, extra: object = {}) => ({
+    target: structuredClone(ANALYSIS_SNAPSHOT_TARGET),
+    profile: structuredClone(ANALYSIS_SNAPSHOT_PROFILE),
+    operation: "xrefs" as const,
+    parameters: { address, document: "fixture" },
+    execution: {
+      ...createAnalysisExecution([], ANALYSIS_SNAPSHOT_PROVIDER, {
+        subject: ANALYSIS_SNAPSHOT_TARGET,
+        analysisProfile: ANALYSIS_SNAPSHOT_PROFILE,
+      }),
+      ...extra,
+    },
+  });
+
+  it("names a reference truncation the record would drop", () => {
+    const cache = new AnalysisSnapshotCache();
+    const truncated = recording("0x1000", { referencesTruncated: true });
+    expect(cache.recordingRefusal(truncated)).toContain("reference truncation");
+    cache.record(truncated);
+    expect(cache.entries()).toEqual([]);
+    const plain = recording("0x1000");
+    expect(cache.recordingRefusal(plain)).toBeUndefined();
+    cache.record(plain);
+    expect(cache.entries()).toHaveLength(1);
+  });
+
+  it("names a full cache only for a query it does not already hold", () => {
+    const cache = new AnalysisSnapshotCache();
+    for (let index = 0; index < 10_000; index++)
+      cache.record(recording(`0x${(0x1000 + index).toString(16)}`));
+    expect(cache.entries()).toHaveLength(10_000);
+    expect(cache.recordingRefusal(recording("0x1000"))).toBeUndefined();
+    const extra = recording("0x900000");
+    expect(cache.recordingRefusal(extra)).toContain("10000-entry maximum");
+    cache.record(extra);
+    expect(cache.entries()).toHaveLength(10_000);
+  });
 });

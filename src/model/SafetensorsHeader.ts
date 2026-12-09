@@ -1,3 +1,4 @@
+import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { parseJsonStringLiteral } from "../domain/jsonDuplicateMember.js";
@@ -6,16 +7,17 @@ import { setImmediate } from "node:timers/promises";
 import { assertArtifactReadActive } from "../resources/index.js";
 import type {
   ModelMetadata,
-  ModelTensor,
+  LocatedModelTensor,
 } from "../domain/model/modelArtifact.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
+import { unrecognizedInput } from "../domain/parseFailure.js";
 import {
+  MODEL_FORMAT,
   MODEL_HEADER_BYTES,
   MODEL_JSON_NESTING,
   modelCapacityFailure,
   ModelReportBudget,
   rejectModel,
-  rejectPickle,
 } from "./ModelFormat.js";
 import { safetensorsBits } from "./ModelTensorTypes.js";
 
@@ -40,26 +42,33 @@ class HeaderJson {
     readonly budget: ModelReportBudget,
   ) {}
   #space(): void {
-    while (" \t\r\n".includes(this.text[this.#position] ?? "x"))
-      this.#position++;
+    const text = this.text;
+    const len = text.length;
+    while (this.#position < len) {
+      const code = text.charCodeAt(this.#position);
+      if (code === 0x20 || code === 0x09 || code === 0x0d || code === 0x0a)
+        this.#position++;
+      else break;
+    }
   }
   #string(): string {
     const start = this.#position++;
-    while (this.#position < this.text.length) {
-      const c = this.text[this.#position++];
-      if (c === "\\") this.#position++;
-      else if (c === '"') {
-        const raw = this.text.slice(start, this.#position);
+    const text = this.text;
+    const len = text.length;
+    while (this.#position < len) {
+      const code = text.charCodeAt(this.#position++);
+      if (code === 0x5c) this.#position++;
+      else if (code === 0x22) {
+        const raw = text.slice(start, this.#position);
         this.budget.charge(6 * raw.length + 2);
         try {
           const value: unknown = parseJsonStringLiteral(raw);
           if (typeof value !== "string")
             return rejectModel("Invalid JSON string");
-          for (const unit of value) {
-            const code = unit.codePointAt(0) ?? 0;
-            if (code >= 0xd800 && code <= 0xdfff)
-              rejectModel("Safetensors JSON contains an unpaired surrogate");
-          }
+          // `text` was decoded via strict UTF-8, so only `\u` escapes can
+          // introduce unpaired UTF-16 surrogates.
+          if (raw.includes("\\u") && hasUnpairedSurrogate(value))
+            rejectModel("Safetensors JSON contains an unpaired surrogate");
           return value;
         } catch (cause) {
           if (cause instanceof SyntaxError)
@@ -70,101 +79,145 @@ class HeaderJson {
     }
     return rejectModel("Unterminated safetensors JSON string");
   }
-  *#value(depth: number): Generator<void, HeaderValue> {
-    if (++this.#nodes % 4096 === 0) yield;
-    this.#space();
-    this.budget.charge(64);
-    if (depth > MODEL_JSON_NESTING)
-      throw modelCapacityFailure(
-        "json-nesting",
-        `Safetensors JSON nesting exceeds ${String(MODEL_JSON_NESTING)} levels`,
-      );
-    const c = this.text[this.#position];
-    if (c === '"') return this.#string();
-    if (this.text.startsWith("null", this.#position)) {
-      this.#position += 4;
-      return null;
-    }
-    if (this.text.startsWith("true", this.#position)) {
-      this.#position += 4;
-      return true;
-    }
-    if (this.text.startsWith("false", this.#position)) {
-      this.#position += 5;
-      return false;
-    }
-    if (c === "{" || c === "[") {
-      this.#position++;
-      const object: { [key: string]: HeaderValue } = Object.create(null) as {
-        [key: string]: HeaderValue;
-      };
-      const array: HeaderValue[] = [];
-      const close = c === "{" ? "}" : "]";
-      this.#space();
-      if (this.text[this.#position] === close) {
-        this.#position++;
-        return c === "{" ? object : array;
-      }
-      while (true) {
-        this.#space();
-        if (c === "{") {
-          if (this.text[this.#position] !== '"')
-            rejectModel("Expected safetensors JSON object key");
-          const key = this.#string();
-          if (Object.hasOwn(object, key))
-            rejectModel(`Duplicate safetensors JSON key ${key}`);
-          this.#space();
-          if (this.text[this.#position++] !== ":")
-            rejectModel("Expected safetensors JSON colon");
-          object[key] = yield* this.#value(depth + 1);
-        } else array.push(yield* this.#value(depth + 1));
-        this.#space();
-        const next = this.text[this.#position++];
-        if (next === close) return c === "{" ? object : array;
-        if (next !== ",") rejectModel("Invalid safetensors JSON container");
-      }
-    }
+  #requireDigits(): void {
     const start = this.#position;
-    if (this.text[this.#position] === "-") this.#position++;
-    const integerStart = this.#position;
-    if (this.text[this.#position] === "0") this.#position++;
-    else if (/^[1-9]$/u.test(this.text[this.#position] ?? "")) {
+    while (this.#position < this.text.length) {
+      const digit = this.text.charCodeAt(this.#position);
+      if (digit < 0x30 || digit > 0x39) break;
       this.#position++;
-      while (/^[0-9]$/u.test(this.text[this.#position] ?? "")) this.#position++;
     }
-    if (this.#position === integerStart)
-      return rejectModel("Invalid safetensors JSON value");
-    if (this.text[this.#position] === ".") {
+    if (this.#position === start) rejectModel("Invalid safetensors JSON value");
+  }
+  #number(): bigint | JsonNumber {
+    const text = this.text;
+    const len = text.length;
+    const start = this.#position;
+    let isNonNegativeInt = true;
+    if (this.#position < len && text.charCodeAt(this.#position) === 0x2d) {
       this.#position++;
-      const fractionStart = this.#position;
-      while (/^[0-9]$/u.test(this.text[this.#position] ?? "")) this.#position++;
-      if (this.#position === fractionStart)
-        return rejectModel("Invalid safetensors JSON value");
+      isNonNegativeInt = false;
     }
-    if (/[eE]/u.test(this.text[this.#position] ?? "")) {
+    if (text.charCodeAt(this.#position) === 0x30) this.#position++;
+    else this.#requireDigits();
+    if (this.#position < len && text.charCodeAt(this.#position) === 0x2e) {
+      isNonNegativeInt = false;
       this.#position++;
-      if (/[+-]/u.test(this.text[this.#position] ?? "")) this.#position++;
-      const exponentStart = this.#position;
-      while (/^[0-9]$/u.test(this.text[this.#position] ?? "")) this.#position++;
-      if (this.#position === exponentStart)
-        return rejectModel("Invalid safetensors JSON value");
+      this.#requireDigits();
     }
-    const numeric = this.text.slice(start, this.#position);
-    if (/^(?:0|[1-9][0-9]*)$/u.test(numeric)) {
+    if (this.#position < len) {
+      const exp = text.charCodeAt(this.#position);
+      if (exp === 0x65 || exp === 0x45) {
+        isNonNegativeInt = false;
+        this.#position++;
+        if (this.#position < len) {
+          const sign = text.charCodeAt(this.#position);
+          if (sign === 0x2b || sign === 0x2d) this.#position++;
+        }
+        this.#requireDigits();
+      }
+    }
+    const numeric = text.slice(start, this.#position);
+    if (isNonNegativeInt) {
       if (numeric.length > 20) return new JsonNumber(numeric);
       const integer = BigInt(numeric);
       if (integer <= 0xffffffffffffffffn) return integer;
     }
     return new JsonNumber(numeric);
   }
+  #key(previous?: Readonly<Record<string, HeaderValue>>): string {
+    if (this.text[this.#position] !== '"')
+      rejectModel("Expected safetensors JSON object key");
+    const key = this.#string();
+    if (previous !== undefined && Object.hasOwn(previous, key))
+      rejectModel(`Duplicate safetensors JSON key ${key}`);
+    this.#space();
+    if (this.text[this.#position++] !== ":")
+      rejectModel("Expected safetensors JSON colon");
+    return key;
+  }
   *read(): Generator<void, HeaderValue> {
     if (this.text[0] !== "{")
       rejectModel("Safetensors header must begin with a JSON object");
-    const value = yield* this.#value(0);
+    type Frame =
+      | {
+          readonly kind: "object";
+          readonly value: { [key: string]: HeaderValue };
+          key: string;
+        }
+      | { readonly kind: "array"; readonly value: HeaderValue[] };
+    const stack: Frame[] = [];
+    let root: HeaderValue | undefined;
+    // Iterative descent avoids allocating a JS Generator frame per JSON value.
+    parseValue: while (true) {
+      if (++this.#nodes % 4096 === 0) yield;
+      this.#space();
+      this.budget.charge(64);
+      if (stack.length > MODEL_JSON_NESTING)
+        throw modelCapacityFailure(
+          "json-nesting",
+          `Safetensors JSON nesting exceeds ${String(MODEL_JSON_NESTING)} levels`,
+        );
+      const c = this.text[this.#position];
+      let value: HeaderValue;
+      if (c === "{" || c === "[") {
+        this.#position++;
+        const close = c === "{" ? "}" : "]";
+        this.#space();
+        if (this.text[this.#position] === close) {
+          this.#position++;
+          value =
+            c === "{"
+              ? (Object.create(null) as { [key: string]: HeaderValue })
+              : [];
+        } else if (c === "{") {
+          const object = Object.create(null) as { [key: string]: HeaderValue };
+          stack.push({ kind: "object", value: object, key: this.#key() });
+          continue parseValue;
+        } else {
+          stack.push({ kind: "array", value: [] });
+          continue parseValue;
+        }
+      } else if (c === '"') {
+        value = this.#string();
+      } else if (this.text.startsWith("null", this.#position)) {
+        this.#position += 4;
+        value = null;
+      } else if (this.text.startsWith("true", this.#position)) {
+        this.#position += 4;
+        value = true;
+      } else if (this.text.startsWith("false", this.#position)) {
+        this.#position += 5;
+        value = false;
+      } else {
+        value = this.#number();
+      }
+      // Attach the completed value to its parent container and advance.
+      while (stack.length > 0) {
+        const frame = stack[stack.length - 1]!;
+        if (frame.kind === "object") frame.value[frame.key] = value;
+        else frame.value.push(value);
+        this.#space();
+        const next = this.text[this.#position++];
+        const close = frame.kind === "object" ? "}" : "]";
+        if (next === close) {
+          stack.pop();
+          value = frame.value;
+          continue;
+        }
+        if (next !== ",") rejectModel("Invalid safetensors JSON container");
+        if (frame.kind === "object") {
+          this.#space();
+          frame.key = this.#key(frame.value);
+        }
+        continue parseValue;
+      }
+      root = value;
+      break;
+    }
     this.#space();
     if (this.#position !== this.text.length)
       rejectModel("Trailing non-whitespace safetensors header bytes");
-    return value;
+    return root;
   }
 }
 
@@ -207,16 +260,10 @@ export const readSafetensorsHeader = async (
   alignment: null;
   tensor_data_offset: number;
   metadata: ModelMetadata[];
-  tensors: ModelTensor[];
+  tensors: LocatedModelTensor[];
   limitations: string[];
 }> => {
   const budget = new ModelReportBudget();
-  // Lengths such as 640 (80 02 ...) also begin like a pickle PROTO opcode.
-  const protocol = first[1] ?? 0;
-  const pickle = first[0] === 0x80 && protocol >= 2 && protocol <= 5;
-  // ZIP's four-byte signature is also a valid little-endian header length.
-  const zip = first.equals(Buffer.from([0x50, 0x4b, 3, 4]));
-  if ((pickle || zip) && reader.size < 9) rejectPickle();
   const second = await reader.take(4);
   reader.excludeSafetensorsLengthPrefix();
   // first and second are exact four-byte takes of the little-endian u64 prefix.
@@ -224,14 +271,12 @@ export const readSafetensorsHeader = async (
     new BinaryReader(first, true, "safetensors").word(0, 32) +
     (new BinaryReader(second, true, "safetensors").word(0, 32) << 32n);
   const brace = length === 0n ? undefined : (await reader.take(1))[0];
-  // A brace after an admissible length is safetensors, even if truncated.
-  if (
-    (pickle || zip) &&
-    (brace !== 0x7b || length > BigInt(MODEL_HEADER_BYTES))
-  )
-    rejectPickle();
+  // Neither GGUF magic nor a safetensors JSON header: another format's bytes, not a damaged model.
   if (brace !== 0x7b)
-    rejectModel("File does not contain a GGUF or safetensors header");
+    throw unrecognizedInput(
+      MODEL_FORMAT,
+      "File does not contain a GGUF or safetensors header",
+    );
   reader.requireFileExtent(8, length);
   const size = Number(length);
   reader.guarantee(size - 1);
@@ -272,7 +317,7 @@ export const readSafetensorsHeader = async (
       });
     }
   }
-  const tensors: ModelTensor[] = [];
+  const tensors: LocatedModelTensor[] = [];
   const unknownTypes = new Set<string>();
   const tensor_data_offset = 8 + size;
   const names = Object.keys(root)

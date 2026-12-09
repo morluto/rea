@@ -1,7 +1,33 @@
-import { BinaryReader } from "./binaryContainer.js";
+import { BinaryReader, bufferView } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
 export const PE_SIZE_OF_HEADERS_OFFSET = 60;
+
+/**
+ * The Windows loader reads at most 16 data directories at their fixed
+ * offsets; a larger NumberOfRvaAndSizes does not declare more of them.
+ */
+export const PE_MAX_DATA_DIRECTORIES = 16;
+
+/**
+ * The PE32+ optional header with all 16 directories. The loader reads its
+ * fields at fixed offsets; SizeOfOptionalHeader only locates the section
+ * table, so a reader takes at least these bytes when the file holds them.
+ */
+const PE_LOADER_OPTIONAL_HEADER_BYTES = 112 + PE_MAX_DATA_DIRECTORIES * 8;
+
+/** Bytes to read at the optional header so fixed fields do not depend on SizeOfOptionalHeader. */
+export const peOptionalHeaderReadBytes = (
+  sizeOfOptionalHeader: number,
+  available: number,
+): number =>
+  Math.max(
+    0,
+    Math.min(
+      available,
+      Math.max(sizeOfOptionalHeader, PE_LOADER_OPTIONAL_HEADER_BYTES),
+    ),
+  );
 
 /** Raw data-directory words; entry 4 names file bytes, while resource entry 2 names an RVA. */
 export interface PeDataDirectory {
@@ -38,7 +64,10 @@ export interface PeOptionalHeaderStructure extends Omit<
   "dllCharacteristics"
 > {
   readonly dllCharacteristics: number;
+  /** Directories the loader reads: NumberOfRvaAndSizes, capped at 16. */
   readonly directoryCount: number;
+  /** NumberOfRvaAndSizes as stored. */
+  readonly declaredDirectoryCount: number;
   readonly dataDirectories: readonly PeDataDirectory[];
 }
 
@@ -52,14 +81,17 @@ export interface PeOptionalHeaderFailure {
   readonly message: string;
 }
 
+const truncatedHeader = (
+  reason: "truncated-magic" | "truncated-fixed-fields",
+) =>
+  err({
+    kind: "malformed" as const,
+    reason,
+    message: "truncated PE optional header",
+  });
+
 const optionalHeaderReader = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    "pe",
-  );
+  new BinaryReader(bufferView(bytes), true, "pe");
 
 /** Decode format identity without requiring mapping fields or directories. */
 export const readPeOptionalHeaderIdentity = (
@@ -70,12 +102,7 @@ export const readPeOptionalHeaderIdentity = (
 const readIdentity = (
   reader: BinaryReader,
 ): Result<PeOptionalHeaderIdentity, PeOptionalHeaderFailure> => {
-  if (reader.bytes.length < 2)
-    return err({
-      kind: "malformed",
-      reason: "truncated-magic",
-      message: "truncated PE optional header",
-    });
+  if (reader.bytes.length < 2) return truncatedHeader("truncated-magic");
   const magic = reader.u16(0);
   if (magic !== 0x10b && magic !== 0x20b)
     return err({
@@ -104,11 +131,7 @@ const readFixedFields = (
   // present when the declared header covers that word. NativeAOT and other
   // mapping-field consumers admit a 64-byte header.
   if (reader.bytes.length < PE_SIZE_OF_HEADERS_OFFSET + 4)
-    return err({
-      kind: "malformed",
-      reason: "truncated-fixed-fields",
-      message: "truncated PE optional header",
-    });
+    return truncatedHeader("truncated-fixed-fields");
   return ok({
     ...identity.value,
     imageBase: reader.word(bits === 64 ? 24 : 28, bits),
@@ -150,7 +173,10 @@ export const readPeOptionalHeaderDirectory = (
   if (bytes.byteLength < fixed.directoryOffset)
     return { state: "count-unavailable" };
   const reader = optionalHeaderReader(bytes);
-  const count = reader.u32(fixed.directoryCountOffset);
+  const count = Math.min(
+    reader.u32(fixed.directoryCountOffset),
+    PE_MAX_DATA_DIRECTORIES,
+  );
   if (index >= count) return { state: "absent", count };
   const offset = fixed.directoryOffset + index * 8;
   if (offset > bytes.byteLength - 8) return { state: "truncated", count };
@@ -161,7 +187,11 @@ export const readPeOptionalHeaderDirectory = (
   };
 };
 
-/** Decode the complete declared table without admitting a machine or directory address. */
+/**
+ * Decode the directories the loader reads, at most 16, without admitting a
+ * machine or directory address. Bytes past SizeOfOptionalHeader belong to
+ * the same fixed layout when the caller supplies them.
+ */
 export const readPeOptionalHeaderStructure = (
   bytes: Uint8Array,
 ): Result<PeOptionalHeaderStructure, PeOptionalHeaderFailure> => {
@@ -170,12 +200,12 @@ export const readPeOptionalHeaderStructure = (
   if (!parsed.ok) return parsed;
   const fixed = parsed.value;
   if (bytes.byteLength < fixed.directoryOffset)
-    return err({
-      kind: "malformed",
-      reason: "truncated-fixed-fields",
-      message: "truncated PE optional header",
-    });
-  const directoryCount = reader.u32(fixed.directoryCountOffset);
+    return truncatedHeader("truncated-fixed-fields");
+  const declaredDirectoryCount = reader.u32(fixed.directoryCountOffset);
+  const directoryCount = Math.min(
+    declaredDirectoryCount,
+    PE_MAX_DATA_DIRECTORIES,
+  );
   if (
     directoryCount > Math.floor((bytes.byteLength - fixed.directoryOffset) / 8)
   )
@@ -190,10 +220,12 @@ export const readPeOptionalHeaderStructure = (
   // A directory table starts at byte 96 or 112, so the word at offset 70 is covered.
   const dllCharacteristics = fixed.dllCharacteristics;
   if (dllCharacteristics === null)
-    return err({
-      kind: "malformed",
-      reason: "truncated-fixed-fields",
-      message: "truncated PE optional header",
-    });
-  return ok({ ...fixed, dllCharacteristics, directoryCount, dataDirectories });
+    return truncatedHeader("truncated-fixed-fields");
+  return ok({
+    ...fixed,
+    dllCharacteristics,
+    directoryCount,
+    declaredDirectoryCount,
+    dataDirectories,
+  });
 };

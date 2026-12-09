@@ -17,15 +17,15 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { elf, fat, thinMach } from "../domain/binaryTarget.fixture.js";
 import { projectGhidraDoctorInspection } from "./GhidraDoctor.js";
+import { discoverGhidraInstallationOnPath } from "./GhidraInstallationPathDiscovery.js";
+import { ghidraJavaEnvironment } from "./GhidraJavaSelection.js";
 import {
   ghidraInstallationDiagnostics,
-  ghidraJavaEnvironment,
-  discoverGhidraInstallationOnPath,
   inspectGhidraInstallation,
   systemGhidraInstallationHost,
   type GhidraInstallationHost,
@@ -70,13 +70,29 @@ const JAVA: GhidraJavaObservation = {
   runtime: "jdk",
 };
 
+const probeDarwinArm64Java = () =>
+  javaProbeOk<GhidraJavaObservation>({
+    ...JAVA,
+    osArch: "aarch64",
+    osName: "Mac OS X",
+  });
+
+const recordingJavaProbe =
+  (probed: string[], observation: () => GhidraJavaObservation = () => JAVA) =>
+  (command: string) => {
+    probed.push(command);
+    return javaProbeOk<GhidraJavaObservation>(observation());
+  };
+
+const readPropertiesAt = (expectedPath: string) => (path: string) =>
+  path === expectedPath
+    ? `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=${String(SUPPORTED_GHIDRA_JAVA_MAJOR)}\n`
+    : undefined;
+
 const host = (
   overrides: Partial<GhidraInstallationHost> = {},
 ): GhidraInstallationHost => ({
-  readText: (path) =>
-    path === PROPERTIES
-      ? `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=${String(SUPPORTED_GHIDRA_JAVA_MAJOR)}\n`
-      : undefined,
+  readText: readPropertiesAt(PROPERTIES),
   executable: (path) =>
     path === HEADLESS || path === MAC_DECOMPILER || path === LINUX_DECOMPILER,
   probeJava: () => javaProbeOk<GhidraJavaObservation>(JAVA),
@@ -480,10 +496,7 @@ describe("Ghidra Windows installation commitment", () => {
     const windowsHost: GhidraInstallationHost = {
       platform: "win32",
       architecture: "x64",
-      readText: (path) =>
-        path === WINDOWS_PROPERTIES
-          ? `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=${String(SUPPORTED_GHIDRA_JAVA_MAJOR)}\n`
-          : undefined,
+      readText: readPropertiesAt(WINDOWS_PROPERTIES),
       executable: (path) =>
         path === WINDOWS_HEADLESS || path === WINDOWS_DECOMPILER,
       probeJava: (command, environment) => {
@@ -524,6 +537,103 @@ describe("Ghidra Windows installation commitment", () => {
       javaCommand: `C:\\Java\\jdk-${String(SUPPORTED_GHIDRA_JAVA_MAJOR)}\\bin\\java.exe`,
       providerVersion: SUPPORTED_GHIDRA_VERSION,
     });
+  });
+
+  it.each([
+    {
+      key: "PATH",
+      javaHome: "C:\\Java\\jdk-25",
+      path: "C:\\Windows\\System32;C:\\Java\\jdk-25\\bin",
+    },
+    {
+      key: "Path",
+      javaHome: "C:\\Java Tools;Local\\jdk-25",
+      path: 'C:\\Windows\\System32;"C:\\Java Tools;Local\\jdk-25\\bin"',
+    },
+  ])(
+    "commits an absolute Windows JDK launcher from $key",
+    async ({ key, javaHome, path }) => {
+      const probed: string[] = [];
+      const javaExe = `${javaHome}\\bin\\java.exe`;
+      const inspection = await inspectGhidraInstallation(
+        {
+          resourceOwner: inspectionResources.owner,
+          environment: {
+            [key]: path,
+            PATHEXT: ".COM;.EXE;.BAT;.CMD",
+          },
+          installDir: WINDOWS_INSTALL,
+          platform: "win32",
+          architecture: "x64",
+        },
+        {
+          platform: "win32",
+          architecture: "x64",
+          readText: readPropertiesAt(WINDOWS_PROPERTIES),
+          executable: (candidate) =>
+            candidate === javaExe ||
+            candidate === WINDOWS_HEADLESS ||
+            candidate === WINDOWS_DECOMPILER,
+          probeJava: recordingJavaProbe(probed, () => ({
+            ...JAVA,
+            home: javaHome,
+            osName: "Windows 11",
+          })),
+        },
+      );
+      // The owned-process launcher admits only an absolute executable path, so a
+      // JDK on PATH must not reach it as a bare command name.
+      expect(probed).toEqual([javaExe]);
+      expect(inspection).toMatchObject({
+        status: "available",
+        javaCommand: javaExe,
+        javaHome,
+      });
+    },
+  );
+
+  it("never selects a Java launcher from a relative PATH entry", async () => {
+    const root = await createTestTempDirectory("rea-ghidra-relative-java-");
+    const relativeBin = join(root, "jdk-25", "bin");
+    await mkdir(relativeBin, { recursive: true });
+    await writeFile(join(relativeBin, "java.exe"), "");
+    // The search resolves relative entries against the working directory, so
+    // this path is exactly what a working-directory lookup would offer.
+    const launcherUnderCwd = win32.resolve(root, "jdk-25", "bin", "java.exe");
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(root);
+    const probed: string[] = [];
+    try {
+      const inspection = await inspectGhidraInstallation(
+        {
+          resourceOwner: inspectionResources.owner,
+          environment: { PATH: "jdk-25\\bin", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+          installDir: WINDOWS_INSTALL,
+          platform: "win32",
+          architecture: "x64",
+        },
+        {
+          platform: "win32",
+          architecture: "x64",
+          readText: readPropertiesAt(WINDOWS_PROPERTIES),
+          // Accepting the resolved candidate keeps this a control: only a search
+          // that skips relative entries can stay on the bare command.
+          executable: (candidate) =>
+            candidate === launcherUnderCwd ||
+            candidate === "java.exe" ||
+            candidate === WINDOWS_HEADLESS ||
+            candidate === WINDOWS_DECOMPILER,
+          probeJava: recordingJavaProbe(probed, () => ({
+            ...JAVA,
+            home: "C:\\Java\\jdk-25",
+            osName: "Windows 11",
+          })),
+        },
+      );
+      expect(probed).toEqual(["java.exe"]);
+      expect(inspection).toMatchObject({ javaCommand: "java.exe" });
+    } finally {
+      cwd.mockRestore();
+    }
   });
 });
 
@@ -663,6 +773,60 @@ describe("Ghidra installation rejection diagnostics", () => {
       code,
     });
   });
+});
+
+describe("Ghidra native decompiler remediation", () => {
+  it.each([
+    [
+      "darwin",
+      "x64",
+      "https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#missing-macos-native-decompiler",
+    ],
+    [
+      "darwin",
+      "arm64",
+      "https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#macos-arm64-native-decompiler",
+    ],
+    [
+      "linux",
+      "arm64",
+      "https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md#ghidra",
+    ],
+    ["linux", "x64", undefined],
+  ] as const)(
+    "points a missing %s/%s decompiler to how to build it",
+    async (platform, architecture, instructions) => {
+      const result = await inspectGhidraInstallation(
+        {
+          resourceOwner: inspectionResources.owner,
+          installDir: INSTALL,
+          platform,
+          architecture,
+          environment: {},
+        },
+        host({
+          executable: (path) => path === HEADLESS,
+          probeJava: () =>
+            javaProbeOk<GhidraJavaObservation>({
+              ...JAVA,
+              osArch: architecture === "arm64" ? "aarch64" : "amd64",
+              osName: platform === "darwin" ? "Mac OS X" : "Linux",
+            }),
+        }),
+      );
+      const check = result.checks.find(
+        (candidate) =>
+          candidate.name === "native_decompiler" &&
+          candidate.status === "failed",
+      );
+      expect(check).toMatchObject({ code: "executable_missing" });
+      if (check?.status !== "failed")
+        throw new Error("Expected a failed native_decompiler check");
+      if (instructions === undefined)
+        expect(check.remediation).not.toContain("Official Ghidra release");
+      else expect(check.remediation).toContain(instructions);
+    },
+  );
 });
 
 describe("Ghidra configuration directory identity", () => {
@@ -1209,10 +1373,7 @@ describe("Ghidra configuration paths", () => {
           architecture: "x64",
         },
         host({
-          probeJava: (command) => {
-            probed.push(command);
-            return javaProbeOk<GhidraJavaObservation>(JAVA);
-          },
+          probeJava: recordingJavaProbe(probed),
         }),
       );
       expect(probed).toEqual([]);
@@ -1242,10 +1403,7 @@ describe("Ghidra configuration paths", () => {
         },
         host({
           discoverInstallDirOnPath: () => undefined,
-          probeJava: (command) => {
-            probed.push(command);
-            return javaProbeOk<GhidraJavaObservation>(JAVA);
-          },
+          probeJava: recordingJavaProbe(probed),
         }),
       );
       expect(probed).toEqual([]);
@@ -1341,12 +1499,7 @@ describe("Ghidra FAT native decompiler admission", () => {
         architecture: "arm64",
       },
       host({
-        probeJava: () =>
-          javaProbeOk<GhidraJavaObservation>({
-            ...JAVA,
-            osArch: "aarch64",
-            osName: "Mac OS X",
-          }),
+        probeJava: () => probeDarwinArm64Java(),
         executableHeader: () => headerProbe(bytes),
       }),
     );
@@ -1368,12 +1521,7 @@ describe("Ghidra FAT native decompiler admission", () => {
         architecture: "arm64",
       },
       host({
-        probeJava: () =>
-          javaProbeOk<GhidraJavaObservation>({
-            ...JAVA,
-            osArch: "aarch64",
-            osName: "Mac OS X",
-          }),
+        probeJava: () => probeDarwinArm64Java(),
         executableHeader: () => headerProbe(bytes),
       }),
     );
@@ -1504,12 +1652,7 @@ describe("Ghidra native decompiler compatibility", () => {
         architecture: "arm64",
       },
       host({
-        probeJava: () =>
-          javaProbeOk<GhidraJavaObservation>({
-            ...JAVA,
-            osArch: "aarch64",
-            osName: "Mac OS X",
-          }),
+        probeJava: () => probeDarwinArm64Java(),
         executableHeader: (path: string) =>
           path === MAC_DECOMPILER ? headerProbe(bytes) : javaProbeOk(undefined),
       }),
@@ -1534,12 +1677,7 @@ describe("Ghidra native decompiler compatibility", () => {
         architecture: "arm64",
       },
       host({
-        probeJava: () =>
-          javaProbeOk<GhidraJavaObservation>({
-            ...JAVA,
-            osArch: "aarch64",
-            osName: "Mac OS X",
-          }),
+        probeJava: () => probeDarwinArm64Java(),
         executableHeader: (path: string) =>
           path === MAC_DECOMPILER
             ? headerProbe(elf(2, 1, 62))

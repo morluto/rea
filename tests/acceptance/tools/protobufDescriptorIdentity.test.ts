@@ -4,22 +4,27 @@ import {
   FileDescriptorSetSchema,
   OneofDescriptorProtoSchema,
 } from "@bufbuild/protobuf/wkt";
-import { createHash } from "node:crypto";
+import { sha256 } from "../../support/sha256.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { z } from "zod";
 
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { webNetworkCaptureSchema } from "../../../src/domain/webNetworkCapture.js";
-import { protobufHar } from "../../fixtures/protobufCapture.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  protobufHar,
+  protobufHarRecordCliArguments,
+  protobufHarRecordMcpArguments,
+  expectedProtobufDescriptorRefusal,
+} from "../../fixtures/protobufCapture.js";
+import {
+  parseMcpToolError,
+  retainedEvidenceDetailsSchema,
+} from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-const sha256 = (bytes: string | Uint8Array) =>
-  createHash("sha256").update(bytes).digest("hex");
 // Two occurrences of first=1, second=3, then child { value=4 }.
 const body = Buffer.from("0801080210031a020804", "hex");
 const descriptorDefinition = () =>
@@ -63,142 +68,126 @@ const invalidFieldNumbers: Readonly<Record<string, number>> = {
   "excessive-number": 536870912,
 };
 
-const retainedDetailsSchema = z.object({
-  partial_observation: z.strictObject({
-    kind: z.literal("retained-evidence"),
-    evidence_id: z.string(),
-  }),
-});
-
 cliTest.for([
-  "forward",
-  "reverse",
-  "nested",
-  "oneof",
-  "name-forward",
-  "name-reverse",
-  "nested-name",
-  ...Object.keys(invalidFieldNumbers),
+  {
+    problem: "duplicate field numbers",
+    diagnostic: "Duplicate field number 1",
+    variants: ["forward", "reverse", "nested", "oneof"],
+  },
+  {
+    problem: "duplicate field names",
+    diagnostic: "Duplicate field name",
+    variants: ["name-forward", "name-reverse", "nested-name"],
+  },
+  {
+    problem: "invalid field numbers",
+    diagnostic: "Invalid field number",
+    variants: Object.keys(invalidFieldNumbers),
+  },
 ])(
-  "refuses ambiguous descriptor field identities through CLI/MCP while retaining source Evidence: %s",
-  async (variant, { cli }) => {
+  "refuses $problem through CLI/MCP while retaining source Evidence",
+  async ({ diagnostic, variants }, { cli }) => {
     const root = await createTestTempDirectory("rea-protobuf-field-identity-");
-    const capture = join(root, "capture.har");
-    const text = protobufHar(body, "application/x-protobuf");
-    await writeFile(capture, text);
     const call = await cli.sharedMcpCall!();
-    const definition = descriptorDefinition();
-    const message = definition.file[0]!.messageType[0]!;
-    if (variant in invalidFieldNumbers) {
-      message.field[1]!.number = invalidFieldNumbers[variant]!;
-    } else if (variant === "name-forward" || variant === "name-reverse") {
-      message.field[1]!.name = message.field[0]!.name;
-      if (variant === "name-reverse") message.field.reverse();
-    } else if (variant === "nested-name") {
-      message.nestedType[0]!.field.push(
-        create(FieldDescriptorProtoSchema, {
-          name: "value",
-          number: 2,
-          type: 5,
-          label: 1,
-        }),
+    const text = protobufHar(body, "application/x-protobuf");
+    for (const [index, variant] of variants.entries()) {
+      const capture = join(root, `${variant}.har`);
+      await writeFile(capture, text);
+      const definition = descriptorDefinition();
+      const message = definition.file[0]!.messageType[0]!;
+      if (variant in invalidFieldNumbers) {
+        message.field[1]!.number = invalidFieldNumbers[variant]!;
+      } else if (variant === "name-forward" || variant === "name-reverse") {
+        message.field[1]!.name = message.field[0]!.name;
+        if (variant === "name-reverse") message.field.reverse();
+      } else if (variant === "nested-name") {
+        message.nestedType[0]!.field.push(
+          create(FieldDescriptorProtoSchema, {
+            name: "value",
+            number: 2,
+            type: 5,
+            label: 1,
+          }),
+        );
+      } else if (variant === "nested") {
+        message.nestedType[0]!.field.push(
+          create(FieldDescriptorProtoSchema, {
+            name: "alias",
+            number: 1,
+            type: 5,
+            label: 1,
+          }),
+        );
+      } else if (variant === "oneof") {
+        message.oneofDecl.push(
+          create(OneofDescriptorProtoSchema, { name: "choice" }),
+        );
+        message.field.push(
+          create(FieldDescriptorProtoSchema, {
+            name: "alias",
+            number: 1,
+            type: 5,
+            label: 1,
+            oneofIndex: 0,
+          }),
+        );
+      } else {
+        message.field[1]!.number = 1;
+        if (variant === "reverse") message.field.reverse();
+      }
+      const descriptor = join(root, `${variant}.pb`);
+      const bytes = toBinary(FileDescriptorSetSchema, definition);
+      await writeFile(descriptor, bytes);
+      const expected = expectedProtobufDescriptorRefusal(
+        variant in invalidFieldNumbers
+          ? `${diagnostic} ${invalidFieldNumbers[variant]}`
+          : diagnostic,
       );
-    } else if (variant === "nested") {
-      message.nestedType[0]!.field.push(
-        create(FieldDescriptorProtoSchema, {
-          name: "alias",
-          number: 1,
-          type: 5,
-          label: 1,
-        }),
+      if (index === 0) {
+        const output = await cli.run({
+          arguments: protobufHarRecordCliArguments(
+            capture,
+            descriptor,
+            "capture.Message",
+          ),
+        });
+        expect(output.exitCode, variant).toBe(1);
+        expect(output.json, variant).toMatchObject(expected);
+      }
+      const response = await call(
+        "inspect_web_network_capture",
+        protobufHarRecordMcpArguments(capture, descriptor, "capture.Message"),
       );
-    } else if (variant === "oneof") {
-      message.oneofDecl.push(
-        create(OneofDescriptorProtoSchema, { name: "choice" }),
-      );
-      message.field.push(
-        create(FieldDescriptorProtoSchema, {
-          name: "alias",
-          number: 1,
-          type: 5,
-          label: 1,
-          oneofIndex: 0,
-        }),
-      );
-    } else {
-      message.field[1]!.number = 1;
-      if (variant === "reverse") message.field.reverse();
-    }
-    const descriptor = join(root, `${variant}.pb`);
-    const bytes = toBinary(FileDescriptorSetSchema, definition);
-    await writeFile(descriptor, bytes);
-    const output = await cli.run({
-      arguments: [
-        "inspect-web-network-capture",
-        capture,
-        "har",
-        "--record",
-        "0",
-        "--protobuf-schema",
-        descriptor,
-        "--protobuf-message",
-        "capture.Message",
-        "--json",
-      ],
-    });
-    const expected = {
-      code: "invalid_request",
-      details: {
-        issues: [
-          {
-            path: ["protobuf", "schema", "descriptor_set_path"],
-            reason: "invalid_format",
+      const error = parseMcpToolError(response).error;
+      expect(error, variant).toMatchObject(expected);
+      const source = retainedEvidenceDetailsSchema.parse(
+        error.details,
+      ).partial_observation;
+      const retained = await call("inspect_analysis_view", {
+        source,
+        view: { kind: "summary" },
+      });
+      expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
+      expect(
+        analysisViewResultSchema.parse(
+          parseEvidence(retained.structuredContent).normalized_result,
+        ),
+      ).toMatchObject({
+        summary: {
+          artifact: {
+            path: capture,
+            bytes: Buffer.byteLength(text),
+            sha256: sha256(text),
           },
-        ],
-      },
-    };
-    expect(output.exitCode, variant).toBe(1);
-    expect(output.json, variant).toMatchObject(expected);
-    const response = await call("inspect_web_network_capture", {
-      capture_path: capture,
-      format: "har",
-      record_ordinals: [0],
-      protobuf: {
-        schema: {
-          descriptor_set_path: descriptor,
-          message_type: "capture.Message",
+          retained_records: 1,
+          protobuf_coverage: { status: "partial", inspected_records: 0 },
         },
-      },
-    });
-    const error = parseMcpToolError(response).error;
-    expect(error, variant).toMatchObject(expected);
-    const source = retainedDetailsSchema.parse(
-      error.details,
-    ).partial_observation;
-    const retained = await call("inspect_analysis_view", {
-      source,
-      view: { kind: "summary" },
-    });
-    expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
-    expect(
-      analysisViewResultSchema.parse(
-        parseEvidence(retained.structuredContent).normalized_result,
-      ),
-    ).toMatchObject({
-      summary: {
-        artifact: {
-          path: capture,
-          bytes: Buffer.byteLength(text),
-          sha256: sha256(text),
-        },
-        retained_records: 1,
-        protobuf_coverage: { status: "partial", inspected_records: 0 },
-      },
-    });
-    expect(Buffer.compare(await readFile(descriptor), Buffer.from(bytes))).toBe(
-      0,
-    );
-    expect(await readFile(capture, "utf8")).toBe(text);
+      });
+      expect(
+        Buffer.compare(await readFile(descriptor), Buffer.from(bytes)),
+      ).toBe(0);
+      expect(await readFile(capture, "utf8")).toBe(text);
+    }
   },
 );
 
@@ -223,18 +212,11 @@ cliTest(
     await writeFile(capture, protobufHar(body, "application/x-protobuf"));
     await writeFile(descriptor, definition);
     const output = await cli.run({
-      arguments: [
-        "inspect-web-network-capture",
+      arguments: protobufHarRecordCliArguments(
         capture,
-        "har",
-        "--record",
-        "0",
-        "--protobuf-schema",
         descriptor,
-        "--protobuf-message",
         "capture.Message",
-        "--json",
-      ],
+      ),
     });
     expect(output.exitCode, output.stdout + output.stderr).toBe(0);
     const evidence = parseEvidence(output.json);
@@ -281,17 +263,10 @@ cliTest(
     ]);
     expect(decoded?.fields).toHaveLength(5);
     const call = await cli.sharedMcpCall!();
-    const response = await call("inspect_web_network_capture", {
-      capture_path: capture,
-      format: "har",
-      record_ordinals: [0],
-      protobuf: {
-        schema: {
-          descriptor_set_path: descriptor,
-          message_type: "capture.Message",
-        },
-      },
-    });
+    const response = await call(
+      "inspect_web_network_capture",
+      protobufHarRecordMcpArguments(capture, descriptor, "capture.Message"),
+    );
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
     expect(parseEvidence(response.structuredContent).evidence_id).toBe(
       evidence.evidence_id,

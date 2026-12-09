@@ -1,7 +1,6 @@
 import {
   bindArtifactFileCleanup,
   ArtifactResourceScope,
-  AnalysisCleanupLease,
 } from "../resources/index.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { launchRegexMatchingLimitation } from "../process/RegexMatcher.js";
@@ -28,10 +27,9 @@ import type {
   AnalysisProviderCandidate,
   ProviderAvailability,
   ProviderTargetSupport,
-  RetainedResourceScope,
 } from "../ports/AnalysisProvider.js";
 import type { AppConfig } from "../config/types.js";
-import type { ConfigurationError } from "../domain/configurationErrors.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import { idaRegistrationDigest } from "./IdaRegistrationIdentity.js";
 import { isDeepStrictEqual } from "node:util";
 import type { Result } from "../domain/result.js";
@@ -41,6 +39,7 @@ import {
   IDA_COMPATIBILITY_PROFILES,
   type IdaConfiguration,
   idaConfigurationError,
+  IDA_NOT_CONFIGURED_REMEDIATION,
 } from "./IdaConfiguration.js";
 import {
   createIdaMcpConnection,
@@ -71,6 +70,7 @@ const IDA_ARCHITECTURES = {
   m68k: "unsupported",
   hexagon: "ghidra",
   xtensa: "unsupported",
+  "8051": "unsupported",
 } as const satisfies Record<
   BinaryArchitecture,
   "supported" | "unsupported" | "ghidra"
@@ -79,15 +79,7 @@ const IDA_ARCHITECTURES = {
 /** Bring-your-own IDA MCP candidate; discovery performs no provider startup. */
 export class IdaProvider implements AnalysisProviderCandidate {
   readonly #ownedResources = new ArtifactResourceScope();
-  readonly #inspectionOwner: RetainedResourceScope = {
-    retain: (owner, resource) =>
-      this.#ownedResources.retain({
-        kind: "lease",
-        resource,
-        lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
-      }),
-    run: (operation) => this.#ownedResources.run(operation),
-  };
+  readonly #inspectionOwner = this.#ownedResources.forCloseOwners();
   readonly #registrationByScope = new WeakMap<
     ProviderInspectionScope,
     Promise<Result<IdaConfiguration, ConfigurationError>>
@@ -448,7 +440,15 @@ export class IdaProvider implements AnalysisProviderCandidate {
             ...(signal === undefined ? {} : { signal }),
             resourceScope: options?.resourceScope ?? this.#inspectionOwner,
           });
-    if (scope?.active === true) this.#registrationByScope.set(scope, pending);
+    if (scope?.active === true) {
+      this.#registrationByScope.set(scope, pending);
+      // The read observes the first caller's signal; a cancelled or failed
+      // read must not answer every later caller in this scope.
+      pending.catch(() => {
+        if (this.#registrationByScope.get(scope) === pending)
+          this.#registrationByScope.delete(scope);
+      });
+    }
     const registration = await pending;
     return registration;
   }
@@ -482,9 +482,15 @@ export class IdaProvider implements AnalysisProviderCandidate {
 
 const readIdaConfigurationNotConfigured = () =>
   err(
-    idaConfigurationError(
-      "Set REA_IDA_MCP_CONFIG to an upstream IDA MCP JSON registration; see docs/providers/ida-provider.md.",
-    ),
+    new ConfigurationError("REA_IDA_MCP_CONFIG is not set.", {
+      settings: [
+        {
+          setting: "REA_IDA_MCP_CONFIG",
+          constraint: "must name an upstream IDA MCP registration JSON file",
+        },
+      ],
+      remediationAction: IDA_NOT_CONFIGURED_REMEDIATION,
+    }),
   );
 
 /** Project IDA's admission refusal into provider availability. */

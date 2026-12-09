@@ -6,6 +6,7 @@ import { isRecord as isObject } from "../kernel/isRecord.js";
 import { advertisedSchemaPatterns } from "./advertisedDialect.js";
 import { projectPortablePattern } from "./portablePattern.js";
 import {
+  mapSchemaChildren,
   schemaArrays,
   schemaChildren,
   schemaMaps,
@@ -30,14 +31,6 @@ const hasReference = (schema: Readonly<Record<string, unknown>>): boolean =>
   ["$ref", "$dynamicRef", "$recursiveRef"].some(
     (keyword) => typeof schema[keyword] === "string",
   );
-
-/**
- * A pattern the portable projection cannot reproduce exactly widens its site.
- * Exact re-emission keeps the site's meaning, so its dependents stay intact.
- */
-const hasWidenedPattern = (schema: Readonly<Record<string, unknown>>) =>
-  typeof schema.pattern === "string" &&
-  projectPortablePattern(schema.pattern).kind !== "exact";
 
 /** One projection owns actual rewrite sites and their scoped validation dependencies. */
 /**
@@ -135,6 +128,11 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
     fact: Fact;
   }[] = [];
   const changed: Fact[] = [];
+  const markChanged = (fact: Fact): void => {
+    if (fact.changed) return;
+    fact.changed = true;
+    changed.push(fact);
+  };
   const untracked: Fact[] = [];
   const factAt = (
     schema: unknown,
@@ -165,18 +163,13 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
       typeof schema.pattern === "string"
         ? projectPortablePattern(schema.pattern)
         : undefined;
-    const opaquePatternChanged =
-      !sites.get(scope)?.has(schema) &&
+    // Re-emitting an exact pattern affects a reference into untouched literal data only.
+    const patternChanged =
       projection !== undefined &&
-      (projection.kind !== "exact" || projection.pattern !== schema.pattern);
-    if (
-      !ignoresSiblings &&
-      (opaquePatternChanged ||
-        (sites.get(scope)?.has(schema) && hasWidenedPattern(schema)))
-    ) {
-      fact.changed = true;
-      changed.push(fact);
-    }
+      (projection.kind !== "exact" ||
+        (!sites.get(scope)?.has(schema) &&
+          projection.pattern !== schema.pattern));
+    if (!ignoresSiblings && patternChanged) markChanged(fact);
     if (typeof schema.$ref === "string") {
       const target = references.resolve(scope, schema.$ref);
       if (
@@ -202,10 +195,7 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
         // moved target cannot make a negation stricter or leave a dangling
         // reference.
         fact.opaqueReference = fact;
-        if (!fact.changed) {
-          fact.changed = true;
-          changed.push(fact);
-        }
+        markChanged(fact);
       } else untracked.push(fact);
     }
     if (
@@ -246,17 +236,10 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
   if (changed.length > 0)
     for (const fact of untracked) {
       fact.opaqueReference = fact;
-      if (!fact.changed) {
-        fact.changed = true;
-        changed.push(fact);
-      }
+      markChanged(fact);
     }
   for (let index = 0; index < changed.length; index++)
-    for (const dependent of changed[index]!.dependents)
-      if (!dependent.changed) {
-        dependent.changed = true;
-        changed.push(dependent);
-      }
+    for (const dependent of changed[index]!.dependents) markChanged(dependent);
   const lost: Fact[] = [];
   for (const { schema, scope, fact } of work)
     if (
@@ -440,24 +423,19 @@ const normalizeAdvertisedSchema = (
 export const presentOutputJsonSchema = (
   root: Record<string, unknown>,
 ): Record<string, unknown> => {
-  const patterns = advertisedSchemaPatterns(root).map(({ pattern }) => ({
-    pattern,
-    projection: projectPortablePattern(pattern),
-  }));
-  if (hasLiteralReference(root))
+  let widened = false;
+  let rewritten = false;
+  for (const { pattern } of advertisedSchemaPatterns(root)) {
+    const projection = projectPortablePattern(pattern);
+    if (projection.kind !== "exact") widened = true;
+    else if (projection.pattern !== pattern) rewritten = true;
+  }
+  // Exact re-emission leaves dependent schemas intact. Widening needs dependency analysis.
+  if (hasLiteralReference(root) || widened)
     return normalizeAdvertisedSchema(root).schema as Record<string, unknown>;
-  // Output schemas reach several megabytes. Exact re-emission changes no
-  // dependent, so only a widened pattern needs the dependency analysis.
-  if (patterns.some(({ projection }) => projection.kind !== "exact"))
-    return normalizeAdvertisedSchema(root).schema as Record<string, unknown>;
-  if (
-    patterns.every(
-      ({ pattern, projection }) =>
-        projection.kind === "exact" && projection.pattern === pattern,
-    )
-  )
-    return root;
-  return replaceExactPatterns(root) as Record<string, unknown>;
+  return rewritten
+    ? (replaceExactPatterns(root) as Record<string, unknown>)
+    : root;
 };
 
 /** A reference into literal data needs dependency analysis, not in-place rewriting. */
@@ -487,29 +465,13 @@ const hasLiteralReference = (root: Record<string, unknown>): boolean => {
 /** Copy schema positions, replacing each pattern with its exact portable form. */
 const replaceExactPatterns = (schema: unknown): unknown => {
   if (!isObject(schema)) return schema;
-  return Object.fromEntries(
-    Object.entries(schema).map(([key, value]) => {
-      if (key === "pattern" && typeof value === "string") {
-        const projection = projectPortablePattern(value);
-        return [key, projection.kind === "exact" ? projection.pattern : value];
-      }
-      if (schemaMaps.has(key) && isObject(value))
-        return [
-          key,
-          Object.fromEntries(
-            Object.entries(value).map(([name, child]) => [
-              name,
-              replaceExactPatterns(child),
-            ]),
-          ),
-        ];
-      if (
-        (schemaArrays.has(key) || schemaChildren.has(key)) &&
-        Array.isArray(value)
-      )
-        return [key, value.map(replaceExactPatterns)];
-      if (schemaChildren.has(key)) return [key, replaceExactPatterns(value)];
-      return [key, value];
-    }),
+  const rebuilt = mapSchemaChildren(
+    schema as Record<string, unknown>,
+    replaceExactPatterns,
   );
+  if (typeof rebuilt.pattern !== "string") return rebuilt;
+  const projection = projectPortablePattern(rebuilt.pattern);
+  if (projection.kind !== "exact" || projection.pattern === rebuilt.pattern)
+    return rebuilt;
+  return { ...rebuilt, pattern: projection.pattern };
 };

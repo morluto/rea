@@ -14,7 +14,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { expect, it, vi } from "vitest";
+import { scopeChecksOf } from "../application/Doctor.fixture.js";
 
+import { commandOutput } from "../../tests/fixtures/commandOutput.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { runDoctor, systemDoctorHost } from "../application/Doctor.js";
 import { readDesktopBuildFacts } from "./DesktopBuildDoctorFacts.js";
@@ -101,12 +103,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
         signal: new AbortController().signal,
         run: async (_command, args) => {
           const stdout = args[0] === "info" ? `${directory}\n` : "";
-          return {
-            stdout,
-            stderr: "",
-            stdoutBytes: Buffer.byteLength(stdout),
-            stderrBytes: 0,
-          };
+          return commandOutput(stdout);
         },
         clientIds: [],
         registrations: async () => [],
@@ -296,12 +293,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
                   search_path: [{ path: config, exists: true }],
                 })
               : "agent-env 0.9.1485\n";
-          return {
-            stdout,
-            stderr: "",
-            stdoutBytes: Buffer.byteLength(stdout),
-            stderrBytes: 0,
-          };
+          return commandOutput(stdout);
         },
         clientIds: [],
         registrations: async () => [],
@@ -508,7 +500,7 @@ it.skipIf(process.platform === "win32")(
         clients: ["claude_code"],
       });
       expect(
-        report.scope_checks.find(
+        scopeChecksOf(report).find(
           ({ name }) => name === "desktop_build-agent-env",
         ),
       ).toMatchObject({ ok: true });
@@ -571,6 +563,68 @@ it.skipIf(process.platform === "win32")(
         unresolved: [],
       },
     ]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "reports project desktop commands as unchecked while admitting the same user registration",
+  async () => {
+    const { root, home } = await buildHost("rea-desktop-doctor-project-");
+    const project = join(root, "project");
+    const user = join(home, ".config", "opencode");
+    await mkdir(project);
+    await mkdir(user, { recursive: true });
+    const runner = join(root, "registered-agent-env");
+    const docker = join(root, "registered-docker");
+    await writeFile(runner, "", { mode: 0o755 });
+    await writeFile(docker, "", { mode: 0o755 });
+    const file = join(project, "opencode.json");
+    const row = {
+      type: "local",
+      command: [process.execPath, "/opt/rea/scripts/rea.mjs", "mcp"],
+      environment: {
+        REA_AGENT_ENV_COMMAND: runner,
+        REA_DOCKER_COMMAND: docker,
+      },
+    };
+    await writeFile(file, JSON.stringify({ mcp: { servers: { rea: row } } }));
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+    const probe = vi.fn(async (path: string) => {
+      const stdout = path === runner ? "agent-env 0.9.1485" : root;
+      return { stdout, stderr: "", stdoutBytes: stdout.length, stderrBytes: 0 };
+    });
+    // Project registrations are read only for the platform REA runs on.
+    const host = systemDoctorHost({
+      environment: { HOME: home, USERPROFILE: home, PATH: "" },
+      platform: process.platform,
+      architecture: "x64",
+      execFileOutput: probe,
+      desktopBuildFacts: readDesktopBuildFacts,
+    });
+    try {
+      const projectFacts = await host.desktopBuildFacts?.(["opencode"]);
+      expect.soft(projectFacts?.registrations[0]).toMatchObject({
+        client: "opencode",
+        registered: true,
+        unchecked: ["REA_AGENT_ENV_COMMAND", "REA_DOCKER_COMMAND"],
+      });
+      expect.soft(probe.mock.calls.map(([path]) => path)).not.toContain(runner);
+      expect.soft(probe.mock.calls.map(([path]) => path)).not.toContain(docker);
+
+      await rm(file);
+      await writeFile(
+        join(user, "opencode.json"),
+        JSON.stringify({ mcp: { servers: { rea: row } } }),
+      );
+      probe.mockClear();
+      await host.desktopBuildFacts?.(["opencode"]);
+      expect(probe.mock.calls.map(([path]) => path)).toEqual(
+        expect.arrayContaining([runner, docker]),
+      );
+    } finally {
+      cwd.mockRestore();
+      await host.close?.();
+    }
   },
 );
 
@@ -945,12 +999,7 @@ it.skipIf(process.platform === "win32")(
             await slowReleased;
           }
           const stdout = "agent-env 0.9.1431\n";
-          return {
-            stdout,
-            stderr: "",
-            stdoutBytes: Buffer.byteLength(stdout),
-            stderrBytes: 0,
-          };
+          return commandOutput(stdout);
         },
         clientIds: ["a", "b"],
         registrations: async (_clients, _settings, _owned, observe) => {

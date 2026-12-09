@@ -1,3 +1,4 @@
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { canonicalOutputSchema } from "../fixtures/canonicalOutputSchema.js";
 import { artifactMcpCall } from "../../scripts/lib/artifact-e2e.mjs";
@@ -40,6 +41,26 @@ const createTransport = () =>
     stderr: "pipe",
   });
 
+const expectDefaultMemberRecovery = (value: unknown) => {
+  const report = managedMemberInspectionSchema.parse(value);
+  expect(report.coverage).toMatchObject({
+    state: "partial",
+    issues: [
+      {
+        code: "resource-limit",
+        scope: "metadata.representation",
+        limit: {
+          parameter: "max_metadata_representation_bytes",
+          effective_value: 64 * 1024 * 1024,
+        },
+      },
+    ],
+  });
+  expect(report.types).toHaveLength(3);
+  expect(report.methods).toEqual([]);
+  return report;
+};
+
 cliTest(
   "CLI and stdio MCP recover type discovery and preserve partial retained pages",
   async ({ cli }) => {
@@ -74,7 +95,7 @@ cliTest(
       const cliEvidence = parseEvidence(output.json);
       const response = await artifactMcpCall(client, {
         name: "inspect_managed_members",
-        arguments: { path },
+        arguments: { detail: "complete", path },
       });
       expect(response.isError, JSON.stringify(response)).not.toBe(true);
       expect(
@@ -87,12 +108,7 @@ cliTest(
       );
       expect(fileIdentity(mcpEvidence.subject).sha256).toBe(sha256);
       expect(fileIdentity(cliEvidence.subject).sha256).toBe(sha256);
-      const report = managedMemberInspectionSchema.parse(
-        mcpEvidence.normalized_result,
-      );
-      expect(report.coverage.state).toBe("partial");
-      expect(report.types).toHaveLength(3);
-      expect(report.methods).toEqual([]);
+      const report = expectDefaultMemberRecovery(mcpEvidence.normalized_result);
       const empty = report.types.find((type) => type.method_list.count === 0);
       if (empty === undefined) throw new Error("Missing empty fixture type");
       const selectedCli = await cli.run({
@@ -107,7 +123,7 @@ cliTest(
       expect(selectedCli.exitCode, selectedCli.stderr).toBe(0);
       const selected = await artifactMcpCall(client, {
         name: "inspect_managed_members",
-        arguments: { path, type_names: [empty.full_name] },
+        arguments: { detail: "complete", path, type_names: [empty.full_name] },
       });
       expect(selected.isError).not.toBe(true);
       const selectedEvidence = parseEvidence(selected.structuredContent);
@@ -153,10 +169,7 @@ cliTest(
             view: { kind: "managed-members", collection, offset: 0, limit: 10 },
           },
         });
-        expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-        const page = analysisViewResultSchema.parse(
-          parseEvidence(reply.structuredContent).normalized_result,
-        );
+        const page = evidenceResult(reply, analysisViewResultSchema);
         if (page.kind !== "managed-members")
           throw new Error("Expected managed member page");
         expect(page.source_coverage.state).toBe("partial");

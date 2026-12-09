@@ -6,10 +6,12 @@ import {
 } from "@modelcontextprotocol/client";
 import { AnalysisCleanupLease } from "../resources/index.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { withDelegatedCleanupOwner } from "../domain/analysisErrorCleanup.js";
 import { SharedStartupAttempt } from "../process/SharedStartupAttempt.js";
 import type { Result } from "../domain/result.js";
 import {
-  McpHttpUtf8Error,
+  MCP_HTTP_MAX_MESSAGE_BYTES,
+  type McpHttpResponseFailure,
   validateMcpHttpResponse,
 } from "../providers/Utf8McpResponse.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -47,9 +49,7 @@ export class JebMcpCleanupFailure extends ProviderCleanupError {
         ),
       },
     );
-    this.bindCleanupDependencies([cleanupFailure]).bindCleanupResourceOwner(
-      cleanupFailure,
-    );
+    withDelegatedCleanupOwner(this, cleanupFailure);
   }
 }
 
@@ -75,17 +75,21 @@ export class JebMcpConnectionOwner {
   #clientClosed = false;
   #transportClosed = false;
   #disposal: Promise<void> | undefined;
-  #httpUtf8Failure: McpHttpUtf8Error | undefined;
+  #httpResponseFailure: McpHttpResponseFailure | undefined;
 
   constructor(endpoint: URL) {
     this.transport = new StreamableHTTPClientTransport(endpoint, {
       requestInit: { redirect: "error" },
       fetch: async (input, init) =>
-        validateMcpHttpResponse(await fetch(input, init), (failure) => {
-          this.#httpUtf8Failure ??= failure;
-          this.tools = undefined;
-          void this.transport.close().catch(() => undefined);
-        }),
+        validateMcpHttpResponse(
+          await fetch(input, init),
+          (failure) => {
+            this.#httpResponseFailure ??= failure;
+            this.tools = undefined;
+            void this.transport.close().catch(() => undefined);
+          },
+          { label: "JEB MCP", maxMessageBytes: MCP_HTTP_MAX_MESSAGE_BYTES },
+        ),
     });
     this.#clientResource = `${endpoint} (JEB MCP client)`;
     this.#transportResource = `${endpoint} (JEB MCP transport)`;
@@ -99,12 +103,12 @@ export class JebMcpConnectionOwner {
     return this.#disposal !== undefined;
   }
 
-  /** Attribute only the actual transport close caused by malformed response bytes. */
+  /** Attribute only the actual transport close caused by a refused response body. */
   responseFailure(cause: unknown): unknown {
-    return this.#httpUtf8Failure !== undefined &&
+    return this.#httpResponseFailure !== undefined &&
       cause instanceof SdkError &&
       cause.code === SdkErrorCode.ConnectionClosed
-      ? this.#httpUtf8Failure
+      ? this.#httpResponseFailure
       : cause;
   }
 

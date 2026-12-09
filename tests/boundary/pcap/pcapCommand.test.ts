@@ -7,6 +7,10 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { expect, it, onTestFinished, test, vi } from "vitest";
 import { phaseGate } from "../../support/lifecycleHarness.js";
+import {
+  stopTestChild,
+  stopTestOwner,
+} from "../../support/process/stopTestChild.js";
 import { runPcapCommand } from "../../../src/pcap/PcapCommand.js";
 import { Deadline } from "../../../src/domain/deadline.js";
 import * as ownership from "../../../src/process/ProcessOwnershipObservation.js";
@@ -16,8 +20,10 @@ import type { ProviderProcessSupervisor } from "../../../src/process/ProviderPro
 import {
   AnalysisCancelledError,
   AnalysisProtocolError,
-  AnalysisUnsupportedTargetError,
+  AnalysisTargetFailureError,
 } from "../../../src/domain/analysisErrorCore.js";
+import { ConfigurationError } from "../../../src/domain/configurationErrors.js";
+import { PCAP_TOOL_REMEDIATION } from "../../../src/pcap/PcapConfiguration.js";
 
 const posixIt = test.skipIf(process.platform === "win32");
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
@@ -92,7 +98,7 @@ it("preserves a failed producer when cancellation arrives during its final clean
     },
     retain: (owner) =>
       onTestFinished(async () => {
-        expect((await owner.stop()).status).not.toBe("incomplete");
+        expect((await stopTestOwner(owner)).status).not.toBe("incomplete");
       }),
   }).catch((cause: unknown) => cause);
   expect(controller.signal.aborted).toBe(true);
@@ -133,6 +139,7 @@ it.each([
       signal: controller.signal,
       launcher: async (spawn) => {
         const launched = await spawnOwnedProviderProcess(spawn);
+        onTestFinished(() => stopTestChild(launched.process));
         launched.process.stdout?.once("data", () => controller.abort(reason));
         return launched;
       },
@@ -187,7 +194,7 @@ it.skipIf(process.platform !== "darwin")(
       signal: undefined,
       retain: (owner) => {
         onTestFinished(async () => {
-          expect((await owner.stop()).status).not.toBe("incomplete");
+          expect((await stopTestOwner(owner)).status).not.toBe("incomplete");
         });
       },
     }).then(
@@ -241,6 +248,7 @@ it("returns complete stdout while retaining unresolved process cleanup", async (
     },
     retain: (owner, resources, reason) => {
       retained = { owner, resources, reason };
+      onTestFinished(() => stopTestChild(owner.launch.process));
     },
   });
   expect(output.stdout).toBe("complete producer output");
@@ -258,7 +266,7 @@ it("returns complete stdout while retaining unresolved process cleanup", async (
   expect(retained?.reason).toBe("injected cleanup uncertainty");
   if (retained === undefined) throw new Error("Cleanup owner was not retained");
   mayClean = true;
-  expect((await retained.owner.stop()).status).not.toBe("incomplete");
+  expect((await stopTestOwner(retained.owner)).status).not.toBe("incomplete");
 });
 
 it.each([
@@ -444,7 +452,7 @@ const runLimited = async (
     nativeBound: { limiter: { command: limiter, arguments: limiterArguments } },
     retain: (owner) =>
       onTestFinished(async () => {
-        await owner.stop();
+        await stopTestOwner(owner);
       }),
   }).catch((cause: unknown) => cause);
 
@@ -453,7 +461,7 @@ posixIt(
   async () => {
     const { limiter, capinfos } = await prlimitStandIn();
     const failure = await runLimited(limiter, capinfos);
-    expect(failure).toBeInstanceOf(AnalysisUnsupportedTargetError);
+    expect(failure).toBeInstanceOf(AnalysisTargetFailureError);
     expect(projectAnalysisError(failure as AnalysisError)).toMatchObject({
       code: "unsupported_target",
     });
@@ -546,3 +554,95 @@ it.each([
     ]);
   },
 );
+
+const refusedWindowsBatch = (
+  command: string,
+  environment: NodeJS.ProcessEnv,
+): Promise<unknown> =>
+  runPcapCommand({
+    platform: "win32",
+    operation: "inspect_pcap_client",
+    command,
+    arguments: ["--version"],
+    limits: { timeoutMs: 5000, maxOutputBytes: 1024 },
+    environment,
+    signal: undefined,
+    launcher: async () => {
+      throw new Error("batch refusal must not launch");
+    },
+    retain: () => {
+      throw new Error("No provider resources were acquired");
+    },
+  }).catch((cause: unknown) => cause);
+
+it("reports a Windows batch percent expansion as configuration, not a missing tool", async () => {
+  const failure = await refusedWindowsBatch("C:\\Tools\\tshark%PATH%.cmd", {
+    SYSTEMROOT: "C:\\Windows",
+    COMSPEC: "C:\\Windows\\System32\\cmd.exe",
+  });
+  expect(failure).toBeInstanceOf(ConfigurationError);
+  if (!(failure instanceof ConfigurationError)) throw failure;
+  expect(failure.message).not.toContain(PCAP_TOOL_REMEDIATION);
+  expect(failure.remediationAction ?? "").not.toContain(PCAP_TOOL_REMEDIATION);
+  expect(failure.remediationAction).toContain("percent expansions");
+  const projected = projectAnalysisError(failure);
+  expect(projected.code).toBe("configuration_invalid");
+  expect(projected.message).toContain("tshark%PATH%");
+  expect(projected.message).toContain("percent expansions");
+  expect(projected.message).not.toContain("rea doctor");
+});
+
+it("reports an unusable Windows COMSPEC as configuration, not a missing tool", async () => {
+  const failure = await refusedWindowsBatch("C:\\Tools\\tshark.cmd", {
+    SYSTEMROOT: "C:\\Windows",
+    COMSPEC: "cmd",
+  });
+  expect(failure).toBeInstanceOf(ConfigurationError);
+  if (!(failure instanceof ConfigurationError)) throw failure;
+  expect(failure.message).toContain("absolute cmd.exe path");
+  expect(failure.message).not.toContain(PCAP_TOOL_REMEDIATION);
+  expect(failure.remediationAction).toBe(
+    "Set COMSPEC to an absolute cmd.exe path.",
+  );
+  const projected = projectAnalysisError(failure);
+  expect(projected.code).toBe("configuration_invalid");
+  expect(projected.message).toContain("absolute cmd.exe path");
+  expect(projected.message).not.toContain("rea doctor");
+});
+
+it("quotes an ampersand in a Windows batch tool path and still launches it", async () => {
+  const launches: {
+    readonly command: string;
+    readonly arguments: readonly string[];
+    readonly windowsVerbatimArguments: boolean | undefined;
+  }[] = [];
+  await runPcapCommand({
+    platform: "win32",
+    operation: "inspect_pcap_client",
+    command: "C:\\Tools\\R&D\\tshark.cmd",
+    arguments: ["--version"],
+    limits: { timeoutMs: 5000, maxOutputBytes: 1024 },
+    environment: { SYSTEMROOT: "C:\\Windows" },
+    signal: undefined,
+    launcher: async (spawn) => {
+      launches.push({
+        command: spawn.command,
+        arguments: spawn.arguments,
+        windowsVerbatimArguments: spawn.windowsVerbatimArguments,
+      });
+      throw new Error("recorded launch");
+    },
+    retain: () => {
+      throw new Error("No provider resources were acquired");
+    },
+  }).catch(() => undefined);
+  expect(launches).toEqual([
+    expect.objectContaining({
+      command: "C:\\Windows\\System32\\cmd.exe",
+      windowsVerbatimArguments: true,
+    }),
+  ]);
+  expect(launches[0]?.arguments.at(-1)).toContain(
+    '"C:\\Tools\\R&D\\tshark.cmd"',
+  );
+});

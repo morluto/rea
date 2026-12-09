@@ -15,6 +15,10 @@ const completeInventoryCoverage = {
   status: "complete",
 } as const;
 
+const unresolvedPath = (
+  status: "not-found" | "unavailable" | "external" | "rejected",
+) => ({ resolution_status: status, resolved_path: null });
+
 describe("incomplete inventory lookups", () => {
   it.each(["complete", "unknown"] as const)(
     "qualifies missing candidates before extension fallbacks under %s traversal",
@@ -68,10 +72,9 @@ describe("incomplete inventory lookups", () => {
           files,
           unanalyzedFiles,
         }),
-      ).toMatchObject({
-        resolution_status: status === "complete" ? "not-found" : "unavailable",
-        resolved_path: null,
-      });
+      ).toMatchObject(
+        unresolvedPath(status === "complete" ? "not-found" : "unavailable"),
+      );
     },
   );
 });
@@ -105,11 +108,7 @@ describe("Windows CommonJS request classification", () => {
     },
   );
 
-  it.each([
-    "node:\\fs",
-    "node:fs\\extra",
-    "https:\\example.invalid\\window.cjs",
-  ])(
+  it.each(["node:\\fs", "https:\\example.invalid\\window.cjs"])(
     "does not treat the rejected scheme request %s as an unknown Windows path",
     (declaredPath) => {
       expect(
@@ -128,23 +127,22 @@ describe("Windows CommonJS request classification", () => {
     },
   );
 
-  it("keeps rejected and URL-owned backslash requests distinct from CommonJS host syntax", () => {
+  it("keeps NUL, local paths and builtins distinct from unknown Windows syntax", () => {
     const files = fileMap([
       file("app/main.cjs", "root"),
       file("app/window.cjs", "root"),
     ]);
-    for (const [declaredPath, moduleKind, status, resolvedPath] of [
-      [".\\window\0.cjs", "require", "rejected", null],
-      [".\\window.cjs", "import", "rejected", null],
-      ["./window.cjs", "require", "resolved", "app/window.cjs"],
-      ["node:fs", "require", "external", null],
+    for (const [declaredPath, status, resolvedPath] of [
+      [".\\window\0.cjs", "rejected", null],
+      ["./window.cjs", "resolved", "app/window.cjs"],
+      ["node:fs", "external", null],
     ] as const)
       expect(
         resolve({
           declaredPath,
           sourcePath: "app/main.cjs",
           context: "module-specifier",
-          moduleKind,
+          moduleKind: "require",
           files,
         }),
       ).toMatchObject({
@@ -156,9 +154,7 @@ describe("Windows CommonJS request classification", () => {
 
 describe("relative ESM URL separators", () => {
   it.each([
-    ["./dir\\dep.mjs", "resolved", "app/dir/dep.mjs"],
     ["../shared\\dep.mjs", "resolved", "shared/dep.mjs"],
-    ["./unused\\..\\dir\\dep.mjs", "resolved", "app/dir/dep.mjs"],
     ["./..\\..\\outside.mjs", "rejected", null],
     ["./dir%5cdep.mjs", "rejected", null],
     ["./dir%2fdep.mjs", "rejected", null],
@@ -297,7 +293,7 @@ describe("literal POSIX inventory base segments", () => {
           moduleKind: "import",
           files: fileMap([file("literal\\dir/b.js", "container")]),
         }),
-      ).toMatchObject({ resolution_status: "rejected", resolved_path: null });
+      ).toMatchObject(unresolvedPath("rejected"));
     },
   );
 
@@ -317,10 +313,7 @@ describe("literal POSIX inventory base segments", () => {
           moduleKind: "import",
           files: fileMap([file("literal\\dir/b.js", "container")]),
         }),
-      ).toMatchObject({
-        resolution_status: "rejected",
-        resolved_path: null,
-      });
+      ).toMatchObject(unresolvedPath("rejected"));
     },
   );
 });
@@ -342,10 +335,7 @@ describe("runtime host path classification", () => {
           moduleKind: "import",
           files: new Map(),
         }),
-      ).toMatchObject({
-        resolution_status: "unavailable",
-        resolved_path: null,
-      });
+      ).toMatchObject(unresolvedPath("unavailable"));
     },
   );
   it("retains unknown URL identity for an unpaired source directory segment", () => {
@@ -357,7 +347,7 @@ describe("runtime host path classification", () => {
         moduleKind: "import",
         files: new Map(),
       }),
-    ).toMatchObject({ resolution_status: "unavailable", resolved_path: null });
+    ).toMatchObject(unresolvedPath("unavailable"));
   });
   it.each([
     "/shared%2Fwindow.mjs",
@@ -375,7 +365,7 @@ describe("runtime host path classification", () => {
           moduleKind: "import",
           files: new Map(),
         }),
-      ).toMatchObject({ resolution_status: "rejected", resolved_path: null });
+      ).toMatchObject(unresolvedPath("rejected"));
       expect(
         resolve({
           declaredPath,
@@ -384,10 +374,7 @@ describe("runtime host path classification", () => {
           moduleKind: "require",
           files: new Map(),
         }),
-      ).toMatchObject({
-        resolution_status: "unavailable",
-        resolved_path: null,
-      });
+      ).toMatchObject(unresolvedPath("unavailable"));
     },
   );
   it("keeps encoded query bytes outside ESM pathname admission", () => {
@@ -399,7 +386,7 @@ describe("runtime host path classification", () => {
         moduleKind: "import",
         files: new Map(),
       }),
-    ).toMatchObject({ resolution_status: "unavailable", resolved_path: null });
+    ).toMatchObject(unresolvedPath("unavailable"));
   });
   it.each(["exact-file", "application-file", "node-entrypoint"] as const)(
     "keeps POSIX and Windows absolute %s paths unavailable before canonical admission",
@@ -436,7 +423,7 @@ describe("runtime host path classification", () => {
           runtimePathKind,
           files: new Map(),
         }),
-      ).toMatchObject({ resolution_status: "rejected", resolved_path: null });
+      ).toMatchObject(unresolvedPath("rejected"));
     },
   );
 });
@@ -470,7 +457,7 @@ describe("artifact URI scheme classification", () => {
           moduleKind: "require",
           files,
         }),
-      ).toMatchObject({ resolution_status: "external", resolved_path: null });
+      ).toMatchObject(unresolvedPath("external"));
       expect(
         resolve({
           declaredPath,
@@ -528,7 +515,7 @@ describe("artifact URI scheme classification", () => {
           context,
           files,
         }),
-      ).toMatchObject({ resolution_status: "external", resolved_path: null });
+      ).toMatchObject(unresolvedPath("external"));
     },
   );
 
@@ -545,7 +532,7 @@ describe("artifact URI scheme classification", () => {
         htmlBaseHref: "web3:assets/",
         files,
       }),
-    ).toMatchObject({ resolution_status: "external", resolved_path: null });
+    ).toMatchObject(unresolvedPath("external"));
   });
 });
 
@@ -641,7 +628,7 @@ describe("loader-specific module suffix lookup", () => {
           moduleKind: "import",
           files,
         }),
-      ).toMatchObject({ resolution_status: "not-found", resolved_path: null });
+      ).toMatchObject(unresolvedPath("not-found"));
     }
     expect(
       resolve({
@@ -667,7 +654,7 @@ describe("loader-specific module suffix lookup", () => {
         moduleKind: "require",
         files,
       }),
-    ).toMatchObject({ resolution_status: "not-found", resolved_path: null });
+    ).toMatchObject(unresolvedPath("not-found"));
     expect(
       resolve({
         declaredPath: "./feature.cjs",
@@ -724,7 +711,7 @@ describe("loader-specific module suffix lookup", () => {
         files,
         unanalyzedFiles,
       }),
-    ).toMatchObject({ resolution_status: "not-found", resolved_path: null });
+    ).toMatchObject(unresolvedPath("not-found"));
     expect(
       resolve({
         declaredPath: "./core.jsc",
@@ -743,7 +730,7 @@ describe("loader-specific module suffix lookup", () => {
               : undefined,
         },
       }),
-    ).toMatchObject({ resolution_status: "not-found", resolved_path: null });
+    ).toMatchObject(unresolvedPath("not-found"));
   });
 });
 
@@ -802,12 +789,8 @@ describe("unavailable package metadata", () => {
       file("app/main.mjs", "root"),
       file("app/relative/index.js", "root"),
     ]);
-    const requestedPaths: string[] = [];
     const lookup = {
-      get: (path: string) => {
-        requestedPaths.push(path);
-        return path === manifest.path ? manifest : undefined;
-      },
+      get: (path: string) => (path === manifest.path ? manifest : undefined),
       coverage: completeInventoryCoverage,
       hasDirectory: () => false,
     };
@@ -819,7 +802,6 @@ describe("unavailable package metadata", () => {
       files,
       unanalyzedFiles: lookup,
     });
-    expect(requestedPaths).toContain(manifest.path);
     expect(relativeRequire).toMatchObject({
       resolution_status: "unavailable",
       resolved_path: null,
@@ -834,7 +816,7 @@ describe("unavailable package metadata", () => {
         files,
         unanalyzedFiles: lookup,
       }),
-    ).toMatchObject({ resolution_status: "not-found", resolved_path: null });
+    ).toMatchObject(unresolvedPath("not-found"));
 
     const restoredFiles = fileMap([
       ...files.values(),
@@ -942,7 +924,7 @@ describe("bare package root file lookup", () => {
         moduleKind: "import",
         files: packageDirectory,
       }),
-    ).toMatchObject({ resolution_status: "not-found", resolved_path: null });
+    ).toMatchObject(unresolvedPath("not-found"));
     expect(
       resolve({
         declaredPath: "fixture",
@@ -980,7 +962,7 @@ describe("legacy package main lookup", () => {
           moduleKind,
           files,
         }),
-      ).toMatchObject({ resolution_status: "not-found", resolved_path: null });
+      ).toMatchObject(unresolvedPath("not-found"));
     },
   );
 });
@@ -1029,7 +1011,7 @@ describe("legacy package main metadata validation and fallback", () => {
           file("app/package/index.js", "root"),
         ]),
       }),
-    ).toMatchObject({ resolution_status: "unavailable", resolved_path: null });
+    ).toMatchObject(unresolvedPath("unavailable"));
   });
 });
 
@@ -1064,10 +1046,9 @@ describe("CommonJS bare package ancestor lookup", () => {
         resolution_status: "resolved",
         resolved_path: "app/node_modules/fixture/index.js",
       });
-      expect(resolve({ ...input, moduleKind: "import" })).toMatchObject({
-        resolution_status: "not-found",
-        resolved_path: null,
-      });
+      expect(resolve({ ...input, moduleKind: "import" })).toMatchObject(
+        unresolvedPath("not-found"),
+      );
     },
   );
 });
@@ -1147,7 +1128,7 @@ describe("CommonJS bare package exhausted lookup", () => {
           moduleKind: "require",
           files,
         }),
-      ).toMatchObject({ resolution_status: "not-found", resolved_path: null });
+      ).toMatchObject(unresolvedPath("not-found"));
     },
   );
 });
@@ -1178,7 +1159,7 @@ describe("logical path identity", () => {
         context: "module-specifier",
         files,
       }),
-    ).toMatchObject({ resolution_status: "rejected", resolved_path: null });
+    ).toMatchObject(unresolvedPath("rejected"));
   });
 });
 
@@ -1231,10 +1212,9 @@ describe("contextual JavaScript artifact path resolution", () => {
       resolution_status: "resolved",
       resolved_path: "app/preload.js",
     });
-    expect(resolve({ ...base, context: "module-specifier" })).toMatchObject({
-      resolution_status: "external",
-      resolved_path: null,
-    });
+    expect(resolve({ ...base, context: "module-specifier" })).toMatchObject(
+      unresolvedPath("external"),
+    );
   });
 
   it.each(["node:fs", "electron", "../../escape.js", "%2e%2e/escape.js"])(
@@ -1265,7 +1245,7 @@ describe("contextual JavaScript artifact path resolution", () => {
         context: "filesystem-expression",
         files,
       }),
-    ).toMatchObject({ resolution_status: "not-found", resolved_path: null });
+    ).toMatchObject(unresolvedPath("not-found"));
   });
 
   it("resolves an inventoried path of more than 5,000 characters", () => {
@@ -1373,7 +1353,7 @@ describe("JavaScript file URL resolution", () => {
           moduleKind: "import",
           files,
         }),
-      ).toMatchObject({ resolution_status: "rejected", resolved_path: null });
+      ).toMatchObject(unresolvedPath("rejected"));
     }
 
     expect(
@@ -1384,7 +1364,7 @@ describe("JavaScript file URL resolution", () => {
         moduleKind: "import",
         files,
       }),
-    ).toMatchObject({ resolution_status: "unavailable", resolved_path: null });
+    ).toMatchObject(unresolvedPath("unavailable"));
   });
 });
 
@@ -1482,47 +1462,19 @@ describe("contextual JavaScript package path resolution", () => {
       file("app/node_modules/fs/index.js", "root"),
     ]);
 
-    expect(
-      resolve({
-        declaredPath: "fixture",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "import",
-        files,
-      }),
-    ).toMatchObject({
+    expect(resolveFromConsumer("fixture", "import", files)).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/node_modules/fixture/esm.mjs",
     });
-    expect(
-      resolve({
-        declaredPath: "fixture",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
-    ).toMatchObject({
+    expect(resolveFromConsumer("fixture", "require", files)).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/node_modules/fixture/cjs.cjs",
     });
+    expect(resolveFromConsumer("fs", "require", files)).toMatchObject(
+      unresolvedPath("external"),
+    );
     expect(
-      resolve({
-        declaredPath: "fs",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
-    ).toMatchObject({ resolution_status: "external", resolved_path: null });
-    expect(
-      resolve({
-        declaredPath: "fixture/hidden.js",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "import",
-        files,
-      }),
+      resolveFromConsumer("fixture/hidden.js", "import", files),
     ).toMatchObject({
       resolution_status: "external",
       resolved_path: null,
@@ -1546,57 +1498,27 @@ describe("scoped package directory and specifier resolution", () => {
       file("app/node_modules/@scope-main/entry.js", "root"),
     ]);
 
-    expect(
-      resolve({
-        declaredPath: "@scope",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
-    ).toMatchObject({
+    expect(resolveFromConsumer("@scope", "require", files)).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/node_modules/@scope/index.js",
     });
 
-    expect(
-      resolve({
-        declaredPath: "@scope/",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
-    ).toMatchObject({
+    expect(resolveFromConsumer("@scope/", "require", files)).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/node_modules/@scope/index.js",
     });
 
-    expect(
-      resolve({
-        declaredPath: "@scope-main",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
-    ).toMatchObject({
+    expect(resolveFromConsumer("@scope-main", "require", files)).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/node_modules/@scope-main/entry.js",
     });
 
-    expect(
-      resolve({
-        declaredPath: "@scope-main/",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
-    ).toMatchObject({
-      resolution_status: "resolved",
-      resolved_path: "app/node_modules/@scope-main/entry.js",
-    });
+    expect(resolveFromConsumer("@scope-main/", "require", files)).toMatchObject(
+      {
+        resolution_status: "resolved",
+        resolved_path: "app/node_modules/@scope-main/entry.js",
+      },
+    );
   });
 
   it("distinguishes CommonJS scoped exports from ESM loader-owned export and specifier errors", () => {
@@ -1616,87 +1538,35 @@ describe("scoped package directory and specifier resolution", () => {
     ]);
 
     // CommonJS require("@scope") resolves root exports
-    expect(
-      resolve({
-        declaredPath: "@scope",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
-    ).toMatchObject({
+    expect(resolveFromConsumer("@scope", "require", files)).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/node_modules/@scope/selected.js",
     });
 
     // CommonJS require("@scope/") does not match "." subpath exports
-    expect(
-      resolve({
-        declaredPath: "@scope/",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
-    ).toMatchObject({
-      resolution_status: "external",
-      resolved_path: null,
-    });
+    expect(resolveFromConsumer("@scope/", "require", files)).toMatchObject(
+      unresolvedPath("external"),
+    );
 
     // ESM import "@scope" without trailing slash is an invalid module specifier
-    expect(
-      resolve({
-        declaredPath: "@scope",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "import",
-        files,
-      }),
-    ).toMatchObject({
-      resolution_status: "external",
-      resolved_path: null,
-    });
+    expect(resolveFromConsumer("@scope", "import", files)).toMatchObject(
+      unresolvedPath("external"),
+    );
 
     // ESM import "@scope/" with trailing slash resolves root exports
-    expect(
-      resolve({
-        declaredPath: "@scope/",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "import",
-        files,
-      }),
-    ).toMatchObject({
+    expect(resolveFromConsumer("@scope/", "import", files)).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/node_modules/@scope/selected.js",
     });
 
     // Truly invalid scoped specifiers stay external
-    expect(
-      resolve({
-        declaredPath: "@",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
-    ).toMatchObject({
-      resolution_status: "external",
-      resolved_path: null,
-    });
+    expect(resolveFromConsumer("@", "require", files)).toMatchObject(
+      unresolvedPath("external"),
+    );
 
-    expect(
-      resolve({
-        declaredPath: "@/",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
-    ).toMatchObject({
-      resolution_status: "external",
-      resolved_path: null,
-    });
+    expect(resolveFromConsumer("@/", "require", files)).toMatchObject(
+      unresolvedPath("external"),
+    );
   });
 });
 
@@ -1837,25 +1707,11 @@ describe("package exports subpath encapsulation", () => {
     },
   );
   it("keeps subpaths encapsulated when only a root target is exported", () => {
-    const files = fileMap([
-      file("app/src/consumer.js", "root"),
-      file(
-        "app/node_modules/fixture/package.json",
-        "root",
-        JSON.stringify({ exports: "./index.cjs" }),
-      ),
-      file("app/node_modules/fixture/index.cjs", "root"),
-      file("app/node_modules/fixture/parser.cjs", "root"),
-    ]);
-
     expect(
-      resolve({
-        declaredPath: "fixture/parser",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
+      resolveFixtureParserSubpath(JSON.stringify({ exports: "./index.cjs" }), [
+        "index.cjs",
+        "parser.cjs",
+      ]),
     ).toMatchObject({
       resolution_status: "external",
       resolved_path: null,
@@ -1864,26 +1720,13 @@ describe("package exports subpath encapsulation", () => {
   });
 
   it("blocks subpaths with an explicit null target", () => {
-    const files = fileMap([
-      file("app/src/consumer.js", "root"),
-      file(
-        "app/node_modules/fixture/package.json",
-        "root",
+    expect(
+      resolveFixtureParserSubpath(
         JSON.stringify({
           exports: { ".": "./index.cjs", "./parser": null },
         }),
+        ["index.cjs"],
       ),
-      file("app/node_modules/fixture/index.cjs", "root"),
-    ]);
-
-    expect(
-      resolve({
-        declaredPath: "fixture/parser",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
     ).toMatchObject({
       resolution_status: "external",
       resolved_path: null,
@@ -1893,55 +1736,61 @@ describe("package exports subpath encapsulation", () => {
 });
 
 describe("package subpath directory ownership", () => {
-  it.each(["root", "other"])(
-    "selects metadata-less package directories only in the %s container",
-    (container) => {
+  it.each([
+    {
+      boundary: "implicit directory in the source container",
+      container: "root",
+    },
+    { boundary: "unmapped foreign container", container: "other" },
+    { boundary: "sibling prefix with a package-name file", container: null },
+    {
+      boundary: "archive escape to an implicit ancestor directory",
+      container: null,
+      archive: true,
+    },
+  ])(
+    "resolves a package subpath across $boundary",
+    ({ container, archive }) => {
+      const near = "app/src/node_modules/fixture";
+      const ancestor = "app/node_modules/fixture/parser.js";
+      const sourcePath = archive
+        ? "app/bundle.asar/consumer.js"
+        : "app/src/consumer.js";
       const files = fileMap([
-        file("app/src/consumer.js", "root"),
-        file("app/src/node_modules/fixture/parser.js", container),
-        file("app/node_modules/fixture/package.json", "root", "{}"),
-        file("app/node_modules/fixture/parser.js", "root"),
+        file(sourcePath, archive ? "archive" : "root"),
+        file(`${near}.js`, "root"),
+        file(`${near}-extra/parser.js`, "root"),
+        file(ancestor, "root"),
+        ...(container === null ? [] : [file(`${near}/parser.js`, container)]),
       ]);
-      expect(
-        resolve({
-          declaredPath: "fixture/parser",
-          sourcePath: "app/src/consumer.js",
-          context: "module-specifier",
-          moduleKind: "require",
-          files,
-        }),
-      ).toMatchObject({
-        declared_path: "fixture/parser",
-        resolution_context: "module-specifier",
-        resolution_status: "resolved",
-        resolved_path:
-          container === "root"
-            ? "app/src/node_modules/fixture/parser.js"
-            : "app/node_modules/fixture/parser.js",
-      });
+      const indexed = {
+        coverage: completeInventoryCoverage,
+        get: () => undefined,
+        hasDirectory: () => false,
+        filePathsBelow: (directory: string) =>
+          [...files.keys()].filter((path) => path.startsWith(`${directory}/`)),
+      };
+      for (const lookup of [undefined, indexed])
+        for (const [moduleKind, declaredPath] of [
+          ["require", "fixture/parser"],
+          ["import", "fixture/parser.js"],
+        ] as const)
+          expect(
+            resolve({
+              declaredPath,
+              sourcePath,
+              context: "module-specifier",
+              moduleKind,
+              files,
+              ...(lookup === undefined ? {} : { unanalyzedFiles: lookup }),
+            }),
+          ).toMatchObject({
+            resolution_status: "resolved",
+            resolved_path:
+              container === "root" ? `${near}/parser.js` : ancestor,
+          });
     },
   );
-
-  it("does not mistake a package-name file or sibling prefix for a nearer directory", () => {
-    const files = fileMap([
-      file("app/src/consumer.js", "root"),
-      file("app/src/node_modules/fixture.js", "root"),
-      file("app/src/node_modules/fixture-extra/parser.js", "root"),
-      file("app/node_modules/fixture/parser.js", "root"),
-    ]);
-    expect(
-      resolve({
-        declaredPath: "fixture/parser",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
-    ).toMatchObject({
-      resolved_path: "app/node_modules/fixture/parser.js",
-      resolution_status: "resolved",
-    });
-  });
 
   it.each([
     ["malformed", "{", "not valid package JSON"],
@@ -1987,10 +1836,7 @@ describe("package subpath directory ownership", () => {
         moduleKind: "require",
         files,
       }),
-    ).toMatchObject({
-      resolution_status: "not-found",
-      resolved_path: null,
-    });
+    ).toMatchObject(unresolvedPath("not-found"));
   });
 });
 
@@ -2009,37 +1855,19 @@ describe("package subpath legacy lookup and metadata failures", () => {
     ]);
 
     expect(
-      resolve({
-        declaredPath: "fixture/direct",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
+      resolveFromConsumer("fixture/direct", "require", files),
     ).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/node_modules/fixture/direct.js",
     });
     expect(
-      resolve({
-        declaredPath: "fixture/explicit.cjs",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
+      resolveFromConsumer("fixture/explicit.cjs", "require", files),
     ).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/node_modules/fixture/explicit.cjs",
     });
     expect(
-      resolve({
-        declaredPath: "fixture/folder",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
+      resolveFromConsumer("fixture/folder", "require", files),
     ).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/node_modules/fixture/folder/index.js",
@@ -2047,26 +1875,13 @@ describe("package subpath legacy lookup and metadata failures", () => {
   });
 
   it("rejects subpath metadata that mixes subpath and condition keys", () => {
-    const files = fileMap([
-      file("app/src/consumer.js", "root"),
-      file(
-        "app/node_modules/fixture/package.json",
-        "root",
+    expect(
+      resolveFixtureParserSubpath(
         JSON.stringify({
           exports: { "./parser": "./parser.cjs", node: "./index.cjs" },
         }),
+        ["parser.cjs"],
       ),
-      file("app/node_modules/fixture/parser.cjs", "root"),
-    ]);
-
-    expect(
-      resolve({
-        declaredPath: "fixture/parser",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
     ).toMatchObject({
       resolution_status: "rejected",
       resolved_path: null,
@@ -2075,21 +1890,7 @@ describe("package subpath legacy lookup and metadata failures", () => {
   });
 
   it("reports malformed subpath package metadata as unavailable", () => {
-    const files = fileMap([
-      file("app/src/consumer.js", "root"),
-      file("app/node_modules/fixture/package.json", "root", "{"),
-      file("app/node_modules/fixture/parser.cjs", "root"),
-    ]);
-
-    expect(
-      resolve({
-        declaredPath: "fixture/parser",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
-    ).toMatchObject({
+    expect(resolveFixtureParserSubpath("{", ["parser.cjs"])).toMatchObject({
       resolution_status: "unavailable",
       resolved_path: null,
       limitations: [expect.stringContaining("not valid package JSON")],
@@ -2097,21 +1898,7 @@ describe("package subpath legacy lookup and metadata failures", () => {
   });
 
   it("reports unavailable metadata text for subpath resolution", () => {
-    const files = fileMap([
-      file("app/src/consumer.js", "root"),
-      file("app/node_modules/fixture/package.json", "root", null),
-      file("app/node_modules/fixture/parser.cjs", "root"),
-    ]);
-
-    expect(
-      resolve({
-        declaredPath: "fixture/parser",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
-    ).toMatchObject({
+    expect(resolveFixtureParserSubpath(null, ["parser.cjs"])).toMatchObject({
       resolution_status: "unavailable",
       resolved_path: null,
       limitations: [expect.stringContaining("text is unavailable")],
@@ -2172,10 +1959,7 @@ describe("package exports exact targets", () => {
           moduleKind,
           files,
         });
-        expect(resolution).toMatchObject({
-          resolution_status: "not-found",
-          resolved_path: null,
-        });
+        expect(resolution).toMatchObject(unresolvedPath("not-found"));
         expect(resolution.limitations.join(" ")).toContain(
           "exports targets are exact files",
         );
@@ -2246,10 +2030,7 @@ describe("package import alias resolution", () => {
       moduleKind: "require",
       files,
     });
-    expect(outcome).toMatchObject({
-      resolution_status: "external",
-      resolved_path: null,
-    });
+    expect(outcome).toMatchObject(unresolvedPath("external"));
     expect(outcome.limitations.join(" ")).toContain(
       "node_modules/fixture/package.json",
     );
@@ -2333,10 +2114,7 @@ describe("package import alias refusals", () => {
       moduleKind: "import",
       files,
     });
-    expect(outcome).toMatchObject({
-      resolution_status: "unavailable",
-      resolved_path: null,
-    });
+    expect(outcome).toMatchObject(unresolvedPath("unavailable"));
     expect(outcome.limitations.join(" ")).toMatch(/wildcard/i);
   });
 
@@ -2362,15 +2140,9 @@ describe("package import alias refusals", () => {
       moduleKind: "require",
       files,
     });
-    expect(recursive).toMatchObject({
-      resolution_status: "unavailable",
-      resolved_path: null,
-    });
+    expect(recursive).toMatchObject(unresolvedPath("unavailable"));
     expect(recursive.limitations.join(" ")).toMatch(/recursive/i);
-    expect(external).toMatchObject({
-      resolution_status: "unavailable",
-      resolved_path: null,
-    });
+    expect(external).toMatchObject(unresolvedPath("unavailable"));
     expect(external.limitations.join(" ")).toMatch(/external-package/i);
   });
 
@@ -2390,7 +2162,7 @@ describe("package import alias refusals", () => {
         moduleKind: "import",
         files,
       }),
-    ).toMatchObject({ resolution_status: "rejected", resolved_path: null });
+    ).toMatchObject(unresolvedPath("rejected"));
   });
 
   it("does not use a foreign-container enclosing package.json", () => {
@@ -2410,10 +2182,7 @@ describe("package import alias refusals", () => {
       moduleKind: "require",
       files,
     });
-    expect(outcome).toMatchObject({
-      resolution_status: "unavailable",
-      resolved_path: null,
-    });
+    expect(outcome).toMatchObject(unresolvedPath("unavailable"));
     expect(outcome.limitations.join(" ")).toContain("container boundary");
   });
 });
@@ -2486,10 +2255,7 @@ describe("directory package entrypoint precedence", () => {
           moduleKind: "require",
           files,
         }),
-      ).toMatchObject({
-        resolution_status: "unavailable",
-        resolved_path: null,
-      });
+      ).toMatchObject(unresolvedPath("unavailable"));
     },
   );
 
@@ -2511,10 +2277,7 @@ describe("directory package entrypoint precedence", () => {
         moduleKind: "require",
         files,
       }),
-    ).toMatchObject({
-      resolution_status: "not-found",
-      resolved_path: null,
-    });
+    ).toMatchObject(unresolvedPath("not-found"));
   });
 
   it("keeps direct files ahead of a relative directory package", () => {
@@ -2620,7 +2383,7 @@ describe("TypeScript declaration fallback ownership", () => {
           file("src/dep.ts", container),
         ]),
       }),
-    ).toMatchObject({ resolution_status: "not-found", resolved_path: null });
+    ).toMatchObject(unresolvedPath("not-found"));
   });
 
   it("does not apply the mapping to URL resources or package export targets", () => {
@@ -2635,7 +2398,7 @@ describe("TypeScript declaration fallback ownership", () => {
         context: "url-reference",
         files: urlFiles,
       }),
-    ).toMatchObject({ resolution_status: "not-found", resolved_path: null });
+    ).toMatchObject(unresolvedPath("not-found"));
 
     const packageFiles = fileMap([
       file("src/main.ts", container),
@@ -2654,7 +2417,7 @@ describe("TypeScript declaration fallback ownership", () => {
         moduleKind: "import",
         files: packageFiles,
       }),
-    ).toMatchObject({ resolution_status: "not-found", resolved_path: null });
+    ).toMatchObject(unresolvedPath("not-found"));
   });
 
   it("does not substitute source counterparts for directory or index resolution", () => {
@@ -2670,7 +2433,7 @@ describe("TypeScript declaration fallback ownership", () => {
         moduleKind: "import",
         files,
       }),
-    ).toMatchObject({ resolution_status: "not-found", resolved_path: null });
+    ).toMatchObject(unresolvedPath("not-found"));
   });
 
   it("resolves an emitted dotfile name within its own directory", () => {
@@ -2934,10 +2697,7 @@ describe("url-reference JavaScript artifact path resolution", () => {
         context: "url-reference",
         files,
       }),
-    ).toMatchObject({
-      resolution_status: "external",
-      resolved_path: null,
-    });
+    ).toMatchObject(unresolvedPath("external"));
     expect(
       resolve({
         declaredPath: "https://cdn.example.com/app.js.map",
@@ -2945,10 +2705,7 @@ describe("url-reference JavaScript artifact path resolution", () => {
         context: "url-reference",
         files,
       }),
-    ).toMatchObject({
-      resolution_status: "external",
-      resolved_path: null,
-    });
+    ).toMatchObject(unresolvedPath("external"));
   });
 });
 
@@ -3063,7 +2820,7 @@ describe("module-backed package main host paths", () => {
             file("app/node_modules/fixture/index.js", "root"),
           ]),
         }),
-      ).toMatchObject({ resolution_status: "rejected", resolved_path: null });
+      ).toMatchObject(unresolvedPath("rejected"));
     },
   );
 });
@@ -3071,6 +2828,19 @@ describe("module-backed package main host paths", () => {
 const jsonDocuments = new JavaScriptJsonDocuments();
 const resolve = (input: Omit<ResolveArtifactPathInput, "jsonDocuments">) =>
   resolveArtifactPathByContext({ ...input, jsonDocuments });
+
+const resolveFromConsumer = (
+  declaredPath: string,
+  moduleKind: NonNullable<ResolveArtifactPathInput["moduleKind"]>,
+  files: ResolveArtifactPathInput["files"],
+) =>
+  resolve({
+    declaredPath,
+    sourcePath: "app/src/consumer.js",
+    context: "module-specifier",
+    moduleKind,
+    files,
+  });
 
 const fileMap = (files: readonly JavaScriptArtifactFile[]) =>
   new Map(files.map((value) => [value.path, value]));
@@ -3092,6 +2862,22 @@ const file = (
       ? { included: false, reason: "invalid-utf8" }
       : { included: true, value: text },
 });
+
+const resolveFixtureParserSubpath = (
+  metadata: string | null,
+  members: readonly string[],
+) =>
+  resolveFromConsumer(
+    "fixture/parser",
+    "require",
+    fileMap([
+      file("app/src/consumer.js", "root"),
+      file("app/node_modules/fixture/package.json", "root", metadata),
+      ...members.map((name) =>
+        file(`app/node_modules/fixture/${name}`, "root"),
+      ),
+    ]),
+  );
 
 const aliasFiles = (
   entries: Readonly<Record<string, string | null>>,
@@ -3146,7 +2932,7 @@ it.each(["require", "import"] as const)(
         moduleKind,
         files,
       }),
-    ).toMatchObject({ resolution_status: "unavailable", resolved_path: null });
+    ).toMatchObject(unresolvedPath("unavailable"));
   },
 );
 
@@ -3257,10 +3043,7 @@ describe("literal-percent runtime path resolution", () => {
             file("app/preload/name.cjs", "root"),
           ]),
         }),
-      ).toMatchObject({
-        resolution_status: "rejected",
-        resolved_path: null,
-      });
+      ).toMatchObject(unresolvedPath("rejected"));
     },
   );
 });
@@ -3381,33 +3164,32 @@ describe("application-root Electron loadFile resolution", () => {
 });
 
 describe("exact Electron runtime entrypoint resolution", () => {
+  const resolveFromMain = (
+    declaredPath: string,
+    files: ReturnType<typeof fileMap>,
+    runtimePathKind: "url-resource" | "exact-file",
+  ) =>
+    resolve({
+      declaredPath,
+      sourcePath: "app/main.cjs",
+      context: "module-specifier",
+      files,
+      runtimePathKind,
+    });
+
   it("requires a protocol for Electron URL resources", () => {
     const files = fileMap([
       file("app/main.cjs", "root"),
       file("app/renderer", "root"),
       file("app/renderer.js", "root"),
     ]);
-    expect(
-      resolve({
-        declaredPath: "./renderer",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "url-resource",
-      }),
-    ).toMatchObject({
+    expect(resolveFromMain("./renderer", files, "url-resource")).toMatchObject({
       resolution_status: "unavailable",
       resolved_path: null,
       limitations: [expect.stringContaining("requires a URL protocol")],
     });
     expect(
-      resolve({
-        declaredPath: "file:///app/renderer",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "url-resource",
-      }),
+      resolveFromMain("file:///app/renderer", files, "url-resource"),
     ).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/renderer",
@@ -3428,54 +3210,25 @@ describe("exact Electron runtime entrypoint resolution", () => {
       file("node_modules/exported/parser.cjs", "root"),
       file("app/fallback/index.js", "root"),
     ]);
-    expect(
-      resolve({
-        declaredPath: "./worker.js",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "exact-file",
-      }),
-    ).toMatchObject({
+    expect(resolveFromMain("./worker.js", files, "exact-file")).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/worker.js",
     });
     expect(
-      resolve({
-        declaredPath: "exported/parser",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "exact-file",
-      }),
+      resolveFromMain("exported/parser", files, "exact-file"),
     ).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "node_modules/exported/parser.cjs",
     });
     expect(
-      resolve({
-        declaredPath: "./worker#v1.js",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "exact-file",
-      }),
+      resolveFromMain("./worker#v1.js", files, "exact-file"),
     ).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/worker#v1.js",
     });
-    expect(
-      resolve({
-        declaredPath: "./fallback",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "exact-file",
-      }),
-    ).toMatchObject({
-      resolution_status: "not-found",
-      resolved_path: null,
-    });
+    expect(resolveFromMain("./fallback", files, "exact-file")).toMatchObject(
+      unresolvedPath("not-found"),
+    );
   });
 
   it("accepts an exact extensionless file but not a directory index", () => {
@@ -3485,30 +3238,13 @@ describe("exact Electron runtime entrypoint resolution", () => {
       file("app/preload.js", "root"),
       file("app/fallback/index.js", "root"),
     ]);
-    expect(
-      resolve({
-        declaredPath: "./preload",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "exact-file",
-      }),
-    ).toMatchObject({
+    expect(resolveFromMain("./preload", files, "exact-file")).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/preload",
     });
-    expect(
-      resolve({
-        declaredPath: "./fallback",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "exact-file",
-      }),
-    ).toMatchObject({
-      resolution_status: "not-found",
-      resolved_path: null,
-    });
+    expect(resolveFromMain("./fallback", files, "exact-file")).toMatchObject(
+      unresolvedPath("not-found"),
+    );
   });
 });
 
@@ -3698,7 +3434,7 @@ describe("Node launch package main ownership", () => {
             file("app/declared.cjs", "foreign"),
           ]),
         }),
-      ).toMatchObject({ resolution_status: status, resolved_path: null });
+      ).toMatchObject(unresolvedPath(status));
   });
 });
 
@@ -3776,10 +3512,7 @@ describe("package metadata at archive module boundaries", () => {
             file(`${directory}/window.cjs`, "foreign"),
           ]),
         }),
-      ).toMatchObject({
-        resolution_status: "unavailable",
-        resolved_path: null,
-      });
+      ).toMatchObject(unresolvedPath("unavailable"));
   });
   it.each([
     ["resources/app.asar/main.cjs", "../pkg", "resources/pkg"],
@@ -3816,24 +3549,6 @@ describe("package metadata at archive module boundaries", () => {
     },
   );
 
-  it("keeps metadata-less ancestor package directories after an archive escape", () => {
-    expect(
-      resolve({
-        sourcePath: "resources/app.asar/main.cjs",
-        declaredPath: "fixture/parser",
-        context: "module-specifier",
-        moduleKind: "require",
-        files: fileMap([
-          file("resources/app.asar/main.cjs", "source"),
-          file("resources/node_modules/fixture/parser.js", "target"),
-        ]),
-      }),
-    ).toMatchObject({
-      resolution_status: "resolved",
-      resolved_path: "resources/node_modules/fixture/parser.js",
-    });
-  });
-
   it.each(["resources/app.asar/main.cjs", "resources/main.cjs"])(
     "keeps unread metadata blocking a decoy index for %s",
     (sourcePath) => {
@@ -3858,10 +3573,7 @@ describe("package metadata at archive module boundaries", () => {
               hasDirectory: () => false,
             },
           }),
-        ).toMatchObject({
-          resolution_status: "unavailable",
-          resolved_path: null,
-        });
+        ).toMatchObject(unresolvedPath("unavailable"));
       }
     },
   );

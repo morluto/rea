@@ -1,3 +1,4 @@
+import { javascriptDirectoryCliArguments } from "../../support/cli/javascriptApplication.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -50,13 +51,7 @@ const prepareInputs = async (cli: TestCli) => {
   await writeFile(harPath, harBytes);
   const run = cli.run.bind(cli);
   const analyzed = await run({
-    arguments: [
-      "analyze-javascript-application",
-      appPath,
-      "--artifact-format",
-      "directory",
-      "--json",
-    ],
+    arguments: javascriptDirectoryCliArguments(appPath),
   });
   expect(analyzed.exitCode, analyzed.stderr).toBe(0);
   const application = parseEvidence(analyzed.json);

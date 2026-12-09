@@ -5,69 +5,67 @@ import {
   ZipWriter,
 } from "@zip.js/zip.js";
 import { crc32 } from "node:zlib";
+import { addText } from "../domain/zip/zipTextMember.fixture.js";
 
 /** Real ZIP filename carriers and their independent, format-defined readings. */
-export const NUPKG_NAME_ENCODING_CASES = [
+const nupkgNameEncodingCases = [
   {
     encoding: "legacy",
     rawName: Buffer.from("6c69622f6e6574382e302f822e646c6c", "hex"),
     utf8: false,
     unicodePath: null,
-    name: "lib/net8.0/é.dll",
-    uncertain: true,
   },
   {
     encoding: "ascii",
     rawName: Buffer.from("lib/net8.0/demo.dll"),
     utf8: false,
     unicodePath: null,
-    name: "lib/net8.0/demo.dll",
-    uncertain: false,
   },
   {
     encoding: "utf8",
-    rawName: Buffer.from("lib/net8.0/é.dll"),
+    rawName: Buffer.from("lib/net8.0/π.dll"),
     utf8: true,
     unicodePath: null,
-    name: "lib/net8.0/é.dll",
-    uncertain: false,
   },
   {
     encoding: "unicode-path",
     rawName: Buffer.from("6c69622f6e6574382e302f822e646c6c", "hex"),
     utf8: false,
     unicodePath: "lib/net8.0/café.dll",
-    name: "lib/net8.0/café.dll",
-    uncertain: false,
   },
 ] as const;
 
-/** Inert package with an independently selected raw filename, EFS flag and Unicode Path claim. */
-export const nugetNupkgNameEncodingFixture = async (
-  input: (typeof NUPKG_NAME_ENCODING_CASES)[number],
-): Promise<Uint8Array> => {
+/** Inert ZIP members use independently selected names, EFS flags and Unicode Path extras. */
+export const nugetNupkgNameEncodingFixture = async (): Promise<Uint8Array> => {
   const writer = new ZipWriter(new Uint8ArrayWriter(), {
     encodeText: (text, type) =>
-      type === "filename" && text === "asset" ? input.rawName : undefined,
+      type === "filename"
+        ? nupkgNameEncodingCases.find(({ encoding }) => encoding === text)
+            ?.rawName
+        : undefined,
   });
-  await writer.add("Demo.Package.nuspec", new TextReader(defaultNuspec), {
-    level: 0,
-  });
-  let unicodeField: Buffer | undefined;
-  if (input.unicodePath !== null) {
-    const name = Buffer.from(input.unicodePath);
-    unicodeField = Buffer.alloc(5 + name.length);
-    unicodeField[0] = 1;
-    unicodeField.writeUInt32LE(crc32(input.rawName), 1);
-    name.copy(unicodeField, 5);
+  await addText(writer, "Demo.Package.nuspec", defaultNuspec);
+  for (const {
+    encoding,
+    rawName,
+    utf8,
+    unicodePath,
+  } of nupkgNameEncodingCases) {
+    let extraField: Map<number, Uint8Array> | undefined;
+    if (unicodePath !== null) {
+      const name = Buffer.from(unicodePath);
+      const unicodeField = Buffer.alloc(5 + name.length);
+      unicodeField[0] = 1;
+      unicodeField.writeUInt32LE(crc32(rawName), 1);
+      name.copy(unicodeField, 5);
+      extraField = new Map([[0x7075, unicodeField]]);
+    }
+    await writer.add(encoding, new TextReader("benign asset bytes"), {
+      level: 0,
+      useUnicodeFileNames: utf8,
+      ...(extraField === undefined ? {} : { extraField }),
+    });
   }
-  await writer.add("asset", new TextReader("benign asset bytes"), {
-    level: 0,
-    useUnicodeFileNames: input.utf8,
-    ...(unicodeField === undefined
-      ? {}
-      : { extraField: new Map([[0x7075, unicodeField]]) }),
-  });
   return writer.close();
 };
 
@@ -122,13 +120,12 @@ export const ungroupedNuspec = `<?xml version="1.0" encoding="utf-8"?>
 </package>
 `;
 
-const addText = async (
-  writer: ZipWriter<Uint8Array>,
-  name: string,
-  text: string,
-): Promise<void> => {
-  await writer.add(name, new TextReader(text), { level: 0 });
-};
+const addDemoDll = (writer: ZipWriter<Uint8Array>) =>
+  writer.add(
+    "lib/net8.0/Demo.dll",
+    new Uint8ArrayReader(Uint8Array.from([0x4d, 0x5a])),
+    { level: 0 },
+  );
 
 /** Inert ZIP with OPC relationships, a .nuspec, and conventional folders. */
 export const nugetNupkgFixture = async (
@@ -138,6 +135,8 @@ export const nugetNupkgFixture = async (
     readonly nuspecBytes?: Uint8Array;
     readonly nuspecName?: string;
     readonly relsTarget?: string;
+    /** Exact OPC relationships document. Overrides `relsTarget`. */
+    readonly relationships?: string;
     readonly extraMembers?: Readonly<Record<string, string>>;
     readonly includeRels?: boolean;
     readonly includeContentTypes?: boolean;
@@ -151,7 +150,7 @@ export const nugetNupkgFixture = async (
     await addText(
       writer,
       "_rels/.rels",
-      relsXml(options.relsTarget ?? `/${nuspecName}`),
+      options.relationships ?? relsXml(options.relsTarget ?? `/${nuspecName}`),
     );
   if (options.nuspecBytes === undefined)
     await addText(writer, nuspecName, options.nuspec ?? defaultNuspec);
@@ -159,11 +158,7 @@ export const nugetNupkgFixture = async (
     await writer.add(nuspecName, new Uint8ArrayReader(options.nuspecBytes), {
       level: 0,
     });
-  await writer.add(
-    "lib/net8.0/Demo.dll",
-    new Uint8ArrayReader(Uint8Array.from([0x4d, 0x5a])),
-    { level: 0 },
-  );
+  await addDemoDll(writer);
   await writer.add(
     "runtimes/win-x64/native/demo.dll",
     new Uint8ArrayReader(Uint8Array.from([0x00])),
@@ -178,11 +173,7 @@ export const nugetNupkgFixture = async (
 export const nugetNupkgMissingNuspecFixture = async (): Promise<Uint8Array> => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
   await addText(writer, "[Content_Types].xml", CONTENT_TYPES);
-  await writer.add(
-    "lib/net8.0/Demo.dll",
-    new Uint8ArrayReader(Uint8Array.from([0x4d, 0x5a])),
-    { level: 0 },
-  );
+  await addDemoDll(writer);
   return writer.close();
 };
 
@@ -192,11 +183,7 @@ export const nugetNupkgAmbiguousNuspecFixture =
     const writer = new ZipWriter(new Uint8ArrayWriter());
     await addText(writer, "First.nuspec", defaultNuspec);
     await addText(writer, "Second.nuspec", ungroupedNuspec);
-    await writer.add(
-      "lib/net8.0/Demo.dll",
-      new Uint8ArrayReader(Uint8Array.from([0x4d, 0x5a])),
-      { level: 0 },
-    );
+    await addDemoDll(writer);
     return writer.close();
   };
 

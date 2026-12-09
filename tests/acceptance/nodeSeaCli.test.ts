@@ -2,6 +2,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   buildNodeSeaBlob,
@@ -37,13 +38,7 @@ cliTest.for(["elf", "mach-o", "pe"] as const)(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("node-sea");
     expect(graph.coverage.status).toBe("complete");
     expect(
@@ -115,13 +110,7 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     expect(graph.coverage.status).toBe("complete");
     expect(
       graph.occurrences.find(
@@ -274,26 +263,42 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
+    expect(graph.manifest.root_format).toBe("node-sea");
     expect(
-      inspection.next_probes.map((probe) => probe.operation),
+      graph.occurrences.find((row) => row.logical_path === "main"),
+    ).toMatchObject({
+      artifact_kind: "javascript",
+      artifact_format: "javascript-bundle",
+      format_metadata: {
+        kind: "node-sea-entry",
+        role: "main-script",
+        source_path: "main",
+      },
+    });
+    expect(
+      inspection.next_probes.map(({ operation }) => operation),
     ).not.toContain("analyze_javascript_application");
   },
 );
 
-cliTest("rejects a malformed SEA blob through the CLI", async ({ cli }) => {
-  const root = await createTestTempDirectory("rea-sea-invalid-cli-");
-  const source = join(root, "application");
-  await writeFile(source, nodeSeaElf({ blob: Buffer.alloc(16) }));
-  const result = await cli.run({
-    arguments: ["inspect-artifact", source, "--json"],
-  });
-  expect(result.exitCode).not.toBe(0);
-  expect(result.stdout + result.stderr).toContain("Node SEA blob magic");
-});
+cliTest(
+  "falls back to outer ELF inventory with a limitation for a malformed SEA blob through the CLI",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-sea-invalid-cli-");
+    const source = join(root, "application");
+    await writeFile(source, nodeSeaElf({ blob: Buffer.alloc(16) }));
+    const result = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    const { graph } = readArtifactInspection(result);
+    expect(graph.manifest.root_format).toBe("elf");
+    expect(graph.limitations).toContainEqual(
+      expect.stringMatching(/Node SEA recognition remains unknown/iu),
+    );
+    expect(graph.limitations).toContainEqual(expect.stringMatching(/magic/iu));
+  },
+);
 
 cliTest(
   "refuses an empty-body SEA asset table over its record bound",
@@ -316,8 +321,8 @@ cliTest(
     });
     expect(result.exitCode).not.toBe(0);
     expect(result.json).toMatchObject({
-      code: "truncated",
-      retryable: true,
+      code: "resource_constraint",
+      retryable: false,
       details: {
         reason: "limit",
         boundary: "capacity",

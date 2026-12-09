@@ -1,10 +1,8 @@
 import type { z } from "zod";
 
 import { cliCommandFor } from "../contracts/cliCommandNames.js";
-import type {
-  ContractCliDescription,
-  ContractCliDocumentDescription,
-} from "./contractCliDescription.js";
+import type { ContractCliDocumentDescription } from "./contractCliDocumentDescription.js";
+import type { ContractCliDescription } from "./contractCliDescriptionTypes.js";
 import type { CliInstance } from "./types.js";
 import { optionFlagName } from "./optionFields.js";
 
@@ -36,8 +34,12 @@ export interface CliCommandRunContext<
 > {
   readonly args: Inputs<Args>;
   readonly options: Inputs<Options>;
-  /** The caller chose an output format (`--format` or `--json`). */
-  readonly formatExplicit: boolean;
+  /**
+   * The caller asked for the result document (`--format`, `--json`,
+   * `--full-output`, or `--token-count`), so it is written even on a terminal
+   * and the command must not also render its own terminal presentation.
+   */
+  readonly structuredOutput: boolean;
 }
 
 /** A command as its registrar defines it. */
@@ -86,7 +88,12 @@ export interface CliCommandEntry {
   readonly source: CliCommandSource;
 }
 
-const registries = new WeakMap<CliInstance, CliCommandEntry[]>();
+interface CliRegistry {
+  readonly entries: CliCommandEntry[];
+  readonly byName: Map<string, CliCommandEntry>;
+}
+
+const registries = new WeakMap<CliInstance, CliRegistry>();
 
 /**
  * Register one command: record it in REA's command table, in registration
@@ -104,28 +111,33 @@ export const registerCliCommand = <
     readonly source?: CliCommandSource;
   } = {},
 ): void => {
-  const entries = registries.get(cli) ?? [];
-  if (entries.some((entry) => entry.name === name))
+  let registry = registries.get(cli);
+  if (registry === undefined) {
+    registry = { entries: [], byName: new Map() };
+    registries.set(cli, registry);
+  }
+  if (registry.byName.has(name))
     throw new Error(`CLI command ${name} is registered twice`);
-  entries.push({
+  const entry: CliCommandEntry = {
     name,
     definition: definition as CliCommandEntry["definition"],
     operations: registration.operations ?? [],
     source: registration.source ?? { kind: "host" },
-  });
-  registries.set(cli, entries);
+  };
+  registry.entries.push(entry);
+  operationCommandIndexes.delete(registry.entries);
+  registry.byName.set(name, entry);
 };
 
 /** Commands registered on this CLI, in registration order. */
 export const cliCommands = (cli: CliInstance): readonly CliCommandEntry[] =>
-  registries.get(cli) ?? [];
+  registries.get(cli)?.entries ?? [];
 
 /** Resolve a command identity from the same records the dispatcher serves. */
 export const cliCommand = (
   cli: CliInstance,
   name: string,
-): CliCommandEntry | undefined =>
-  cliCommands(cli).find((entry) => entry.name === name);
+): CliCommandEntry | undefined => registries.get(cli)?.byName.get(name);
 
 /**
  * The operations one contract description runs: its own contract, the
@@ -182,24 +194,64 @@ export const commandOwnOperations = (
   entry: CliCommandEntry,
 ): readonly CliCommandOperation[] => {
   const { source, operations } = entry;
-  if (source.kind === "contract") {
-    const opening = source.description.sessionTarget?.opening;
-    const targetSource = source.description.evidenceTargets?.source;
-    return operations.filter(
-      ({ name }) => name !== opening && name !== targetSource,
-    );
-  }
+  if (source.kind === "host") return operations;
   if (source.kind === "routed") {
     const own = new Set<string>(
       source.descriptions.map((description) => description.contract.name),
     );
     return operations.filter(({ name }) => own.has(name));
   }
-  if (source.kind === "document") {
-    const opening = source.description.sessionTarget?.opening;
-    return operations.filter(({ name }) => name !== opening);
+  const opening = source.description.sessionTarget?.opening;
+  const targetSource =
+    source.kind === "contract"
+      ? source.description.evidenceTargets?.source
+      : undefined;
+  return operations.filter(
+    ({ name }) => name !== opening && name !== targetSource,
+  );
+};
+
+interface OperationCommandIndex {
+  readonly canonical: ReadonlyMap<string, string>;
+  readonly contractPrimary: ReadonlyMap<string, string>;
+  readonly contractSecondary: ReadonlyMap<string, string>;
+  readonly otherMatch: ReadonlyMap<string, string>;
+}
+
+const operationCommandIndexes = new WeakMap<
+  readonly CliCommandEntry[],
+  OperationCommandIndex
+>();
+
+const getOperationCommandIndex = (
+  entries: readonly CliCommandEntry[],
+): OperationCommandIndex => {
+  let cached = operationCommandIndexes.get(entries);
+  if (cached !== undefined) return cached;
+  const canonical = new Map<string, string>();
+  const contractPrimary = new Map<string, string>();
+  const contractSecondary = new Map<string, string>();
+  const otherMatch = new Map<string, string>();
+  for (const entry of entries) {
+    const own = commandOwnOperations(entry);
+    const primaryName = own[0]?.name;
+    for (const { name: opName, selector } of own) {
+      const command =
+        selector === undefined ? entry.name : `${entry.name} ${selector}`;
+      if (entry.name === cliCommandFor(opName) && !canonical.has(opName))
+        canonical.set(opName, command);
+      const tier =
+        entry.source.kind !== "contract"
+          ? otherMatch
+          : primaryName === opName
+            ? contractPrimary
+            : contractSecondary;
+      if (!tier.has(opName)) tier.set(opName, command);
+    }
   }
-  return operations;
+  cached = { canonical, contractPrimary, contractSecondary, otherMatch };
+  operationCommandIndexes.set(entries, cached);
+  return cached;
 };
 
 /**
@@ -215,31 +267,18 @@ export const cliCommandForOperation = (
   cliName: string,
   recordedCommands?: Readonly<Record<string, string>>,
 ): string | undefined => {
+  const index = getOperationCommandIndex(entries);
+  const direct = index.canonical.get(operation);
+  if (direct !== undefined) return `${cliName} ${direct}`;
   const canonical = cliCommandFor(operation);
-  let contractPrimary: string | undefined;
-  let contractSecondary: string | undefined;
-  let otherMatch: string | undefined;
-  for (const entry of entries) {
-    const own = commandOwnOperations(entry);
-    const matched = own.find(({ name }) => name === operation);
-    if (matched === undefined) continue;
-    const command =
-      matched.selector === undefined
-        ? entry.name
-        : `${entry.name} ${matched.selector}`;
-    if (entry.name === canonical) return `${cliName} ${command}`;
-    if (entry.source.kind === "contract") {
-      if (own[0]?.name === operation) contractPrimary ??= command;
-      else contractSecondary ??= command;
-    } else {
-      otherMatch ??= command;
-    }
-  }
   if (
     recordedCommands !== undefined &&
     Object.hasOwn(recordedCommands, canonical)
   )
     return `${cliName} ${canonical}`;
-  const selected = contractPrimary ?? contractSecondary ?? otherMatch;
+  const selected =
+    index.contractPrimary.get(operation) ??
+    index.contractSecondary.get(operation) ??
+    index.otherMatch.get(operation);
   return selected === undefined ? undefined : `${cliName} ${selected}`;
 };

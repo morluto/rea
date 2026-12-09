@@ -43,6 +43,16 @@ export interface LocatedJavaScriptFinding<Value> {
   readonly value: Value;
 }
 
+export type JavaScriptCallLike =
+  | t.CallExpression
+  | t.OptionalCallExpression
+  | t.NewExpression;
+
+interface PendingNamedCall {
+  readonly node: JavaScriptCallLike;
+  readonly name: string;
+}
+
 /** Mutable collections used during one inert AST traversal. */
 export interface JavaScriptAnalysisAccumulator {
   readonly pendingBundlerExports: {
@@ -52,31 +62,15 @@ export interface JavaScriptAnalysisAccumulator {
   }[];
   /** Factory parameter defaults the bundler calling convention never runs. */
   readonly unusedFactoryDefaults: Set<t.Node>;
-  readonly pendingModuleRequireCalls: (
-    | t.CallExpression
-    | t.OptionalCallExpression
-    | t.NewExpression
-  )[];
+  readonly pendingModuleRequireCalls: JavaScriptCallLike[];
   readonly appPathChanges: LocatedJavaScriptFinding<ElectronAppPathChangeFinding>[];
   electronCallPaths?: readonly ElectronCallPath[];
   electronCallPathLimits?: Set<"wrapper_visits" | "wrapper_depth">;
   readonly references: LocatedJavaScriptFinding<JavaScriptStaticReference>[];
   readonly endpoints: LocatedJavaScriptFinding<JavaScriptStaticEndpoint>[];
   /** Target and receiver identities awaiting the shared mutation index. */
-  readonly pendingNetworkCalls: {
-    readonly node:
-      | t.CallExpression
-      | t.OptionalCallExpression
-      | t.NewExpression;
-    readonly name: string;
-  }[];
-  readonly pendingSqliteCalls: {
-    readonly node:
-      | t.CallExpression
-      | t.OptionalCallExpression
-      | t.NewExpression;
-    readonly name: string;
-  }[];
+  readonly pendingNetworkCalls: PendingNamedCall[];
+  readonly pendingSqliteCalls: PendingNamedCall[];
   readonly storage: LocatedJavaScriptFinding<JavaScriptStaticStorage>[];
   readonly roles: LocatedJavaScriptFinding<JavaScriptRolePath>[];
   readonly sourceMaps: JavaScriptStaticAnalysis["source_map_urls"][number][];
@@ -88,6 +82,7 @@ export interface JavaScriptAnalysisAccumulator {
   }[];
   readonly contextBridgeApis: LocatedJavaScriptFinding<ElectronContextBridgeFinding>[];
   readonly ipc: LocatedJavaScriptFinding<ElectronIpcFinding>[];
+  readonly pendingIpcChannels: Map<number, t.Node>;
   readonly senderValidations: LocatedJavaScriptFinding<ElectronSenderValidationFinding>[];
   readonly utilityProcesses: LocatedJavaScriptFinding<ElectronUtilityProcessFinding>[];
   readonly nativeAddonBindings: LocatedJavaScriptFinding<ElectronNativeAddonBindingFinding>[];
@@ -202,6 +197,7 @@ export const createJavaScriptAnalysisAccumulator = (
   pendingBrowserWindows: [],
   contextBridgeApis: [],
   ipc: [],
+  pendingIpcChannels: new Map(),
   senderValidations: [],
   utilityProcesses: [],
   nativeAddonBindings: [],

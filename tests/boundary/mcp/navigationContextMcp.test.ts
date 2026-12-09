@@ -8,6 +8,7 @@ import { observed } from "../../fixtures/analysisExecution.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 
 const navigate = async (
   selection: Readonly<Record<string, unknown>>,
@@ -27,10 +28,7 @@ const navigate = async (
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    await client.callTool({
-      name: "open_binary",
-      arguments: { path: process.execPath },
-    });
+    await callOk(client, "open_binary", { path: process.execPath });
     return (await client.callTool({
       name: "get_navigation_context",
       arguments: {},

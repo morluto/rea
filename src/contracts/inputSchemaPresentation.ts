@@ -11,7 +11,17 @@ import {
   schemaChildren,
   schemaMaps,
   schemaPointerSteps,
+  setOwnSchemaProperty,
 } from "./jsonSchemaKeywords.js";
+
+/**
+ * A fallback description for a property that has none, from its name and its
+ * own schema, or undefined.
+ */
+export type PropertyDescriber = (
+  property: string,
+  schema: Readonly<Record<string, unknown>>,
+) => string | undefined;
 
 const referencedDescription = (
   references: JsonSchemaReferences,
@@ -38,62 +48,48 @@ const referencedDescription = (
 };
 
 const describeSchema = (
-  schema: unknown,
+  root: unknown,
   references: JsonSchemaReferences,
-  inherited: JsonSchemaScope | undefined,
-  describeProperty: (property: string) => string | undefined,
-  propertyDescription?: string,
+  describeProperty: PropertyDescriber,
 ): unknown => {
-  if (!isObject(schema)) return schema;
-  const scope = references.enter(schema, inherited);
-  const described = Object.fromEntries(
-    Object.entries(schema).map(([key, value]) => {
-      if (schemaMaps.has(key) && isObject(value))
-        return [
-          key,
-          Object.fromEntries(
-            Object.entries(value).map(([name, child]) => {
-              const description =
-                key === "properties" && isObject(child)
-                  ? (referencedDescription(references, child, scope) ??
-                    describeProperty(name))
-                  : undefined;
-              return [
-                name,
-                describeSchema(
-                  child,
-                  references,
-                  scope,
-                  describeProperty,
-                  description,
-                ),
-              ];
-            }),
-          ),
-        ];
-      if (schemaArrays.has(key) && Array.isArray(value))
-        return [
-          key,
-          value.map((child) =>
-            describeSchema(child, references, scope, describeProperty),
-          ),
-        ];
-      if (schemaChildren.has(key))
-        return [
-          key,
-          Array.isArray(value)
-            ? value.map((child) =>
-                describeSchema(child, references, scope, describeProperty),
-              )
-            : describeSchema(value, references, scope, describeProperty),
-        ];
-      // Annotation values and literal const/enum data are not schemas.
-      return [key, value];
-    }),
-  );
-  return propertyDescription === undefined
-    ? described
-    : { ...described, description: propertyDescription };
+  const visit = (
+    schema: unknown,
+    inherited: JsonSchemaScope | undefined,
+    propertyDescription?: string,
+  ): unknown => {
+    if (!isObject(schema)) return schema;
+    const scope = references.enter(schema, inherited);
+    const described = Object.fromEntries(
+      Object.entries(schema).map(([key, value]) => {
+        if (schemaMaps.has(key) && isObject(value))
+          return [
+            key,
+            Object.fromEntries(
+              Object.entries(value).map(([name, child]) => {
+                const description =
+                  key === "properties" && isObject(child)
+                    ? (referencedDescription(references, child, scope) ??
+                      describeProperty(name, child))
+                    : undefined;
+                return [name, visit(child, scope, description)];
+              }),
+            ),
+          ];
+        if (
+          Array.isArray(value) &&
+          (schemaArrays.has(key) || schemaChildren.has(key))
+        )
+          return [key, value.map((child) => visit(child, scope))];
+        if (schemaChildren.has(key)) return [key, visit(value, scope)];
+        // Annotation values and literal const/enum data are not schemas.
+        return [key, value];
+      }),
+    );
+    return propertyDescription === undefined
+      ? described
+      : { ...described, description: propertyDescription };
+  };
+  return visit(root, references.rootScope);
 };
 
 const objectBranch = (
@@ -137,20 +133,76 @@ const sharedRequiredProperties = (
   branches: readonly Readonly<Record<string, unknown>>[],
 ): readonly string[] => {
   const [first = [], ...others] = branches.map(requiredProperties);
-  return first.filter((name) => others.every((names) => names.includes(name)));
+  if (first.length === 0 || others.length === 0) return first;
+  const otherSets = others.map((names) => new Set(names));
+  return first.filter((name) => otherSets.every((names) => names.has(name)));
 };
 
-const inputGroup = (branch: Readonly<Record<string, unknown>>): string => {
+const inputGroup = (
+  branch: Readonly<Record<string, unknown>>,
+  selectorValues: ReadonlyMap<string, string> = new Map(),
+): string => {
   const required = requiredProperties(branch);
+  const requiredSet = new Set(required);
   const optional = Object.keys(branch.properties ?? {})
-    .filter((name) => !required.includes(name))
+    .filter((name) => !requiredSet.has(name))
     .map((name) => `[${name}]`);
-  return [...required, ...optional].join(" + ");
+  return [
+    ...required.map((name) => {
+      const values = selectorValues.get(name);
+      return values === undefined ? name : `${name}=${values}`;
+    }),
+    ...optional,
+  ].join(" + ");
 };
 
-const isObjectKeyword = (key: string) => schemaMaps.has(key);
-const isArrayKeyword = (key: string) => schemaArrays.has(key);
-const isChildKeyword = (key: string) => schemaChildren.has(key);
+/** The literal values a property schema admits, when it admits only literals. */
+const literalValues = (
+  branch: Readonly<Record<string, unknown>>,
+  name: string,
+): readonly unknown[] | undefined => {
+  const schema = isObject(branch.properties)
+    ? branch.properties[name]
+    : undefined;
+  if (!isObject(schema)) return undefined;
+  if (Object.hasOwn(schema, "const")) return [schema.const];
+  return Array.isArray(schema.enum) ? schema.enum : undefined;
+};
+
+/**
+ * State each input group, naming the values of every required literal
+ * property, such as `operation`, that selects between the groups. Without the
+ * values a caller sees which fields a group has but not which choice opens it.
+ */
+const inputGroups = (
+  branches: readonly Readonly<Record<string, unknown>>[],
+  required: readonly string[],
+): readonly string[] => {
+  const shapes = branches.map((branch) => inputGroup(branch));
+  const distinct = [...new Set(shapes)];
+  if (distinct.length < 2) return distinct;
+  const selectors = required.filter((name) =>
+    branches.every((branch) => literalValues(branch, name) !== undefined),
+  );
+  return distinct.map((shape) => {
+    const members = branches.filter((_, index) => shapes[index] === shape);
+    const values = new Map(
+      selectors.map((name) => [
+        name,
+        [
+          ...new Set(
+            members.flatMap((branch) =>
+              (literalValues(branch, name) ?? []).map((value) =>
+                typeof value === "string" ? value : JSON.stringify(value),
+              ),
+            ),
+          ),
+        ].join("|"),
+      ]),
+    );
+    return inputGroup(members[0] ?? {}, values);
+  });
+};
 
 /**
  * Remove every instance default below a schema, not only the one this keyword
@@ -164,47 +216,48 @@ const omitNestedDefaults = (
   kept: ReadonlySet<string> = new Set(),
   path: readonly string[] = [],
 ): unknown => {
+  const trackPaths = kept.size > 0;
   if (Array.isArray(schema))
     return schema.map((child, index) =>
-      omitNestedDefaults(child, kept, [...path, String(index)]),
+      omitNestedDefaults(
+        child,
+        kept,
+        trackPaths ? [...path, String(index)] : path,
+      ),
     );
   if (!isObject(schema)) return schema;
-  return Object.fromEntries(
-    Object.entries(schema).flatMap(([key, value]) => {
-      const childPath = [...path, key];
-      if (kept.has(JSON.stringify(childPath))) return [[key, value]];
-      if (key === "default") return [];
-      return [
-        [
-          key,
-          isObjectKeyword(key) && isObject(value)
-            ? Object.fromEntries(
-                Object.entries(value).map(([name, child]) => [
-                  name,
-                  omitNestedDefaults(child, kept, [...childPath, name]),
-                ]),
-              )
-            : isArrayKeyword(key) && Array.isArray(value)
-              ? value.map((child, index) =>
-                  omitNestedDefaults(child, kept, [
-                    ...childPath,
-                    String(index),
-                  ]),
-                )
-              : isChildKeyword(key)
-                ? Array.isArray(value)
-                  ? value.map((child, index) =>
-                      omitNestedDefaults(child, kept, [
-                        ...childPath,
-                        String(index),
-                      ]),
-                    )
-                  : omitNestedDefaults(value, kept, childPath)
-                : value,
-        ],
-      ];
-    }),
-  );
+  const output: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    const childPath = trackPaths ? [...path, key] : path;
+    if (trackPaths && kept.has(JSON.stringify(childPath))) {
+      setOwnSchemaProperty(output, key, value);
+      continue;
+    }
+    if (key === "default") continue;
+    let projected = value;
+    if (schemaMaps.has(key) && isObject(value)) {
+      const mapped: Record<string, unknown> = {};
+      for (const [name, child] of Object.entries(value)) {
+        setOwnSchemaProperty(
+          mapped,
+          name,
+          omitNestedDefaults(
+            child,
+            kept,
+            trackPaths ? [...childPath, name] : path,
+          ),
+        );
+      }
+      projected = mapped;
+    } else if (
+      (schemaArrays.has(key) && Array.isArray(value)) ||
+      schemaChildren.has(key)
+    ) {
+      projected = omitNestedDefaults(value, kept, childPath);
+    }
+    setOwnSchemaProperty(output, key, projected);
+  }
+  return output;
 };
 
 /** Every path into a `default` that a reference inside `schema` targets. */
@@ -311,7 +364,7 @@ const flattenRootObjectUnion = (
     ...branches.map((branch) => requiredProperties(branch).length),
   );
   // Groups that differ only in property values add no caller guidance.
-  const groups = [...new Set(branches.map(inputGroup))];
+  const groups = inputGroups(branches, required);
   const description = [
     typeof rest.description === "string" ? rest.description : undefined,
     groups.length > 1
@@ -450,7 +503,7 @@ const presentDiscriminatedRoot = (
  */
 export const presentInputJsonSchema = (
   root: Record<string, unknown>,
-  describeProperty: (property: string) => string | undefined,
+  describeProperty: PropertyDescriber,
   annotations: Pick<SchemaAnnotations, "rootDiscriminator"> = {},
 ): Record<string, unknown> => {
   const flattened = presentDiscriminatedRoot(
@@ -458,11 +511,6 @@ export const presentInputJsonSchema = (
     annotations.rootDiscriminator,
   );
   const references = new JsonSchemaReferences(flattened);
-  const described = describeSchema(
-    flattened,
-    references,
-    references.rootScope,
-    describeProperty,
-  );
+  const described = describeSchema(flattened, references, describeProperty);
   return isObject(described) ? { ...described } : flattened;
 };

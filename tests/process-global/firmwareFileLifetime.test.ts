@@ -947,6 +947,7 @@ it("waits through selected-range snapshot finalization when shutdown starts duri
       length: 4,
       sha256: createHash("sha256").update("irmw").digest("hex"),
     });
+    expect(fault.handles.length).toBeGreaterThan(0);
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   } finally {
     sourceClose.release();
@@ -997,14 +998,7 @@ it.each(["source-first", "tree-first"])(
     const path = join(fixture.context.workspacePath, "payload.bin");
     const bytes = Buffer.from("published bytes");
     await writeFile(path, bytes);
-    const hash = fixture.context.files.hash.bind(fixture.context.files);
-    vi.spyOn(fixture.context.files, "hash").mockImplementation(
-      async (...args) => {
-        const digest = await hash(...args);
-        fault.selected = "payload.bin";
-        return digest;
-      },
-    );
+    fault.selected = "payload.bin";
     const error = await publishFirmwareExtraction({
       ...fixture.context,
       entries: [
@@ -1029,6 +1023,7 @@ it.each(["source-first", "tree-first"])(
     await fixture.context.files.close();
     await Promise.all(fixture.retained.map((lease) => lease.release()));
     expect(error.cleanupIncomplete).toBe(false);
+    expect(fault.handles.length).toBeGreaterThan(0);
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   },
 );

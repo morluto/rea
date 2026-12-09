@@ -19,6 +19,7 @@ import {
 import {
   PROVIDER_FAILURE_STAGES,
   PROVIDER_OPERATION_STATES,
+  PROVIDER_REQUEST_CALLER_STATES,
   PROVIDER_RETRY_ACTIONS,
 } from "../domain/providerOperationHealth.js";
 import {
@@ -256,7 +257,7 @@ export const analysisActivity = z.object({
           request_id: z.int().min(1),
           operation: z.string().min(1),
           elapsed_ms: z.int().min(0),
-          caller_state: z.enum(["waiting", "cancelled"]),
+          caller_state: z.enum(PROVIDER_REQUEST_CALLER_STATES),
         })
         .nullable(),
       queued_requests: z.int().min(0),
@@ -403,20 +404,17 @@ export const analysisProviderCandidateSummary = z.strictObject({
   ),
 });
 
-const clientFeatureNameSchema = z.enum([
-  "elicitation_form",
-  "elicitation_url",
-  "roots",
-  "sampling",
-]);
+const clientFeatureAvailability = () =>
+  z.object({
+    elicitation_form: z.boolean(),
+    elicitation_url: z.boolean(),
+    roots: z.boolean(),
+    sampling: z.boolean(),
+  });
 
 /** Negotiated MCP client features that affect REA workflow availability. */
-export const clientFeatureAvailabilitySchema = z.object({
-  elicitation_form: z.boolean(),
-  elicitation_url: z.boolean(),
-  roots: z.boolean(),
-  sampling: z.boolean(),
-});
+export const clientFeatureAvailabilitySchema = clientFeatureAvailability();
+const clientFeatureNameSchema = clientFeatureAvailabilitySchema.keyof();
 export type ClientFeatureAvailability = z.infer<
   typeof clientFeatureAvailabilitySchema
 >;
@@ -604,28 +602,30 @@ export function expandToolAvailability(
           group.client_requirements ?? inventory.client_requirements,
       })),
     );
-  return inventory.groups.flatMap((group) =>
-    group.names.map((name) =>
+  return inventory.groups.flatMap((group) => {
+    const effectSet = new Set(group.effects);
+    const annotationSet = new Set(group.annotations);
+    const effects = Object.fromEntries(
+      TOOL_EFFECT_NAMES.map((effect) => [effect, effectSet.has(effect)]),
+    );
+    const annotations = Object.fromEntries(
+      TOOL_ANNOTATION_NAMES.map((annotation) => [
+        annotation,
+        annotationSet.has(annotation),
+      ]),
+    );
+    const client_requirements =
+      group.client_requirements ?? inventory.client_requirements;
+    return group.names.map((name) =>
       toolAvailability.parse({
         ...group,
         name,
-        client_requirements:
-          group.client_requirements ?? inventory.client_requirements,
-        effects: Object.fromEntries(
-          TOOL_EFFECT_NAMES.map((effect) => [
-            effect,
-            group.effects.includes(effect),
-          ]),
-        ),
-        annotations: Object.fromEntries(
-          TOOL_ANNOTATION_NAMES.map((annotation) => [
-            annotation,
-            group.annotations.includes(annotation),
-          ]),
-        ),
+        client_requirements,
+        effects,
+        annotations,
       }),
-    ),
-  );
+    );
+  });
 }
 
 /** Session status facts shared by every detail level and session kind. */
@@ -654,13 +654,11 @@ export const sessionProviderFacts = z
         analysis_profile: analysisProfileSchema,
         release_verification: providerReleaseVerificationSchema.optional(),
       })
+      .describe(
+        "Binding for the active target. Fresh matching Hopper, Ghidra, IDA and Kuna observations retain this selection as provider_selection. Historical and replayed Evidence preserve their original metadata, including absence; REA-derived and other provider records are not attributed to this binding.",
+      )
       .nullable(),
-    client_features: z.object({
-      elicitation_form: z.boolean(),
-      elicitation_url: z.boolean(),
-      roots: z.boolean(),
-      sampling: z.boolean(),
-    }),
+    client_features: clientFeatureAvailability(),
     server_identity: z.object({
       package: z.object({
         name: z.string(),

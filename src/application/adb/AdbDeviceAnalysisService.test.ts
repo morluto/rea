@@ -1,3 +1,6 @@
+import { availableFixtureProvider } from "../../../tests/fixtures/analysisExecution.js";
+import type { RequestAnalysisPort } from "../../ports/AnalysisProvider.js";
+import type { AdbRequest } from "../../domain/adb/adbDeviceAnalysis.js";
 import { chmod, readFile } from "node:fs/promises";
 import { expect, it, onTestFinished } from "vitest";
 import {
@@ -7,7 +10,6 @@ import {
 import { AdbProvider } from "../../adb/AdbProvider.js";
 
 import { AdbDeviceAnalysisService } from "./AdbDeviceAnalysisService.js";
-import type { AdbDeviceAnalysisPort } from "./AdbDeviceAnalysisPort.js";
 import { createAnalysisExecution } from "../../ports/AnalysisProvider.js";
 import {
   AnalysisCancelledError,
@@ -32,7 +34,7 @@ const execution = createAnalysisExecution(
   identity,
 );
 
-const refusedPort: AdbDeviceAnalysisPort = {
+const refusedPort: RequestAnalysisPort<AdbRequest> = {
   async inspectAvailability() {
     throw new Error("must not probe");
   },
@@ -104,10 +106,8 @@ it("rejects an unknown operation before any effect", async () => {
 });
 
 it("composes observed Evidence with the caller parameters inline", async () => {
-  const port: AdbDeviceAnalysisPort = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+  const port: RequestAnalysisPort<AdbRequest> = {
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute(request) {
       expect(request).toEqual({
@@ -169,7 +169,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
     const provider = new AdbProvider({ environment: { REA_ADB_PATH: binary } });
     onTestFinished(() => provider.close());
     const controller = new AbortController();
-    const port: AdbDeviceAnalysisPort = {
+    const port: RequestAnalysisPort<AdbRequest> = {
       inspectAvailability: provider.inspectAvailability.bind(provider),
       close: provider.close.bind(provider),
       async execute(request, options) {

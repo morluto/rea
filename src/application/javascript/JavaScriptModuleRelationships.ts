@@ -331,13 +331,14 @@ const resolveModuleTarget = (
   origin: JavaScriptModuleOrigin,
 ): ResolvedModuleTarget => {
   const specifier = origin.specifier;
+  let resolution: ArtifactPathResolution;
   if (
     input.link.loaderAuthority === "candidate" ||
     origin.loaderAuthority === "candidate"
   ) {
     // The syntax retains a possible dependency, but an unproven wrapper
     // cannot establish the loader or its lookup base.
-    const resolution: ArtifactPathResolution = {
+    resolution = {
       declared_path: specifier,
       resolution_context: "module-specifier",
       resolution_status: "unavailable",
@@ -346,32 +347,24 @@ const resolveModuleTarget = (
         "The module loader is unknown, so this dependency cannot be resolved against the source file.",
       ],
     };
-    return {
-      node: unresolvedModuleNode(input, specifier, resolution),
-      path: null,
-      file: null,
-      jsonStatus: null,
-      status: resolution.resolution_status,
-      limitations: resolution.limitations,
-      resolution,
-    };
+  } else {
+    resolution = resolveArtifactPathByContext({
+      declaredPath: specifier,
+      sourcePath: input.file.path,
+      context: "module-specifier",
+      files: input.context.filesByPath,
+      jsonDocuments: input.context.analysis.jsonDocuments,
+      directoryPaths: input.context.directoryPaths,
+      unanalyzedFiles: input.context.unanalyzedFiles,
+      moduleKind: moduleResolutionModeForJavaScriptReference(
+        input.file.path,
+        input.link.kind === "require" || input.link.kind === "commonjs-export"
+          ? "require"
+          : "static-import",
+        input.link.resolutionMode,
+      ),
+    });
   }
-  const resolution = resolveArtifactPathByContext({
-    declaredPath: specifier,
-    sourcePath: input.file.path,
-    context: "module-specifier",
-    files: input.context.filesByPath,
-    jsonDocuments: input.context.analysis.jsonDocuments,
-    directoryPaths: input.context.directoryPaths,
-    unanalyzedFiles: input.context.unanalyzedFiles,
-    moduleKind: moduleResolutionModeForJavaScriptReference(
-      input.file.path,
-      input.link.kind === "require" || input.link.kind === "commonjs-export"
-        ? "require"
-        : "static-import",
-      input.link.resolutionMode,
-    ),
-  });
   if (resolution.resolution_status !== "resolved")
     return {
       node: unresolvedModuleNode(input, specifier, resolution),
@@ -553,21 +546,19 @@ const moduleFormat = (
   if (hasCaseVariantJavaScriptLoaderSuffix(path)) return "unknown";
   const extension = posix.extname(path).toLowerCase();
   if (extension === ".ts" || extension === ".tsx") return "unknown";
-  const esm = ir.moduleLinks.some(({ kind }) =>
-    ["import", "export", "re-export"].includes(kind),
-  );
-  const commonJs = ir.moduleLinks.some(
-    ({ kind, loaderAuthority }) =>
+  let esm = false;
+  let commonJs = false;
+  for (const { kind, loaderAuthority } of ir.moduleLinks) {
+    if (kind === "import" || kind === "export" || kind === "re-export")
+      esm = true;
+    else if (
       loaderAuthority !== "candidate" &&
-      ["require", "commonjs-export"].includes(kind),
-  );
-  return esm && commonJs
-    ? "mixed"
-    : esm
-      ? "esm"
-      : commonJs
-        ? "commonjs"
-        : "unknown";
+      (kind === "require" || kind === "commonjs-export")
+    )
+      commonJs = true;
+    if (esm && commonJs) return "mixed";
+  }
+  return esm ? "esm" : commonJs ? "commonjs" : "unknown";
 };
 
 const isExportLink = (link: JavaScriptSemanticModuleLink): boolean =>

@@ -8,7 +8,26 @@
       name="description"
       content="What Touhou reconstruction taught me about general models, specialist models and learning to propose better hypotheses from compiler feedback."
     />
+    <!-- website:theme:start -->
+    <meta name="theme-color" content="#0b0e11" />
+    <script>
+      (() => {
+        let theme;
+        try {
+          theme = localStorage.getItem("rea-theme");
+        } catch {}
+        // Dark unless the visitor picked light with the switch.
+        if (theme !== "light") theme = "dark";
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]').content =
+          theme === "dark" ? "#0b0e11" : "#ffffff";
+      })();
+    </script>
+    <script defer src="../../assets/theme.js"></script>
+    <!-- website:theme:end -->
+    <link rel="stylesheet" href="../../assets/styles.css" />
     <!-- website:sharing:start -->
+    <meta name="robots" content="max-image-preview:large" />
     <!-- prettier-ignore -->
     <link rel="canonical" href="https://rea.tools/blog/reverse-engineering-models/" />
     <!-- website:languages:start -->
@@ -61,11 +80,16 @@
     <!-- prettier-ignore -->
     <link rel="alternate" hreflang="bg" href="https://rea.tools/bg/blog/reverse-engineering-models/" />
     <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="hi" href="https://rea.tools/hi/blog/reverse-engineering-models/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="nl" href="https://rea.tools/nl/blog/reverse-engineering-models/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="bn" href="https://rea.tools/bn/blog/reverse-engineering-models/" />
+    <!-- prettier-ignore -->
     <link rel="alternate" hreflang="x-default" href="https://rea.tools/blog/reverse-engineering-models/" />
     <!-- website:languages:end -->
-    <!-- prettier-ignore -->
-    <meta property="og:type" content="website" />
-    <!-- prettier-ignore -->
+    <meta property="og:type" content="article" />
+    <link rel="apple-touch-icon" href="../../assets/rea-icon.png" />
     <meta property="og:site_name" content="REA" />
     <!-- prettier-ignore -->
     <meta property="og:title" content="Does reverse engineering need a bigger model? | REA" />
@@ -74,7 +98,7 @@
     <!-- prettier-ignore -->
     <meta property="og:url" content="https://rea.tools/blog/reverse-engineering-models/" />
     <!-- prettier-ignore -->
-    <meta property="og:image" content="https://rea.tools/assets/social-card.png" />
+    <meta property="og:image" content="https://rea.tools/assets/rea-social-card.png" />
     <!-- prettier-ignore -->
     <meta property="og:image:type" content="image/png" />
     <!-- prettier-ignore -->
@@ -84,29 +108,23 @@
     <!-- prettier-ignore -->
     <meta
       property="og:image:alt"
-      content="REA: Find out how software works. Reverse engineering with your coding agent."
+      content="Blue REA lettering beside disassembly, hex data and an agent workflow."
     />
-    <!-- prettier-ignore -->
+    <link rel="icon" sizes="192x192" href="../../assets/rea-icon.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <!-- prettier-ignore -->
     <meta name="twitter:title" content="Does reverse engineering need a bigger model? | REA" />
     <!-- prettier-ignore -->
     <meta name="twitter:description" content="What Touhou reconstruction taught me about general models, specialist models and learning to propose better hypotheses from compiler feedback." />
     <!-- prettier-ignore -->
-    <meta name="twitter:image" content="https://rea.tools/assets/social-card.png" />
+    <meta name="twitter:image" content="https://rea.tools/assets/rea-social-card.png" />
     <!-- prettier-ignore -->
     <meta
       name="twitter:image:alt"
-      content="REA: Find out how software works. Reverse engineering with your coding agent."
+      content="Blue REA lettering beside disassembly, hex data and an agent workflow."
     />
     <!-- website:sharing:end -->
-    <!-- website:theme:start -->
-    <meta name="theme-color" content="#ffffff" />
-    <!-- Apply the saved theme before styles load, to avoid a flash on navigation. -->
-    <script src="../../assets/theme.js"></script>
-    <!-- website:theme:end -->
-    <link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="../../assets/styles.css" />
+    <link rel="icon" href="../../assets/favicon.svg?v=3" type="image/svg+xml" />
     <script src="../../assets/main.js" defer></script>
   </head>
   <body id="top">
@@ -124,10 +142,11 @@
           <a href="../../showcase/">Showcases</a>
           <a href="../../blog/" aria-current="page">Blog</a>
           <a href="../../guides/">Guides</a>
+          <a href="../../contributors/">Contributors</a>
         </nav>
         <div class="header-social">
-          <details class="language-picker" data-i18n-skip><summary><span aria-hidden="true">文 / A</span> <span>English</span></summary><nav aria-label="English"><a href="../../blog/reverse-engineering-models/" lang="en" dir="ltr" data-language="en" aria-current="true">English</a><a href="../../zh-CN/blog/reverse-engineering-models/" lang="zh-CN" dir="ltr" data-language="zh-CN">简体中文</a><a href="../../zh-TW/blog/reverse-engineering-models/" lang="zh-TW" dir="ltr" data-language="zh-TW">繁體中文</a><a href="../../ja/blog/reverse-engineering-models/" lang="ja" dir="ltr" data-language="ja">日本語</a><a href="../../ko/blog/reverse-engineering-models/" lang="ko" dir="ltr" data-language="ko">한국어</a><a href="../../tr/blog/reverse-engineering-models/" lang="tr" dir="ltr" data-language="tr">Türkçe</a><a href="../../ru/blog/reverse-engineering-models/" lang="ru" dir="ltr" data-language="ru">Русский</a><a href="../../vi/blog/reverse-engineering-models/" lang="vi" dir="ltr" data-language="vi">Tiếng Việt</a><a href="../../th/blog/reverse-engineering-models/" lang="th" dir="ltr" data-language="th">ไทย</a><a href="../../de/blog/reverse-engineering-models/" lang="de" dir="ltr" data-language="de">Deutsch</a><a href="../../es/blog/reverse-engineering-models/" lang="es" dir="ltr" data-language="es">Español</a><a href="../../fr/blog/reverse-engineering-models/" lang="fr" dir="ltr" data-language="fr">Français</a><a href="../../uk/blog/reverse-engineering-models/" lang="uk" dir="ltr" data-language="uk">Українська</a><a href="../../pl/blog/reverse-engineering-models/" lang="pl" dir="ltr" data-language="pl">Polski</a><a href="../../pt-BR/blog/reverse-engineering-models/" lang="pt-BR" dir="ltr" data-language="pt-BR">Português (Brasil)</a><a href="../../ar/blog/reverse-engineering-models/" lang="ar" dir="rtl" data-language="ar">العربية</a><a href="../../fa/blog/reverse-engineering-models/" lang="fa" dir="rtl" data-language="fa">فارسی</a><a href="../../id/blog/reverse-engineering-models/" lang="id" dir="ltr" data-language="id">Bahasa Indonesia</a><a href="../../it/blog/reverse-engineering-models/" lang="it" dir="ltr" data-language="it">Italiano</a><a href="../../el/blog/reverse-engineering-models/" lang="el" dir="ltr" data-language="el">Ελληνικά</a><a href="../../ml/blog/reverse-engineering-models/" lang="ml" dir="ltr" data-language="ml">മലയാളം</a><a href="../../ur-Latn/blog/reverse-engineering-models/" lang="ur-Latn" dir="ltr" data-language="ur-Latn">Roman Urdu</a><a href="../../ro/blog/reverse-engineering-models/" lang="ro" dir="ltr" data-language="ro">Română</a><a href="../../bg/blog/reverse-engineering-models/" lang="bg" dir="ltr" data-language="bg">Български</a></nav></details>
-          <button class="theme-toggle" type="button" data-theme-toggle hidden>
+          <details class="language-picker" data-i18n-skip><summary><span aria-hidden="true">文 / A</span> <span>English</span></summary><nav aria-label="English"><a href="../../blog/reverse-engineering-models/" lang="en" dir="ltr" data-language="en" aria-current="true">English</a><a href="../../zh-CN/blog/reverse-engineering-models/" lang="zh-CN" dir="ltr" data-language="zh-CN">简体中文</a><a href="../../zh-TW/blog/reverse-engineering-models/" lang="zh-TW" dir="ltr" data-language="zh-TW">繁體中文</a><a href="../../ja/blog/reverse-engineering-models/" lang="ja" dir="ltr" data-language="ja">日本語</a><a href="../../ko/blog/reverse-engineering-models/" lang="ko" dir="ltr" data-language="ko">한국어</a><a href="../../tr/blog/reverse-engineering-models/" lang="tr" dir="ltr" data-language="tr">Türkçe</a><a href="../../ru/blog/reverse-engineering-models/" lang="ru" dir="ltr" data-language="ru">Русский</a><a href="../../vi/blog/reverse-engineering-models/" lang="vi" dir="ltr" data-language="vi">Tiếng Việt</a><a href="../../th/blog/reverse-engineering-models/" lang="th" dir="ltr" data-language="th">ไทย</a><a href="../../de/blog/reverse-engineering-models/" lang="de" dir="ltr" data-language="de">Deutsch</a><a href="../../es/blog/reverse-engineering-models/" lang="es" dir="ltr" data-language="es">Español</a><a href="../../fr/blog/reverse-engineering-models/" lang="fr" dir="ltr" data-language="fr">Français</a><a href="../../uk/blog/reverse-engineering-models/" lang="uk" dir="ltr" data-language="uk">Українська</a><a href="../../pl/blog/reverse-engineering-models/" lang="pl" dir="ltr" data-language="pl">Polski</a><a href="../../pt-BR/blog/reverse-engineering-models/" lang="pt-BR" dir="ltr" data-language="pt-BR">Português (Brasil)</a><a href="../../ar/blog/reverse-engineering-models/" lang="ar" dir="rtl" data-language="ar">العربية</a><a href="../../fa/blog/reverse-engineering-models/" lang="fa" dir="rtl" data-language="fa">فارسی</a><a href="../../id/blog/reverse-engineering-models/" lang="id" dir="ltr" data-language="id">Bahasa Indonesia</a><a href="../../it/blog/reverse-engineering-models/" lang="it" dir="ltr" data-language="it">Italiano</a><a href="../../el/blog/reverse-engineering-models/" lang="el" dir="ltr" data-language="el">Ελληνικά</a><a href="../../ml/blog/reverse-engineering-models/" lang="ml" dir="ltr" data-language="ml">മലയാളം</a><a href="../../ur-Latn/blog/reverse-engineering-models/" lang="ur-Latn" dir="ltr" data-language="ur-Latn">Roman Urdu</a><a href="../../ro/blog/reverse-engineering-models/" lang="ro" dir="ltr" data-language="ro">Română</a><a href="../../bg/blog/reverse-engineering-models/" lang="bg" dir="ltr" data-language="bg">Български</a><a href="../../hi/blog/reverse-engineering-models/" lang="hi" dir="ltr" data-language="hi">हिन्दी</a><a href="../../nl/blog/reverse-engineering-models/" lang="nl" dir="ltr" data-language="nl">Nederlands</a><a href="../../bn/blog/reverse-engineering-models/" lang="bn" dir="ltr" data-language="bn">বাংলা</a></nav></details>
+          <button class="theme-toggle" type="button" data-theme-toggle>
             <svg class="theme-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
               <path d="M20.9 13a9 9 0 0 1-9.9-9.9A9 9 0 1 0 20.9 13Z" />
             </svg>
@@ -156,6 +175,18 @@
             </svg>
             <span class="nav-github-count" hidden aria-hidden="true"></span>
           </a>
+          <script>
+            // Show the saved star count before the first paint so the navigation
+            // does not shift once the page script runs.
+            try {
+              const saved = JSON.parse(localStorage.getItem("rea-github-stars") ?? "null");
+              if (Number.isSafeInteger(saved?.stars) && saved.stars >= 0) {
+                const count = document.currentScript.previousElementSibling.lastElementChild;
+                count.textContent = new Intl.NumberFormat(document.documentElement.lang).format(saved.stars);
+                count.hidden = false;
+              }
+            } catch {}
+          </script>
           <a
             class="nav-discord"
             href="https://discord.gg/GkcryMnJDM"
@@ -177,7 +208,7 @@
           </a>
           <a
             class="nav-x"
-            href="https://x.com/reatools"
+            href="https://x.com/intent/follow?screen_name=reatools"
             aria-label="Follow REA on X"
             title="Follow REA on X"
           >
@@ -203,7 +234,6 @@
         <p class="breadcrumb">
           <a href="../../">Home</a> / <a href="../">Blog</a> / Models and RE
         </p>
-        <p class="eyebrow">Essay</p>
         <h1>Does reverse engineering need a bigger model?</h1>
         <p class="page-meta">By N0zoM1z0 · 13 October 2026</p>
         <div class="blog-takeaway">
@@ -244,6 +274,14 @@
             </li>
           </ul>
         </div>
+        <img
+          class="page-art"
+          src="../../assets/art/reverse-engineering-models.jpg"
+          width="1600"
+          height="900"
+          alt=""
+          decoding="async"
+        />
       </div>
       <div class="article-layout">
         <nav class="contents" aria-label="On this page">
@@ -318,6 +356,31 @@
                 matched</strong
               >.
             </p>
+            <figure class="workflow-figure">
+              <p class="figure-title">One TH09 function, two models</p>
+              <ol class="flow-steps">
+                <li>
+                  <span class="flow-label" translate="no">GPT-6-Sol</span
+                  ><span class="flow-node">Record the mismatch</span
+                  ><span class="flow-note"
+                    >Temporary results were stored differently from the
+                    original.</span
+                  >
+                </li>
+                <li>
+                  <span class="flow-label" translate="no">GPT-6.1-Sol</span
+                  ><span class="flow-node">Keep the values alive together</span
+                  ><span class="flow-note"
+                    >A new hypothesis about how long they had to live.</span
+                  >
+                </li>
+                <li>
+                  <span class="flow-label">Compiler</span
+                  ><span class="flow-node">Clean rebuild</span
+                  ><span class="flow-note">The full function matched.</span>
+                </li>
+              </ol>
+            </figure>
             <p>
               What interests me is how the discovery and the tests worked
               together. The lifetime hypothesis gave the agent a new direction;
@@ -780,7 +843,7 @@
             </p>
           </section>
           <section class="article-section" id="sources">
-            <details class="native-details">
+            <details class="evidence-details">
               <summary>Evidence and model attribution</summary>
               <p>
                 <a
@@ -878,16 +941,36 @@
     <!-- website:footer:start -->
     <!-- prettier-ignore -->
     <footer class="site-footer">
-      <div class="container footer-inner">
-        <p>REA · Reverse Engineer Anything</p>
-        <div class="footer-links">
-          <a href="../../faq/">FAQ</a
-          ><a href="../../contributors/">Contributors</a
-          ><a href="https://github.com/morluto/rea">Source</a
-          ><a href="https://github.com/morluto/rea/blob/main/LICENSE">MIT license</a
-          ><a href="https://discord.gg/GkcryMnJDM">Join the community</a
-          ><a href="https://x.com/reatools">Follow us on X</a>
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-about">
+            <a class="footer-brand" href="../../"
+              ><span class="brand-name">REA</span
+              ><span class="footer-caption" data-i18n-skip>Reverse Engineer Anything</span></a
+            >
+            <p>Understand how any app works, with your coding agent. Free and open source for macOS, Windows and Linux.</p>
+          </div>
+          <nav class="footer-column" aria-labelledby="footer-product">
+            <h2 id="footer-product">Product</h2>
+            <ul>
+              <li><a href="../../get-started/">Get started</a></li>
+              <li><a href="../../guides/">Guides</a></li>
+              <li><a href="../../showcase/">Showcases</a></li>
+              <li><a href="../../faq/">FAQ</a></li>
+              <li><a href="https://github.com/morluto/rea/tree/main/docs">Docs</a></li>
+            </ul>
+          </nav>
+          <nav class="footer-column" aria-labelledby="footer-community">
+            <h2 id="footer-community">Community</h2>
+            <ul>
+              <li><a href="https://github.com/morluto/rea">GitHub</a></li>
+              <li><a href="https://discord.gg/GkcryMnJDM">Discord</a></li>
+              <li><a href="https://x.com/intent/follow?screen_name=reatools">X</a></li>
+              <li><a href="../../contributors/">Contributors</a></li>
+            </ul>
+          </nav>
         </div>
+        <p class="footer-legal"><a href="https://github.com/morluto/rea/blob/main/LICENSE">MIT license</a></p>
       </div>
     </footer>
     <p class="sr-only" id="copy-status" role="status" aria-live="polite"></p>

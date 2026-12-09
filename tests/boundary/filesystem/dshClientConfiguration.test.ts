@@ -35,6 +35,13 @@ const command = currentClientRegistrationCommand({
   platform: process.platform,
 });
 
+const configureDsh = (
+  client: Parameters<typeof configureClientConfiguration>[0],
+) => configureClientConfiguration(client, {}, command);
+
+const writeDshYamlRows = (path: string, document: readonly unknown[]) =>
+  writeFile(path, stringifyYaml(document));
+
 beforeEach(clearClientLocationEnvironment);
 afterEach(() => vi.unstubAllEnvs());
 
@@ -173,94 +180,69 @@ const harnessClient = async () => {
 };
 
 describe("DeepSeek Harness Cordis patch registration", () => {
-  it("appends the rea-mcp insert, preserves user patches, and reads back", async () => {
+  it("appends one REA registration beside caller YAML and backs up the original bytes", async () => {
     const { home, client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      `# Harness home patch
-- insert:
-    - id: user-tool
-      name: "@deepseek-ai/dsh-mcp-client"
+    const caller = {
+      id: "user-tool",
+      name: "@deepseek-ai/dsh-mcp-client",
+      config: {
+        serverName: "other",
+        transport: "stdio",
+        command: "other-server",
+      },
+    };
+    const initial =
+      "# Harness home patch\n" +
+      stringifyYaml([{ insert: [caller] }]) +
+      `- insert:
+    - id: caller-options
+      name: caller-plugin
+      config: !!js callerPluginConfig
+    - id: caller-group
+      name: "@deepseek-ai/cordis-plugin-group"
+      group: !!js callerGroupEnabled
       config:
-        serverName: other
-        transport: stdio
-        command: other-server
-`,
-    );
-
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+        - id: caller-peer
+          name: caller-plugin
+`;
+    await writeFile(client.configPath, initial);
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).toContain("# Harness home patch");
-    expect(parseYaml(text)).toEqual([
-      {
-        insert: [
-          {
-            id: "user-tool",
-            name: "@deepseek-ai/dsh-mcp-client",
-            config: {
-              serverName: "other",
-              transport: "stdio",
-              command: "other-server",
-            },
-          },
-        ],
-      },
-      {
-        insert: [
-          {
-            id: "rea-mcp",
-            name: "@deepseek-ai/dsh-mcp-client",
-            config: {
-              serverName: "rea",
-              transport: "stdio",
-              command: command[0],
-              args: command.slice(1),
-              toolCallTimeoutMs: 450_000,
-            },
-          },
-        ],
-      },
+    const callerPatches = cordisPatches(initial);
+    expect(cordisPatches(text)).toEqual([
+      ...callerPatches,
+      { insert: [canonicalEntry()] },
     ]);
-
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
-      status: "unchanged",
-    });
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client: name }) => name === "dsh"),
-    ).toMatchObject({ state: "aligned", command });
-
     expect((await systemUninstallHost(home).removeClient(client)).status).toBe(
       "removed",
     );
-    expect(parseYaml(await readFile(client.configPath, "utf8"))).toEqual([
-      {
-        insert: [
-          {
-            id: "user-tool",
-            name: "@deepseek-ai/dsh-mcp-client",
-            config: {
-              serverName: "other",
-              transport: "stdio",
-              command: "other-server",
-            },
-          },
-        ],
-      },
-    ]);
+    expect(cordisPatches(await readFile(client.configPath, "utf8"))).toEqual(
+      callerPatches,
+    );
+    expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
+      initial,
+    );
   });
 
-  it("replaces an existing rea-mcp entry without duplicating it", async () => {
+  it("repairs a wrong package while preserving its configured environment", async () => {
     const { client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      `- insert:
+    const entry = canonicalEntry();
+    const config = {
+      ...entry.config,
+      env: { GHIDRA_INSTALL_DIR: "/caller/nondefault/ghidra" },
+    };
+    await writeDshYamlRows(client.configPath, [
+      { insert: [{ ...entry, name: "not-the-harness-client", config }] },
+    ]);
+    expect((await configureDsh(client)).status).toBe("configured");
+    expect(parseYaml(await readFile(client.configPath, "utf8"))).toEqual([
+      { insert: [{ ...entry, config }] },
+    ]);
+  });
+});
+
+const staleRegistrationYaml = (extraFields = "") => `- insert:
     - id: rea-mcp
       name: "@deepseek-ai/dsh-mcp-client"
       config:
@@ -268,60 +250,7 @@ describe("DeepSeek Harness Cordis patch registration", () => {
         transport: stdio
         command: stale-launcher
         args: [mcp]
-`,
-    );
-
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
-    const patches = parseYaml(
-      await readFile(client.configPath, "utf8"),
-    ) as unknown[];
-    expect(patches).toHaveLength(1);
-    expect((patches[0] as { insert: unknown[] }).insert).toHaveLength(1);
-    expect(textOf(await readFile(client.configPath, "utf8"))).not.toContain(
-      "stale-launcher",
-    );
-  });
-
-  it("rewrites a wrong-package rea-mcp entry into the canonical one", async () => {
-    const { client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      `- insert:
-    - id: rea-mcp
-      name: not-the-harness-client
-      config:
-        serverName: rea
-        transport: stdio
-        command: stale-launcher
-        args: [mcp]
-        env:
-          GHIDRA_INSTALL_DIR: /caller/nondefault/ghidra
-`,
-    );
-
-    // The non-canonical entry reads back as stale, so setup rewrites it with
-    // the canonical package name rather than reporting unchanged, and the
-    // row's configured environment survives the identity repair.
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
-    const patches = parseYaml(await readFile(client.configPath, "utf8")) as {
-      insert: { id: string; name: string; config?: { env?: unknown } }[];
-    }[];
-    expect(patches).toHaveLength(1);
-    expect(patches[0]?.insert).toHaveLength(1);
-    expect(patches[0]?.insert[0]?.id).toBe("rea-mcp");
-    expect(patches[0]?.insert[0]?.name).toBe("@deepseek-ai/dsh-mcp-client");
-    expect(patches[0]?.insert[0]?.config?.env).toEqual({
-      GHIDRA_INSTALL_DIR: "/caller/nondefault/ghidra",
-    });
-    expect(textOf(await readFile(client.configPath, "utf8"))).not.toContain(
-      "not-the-harness-client",
-    );
-  });
-});
+${extraFields}`;
 
 describe("DeepSeek Harness caller-selected platform", () => {
   it.each([
@@ -340,18 +269,10 @@ describe("DeepSeek Harness caller-selected platform", () => {
       const { client } = await harnessClient();
       await writeFile(
         client.configPath,
-        `- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: rea
-        transport: stdio
-        command: stale-launcher
-        args: [mcp]
-        env:
+        staleRegistrationYaml(`        env:
           ghidra_install_dir: /old
           CALLER: keep
-`,
+`),
       );
       // Windows names match case-insensitively, so the caller's row is
       // renamed in place; elsewhere the names are distinct settings.
@@ -376,119 +297,46 @@ describe("DeepSeek Harness caller-selected platform", () => {
 });
 
 describe("DeepSeek Harness registration identity", () => {
-  it("applies a direct config patch before judging the registration", async () => {
+  it("reports the command from the last applicable direct patch", async () => {
     const { home, client } = await harnessClient();
+    const entry = canonicalEntry();
+    const initial = stringifyYaml([{ insert: [entry] }]);
+    await writeFile(client.configPath, initial);
+    expect(await dshStatus(home)).toMatchObject({ state: "aligned", command });
+
+    const redirect = {
+      ...entry.config,
+      command: "redirected-launcher",
+      args: ["mcp"],
+    };
     await writeFile(
       client.configPath,
-      `- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: rea
-        transport: stdio
-        command: ${command[0]}
-        args: [${command.slice(1).join(", ")}]
-- id: rea-mcp
-  config:
-    serverName: rea
-    transport: stdio
-    command: redirected-launcher
-    args: [mcp]
-`,
+      initial + stringifyYaml([{ id: entry.id, config: redirect }]),
     );
-
-    // The later direct patch replaces the row's config, so the effective
-    // command is the redirect and the registration is stale, not aligned.
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client: name }) => name === "dsh"),
-    ).toMatchObject({ state: "stale" });
-
-    // Setup rewrites one canonical entry and drops the superseded direct op.
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
-    const text = await readFile(client.configPath, "utf8");
-    expect(text).not.toContain("redirected-launcher");
-    expect(text).not.toMatch(/^- id: rea-mcp$/mu);
-    const patches = parseYaml(text) as unknown[];
-    expect(patches).toHaveLength(1);
+    expect(await dshStatus(home)).toMatchObject({
+      state: "stale",
+      command: ["redirected-launcher", "mcp"],
+    });
+    expect((await configureDsh(client)).status).toBe("configured");
+    expect(parseYaml(await readFile(client.configPath, "utf8"))).toEqual([
+      { insert: [entry] },
+    ]);
   });
 
-  it("collapses duplicate rea entries into one canonical row", async () => {
-    const { client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      `- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: rea
-        transport: stdio
-        command: first-launcher
-        args: [mcp]
-- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: rea
-        transport: stdio
-        command: second-launcher
-        args: [mcp]
-`,
-    );
-
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
-    const patches = parseYaml(await readFile(client.configPath, "utf8")) as {
-      insert: unknown[];
-    }[];
-    const reaRows = patches.flatMap(({ insert }) =>
-      insert.filter(
-        (entry) =>
-          typeof entry === "object" &&
-          entry !== null &&
-          (entry as { id?: unknown }).id === "rea-mcp",
-      ),
-    );
-    expect(reaRows).toHaveLength(1);
-  });
-
-  it("reports a foreign server name as stale instead of aligned", async () => {
+  it("reports a foreign server name as stale on an otherwise aligned row", async () => {
     const { home, client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      `- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: other
-        transport: stdio
-        command: ${command[0]}
-        args: [${command.slice(1).join(", ")}]
-`,
-    );
+    const entry = canonicalEntry();
+    await writeDshYamlRows(client.configPath, [{ insert: [entry] }]);
+    expect(await dshStatus(home)).toMatchObject({ state: "aligned", command });
 
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client: name }) => name === "dsh"),
-    ).toMatchObject({ state: "stale" });
+    entry.config.serverName = "other";
+    await writeDshYamlRows(client.configPath, [{ insert: [entry] }]);
+    expect(await dshStatus(home)).toMatchObject({ state: "stale", command });
   });
 
   it("creates the patch list for an absent file and empties it on uninstall", async () => {
     const { home, client } = await harnessClient();
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const created = parseYaml(
       await readFile(client.configPath, "utf8"),
     ) as unknown[];
@@ -517,44 +365,6 @@ describe("DeepSeek Harness registration identity", () => {
 });
 
 describe("DeepSeek Harness repair boundaries", () => {
-  it("repairs a direct-only registration by appending the insert", async () => {
-    const { client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      `- id: rea-mcp
-  name: "@deepseek-ai/dsh-mcp-client"
-  config:
-    serverName: rea
-    transport: stdio
-    command: stale-launcher
-    args: [mcp]
-`,
-    );
-
-    // An incomplete manual registration has no insertion to rewrite, so the
-    // repair appends one canonical row instead of leaving the entry absent.
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
-    expect(parseYaml(await readFile(client.configPath, "utf8"))).toEqual([
-      {
-        insert: [
-          {
-            id: "rea-mcp",
-            name: "@deepseek-ai/dsh-mcp-client",
-            config: {
-              serverName: "rea",
-              transport: "stdio",
-              command: command[0],
-              args: command.slice(1),
-              toolCallTimeoutMs: 450_000,
-            },
-          },
-        ],
-      },
-    ]);
-  });
-
   it("keeps group-targeted ownership for uninstall while setup rejects unknown activity", async () => {
     const { home, client } = await harnessClient();
     const initial = stringifyYaml([
@@ -573,9 +383,7 @@ describe("DeepSeek Harness repair boundaries", () => {
         remediation: expect.stringContaining("targets a group"),
       },
     );
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("failed");
+    expect((await configureDsh(client)).status).toBe("failed");
     expect(await dshStatus(home)).toMatchObject({
       state: "stale",
       command: [...command],
@@ -611,9 +419,7 @@ describe("DeepSeek Harness repair boundaries", () => {
         remediation: expect.stringContaining("Malformed Cordis patches"),
       },
     );
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("failed");
+    expect((await configureDsh(client)).status).toBe("failed");
     expect(await readFile(client.configPath, "utf8")).toBe(initial);
 
     const host = systemUninstallHost(home);
@@ -637,9 +443,7 @@ describe("DeepSeek Harness repair boundaries", () => {
         status: "invalid",
         remediation: expect.stringContaining("Malformed Cordis patches"),
       });
-      expect(
-        (await configureClientConfiguration(client, {}, command)).status,
-      ).toBe("failed");
+      expect((await configureDsh(client)).status).toBe("failed");
       expect(await readFile(client.configPath, "utf8")).toBe(initial);
     },
   );
@@ -648,32 +452,156 @@ describe("DeepSeek Harness repair boundaries", () => {
     const { client } = await harnessClient();
     await writeFile(client.configPath, "- insert: null\n");
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
   });
+});
+
+it("recognizes REA inside nested Cordis groups and removes only its row", async () => {
+  const { home, client } = await harnessClient();
+  const entry = canonicalEntry();
+  const callerPeer = { id: "caller-peer", name: "caller-plugin" };
+  const opaque = {
+    id: "caller-config",
+    name: "caller-plugin",
+    group: false,
+    config: [entry],
+  };
+  const group = {
+    id: "tools",
+    name: "@deepseek-ai/cordis-plugin-group",
+    group: true,
+    config: [
+      {
+        id: "local",
+        name: "@deepseek-ai/cordis-plugin-group",
+        group: true,
+        config: [entry, callerPeer, opaque],
+      },
+    ],
+  };
+  const initial = stringifyYaml([{ insert: [group] }]).replace(
+    /^(\s*)- id: caller-peer$/m,
+    "$1# keep group sibling\n$1- id: caller-peer",
+  );
+  await writeFile(client.configPath, initial);
+
+  expect(await inspectClientConfiguration(client, {}, command)).toMatchObject({
+    status: "invalid",
+    remediation: expect.stringContaining("group"),
+  });
+  expect(await dshStatus(home)).toMatchObject({
+    state: "invalid",
+    remediation: expect.stringContaining("group"),
+  });
+  expect((await configureDsh(client)).status).toBe("failed");
+  expect(await readFile(client.configPath, "utf8")).toBe(initial);
+
+  const host = systemUninstallHost(home);
+  expect(await host.inspectClient(client)).toBeUndefined();
+  expect((await host.removeClient(client)).status).toBe("removed");
+  const text = await readFile(client.configPath, "utf8");
+  expect(parseYaml(text)).toEqual([
+    {
+      insert: [
+        {
+          ...group,
+          config: [{ ...group.config[0], config: [callerPeer, opaque] }],
+        },
+      ],
+    },
+  ]);
+  expect(text).toContain("# keep group sibling");
+  expect((await host.removeClient(client)).status).toBe("skipped");
+  expect(await readFile(client.configPath, "utf8")).toBe(text);
+  expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
+    initial,
+  );
+});
+
+it("preserves alias-site comments when removing a nested DSH row", async () => {
+  const { home, client } = await harnessClient();
+  const initial = `- insert:
+    - id: holder
+      name: caller-plugin
+      config:
+        group: &group
+          id: tools
+          name: "@deepseek-ai/cordis-plugin-group"
+          group: true
+          config: &rows
+            - id: rea-mcp
+              name: "@deepseek-ai/dsh-mcp-client"
+            - id: caller-peer
+              name: caller-plugin
+    # caller group placement
+    - *group # caller group explanation
+    - id: second-tools
+      name: "@deepseek-ai/cordis-plugin-group"
+      group: true
+      config: *rows # caller config explanation
+`;
+  await writeFile(client.configPath, initial);
+  const host = systemUninstallHost(home);
+  expect((await host.removeClient(client)).status).toBe("removed");
+  const text = await readFile(client.configPath, "utf8");
+  for (const comment of [
+    "# caller group placement",
+    "# caller group explanation",
+    "# caller config explanation",
+  ])
+    expect(text).toContain(comment);
+  const rows = loadedInserts(text);
+  const expectedPeer = { id: "caller-peer", name: "caller-plugin" };
+  expect(rows.find(({ id }) => id === "holder")?.config).toMatchObject({
+    group: {
+      config: [expect.objectContaining({ id: "rea-mcp" }), expectedPeer],
+    },
+  });
+  for (const id of ["tools", "second-tools"])
+    expect(rows.find((row) => row.id === id)?.config).toEqual([expectedPeer]);
+  expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
+    initial,
+  );
 });
 
 describe("DeepSeek Harness expression-backed structure", () => {
   it.each([
-    `- !!js process.env.DSH_PATCH\n`,
-    `- insert: !!js process.env.DSH_ROWS\n`,
-    `- insert: [!!js process.env.DSH_ROW]\n`,
-  ])(
+    [`- !!js process.env.DSH_PATCH\n`, "invalid"],
+    [`- insert: !!js process.env.DSH_ROWS\n`, "invalid"],
+    [`- insert: [!!js process.env.DSH_ROW]\n`, "invalid"],
+    [
+      `- insert:
+  - id: dynamic-group
+    name: "@deepseek-ai/cordis-plugin-group"
+    group: true
+    config: !!js callerGroupConfig
+` + stringifyYaml([{ insert: [canonicalEntry()] }]),
+      "stale",
+    ],
+    [
+      `- insert:
+  - id: caller-group
+    name: "@deepseek-ai/cordis-plugin-group"
+    group: !!js callerGroupEnabled
+    config:
+    - id: rea-mcp
+      name: "@deepseek-ai/dsh-mcp-client"
+`,
+      "invalid",
+    ],
+  ] as const)(
     "retains dynamic insertion structure without appending or removing rows: %s",
-    async (initial) => {
+    async (initial, state) => {
       const { home, client } = await harnessClient();
       await writeFile(client.configPath, initial);
-      expect(await dshStatus(home)).toMatchObject({ state: "invalid" });
+      expect((await configureDsh(client)).status).toBe("failed");
+      expect(await dshStatus(home)).toMatchObject({ state });
       expect(
         await inspectClientConfiguration(client, {}, command),
       ).toMatchObject({
         status: "invalid",
         remediation: expect.stringContaining("unknown structure"),
       });
-      expect(
-        (await configureClientConfiguration(client, {}, command)).status,
-      ).toBe("failed");
       expect(await readFile(client.configPath, "utf8")).toBe(initial);
       const host = systemUninstallHost(home);
       expect((await host.removeClient(client)).status).toBe("retained");
@@ -688,126 +616,37 @@ describe("DeepSeek Harness expression-backed structure", () => {
 describe("DeepSeek Harness registration state", () => {
   it("diagnoses a disabled entry as stale and re-enables it on repair", async () => {
     const { home, client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      `- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      disabled: true
-      config:
-        serverName: rea
-        transport: stdio
-        command: ${command[0]}
-        args: [${command.slice(1).join(", ")}]
-`,
-    );
+    await writeDshYamlRows(client.configPath, [
+      { insert: [{ ...canonicalEntry(), disabled: true }] },
+    ]);
+    expect(await dshStatus(home)).toMatchObject({ state: "stale", command });
 
-    // The command matches, but Cordis never activates a disabled row, so the
-    // registration reads as stale rather than aligned.
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client: name }) => name === "dsh"),
-    ).toMatchObject({ state: "stale" });
-
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const patches = parseYaml(await readFile(client.configPath, "utf8")) as {
       insert: { disabled?: unknown }[];
     }[];
     expect(patches[0]?.insert[0]?.disabled).toBeUndefined();
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
   });
 
-  it("retains the existing registration environment across a repair", async () => {
-    const { client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      `- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: rea
-        transport: stdio
-        command: stale-launcher
-        args: [mcp]
-        env:
-          GHIDRA_INSTALL_DIR: /caller/nondefault/ghidra
-`,
-    );
-
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
-    const patches = parseYaml(await readFile(client.configPath, "utf8")) as {
-      insert: { config: { env?: Record<string, string> } }[];
-    }[];
-    expect(patches[0]?.insert[0]?.config.env).toEqual({
-      GHIDRA_INSTALL_DIR: "/caller/nondefault/ghidra",
-    });
-  });
-
-  it("treats a direct-only registration as absent even when its config matches", async () => {
+  it("inserts an otherwise matching direct-only registration", async () => {
     const { home, client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      `- id: rea-mcp
-  name: "@deepseek-ai/dsh-mcp-client"
-  config:
-    serverName: rea
-    transport: stdio
-    command: ${command[0]}
-    args: [${command.slice(1).join(", ")}]
-`,
-    );
-
-    // A direct patch needs an inserted row to target; with none, Harness has
-    // no entry, so the registration is absent rather than aligned.
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client: name }) => name === "dsh"),
-    ).toMatchObject({ state: "missing" });
-
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
-    const patches = parseYaml(await readFile(client.configPath, "utf8")) as {
-      insert: unknown[];
-    }[];
-    expect(patches).toHaveLength(1);
-    expect(patches[0]?.insert).toHaveLength(1);
+    const entry = canonicalEntry();
+    await writeDshYamlRows(client.configPath, [entry]);
+    expect(await dshStatus(home)).toMatchObject({ state: "missing" });
+    expect((await configureDsh(client)).status).toBe("configured");
+    expect(parseYaml(await readFile(client.configPath, "utf8"))).toEqual([
+      { insert: [entry] },
+    ]);
   });
 
   it("keeps caller-owned config fields across a refresh", async () => {
     const { client } = await harnessClient();
     const withCwd = (text: string): string =>
       text.replace("args: [mcp]", "args: [mcp]\n        cwd: /custom/workdir");
-    await writeFile(
-      client.configPath,
-      withCwd(`- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: rea
-        transport: stdio
-        command: stale-launcher
-        args: [mcp]
-`),
-    );
+    await writeFile(client.configPath, withCwd(staleRegistrationYaml()));
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const patches = parseYaml(await readFile(client.configPath, "utf8")) as {
       insert: { config: { cwd?: unknown; command?: unknown } }[];
     }[];
@@ -815,24 +654,11 @@ describe("DeepSeek Harness registration state", () => {
     expect(patches[0]?.insert[0]?.config.command).toBe(command[0]);
 
     // An otherwise-matching row with caller fields is current, not stale.
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
   });
 });
 
 describe("DeepSeek Harness tool call timeout", () => {
-  it("writes the recommended tool call timeout into a fresh registration", async () => {
-    const { client } = await harnessClient();
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
-    expect(
-      cordisPatches(await readFile(client.configPath, "utf8"))[0]?.insert?.[0]
-        ?.config?.toolCallTimeoutMs,
-    ).toBe(450_000);
-  });
-
   it("derives a deadline beyond Node's timer ceiling for an overridden provider startup", async () => {
     const { client } = await harnessClient();
     expect(
@@ -856,22 +682,17 @@ describe("DeepSeek Harness tool call timeout", () => {
   it("preserves a caller-selected positive timeout through a refresh", async () => {
     const { home, client } = await harnessClient();
     const entry = canonicalEntry();
-    await writeFile(
-      client.configPath,
-      stringifyYaml([
-        {
-          insert: [
-            {
-              ...entry,
-              config: { ...entry.config, toolCallTimeoutMs: 900_000 },
-            },
-          ],
-        },
-      ]),
-    );
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    await writeDshYamlRows(client.configPath, [
+      {
+        insert: [
+          {
+            ...entry,
+            config: { ...entry.config, toolCallTimeoutMs: 900_000 },
+          },
+        ],
+      },
+    ]);
+    expect((await configureDsh(client)).status).toBe("unchanged");
     expect(
       cordisPatches(await readFile(client.configPath, "utf8"))[0]?.insert?.[0]
         ?.config?.toolCallTimeoutMs,
@@ -879,29 +700,30 @@ describe("DeepSeek Harness tool call timeout", () => {
     expect(await dshStatus(home)).toMatchObject({ state: "aligned" });
   });
 
-  it("advises when a configured timeout is shorter than the provider allowance", async () => {
+  it("raises a configured timeout shorter than REA's recommendation", async () => {
     const { home, client } = await harnessClient();
     const entry = canonicalEntry();
-    await writeFile(
-      client.configPath,
-      stringifyYaml([
-        {
-          insert: [
-            {
-              ...entry,
-              config: { ...entry.config, toolCallTimeoutMs: 300_000 },
-            },
-          ],
-        },
-      ]),
-    );
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    await writeDshYamlRows(client.configPath, [
+      {
+        insert: [
+          {
+            ...entry,
+            config: { ...entry.config, toolCallTimeoutMs: 300_000 },
+          },
+        ],
+      },
+    ]);
     expect(await dshStatus(home)).toMatchObject({
-      state: "aligned",
-      advisory: expect.stringContaining("toolCallTimeoutMs = 450000 ms"),
+      state: "stale",
+      advisory:
+        "The configured toolCallTimeoutMs (300000 ms) is shorter than the 450000 ms REA recommends: its known provider allowance (330000 ms) plus 120000 ms of operation headroom. Setup writes toolCallTimeoutMs = 450000; it never lowers a longer value.",
     });
+    expect((await configureDsh(client)).status).toBe("configured");
+    expect(
+      cordisPatches(await readFile(client.configPath, "utf8"))[0]?.insert?.[0]
+        ?.config?.toolCallTimeoutMs,
+    ).toBe(450_000);
+    expect(await dshStatus(home)).toMatchObject({ state: "aligned" });
   });
 });
 
@@ -921,38 +743,29 @@ describe("DeepSeek Harness tool call timeout repair", () => {
 `,
     );
     expect(await dshStatus(home)).toMatchObject({ state: "stale" });
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     expect(
       cordisPatches(await readFile(client.configPath, "utf8"))[0]?.insert?.[0]
         ?.config?.toolCallTimeoutMs,
     ).toBe(450_000);
     expect(await dshStatus(home)).toMatchObject({ state: "aligned" });
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
   });
 
   it("repairs a malformed literal timeout with the recommended deadline", async () => {
     const { client } = await harnessClient();
     const entry = canonicalEntry();
-    await writeFile(
-      client.configPath,
-      stringifyYaml([
-        {
-          insert: [
-            {
-              ...entry,
-              config: { ...entry.config, toolCallTimeoutMs: '"450000"' },
-            },
-          ],
-        },
-      ]),
-    );
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    await writeDshYamlRows(client.configPath, [
+      {
+        insert: [
+          {
+            ...entry,
+            config: { ...entry.config, toolCallTimeoutMs: '"450000"' },
+          },
+        ],
+      },
+    ]);
+    expect((await configureDsh(client)).status).toBe("configured");
     expect(
       cordisPatches(await readFile(client.configPath, "utf8"))[0]?.insert?.[0]
         ?.config?.toolCallTimeoutMs,
@@ -971,9 +784,7 @@ describe("DeepSeek Harness tool call timeout repair", () => {
     const original = document.toString();
     await writeFile(client.configPath, original);
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
     expect(await readFile(client.configPath, "utf8")).toBe(original);
     expect(await dshStatus(home)).toMatchObject({
       state: "aligned",
@@ -1001,69 +812,32 @@ describe("DeepSeek Harness tool call timeout repair", () => {
 });
 
 describe("DeepSeek Harness canonical row repair", () => {
-  it("normalizes two aligned insertions instead of reporting unchanged", async () => {
+  it("normalizes two individually aligned insertions", async () => {
     const { home, client } = await harnessClient();
-    const row = `- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: rea
-        transport: stdio
-        command: ${command[0]}
-        args: [${command.slice(1).join(", ")}]
-`;
-    await writeFile(client.configPath, `${row}${row}`);
+    const row = { insert: [canonicalEntry()] };
+    await writeDshYamlRows(client.configPath, [row]);
+    expect(await dshStatus(home)).toMatchObject({ state: "aligned", command });
 
-    // Both rows already match, but Cordis still has two insertions. Doctor
-    // and setup must normalize to the single owned row.
-    const registration = async () =>
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client: name }) => name === "dsh");
-    expect(await registration()).toMatchObject({ state: "stale" });
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
-    const patches = parseYaml(await readFile(client.configPath, "utf8")) as {
-      insert: unknown[];
-    }[];
-    const reaRows = patches.flatMap(({ insert }) =>
-      insert.filter(
-        (entry) =>
-          typeof entry === "object" &&
-          entry !== null &&
-          (entry as { id?: unknown }).id === "rea-mcp",
-      ),
+    await writeFile(
+      client.configPath,
+      stringifyYaml([row, row], { aliasDuplicateObjects: false }),
     );
-    expect(reaRows).toHaveLength(1);
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
-    expect(await registration()).toMatchObject({ state: "aligned" });
+    expect(await dshStatus(home)).toMatchObject({ state: "stale", command });
+    expect((await configureDsh(client)).status).toBe("configured");
+    expect(parseYaml(await readFile(client.configPath, "utf8"))).toEqual([row]);
+    expect((await configureDsh(client)).status).toBe("unchanged");
+    expect(await dshStatus(home)).toMatchObject({ state: "aligned", command });
   });
 
   it("keeps Cordis expression tags on caller-owned config fields", async () => {
     const { client } = await harnessClient();
     await writeFile(
       client.configPath,
-      `- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: rea
-        transport: stdio
-        command: stale-launcher
-        args: [mcp]
-        cwd: !!js process.cwd() # caller launch directory
-`,
+      staleRegistrationYaml(`        cwd: !!js process.cwd() # caller launch directory
+`),
     );
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).toContain("!!js process.cwd()");
     expect(text).toContain("# caller launch directory");
@@ -1074,9 +848,7 @@ describe("DeepSeek Harness canonical row repair", () => {
     expect(patches[0]?.insert[0]?.config.command).toBe(command[0]);
     expect(patches[0]?.insert[0]?.config.cwd).toBe("process.cwd()");
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
     expect(await readFile(client.configPath, "utf8")).toContain(
       "!!js process.cwd()",
     );
@@ -1104,9 +876,7 @@ describe("DeepSeek Harness canonical row repair", () => {
 `,
     );
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).toContain("!!js process.cwd()");
     expect(text).not.toContain("stale-launcher");
@@ -1125,23 +895,13 @@ describe("DeepSeek Harness document edges", () => {
     const { client } = await harnessClient();
     await writeFile(
       client.configPath,
-      `- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: rea
-        transport: stdio
-        command: stale-launcher
-        args: [mcp]
-        env:
+      staleRegistrationYaml(`        env:
           OTHER: !!js process.env.OTHER
           TOKEN: !!js process.env.TOKEN # caller token
-`,
+`),
     );
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).toContain("!!js process.env.TOKEN");
     expect(text).toContain("# caller token");
@@ -1156,9 +916,7 @@ describe("DeepSeek Harness document edges", () => {
       TOKEN: "process.env.TOKEN",
     });
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
     expect(await readFile(client.configPath, "utf8")).toContain(
       "!!js process.env.TOKEN",
     );
@@ -1168,18 +926,10 @@ describe("DeepSeek Harness document edges", () => {
     const { client } = await harnessClient();
     await writeFile(
       client.configPath,
-      `- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: rea
-        transport: stdio
-        command: stale-launcher
-        args: [mcp]
-        env:
+      staleRegistrationYaml(`        env:
           OTHER: !!js process.env.OTHER
           TOKEN: !!js process.env.TOKEN
-`,
+`),
     );
 
     expect(
@@ -1217,18 +967,14 @@ describe("DeepSeek Harness document edges", () => {
         })
       ).find(({ client: name }) => name === "dsh"),
     ).toMatchObject({ state: "missing" });
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).toContain("# harness notes");
     expect(text).toContain("# keep me");
     expect(text).toContain("id: rea-mcp");
     expect(text).not.toMatch(/^null$/mu);
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
     expect((await systemUninstallHost(home).removeClient(client)).status).toBe(
       "removed",
     );
@@ -1311,15 +1057,11 @@ describe("DeepSeek Harness entry ownership", () => {
     );
 
     expect(await registration(home)).toMatchObject({ state: "stale" });
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).not.toContain("DISABLE_REA");
     expect(text).not.toContain("disabled:");
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
     expect(await registration(home)).toMatchObject({ state: "aligned" });
   });
 
@@ -1327,25 +1069,15 @@ describe("DeepSeek Harness entry ownership", () => {
     const { home, client } = await harnessClient();
     await writeFile(
       client.configPath,
-      `- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: rea
-        transport: stdio
-        command: stale-launcher
-        args: [mcp]
-        env:
+      staleRegistrationYaml(`        env:
           GHIDRA_INSTALL_DIR: !!js process.env.GHIDRA_INSTALL_DIR
-`,
+`),
     );
 
     // The expression is not a literal path, so doctor can still classify the
     // row instead of rejecting the file.
     expect(await registration(home)).toMatchObject({ state: "stale" });
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).toContain("!!js process.env.GHIDRA_INSTALL_DIR");
     expect(text).not.toContain("stale-launcher");
@@ -1355,9 +1087,7 @@ describe("DeepSeek Harness entry ownership", () => {
     expect(patches[0]?.insert[0]?.config.env).toEqual({
       GHIDRA_INSTALL_DIR: "process.env.GHIDRA_INSTALL_DIR",
     });
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
     expect(await readFile(client.configPath, "utf8")).toContain(
       "!!js process.env.GHIDRA_INSTALL_DIR",
     );
@@ -1367,24 +1097,16 @@ describe("DeepSeek Harness entry ownership", () => {
 describe("DeepSeek Harness budget resolver expressions", () => {
   const budgetResolver = (budgetMs: number) =>
     Object.assign(async () => ok(budgetMs), {
-      budgetSettings: new Set(["REA_IDA_MCP_CONFIG"]),
+      budgetSettings: () => new Set(["REA_IDA_MCP_CONFIG"]),
     });
 
   it("keeps an environment expression while a budget resolver is supplied", async () => {
     const { home, client } = await harnessClient();
     await writeFile(
       client.configPath,
-      `- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: rea
-        transport: stdio
-        command: stale-launcher
-        args: [mcp]
-        env:
+      staleRegistrationYaml(`        env:
           GHIDRA_INSTALL_DIR: !!js process.env.GHIDRA_INSTALL_DIR
-`,
+`),
     );
     const resolver = budgetResolver(45_000);
     // A declared read set keeps the budget gate fail-closed only for settings
@@ -1410,18 +1132,7 @@ describe("DeepSeek Harness budget resolver expressions", () => {
 
   it("derives the declared provider request budget into the written timeout", async () => {
     const { home, client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      `- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: rea
-        transport: stdio
-        command: stale-launcher
-        args: [mcp]
-`,
-    );
+    await writeFile(client.configPath, staleRegistrationYaml());
     const resolver = budgetResolver(900_000);
     expect(
       (await configureClientConfiguration(client, {}, command, resolver))
@@ -1446,17 +1157,9 @@ describe("DeepSeek Harness budget resolver expressions", () => {
 
   it("fails closed when a budget-read setting stays an expression", async () => {
     const { client } = await harnessClient();
-    const initial = `- insert:
-    - id: rea-mcp
-      name: "@deepseek-ai/dsh-mcp-client"
-      config:
-        serverName: rea
-        transport: stdio
-        command: stale-launcher
-        args: [mcp]
-        env:
+    const initial = staleRegistrationYaml(`        env:
           REA_IDA_MCP_CONFIG: !!js process.env.REA_IDA_MCP_CONFIG
-`;
+`);
     await writeFile(client.configPath, initial);
     const resolver = budgetResolver(900_000);
     // The resolver may read REA_IDA_MCP_CONFIG, so an unresolved expression
@@ -1494,9 +1197,7 @@ describe("DeepSeek Harness alias collapse", () => {
 `,
     );
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).toContain("*other");
     expect(text).not.toContain("*row");
@@ -1506,9 +1207,7 @@ describe("DeepSeek Harness alias collapse", () => {
       (insert ?? []).filter((entry) => entry.id === "rea-mcp"),
     );
     expect(reaRows).toHaveLength(1);
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
   });
 
   it("collapses an aliased entry inside one insertion", async () => {
@@ -1528,9 +1227,7 @@ describe("DeepSeek Harness alias collapse", () => {
 `,
     );
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).not.toContain("*entry");
     const patches = parseYaml(text) as { insert?: { id?: string }[] }[];
@@ -1539,9 +1236,7 @@ describe("DeepSeek Harness alias collapse", () => {
         (insert ?? []).filter((entry) => entry.id === "rea-mcp"),
       ),
     ).toHaveLength(1);
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
   });
 });
 
@@ -1563,9 +1258,7 @@ describe("DeepSeek Harness alias targets", () => {
 `,
     );
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).toContain("!!js process.cwd()");
     expect(text).toContain("# caller launch directory");
@@ -1575,9 +1268,7 @@ describe("DeepSeek Harness alias targets", () => {
     const row = patches.find((patch) => patch.insert !== undefined);
     expect(row?.insert?.[0]?.config?.cwd).toBe("process.cwd()");
     expect(row?.insert?.[0]?.config?.command).toBe(command[0]);
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
   });
 });
 
@@ -1602,9 +1293,7 @@ describe("DeepSeek Harness alias identity", () => {
 `,
     );
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).not.toContain("*rows");
     expect(text).toContain("stale-launcher");
@@ -1620,9 +1309,7 @@ describe("DeepSeek Harness alias identity", () => {
         config: expect.objectContaining({ command: command[0] }),
       }),
     ]);
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
   });
 
   it("keeps an aliased Cordis tag on an environment value", async () => {
@@ -1644,16 +1331,12 @@ describe("DeepSeek Harness alias identity", () => {
 `,
     );
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).toContain("!!js process.env.TOKEN");
     expect(text).toContain("*expr");
     expect(text).not.toContain("stale-launcher");
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
   });
 
   it("recognizes an aliased entry id", async () => {
@@ -1673,9 +1356,7 @@ describe("DeepSeek Harness alias identity", () => {
 `,
     );
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const patches = parseYaml(await readFile(client.configPath, "utf8")) as {
       insert?: { id?: string }[];
     }[];
@@ -1710,15 +1391,11 @@ describe("DeepSeek Harness alias cleanup", () => {
 `,
     );
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).toContain("!!js process.env.TOKEN");
     expect(text).not.toContain("stale-launcher");
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
   });
 
   it("does not validate an aliased Cordis path expression as a literal", async () => {
@@ -1748,9 +1425,7 @@ describe("DeepSeek Harness alias cleanup", () => {
         })
       ).find(({ client: name }) => name === "dsh"),
     ).toMatchObject({ state: "stale" });
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     expect(await readFile(client.configPath, "utf8")).toContain(
       "!!js process.env.GHIDRA_INSTALL_DIR",
     );
@@ -1801,28 +1476,45 @@ describe("DeepSeek Harness root aliases", () => {
   config:
     serverName: rea
     transport: stdio
-    command: stale-launcher
+    command: aliased-launcher
     args: [mcp]
     env:
       GHIDRA_INSTALL_DIR: !!js process.env.GHIDRA_INSTALL_DIR
+- id: rea-mcp
+  config:
+    serverName: rea
+    transport: stdio
+    command: intervening-launcher
+    args: [mcp]
+    env:
+      GHIDRA_INSTALL_DIR: /absolute/other-ghidra
 - *patch
 `,
     );
 
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client: name }) => name === "dsh"),
-    ).toMatchObject({ state: "stale" });
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
-    expect(await readFile(client.configPath, "utf8")).toContain(
-      "!!js process.env.GHIDRA_INSTALL_DIR",
-    );
+    expect(await dshStatus(home)).toMatchObject({
+      state: "stale",
+      command: ["aliased-launcher", "mcp"],
+    });
+    expect((await configureDsh(client)).status).toBe("configured");
+    const entry = canonicalEntry();
+    expect(cordisPatches(await readFile(client.configPath, "utf8"))).toEqual([
+      {
+        insert: [
+          {
+            ...entry,
+            config: {
+              ...entry.config,
+              env: {
+                GHIDRA_INSTALL_DIR: {
+                  __jsExpr: "process.env.GHIDRA_INSTALL_DIR",
+                },
+              },
+            },
+          },
+        ],
+      },
+    ]);
   });
 
   it("removes a root alias of the owned insertion on uninstall", async () => {
@@ -1868,9 +1560,7 @@ describe("DeepSeek Harness root aliases", () => {
 `,
     );
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).toContain("!!js process.cwd()");
     expect(text).not.toContain("stale-launcher");
@@ -1914,9 +1604,7 @@ describe("DeepSeek Harness inert anchors", () => {
 `,
     );
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const inserted = loadedInserts(await readFile(client.configPath, "utf8"));
     expect(inserted.filter((entry) => entry.id === "other-tool")).toHaveLength(
       1,
@@ -1926,9 +1614,7 @@ describe("DeepSeek Harness inert anchors", () => {
         config: expect.objectContaining({ command: command[0] }),
       }),
     ]);
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
   });
 
   it("keeps unrelated rows when uninstall removes that root alias", async () => {
@@ -1966,6 +1652,54 @@ describe("DeepSeek Harness inert anchors", () => {
 });
 
 describe("DeepSeek Harness alias anchors", () => {
+  it.each(["setup", "uninstall"] as const)(
+    "retains caller alias annotations when %s removes their anchor",
+    async (operation) => {
+      const { home, client } = await harnessClient();
+      const initial = `- insert:
+    - id: rea-mcp
+      name: "@deepseek-ai/dsh-mcp-client"
+      config:
+        command: &oldLauncher stale-launcher
+- insert:
+    - id: caller
+      name: "@deepseek-ai/dsh-mcp-client"
+      config:
+        command:
+          # caller command explanation
+          *oldLauncher # caller inline comment
+        transport: &callerTransport stdio
+        env:
+          CALLER_TRANSPORT: *callerTransport # unrelated alias
+`;
+      await writeFile(client.configPath, initial);
+      const result =
+        operation === "setup"
+          ? await configureDsh(client)
+          : await systemUninstallHost(home).removeClient(client);
+      expect(result.status).toBe(
+        operation === "setup" ? "configured" : "removed",
+      );
+      const text = await readFile(client.configPath, "utf8");
+      expect(loadedInserts(text).find(({ id }) => id === "caller")).toEqual({
+        id: "caller",
+        name: "@deepseek-ai/dsh-mcp-client",
+        config: {
+          command: "stale-launcher",
+          transport: "stdio",
+          env: { CALLER_TRANSPORT: "stdio" },
+        },
+      });
+      expect(text).toContain("# caller command explanation");
+      expect(text).toContain("# caller inline comment");
+      expect(text).toContain("*callerTransport # unrelated alias");
+      expect(text).not.toContain("*oldLauncher");
+      expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
+        initial,
+      );
+    },
+  );
+
   it("rewrites an entry id alias before removing its anchor", async () => {
     const { client } = await harnessClient();
     await writeFile(
@@ -1987,24 +1721,18 @@ describe("DeepSeek Harness alias anchors", () => {
 `,
     );
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).not.toContain("*entryId");
     expect(
       loadedInserts(text).filter((entry) => entry.id === "rea-mcp"),
     ).toHaveLength(1);
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
   });
 
   it("drops a replayed root alias after its insert alias is emptied", async () => {
     const { home, client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      `- holder: &rows
+    const initial = `- holder: &rows
   - id: rea-mcp
     name: "@deepseek-ai/dsh-mcp-client"
     config:
@@ -2015,19 +1743,20 @@ describe("DeepSeek Harness alias anchors", () => {
 - &op
   insert: *rows
 - *op
-`,
-    );
+`;
+    await writeFile(client.configPath, initial);
 
     expect((await systemUninstallHost(home).removeClient(client)).status).toBe(
       "removed",
     );
     const text = await readFile(client.configPath, "utf8");
     expect(text).not.toContain("*op");
-    expect(() => parseYaml(text)).not.toThrow();
+    expect(parseYaml(text)).toEqual([parseYaml(initial)[0]]);
+    expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
+      initial,
+    );
   });
 });
-
-const textOf = (value: unknown): string => String(value);
 
 /** Same tagged expression representation as Harness's entry-list schema. */
 const cordisPatches = (text: string) =>
@@ -2083,9 +1812,7 @@ describe("DeepSeek Harness runtime environment validation", () => {
       state: "invalid",
       remediation: expect.stringContaining(setting),
     });
-    expect(
-      await configureClientConfiguration(client, {}, command),
-    ).toMatchObject({ status: "failed" });
+    expect(await configureDsh(client)).toMatchObject({ status: "failed" });
     expect(await readFile(client.configPath, "utf8")).toBe(original);
     await expect(
       access(`${client.configPath}.rea.backup`),
@@ -2127,17 +1854,13 @@ describe("DeepSeek Harness runtime environment validation", () => {
     expect(await inspectClientConfiguration(client, {}, command)).toMatchObject(
       { status: "update" },
     );
-    expect(
-      await configureClientConfiguration(client, {}, command),
-    ).toMatchObject({ status: "configured" });
+    expect(await configureDsh(client)).toMatchObject({ status: "configured" });
     const configured = await readFile(client.configPath, "utf8");
     expect(configured).toContain("!!js process.env.REA_GHIDRA_LANGUAGE_ID");
     expect(configured).toContain("!!js process.env.HOPPER_LOADER_ARGS_JSON");
     expect(configured).toContain("CALLER_SETTING: keep");
     expect(await dshStatus(home)).toMatchObject({ state: "aligned" });
-    expect(
-      await configureClientConfiguration(client, {}, command),
-    ).toMatchObject({ status: "unchanged" });
+    expect(await configureDsh(client)).toMatchObject({ status: "unchanged" });
     await expect(
       inspectClientConfiguration(
         client,
@@ -2158,17 +1881,22 @@ describe("DeepSeek Harness runtime environment validation", () => {
       status: "invalid",
       remediation: expect.stringContaining("REA_GHIDRA_LANGUAGE_ID"),
     });
-    expect(
-      await inspectClientConfiguration(
-        client,
-        {
-          REA_GHIDRA_LANGUAGE_ID: "x86:LE:32:default",
-          HOPPER_LOADER_ARGS_JSON: '[""]',
-        },
-        command,
-      ),
-    ).toMatchObject({ status: "update" });
     expect(await readFile(client.configPath, "utf8")).toBe(configured);
+    const overrides = {
+      REA_GHIDRA_LANGUAGE_ID: "x86:LE:32:default",
+      HOPPER_LOADER_ARGS_JSON: '[""]',
+    };
+    expect(
+      await configureClientConfiguration(client, overrides, command),
+    ).toMatchObject({ status: "configured" });
+    expect(
+      cordisPatches(await readFile(client.configPath, "utf8"))[0]?.insert?.[0]
+        ?.config?.env,
+    ).toEqual({
+      REA_GHIDRA_COMPILER_SPEC_ID: "borlandcpp",
+      CALLER_SETTING: "keep",
+      ...overrides,
+    });
     expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
       original,
     );
@@ -2193,7 +1921,7 @@ describe("DeepSeek Harness source ownership", () => {
       await writeFile(client.configPath, initial);
       const result =
         operation === "setup"
-          ? await configureClientConfiguration(client, {}, command)
+          ? await configureDsh(client)
           : await systemUninstallHost(home).removeClient(client);
       expect(result.status).toBe(
         operation === "setup" ? "configured" : "removed",
@@ -2301,16 +2029,12 @@ describe("DeepSeek Harness registration applicability", () => {
       config: {command: stale, extra: {2: two}}
 `;
     await writeFile(client.configPath, initial);
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const rows = cordisPatches(await readFile(client.configPath, "utf8"))[0]
       ?.insert;
     expect(rows?.[0]?.config).toEqual({ "1": "one", true: "yes" });
     expect(rows?.[1]?.config?.extra).toEqual({ "2": "two" });
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
   });
 
   it("uses direct-patch names as selectors and preserves the actual effective config", async () => {
@@ -2334,9 +2058,7 @@ describe("DeepSeek Harness registration applicability", () => {
     ]);
     await writeFile(client.configPath, initial);
     expect(await dshStatus(home)).toMatchObject({ state: "stale" });
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     expect(
       cordisPatches(await readFile(client.configPath, "utf8"))[0]?.insert?.[0]
         ?.config?.env,
@@ -2359,9 +2081,7 @@ describe("DeepSeek Harness registration applicability", () => {
       yaml.setIn([0, "insert", 0, "config", key], expression);
       await writeFile(client.configPath, yaml.toString());
       expect((await dshStatus(home))?.state).not.toBe("aligned");
-      expect(
-        (await configureClientConfiguration(client, {}, command)).status,
-      ).toBe("configured");
+      expect((await configureDsh(client)).status).toBe("configured");
       expect(cordisPatches(await readFile(client.configPath, "utf8"))).toEqual([
         { insert: [entry] },
       ]);
@@ -2389,9 +2109,7 @@ describe("DeepSeek Harness registration applicability", () => {
       },
     ]);
     await writeFile(client.configPath, initial);
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await configureDsh(client)).status).toBe("unchanged");
     expect(await dshStatus(home)).toMatchObject({ state: "aligned" });
     expect(await readFile(client.configPath, "utf8")).toBe(initial);
   });
@@ -2410,9 +2128,7 @@ describe("DeepSeek Harness registration applicability", () => {
   ])("refuses unsafe YAML without mutation: %s", async (initial) => {
     const { client } = await harnessClient();
     await writeFile(client.configPath, initial);
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("failed");
+    expect((await configureDsh(client)).status).toBe("failed");
     expect(await readFile(client.configPath, "utf8")).toBe(initial);
     await expect(
       readFile(`${client.configPath}.rea.backup`),
@@ -2431,9 +2147,7 @@ describe("DeepSeek Harness ownership and editability", () => {
     const { home, client } = await harnessClient();
     await writeFile(client.configPath, initial);
     expect(await dshStatus(home)).toMatchObject({ state: "invalid" });
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("failed");
+    expect((await configureDsh(client)).status).toBe("failed");
     const host = systemUninstallHost(home);
     expect(await host.inspectClient(client)).toMatchObject({
       status: "failed",
@@ -2481,9 +2195,7 @@ describe("DeepSeek Harness ownership and editability", () => {
       const initial = yaml.toString();
       await writeFile(client.configPath, initial);
       expect(await dshStatus(home)).toMatchObject({ state: "stale" });
-      expect(
-        (await configureClientConfiguration(client, {}, command)).status,
-      ).toBe("failed");
+      expect((await configureDsh(client)).status).toBe("failed");
       expect(await readFile(client.configPath, "utf8")).toBe(initial);
       const host = systemUninstallHost(home);
       expect(await host.inspectClient(client)).toBeUndefined();
@@ -2519,7 +2231,7 @@ describe("DeepSeek Harness aliased mapping keys", () => {
       await writeFile(client.configPath, initial);
       const result =
         operation === "setup"
-          ? await configureClientConfiguration(client, {}, command)
+          ? await configureDsh(client)
           : await systemUninstallHost(home).removeClient(client);
       expect(result.status).toBe(
         operation === "setup" ? "configured" : "removed",
@@ -2533,9 +2245,7 @@ describe("DeepSeek Harness aliased mapping keys", () => {
       if (operation === "setup") {
         expect(owned[0]?.config).toMatchObject({ env: { TOKEN: "keep-me" } });
         expect(await dshStatus(home)).toMatchObject({ state: "aligned" });
-        expect(
-          (await configureClientConfiguration(client, {}, command)).status,
-        ).toBe("unchanged");
+        expect((await configureDsh(client)).status).toBe("unchanged");
       }
       expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
         initial,
@@ -2562,9 +2272,9 @@ describe("DeepSeek Harness ordered selector applicability", () => {
       expect((await dshStatus(home))?.state).toBe(
         position === "before insertion" ? "aligned" : "stale",
       );
-      expect(
-        (await configureClientConfiguration(client, {}, command)).status,
-      ).toBe(position === "before insertion" ? "unchanged" : "configured");
+      expect((await configureDsh(client)).status).toBe(
+        position === "before insertion" ? "unchanged" : "configured",
+      );
       expect(await dshStatus(home)).toMatchObject({ state: "aligned" });
       const text = await readFile(client.configPath, "utf8");
       expect(
@@ -2700,14 +2410,19 @@ describe("DeepSeek Harness caller node metadata", () => {
 });
 
 describe("DeepSeek Harness uninstall of a shared operation", () => {
-  it("keeps a group patch's own fields and comment when its only row was REA's", async () => {
+  it("keeps a group insert from activating its ignored overrides on uninstall", async () => {
     const { home, client } = await harnessClient();
     const entry = canonicalEntry();
-    await writeFile(
-      client.configPath,
-      `- insert:
-    - id: user-a
-      name: plugin-a
+    const initial = `- insert:
+    - id: tools
+      name: "@deepseek-ai/cordis-plugin-group"
+      group: true
+      config:
+        - id: user-a
+          name: plugin-a
+- id: user-a
+  config:
+    sandbox: permissive
 # caller group patch
 - id: tools
   config:
@@ -2720,18 +2435,32 @@ describe("DeepSeek Harness uninstall of a shared operation", () => {
         transport: stdio
         command: ${entry.config.command}
         args: ${JSON.stringify(entry.config.args)}
-`,
-    );
+`;
+    await writeFile(client.configPath, initial);
 
-    expect((await systemUninstallHost(home).removeClient(client)).status).toBe(
-      "removed",
-    );
+    const host = systemUninstallHost(home);
+    expect((await host.removeClient(client)).status).toBe("removed");
     const text = await readFile(client.configPath, "utf8");
     expect(parseYaml(text)).toEqual([
-      { insert: [{ id: "user-a", name: "plugin-a" }] },
-      { id: "tools", config: { sandbox: "strict" } },
+      {
+        insert: [
+          {
+            id: "tools",
+            name: "@deepseek-ai/cordis-plugin-group",
+            group: true,
+            config: [{ id: "user-a", name: "plugin-a" }],
+          },
+        ],
+      },
+      { id: "user-a", config: { sandbox: "permissive" } },
+      { id: "tools", config: { sandbox: "strict" }, insert: [] },
     ]);
     expect(text).toContain("# caller group patch");
+    expect((await host.removeClient(client)).status).toBe("skipped");
+    expect(await readFile(client.configPath, "utf8")).toBe(text);
+    expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
+      initial,
+    );
   });
 
   it("keeps an operation's own fields when setup removes a second REA row from it", async () => {
@@ -2756,29 +2485,27 @@ ${row("first-launcher")}# caller operation
 ${row("second-launcher")}`,
     );
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
+    expect((await configureDsh(client)).status).toBe("configured");
     const text = await readFile(client.configPath, "utf8");
     expect(text).toContain("# caller operation");
     expect(loadedInserts(text)).toHaveLength(1);
-    expect((parseYaml(text) as unknown[]).at(-1)).toEqual({ disabled: false });
+    expect((parseYaml(text) as unknown[]).at(-1)).toEqual({
+      disabled: false,
+      insert: [],
+    });
     expect(await dshStatus(home)).toMatchObject({ state: "aligned" });
   });
 
   it("drops an emptied operation that targets REA's own row", async () => {
     const { home, client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      stringifyYaml([
-        { insert: [{ id: "user-a", name: "plugin-a" }] },
-        {
-          id: "rea-mcp",
-          config: { serverName: "rea" },
-          insert: [canonicalEntry()],
-        },
-      ]),
-    );
+    await writeDshYamlRows(client.configPath, [
+      { insert: [{ id: "user-a", name: "plugin-a" }] },
+      {
+        id: "rea-mcp",
+        config: { serverName: "rea" },
+        insert: [canonicalEntry()],
+      },
+    ]);
 
     const host = systemUninstallHost(home);
     expect((await host.removeClient(client)).status).toBe("removed");
@@ -2795,13 +2522,10 @@ ${row("second-launcher")}`,
     "drops an emptied operation left with only its target selector $selector",
     async ({ selector }) => {
       const { home, client } = await harnessClient();
-      await writeFile(
-        client.configPath,
-        stringifyYaml([
-          { insert: [{ id: "user-a", name: "plugin-a" }] },
-          { ...selector, insert: [canonicalEntry()] },
-        ]),
-      );
+      await writeDshYamlRows(client.configPath, [
+        { insert: [{ id: "user-a", name: "plugin-a" }] },
+        { ...selector, insert: [canonicalEntry()] },
+      ]);
 
       expect(
         (await systemUninstallHost(home).removeClient(client)).status,
@@ -2814,13 +2538,10 @@ ${row("second-launcher")}`,
 
   it("still drops an insert-only operation that REA's row emptied", async () => {
     const { home, client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      stringifyYaml([
-        { insert: [{ id: "user-a", name: "plugin-a" }] },
-        { insert: [canonicalEntry()] },
-      ]),
-    );
+    await writeDshYamlRows(client.configPath, [
+      { insert: [{ id: "user-a", name: "plugin-a" }] },
+      { insert: [canonicalEntry()] },
+    ]);
 
     expect((await systemUninstallHost(home).removeClient(client)).status).toBe(
       "removed",

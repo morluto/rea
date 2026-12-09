@@ -1,3 +1,4 @@
+import { ENTRY_BYTES } from "./webNetworkRouteTemplates.js";
 import { boundedList } from "../boundedList.js";
 import { ellipsisExcerpt } from "../excerpt.js";
 import { jsonPointerTokens } from "../jsonPointer.js";
@@ -618,12 +619,16 @@ export const laterItemFields = (
   views: Iterable<StateView>,
   entities: readonly StateEntity[],
   type: string | null,
+  retain?: (bytes: number) => void,
 ): Set<string> => {
   const fields = new Set<string>();
   for (const view of views)
     if (view.shape === "item" && view.type === type)
       for (const field of view.fields)
-        if (!view.required_fields.includes(field)) fields.add(field);
+        if (!view.required_fields.includes(field) && !fields.has(field)) {
+          retain?.(ENTRY_BYTES);
+          fields.add(field);
+        }
   for (const entity of entities)
     if (entity.type === type)
       for (const held of [
@@ -706,10 +711,10 @@ export const writtenResponse = (
     (rendered, path) => {
       const tokens = jsonPointerTokens(path);
       const kept = memberAt(shown, tokens);
-      if (kept !== undefined) return withMemberAt(rendered, tokens, kept);
+      if (kept !== undefined) return updateMemberAt(rendered, tokens, kept);
       // A member the answer left out of an object it showed stays out.
       return isObject(memberAt(shown, tokens.slice(0, -1)))
-        ? withoutMemberAt(rendered, tokens)
+        ? updateMemberAt(rendered, tokens, undefined)
         : rendered;
     },
     entity,
@@ -727,35 +732,22 @@ const memberAt = (
     value,
   );
 
-/** A copy with the value under these member names replaced, when the object holds every one of them. */
-const withMemberAt = (
+/** Update an existing object member, removing it when the value is undefined. */
+const updateMemberAt = (
   object: JsonObject,
   tokens: readonly string[],
-  value: JsonValue,
-): JsonObject => {
-  const [first, ...rest] = tokens;
-  if (first === undefined || !Object.hasOwn(object, first)) return object;
-  if (rest.length === 0) return { ...object, [first]: value };
-  const inner = object[first];
-  return isObject(inner)
-    ? { ...object, [first]: withMemberAt(inner, rest, value) }
-    : object;
-};
-
-/** A copy without the value under these member names, when the object holds every one of them. */
-const withoutMemberAt = (
-  object: JsonObject,
-  tokens: readonly string[],
+  value: JsonValue | undefined,
 ): JsonObject => {
   const [first, ...rest] = tokens;
   if (first === undefined || !Object.hasOwn(object, first)) return object;
   if (rest.length === 0) {
+    if (value !== undefined) return { ...object, [first]: value };
     const { [first]: _dropped, ...kept } = object;
     return kept;
   }
   const inner = object[first];
   return isObject(inner)
-    ? { ...object, [first]: withoutMemberAt(inner, rest) }
+    ? { ...object, [first]: updateMemberAt(inner, rest, value) }
     : object;
 };
 

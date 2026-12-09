@@ -1,3 +1,4 @@
+import { appendToMapList } from "../domain/appendToMapList.js";
 import { uniqueSorted, uniqueSortedBy } from "../domain/canonicalOrdering.js";
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
 
@@ -116,11 +117,8 @@ const deriveApplicationCandidates = (
     const unknownIdsByNode = new Map<string, string[]>();
     for (const unknown of semanticGraph.unknowns) {
       // Candidate targets are possibilities, not established node bindings.
-      if (unknown.node_id !== null) {
-        const ids = unknownIdsByNode.get(unknown.node_id) ?? [];
-        ids.push(unknown.unknown_id);
-        unknownIdsByNode.set(unknown.node_id, ids);
-      }
+      if (unknown.node_id !== null)
+        appendToMapList(unknownIdsByNode, unknown.node_id, unknown.unknown_id);
       // Keep every frontier visible, including families without a policy.
       limitations.add(
         `Semantic graph ${semanticGraph.graph_id} contains unresolved ${unknown.family} unknown ${unknown.unknown_id}: ${unknown.detail}`,
@@ -416,21 +414,19 @@ const addCandidate = (
     candidates.set(candidate.obligation_id, candidate);
     return;
   }
+  const authority_references = uniqueSortedBy(
+    [...current.authority_references, ...candidate.authority_references],
+    (reference) =>
+      `${reference.evidence_id}:${reference.state}:${reference.location}`,
+  );
   candidates.set(candidate.obligation_id, {
     ...current,
-    authority_references: uniqueSortedBy(
-      [...current.authority_references, ...candidate.authority_references],
-      (reference) =>
-        `${reference.evidence_id}:${reference.state}:${reference.location}`,
-    ),
+    authority_references,
     observed_cases: uniqueSortedBy(
       [...current.observed_cases, ...candidate.observed_cases],
       (item) => `${item.kind}:${item.evidence_id}:${item.location}`,
     ),
-    source_state: sourceState([
-      ...current.authority_references,
-      ...candidate.authority_references,
-    ]),
+    source_state: sourceState(authority_references),
     residual_unknown_ids: uniqueSorted([
       ...current.residual_unknown_ids,
       ...candidate.residual_unknown_ids,

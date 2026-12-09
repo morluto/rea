@@ -1,18 +1,17 @@
-import { insideArtifact } from "./artifactRange.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { NativeInitializersPort } from "../../ports/binaryDiagnostics/NativeInitializersPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import {
   inspectNativeInitializersInputSchema,
   nativeInitializersSchema,
   type InspectNativeInitializersInput,
   type NativeInitializers,
 } from "../../domain/native/nativeInitializers.js";
-import { err, type Result } from "../../domain/result.js";
-import { completeProviderEvidence } from "../ProviderOperationExecution.js";
-import { parseAnalysisInput } from "../AnalysisInput.js";
+import type { Result } from "../../domain/result.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 import {
   machoSelectionAnswersArchitecture,
   machoSliceFamily,
@@ -28,67 +27,41 @@ export class NativeInitializersService {
     return this.provider.close?.() ?? Promise.resolve();
   }
 
-  async inspect(
+  inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    const input = parseAnalysisInput(
-      OPERATION,
-      rawInput,
-      inspectNativeInitializersInputSchema,
-      options?.signal,
-    );
-    if (!input.ok) return input;
-    const result = await this.provider.inspect(input.value, options);
-    if (!result.ok) return result;
-    const report = nativeInitializersSchema.safeParse(result.value);
-    if (
-      !report.success ||
-      report.data.artifact.path !== input.value.path ||
-      !validReport(report.data, input.value)
-    )
-      return err(
-        new AnalysisOutputError(
-          OPERATION,
+    return inspection.executeArtifactInspection(
+      {
+        operation: OPERATION,
+        inputSchema: inspectNativeInitializersInputSchema,
+        outputSchema: nativeInitializersSchema,
+        provider: this.provider,
+        invalidOutputMessage:
           "Native initializer provider returned malformed output or changed artifact identity.",
-        ),
-      );
-    const value = report.data;
-    const locations = [
-      { kind: "artifact-path" as const, path: value.artifact.path },
-      ...value.entries.flatMap((entry) =>
-        entry.slot_file_offset === null
-          ? []
-          : [
-              {
-                kind: "file-offset-range" as const,
-                start: entry.slot_file_offset,
-                end: entry.slot_file_offset + entry.slot_bytes,
-              },
-            ],
-      ),
-    ];
-    return completeProviderEvidence(
-      createEvidence(
-        {
-          path: value.artifact.path,
-          format: value.slice === null ? value.format : "mach-o-universal",
-          sha256: value.artifact.sha256,
-          ...(value.architecture === null
-            ? {}
-            : { architecture: value.architecture }),
-        },
-        this.provider.identity,
-        {
-          operation: OPERATION,
-          parameters: input.value,
-          result: value,
-          confidence: "observed",
-          limitations: value.limitations,
-          locations,
-        },
-      ),
-      options?.signal,
+        validateReport: inspection.reportAtPath(validReport),
+        buildEvidence: (value, identity, parameters) =>
+          observedFileEvidence(
+            value,
+            identity,
+            OPERATION,
+            parameters,
+            value.entries.flatMap(
+              ({ slot_file_offset: offset, slot_bytes: bytes }) =>
+                offset === null
+                  ? []
+                  : [artifactRangeLocation({ offset, bytes })],
+            ),
+            {
+              format: value.slice === null ? value.format : "mach-o-universal",
+              ...(value.architecture === null
+                ? {}
+                : { architecture: value.architecture }),
+            },
+          ),
+      },
+      rawInput,
+      options,
     );
   }
 }
@@ -101,7 +74,7 @@ const validReport = (
   const slice = report.slice;
   if (!machoSelectionAnswersArchitecture(slice, input.architecture))
     return false;
-  // Slice and report labels name the CPU family; arm64e selects an arm64 slice.
+  // Slice and report labels name the CPU family; arm64e and arm64e.x1 select arm64 slices.
   if (
     slice !== null &&
     input.architecture !== undefined &&
