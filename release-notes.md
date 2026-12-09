@@ -2445,6 +2445,7 @@
 * reuse native matching inventory Evidence ([#17739](https://github.com/morluto/rea/issues/17739)) ([e547f2a](https://github.com/morluto/rea/commit/e547f2ae60bf0a1ae9752f1a1c4cb30c2e324576))
 * reuse native toolchain buffer byte source ([#17997](https://github.com/morluto/rea/issues/17997)) ([4e40f3f](https://github.com/morluto/rea/commit/4e40f3fcdedd494ddd51be5067faac68e375e219))
 * reuse package fixture digest expectations ([#18106](https://github.com/morluto/rea/issues/18106)) ([837dadd](https://github.com/morluto/rea/commit/837dadd4b7ed12d3de2ad6a162a9e26f690c541e))
+* reuse promise outcomes in lifecycle tests ([#18248](https://github.com/morluto/rea/issues/18248)) ([b968cf4](https://github.com/morluto/rea/commit/b968cf44ddd9f1cc5638de0099a9aeb128f6075f))
 * reuse Python marshal fixture encoders ([#17790](https://github.com/morluto/rea/issues/17790)) ([9dbc136](https://github.com/morluto/rea/commit/9dbc13680a4d077e397b1843a9ac8eee6741883d))
 * reuse reference source file fixtures ([#17676](https://github.com/morluto/rea/issues/17676)) ([0f0abcb](https://github.com/morluto/rea/commit/0f0abcb15b89cf22ca67a493e1d72e89e4bddaf2))
 * reuse single-node JavaScript graph fixtures ([#18219](https://github.com/morluto/rea/issues/18219)) ([104c736](https://github.com/morluto/rea/commit/104c736c8548ea4a1e8e8802ac29da81dc074ca5))
