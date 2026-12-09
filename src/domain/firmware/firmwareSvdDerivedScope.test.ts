@@ -356,4 +356,56 @@ describe("firmwareSvdBitfields derived width and pending field scope", () => {
       expect(zNative.spec.registerAccess).toBe("write-only");
     }
   });
+
+  it("rejects duplicate direct and dim-expanded peripheral names in bitfield catalog parsing", () => {
+    const duplicateDirect = `<device><peripherals>
+      <peripheral>
+        <name>UART0</name><baseAddress>0x40000000</baseAddress>
+        <registers>
+          <register><name>CR</name><addressOffset>0x0</addressOffset><fields>
+            <field><name>EN</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+          </fields></register>
+        </registers>
+      </peripheral>
+      <peripheral>
+        <name>UART0</name><baseAddress>0x40001000</baseAddress>
+      </peripheral>
+    </peripherals></device>`;
+    const directRes = parseSvdBitfieldCatalog({ svdXml: duplicateDirect });
+    expect(directRes.ok).toBe(false);
+    if (!directRes.ok) {
+      expect(directRes.error.kind).toBe("malformed");
+      expect(directRes.error.message).toContain(
+        "Duplicate CMSIS-SVD <peripheral> name UART0",
+      );
+    }
+
+    const duplicateDimWithDerivedCluster = `<device><peripherals>
+      <peripheral>
+        <name>TIM%s</name><dim>2</dim><dimIncrement>0x400</dimIncrement>
+        <baseAddress>0x40000000</baseAddress>
+        <registers>
+          <cluster><name>CH</name><addressOffset>0x0</addressOffset>
+            <register><name>CR</name><addressOffset>0x0</addressOffset></register>
+          </cluster>
+        </registers>
+      </peripheral>
+      <peripheral>
+        <name>TIM1</name><baseAddress>0x40002000</baseAddress>
+        <registers>
+          <cluster derivedFrom="TIM0.CH"><name>COPY</name><addressOffset>0x0</addressOffset></cluster>
+        </registers>
+      </peripheral>
+    </peripherals></device>`;
+    const dimRes = parseSvdBitfieldCatalog({
+      svdXml: duplicateDimWithDerivedCluster,
+    });
+    expect(dimRes.ok).toBe(false);
+    if (!dimRes.ok) {
+      expect(dimRes.error.kind).toBe("malformed");
+      expect(dimRes.error.message).toContain(
+        "Duplicate CMSIS-SVD <peripheral> name TIM1",
+      );
+    }
+  });
 });

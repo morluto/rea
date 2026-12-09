@@ -596,12 +596,11 @@ export const parseSvdPeripheralMap = (
   const rawList: RawPeriph[] = [];
   const unresolved = new Set<string>();
   const instErr = runSyncSteps(
-    instantiatePeripheralTemplatesSteps(
-      tplRes.value,
-      budget,
-      { rawByName, rawList, unresolved },
-      { strictDuplicatePeripherals: true },
-    ),
+    instantiatePeripheralTemplatesSteps(tplRes.value, budget, {
+      rawByName,
+      rawList,
+      unresolved,
+    }),
   );
   if (instErr !== null) return err(instErr);
 

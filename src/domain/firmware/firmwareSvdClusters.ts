@@ -104,7 +104,14 @@ function* indexPeripheralClustersSteps(
 function* buildClusterIndexSteps(
   periphTpls: readonly RawPeripheralTemplate[],
   budget: SvdCharBudget,
-): Generator<"step", Result<ClusterIndex, ParseFailureError<"limit">>, void> {
+): Generator<
+  "step",
+  Result<
+    ClusterIndex,
+    ParseFailureError<"limit"> | ParseFailureError<"malformed">
+  >,
+  void
+> {
   const byPeriph = new Map<string, Map<string, ClusterNode>>();
   const rootNodesByScope = new Map<SvdScopeTemplate, readonly ClusterNode[]>();
   const periphDerivedFrom = new Map<string, string | null>();
@@ -116,6 +123,14 @@ function* buildClusterIndexSteps(
     for (let i = 0; i < pt.pDim.count; i += 1) {
       if ((i & 0x3ff) === 0 && i > 0) yield "step";
       const inst = pt.pDim.nameAt(i);
+      if (byPeriph.has(inst)) {
+        return err(
+          malformedInput(
+            "cmsis-svd",
+            `Duplicate CMSIS-SVD <peripheral> name ${inst}.`,
+          ),
+        );
+      }
       byPeriph.set(inst, pMap);
       periphDerivedFrom.set(inst, pt.derivedFrom);
     }
@@ -294,9 +309,6 @@ export function* instantiatePeripheralTemplatesSteps(
     readonly rawList: RawPeriph[];
     readonly unresolved: Set<string>;
   },
-  options?: {
-    readonly strictDuplicatePeripherals?: boolean;
-  },
 ): Generator<
   "step",
   ParseFailureError<"limit"> | ParseFailureError<"malformed"> | null,
@@ -338,7 +350,7 @@ export function* instantiatePeripheralTemplatesSteps(
     for (let i = 0; i < pt.pDim.count; i += 1) {
       if (i > 0 && (i & 0x3ff) === 0) yield "step";
       const instName = pt.pDim.nameAt(i);
-      if (options?.strictDuplicatePeripherals && out.rawByName.has(instName)) {
+      if (out.rawByName.has(instName)) {
         return malformedInput(
           "cmsis-svd",
           `Duplicate CMSIS-SVD <peripheral> name ${instName}.`,
