@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { crc32, gzipSync } from "node:zlib";
 
+import { arArchive } from "../domain/arFormat.fixture.js";
 import { writeTarChecksum } from "../artifacts/tar/tar.fixture.js";
 import { inspectDebPackageInputSchema } from "../domain/deb/debPackage.js";
 import { projectDebPackageView } from "../domain/analysisView/debPackageView.js";
@@ -10,7 +11,6 @@ import {
   DebPackageFormatFailure,
 } from "./DebPackage.errors.js";
 import {
-  arArchive,
   DEFAULT_CONTROL_TEXT,
   debPackageFixture,
   notArBytes,
