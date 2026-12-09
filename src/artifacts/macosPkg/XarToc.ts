@@ -196,10 +196,9 @@ const parseCertificates = (parent: Element): XarCertificateNames[] => {
 };
 
 const parseSignature = (
-  toc: Element,
+  element: Element | undefined,
   tag: "signature" | "x-signature",
 ): XarTocSignature | null => {
-  const element = childElement(toc, tag);
   if (element === undefined) return null;
   const algorithm = element.getAttribute("style")?.trim() || null;
   return {
@@ -388,13 +387,18 @@ const parseXarTocDocument = (
   };
   const walked = walkFiles(toc, "", 0, state);
   if (!walked.ok) return walked;
+  const signature = childElement(toc, "signature");
+  const xSignature = childElement(toc, "x-signature");
   const signatures = [
-    parseSignature(toc, "signature"),
-    parseSignature(toc, "x-signature"),
+    parseSignature(signature, "signature"),
+    parseSignature(xSignature, "x-signature"),
   ].filter((record): record is XarTocSignature => record !== null);
   // The TOC checksum and each signature blob are stored at declared heap ranges.
-  for (const tag of ["checksum", "signature", "x-signature"]) {
-    const element = childElement(toc, tag);
+  for (const element of [
+    childElement(toc, "checksum"),
+    signature,
+    xSignature,
+  ]) {
     const range =
       element === undefined ? undefined : heapRange(element, "size");
     if (range !== undefined) state.metadataRanges.push(range);

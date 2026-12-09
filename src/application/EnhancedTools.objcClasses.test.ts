@@ -62,8 +62,10 @@ const createPort = (
     nameLimitations: string[];
     metadataFailure: AnalysisError;
     bindings: MachoImportBinding[];
+    provider: { id: string; name: string; version: string | null };
     targetSelection: MachoTargetSelection | null;
     nameProfile: boolean;
+    nameProfileProvider: { id: string; name: string; version: string };
   }> = {},
 ): AnalysisOperationPort => ({
   execute: async (operation: AnalysisOperation) => {
@@ -80,7 +82,17 @@ const createPort = (
             limitations: nativeOverrides.nameLimitations ?? [],
             ...(nativeOverrides.nameProfile === false
               ? {}
-              : { analysisProfile: profile }),
+              : {
+                  analysisProfile:
+                    nativeOverrides.nameProfileProvider === undefined
+                      ? profile
+                      : createAnalysisProfile(
+                          nativeOverrides.nameProfileProvider,
+                          {
+                            target_selection: selection,
+                          },
+                        ),
+                }),
           },
         ),
       );
@@ -117,7 +129,7 @@ const createPort = (
           analysis_profile_digest: null,
           result,
         },
-        provider,
+        nativeOverrides.provider ?? provider,
         {
           subject: {
             ...subject,
@@ -311,6 +323,52 @@ describe("Objective-C class import identity composition", () => {
 });
 
 describe("Objective-C class import coverage and failures", () => {
+  it.each([
+    {
+      label: "native name",
+      overrides: { provider: { ...provider, name: "Other native producer" } },
+    },
+    {
+      label: "native version",
+      overrides: { provider: { ...provider, version: "2" } },
+    },
+    {
+      label: "unknown native version",
+      overrides: { provider: { ...provider, version: null } },
+    },
+    {
+      label: "names profile name",
+      overrides: {
+        nameProfileProvider: { ...namesProvider, name: "Other names producer" },
+      },
+    },
+    {
+      label: "names profile version",
+      overrides: { nameProfileProvider: { ...namesProvider, version: "3" } },
+    },
+  ])(
+    "preserves candidates without bindings when $label differs",
+    async ({ overrides }) => {
+      const tools = new EnhancedTools(createPort(overrides));
+      await expect(
+        tools.executeValidated(objcClassesRequest("")),
+      ).resolves.toEqual({
+        ok: true,
+        value: {
+          count: 2,
+          classes: [
+            { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
+            { address: "0x1000", name: "OBJC_CLASS_$_Document" },
+          ],
+          identity_coverage: {
+            status: "unknown",
+            reason: expect.stringContaining("producer identity"),
+          },
+        },
+      });
+    },
+  );
+
   it("marks identity coverage partial when the selected names inventory is limited", async () => {
     const tools = new EnhancedTools(
       createPort({ nameLimitations: ["provider capped the name inventory"] }),
