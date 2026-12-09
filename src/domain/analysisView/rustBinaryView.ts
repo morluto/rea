@@ -10,6 +10,7 @@ import {
   type RustBinary,
 } from "../rust/rustBinary.js";
 import { ok } from "../result.js";
+import type { JsonValue } from "../jsonValue.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -23,7 +24,12 @@ import {
   boundedViewMessages,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  ANALYSIS_VIEW_PAGE_BYTES,
+  analysisViewPageTooLarge,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
 import { filterSet, pickFields } from "./selectViewRows.js";
 
 const count = z.number().int().nonnegative();
@@ -180,16 +186,30 @@ export const projectRustBinaryView = (
     view,
     ...shared,
     rust: summary,
+    page: { collection: view.collection, rows: [] },
   };
   const rustPage = <Collection extends "packages" | "edges", Row, Coverage>(
     collection: Collection,
     { items, coverage }: { items: Row[]; coverage: Coverage },
-  ) =>
-    ok({
+  ) => {
+    // Only empty and single-row pages can bypass the selector's byte check.
+    // The row may exceed the allowance, but the surrounding page must fit.
+    if (
+      items.length <= 1 &&
+      viewPageBytesWithDigest({ ...envelope, coverage } as JsonValue) >
+        ANALYSIS_VIEW_PAGE_BYTES
+    )
+      return analysisViewPageTooLarge(
+        parent.evidenceId,
+        "The Rust view exceeds the page byte allowance before adding any rows.",
+        { collection },
+      );
+    return ok({
       ...envelope,
       page: { collection, rows: items },
       coverage,
     });
+  };
   if (metadata === null)
     return rustPage(view.collection, {
       items: [],
@@ -207,14 +227,13 @@ export const projectRustBinaryView = (
     matches: ((row: Source, index: number) => boolean) | undefined,
     project: (row: Source, index: number) => Row,
   ) => {
-    const pageEnvelope = { ...envelope, page: { collection, rows: [] } };
     return rustPage(
       collection,
       selectViewPageWithSingleRowFallback<Source, Row>(
         rows,
         view,
         { matches, project, candidateIndices: indices },
-        pageEnvelope,
+        envelope,
         `Rust ${collection}`,
       ),
     );

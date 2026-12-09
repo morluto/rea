@@ -68,6 +68,8 @@ matching records; `limit` defaults to 64. Pages may return fewer rows than
 `limit` to fit the analysis-view byte budget. Follow `coverage.next_offset` with
 the same filters and limit to continue; a single row that exceeds the view
 budget by itself is returned alone if it fits the adapter's response limit.
+If the filters and other page metadata exceed the budget even with no rows,
+the view returns a resource constraint error. Retry with fewer filter values.
 Pages retain original indices scoped to the parent Evidence, selected fields,
 examined coverage and the next offset.
 Default package fields omit dependency vectors; explicitly select

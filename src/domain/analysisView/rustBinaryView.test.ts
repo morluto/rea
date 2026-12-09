@@ -295,6 +295,32 @@ it.each(["packages", "edges"] as const)(
   },
 );
 
+it("refuses Rust pages when the echoed filters alone exceed the byte budget", () => {
+  const largeName = "é".repeat(600_000);
+  for (const [source, names] of [
+    [parent(), [largeName]],
+    [parent(), ["root", largeName]],
+    [parent({ ...report, auditable_metadata: null }), [largeName]],
+  ] as const) {
+    const result = projectAnalysisView(source, {
+      kind: "rust",
+      collection: "packages",
+      names: [...names],
+      offset: 0,
+      limit: 1,
+    });
+    if (result.ok) throw new Error("Expected an oversized Rust page error");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      reportedLimits: {
+        parent_evidence_id: source.evidenceId,
+        collection: "packages",
+        limit_bytes: ANALYSIS_VIEW_PAGE_BYTES,
+      },
+    });
+  }
+});
+
 it("fits Rust packages and edges pages to the byte budget and delivers oversized rows alone", () => {
   const large = "é".repeat(40_000);
   const packages = Array.from({ length: 16 }, (_, index) => ({
