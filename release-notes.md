@@ -1263,6 +1263,7 @@
 * render listed IDs in one pass ([#17688](https://github.com/morluto/rea/issues/17688)) ([30c5c84](https://github.com/morluto/rea/commit/30c5c84aed1f28ceb9abf4ad704022e062941c8c))
 * **resources:** reuse artifact cleanup failure composition ([#15459](https://github.com/morluto/rea/issues/15459)) ([b7ad8b4](https://github.com/morluto/rea/commit/b7ad8b4b219b2f26bae78ed4194b9ec966032034))
 * retain computed definition key types ([#17748](https://github.com/morluto/rea/issues/17748)) ([e7ca021](https://github.com/morluto/rea/commit/e7ca021b718f266eafd84f00f0f49cb978fc309d))
+* retain Ogg page facts during traversal ([#18343](https://github.com/morluto/rea/issues/18343)) ([64e4cb4](https://github.com/morluto/rea/commit/64e4cb45c6af27ee45336efaf9adcfdefd87d397))
 * retain reconciliation input coverage facts ([#17699](https://github.com/morluto/rea/issues/17699)) ([661d81a](https://github.com/morluto/rea/commit/661d81a4dcdefaf2dcc1206f6f7d0ebee50fd2a2))
 * reuse analysis detail output schema construction ([#18217](https://github.com/morluto/rea/issues/18217)) ([19ea459](https://github.com/morluto/rea/commit/19ea459e0aabe55001fd4922749b7d400fd65b7e))
 * reuse Apple bundle ancestor lookup ([#17925](https://github.com/morluto/rea/issues/17925)) ([5507e3d](https://github.com/morluto/rea/commit/5507e3d9cf41aef07220e991188a96842372bc89))
