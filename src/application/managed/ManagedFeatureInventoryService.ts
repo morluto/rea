@@ -32,7 +32,6 @@ export class ManagedFeatureInventoryService {
         provider: this.provider,
         invalidOutputMessage:
           "Managed feature inventory provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path &&
           report.enums.reduce(

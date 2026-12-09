@@ -23,7 +23,7 @@ import {
 } from "./JavaScriptArtifactGraphStructure.js";
 import { addJavaScriptStaticFindingsSteps } from "./JavaScriptArtifactGraphFindings.js";
 import { applicationContainerIdentity } from "./JavaScriptArtifactGraphContext.js";
-import { JavaScriptJsonDocuments } from "./JavaScriptJsonDocuments.js";
+import { artifactAnalysisFixture } from "../../../tests/fixtures/javascriptArtifactGraph.js";
 
 const SHA256 = "a".repeat(64);
 const REASON =
@@ -60,23 +60,6 @@ const skippedEntry = (
     error: { code: "resource_constraint" },
     limits: null,
   },
-});
-
-const analysisFor = (
-  entries: readonly AnalyzedJavaScriptArtifactFile[],
-): JavaScriptArtifactAnalysis => ({
-  jsonDocuments: new JavaScriptJsonDocuments(),
-  files: entries,
-  packages: [],
-  json_modules: [],
-  html_scripts: [],
-  html_inline_scripts: [],
-  source_maps: [],
-  visited_ast_nodes: 0,
-  findings: 0,
-  modules: 0,
-  parse_failures: 0,
-  limitations: [],
 });
 
 const contextFor = (
@@ -137,7 +120,7 @@ it("distinguishes interrupted JavaScript analysis from unattempted analysis", ()
     bytes: Buffer.byteLength(text),
     text: { included: true, value: text },
   };
-  const analysis = analysisFor([
+  const analysis = artifactAnalysisFixture([
     skippedEntry(interrupted),
     { file: unattempted, javascript: null, semantic: null },
   ]);
@@ -170,7 +153,7 @@ it("distinguishes interrupted JavaScript analysis from unattempted analysis", ()
 
 it("preserves omitted inventory facts on an unavailable artifact", () => {
   const file = skippedFile();
-  const base = contextFor(analysisFor([]));
+  const base = contextFor(artifactAnalysisFixture([]));
   const context: JavaScriptArtifactGraphContext = {
     ...base,
     fileSet: {
@@ -227,7 +210,7 @@ it.each([false, true])(
       sha256: "d".repeat(64),
       kind: "html",
     };
-    const analysis = analysisFor([
+    const analysis = artifactAnalysisFixture([
       {
         file: setter,
         javascript: analyzeOwnedSource(
@@ -366,7 +349,7 @@ it.each([
       { file: page, javascript: null, semantic: null },
       { file: otherPage, javascript: null, semantic: null },
     ];
-    const analysis = analysisFor(entries);
+    const analysis = artifactAnalysisFixture(entries);
     const base = contextFor(analysis);
     const context: JavaScriptArtifactGraphContext = {
       ...base,
@@ -436,7 +419,9 @@ it("attaches sender validation to the innermost handler after a long minified li
   };
   const javascript = analyzeJavaScriptStaticSource(source);
   expect(javascript.electron.sender_validations).toHaveLength(1);
-  const analysis = analysisFor([{ file, javascript, semantic: null }]);
+  const analysis = artifactAnalysisFixture([
+    { file, javascript, semantic: null },
+  ]);
   const context = contextFor(analysis);
   addJavaScriptArtifactFiles(context);
   addElectronIpcBoundaries(
@@ -472,7 +457,7 @@ it("projects package parse status from the package observation", () => {
     semantic: null,
   };
   const analysis = {
-    ...analysisFor([entry]),
+    ...artifactAnalysisFixture([entry]),
     packages: [
       {
         path: file.path,

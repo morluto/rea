@@ -1159,18 +1159,15 @@ const availabilityForModes = (
       mode.requirements,
       descriptors,
     );
+    const name = mode.name;
+    const missing_operations = [...missingOperations];
     if (availability.reason === "available")
-      return {
-        name: mode.name,
-        available: true,
-        missing_operations: [],
-        remediation: null,
-      };
+      return { name, available: true, missing_operations, remediation: null };
     failures.push(availability);
     return {
-      name: mode.name,
+      name,
       available: false,
-      missing_operations: [...missingOperations],
+      missing_operations,
       remediation: availability.remediation,
     };
   });

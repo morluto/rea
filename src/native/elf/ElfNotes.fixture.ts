@@ -1,3 +1,4 @@
+import { writeElfFixturePrefix } from "./ElfHeader.fixture.js";
 import { write16, write32, writeWord } from "../BinaryInteger.fixture.js";
 import { deflateSync, zstdCompressSync } from "node:zlib";
 import {
@@ -73,13 +74,8 @@ export const elfNoteFixture = (options: ElfNoteImageOptions = {}): Buffer => {
   const noteOff = alignTo(shoff + shnum * shent, pad);
   const strOff = noteOff + notes.length;
   const bytes = Buffer.alloc(strOff + (section ? shstrtab.length : 0));
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = bits === 64 ? 2 : 1;
-  bytes[5] = little ? 1 : 2;
-  bytes[6] = 1;
-  write16(bytes, 0x10, options.type ?? 3, little);
-  write16(bytes, 0x12, options.machine ?? 62, little);
-  write32(bytes, 0x14, 1, little);
+  const machine = options.machine ?? 62;
+  writeElfFixturePrefix(bytes, bits, little, options.type ?? 3, machine);
   write16(bytes, bits === 64 ? 0x34 : 0x28, header, little);
   writeWord(
     bytes,
@@ -309,45 +305,25 @@ export const compressedElfNoteFixture = (
     (compressionType === 2 ? zstdCompressSync(names) : deflateSync(names));
   const compressionHeaderBytes = wide ? 24 : 12;
   const replacement = Buffer.alloc(compressionHeaderBytes);
-  if (little) replacement.writeUInt32LE(compressionType, 0);
-  else replacement.writeUInt32BE(compressionType, 0);
-  if (wide) {
-    if (little) {
-      replacement.writeBigUInt64LE(BigInt(names.length), 8);
-      replacement.writeBigUInt64LE(1n, 16);
-    } else {
-      replacement.writeBigUInt64BE(BigInt(names.length), 8);
-      replacement.writeBigUInt64BE(1n, 16);
-    }
-  } else {
-    if (little) {
-      replacement.writeUInt32LE(names.length, 4);
-      replacement.writeUInt32LE(1, 8);
-    } else {
-      replacement.writeUInt32BE(names.length, 4);
-      replacement.writeUInt32BE(1, 8);
-    }
-  }
+  write32(replacement, 0, compressionType, little);
+  writeWord(replacement, wide ? 8 : 4, names.length, bits, little);
+  writeWord(replacement, wide ? 16 : 8, 1, bits, little);
   const result = concat(
     image.subarray(0, namesOffset),
     replacement,
     compressed,
     image.subarray(namesOffset + namesSize),
   );
-  const writeWord = (offset: number, value: number) => {
-    if (wide) {
-      if (little) result.writeBigUInt64LE(BigInt(value), offset);
-      else result.writeBigUInt64BE(BigInt(value), offset);
-    } else if (little) result.writeUInt32LE(value, offset);
-    else result.writeUInt32BE(value, offset);
-  };
   const flagsAt = namesHeader + 8;
-  writeWord(flagsAt, word(flagsAt) | 0x800);
+  writeWord(result, flagsAt, word(flagsAt) | 0x800, bits, little);
   writeWord(
+    result,
     namesHeader + (wide ? 32 : 20),
     compressionHeaderBytes + compressed.length,
+    bits,
+    little,
   );
-  writeWord(namesHeader + (wide ? 48 : 32), 1);
+  writeWord(result, namesHeader + (wide ? 48 : 32), 1, bits, little);
   return result;
 };
 
@@ -363,13 +339,7 @@ export const elfNoteTablePastEnd = (): Buffer => {
   note.write("GNU\0", 12, "latin1");
   note[16] = 0x2a;
   const header = Buffer.alloc(64);
-  header.writeUInt32LE(0x464c457f, 0);
-  header[4] = 2;
-  header[5] = 1;
-  header[6] = 1;
-  write16(header, 0x10, 3, true);
-  write16(header, 0x12, 62, true);
-  write32(header, 0x14, 1, true);
+  writeElfFixturePrefix(header, 64, true, 3, 62);
   write16(header, 0x34, 64, true);
   writeWord(header, 0x20, 64, 64, true);
   write16(header, 0x36, 56, true);

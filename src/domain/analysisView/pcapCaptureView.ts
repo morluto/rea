@@ -1,6 +1,7 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields, facetPage } from "./analysisViewPageFields.js";
-import { appendToMapList } from "../appendToMapList.js";
+import { groupByNonNullKey } from "../appendToMapList.js";
 import {
   invalidAnalysisViewSubject,
   invalidAnalysisView,
@@ -8,7 +9,7 @@ import {
 import { z } from "zod";
 import { pcapResultSchemas } from "../pcap/pcapAnalysis.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { ok, type Result } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -17,7 +18,6 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { completeWithinViewCoverage } from "./analysisViewCoverage.js";
 import { createByteBoundedFacetSelector } from "./byteBoundedViewRows.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { evidenceFileTarget } from "../evidence.js";
@@ -163,24 +163,9 @@ const equalLabelsHex = (
     left.length === right.length &&
     left.every((label, index) => label === right[index]));
 
-const dnsQueriesByName = new WeakMap<
-  Capture,
-  ReadonlyMap<string, readonly DnsQuery[]>
->();
-
-const indexedDnsQueries = (
-  capture: Capture,
-): ReadonlyMap<string, readonly DnsQuery[]> => {
-  let byName = dnsQueriesByName.get(capture);
-  if (byName !== undefined) return byName;
-  const grouped = new Map<string, DnsQuery[]>();
-  for (const entry of capture.dns_queries) {
-    appendToMapList(grouped, entry.query, entry);
-  }
-  byName = grouped;
-  dnsQueriesByName.set(capture, byName);
-  return byName;
-};
+const indexedDnsQueries = cachedImmutableJsonIndex((capture: Capture) =>
+  groupByNonNullKey(capture.dns_queries, (entry) => entry.query),
+);
 
 const matchesDnsAddressQuery = (
   candidate: DnsQuery,
@@ -200,9 +185,9 @@ const selectDnsQuery = (
       ? candidate
       : undefined;
   }
-  const candidates = isImmutableJsonSnapshot(capture)
-    ? (indexedDnsQueries(capture).get(view.query) ?? [])
-    : capture.dns_queries;
+  const byName = indexedDnsQueries(capture);
+  const candidates =
+    byName === undefined ? capture.dns_queries : (byName.get(view.query) ?? []);
   let matched: DnsQuery | undefined;
   for (const candidate of candidates) {
     if (!matchesDnsAddressQuery(candidate, view)) continue;
@@ -278,13 +263,7 @@ export const projectPcapCaptureView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: summarize(capture),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, view, summarize(capture));
   if (view.facet === "diagnostics") {
     const value =
       view.stream === "tshark"

@@ -15,6 +15,7 @@ import {
   admitsCanonicalPathSyntax,
   hasScheme,
   htmlUrlText,
+  isDirectoryPathForm,
   looksExternal,
   percentDecodeUrlPath,
   stripQueryAndFragment,
@@ -430,14 +431,10 @@ const resolveExactUrlResource = (
   const confined = confineCandidate(urlContextCandidate);
   if (typeof confined !== "string") return confined;
   return (
-    resolveFileCandidates(input, [confined]) ?? {
-      resolvedPath: null,
-      status: "not-found",
-      candidatePath: confined,
-      limitations: [
-        `The exact URL resource ${confined} was not found among the selected application files.`,
-      ],
-    }
+    resolveFileCandidates(input, [confined]) ??
+    unresolvedFileCandidate("not-found", confined, [
+      `The exact URL resource ${confined} was not found among the selected application files.`,
+    ])
   );
 };
 
@@ -518,14 +515,10 @@ const resolveRuntimeEntrypoint = (
   );
   if (typeof candidate !== "string") return candidate;
   return (
-    resolveFileCandidates(input, [candidate]) ?? {
-      resolvedPath: null,
-      status: "not-found",
-      candidatePath: candidate,
-      limitations: [
-        `The declared Electron runtime entrypoint ${candidate} was not found as an exact file among the selected application files; extension and directory fallback were not attempted.`,
-      ],
-    }
+    resolveFileCandidates(input, [candidate]) ??
+    unresolvedFileCandidate("not-found", candidate, [
+      `The declared Electron runtime entrypoint ${candidate} was not found as an exact file among the selected application files; extension and directory fallback were not attempted.`,
+    ])
   );
 };
 
@@ -553,14 +546,9 @@ const resolveRuntimeSourceCandidates = (
     const selected = findFileCandidate(input, candidate.path);
     if (selected === null) continue;
     return candidate.kind === "declaration"
-      ? {
-          resolvedPath: null,
-          status: "unavailable",
-          candidatePath: candidate.path,
-          limitations: [
-            "Only a TypeScript declaration fallback was found; it does not establish the requested runtime module.",
-          ],
-        }
+      ? unresolvedFileCandidate("unavailable", candidate.path, [
+          "Only a TypeScript declaration fallback was found; it does not establish the requested runtime module.",
+        ])
       : selected;
   }
   return null;
@@ -1156,7 +1144,7 @@ const resolveLegacyEsmSubpath = (
   if (typeof decoded !== "string") return decoded;
   const candidate = confineCandidate(decoded);
   if (typeof candidate !== "string") return candidate;
-  if (urlPathIsDirectory(url.pathname))
+  if (isDirectoryPathForm(url.pathname))
     return unresolvedCandidate("rejected", [
       `ESM package subpath ${JSON.stringify(input.declaredPath)} has URL directory form; directory imports are unsupported and no exact-file, package main or index lookup was attempted.`,
     ]);
@@ -1408,7 +1396,7 @@ const exactUrlPathCandidate = (
   candidate: string | CandidateResolution,
   kind: "HTML" | "URL" | "module URL",
 ): string | CandidateResolution => {
-  if (typeof candidate !== "string" || !urlPathIsDirectory(declared))
+  if (typeof candidate !== "string" || !isDirectoryPathForm(declared))
     return candidate;
   const confined = confineCandidate(candidate);
   if (typeof confined !== "string") return confined;
@@ -1416,14 +1404,6 @@ const exactUrlPathCandidate = (
     `The ${kind} reference resolves to directory ${confined || "."}, not an exact selected application file.`,
   ]);
 };
-
-/** Whether a URL path retains directory form after dot-segment normalization. */
-const urlPathIsDirectory = (path: string): boolean =>
-  path.endsWith("/") ||
-  path.endsWith("/.") ||
-  path.endsWith("/..") ||
-  path === "." ||
-  path === "..";
 
 const confineCandidate = (candidate: string): string | CandidateResolution => {
   const normalized = normalizeJoinedLogicalPath(candidate);
@@ -1552,8 +1532,7 @@ const resolveCandidate = (
 const commonJsDirectoryRequest = (input: ResolveArtifactPathInput): boolean =>
   input.context === "module-specifier" &&
   input.moduleKind === "require" &&
-  (input.declaredPath.endsWith("/") ||
-    /(?:^|\/)\.{1,2}$/u.test(input.declaredPath));
+  isDirectoryPathForm(input.declaredPath);
 
 const resolveDirectory = (
   input: ResolveArtifactPathInput,
@@ -1690,14 +1669,9 @@ const resolveFileCandidates = (
     if (selected === null) continue;
     return selected.status === "resolved" &&
       isRuntimeDeclarationPath(input, path)
-      ? {
-          resolvedPath: null,
-          status: "unavailable",
-          candidatePath: path,
-          limitations: [
-            `The TypeScript declaration ${path} is compile-time evidence and cannot identify a runtime module implementation.`,
-          ],
-        }
+      ? unresolvedFileCandidate("unavailable", path, [
+          `The TypeScript declaration ${path} is compile-time evidence and cannot identify a runtime module implementation.`,
+        ])
       : selected;
   }
   return null;
@@ -1771,39 +1745,24 @@ const findFileCandidate = (
   )
     return { resolvedPath: path, status: "resolved", limitations: [] };
   if (target !== undefined && isNodeFilesystemLookup(input))
-    return {
-      resolvedPath: null,
-      status: "unavailable",
-      candidatePath: path,
-      limitations: [
-        "The inventoried module crosses an artifact container boundary; its runtime loader mapping has not been established.",
-      ],
-    };
+    return unresolvedFileCandidate("unavailable", path, [
+      "The inventoried module crosses an artifact container boundary; its runtime loader mapping has not been established.",
+    ]);
   const unanalyzed = input.unanalyzedFiles?.get(path);
   if (
     unanalyzed !== undefined &&
     admitsRuntimeContainer(input, path, unanalyzed.container_sha256)
   )
-    return {
-      resolvedPath: null,
-      status: "unavailable",
-      candidatePath: path,
-      limitations: [
-        ...(unanalyzed.limitations ?? []),
-        unanalyzed.kind === undefined
-          ? `${path} exists in the inventoried artifact container (sha256 ${unanalyzed.sha256 ?? "unknown"}, ${unanalyzed.bytes === null ? "unknown size" : `${String(unanalyzed.bytes)} bytes`}) but is not a JavaScript, JSON, HTML, source map, or native add-on file; its contents were not analyzed.`
-          : `${path} is an inventoried ${unanalyzed.kind} file, but its bytes are unavailable (hash status ${unanalyzed.hash_status ?? "unknown"}); resolution cannot be confirmed.`,
-      ],
-    };
+    return unresolvedFileCandidate("unavailable", path, [
+      ...(unanalyzed.limitations ?? []),
+      unanalyzed.kind === undefined
+        ? `${path} exists in the inventoried artifact container (sha256 ${unanalyzed.sha256 ?? "unknown"}, ${unanalyzed.bytes === null ? "unknown size" : `${String(unanalyzed.bytes)} bytes`}) but is not a JavaScript, JSON, HTML, source map, or native add-on file; its contents were not analyzed.`
+        : `${path} is an inventoried ${unanalyzed.kind} file, but its bytes are unavailable (hash status ${unanalyzed.hash_status ?? "unknown"}); resolution cannot be confirmed.`,
+    ]);
   if (input.unanalyzedFiles?.coverage.status === "unknown")
-    return {
-      resolvedPath: null,
-      status: "unavailable",
-      candidatePath: path,
-      limitations: [
-        `Artifact path ${path} was not observed, and artifact traversal is incomplete; its absence is unknown.`,
-      ],
-    };
+    return unresolvedFileCandidate("unavailable", path, [
+      `Artifact path ${path} was not observed, and artifact traversal is incomplete; its absence is unknown.`,
+    ]);
   return null;
 };
 
@@ -2162,3 +2121,14 @@ const unresolvedCandidate = (
   status: UnresolvedArtifactPathStatus,
   limitations: readonly string[],
 ): CandidateResolution => ({ resolvedPath: null, status, limitations });
+
+const unresolvedFileCandidate = (
+  status: "not-found" | "unavailable",
+  candidatePath: string,
+  limitations: readonly string[],
+): CandidateResolution => ({
+  resolvedPath: null,
+  status,
+  candidatePath,
+  limitations,
+});

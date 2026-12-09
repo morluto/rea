@@ -1,3 +1,4 @@
+import { isRecord } from "../kernel/isRecord.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import { AnalysisWorkScope } from "../ports/AnalysisWorkScope.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
@@ -462,22 +463,13 @@ export const retainPartialWorkflowEvidence = (
 };
 
 const batchProcedureLocations = (result: JsonValue): EvidenceLocation[] => {
-  if (
-    result === null ||
-    typeof result !== "object" ||
-    Array.isArray(result) ||
-    !Array.isArray(result.items)
-  )
-    return [];
+  if (!isRecord(result) || !Array.isArray(result.items)) return [];
   const addresses = new Set<string>();
   for (const item of result.items) {
-    if (item === null || typeof item !== "object" || Array.isArray(item))
-      continue;
+    if (!isRecord(item)) continue;
     const procedure = item.procedure;
     if (
-      procedure !== null &&
-      typeof procedure === "object" &&
-      !Array.isArray(procedure) &&
+      isRecord(procedure) &&
       procedure.status === "resolved" &&
       typeof procedure.address === "string"
     )
@@ -539,9 +531,7 @@ export const recordWorkflowUnknowns = ({
       name,
     ) ||
     recordUnknown === undefined ||
-    typeof result !== "object" ||
-    result === null ||
-    Array.isArray(result) ||
+    !isRecord(result) ||
     !Array.isArray(result.residual_unknowns)
   )
     return { ok: true, value: null };

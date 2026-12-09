@@ -13,6 +13,7 @@ import {
   type MachoFunctionStarts,
 } from "../../domain/native/machoFunctionStarts.js";
 import { metadataReportSubjectFacts } from "../../domain/apple/machoTargetSelection.js";
+import { fileOffsetRangeLocation } from "./artifactRange.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
 import type { Result } from "../../domain/result.js";
 import * as inspection from "../ArtifactInspectionExecution.js";
@@ -40,7 +41,6 @@ export class MachoFunctionStartsService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Mach-O function-start provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(
@@ -78,7 +78,7 @@ const locations = (report: MachoFunctionStarts) => {
     const start = Math.max(command.file_offset, sliceStart);
     const end = Math.min(sliceEnd, command.file_offset + command.datasize);
     if (start >= end) continue;
-    ranges.push({ kind: "file-offset-range" as const, start, end });
+    ranges.push(fileOffsetRangeLocation(start, end));
   }
   return ranges;
 };
