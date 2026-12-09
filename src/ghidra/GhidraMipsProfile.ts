@@ -170,11 +170,14 @@ export const ghidraMipsUnsupportedReason = (
     return "MIPS analysis requires ELF header metadata; a family name alone does not select an ISA or ABI.";
   const shared = isGhidraMips16SharedTarget(target);
   const standardShared = isGhidraMipsStandardSharedTarget(target);
+  const dynamic = metadata.sharedLoad;
+  // Some GNU/uClibc shared objects declare an interpreter as well as a SONAME.
+  // Preserve both facts. An explicit PIE marker still takes precedence.
   if (
     standardShared &&
-    (metadata.hasInterpreter === true ||
-      (metadata.sharedLoad?.status === "complete" &&
-        metadata.sharedLoad.declaresPie === true))
+    dynamic?.status === "complete" &&
+    (dynamic.declaresPie === true ||
+      (metadata.hasInterpreter === true && dynamic.declaresSoname !== true))
   )
     return "MIPS32 position-independent executables need separate load verification; this lane verifies shared libraries.";
   if (metadata.elfClass !== 32)
@@ -416,6 +419,13 @@ export const ghidraMipsSharedLimitations = (
   return [
     "MIPS32 shared ELF: REA loads the image at its ELF link base, so returned addresses equal the addresses readelf and objdump report, not a process's runtime addresses. The source bytes remain unchanged; inspect_native_load_image retains original relocation bytes, loaded memory bytes and provider relocation status.",
     "Ghidra fills local and global GOT entries itself; global entries for undefined symbols point at the EXTERNAL block, or at an imported function's .MIPS.stubs lazy-binding stub, so calls through them name the imported function without resolving its defining image. External GOT bindings remain unverified without their defining images.",
+    ...(target.mips.hasInterpreter === true &&
+    load?.status === "complete" &&
+    load.declaresSoname === true
+      ? [
+          "This ELF declares both PT_INTERP and DT_SONAME. Analysis uses the shared-library mapping at its link base. The interpreter and process startup are outside this static model.",
+        ]
+      : []),
     ...(load?.status === "complete" &&
     load.relocationTypes.some((type) => MIPS_TLS_RELOCATIONS.has(type))
       ? [
@@ -491,6 +501,10 @@ export const ghidraMipsProfileParameters = (
       byte_order: target.mips.byteOrder,
       type: target.mips.type,
       flags: target.mips.flags,
+      ...(target.mips.type === MIPS_ET_DYN &&
+      target.mips.hasInterpreter === true
+        ? { has_interpreter: true }
+        : {}),
       ...(target.mips.limitations === undefined
         ? {}
         : {
@@ -532,6 +546,12 @@ export const ghidraMipsProfileParameters = (
               target.mips.sharedLoad.status === "complete"
                 ? {
                     status: "complete",
+                    ...(target.mips.sharedLoad.declaresSoname === true
+                      ? { declares_soname: true }
+                      : {}),
+                    ...(target.mips.sharedLoad.declaresPie === true
+                      ? { declares_pie: true }
+                      : {}),
                     relocation_count: target.mips.sharedLoad.relocationCount,
                     relocation_types: [
                       ...target.mips.sharedLoad.relocationTypes,
