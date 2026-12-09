@@ -248,17 +248,6 @@ const targetProblem = (
     : undefined;
 };
 
-/**
- * A seed check's view of one file. A file the bundle does not ship is absent,
- * including a lock the capture saw. A shipped text file uses the scrubbed
- * view; any other shipped file uses the captured view.
- */
-export const shippedSeedCheckView = (
-  seeded: boolean,
-  shipped: TaskFileView | undefined,
-  captured: TaskFileView | undefined,
-): TaskFileView | undefined => (seeded ? (shipped ?? captured) : undefined);
-
 /** The captured views at a checkpoint's position, before export omissions and rewrites. */
 const capturedViewsAt = (
   target: TaskTarget,
@@ -273,21 +262,19 @@ const capturedViewsAt = (
   return views;
 };
 
-/** Apply the bundle's omissions and rewritten files to its captured seed. */
-const shippedSeedViews = (
+/** Select rewritten or captured views for files the bundle ships. */
+const taskSeedViews = (
   target: TaskTarget,
-  captured: ReadonlyMap<string, TaskFileView>,
 ): ReadonlyMap<string, TaskFileView> => {
   const views = new Map<string, TaskFileView>();
   for (const [home, path] of target.files) {
+    if (!target.seeded.has(home)) continue;
     const version = versionAt(path, target.ends.seed);
     // A file not retained at the seed is not seeded, so the computer starts without it.
     if (version?.present === true && version.sha256 === null) continue;
-    const view = shippedSeedCheckView(
-      target.seeded.has(home),
-      target.seedViews.get(home),
-      captured.get(home),
-    );
+    const view =
+      target.seedViews.get(home) ??
+      (version === undefined ? undefined : versionView(version));
     if (view !== undefined) views.set(home, view);
   }
   return views;
@@ -559,7 +546,7 @@ const admitTask = async (
     ? positionOf(target, nearName)
     : undefined;
   const views: TaskViews = {
-    seed: shippedSeedViews(target, capturedViewsAt(target, target.ends.seed)),
+    seed: taskSeedViews(target),
     end: capturedViewsAt(target, end),
     near: near === undefined ? undefined : capturedViewsAt(target, near),
   };
