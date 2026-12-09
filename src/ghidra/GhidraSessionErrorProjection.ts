@@ -23,6 +23,7 @@ import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { GhidraRemoteError } from "./protocol.js";
 import { GHIDRA_RESTRICTED_TEMP_REMEDIATION } from "./GhidraTemporaryDirectory.js";
 import {
+  GHIDRA_PRE_SCRIPT_SETTINGS,
   ghidraMissingProgramNames,
   type GhidraLauncherFailure,
 } from "./GhidraDiagnostics.js";
@@ -93,6 +94,7 @@ export type GhidraProjectionLimits = Pick<
   | "ghidraStartupTimeoutMs"
   | "ghidraDecompileTimeoutSeconds"
   | "ghidraExistingProject"
+  | "ghidraDisabledAnalyzers"
 >;
 
 /** Projection inputs: live configured limits and the program passed to `-process`. */
@@ -613,6 +615,13 @@ const projectPrimarySessionError = (
           (observed) => observed.kind === "project_not_owned",
         );
   if (notOwned !== undefined) return notOwnedProject(notOwned.owner, context);
+  const rejected = output?.launcherFailures.find(
+    (observed) =>
+      observed.kind === "setting_rejected" &&
+      configuredPreScriptSetting(limits, observed.setting),
+  );
+  if (rejected?.kind === "setting_rejected")
+    return rejectedPreScriptSetting(rejected, context);
   const javaHomeSave = output?.launcherFailures.find(
     (observed) => observed.kind === "java_home_save_denied",
   );
@@ -704,6 +713,12 @@ const launcherFailuresSchema = z.object({
         owner: z.string().min(1),
       }),
       z.object({
+        kind: z.literal("setting_rejected"),
+        ...launcherFailureEvidence,
+        setting: z.enum(GHIDRA_PRE_SCRIPT_SETTINGS),
+        constraint: z.string().min(1),
+      }),
+      z.object({
         kind: z.literal("java_home_save_denied"),
         ...launcherFailureEvidence,
         path: z.string().min(1),
@@ -726,6 +741,47 @@ export const ghidraMissingProgramGuidance = (
     remediationAction:
       "Set REA_GHIDRA_PROGRAM_NAME to the exact name of a root program in the selected project, in the environment that starts REA (your shell or the MCP client's registration), then restart REA and open the target again. REA did not modify the project or fall back to a fresh import.",
   };
+};
+
+/** A refusal counts only for a setting this session passed to its pre-script. */
+const configuredPreScriptSetting = (
+  limits: GhidraProjectionLimits,
+  setting: (typeof GHIDRA_PRE_SCRIPT_SETTINGS)[number],
+): boolean => {
+  switch (setting) {
+    case "REA_GHIDRA_DISABLED_ANALYZERS":
+      return limits.ghidraDisabledAnalyzers !== undefined;
+  }
+};
+
+/** Guidance for a setting a pre-analysis script refused for this program. */
+export const ghidraRejectedSettingGuidance = (
+  setting: (typeof GHIDRA_PRE_SCRIPT_SETTINGS)[number],
+  constraint: string,
+) => ({
+  constraint: `${setting} ${constraint}`,
+  remediationAction: `Correct or unset ${setting} in the environment that starts REA (your shell or the MCP client's registration), then restart REA and open the target again. Ghidra stopped before auto-analysis, so no analysis was produced with the rejected setting.`,
+});
+
+const rejectedPreScriptSetting = (
+  rejected: {
+    readonly setting: (typeof GHIDRA_PRE_SCRIPT_SETTINGS)[number];
+    readonly constraint: string;
+  },
+  context: {
+    readonly cause: GhidraSessionError;
+    readonly diagnostics: Readonly<Record<string, JsonValue>>;
+  },
+): ConfigurationError => {
+  const { constraint, remediationAction } = ghidraRejectedSettingGuidance(
+    rejected.setting,
+    rejected.constraint,
+  );
+  return new ConfigurationError(constraint, {
+    ...context,
+    settings: [{ setting: rejected.setting, constraint }],
+    remediationAction,
+  });
 };
 
 /** Guidance for a selected project whose recorded owner is another user. */
