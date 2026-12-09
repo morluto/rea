@@ -557,6 +557,46 @@ describe("discriminated union input issue projection", () => {
     ]);
   });
 
+  it("asks for one argument set when the input completes several alternatives", () => {
+    const schema = z.strictObject({
+      pair: z.union([
+        z.strictObject({ before: z.string(), after: z.string() }),
+        z.strictObject({
+          left: z.string(),
+          right: z.string(),
+          rules: z.string().optional(),
+        }),
+      ]),
+    });
+    const project = (pair: Record<string, unknown>) =>
+      projectRejectedInput(schema, { pair });
+    const conflict = {
+      path: ["pair"],
+      reason: "invalid_value",
+      expected: [
+        ["before", "after"],
+        ["left", "right", "rules"],
+      ],
+      message:
+        "Provide only one of these argument sets: before and after, or left and right and rules.",
+    };
+    // Key order must not select which alternative's arguments are refused.
+    expect(
+      project({ before: "a", after: "b", left: "c", right: "d", rules: "e" }),
+    ).toEqual([conflict]);
+    expect(
+      project({ left: "c", right: "d", rules: "e", before: "a", after: "b" }),
+    ).toEqual([conflict]);
+    // An argument no alternative declares stays an unknown argument.
+    expect(project({ before: "a", after: "b", extra: "c" })).toEqual([
+      { path: ["pair", "extra"], reason: "unknown_argument" },
+    ]);
+    // An incomplete second set selects the complete one and refuses the rest.
+    expect(project({ before: "a", after: "b", left: "c" })).toEqual([
+      { path: ["pair", "left"], reason: "unknown_argument" },
+    ]);
+  });
+
   it("narrows branches when union includes a strict object variant without the discriminator key", () => {
     const schema = z.union([
       z.strictObject({

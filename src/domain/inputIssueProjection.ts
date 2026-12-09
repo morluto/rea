@@ -565,6 +565,13 @@ const projectUnionIssue = (
   const targetValue = valueAtPath(input, path);
   let activeErrors: readonly (readonly z.core.$ZodIssue[])[] = issue.errors;
   if (isRecord(targetValue)) {
+    const conflict = conflictingAlternativeArguments(
+      issue.errors,
+      targetValue,
+      path,
+      budget,
+    );
+    if (conflict !== undefined) return conflict;
     const candidateKeys = candidateDiscriminatorKeys(targetValue, budget);
     let narrowed = narrowUnionBranches(
       issue.errors,
@@ -621,6 +628,52 @@ const projectUnionIssue = (
     alternativeRequiredArguments(branches, path, budget) ??
     uniqueIssues(branches.flat())
   );
+};
+
+/**
+ * Alternatives that each refuse only arguments another alternative admits
+ * were all completed by the input, which must select one of them. Narrowing
+ * would instead follow key order and refuse the other alternative's arguments
+ * as unknown.
+ */
+const conflictingAlternativeArguments = (
+  branches: readonly (readonly z.core.$ZodIssue[])[],
+  targetValue: Readonly<Record<string, unknown>>,
+  path: readonly (string | number)[],
+  budget?: { remaining: number },
+): readonly AnalysisInputIssue[] | undefined => {
+  if (branches.length < 2) return undefined;
+  const refused: Set<string>[] = [];
+  for (const branch of branches) {
+    const keys = new Set<string>();
+    for (const issue of branch) {
+      chargeProjectionBytes(budget, 16);
+      if (issue.code !== "unrecognized_keys" || issue.path.length !== 0)
+        return undefined;
+      for (const key of issue.keys) {
+        chargeProjectionBytes(budget, 4);
+        keys.add(key);
+      }
+    }
+    refused.push(keys);
+  }
+  const supplied = Object.keys(targetValue);
+  chargeProjectionBytes(budget, 4 * supplied.length * refused.length);
+  if (supplied.some((key) => refused.every((keys) => keys.has(key))))
+    return undefined;
+  const alternatives = refused.map((keys) =>
+    supplied.filter((key) => !keys.has(key)),
+  );
+  if (alternatives.some((keys) => keys.length === 0)) return undefined;
+  chargeExpectedValuesBudget(path, alternatives.flat(), budget);
+  return [
+    {
+      path,
+      reason: "invalid_value",
+      expected: alternatives,
+      message: `Provide only one of these argument sets: ${alternatives.map((keys) => keys.join(" and ")).join(", or ")}.`,
+    },
+  ];
 };
 
 /**
