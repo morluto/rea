@@ -1,3 +1,4 @@
+import { hexLiteral } from "../hexLiteral.js";
 import { setImmediate as immediate } from "node:timers/promises";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import { err, ok, type Result } from "../result.js";
@@ -38,7 +39,7 @@ const MAXIMUM_RETAINED_BYTES = 16 * 1024 * 1024;
 const MAXIMUM_SCAN_BYTES = 64 * 1024 * 1024;
 const MAXIMUM_TABLE_ENTRIES = 65_536;
 const OPERATION = "inspect_android_jni_bindings";
-const hex = (value: bigint): string => `0x${value.toString(16)}`;
+const hex = hexLiteral;
 
 /** Strict Modified UTF-8: no four-byte UTF-8, overlong forms or replacements. */
 const decodeJniModifiedUtf8 = (bytes: Uint8Array): string | undefined => {
