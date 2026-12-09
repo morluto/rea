@@ -458,3 +458,33 @@ it("fits Go string_literals pages to the byte budget, respects fields, and deliv
     throw new Error("Expected unavailable Go page");
   expect(unavailable.value.coverage.status).toBe("unavailable");
 });
+
+it.each(["unavailable", "no-match", "single-match"] as const)(
+  "refuses Go pages when echoed filters exceed the byte budget: %s",
+  (scenario) => {
+    const oversized = "x".repeat(1_100_000);
+    const info =
+      scenario === "unavailable"
+        ? null
+        : buildInfo([scenario === "single-match" ? oversized : "other"]);
+    const result = projectAnalysisView(
+      { ...parent(), normalizedResult: { ...report, build_info: info } },
+      {
+        kind: "go",
+        collection: "dependencies",
+        paths: [oversized],
+        offset: 0,
+        limit: 1,
+      },
+    );
+    if (result.ok) throw new Error("Expected an oversized Go page error");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      reportedLimits: {
+        parent_evidence_id: parent().evidenceId,
+        collection: "dependencies",
+        limit_bytes: ANALYSIS_VIEW_PAGE_BYTES,
+      },
+    });
+  },
+);
