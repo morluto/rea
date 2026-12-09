@@ -3786,6 +3786,109 @@ describe("Objective-C class-list slots", () => {
     },
   );
 
+  /** Decode `list` whose raw slots name `targets`, over the given words. */
+  const listedRaw = (
+    list: "__objc_classlist" | "__objc_protolist",
+    targets: readonly bigint[],
+    pointers: ReadonlyMap<bigint, bigint>,
+    words: ReadonlyMap<bigint, number>,
+    strings: ReadonlyMap<bigint, string>,
+  ) => {
+    const slot = (addr: bigint) => {
+      const index = Number((addr - 0x1000n) / 8n);
+      return addr >= 0x1000n && index < targets.length
+        ? targets[index]
+        : undefined;
+    };
+    const readers: ObjcDispatchFixture["readers"] = {
+      pointer: (addr) => slot(addr) ?? pointers.get(addr) ?? 0n,
+      u32: (addr) => words.get(addr) ?? 0,
+      u64: (addr) => BigInt(words.get(addr) ?? 0),
+      i32: () => 0,
+      resolvePointer: (addr) => ({
+        kind: "raw",
+        target: slot(addr) ?? pointers.get(addr) ?? 0n,
+      }),
+      bound: () => undefined,
+      string: (addr) => strings.get(addr) ?? "",
+      ...objcDispatchSourceReaders,
+    };
+    const result = emptyObjcDispatchResult();
+    decodeObjcDispatchFacets({
+      sections: [{ name: list, address: 0x1000n, size: targets.length * 8 }],
+      segments: [],
+      readers,
+      budget: {
+        truncated: false,
+        admit: () => true,
+        isFull: () => false,
+        markTruncated: () => {},
+      },
+      maxListSlots: 10,
+      result,
+    });
+    return result;
+  };
+
+  it("establishes a listed protocol first decoded as another listed protocol's adoption", () => {
+    // Adopting at 0x5000 adopts Adopted at 0x7000 through the list at 0x9000.
+    const result = listedRaw(
+      "__objc_protolist",
+      [0x5000n, 0x7000n],
+      new Map([
+        [0x5008n, 0x6000n],
+        [0x5010n, 0x9000n],
+        [0x9008n, 0x7000n],
+        [0x7008n, 0x8000n],
+      ]),
+      new Map([
+        [0x5040n, 72],
+        [0x7040n, 72],
+        [0x9000n, 1],
+      ]),
+      new Map([
+        [0x6000n, "Adopting"],
+        [0x8000n, "Adopted"],
+      ]),
+    );
+    expect(
+      result.objc_protocol_records.map(({ name, list_membership }) => [
+        name,
+        list_membership,
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["Adopting", "established"],
+        ["Adopted", "established"],
+      ]),
+    );
+  });
+
+  it("establishes a listed class object first decoded as a metaclass", () => {
+    // The class at 0x2000 has its metaclass at 0xa000; both share a class_ro_t.
+    const result = listedRaw(
+      "__objc_classlist",
+      [0x2000n, 0xa000n],
+      new Map([
+        [0x2000n, 0xa000n],
+        [0x2020n, 0x3000n],
+        [0xa020n, 0x3000n],
+        [0x3018n, 0x4000n],
+      ]),
+      new Map([[0x3000n, 2]]),
+      new Map([[0x4000n, "Listed"]]),
+    );
+    expect(
+      result.objc_classes.map(({ is_meta_class, list_membership }) => [
+        is_meta_class,
+        list_membership,
+      ]),
+    ).toEqual([
+      [false, "established"],
+      [true, "established"],
+    ]);
+  });
+
   it("reads a rebased zero slot as an empty slot", () => {
     const decoded = scan(() => ({ kind: "rebase", target: 0n }));
     expect(decoded.classList).toMatchObject({

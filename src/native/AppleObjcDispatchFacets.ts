@@ -19,6 +19,7 @@ import type {
   ResolvedMetadataLocation,
 } from "./AppleSwiftDispatchFacets.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { ObjcListMemberships } from "./ObjcListMemberships.js";
 
 /** Byte readers shared by Objective-C class/method/ivar decode facets. */
 export interface ObjcDispatchReaders {
@@ -369,29 +370,12 @@ export const decodeObjcDispatchFacets = (input: {
     }
   }
   const visited = new Set<bigint>();
-  /** False only when the record budget refused this class object. */
-  // Classes read only through unresolved slots, until a slot establishes them.
-  const unestablished = new Map<
-    bigint,
+  const classMemberships = new ObjcListMemberships<
     ObjcSwiftMetadata["objc_classes"][number]
   >();
-  /** `membership` is the listing slot's, for a class read from the class list. */
-  const readClass = (
-    address: bigint,
-    meta = false,
-    membership?: ObjcListMembership,
-  ): boolean => {
-    if (address === 0n) return true;
-    if (visited.has(address)) {
-      // Any slot that establishes the address makes the class a member,
-      // whichever slot the list visits first.
-      const row = unestablished.get(address);
-      if (row !== undefined && membership === "established") {
-        row.list_membership = "established";
-        unestablished.delete(address);
-      }
-      return true;
-    }
+  /** False only when the record budget refused this class object. */
+  const readClass = (address: bigint, meta = false): boolean => {
+    if (address === 0n || visited.has(address)) return true;
     if (!budget.admit()) return false;
     // Coverage counts admitted class objects, including recursively visited
     // metaclasses, in the same units as the decoded objc_classes rows.
@@ -522,7 +506,6 @@ export const decodeObjcDispatchFacets = (input: {
       location: read.location(address),
       superclass_address: superclass.address,
       metaclass_address: meta ? null : hex(read.pointer(address)),
-      ...(membership === undefined ? {} : { list_membership: membership }),
       decode:
         classDecodeReasons.length === 0
           ? decoded
@@ -532,8 +515,8 @@ export const decodeObjcDispatchFacets = (input: {
         "Objective-C class and class_ro_t records",
       ),
     };
+    classMemberships.decoded(address, row);
     result.objc_classes.push(row);
-    if (membership === "unresolved") unestablished.set(address, row);
     if (!meta) {
       try {
         readClass(read.pointer(address), true);
@@ -579,8 +562,11 @@ export const decodeObjcDispatchFacets = (input: {
       if (pointer.value.membership === "unresolved")
         classListEntriesUnresolved++;
       try {
-        if (!readClass(pointer.value.address, false, pointer.value.membership))
-          classListEntriesRefused++;
+        classMemberships.listed(
+          pointer.value.address,
+          pointer.value.membership,
+        );
+        if (!readClass(pointer.value.address)) classListEntriesRefused++;
       } catch (cause) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         // The slot was already admitted inside readClass before anything
