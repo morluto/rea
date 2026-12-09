@@ -10,6 +10,8 @@ import { windowsProcessSamplingInputSchema } from "../../domain/native/windowsPr
 import type { ToolContract } from "../toolContractTypes.js";
 import { nativeOutputSchemas } from "../toolOutputSchemaGroups.js";
 import { jsonValueSchema } from "../../domain/jsonValue.js";
+import { parameterBudgetSchema } from "../../domain/parameterBudget.js";
+import { NATIVE_PLIST_BUDGETS } from "../../domain/native/nativePlistBudgets.js";
 import { localPathStringSchema } from "../../domain/localPath.js";
 import type { EffectAudit } from "../toolEffects.js";
 import {
@@ -175,6 +177,12 @@ export const NATIVE_MACOS_TOOL_CONTRACTS = [
         .describe(
           "Optional plist selection for an already open binary or bundle-resource session; this does not open a session.",
         ),
+      max_input_bytes: parameterBudgetSchema(
+        NATIVE_PLIST_BUDGETS.max_input_bytes,
+      ).describe("Maximum plist bytes to read (default 64 MiB)"),
+      max_decode_bytes: parameterBudgetSchema(
+        NATIVE_PLIST_BUDGETS.max_decode_bytes,
+      ).describe("Maximum decoded plist representation bytes (default 64 MiB)"),
       native_command_timeout_ms: nativeCommandTimeoutField,
     }),
   ),

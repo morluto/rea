@@ -8,16 +8,6 @@ import { z } from "zod";
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { analysisRefusalRemediation } from "../../../src/domain/analysisRefusal.js";
-import type { FixedAllowanceKind } from "../../../src/domain/fixedAllowanceRemediation.js";
-
-/** Guidance for a 64 MiB plist ceiling, from the refusal's owning formatter. */
-const fixedCeilingRemediation = (name: string, kind: FixedAllowanceKind) =>
-  analysisRefusalRemediation({
-    kind: "fixed_ceiling",
-    operation: "inspect_plist",
-    ceiling: { name, kind, limit: 64 * 1024 * 1024, unit: "bytes" },
-  });
 
 const environment = {
   REA_LOG_LEVEL: "silent",
@@ -401,11 +391,11 @@ describe.skipIf(process.platform !== "darwin")(
     const hostMemoryAdvice = /available host memory|worker file-size limits/u;
 
     cliTest(
-      "names the binary plist decode allowance instead of host memory",
+      "names the binary plist decode budget instead of host memory",
       async ({ cli }) => {
         const root = await createTestTempDirectory("rea-plist-decode-limit-");
         const path = join(root, "large.plist");
-        // The decode estimate exceeds 64 MiB below the 64 MiB input ceiling.
+        // The decode estimate exceeds 64 MiB below the 64 MiB input budget.
         const source = buildBinary({
           data: Buffer.alloc(22 * 1024 * 1024, 0x78),
         });
@@ -425,10 +415,10 @@ describe.skipIf(process.platform !== "darwin")(
           code: "resource_constraint",
           retryable: false,
           remediation: {
-            action: fixedCeilingRemediation(
-              "The native binary plist decode allowance",
-              "parser",
-            ),
+            // The CLI renders recovery in its own spelling: the flag and
+            // the command, not the tool parameter and tool call.
+            action:
+              "inspect_plist reached its max_decode_bytes budget of 67108864 bytes. Pass a larger --max-decode-bytes on the next rea inspect-plist run (range 64..536870912 bytes), then retry.",
           },
           details: {
             operation: "inspect_plist",
@@ -438,10 +428,9 @@ describe.skipIf(process.platform !== "darwin")(
               maximum: 64 * 1024 * 1024,
             },
             refusal: {
-              kind: "fixed_ceiling",
-              allowance: "The native binary plist decode allowance",
-              allowance_kind: "parser",
-              limit: 64 * 1024 * 1024,
+              kind: "adjustable_budget",
+              control: "max_decode_bytes",
+              effective_value: 64 * 1024 * 1024,
               unit: "bytes",
             },
           },
@@ -451,7 +440,7 @@ describe.skipIf(process.platform !== "darwin")(
     );
 
     cliTest(
-      "names the binary plist input allowance instead of worker file-size limits",
+      "names the plist max_input_bytes budget instead of worker file-size limits",
       async ({ cli }) => {
         const root = await createTestTempDirectory("rea-plist-input-limit-");
         const path = join(root, "huge.plist");
@@ -466,19 +455,17 @@ describe.skipIf(process.platform !== "darwin")(
           code: "resource_constraint",
           retryable: false,
           remediation: {
-            action: fixedCeilingRemediation(
-              "The native plist input allowance",
-              "input",
-            ),
+            // CLI spelling again, with the one-past-the-limit minimum.
+            action:
+              "inspect_plist reached its max_input_bytes budget of 67108864 bytes. Pass a larger --max-input-bytes on the next rea inspect-plist run (at least 67108865 bytes; range 64..536870912 bytes), then retry.",
           },
           details: {
             resource: "file-size",
             reported_limits: { maximum_input_bytes: 64 * 1024 * 1024 },
             refusal: {
-              kind: "fixed_ceiling",
-              allowance: "The native plist input allowance",
-              allowance_kind: "input",
-              limit: 64 * 1024 * 1024,
+              kind: "adjustable_budget",
+              control: "max_input_bytes",
+              effective_value: 64 * 1024 * 1024,
               unit: "bytes",
             },
           },
