@@ -1334,6 +1334,7 @@
 * reuse filesystem system error code readers ([#18408](https://github.com/morluto/rea/issues/18408)) ([51368b7](https://github.com/morluto/rea/commit/51368b7a1fd8d9c4bc0f6c396f0acba343e5af3c))
 * reuse firmware architecture Evidence range construction ([#18214](https://github.com/morluto/rea/issues/18214)) ([09f7346](https://github.com/morluto/rea/commit/09f734640fdf4e921376be8cc430439eb0af964d))
 * reuse firmware SVD summary inputs ([#17830](https://github.com/morluto/rea/issues/17830)) ([06a7645](https://github.com/morluto/rea/commit/06a7645038f4f29416df16a7e9d299a084a2a528))
+* reuse fixed DOS header declarations ([#18428](https://github.com/morluto/rea/issues/18428)) ([08a91fc](https://github.com/morluto/rea/commit/08a91fc35f7664b9bd9e9e414ce0755f912a6e58))
 * reuse Go module UTF-8 decoding ([#18344](https://github.com/morluto/rea/issues/18344)) ([7e5f40b](https://github.com/morluto/rea/commit/7e5f40b4b514114ccfd4fad084b269f4149b8cd1))
 * reuse graph limit canonical ordering ([#17986](https://github.com/morluto/rea/issues/17986)) ([d87b2a1](https://github.com/morluto/rea/commit/d87b2a18168ec11e93d9cc7c89f2cc506141f747))
 * reuse GraphQL alias index set insertion ([#18299](https://github.com/morluto/rea/issues/18299)) ([b8a9c8c](https://github.com/morluto/rea/commit/b8a9c8cf2101a50d7d1f150626615c66ff9d63f2))
