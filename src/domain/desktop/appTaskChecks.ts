@@ -20,6 +20,7 @@ import {
   viewlessEntryAt,
   zipArrayLeavesOut,
   zipEntryAt,
+  zipEntryFormatAt,
   zipLeavesOutAt,
 } from "./zipView.js";
 import { textViewLines } from "./desktopTextSyntax.js";
@@ -38,15 +39,10 @@ export interface TaskFileView {
 const selectorFormat = (
   entry: TaskFileView | undefined,
   pointer: string,
-): string | null | undefined => {
-  if (entry?.format !== "zip") return entry?.format;
-  const member = zipEntryAt(entry.view, pointer);
-  return typeof member === "object" &&
-    member !== null &&
-    typeof member.format === "string"
-    ? member.format
-    : "zip";
-};
+): string | null | undefined =>
+  entry?.format === "zip"
+    ? (zipEntryFormatAt(entry.view, pointer) ?? "zip")
+    : entry?.format;
 
 /**
  * How one check came out against one set of views. `undecided` marks a failure
@@ -205,10 +201,10 @@ const joinsElementText = (
   value: JsonValue,
 ): boolean => {
   if (!isXmlElement(value)) return false;
-  if (format === "xml") return true;
-  if (format !== "zip") return false;
-  const entry = zipEntryAt(view, pointer);
-  return typeof entry === "object" && entry.format === "xml";
+  return (
+    format === "xml" ||
+    (format === "zip" && zipEntryFormatAt(view, pointer) === "xml")
+  );
 };
 
 /** A value compared within a tolerance: numbers, and numeral strings, by their difference. An XML element's text is joined only when `join` says the view is XML. */
