@@ -16,6 +16,7 @@ import {
   createNonApplicationZipInventory,
   inventoryApplicationPackage,
   requireSuccessfulProjection,
+  writeApplicationZip,
 } from "../../../support/applicationSessionFixture.js";
 
 import { projectAndroidApplicationEvidence } from "../../../../src/application/InventoryProjectionEvidence.js";
@@ -129,17 +130,14 @@ describe("Android application projection", () => {
   });
 
   it("keeps uppercase path-derived bytecode families distinct from byte validity", async () => {
-    const root = await createTestTempDirectory("rea-android-suffixes-");
-    const path = join(root, "Suffixes.apk");
-    const writer = new ZipWriter(new Uint8ArrayWriter());
-    for (const entry of [
-      "classes.DEX",
-      "extra.dex",
-      "Main.CLASS",
-      "Other.class",
-    ])
-      await writer.add(entry, new TextReader("unrecognized bytes"));
-    await writeFile(path, await writer.close());
+    const path = await writeApplicationZip(
+      "rea-android-suffixes-",
+      "Suffixes.apk",
+      ["classes.DEX", "extra.dex", "Main.CLASS", "Other.class"].map((path) => ({
+        path,
+        content: "unrecognized bytes",
+      })),
+    );
 
     const inventory = await inventoryApplicationPackage(path);
     const result = projectAndroidApplicationEvidence({
@@ -172,11 +170,11 @@ describe("Android application projection", () => {
 });
 
 it("preserves the selected inventory subject through application projection", async () => {
-  const root = await createTestTempDirectory("rea-android-subject-");
-  const path = join(root, "Fixture.apk");
-  const writer = new ZipWriter(new Uint8ArrayWriter());
-  await writer.add("AndroidManifest.xml", new TextReader("manifest"));
-  await writeFile(path, await writer.close());
+  const path = await writeApplicationZip(
+    "rea-android-subject-",
+    "Fixture.apk",
+    [{ path: "AndroidManifest.xml", content: "manifest" }],
+  );
   const inventory = await inventoryApplicationPackage(path);
   const selected = parseEvidence({
     ...inventory,
