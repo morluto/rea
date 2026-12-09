@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   selectObjcClassCandidates,
+  selectObjcImageClasses,
   projectObjcClassCandidates,
 } from "./symbolAnalysis.js";
+import { objcClassSchema } from "./native/objcSwiftMetadata.js";
 
 const completeCoverage = { status: "complete" as const, reason: null };
 const noImageClasses = {
@@ -166,4 +168,45 @@ it("excludes pointer and string labels that only contain a class marker", () => 
   expect(result).toEqual([
     { address: "0x3", name: "AppKit::_OBJC_CLASS_$_NSAlert" },
   ]);
+});
+
+it("lists no image class whose class-list slot is unresolved", () => {
+  const imageClass = (name: string, reason: string | null) =>
+    objcClassSchema.parse({
+      name,
+      super_class: null,
+      is_meta_class: false,
+      is_root_class: true,
+      ivar_count: 0,
+      instance_size: 0,
+      location: {
+        address: name === "Listed" ? "0x2000" : "0x3000",
+        file_offset: 0,
+      },
+      decode:
+        reason === null
+          ? { status: "decoded", reason: null }
+          : { status: "partial", reason },
+      evidence: [
+        {
+          kind: "binary_metadata",
+          description: "Objective-C class and class_ro_t records",
+          location: { address: "0x2000", file_offset: 0 },
+          artifact_path: "/fixture",
+          artifact_sha256: "0".repeat(64),
+        },
+      ],
+    });
+  expect(
+    selectObjcImageClasses(
+      [
+        imageClass("Listed", "superclass_binding_unresolved"),
+        imageClass(
+          "Unestablished",
+          "max_records_reached; list_slot_unresolved",
+        ),
+      ],
+      "",
+    ),
+  ).toEqual([{ address: "0x2000", name: "Listed" }]);
 });

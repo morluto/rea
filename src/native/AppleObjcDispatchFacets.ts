@@ -2,6 +2,7 @@ import { expectedAppleMetadataReadFailure } from "./AppleMetadataReadFailure.js"
 import { malformedInput, unsupportedInput } from "../domain/parseFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
+  OBJC_LIST_SLOT_UNRESOLVED,
   projectObjcClassMethods,
   type ObjcSwiftMetadata,
 } from "../domain/native/objcSwiftMetadata.js";
@@ -358,7 +359,10 @@ export const decodeObjcDispatchFacets = (input: {
         continue;
       }
       try {
-        protocolReader.record(pointer.value.address);
+        protocolReader.record(
+          pointer.value.address,
+          !pointer.value.established,
+        );
       } catch (cause) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         // record() admits the slot itself before decoding, so admitting
@@ -369,7 +373,11 @@ export const decodeObjcDispatchFacets = (input: {
   }
   const visited = new Set<bigint>();
   /** False only when the record budget refused this class object. */
-  const readClass = (address: bigint, meta = false): boolean => {
+  const readClass = (
+    address: bigint,
+    meta = false,
+    unresolvedSlot = false,
+  ): boolean => {
     if (address === 0n || visited.has(address)) return true;
     if (!budget.admit()) return false;
     // Coverage counts admitted class objects, including recursively visited
@@ -485,6 +493,7 @@ export const decodeObjcDispatchFacets = (input: {
         : []),
       ...(classListTruncated ? ["max_records_reached"] : []),
       ...(adoptedProtocols.ok ? [] : ["protocol_list_unreadable"]),
+      ...(unresolvedSlot ? [OBJC_LIST_SLOT_UNRESOLVED] : []),
     ];
     result.objc_classes.push({
       name,
@@ -554,7 +563,10 @@ export const decodeObjcDispatchFacets = (input: {
       classListSlotsExamined++;
       if (!pointer.value.established) classListEntriesUnresolved++;
       try {
-        if (!readClass(pointer.value.address)) classListEntriesRefused++;
+        if (
+          !readClass(pointer.value.address, false, !pointer.value.established)
+        )
+          classListEntriesRefused++;
       } catch (cause) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         // The slot was already admitted inside readClass before anything

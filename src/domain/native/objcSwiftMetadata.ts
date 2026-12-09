@@ -460,6 +460,13 @@ export const objcSwiftMetadataSchema = z.strictObject({
 });
 export type ObjcSwiftMetadata = z.infer<typeof objcSwiftMetadataSchema>;
 
+/**
+ * Decode reason of a class or protocol read through a list slot whose fixups
+ * are unknown: its bytes were decoded, but it is not an established member
+ * of the list.
+ */
+export const OBJC_LIST_SLOT_UNRESOLVED = "list_slot_unresolved";
+
 /** Retained-image budget when the caller selects none. */
 export const DEFAULT_DISPATCH_METADATA_INPUT_BYTES = 64 * 1024 * 1024;
 
