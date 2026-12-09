@@ -1,5 +1,5 @@
 import { appendToMapList } from "../../domain/appendToMapList.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import { invalidAnalysisInputValue } from "../../domain/inputIssueProjection.js";
 import type {
   DesktopApplicationCapture,
   DesktopStateChange,
@@ -30,16 +30,11 @@ export const selectStateEnds = (
   operation: string,
 ): StateEnds => {
   const refuse = (field: string, userMessage: string) =>
-    new AnalysisInputError(
-      operation,
-      {
-        userMessage,
-        remediationAction:
-          "Name a checkpoint inspect-desktop-application-state lists, with the end at or after the seed.",
-        conformsToInputContract: true,
-      },
-      [{ path: [field], reason: "invalid_value", message: userMessage }],
-    );
+    invalidAnalysisInputValue(operation, [field], userMessage, {
+      remediationAction:
+        "Name a checkpoint inspect-desktop-application-state lists, with the end at or after the seed.",
+      conformsToInputContract: true,
+    });
   const position = (
     field: string,
     name: string | undefined,
