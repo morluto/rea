@@ -203,6 +203,42 @@ describe.each(["gzip", "zstd", "lz4"] as const)("a %s image", (compressor) => {
   });
 });
 
+it("lets timers and cancellation run while it streams a long sparse run", async () => {
+  const parsed = await image(buildSquashfsImage(sampleSquashfsTree()));
+  const blockSize = parsed.superblock.blockSize;
+  const blocks = Math.ceil((4 * 1024 * 1024) / blockSize);
+  let cancelled = false;
+  const timer = setImmediate(() => {
+    cancelled = true;
+  });
+  const cancellation = new Error("cancelled");
+  let streamed = 0;
+  try {
+    await expect(
+      (async () => {
+        for await (const chunk of squashfsFileChunks(
+          parsed.superblock,
+          {
+            start: 0,
+            blockWords: new Uint32Array(blocks),
+            sparseBlockCount: blocks,
+            lastBlockSize: blockSize,
+            fragment: null,
+          },
+          () => Promise.reject(new Error("a sparse block reads nothing")),
+          () => {
+            if (cancelled) throw cancellation;
+          },
+        ))
+          streamed += chunk.length;
+      })(),
+    ).rejects.toBe(cancellation);
+  } finally {
+    clearImmediate(timer);
+  }
+  expect(streamed).toBeLessThan(blocks * blockSize);
+});
+
 it("reads files stored without fragments and in the extended inode layout", async () => {
   const data = squashfsSampleBinary();
   const bytes = buildSquashfsImage(

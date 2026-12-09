@@ -1,3 +1,5 @@
+import { setImmediate } from "node:timers/promises";
+
 import {
   decodeLimit,
   malformedInput,
@@ -28,6 +30,8 @@ export const SQUASHFS_METADATA_SIZE = 8192;
 const SQUASHFS_INVALID_BLOCK = 0xffff_ffff_ffff_ffffn;
 const SQUASHFS_INVALID_FRAG = 0xffff_ffff;
 const SQUASHFS_MIN_BLOCK = 4096;
+/** Sparse output, which needs no I/O, gives the event loop a turn this often. */
+const SQUASHFS_SPARSE_YIELD_BYTES = 1024 * 1024;
 const SQUASHFS_MAX_BLOCK = 1024 * 1024;
 const FRAGMENTS_PER_BLOCK = SQUASHFS_METADATA_SIZE / 16;
 const IDS_PER_BLOCK = SQUASHFS_METADATA_SIZE / 4;
@@ -1505,8 +1509,16 @@ export async function* squashfsFileChunks(
       {},
     );
   const compressor = superblock.compressor as SquashfsStoredCompressor;
+  let sparseBytesSinceYield = 0;
   for (const block of squashfsDataBlocks(content, superblock.blockSize)) {
     if (block.sparse) {
+      if (sparseBytesSinceYield >= SQUASHFS_SPARSE_YIELD_BYTES) {
+        // A run of holes does no I/O, so let timers and cancellation run.
+        sparseBytesSinceYield = 0;
+        await setImmediate();
+        assertActive?.();
+      }
+      sparseBytesSinceYield += block.expectedSize;
       yield Buffer.alloc(block.expectedSize);
       continue;
     }
