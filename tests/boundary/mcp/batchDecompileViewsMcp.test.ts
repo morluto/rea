@@ -27,6 +27,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { structuredEvidence } from "../../support/mcp/toolResult.js";
 import {
   closeEnhancedToolResources,
   connect as connectFixedAnalysis,
@@ -157,8 +158,7 @@ const connect = async (
   };
   const call = async (name: string, args: Record<string, unknown>) => {
     const result = await reply(name, args);
-    expect(result.isError, JSON.stringify(result)).not.toBe(true);
-    return { evidence: parseEvidence(result.structuredContent), result };
+    return { evidence: structuredEvidence(result), result };
   };
   return { ...harness, calls, reply, call };
 };
