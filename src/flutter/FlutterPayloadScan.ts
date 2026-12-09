@@ -1,5 +1,7 @@
 import { Buffer } from "node:buffer";
 
+import { bufferView } from "../domain/binaryContainer.js";
+
 /**
  * Streaming scanners for Flutter payload libraries inside an APK.
  *
@@ -17,17 +19,12 @@ export const SNAPSHOT_HASH_LENGTH = 32;
 const SNAPSHOT_RECORD_BYTES = SNAPSHOT_HASH_OFFSET + SNAPSHOT_HASH_LENGTH;
 const SNAPSHOT_HASH_PATTERN = /^[0-9a-f]{32}$/u;
 
-const asBuffer = (bytes: Uint8Array): Buffer =>
-  Buffer.isBuffer(bytes)
-    ? bytes
-    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-
 export const readDartSnapshotHash = (
   bytes: Uint8Array,
   snapshotOffset: number,
 ): string | null => {
   const start = snapshotOffset + SNAPSHOT_HASH_OFFSET;
-  const candidate = asBuffer(bytes).toString(
+  const candidate = bufferView(bytes).toString(
     "latin1",
     start,
     start + SNAPSHOT_HASH_LENGTH,
@@ -75,7 +72,7 @@ export class SnapshotHashScanner {
 
   push(chunk: Uint8Array): void {
     if (chunk.length === 0) return;
-    const chunkBuf = asBuffer(chunk);
+    const chunkBuf = bufferView(chunk);
     // For small chunks (including bytewise streaming), scan the tiny joined
     // buffer directly with Buffer.indexOf; for large chunks, scan a bounded
     // seam across the boundary and then scan chunkBuf zero-copy.

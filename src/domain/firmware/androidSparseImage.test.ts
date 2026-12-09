@@ -294,8 +294,10 @@ it("accumulates chunk facts one chunk at a time and checks the walked count", ()
       const short = accumulator.finish(bytes.length);
       expect(short.ok).toBe(false);
       if (!short.ok)
-        expect(short.error.failure).toMatchObject({
+        expect(short.error.failure).toStrictEqual({
           kind: "malformed",
+          format: "android-sparse-image",
+          detail: `walked ${String(index)} chunks but total_chunks is ${String(header.totalChunks)}`,
           field: "total_chunks",
         });
     }

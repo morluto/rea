@@ -1,5 +1,5 @@
 import { hexDigitValue } from "../kernel/hexDigitValue.js";
-import { strictUtf8Decoder } from "./strictUtf8.js";
+import { decodeStrictUtf8 } from "./strictUtf8.js";
 /**
  * Pure string predicates for artifact path syntax. The local artifact
  * resolver, the Electron native specifier check, and (by reference) the
@@ -29,6 +29,14 @@ export const looksExternal = (value: string): boolean =>
 export const stripQueryAndFragment = (value: string): string =>
   value.split("#", 1)[0]?.split("?", 1)[0] ?? "";
 
+/** A POSIX path spelling that explicitly names a directory. */
+export const isDirectoryPathForm = (path: string): boolean =>
+  path.endsWith("/") ||
+  path.endsWith("/.") ||
+  path.endsWith("/..") ||
+  path === "." ||
+  path === "..";
+
 /** Path syntax admitted for a canonical artifact path. */
 export const admitsCanonicalPathSyntax = (value: string): boolean =>
   !value.includes("\0") &&
@@ -51,7 +59,6 @@ export const htmlUrlText = (value: string): string => {
   return value.slice(start, end).replace(/[\t\n\r]/gu, "");
 };
 
-const UTF8 = strictUtf8Decoder("preserve");
 /**
  * Percent-decode a URL path as the URL standard does: valid `%XX` sequences
  * become bytes and any other `%` stays literal. Returns null when the bytes
@@ -78,7 +85,7 @@ export const percentDecodeUrlPath = (value: string): string | null => {
     bytes[written++] = byte;
   }
   try {
-    const decoded = UTF8.decode(bytes.subarray(0, written));
+    const decoded = decodeStrictUtf8(bytes.subarray(0, written), "preserve");
     return decoded.includes("\0") ? null : decoded;
   } catch (cause: unknown) {
     // Invalid UTF-8 cannot name an inventoried path.

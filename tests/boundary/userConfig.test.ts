@@ -12,6 +12,7 @@ import { join, posix, win32 } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { parseConfig } from "../../src/config/parseConfig.js";
 import {
   applyUserConfigurationDefaults,
   parseUserConfig,
@@ -73,6 +74,32 @@ describe("parseUserConfig", () => {
   it("rejects unknown keys so a typo'd edit fails loudly", () => {
     const parsed = parseUserConfig({ GHIDRA_INSTALLL_DIR: "/opt/ghidra" });
     expect(parsed.ok).toBe(false);
+  });
+
+  it("accepts REA_WABT_BIN_DIRECTORY like the other host-stable tool paths", () => {
+    expect(
+      parseUserConfig({ REA_WABT_BIN_DIRECTORY: "/opt/homebrew/opt/wabt/bin" }),
+    ).toEqual({
+      ok: true,
+      value: { REA_WABT_BIN_DIRECTORY: "/opt/homebrew/opt/wabt/bin" },
+    });
+  });
+
+  it("refuses to save a relative REA_WABT_BIN_DIRECTORY that the WASM lane leaves to its own admission", () => {
+    expect(parseUserConfig({ REA_WABT_BIN_DIRECTORY: "wabt/bin" })).toEqual({
+      ok: false,
+      error: expect.objectContaining({
+        settings: [
+          {
+            setting: "REA_WABT_BIN_DIRECTORY",
+            constraint: "must be absolute",
+          },
+        ],
+      }),
+    });
+    // The environment value stays with the WASM provider, whose
+    // directory_not_absolute diagnostic does not disable unrelated tools.
+    expect(parseConfig({ REA_WABT_BIN_DIRECTORY: "wabt/bin" }).ok).toBe(true);
   });
 
   it("rejects non-string values", () => {

@@ -2,6 +2,8 @@
 
 Run REA, connect your selected agents, and check the tools needed for your task.
 Setup previews configuration changes and asks for approval before applying them.
+New to REA? The [step-by-step guide on rea.tools](https://rea.tools/get-started/)
+walks through setup for your computer and agent; this page is the full reference.
 
 | Task                                  | Section                                                                                                             |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -64,20 +66,26 @@ cover explicit versions, Bun, runtime requirements, and the curl wrapper.
 ## Review setup changes
 
 `rea setup` first offers the supported agents in a multi-select. Existing REA
-registrations are selected by default. Newly detected clients remain available
-but unselected: detection gives setup context, not permission to add a new
-registration. Clients without a detected configuration can still be selected.
+registrations and clients detected on this computer are selected by default;
+nothing is written until you approve the reviewed plan. Clients whose
+configuration location is unresolved stay unselected. Clients without a
+detected configuration can still be selected. If you continue with no client
+selected, setup asks you to confirm, because no agent will be able to use REA.
 Explicit `--client` flags skip this question.
 
 Setup adds MCP access for selected clients. It installs REA's bundled workflow
 with those integrations by default; use `--skill=false` to omit it. If no agent
-is selected, setup offers the workflow separately for CLI use, with No as the
-default. Hopper is a separate optional choice: setup shows its proposed
+is selected, setup offers the workflow separately for agents that run REA from
+the terminal, installed in `~/.agents/skills`, with No as the default. Hopper is a separate optional choice: setup shows its proposed
 installation or connection and requires its own explicit approval. It can also
 save verified paths for an existing Ghidra installation.
 
-After selection, review the plan's exact paths and changes and approve before
-REA writes files or installs Hopper. The approval view also shows known manual
+After selection, review the plan and approve before REA writes files or
+installs Hopper. The terminal review lists each change, the file or folder it
+touches, any backup it keeps, anything to do first (such as quitting Claude
+Desktop), and the download sources and commands of software it installs. `rea setup --dry-run --json` with the same choices reports each
+action's full detail, including the registration command, detected provider
+environment, and package integrity. The approval view also shows known manual
 completion steps for selected clients, such as Grok Bot's hosted connector.
 Approving the local changes does not complete those manual steps. You can cancel
 at any prompt.
@@ -146,9 +154,13 @@ setting dependencies are checked against the effective merged environment.
 Setup preserves each layer's overrides instead of copying inherited settings
 into the file it updates.
 
-After setup, REA reports which agents, analysis tools, and workflow files passed
-its final checks. Restart any agent named in the completion message, then begin
-your investigation. Failed steps and diagnostics remain in terminal history.
+After setup, REA reports which agents can use it and which analysis tools are
+ready, then names the next step: restart the agents it changed, open an agent
+that was already connected, or run setup again to choose an agent. When no tool
+for compiled programs is ready, it adds one line naming the tool to add for
+your operating system (Ghidra on Windows; Hopper or Ghidra elsewhere) and its
+guide section; `--json` carries the same line as `nextStep.addAnalysisTool`.
+Failed steps and diagnostics remain in terminal history.
 
 Select exact clients in scripts with repeatable `--client` flags. Each explicit
 client skips interactive selection. Use `--all-detected` only when you intend
@@ -675,6 +687,11 @@ These commands do not build the Windows x64 native addon or its manifest.
 Windows workflows that need native controls require the extra step in
 [Windows source checkouts](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#windows-source-checkouts).
 
+On hosts where Turborepo does not ship a binary (such as FreeBSD), run
+`npm run build:direct` instead of `npm run build:cached` (and after `git pull`).
+See [FreeBSD and other non-Turborepo source checkouts](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#freebsd-and-other-non-turborepo-source-checkouts)
+for the produced artifacts and available checks.
+
 Then run `npm link` once in the checkout to put its `rea` on your `PATH`, or,
 wherever these docs say `rea …`, run
 `node /absolute/path/to/rea/scripts/rea.mjs …`. Setup run this way registers
@@ -779,6 +796,7 @@ hosted connector; see [its configuration](client-configuration.md#other-client-s
 | Junie                     | `junie`                 |
 | Goose                     | `goose`                 |
 | Kilo Code                 | `kilo`                  |
+| Mistral Vibe CLI          | `vibe`                  |
 
 Some clients require a minimum release.
 `droid`, `dsh`, `kimi`, `qoder`, `trae`, `workbuddy` and `zcode` require
@@ -787,12 +805,30 @@ reject `rea setup --client freebuff` as an unsupported client. `lm_studio`
 requires a release after 6.8.0. `cline_vscode`, `cline_vscode_insiders`,
 `cline_vscodium`, `cline_cursor`, `cline_windsurf`, `kiro`, `mastracode`, `zed`,
 `amp`, `mcporter`, `fx`, `junie`, `goose` and `kilo` require a release after
-6.9.0. Setup never selects
+6.9.0. `vibe` requires a release after 7.0.0. Setup never selects
 `mcporter` from detection, because MCPorter already imports the registrations
 setup writes for other clients; select it with `--client mcporter`.
 
 See [client configuration and troubleshooting](client-configuration.md) for
 configuration paths, profiles, trust policies, and schema-limit workarounds.
+
+### Mistral Vibe CLI
+
+`rea setup --client vibe` manages a named `[[mcp_servers]]` stdio entry in
+`~/.vibe/config.toml` (or `$VIBE_HOME/config.toml`). To register REA manually
+when `rea` is on `PATH`:
+
+```bash
+vibe mcp add rea --transport stdio --command rea --arg mcp
+```
+
+Setup writes user-level configuration only (not project `.vibe/config.toml` or
+remote admin configuration). When `enable_mcp = false` is set in `config.toml`
+(or `VIBE_ENABLE_MCP` disables MCP), Vibe blocks MCP tools and native
+registration commands; setup refuses to report a usable registration and
+`rea doctor` explains why it is unavailable. See
+[Mistral Vibe CLI configuration](client-configuration.md#mistral-vibe-cli) for
+details and limits.
 
 ### DeepSeek Harness
 
@@ -1827,6 +1863,14 @@ in the project root; when omitted it defaults to the selected target's filename.
 Paths, globs and command flags are not program names. The matching `.rep`
 directory must be present; restore `.grez` archives with Ghidra first.
 
+Ghidra opens a project only for the user recorded as its owner, and a project
+copied from another user account or machine keeps that owner. REA reports this
+refusal as `configuration_invalid` for `REA_GHIDRA_PROJECT_PATH` and names the
+recorded owner. To use the project, have its owner archive it in Ghidra
+(**File > Archive Current Project**) and restore the archive as the user that
+runs REA (**File > Restore Project**). The restoring user owns the restored
+project. REA does not change the recorded owner.
+
 For a `.gzf` packed program, first import it into a new Ghidra project in an
 existing, caller-selected directory. A packed program is not a `.grez` project
 archive:
@@ -1982,13 +2026,49 @@ applicable: the import continues, the profile still commits the configured
 names, and result limitations report the applied preset with that name marked,
 for example `ghidra-default+disabled:Objective-C Message Analyzer(n/a)`. A name
 that no installed analyzer provides, or an option that remains enabled, aborts
-the headless import before auto-analysis and the bridge with an error naming
-`REA_GHIDRA_DISABLED_ANALYZERS` and the analyzer, so a misspelled override
-cannot produce a session claiming that the analyzer was disabled. Changing the
+the headless import before auto-analysis and the bridge, so a misspelled override
+cannot produce a session claiming that the analyzer was disabled. An unknown
+name is reported as `configuration_invalid` with a
+`REA_GHIDRA_DISABLED_ANALYZERS` settings entry that names the analyzer. Changing the
 environment requires restarting the server; reopening a target alone keeps the
 current setting. For Windows PE resource analysis, the exact name is
 `WindowsResourceReference`. Disabling an analyzer skips the facts it would have
 produced.
+
+To change one option of an analyzer instead of disabling it, set
+`REA_GHIDRA_ANALYZER_OPTIONS` to a JSON object keyed by exact analyzer name and
+then exact option name:
+
+```bash
+export REA_GHIDRA_ANALYZER_OPTIONS='{"Non-Returning Functions - Discovered":{"Repair Flow Damage":false},"Decompiler Switch Analysis":{"Analysis Decompiler Timeout (sec)":30}}'
+```
+
+Names are the ones Ghidra shows in its Analysis Options, such as
+`Decompiler Parameter ID` and `Analysis Decompiler Timeout (sec)`. A value is a
+JSON boolean, number or string, and must fit the option's Ghidra type: booleans
+for boolean options, integers for integer options, any finite number for float
+and double options, strings for string options, and the constant name (for
+example `LEN_8` for `ASCII Strings` / `Minimum String Length`) for enumerated
+options. Write a 64-bit integer beyond 2^53 - 1 as a decimal string. File,
+color, keystroke and other option types cannot be set. At most 32 options are
+admitted; each name is at most 120 characters and a string value at most 1024.
+
+A pre-script resolves every entry against the options Ghidra registered for the
+program before it sets any, so one rejected entry changes nothing. It aborts the
+import before auto-analysis when an analyzer is not installed, an option is not
+registered for the program, an option type cannot be set, or a value does not
+fit, and REA reports `configuration_invalid` with a
+`REA_GHIDRA_ANALYZER_OPTIONS` settings entry that names the analyzer and option.
+Each value is read back after it is set. Options of an installed analyzer that
+Ghidra did not register for the program are not applicable: the import
+continues and result limitations name them. The analysis profile commits the
+options, sorted by analyzer and then option, in
+`analysis_options.analyzer_options`, and `analyzer_preset` gains
+`+analyzer-options`, so analysis with different options never shares a profile
+or cache entry. A session whose reported options differ from the committed
+profile fails to open. Like disabled analyzers, these options apply only to a
+fresh import: they cannot be combined with `REA_GHIDRA_PROJECT_PATH` or
+`REA_GHIDRA_CHECKPOINT_DIR`, and changing them requires restarting the server.
 
 Ghidra's Objective-C Message Analyzer can log
 `Required Objective-C data type not found in data type manager` /
@@ -2032,7 +2112,9 @@ unrelated terminal's environment does not reconfigure an existing server or
 JVM. A 512 MiB heap was verified with small native fixtures, but larger targets
 can require more memory. The Java heap limit does not bound JVM RSS, Node's
 heap, or total memory used by the process family. The startup deadline controls
-waiting time independently of these memory settings.
+waiting time independently of these memory settings. A startup timeout reports
+the heap the launch used and the setting that selected it; free host memory
+alone does not show whether that heap slowed analysis.
 
 REA clears `_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, and
 `GHIDRA_JAVA_OPTIONS` inherited from the caller, and owns

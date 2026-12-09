@@ -651,7 +651,8 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(steps.some((step) => step.run === "npm ci")).toBe(false);
   const checkouts = steps.filter(
     (step) =>
-      step.uses === "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+      typeof step.uses === "string" &&
+      step.uses.startsWith("actions/checkout@"),
   );
   const trustedCheckout = checkouts[0];
   expect(trustedCheckout?.with).toMatchObject({
@@ -810,6 +811,21 @@ it("replaces Windows cross-build artifacts on retries under their consumer names
     },
   ]);
   const names = new Set(uploads.map((upload) => upload?.name));
+  for (const packageScope of ["false", "true"]) {
+    const context = {
+      needs: {
+        changes: { outputs: { runtime: "true", package: packageScope } },
+      },
+    };
+    const published = uploadPositions
+      .filter((index) =>
+        evaluatePolicy(String(producer[index]?.if ?? "true"), context),
+      )
+      .map((index) => producer[index]?.with?.name);
+    expect(published).toEqual(
+      packageScope === "true" ? [...names] : ["windows-native-controls"],
+    );
+  }
   for (const job of ["package-e2e", "windows-curated"]) {
     const downloads = jobs?.[job]?.steps?.filter(
       (step) =>

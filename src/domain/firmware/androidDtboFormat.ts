@@ -137,35 +137,42 @@ export type AndroidDtboParseError =
   | ParseFailureError<"unsupported">
   | ParseFailureError<"limit">;
 
+const malformedField = (
+  detail: string,
+  site: Parameters<typeof malformedInput>[2],
+) => err(malformedInput(ANDROID_DTBO_FORMAT, detail, site));
+
+const truncatedField = (
+  detail: string,
+  site: { readonly offset: number; readonly field: string },
+  availableBytes: number,
+  requiredBytes: number,
+) =>
+  err(
+    truncatedInput(ANDROID_DTBO_FORMAT, detail, {
+      ...site,
+      extent: { availableBytes, requiredBytes },
+    }),
+  );
+
 export function parseAndroidDtboHeader(
   prefix: Buffer,
   fileSize: number,
   limits: AndroidDtboReaderLimits = DEFAULT_ANDROID_DTBO_READER_LIMITS,
 ): Result<AndroidDtboHeader, AndroidDtboParseError> {
   if (prefix.byteLength < 4 || fileSize < 4) {
-    return err(
-      truncatedInput(
-        ANDROID_DTBO_FORMAT,
-        "Android DTBO image is smaller than the 4-byte magic.",
-        {
-          offset: 0,
-          field: "magic",
-          extent: {
-            availableBytes: Math.min(prefix.byteLength, fileSize),
-            requiredBytes: ANDROID_DTBO_HEADER_MIN_SIZE,
-          },
-        },
-      ),
+    return truncatedField(
+      "Android DTBO image is smaller than the 4-byte magic.",
+      { offset: 0, field: "magic" },
+      Math.min(prefix.byteLength, fileSize),
+      ANDROID_DTBO_HEADER_MIN_SIZE,
     );
   }
 
   if (!hasAndroidDtboMagic(prefix)) {
-    return err(
-      malformedInput(
-        ANDROID_DTBO_FORMAT,
-        "Missing Android DTBO dt_table_header magic (expected 0xd7b7ab1e).",
-        { offset: 0, field: "magic" },
-      ),
+    return malformedField(
+      "Missing Android DTBO dt_table_header magic (expected 0xd7b7ab1e).",
+      { offset: 0, field: "magic" },
     );
   }
 
@@ -173,19 +180,11 @@ export function parseAndroidDtboHeader(
     prefix.byteLength < ANDROID_DTBO_HEADER_MIN_SIZE ||
     fileSize < ANDROID_DTBO_HEADER_MIN_SIZE
   ) {
-    return err(
-      truncatedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO image (${fileSize} bytes) is smaller than the 32-byte dt_table_header.`,
-        {
-          offset: 0,
-          field: "dt_table_header",
-          extent: {
-            availableBytes: Math.min(prefix.byteLength, fileSize),
-            requiredBytes: ANDROID_DTBO_HEADER_MIN_SIZE,
-          },
-        },
-      ),
+    return truncatedField(
+      `Android DTBO image (${fileSize} bytes) is smaller than the 32-byte dt_table_header.`,
+      { offset: 0, field: "dt_table_header" },
+      Math.min(prefix.byteLength, fileSize),
+      ANDROID_DTBO_HEADER_MIN_SIZE,
     );
   }
 
@@ -210,90 +209,53 @@ export function parseAndroidDtboHeader(
   }
 
   if (headerSize < ANDROID_DTBO_HEADER_MIN_SIZE) {
-    return err(
-      malformedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO header_size ${headerSize} is smaller than ${ANDROID_DTBO_HEADER_MIN_SIZE} bytes.`,
-        { offset: 8, field: "header_size" },
-      ),
+    return malformedField(
+      `Android DTBO header_size ${headerSize} is smaller than ${ANDROID_DTBO_HEADER_MIN_SIZE} bytes.`,
+      { offset: 8, field: "header_size" },
     );
   }
 
   if (totalSize < headerSize) {
-    return err(
-      malformedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO total_size (${totalSize}) is smaller than header_size (${headerSize}).`,
-        { offset: 4, field: "total_size" },
-      ),
-    );
-  }
-
-  if (fileSize < headerSize) {
-    return err(
-      truncatedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO image (${fileSize} bytes) is shorter than declared header_size (${headerSize}).`,
-        {
-          offset: 8,
-          field: "header_size",
-          extent: { availableBytes: fileSize, requiredBytes: headerSize },
-        },
-      ),
+    return malformedField(
+      `Android DTBO total_size (${totalSize}) is smaller than header_size (${headerSize}).`,
+      { offset: 4, field: "total_size" },
     );
   }
 
   if (fileSize < totalSize) {
-    return err(
-      truncatedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO image (${fileSize} bytes) is shorter than declared total_size (${totalSize}).`,
-        {
-          offset: 4,
-          field: "total_size",
-          extent: { availableBytes: fileSize, requiredBytes: totalSize },
-        },
-      ),
+    const [field, offset, requiredBytes] =
+      fileSize < headerSize
+        ? (["header_size", 8, headerSize] as const)
+        : (["total_size", 4, totalSize] as const);
+    return truncatedField(
+      `Android DTBO image (${fileSize} bytes) is shorter than declared ${field} (${requiredBytes}).`,
+      { offset, field },
+      fileSize,
+      requiredBytes,
     );
   }
 
   if (dtEntriesOffset < headerSize) {
-    return err(
-      malformedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO dt_entries_offset (${dtEntriesOffset}) overlaps dt_table_header (${headerSize} bytes).`,
-        { offset: 20, field: "dt_entries_offset" },
-      ),
+    return malformedField(
+      `Android DTBO dt_entries_offset (${dtEntriesOffset}) overlaps dt_table_header (${headerSize} bytes).`,
+      { offset: 20, field: "dt_entries_offset" },
     );
   }
 
   if (dtEntriesOffset > totalSize) {
-    return err(
-      malformedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO dt_entries_offset (${dtEntriesOffset}) exceeds declared total_size (${totalSize}).`,
-        { offset: 20, field: "dt_entries_offset" },
-      ),
+    return malformedField(
+      `Android DTBO dt_entries_offset (${dtEntriesOffset}) exceeds declared total_size (${totalSize}).`,
+      { offset: 20, field: "dt_entries_offset" },
     );
   }
 
-  if (dtEntryCount > 0 && dtEntrySize < ANDROID_DTBO_ENTRY_MIN_SIZE) {
-    return err(
-      malformedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO dt_entry_size ${dtEntrySize} is smaller than ${ANDROID_DTBO_ENTRY_MIN_SIZE} bytes.`,
-        { offset: 12, field: "dt_entry_size" },
-      ),
-    );
-  }
-
-  if (dtEntrySize !== 0 && dtEntrySize < ANDROID_DTBO_ENTRY_MIN_SIZE) {
-    return err(
-      malformedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO dt_entry_size ${dtEntrySize} is smaller than ${ANDROID_DTBO_ENTRY_MIN_SIZE} bytes.`,
-        { offset: 12, field: "dt_entry_size" },
-      ),
+  if (
+    dtEntrySize < ANDROID_DTBO_ENTRY_MIN_SIZE &&
+    (dtEntryCount > 0 || dtEntrySize !== 0)
+  ) {
+    return malformedField(
+      `Android DTBO dt_entry_size ${dtEntrySize} is smaller than ${ANDROID_DTBO_ENTRY_MIN_SIZE} bytes.`,
+      { offset: 12, field: "dt_entry_size" },
     );
   }
 
@@ -304,12 +266,9 @@ export function parseAndroidDtboHeader(
     !Number.isSafeInteger(tableEnd) ||
     tableEnd > totalSize
   ) {
-    return err(
-      malformedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO entry table (${dtEntryCount} entries * ${dtEntrySize} bytes at ${dtEntriesOffset}) exceeds total_size (${totalSize}).`,
-        { offset: 16, field: "dt_entry_count" },
-      ),
+    return malformedField(
+      `Android DTBO entry table (${dtEntryCount} entries * ${dtEntrySize} bytes at ${dtEntriesOffset}) exceeds total_size (${totalSize}).`,
+      { offset: 16, field: "dt_entry_count" },
     );
   }
 
@@ -392,19 +351,11 @@ export function parseAndroidDtboEntries(
   }
 
   if (tableBuffer.byteLength < header.tableSize) {
-    return err(
-      truncatedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO entry table (${tableBuffer.byteLength} bytes) is shorter than declared ${header.tableSize} bytes.`,
-        {
-          offset: header.dtEntriesOffset,
-          field: "dt_entries_offset",
-          extent: {
-            availableBytes: tableBuffer.byteLength,
-            requiredBytes: header.tableSize,
-          },
-        },
-      ),
+    return truncatedField(
+      `Android DTBO entry table (${tableBuffer.byteLength} bytes) is shorter than declared ${header.tableSize} bytes.`,
+      { offset: header.dtEntriesOffset, field: "dt_entries_offset" },
+      tableBuffer.byteLength,
+      header.tableSize,
     );
   }
 
@@ -436,23 +387,17 @@ export function parseAndroidDtboEntries(
 
     const entryEnd = dtOffset + dtSize;
     if (!Number.isSafeInteger(entryEnd)) {
-      return err(
-        malformedInput(
-          ANDROID_DTBO_FORMAT,
-          `DTBO entry ${index} overflows integer range (dt_offset ${dtOffset}, dt_size ${dtSize}).`,
-          { offset: absRowOffset, field: "dt_offset" },
-        ),
+      return malformedField(
+        `DTBO entry ${index} overflows integer range (dt_offset ${dtOffset}, dt_size ${dtSize}).`,
+        { offset: absRowOffset, field: "dt_offset" },
       );
     }
 
     if (dtSize === 0) {
       if (dtOffset > header.totalSize) {
-        return err(
-          malformedInput(
-            ANDROID_DTBO_FORMAT,
-            `Empty DTBO entry ${index} offset (${dtOffset}) exceeds declared total_size (${header.totalSize}).`,
-            { offset: absRowOffset + 4, field: "dt_offset" },
-          ),
+        return malformedField(
+          `Empty DTBO entry ${index} offset (${dtOffset}) exceeds declared total_size (${header.totalSize}).`,
+          { offset: absRowOffset + 4, field: "dt_offset" },
         );
       }
       limitations.push(
@@ -462,32 +407,23 @@ export function parseAndroidDtboEntries(
     }
 
     if (dtOffset < header.headerSize) {
-      return err(
-        malformedInput(
-          ANDROID_DTBO_FORMAT,
-          `DTBO entry ${index} payload [${dtOffset}, ${entryEnd}) overlaps dt_table_header (${header.headerSize} bytes).`,
-          { offset: absRowOffset + 4, field: "dt_offset" },
-        ),
+      return malformedField(
+        `DTBO entry ${index} payload [${dtOffset}, ${entryEnd}) overlaps dt_table_header (${header.headerSize} bytes).`,
+        { offset: absRowOffset + 4, field: "dt_offset" },
       );
     }
 
     if (dtOffset < tableEnd && entryEnd > tableStart) {
-      return err(
-        malformedInput(
-          ANDROID_DTBO_FORMAT,
-          `DTBO entry ${index} payload [${dtOffset}, ${entryEnd}) overlaps dt_table_entry table [${tableStart}, ${tableEnd}).`,
-          { offset: absRowOffset + 4, field: "dt_offset" },
-        ),
+      return malformedField(
+        `DTBO entry ${index} payload [${dtOffset}, ${entryEnd}) overlaps dt_table_entry table [${tableStart}, ${tableEnd}).`,
+        { offset: absRowOffset + 4, field: "dt_offset" },
       );
     }
 
     if (entryEnd > header.totalSize) {
-      return err(
-        malformedInput(
-          ANDROID_DTBO_FORMAT,
-          `DTBO entry ${index} payload [${dtOffset}, ${entryEnd}) exceeds declared total_size (${header.totalSize}).`,
-          { offset: absRowOffset, field: "dt_offset" },
-        ),
+      return malformedField(
+        `DTBO entry ${index} payload [${dtOffset}, ${entryEnd}) exceeds declared total_size (${header.totalSize}).`,
+        { offset: absRowOffset, field: "dt_offset" },
       );
     }
 
@@ -522,12 +458,9 @@ export function parseAndroidDtboEntries(
       continue;
     }
     if (prevEnd > curr.dtOffset) {
-      return err(
-        malformedInput(
-          ANDROID_DTBO_FORMAT,
-          `DTBO entry ${prev.index} [${prev.dtOffset}, ${prevEnd}) overlaps DTBO entry ${curr.index} [${curr.dtOffset}, ${curr.dtOffset + curr.dtSize}).`,
-          { offset: curr.absRowOffset + 4, field: "dt_table_entry_overlap" },
-        ),
+      return malformedField(
+        `DTBO entry ${prev.index} [${prev.dtOffset}, ${prevEnd}) overlaps DTBO entry ${curr.index} [${curr.dtOffset}, ${curr.dtOffset + curr.dtSize}).`,
+        { offset: curr.absRowOffset + 4, field: "dt_table_entry_overlap" },
       );
     }
   }

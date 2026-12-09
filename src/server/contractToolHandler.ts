@@ -26,8 +26,8 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { isRecord } from "../kernel/isRecord.js";
-import { err, ok, type Result } from "../domain/result.js";
-import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
+import { ok, type Result } from "../domain/result.js";
+import { parseAnalysisInput } from "../application/AnalysisInput.js";
 import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import type { ToolResultEncoding } from "./toolResultEncoding.js";
 import type { OverflowRecovery } from "./ToolResultDelivery.js";
@@ -132,17 +132,13 @@ export const createRetainedSummaryToolHandler = <
             )
           : inspected;
       }
-      const parsed = contract.inputSchema.safeParse(rawInput);
-      if (!parsed.success)
-        return err(
-          analysisInputErrorFromIssues(
-            contract.name,
-            parsed.error.issues,
-            rawInput,
-            { cause: parsed.error },
-          ),
-        );
-      const { detail, view } = parsed.data;
+      const parsed = parseAnalysisInput(
+        contract.name,
+        rawInput,
+        contract.inputSchema,
+      );
+      if (!parsed.ok) return parsed;
+      const { detail, view } = parsed.value;
       if (detail === "summary") {
         const ready = requireAnalysisViewRetention(contract.name, retention);
         if (!ready.ok) return ready;
@@ -186,6 +182,7 @@ export const createEvidenceToolHandler =
     recordEvidence?: EvidenceWriter["recordEvidence"],
     withAdmittedAnalysis?: WithAdmittedAnalysis,
     viewSource?: (input: unknown) => JsonValue | undefined,
+    retainResult?: (input: unknown) => boolean,
   ) =>
   <TOperation extends string>(contract: ToolContract<TOperation>) =>
   (input: unknown, context: ServerContext) =>
@@ -205,7 +202,9 @@ export const createEvidenceToolHandler =
           server,
           result,
           contract,
-          recordEvidence,
+          result.ok && retainResult?.(input) === false
+            ? undefined
+            : recordEvidence,
           viewSource === undefined ? undefined : () => viewSource(input),
         );
       },

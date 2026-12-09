@@ -1,8 +1,8 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { nativeViewParentContext } from "./nativeViewContext.js";
 import { z } from "zod";
 import { nativeInstructionSchema } from "../native/nativeInstruction.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
-import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
+import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import {
   createAnalysisViewResultReader,
@@ -21,7 +21,11 @@ import {
   boundedViewLimitations,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
-import { assertOwnedView, type AdmittedView } from "./analysisViewShape.js";
+import {
+  indexedValueRowSchema,
+  ownedView,
+  type AdmittedView,
+} from "./analysisViewShape.js";
 import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
 
 export const nativeInstructionReferencesRequestSchema = z.strictObject({
@@ -30,10 +34,9 @@ export const nativeInstructionReferencesRequestSchema = z.strictObject({
   offset: z.int().nonnegative().default(0),
   limit: z.int().positive().default(64),
 });
-const rowSchema = z.strictObject({
-  source_index: z.int().nonnegative(),
-  value: nativeInstructionSchema.shape.references.element,
-});
+const rowSchema = indexedValueRowSchema(
+  nativeInstructionSchema.shape.references.element,
+);
 export const nativeInstructionReferenceItemsSchema = z.discriminatedUnion(
   "state",
   [
@@ -51,16 +54,15 @@ const read = createAnalysisViewResultReader(nativeInstructionSchema);
 
 export const projectNativeInstructionReferencesView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "native-instruction-references")
+  const view = ownedView<
+    z.output<typeof nativeInstructionReferencesRequestSchema>
+  >(admitted, "native-instruction-references");
+  if (view === undefined)
     return invalidAnalysisView(
       "Use native-instruction-references with this source.",
     );
-  assertOwnedView<z.output<typeof nativeInstructionReferencesRequestSchema>>(
-    view,
-    "native-instruction-references",
-  );
   const parsed = read(parent);
   if (!parsed.ok) return parsed;
   const source = parsed.value;
@@ -87,11 +89,7 @@ export const projectNativeInstructionReferencesView = (
   const common = {
     kind: "native-instruction-references" as const,
     view,
-    ...viewParentIdentity(parent, "inspect_native_instruction"),
-    artifact: parent.artifact ?? null,
-    source_provider: parent.provider ?? null,
-    source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
-    source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
+    ...nativeViewParentContext(parent, "inspect_native_instruction"),
     instruction: {
       address: source.address,
       status: source.status,

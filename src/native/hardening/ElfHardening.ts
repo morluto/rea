@@ -63,11 +63,12 @@ import {
   readGnuPropertyWordsSteps,
 } from "../elf/ElfNoteParser.js";
 import {
-  BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryResourceFailure,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
   nativeStructureFailure,
   BinaryReader,
+  exactBinaryNumber as exact,
 } from "../../domain/binaryContainer.js";
 import {
   ELF_PT_GNU_PROPERTY,
@@ -82,7 +83,10 @@ import {
   type ElfProgramDeclaration,
   type NativeSection,
 } from "../../domain/native/nativeSectionDirectory.js";
-import type { ByteSource } from "../../domain/byteSource.js";
+import {
+  readByteSourceSlice,
+  type ByteSource,
+} from "../../domain/byteSource.js";
 
 const ET_EXEC = 2;
 const ET_DYN = 3;
@@ -126,16 +130,6 @@ const NON_EXECUTABLE_STACK_DEFAULT = new Set([
   EM_AARCH64,
   EM_RISCV,
 ]);
-
-function malformed(message: string): never {
-  throw new BinaryFormatFailure("malformed", message);
-}
-
-const exact = (value: bigint, label: string): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    malformed(`${label} exceeds exact host precision`);
-  return Number(value);
-};
 
 const budgetFailure = (count: number, label: string): BinaryResourceFailure =>
   new BinaryResourceFailure(
@@ -250,10 +244,6 @@ export const readElfHardeningFromHandle = async (
   assertArtifactReadActive(signal);
   await assertElfDeclaredRangesFromReader(source);
   assertArtifactReadActive(signal);
-  const readRange = (offset: number, length: number): Promise<Buffer> =>
-    source.prefix !== undefined && offset + length <= source.prefix.length
-      ? Promise.resolve(source.prefix.subarray(offset, offset + length))
-      : source.readRange(offset, length);
   const steps = elfHardeningSteps(
     source.size,
     directory,
@@ -263,8 +253,8 @@ export const readElfHardeningFromHandle = async (
   let next = steps.next();
   while (!next.done) {
     assertArtifactReadActive(signal);
-    const step = next.value;
-    next = steps.next(await readRange(step.offset, step.length));
+    const { offset, length } = next.value;
+    next = steps.next(await readByteSourceSlice(source, offset, length));
   }
   return next.value;
 };

@@ -1,5 +1,5 @@
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +9,10 @@ import { currentClientRegistrationCommand } from "../../../src/application/Clien
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { systemUninstallHost } from "../../../src/application/Uninstall.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  fixturePathExists,
+} from "../../fixtures/temporaryDirectory.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 
 const command = currentClientRegistrationCommand();
@@ -21,15 +24,6 @@ const lmStudioClient = (home: string) =>
   supportedClients(home, process.platform, {}).find(
     ({ name }) => name === "lm_studio",
   );
-
-const exists = async (path: string): Promise<boolean> => {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 const expectedRegistration = (profile?: "compact") => ({
   command: command[0],
@@ -99,7 +93,7 @@ describe("LM Studio registration lifecycle", () => {
     async (layout) => {
       const { home, directory, client } = await installedHome(layout);
       const pointer = join(home, ".lmstudio-home-pointer");
-      const pointerBefore = (await exists(pointer))
+      const pointerBefore = (await fixturePathExists(pointer))
         ? await readFile(pointer, "utf8")
         : undefined;
 
@@ -114,7 +108,9 @@ describe("LM Studio registration lifecycle", () => {
         command,
       });
       expect(
-        (await exists(pointer)) ? await readFile(pointer, "utf8") : undefined,
+        (await fixturePathExists(pointer))
+          ? await readFile(pointer, "utf8")
+          : undefined,
       ).toBe(pointerBefore);
     },
   );
@@ -202,6 +198,8 @@ describe("LM Studio registration lifecycle", () => {
       reason: "readback",
     });
     expect(await readFile(client.configPath, "utf8")).toBe(original);
-    expect(await exists(`${client.configPath}.rea.backup`)).toBe(false);
+    expect(await fixturePathExists(`${client.configPath}.rea.backup`)).toBe(
+      false,
+    );
   });
 });

@@ -1,6 +1,38 @@
+export const indexedRow = <Row extends object>(
+  row: Row,
+  source_index: number,
+) => ({
+  ...row,
+  source_index,
+});
+
+export const anomalyRow = (anomaly: string, source_index: number) => ({
+  anomaly,
+  source_index,
+});
+
 /** An omitted filter admits every value; an empty filter admits none. */
 export const filterSet = <Value>(values: readonly Value[] | undefined) =>
   values === undefined ? undefined : new Set(values);
+
+/** Match all specified string filters without scanning rows when none apply. */
+export const matchingViewFields = <Row extends object>(
+  filters: readonly (readonly [keyof Row, readonly string[] | undefined])[],
+): ((row: Row) => boolean) | undefined => {
+  const activeFilters = filters.flatMap(([key, values]) =>
+    values === undefined ? [] : [[key, new Set(values)] as const],
+  );
+  return activeFilters.length === 0
+    ? undefined
+    : (row: Row) => {
+        for (let i = 0; i < activeFilters.length; i += 1) {
+          const [key, selected] = activeFilters[i]!;
+          const value = row[key];
+          if (typeof value !== "string" || !selected.has(value)) return false;
+        }
+        return true;
+      };
+};
 
 /** Keep explicit candidates within the collection, in original row order. */
 export const orderedViewRowIndices = (
@@ -15,18 +47,18 @@ export const orderedViewRowIndices = (
   return ordered.sort((left, right) => left - right);
 };
 
-/** Preserve original indices and count every match while projecting only the requested page. */
+/** Page in source order unless given an ordered array of valid, unique source indices. */
 export const selectViewRows = <Source, Row>(
-  rows: readonly Source[],
+  rows: ArrayLike<Source>,
   view: { readonly offset: number; readonly limit: number },
   matches: ((row: Source, index: number) => boolean) | undefined,
   project: (row: Source, index: number) => Row,
-  candidateIndices?: ReadonlySet<number>,
+  candidateIndices?: ReadonlySet<number> | readonly number[],
 ): { rows: Row[]; total: number } => {
   const ordered =
-    candidateIndices === undefined
-      ? undefined
-      : orderedViewRowIndices(rows.length, candidateIndices);
+    candidateIndices !== undefined && "has" in candidateIndices
+      ? orderedViewRowIndices(rows.length, candidateIndices)
+      : candidateIndices;
   const count = ordered?.length ?? rows.length;
   const selected: Row[] = [];
   if (matches === undefined) {

@@ -1,5 +1,6 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
-import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import type {
   ClientRegistrationConnectionProfile,
   NativeStdioIncompatibility,
@@ -19,6 +20,7 @@ import {
   absoluteClientRoot,
   clientPathDependence,
   absoluteXdgConfigHome,
+  joinClientPath,
   mcporterExpandHome,
   mcporterXdgConfigHome,
   vscodeUserDirectory,
@@ -56,7 +58,8 @@ const OMP_RESERVED_PROFILE =
 export const ompAgentDirectory = (
   context: ClientPathContext,
 ): ClientPathResult => {
-  const root = join(context.home, context.env.PI_CONFIG_DIR || ".omp");
+  const pathApi = context.platform === "win32" ? win32 : posix;
+  const root = pathApi.join(context.home, context.env.PI_CONFIG_DIR || ".omp");
   // OMP_PROFILE wins even when empty. Match OMP's validation on every host.
   const profile = (context.env.OMP_PROFILE ?? context.env.PI_PROFILE)?.trim();
   if (profile !== undefined && profile !== "" && profile !== "default") {
@@ -69,10 +72,16 @@ export const ompAgentDirectory = (
         path: root,
         message: `Invalid OMP profile ${JSON.stringify(profile)}: names must match ^[a-z0-9][a-z0-9._-]{0,63}$, cannot end with ".", and cannot be a Windows reserved device name (CON, PRN, AUX, NUL, COM0-9, LPT0-9, including extensions). Repair OMP_PROFILE or PI_PROFILE before configuring OMP.`,
       });
-    return ok(join(root, "profiles", profile, "agent"));
+    return ok(pathApi.join(root, "profiles", profile, "agent"));
   }
   const override = context.env.PI_CODING_AGENT_DIR;
-  return ok(override ? resolve(override) : join(root, "agent"));
+  return ok(
+    override
+      ? pathApi.isAbsolute(override)
+        ? pathApi.resolve(override)
+        : resolve(override)
+      : pathApi.join(root, "agent"),
+  );
 };
 
 /**
@@ -84,7 +93,7 @@ export const piAgentDirectory = ({
   platform,
   env,
 }: ClientPathContext): string => {
-  const paths = platform === "win32" ? win32 : { join };
+  const paths = platform === "win32" ? win32 : posix;
   let directory = env.PI_CODING_AGENT_DIR;
   if (!directory) return paths.join(home, ".pi", "agent");
   if (
@@ -273,7 +282,7 @@ const mayHaveAmpSettings = (path: string): boolean => {
     lstatSync(path);
     return true;
   } catch (cause: unknown) {
-    return !isAbsentClientConfigPath(cause);
+    return !isMissingPathError(cause);
   }
 };
 
@@ -296,7 +305,7 @@ const ampWorkspaceSettingsPath = (
       lstatSync(marker);
       return ok([nearest ?? fallback]);
     } catch (cause: unknown) {
-      if (!isAbsentClientConfigPath(cause))
+      if (!isMissingPathError(cause))
         return err({
           kind: "unknown_project_root",
           scope: "project",
@@ -332,7 +341,7 @@ const devinProjectConfigurationPaths = (
         lstatSync(path);
         return ok(directories.reverse().flatMap(filesIn));
       } catch (cause: unknown) {
-        if (!isAbsentClientConfigPath(cause))
+        if (!isMissingPathError(cause))
           return err({
             kind: "unknown_project_root",
             scope: "project",
@@ -420,11 +429,19 @@ export const clientProjectConfigurationPaths = (
   ]);
 };
 
-export const copilotDirectory = ({ home, env }: ClientPathContext): string =>
-  env.COPILOT_HOME || join(home, ".copilot");
+export const copilotDirectory = ({
+  home,
+  platform,
+  env,
+}: ClientPathContext): string =>
+  env.COPILOT_HOME ||
+  (platform === "win32" ? win32 : posix).join(home, ".copilot");
 
-export const commandCodeDirectory = ({ home }: ClientPathContext): string =>
-  join(home, ".commandcode");
+export const commandCodeDirectory = ({
+  home,
+  platform,
+}: ClientPathContext): string =>
+  (platform === "win32" ? win32 : posix).join(home, ".commandcode");
 
 /**
  * OpenCode appends `OPENCODE_CONFIG_DIR` only when the value is non-empty.
@@ -437,18 +454,35 @@ const openCodeOverrideDirectory = (
   return directory === undefined || directory === "" ? undefined : directory;
 };
 
+const resolveForPlatformIfQualified = (
+  base: string,
+  platform: NodeJS.Platform,
+  ...segments: string[]
+): string => {
+  const pathApi = platform === "win32" ? win32 : posix;
+  return isQualifiedCallerPath(base, platform)
+    ? pathApi.resolve(base, ...segments)
+    : resolve(base, ...segments);
+};
+
 export const opencodeDirectory = (context: ClientPathContext): string =>
   openCodeOverrideDirectory(context.env) ??
-  join(xdgConfigHomeOrDefault(context), "opencode");
+  joinClientPath(xdgConfigHomeOrDefault(context), context.platform, "opencode");
 
 const openCodeExplicitConfigPath = ({
+  platform,
   env,
 }: ClientPathContext): string | undefined =>
-  env.OPENCODE_CONFIG ? resolve(env.OPENCODE_CONFIG) : undefined;
+  env.OPENCODE_CONFIG
+    ? resolveForPlatformIfQualified(env.OPENCODE_CONFIG, platform)
+    : undefined;
 
-const openCodeDirectoryConfigPaths = (directory: string): readonly string[] => [
-  resolve(directory, "opencode.json"),
-  resolve(directory, "opencode.jsonc"),
+const openCodeDirectoryConfigPaths = (
+  directory: string,
+  platform: NodeJS.Platform,
+): readonly string[] => [
+  resolveForPlatformIfQualified(directory, platform, "opencode.json"),
+  resolveForPlatformIfQualified(directory, platform, "opencode.jsonc"),
 ];
 
 /**
@@ -464,7 +498,7 @@ export const openCodeSystemConfigPaths = (
       : context.platform === "darwin"
         ? "/Library/Application Support/opencode"
         : "/etc/opencode");
-  return openCodeDirectoryConfigPaths(directory);
+  return openCodeDirectoryConfigPaths(directory, context.platform);
 };
 
 /**
@@ -493,7 +527,9 @@ export const openCodeUserOverridePaths = (
   const directory = openCodeOverrideDirectory(context.env);
   return [
     ...(file === undefined ? [] : [file]),
-    ...(directory === undefined ? [] : openCodeDirectoryConfigPaths(directory)),
+    ...(directory === undefined
+      ? []
+      : openCodeDirectoryConfigPaths(directory, context.platform)),
   ];
 };
 
@@ -501,10 +537,14 @@ export const openCodeUserOverridePaths = (
 export const openCodeConfigurationPaths = (
   context: ClientPathContext,
 ): readonly string[] => {
-  const directory = join(xdgConfigHomeOrDefault(context), "opencode");
+  const directory = joinClientPath(
+    xdgConfigHomeOrDefault(context),
+    context.platform,
+    "opencode",
+  );
   const paths = [
-    resolve(directory, "config.json"),
-    ...openCodeDirectoryConfigPaths(directory),
+    resolveForPlatformIfQualified(directory, context.platform, "config.json"),
+    ...openCodeDirectoryConfigPaths(directory, context.platform),
     ...openCodeUserOverridePaths(context),
   ];
   return paths;
@@ -518,10 +558,13 @@ export const existingOpenCodeConfigPath = (
   const explicitPath = openCodeExplicitConfigPath(context);
   const candidates =
     overrideDirectory !== undefined
-      ? openCodeDirectoryConfigPaths(overrideDirectory)
+      ? openCodeDirectoryConfigPaths(overrideDirectory, context.platform)
       : explicitPath !== undefined
         ? [explicitPath]
-        : openCodeDirectoryConfigPaths(opencodeDirectory(context));
+        : openCodeDirectoryConfigPaths(
+            opencodeDirectory(context),
+            context.platform,
+          );
   return (
     [...candidates].reverse().find((path) => {
       try {
@@ -531,10 +574,16 @@ export const existingOpenCodeConfigPath = (
         return !isEnoentError(cause);
       }
     }) ??
-    resolve(
+    resolveForPlatformIfQualified(
       overrideDirectory !== undefined
-        ? join(overrideDirectory, "opencode.json")
-        : (explicitPath ?? join(opencodeDirectory(context), "opencode.json")),
+        ? joinClientPath(overrideDirectory, context.platform, "opencode.json")
+        : (explicitPath ??
+            joinClientPath(
+              opencodeDirectory(context),
+              context.platform,
+              "opencode.json",
+            )),
+      context.platform,
     )
   );
 };
@@ -544,6 +593,7 @@ export const geminiSettings = ({
   platform,
   env,
 }: ClientPathContext): NonNullable<SetupClient["geminiSettings"]> => {
+  const pathApi = platform === "win32" ? win32 : posix;
   const system =
     env.GEMINI_CLI_SYSTEM_SETTINGS_PATH ||
     (platform === "darwin"
@@ -562,11 +612,15 @@ export const geminiSettings = ({
     systemPath: system,
     defaultsPath:
       env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH ||
-      join(dirname(system), "system-defaults.json"),
+      pathApi.join(pathApi.dirname(system), "system-defaults.json"),
     workspaceDirectory: process.cwd(),
     trustedFoldersPath:
       env.GEMINI_CLI_TRUSTED_FOLDERS_PATH ||
-      join(env.GEMINI_CLI_HOME || home, ".gemini", "trustedFolders.json"),
+      pathApi.join(
+        env.GEMINI_CLI_HOME || home,
+        ".gemini",
+        "trustedFolders.json",
+      ),
     ...(trustOverride === undefined ? {} : { trustOverride }),
     platform,
   };
@@ -578,25 +632,31 @@ export const devinDirectory = ({
   env,
 }: ClientPathContext): string =>
   platform === "win32"
-    ? join(windowsAppDataRoots(home, env).roaming, "devin")
-    : join(xdgConfigHomeOrDefault({ home, env }), "devin");
+    ? joinClientPath(windowsAppDataRoots(home, env).roaming, platform, "devin")
+    : posix.join(xdgConfigHomeOrDefault({ home, env }), "devin");
 
 /** The Cline extension's settings in one editor's global storage. */
 export const clineSettingsDirectory =
   (dataFolder: string) =>
-  (context: ClientPathContext): string =>
-    join(
-      vscodeUserDirectory(context, dataFolder),
+  (context: ClientPathContext): string => {
+    const userDir = vscodeUserDirectory(context, dataFolder);
+    return joinClientPath(
+      userDir,
+      context.platform,
       "globalStorage",
       "saoudrizwan.claude-dev",
       "settings",
     );
+  };
 export const clineVscodeSettingsDirectory = clineSettingsDirectory("Code");
 
 /** Flathub's Zed (`dev.zed.Zed`) gets this XDG_CONFIG_HOME inside its sandbox. */
 const ZED_FLATPAK_CONFIG = [".var", "app", "dev.zed.Zed", "config"] as const;
 
-const directoryPresent = (path: string): Result<boolean, ClientPathFailure> => {
+const clientPathPresent = (
+  path: string,
+  client: string,
+): Result<boolean, ClientPathFailure> => {
   try {
     lstatSync(path);
     return ok(true);
@@ -604,7 +664,7 @@ const directoryPresent = (path: string): Result<boolean, ClientPathFailure> => {
     if (isEnoentError(cause)) return ok(false);
     return err({
       path,
-      message: `Cannot determine whether ${path} exists: ${errorMessage(cause)}. Repair its access before configuring Zed.`,
+      message: `Cannot determine whether ${path} exists: ${errorMessage(cause)}. Repair its access before configuring ${client}.`,
     });
   }
 };
@@ -645,11 +705,13 @@ export const zedLocation = ({
   platform,
   env,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
+  const pathApi = platform === "win32" ? win32 : posix;
   const at = (directory: string): ClientLocation => ({
-    configPath: join(directory, "settings.json"),
+    configPath: pathApi.join(directory, "settings.json"),
     markerPath: directory,
   });
-  if (platform === "darwin") return ok(at(join(home, ".config", "zed")));
+  if (platform === "darwin")
+    return ok(at(pathApi.join(home, ".config", "zed")));
   if (platform === "win32")
     return ok(at(join(windowsAppDataRoots(home, env).roaming, "Zed")));
   const flatpakOverride = env.FLATPAK_XDG_CONFIG_HOME;
@@ -660,14 +722,14 @@ export const zedLocation = ({
       "Zed",
       platform,
     );
-    return selected.ok ? ok(at(join(selected.value, "zed"))) : selected;
+    return selected.ok ? ok(at(pathApi.join(selected.value, "zed"))) : selected;
   }
-  const native = join(absoluteXdgConfigHome({ home, env }), "zed");
-  const sandboxed = join(home, ...ZED_FLATPAK_CONFIG, "zed");
-  const flatpak = directoryPresent(sandboxed);
+  const native = pathApi.join(absoluteXdgConfigHome({ home, env }), "zed");
+  const sandboxed = pathApi.join(home, ...ZED_FLATPAK_CONFIG, "zed");
+  const flatpak = clientPathPresent(sandboxed, "Zed");
   if (!flatpak.ok) return flatpak;
   if (!flatpak.value) return ok(at(native));
-  const nativePresent = directoryPresent(native);
+  const nativePresent = clientPathPresent(native, "Zed");
   if (!nativePresent.ok) return nativePresent;
   if (!nativePresent.value) return ok(at(sandboxed));
   // XDG_CONFIG_HOME or a link may make both names one folder.
@@ -679,21 +741,6 @@ export const zedLocation = ({
         path: sandboxed,
         message: `Both ${native} and the Flatpak Zed folder ${sandboxed} exist, so REA cannot tell which Zed you use. Remove the configuration of the Zed you no longer use, then configure Zed again.`,
       });
-};
-
-const regularPathPresent = (
-  path: string,
-): Result<boolean, ClientPathFailure> => {
-  try {
-    lstatSync(path);
-    return ok(true);
-  } catch (cause: unknown) {
-    if (isEnoentError(cause)) return ok(false);
-    return err({
-      path,
-      message: `Cannot determine whether ${path} exists: ${errorMessage(cause)}. Repair its access before configuring MCPorter.`,
-    });
-  }
 };
 
 /**
@@ -710,10 +757,10 @@ export const mcporterLocation = ({
   env,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
   const pathApi = platform === "win32" ? win32 : posix;
-  const legacy = join(home, ".mcporter");
+  const legacy = pathApi.join(home, ".mcporter");
   const selected = env.MCPORTER_CONFIG?.trim();
   if (selected) {
-    const path = mcporterExpandHome(selected, home);
+    const path = mcporterExpandHome(selected, home, platform);
     // MCPorter applies path.resolve: `..` collapses lexically, not through
     // links. The selected file is also the evidence that MCPorter is in use.
     const absolute = absoluteClientRoot(
@@ -730,21 +777,28 @@ export const mcporterLocation = ({
       : absolute;
   }
   const configHome = mcporterXdgConfigHome({ home, platform, env });
-  const base = configHome === undefined ? legacy : join(configHome, "mcporter");
+  const base =
+    configHome === undefined ? legacy : pathApi.join(configHome, "mcporter");
   const candidates = [base, ...(base === legacy ? [] : [legacy])].flatMap(
     (directory) => [
-      join(directory, "mcporter.json"),
-      join(directory, "mcporter.jsonc"),
+      pathApi.join(directory, "mcporter.json"),
+      pathApi.join(directory, "mcporter.jsonc"),
     ],
   );
   for (const candidate of candidates) {
-    const present = regularPathPresent(candidate);
+    const present = clientPathPresent(candidate, "MCPorter");
     if (!present.ok) return present;
     // The loaded file's folder is the evidence, even when it is the legacy one.
     if (present.value)
-      return ok({ configPath: candidate, markerPath: dirname(candidate) });
+      return ok({
+        configPath: candidate,
+        markerPath: pathApi.dirname(candidate),
+      });
   }
-  return ok({ configPath: join(base, "mcporter.json"), markerPath: base });
+  return ok({
+    configPath: pathApi.join(base, "mcporter.json"),
+    markerPath: base,
+  });
 };
 
 /** mcporter getUrl's native nullish priority; an empty first value suppresses later aliases. */
@@ -787,21 +841,18 @@ export const MCPORTER_STDIO_INCOMPATIBILITIES: readonly NativeStdioIncompatibili
  */
 export const ampLocation = ({
   home,
+  platform,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
-  const directory = join(home, ".config", "amp");
-  const candidates = AMP_SETTINGS_FILES.map((name) => join(directory, name));
+  const pathApi = platform === "win32" ? win32 : posix;
+  const directory = pathApi.join(home, ".config", "amp");
+  const candidates = AMP_SETTINGS_FILES.map((name) =>
+    pathApi.join(directory, name),
+  );
   const present: string[] = [];
   for (const candidate of candidates) {
-    try {
-      lstatSync(candidate);
-      present.push(candidate);
-    } catch (cause: unknown) {
-      if (!isEnoentError(cause))
-        return err({
-          path: candidate,
-          message: `Cannot determine whether ${candidate} exists: ${errorMessage(cause)}. Repair its access before configuring Amp.`,
-        });
-    }
+    const found = clientPathPresent(candidate, "Amp");
+    if (!found.ok) return found;
+    if (found.value) present.push(candidate);
   }
   if (present.length > 1)
     return err({
@@ -809,7 +860,7 @@ export const ampLocation = ({
       message: `Both ${candidates[0]} and ${candidates[1]} exist, and Amp does not document which one it reads. Merge them into one file before configuring Amp.`,
     });
   return ok({
-    configPath: present[0] ?? join(directory, "settings.json"),
+    configPath: present[0] ?? pathApi.join(directory, "settings.json"),
     markerPath: directory,
   });
 };
@@ -938,6 +989,34 @@ export const kiroLocation = ({
 };
 
 /**
+ * Mistral Vibe CLI's home: `VIBE_HOME` when non-empty (with leading `~`
+ * expanded to the user's home), else `~/.vibe`. A relative or drive-less
+ * `VIBE_HOME` depends on Vibe's working directory, so REA refuses it.
+ */
+export const vibeLocation = ({
+  home,
+  platform,
+  env,
+}: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
+  const override = env.VIBE_HOME?.trim();
+  const selected =
+    override !== undefined && override.length > 0
+      ? absoluteClientRoot(
+          mcporterExpandHome(override, home, platform),
+          "VIBE_HOME",
+          "Mistral Vibe CLI",
+          platform,
+        )
+      : ok(appendCallerPath(home, ".vibe", platform));
+  return selected.ok
+    ? ok({
+        configPath: appendCallerPath(selected.value, "config.toml", platform),
+        markerPath: selected.value,
+      })
+    : selected;
+};
+
+/**
  * Junie's home: `JUNIE_HOME` for Junie CLI, else `~/.junie`. add-mcp notes the
  * JetBrains plugin always reads `~/.junie`. Junie resolves a relative
  * `JUNIE_HOME` against its own working directory, so REA refuses one.
@@ -947,12 +1026,13 @@ export const junieLocation = ({
   platform,
   env,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
+  const pathApi = platform === "win32" ? win32 : posix;
   const selected = env.JUNIE_HOME
     ? absoluteClientRoot(env.JUNIE_HOME, "JUNIE_HOME", "Junie", platform)
-    : ok(join(home, ".junie"));
+    : ok(pathApi.join(home, ".junie"));
   return selected.ok
     ? ok({
-        configPath: join(selected.value, "mcp", "mcp.json"),
+        configPath: pathApi.join(selected.value, "mcp", "mcp.json"),
         markerPath: selected.value,
       })
     : selected;
@@ -1139,25 +1219,18 @@ export const kiloLayeredLocation = async (
   }
 };
 
-/** Candidate layers when relative paths leave the location unresolved. */
-export const kiloCandidatePaths = (
-  context: ClientPathContext,
-): readonly string[] => {
-  try {
-    return kiloDefaultLocation(kiloTableContext(context)).configPaths;
-  } catch (cause: unknown) {
-    kiloPathFailure(cause);
-    return [];
-  }
-};
+const kiloPathList =
+  (field: "configPaths" | "discoveryPaths") =>
+  (context: ClientPathContext): readonly string[] => {
+    try {
+      return kiloDefaultLocation(kiloTableContext(context))[field];
+    } catch (cause: unknown) {
+      kiloPathFailure(cause);
+      return [];
+    }
+  };
 
-export const kiloDiscoveryPaths = (
-  context: ClientPathContext,
-): readonly string[] => {
-  try {
-    return kiloDefaultLocation(kiloTableContext(context)).discoveryPaths;
-  } catch (cause: unknown) {
-    kiloPathFailure(cause);
-    return [];
-  }
-};
+/** Candidate configuration layers in Kilo's load order. */
+export const kiloCandidatePaths = kiloPathList("configPaths");
+
+export const kiloDiscoveryPaths = kiloPathList("discoveryPaths");

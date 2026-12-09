@@ -18,10 +18,10 @@ import {
   sameArtifactSourceIdentity,
   type ArtifactEntry,
   type ArtifactReaderTraversal,
-  DirectoryArtifactReader,
+  type DirectoryArtifactReader,
   translateArtifactFailure,
-  translateArtifactOperationFailure,
 } from "../../resources/index.js";
+import { withBundleReader } from "./AppleBundleReaderOperation.js";
 import { InternalInvariantError } from "../../domain/internalInvariant.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ARTIFACT_GRAPH_PROVIDER } from "../../domain/investigationProviders.js";
@@ -79,6 +79,8 @@ export type AssetUtilLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
 
+type ReadAssetCatalog = (path: string, signal?: AbortSignal) => Promise<string>;
+
 /** Inspect compiled asset catalog metadata without extracting rendition bytes. */
 export const analyzeAppleAssetCatalogs = async (input: {
   readonly bundlePath: string;
@@ -89,10 +91,7 @@ export const analyzeAppleAssetCatalogs = async (input: {
   readonly signal?: AbortSignal;
   readonly resources?: ArtifactResourceScope;
   /** Produce one catalog's metadata without a process; tests of parsing only. */
-  readonly runAssetUtil?: (
-    path: string,
-    signal?: AbortSignal,
-  ) => Promise<string>;
+  readonly runAssetUtil?: ReadAssetCatalog;
   readonly assetUtilLauncher?: AssetUtilLauncher;
   readonly analyzeInterfaceBuilder?: typeof analyzeInterfaceBuilderBundle;
   /** The host whose assetutil runs; tests select macOS on another host. */
@@ -264,14 +263,10 @@ const collectAssetCatalogs = async (input: {
   /** The selected producer_limits.output_bytes: per stream and across catalogs. */
   readonly outputBytes: number;
   readonly outputLimit: AnalysisLimit;
-  readonly runAssetUtil?: (
-    path: string,
-    signal?: AbortSignal,
-  ) => Promise<string>;
+  readonly runAssetUtil?: ReadAssetCatalog;
   readonly assetUtilLauncher?: AssetUtilLauncher;
 }) => {
   const { outputBytes } = input;
-  const reader = new DirectoryArtifactReader(input.bundlePath);
   const catalogs: {
     path: string;
     sha256: string;
@@ -282,80 +277,60 @@ const collectAssetCatalogs = async (input: {
   let symlinks = 0;
   let firstSymlink: string | undefined;
   let retainedOutputBytes = 0;
-  let outcome: { kind: "completed" } | { kind: "failed"; cause: unknown } = {
-    kind: "completed",
-  };
-  try {
-    for await (const entry of declaredArtifactEntries(reader, input.signal, {
-      onCoverage: traversal.record,
-      onOmission: (omission) => {
-        traversal.omit(omission);
-        const { path, kind } = omission;
-        if (path.split("/").at(-1) === "Assets.car")
-          uninspected.push(`${path} (${kind})`);
-      },
-    })) {
-      if (
-        entry.kind === "symlink" &&
-        entry.path.split("/").at(-1) !== "Assets.car"
-      ) {
-        symlinks += 1;
-        firstSymlink ??= entry.path;
+  await withBundleReader(
+    "inspect_asset_catalog",
+    input.resources,
+    input.bundlePath,
+    async (reader) => {
+      for await (const entry of declaredArtifactEntries(reader, input.signal, {
+        onCoverage: traversal.record,
+        onOmission: (omission) => {
+          traversal.omit(omission);
+          const { path, kind } = omission;
+          if (path.split("/").at(-1) === "Assets.car")
+            uninspected.push(`${path} (${kind})`);
+        },
+      })) {
+        if (
+          entry.kind === "symlink" &&
+          entry.path.split("/").at(-1) !== "Assets.car"
+        ) {
+          symlinks += 1;
+          firstSymlink ??= entry.path;
+        }
+        // Reader paths are `/`-separated; only an entry named exactly
+        // Assets.car is a compiled catalog, not e.g. NotAssets.car.
+        if (entry.path.split("/").at(-1) !== "Assets.car") continue;
+        if (entry.kind !== "file") {
+          uninspected.push(`${entry.path} (${entry.kind})`);
+          continue;
+        }
+        // Every catalog's JSON is retained, so each run may capture only the
+        // stdout the earlier catalogs left of the one selected budget.
+        const stdoutBytes = outputBytes - retainedOutputBytes;
+        const inspected = await inspectAssetCatalogEntry({
+          reader,
+          entry,
+          runAssetUtil:
+            input.runAssetUtil ??
+            ((path, signal) =>
+              runAssetUtil(
+                path,
+                input.environment,
+                { stdout: stdoutBytes, stderr: outputBytes },
+                signal,
+                input.assetUtilLauncher,
+              )),
+          outputBytes,
+          outputLimit: input.outputLimit,
+          resources: input.resources,
+          ...(input.signal === undefined ? {} : { signal: input.signal }),
+        });
+        retainedOutputBytes += inspected.metadataBytes;
+        catalogs.push(inspected.catalog);
       }
-      // Reader paths are `/`-separated; only an entry named exactly
-      // Assets.car is a compiled catalog, not e.g. NotAssets.car.
-      if (entry.path.split("/").at(-1) !== "Assets.car") continue;
-      if (entry.kind !== "file") {
-        uninspected.push(`${entry.path} (${entry.kind})`);
-        continue;
-      }
-      // Every catalog's JSON is retained, so each run may capture only the
-      // stdout the earlier catalogs left of the one selected budget.
-      const stdoutBytes = outputBytes - retainedOutputBytes;
-      const inspected = await inspectAssetCatalogEntry({
-        reader,
-        entry,
-        runAssetUtil:
-          input.runAssetUtil ??
-          ((path, signal) =>
-            runAssetUtil(
-              path,
-              input.environment,
-              { stdout: stdoutBytes, stderr: outputBytes },
-              signal,
-              input.assetUtilLauncher,
-            )),
-        outputBytes,
-        outputLimit: input.outputLimit,
-        resources: input.resources,
-        ...(input.signal === undefined ? {} : { signal: input.signal }),
-      });
-      retainedOutputBytes += inspected.metadataBytes;
-      catalogs.push(inspected.catalog);
-    }
-  } catch (cause: unknown) {
-    outcome = { kind: "failed", cause };
-  }
-  const released = await input.resources.release({
-    kind: "reader",
-    reader,
-    resource: input.bundlePath,
-  });
-  if (released.kind === "failed") {
-    if (outcome.kind === "failed" && outcome.cause instanceof AnalysisError) {
-      const cleanup = translateArtifactOperationFailure(
-        "inspect_asset_catalog",
-        input.resources.cleanupFailure({ kind: "completed" }, [released]),
-      );
-      throw analysisErrorWithCleanupDependencies(
-        outcome.cause,
-        cleanup,
-        "inspect_asset_catalog",
-      );
-    }
-    throw input.resources.cleanupFailure(outcome, [released]);
-  }
-  if (outcome.kind === "failed") throw outcome.cause;
+    },
+  );
   if (symlinks > 0)
     traversal.record({
       // Source entries are represented even when their link targets were not
@@ -387,10 +362,7 @@ const collectAssetCatalogs = async (input: {
 const inspectAssetCatalogEntry = async (input: {
   readonly reader: DirectoryArtifactReader;
   readonly entry: ArtifactEntry;
-  readonly runAssetUtil: (
-    path: string,
-    signal?: AbortSignal,
-  ) => Promise<string>;
+  readonly runAssetUtil: ReadAssetCatalog;
   readonly resources: ArtifactResourceScope;
   readonly outputBytes: number;
   readonly outputLimit: AnalysisLimit;
@@ -431,14 +403,14 @@ const inspectAssetCatalogEntry = async (input: {
       `Asset catalog changed during inspection: ${entry.path}`,
       { integrityCheck: "member-identity" },
     );
-  const capturedOutput: AnalysisCapturedOutput = {
+  const capturedOutput = {
     stdout: output,
     stderr: "",
     truncated: false,
     stdout_bytes: Buffer.byteLength(output),
     exit_code: 0,
     signal: null,
-  };
+  } satisfies AnalysisCapturedOutput;
   const diagnostics = { catalog_path: entry.path };
   const decoded = parseJsonWithDuplicatePolicy(output, "reject");
   if (!decoded.ok) {
@@ -462,7 +434,7 @@ const inspectAssetCatalogEntry = async (input: {
         sha256,
         records: parseAppleAssetCatalogRecords(parsed),
       },
-      metadataBytes: Buffer.byteLength(output, "utf8"),
+      metadataBytes: capturedOutput.stdout_bytes,
     };
   } catch (cause: unknown) {
     if (!(cause instanceof AnalysisOutputError)) throw cause;

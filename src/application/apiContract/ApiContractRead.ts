@@ -1,3 +1,4 @@
+import { getHeapStatistics } from "node:v8";
 import {
   artifactFileCancellationError,
   artifactFilePrimaryFacts,
@@ -12,7 +13,9 @@ import {
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
+  type AnalysisInputErrorOptions,
   AnalysisResourceConstraintError,
+  measuredHeapConstraint,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
 import {
@@ -23,23 +26,20 @@ import {
 import { apiContractFileBytesLimit } from "../../domain/apiContract/apiContractQuery.js";
 import { err, ok } from "../../domain/result.js";
 
+import { nativeJsonParseRequiredBytes } from "../JsonInputFile.js";
+
 interface ContractDocumentInput {
   readonly path: string;
   readonly max_file_bytes: number;
   readonly parameter?: "path" | "operations_path";
 }
-const inputFailure = (
-  path: string,
-  cause: unknown,
+export const apiContractFormatFailure = (
   message: string,
+  options: AnalysisInputErrorOptions = { cause: undefined },
   parameter = "path",
 ) =>
-  new AnalysisInputError(operation, stableArtifactInputOptions(cause), [
-    {
-      path: [parameter],
-      reason: "invalid_format",
-      message: `${message} (${path})`,
-    },
+  new AnalysisInputError(operation, options, [
+    { path: [parameter], reason: "invalid_format", message },
   ]);
 
 const readFailure = (
@@ -82,7 +82,11 @@ const readFailure = (
         },
       );
     if (cause.reason === "path")
-      return inputFailure(input.path, cause, cause.message, input.parameter);
+      return apiContractFormatFailure(
+        `${cause.message} (${input.path})`,
+        stableArtifactInputOptions(cause),
+        input.parameter,
+      );
   }
   return (
     projectSelectedArtifactFileFailure(
@@ -135,4 +139,27 @@ export const readApiContract = async (
       ),
     );
   }
+};
+
+/** Sample heap headroom before expanding one verified document into text or a parsed tree. */
+export const apiContractParseMemoryFailure = (
+  inputBytes: number,
+  reason: string,
+  remediationAction: string,
+): AnalysisResourceConstraintError | undefined => {
+  const required = nativeJsonParseRequiredBytes(inputBytes);
+  const available = getHeapStatistics().total_available_size;
+  if (required > available) {
+    return measuredHeapConstraint(
+      operation,
+      reason,
+      {
+        input_bytes: inputBytes,
+        required_bytes: required,
+        available_heap_bytes: available,
+      },
+      remediationAction,
+    );
+  }
+  return undefined;
 };

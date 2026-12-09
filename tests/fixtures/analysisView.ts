@@ -13,6 +13,7 @@ import {
 } from "./binaryDiagnostics/layout.js";
 import { JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE } from "../../src/contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import { createEvidence, type Evidence } from "../../src/domain/evidence.js";
+import { JAVASCRIPT_APPLICATION_PROVIDER } from "../../src/domain/investigationProviders.js";
 import type { JavaScriptApplicationAnalysisResult } from "../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import {
@@ -173,15 +174,7 @@ export const analysisViewJavaScriptAnalysisWithSource =
       coverage: analysis.graph.coverage,
       limitations: analysis.graph.limitations,
     });
-    const { graph_id: _graphId, ...semantic } = analysis.semantic_graph;
-    return javascriptApplicationAnalysisResultSchema.parse({
-      ...analysis,
-      graph,
-      semantic_graph: createJavaScriptSemanticGraph({
-        ...semantic,
-        application_graph_id: graph.graph_id,
-      }),
-    });
+    return analysisViewBindJavaScriptGraphs(analysis, graph);
   };
 
 /** Rebind a companion semantic graph after replacing the application graph. */
@@ -210,11 +203,7 @@ export const analysisViewJavaScriptEvidence = (
       format: analysis.format,
       sha256: analysis.root_artifact_sha256,
     },
-    {
-      id: "rea-javascript-application",
-      name: "REA JavaScript application analyzer",
-      version: "1",
-    },
+    { ...JAVASCRIPT_APPLICATION_PROVIDER },
     {
       predicateType: "rea.javascript-application-analysis",
       operation: "analyze_javascript_application",
@@ -262,6 +251,7 @@ export const analysisViewCaptureFixture = () =>
 
 export const analysisViewCaptureEvidence = (
   capture = analysisViewCaptureFixture(),
+  sensitiveValueCount = 0,
 ): Evidence =>
   createEvidence(
     capture.artifact.sha256 === null
@@ -274,7 +264,7 @@ export const analysisViewCaptureEvidence = (
     { id: "fixture", name: "fixture", version: "1" },
     {
       operation: "inspect_web_network_capture",
-      parameters: { sensitive_value_count: 0 },
+      parameters: { sensitive_value_count: sensitiveValueCount },
       result: capture,
       confidence: "observed",
     },

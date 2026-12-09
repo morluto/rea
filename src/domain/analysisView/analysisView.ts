@@ -19,6 +19,7 @@ import { projectNativeInstructionReferencesView } from "./nativeInstructionRefer
 import { projectNativeValueTraceView } from "./nativeValueTraceView.js";
 import { projectDevicetreeView } from "./devicetreeView.js";
 import { projectEspNvsView } from "./espNvsView.js";
+import { projectFirmwareMmioView } from "./firmwareMmioView.js";
 import { projectFirmwareVectorTableView } from "./firmwareVectorTableView.js";
 import { projectLabviewArtifactView } from "./labviewArtifactView.js";
 import { projectUefiExtractionView } from "./uefiExtractionView.js";
@@ -30,8 +31,14 @@ import { projectPythonPycView } from "./pythonPycView.js";
 import { projectDebPackageView } from "./debPackageView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
 import { projectVsixPackageView } from "./vsixPackageView.js";
+import { projectBamlDocumentView } from "./bamlDocumentView.js";
+import { projectUniffiLibraryView } from "./uniffiLibraryView.js";
+import { projectProtobufDescriptorsView } from "./protobufDescriptorsView.js";
+import { projectManagedFeatureInventoryView } from "./managedFeatureInventoryView.js";
 import { projectOciImageLayoutView } from "./ociImageLayoutView.js";
 import { projectNativeExportsView } from "./nativeExportsView.js";
+import { projectPeImportsView } from "./peImportsView.js";
+import { projectPeResourcesView } from "./peResourcesView.js";
 import { projectElfDependenciesView } from "./elfDependenciesView.js";
 import { projectByteEntropyView } from "./byteEntropyView.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
@@ -115,7 +122,6 @@ import { projectDartAotView } from "./dartAotView.js";
 import { projectIl2cppMetadataView } from "./il2cppMetadataView.js";
 
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import type { GroupingViewKind } from "./analysisViewShape.js";
 import type { AnalysisViewRequest } from "./analysisViewRequest.js";
 import {
   analysisViewResultSchema,
@@ -152,16 +158,6 @@ const safeParseJavaScriptParent = (
     };
   }
 };
-const readJavaScriptParent = createAnalysisViewResultReader({
-  safeParse: safeParseJavaScriptParent,
-});
-const readByteEntropyParent = createAnalysisViewResultReader(byteEntropySchema);
-const readBinaryLayoutParent = createAnalysisViewResultReader({
-  safeParse: safeParseOwnedBinaryLayout,
-});
-const readFunctionDossierParent = createAnalysisViewResultReader(
-  functionDossierSchema,
-);
 
 /**
  * Every parent reads as an exact Evidence JSON page, so a parent without a
@@ -182,12 +178,6 @@ const unsupportedParent = (
     [{ path: ["view", "kind"], reason: "invalid_value" }],
   );
 
-/** Check a projector result against the result union before sealing it. */
-const sealProjected = (
-  projected: Result<UnsignedAnalysisView, AnalysisError>,
-): Result<AnalysisViewResult, AnalysisError> =>
-  projected.ok ? ok(sealAnalysisView(projected.value)) : projected;
-
 /** Named source owners for views that need no extra decoder or accumulator. */
 type RetainedViewProjector = (
   parent: AnalysisViewParent,
@@ -200,7 +190,45 @@ const retain = (
   project: RetainedViewProjector,
 ): readonly [string, RetainedViewProjector] => [operation, project];
 
+const retainParsed = <Value>(
+  operation: string,
+  parser: Parameters<typeof createAnalysisViewResultReader<Value>>[0],
+  project: (
+    parent: AnalysisViewParent,
+    value: Value,
+    view: AnalysisViewRequest,
+  ) => ReturnType<RetainedViewProjector>,
+): ReturnType<typeof retain> => {
+  const read = createAnalysisViewResultReader(parser);
+  return retain(operation, (parent, view) => {
+    const result = read(parent);
+    return result.ok ? project(parent, result.value, view) : result;
+  });
+};
+
 const retainedViewProjectors = new Map<string, RetainedViewProjector>([
+  retainParsed(
+    "inspect_byte_entropy",
+    byteEntropySchema,
+    projectByteEntropyView,
+  ),
+  retainParsed(
+    "inspect_binary_layout",
+    { safeParse: safeParseOwnedBinaryLayout },
+    projectBinaryLayoutView,
+  ),
+  retainParsed(
+    "analyze_javascript_application",
+    { safeParse: safeParseJavaScriptParent },
+    projectJavaScriptApplicationView,
+  ),
+  retainParsed(
+    "analyze_function",
+    functionDossierSchema,
+    projectNativeFunctionView,
+  ),
+  retain("inspect_web_network_capture", projectWebNetworkCaptureView),
+  retain("inspect_pcap_capture", projectPcapCaptureView),
   retain("inspect_evtx_archive", projectEvtxArchiveView),
   retain("procedure_pseudo_code", projectProcedurePseudocodeView),
   retain("inspect_native_instruction", projectNativeInstructionReferencesView),
@@ -213,17 +241,24 @@ const retainedViewProjectors = new Map<string, RetainedViewProjector>([
   retain("inspect_erlang_beam", projectErlangBeamView),
   retain("inspect_devicetree", projectDevicetreeView),
   retain("inspect_esp_nvs", projectEspNvsView),
+  retain("inspect_firmware_mmio", projectFirmwareMmioView),
   retain("inspect_firmware_vector_table", projectFirmwareVectorTableView),
   retain("inspect_labview_artifact", projectLabviewArtifactView),
   retain("inspect_uefi_firmware", projectUefiFirmwareView),
   retain("extract_uefi_firmware", projectUefiExtractionView),
   retain("inspect_native_exports", projectNativeExportsView),
+  retain("inspect_pe_imports", projectPeImportsView),
+  retain("inspect_pe_resources", projectPeResourcesView),
   retain("inspect_elf_dependencies", projectElfDependenciesView),
   retain("inspect_native_load_image", projectNativeLoadImageView),
   retain("inspect_python_pyc", projectPythonPycView),
   retain("inspect_deb_package", projectDebPackageView),
   retain("inspect_nuget_nupkg", projectNugetNupkgView),
   retain("inspect_vsix_package", projectVsixPackageView),
+  retain("inspect_baml", projectBamlDocumentView),
+  retain("inspect_uniffi_library", projectUniffiLibraryView),
+  retain("recover_protobuf_descriptors", projectProtobufDescriptorsView),
+  retain("inventory_managed_features", projectManagedFeatureInventoryView),
   retain("inspect_oci_image_layout", projectOciImageLayoutView),
   retain("frida_session_status", projectFridaSessionStatusView),
   retain("gdb_console", projectCommandObservationView),
@@ -318,38 +353,6 @@ export const prepareAnalysisViewProjection = (
   };
 };
 
-type GroupingViewRequest = Extract<
-  AnalysisViewRequest,
-  { kind: GroupingViewKind }
->;
-
-const isGroupingView = (
-  view: AnalysisViewRequest,
-): view is GroupingViewRequest =>
-  view.kind === "api-surface" ||
-  view.kind === "environment-manifest" ||
-  view.kind === "environment-state" ||
-  view.kind === "environment-coverage";
-
-/** Views that group a capture's records, each under the budget its caller created. */
-const projectGroupingView = (
-  parent: AnalysisViewParent,
-  view: GroupingViewRequest,
-  accumulators: AnalysisViewAccumulators,
-) => {
-  if (view.kind === "api-surface")
-    return projectWebNetworkApiSurfaceView(
-      parent,
-      view,
-      accumulators.apiSurface,
-    );
-  if (view.kind === "environment-manifest")
-    return projectEnvironmentManifestView(parent, view, accumulators.manifest);
-  if (view.kind === "environment-coverage")
-    return projectEnvironmentCoverageView(parent, view, accumulators.state);
-  return projectEnvironmentStateView(parent, view, accumulators.state);
-};
-
 /** Project one selected view from authenticated parent analysis Evidence. */
 export const projectAnalysisView = (
   parent: AnalysisViewParent,
@@ -399,67 +402,42 @@ export const projectAnalysisView = (
         },
       ]),
     );
-  if (view.kind === "cyclonedx")
-    return sealProjected(projectCycloneDxView(parent, view));
-  if (view.kind === "recorded-array") {
-    return sealProjected(projectRecordedArrayView(parent, view));
-  }
+  const projected = projectSelectedAnalysisView(
+    parent,
+    view,
+    accumulators,
+    evidenceJsonPageBytes,
+  );
+  return projected.ok ? ok(sealAnalysisView(projected.value)) : projected;
+};
+
+const projectSelectedAnalysisView = (
+  parent: AnalysisViewParent,
+  view: AnalysisViewRequest,
+  accumulators: AnalysisViewAccumulators,
+  evidenceJsonPageBytes: number,
+): Result<UnsignedAnalysisView, AnalysisError> => {
+  if (view.kind === "cyclonedx") return projectCycloneDxView(parent, view);
+  if (view.kind === "recorded-array")
+    return projectRecordedArrayView(parent, view);
   if (view.kind === "evidence-json")
-    return sealProjected(
-      projectEvidenceJsonView(parent, view, evidenceJsonPageBytes),
-    );
-  if (view.kind === "javascript-routes") {
-    const projected = projectJavaScriptRoutesView(parent, view);
-    return sealProjected(projected);
-  }
-  if (view.kind === "web-bundle") {
-    const projected = projectWebBundleView(parent, view);
-    return sealProjected(projected);
-  }
-  if (isGroupingView(view)) {
-    const grouped = projectGroupingView(parent, view, accumulators);
-    return sealProjected(grouped);
-  }
-  if (parent.operation === "inspect_web_network_capture") {
-    const projected = projectWebNetworkCaptureView(parent, view);
-    return sealProjected(projected);
-  }
-  if (parent.operation === "inspect_pcap_capture") {
-    const projected = projectPcapCaptureView(parent, view);
-    return sealProjected(projected);
-  }
-  if (parent.operation === "inspect_byte_entropy") {
-    const report = readByteEntropyParent(parent);
-    if (!report.ok) return report;
-    const projected = projectByteEntropyView(parent, report.value, view);
-    return sealProjected(projected);
-  }
-  if (parent.operation === "inspect_binary_layout") {
-    const layout = readBinaryLayoutParent(parent);
-    if (!layout.ok) return layout;
-    const projected = projectBinaryLayoutView(parent, layout.value, view);
-    return sealProjected(projected);
-  }
-  if (parent.operation === "analyze_javascript_application") {
-    const analysis = readJavaScriptParent(parent);
-    if (!analysis.ok) return analysis;
-    const projected = projectJavaScriptApplicationView(
+    return projectEvidenceJsonView(parent, view, evidenceJsonPageBytes);
+  if (view.kind === "javascript-routes")
+    return projectJavaScriptRoutesView(parent, view);
+  if (view.kind === "web-bundle") return projectWebBundleView(parent, view);
+  if (view.kind === "api-surface")
+    return projectWebNetworkApiSurfaceView(
       parent,
-      analysis.value,
       view,
+      accumulators.apiSurface,
     );
-    return sealProjected(projected);
-  }
-  if (parent.operation === "analyze_function") {
-    const native = readFunctionDossierParent(parent);
-    if (!native.ok) return native;
-    const projected = projectNativeFunctionView(parent, native.value, view);
-    return sealProjected(projected);
-  }
+  if (view.kind === "environment-manifest")
+    return projectEnvironmentManifestView(parent, view, accumulators.manifest);
+  if (view.kind === "environment-coverage")
+    return projectEnvironmentCoverageView(parent, view, accumulators.state);
+  if (view.kind === "environment-state")
+    return projectEnvironmentStateView(parent, view, accumulators.state);
   const project = retainedViewProjectors.get(parent.operation);
-  if (project !== undefined) {
-    const projected = project(parent, view);
-    return sealProjected(projected);
-  }
+  if (project !== undefined) return project(parent, view);
   return err(unsupportedParent(parent, view));
 };

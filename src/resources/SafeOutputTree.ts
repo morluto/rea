@@ -1,6 +1,8 @@
 import { invariantViolation } from "../domain/internalInvariant.js";
 import {
   hasWindowsReservedFilenameCharacter,
+  hasWindowsTrailingDotOrSpace,
+  isWindowsNullDeviceName,
   windowsDestinationPathIssue,
 } from "../domain/portablePathSegment.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -21,6 +23,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Readable } from "node:stream";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { streamChunkToBuffer } from "./StreamBytes.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 import {
   ArtifactPathRegistry,
@@ -210,8 +213,7 @@ export class SafeOutputTree {
   static async checkDestination(outputRoot: string): Promise<void> {
     const { canonicalOutput } = await this.resolveDestination(outputRoot);
     const existing = await lstat(canonicalOutput).catch((cause: unknown) => {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        return undefined;
+      if (systemCodeFromError(cause) === "ENOENT") return undefined;
       if (
         cause instanceof Error &&
         "code" in cause &&
@@ -904,6 +906,21 @@ const normalizeDestinationPath = (
     // itself, before any extraction path is created.
     if (hasWindowsReservedFilenameCharacter(path))
       throw new DestinationPathUnrepresentableFailure(path, {});
+    // Node creates these names literally; other Win32 programs resolve them
+    // without the trailing character.
+    if (path.split("/").some(hasWindowsTrailingDotOrSpace))
+      throw new DestinationPathUnrepresentableFailure(
+        path,
+        {},
+        "Windows paths drop a trailing dot or space from a name, so other programs would open a different file or none. Leave this path out of the selection, or write the output on a non-Windows host.",
+      );
+    // Node creates this name literally; Win32 opens it as the null device.
+    if (path.split("/").some(isWindowsNullDeviceName))
+      throw new DestinationPathUnrepresentableFailure(
+        path,
+        {},
+        "Windows paths open a name that is exactly NUL as the null device, so other programs would read nothing or fail to delete it. Leave this path out of the selection, or write the output on a non-Windows host.",
+      );
   }
   return path;
 };

@@ -11,7 +11,7 @@ import {
   AnalysisInputError,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
-import type { Evidence } from "../domain/evidence.js";
+import { indexEvidenceById, type Evidence } from "../domain/evidence.js";
 import type { EvidenceBundle } from "../domain/evidenceBundle.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
@@ -29,7 +29,6 @@ import {
   evidenceBundleExportReceipt,
 } from "./EvidenceBundleFiles.js";
 import { inspectEvidenceBundle } from "./investigation/InspectEvidenceBundle.js";
-import type { EvidenceRecordFilters } from "../domain/evidenceRecordSummary.js";
 import {
   finalizedResult,
   runOwned,
@@ -127,9 +126,7 @@ export const publishEvidenceDelivery = async (input: {
   const { signal, operation } = input;
   // Partial analysis can hold only some of its linked sources. Both delivery
   // adapters must establish closure before committing a complete source bundle.
-  const sources = new Map(
-    input.bundle.records.map((record) => [record.evidence_id, record]),
-  );
+  const sources = indexEvidenceById(input.bundle.records);
   const closure = resolveInvestigationEvidenceClosure(
     { evidenceForAnalysis: (id) => sources.get(id) },
     [input.complete.evidence_id],
@@ -261,15 +258,8 @@ const projectWrite = (
 
 /** Standalone bundle discovery shares the same read owner as import and comparison. */
 export const inspectEvidenceBundleCommand = async (
-  input: {
+  input: Parameters<typeof inspectEvidenceBundle>[1] & {
     readonly path: string;
-    readonly detail: "complete" | "summary" | "records" | "links";
-    readonly filters?: EvidenceRecordFilters | undefined;
-    readonly offset?: number | undefined;
-    readonly limit?: number | undefined;
-    readonly traversal?: "direct" | "retained-closure" | undefined;
-    readonly linked_evidence_id?: string | undefined;
-    readonly link_status?: "missing" | "retained" | "all" | undefined;
   },
   signal?: AbortSignal,
 ) => {

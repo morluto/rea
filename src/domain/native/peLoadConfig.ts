@@ -2,7 +2,7 @@ import { z } from "zod";
 import { peHeaderAnomaliesSchema } from "./peHeaderAnomalies.js";
 import { peImageBaseSchema } from "./peAddressSpace.js";
 
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import {
@@ -416,11 +416,7 @@ export const PE_LOAD_CONFIG_LIMITATIONS = [
 
 /** Static TLS and load-config inventory of one PE32/PE32+ image. */
 export const peLoadConfigSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["pe32", "pe32-plus"]),
   machine: uint,
   bits: z.union([z.literal(32), z.literal(64)]),

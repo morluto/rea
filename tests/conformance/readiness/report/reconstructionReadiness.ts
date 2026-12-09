@@ -12,6 +12,14 @@ import {
   type ReconstructionReadinessReport,
 } from "./reconstructionReadinessSchemas.js";
 
+const requiredStageStatusPriority = [
+  "fail",
+  "unknown",
+  "truncated",
+  "unsupported",
+  "skipped",
+] as const;
+
 /** Evaluate synthetic conformance observations into a deterministic fail-closed report. */
 export const createReconstructionReadinessReport = (
   inputValue: unknown,
@@ -28,17 +36,23 @@ export const createReconstructionReadinessReport = (
     ...readinessIntegrityFindings(input, evidenceIds, sourceDigest),
   ].sort(readinessFindingOrder);
   const stages = effectiveStages(input, findings);
-  const status = aggregateStatus(stages);
+  const required = stages.filter(({ required }) => required);
+  const passedRequired = required.filter(
+    ({ status }) => status === "pass",
+  ).length;
+  const status =
+    passedRequired === required.length
+      ? "pass"
+      : (requiredStageStatusPriority.find((candidate) =>
+          required.some(({ status }) => status === candidate),
+        ) ?? "unknown");
   const semantic = {
     source_digest: sourceDigest,
     status,
     summary: {
       stages: stages.length,
-      required_stages: stages.filter(({ required }) => required).length,
-      passed_required_stages: stages.filter(
-        ({ required, status: stageStatus }) =>
-          required && stageStatus === "pass",
-      ).length,
+      required_stages: required.length,
+      passed_required_stages: passedRequired,
       findings: findings.length,
       failed_findings: findings.filter(
         ({ status: findingStatus }) => findingStatus === "fail",
@@ -93,23 +107,6 @@ const effectiveStages = (
         }
       : { ...stage, required: true, status };
   });
-
-const aggregateStatus = (
-  stages: ReconstructionReadinessReport["stages"],
-): ReconstructionReadinessReport["status"] => {
-  const required = stages.filter(({ required }) => required);
-  if (required.some(({ status }) => status === "fail")) return "fail";
-  if (required.every(({ status }) => status === "pass")) return "pass";
-  for (const status of [
-    "unknown",
-    "truncated",
-    "unsupported",
-    "skipped",
-  ] as const)
-    if (required.some(({ status: stageStatus }) => stageStatus === status))
-      return status;
-  return "unknown";
-};
 
 const readinessMetrics = (
   input: ReconstructionReadinessInput,

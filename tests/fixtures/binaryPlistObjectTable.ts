@@ -62,6 +62,25 @@ export const binaryPlistObjectTable = (
   return bytes;
 };
 
+export const binaryPlistInt64 = (value: bigint): Buffer => {
+  const bytes = Buffer.alloc(9);
+  bytes[0] = 0x13;
+  bytes.writeBigInt64BE(value, 1);
+  return bytes;
+};
+
+/** A UID object with the caller's declared byte width. */
+export const binaryPlistUid = (width: number, value: bigint): Buffer => {
+  const record = Buffer.alloc(width + 1);
+  record[0] = 0x80 | (width - 1);
+  let remaining = value;
+  for (let byte = width - 1; byte >= 0; byte -= 1) {
+    record[byte + 1] = Number(remaining & 0xffn);
+    remaining >>= 8n;
+  }
+  return record;
+};
+
 /** ASCII string object with a one-byte extended length for longer fixture strings. */
 export const binaryPlistAscii = (value: string): Buffer => {
   const bytes = Buffer.from(value, "ascii");

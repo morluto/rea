@@ -1,3 +1,4 @@
+import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
@@ -13,10 +14,7 @@ import {
 } from "./MavenGradleMetadata.fixture.js";
 import { MavenGradleMetadataProvider } from "./MavenGradleMetadataProvider.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import {
-  XML_ELEMENT_DEPTH_ALLOWANCE,
-  XML_ELEMENT_DEPTH_LIMIT,
-} from "../domain/xmlDocument.js";
+import { XML_ELEMENT_DEPTH_LIMIT } from "../domain/xmlDocument.js";
 import { parseMavenGradleMetadata } from "./MavenGradleMetadataParser.js";
 
 const parse = (source: string, path = "/artifacts/pom.xml") => {
@@ -54,20 +52,21 @@ it("preserves an opaque XML counting failure without allocating a DOM", () => {
 
 const expectFailure = (
   source: string | Uint8Array,
-  kind: "malformed" | "unsupported",
-) => {
+  kind: "malformed" | "unsupported" | "limit",
+  path = "/artifacts/selected",
+): ParseFailureError => {
   const bytes =
     typeof source === "string" ? Buffer.from(source, "utf8") : source;
   try {
     parseMavenGradleMetadata(bytes, {
-      path: "/artifacts/selected",
+      path,
       sha256: createHash("sha256").update(bytes).digest("hex"),
       bytes: bytes.length,
     });
   } catch (cause) {
     if (!(cause instanceof ParseFailureError)) throw cause;
     expect(cause.failure.kind).toBe(kind);
-    return;
+    return cause;
   }
   throw new Error(`Expected metadata to be ${kind}`);
 };
@@ -714,24 +713,25 @@ it("reads a namespace-free POM that declares another modelVersion with the 4.0.0
   ).toBe(false);
 });
 
+const pomDependencyBlock = (
+  indent: string,
+  artifactId: string,
+  version: string,
+) =>
+  `${indent}<dependencies>
+${indent}  <dependency>
+${indent}    <groupId>com.example</groupId>
+${indent}    <artifactId>${artifactId}</artifactId>
+${indent}    <version>${version}</version>
+${indent}  </dependency>
+${indent}</dependencies>`;
+
 it("refuses a POM with two top-level dependencies blocks", () => {
   expectFailure(
     `<project>
   <artifactId>demo</artifactId>
-  <dependencies>
-    <dependency>
-      <groupId>com.example</groupId>
-      <artifactId>first</artifactId>
-      <version>1.0.0</version>
-    </dependency>
-  </dependencies>
-  <dependencies>
-    <dependency>
-      <groupId>com.example</groupId>
-      <artifactId>second</artifactId>
-      <version>2.0.0</version>
-    </dependency>
-  </dependencies>
+${pomDependencyBlock("  ", "first", "1.0.0")}
+${pomDependencyBlock("  ", "second", "2.0.0")}
 </project>`,
     "malformed",
   );
@@ -742,20 +742,8 @@ it("refuses a POM with two dependencies blocks inside dependencyManagement", () 
     `<project>
   <artifactId>demo</artifactId>
   <dependencyManagement>
-    <dependencies>
-      <dependency>
-        <groupId>com.example</groupId>
-        <artifactId>first</artifactId>
-        <version>1.0.0</version>
-      </dependency>
-    </dependencies>
-    <dependencies>
-      <dependency>
-        <groupId>com.example</groupId>
-        <artifactId>second</artifactId>
-        <version>2.0.0</version>
-      </dependency>
-    </dependencies>
+${pomDependencyBlock("    ", "first", "1.0.0")}
+${pomDependencyBlock("    ", "second", "2.0.0")}
   </dependencyManagement>
 </project>`,
     "malformed",
@@ -796,19 +784,11 @@ it("refuses malformed Gradle JSON", () => {
 
 it("keeps malformed Gradle JSON source out of the failure message", () => {
   const bytes = Buffer.from('{\n "url": //user:secret@repo.example/x}', "utf8");
-  let failure: unknown;
-  try {
-    parseMavenGradleMetadata(bytes, {
-      path: "/artifacts/demo.module",
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
-    });
-  } catch (cause) {
-    failure = cause;
-  }
-  expect(failure).toBeInstanceOf(ParseFailureError);
-  expect(failure).toMatchObject({ failure: { kind: "malformed" } });
-  const { message } = failure as ParseFailureError;
+  const { message } = expectFailure(
+    bytes,
+    "malformed",
+    "/artifacts/demo.module",
+  );
   expect(message).not.toContain("user:secret");
   expect(message).not.toContain("repo.example");
   expect(message).not.toContain('"url"');
@@ -843,19 +823,11 @@ it("refuses Gradle metadata with a repeated field instead of keeping the last", 
 it("keeps a repeated Gradle field name out of the failure message", () => {
   const source = `{"formatVersion":"1.1","https://user:secret@repo.example/x":1,"https://user:secret@repo.example/x":2,"component":{"group":"com.example","module":"demo","version":"1.0.0"},"variants":[]}`;
   const bytes = Buffer.from(source, "utf8");
-  let failure: unknown;
-  try {
-    parseMavenGradleMetadata(bytes, {
-      path: "/artifacts/demo.module",
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
-    });
-  } catch (cause) {
-    failure = cause;
-  }
-  expect(failure).toBeInstanceOf(ParseFailureError);
-  expect(failure).toMatchObject({ failure: { kind: "malformed" } });
-  const { message } = failure as ParseFailureError;
+  const { message } = expectFailure(
+    bytes,
+    "malformed",
+    "/artifacts/demo.module",
+  );
   expect(message).not.toContain("user:secret");
   expect(message).not.toContain("repo.example");
 });
@@ -1025,23 +997,8 @@ it.for([
 ] as const)(
   "refuses %s rows past the report allowance before building them",
   ([, source]) => {
-    const bytes = Buffer.from(source, "utf8");
-    let failure: unknown;
-    try {
-      parseMavenGradleMetadata(bytes, {
-        path: "/artifacts/selected",
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        bytes: bytes.length,
-      });
-    } catch (cause) {
-      failure = cause;
-    }
-    expect(failure).toBeInstanceOf(ParseFailureError);
-    expect(failure).toMatchObject({
-      failure: {
-        kind: "limit",
-        limit: { name: "dependency_rows", maximum: 65_536, required: 65_537 },
-      },
+    expect(expectFailure(source, "limit").failure).toMatchObject({
+      limit: { name: "dependency_rows", maximum: 65_536, required: 65_537 },
     });
   },
 );
@@ -1062,26 +1019,11 @@ it.for([
 ] as const)(
   "refuses %s past the report allowance before building them",
   ([, source, expected]) => {
-    const bytes = Buffer.from(source, "utf8");
-    let failure: unknown;
-    try {
-      parseMavenGradleMetadata(bytes, {
-        path: "/artifacts/selected",
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        bytes: bytes.length,
-      });
-    } catch (cause) {
-      failure = cause;
-    }
-    expect(failure).toBeInstanceOf(ParseFailureError);
-    expect(failure).toMatchObject({
-      failure: {
-        kind: "limit",
-        limit: {
-          name: expected.allowance,
-          maximum: expected.limit,
-          required: expected.required,
-        },
+    expect(expectFailure(source, "limit").failure).toMatchObject({
+      limit: {
+        name: expected.allowance,
+        maximum: expected.limit,
+        required: expected.required,
       },
     });
   },
@@ -1163,27 +1105,7 @@ it("reports XML element depth from the provider instead of an I/O failure", asyn
       max_file_bytes: 1024 * 1024,
     });
     if (result.ok) throw new Error("expected the XML depth ceiling");
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        reported_limits: {
-          boundary: "xml-element-depth",
-          maximum: XML_ELEMENT_DEPTH_LIMIT,
-          required: XML_ELEMENT_DEPTH_LIMIT + 1,
-        },
-        refusal: {
-          kind: "fixed_ceiling",
-          allowance: XML_ELEMENT_DEPTH_ALLOWANCE.name,
-          allowance_kind: "parser",
-          limit: XML_ELEMENT_DEPTH_LIMIT,
-          unit: "levels",
-        },
-      },
-      remediation: {
-        action: expect.stringContaining("no runtime override"),
-      },
-    });
+    expectXmlElementDepthRefusal(result.error);
   } finally {
     await provider.close();
   }

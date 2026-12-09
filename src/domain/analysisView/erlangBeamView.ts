@@ -1,9 +1,11 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { erlangBeamSchema, type ErlangBeam } from "../erlang/beam.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
+  completeDelivery,
+  summaryDelivery,
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
@@ -11,12 +13,15 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  pageViewCoverage,
+  artifactReportContext,
+  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  pickSourceOrderedFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const atom = erlangBeamSchema.shape.atoms.unwrap().element;
 const exported = erlangBeamSchema.shape.exports.unwrap().element;
@@ -31,57 +36,42 @@ const page = {
   limit: z.int().positive().default(64),
 };
 
+const collectionRequest = <Collection extends Table, Fields extends z.ZodType>(
+  collection: Collection,
+  fields: Fields,
+) =>
+  z.strictObject({
+    ...page,
+    collection: z.literal(collection),
+    fields: z.array(fields).optional(),
+  });
+
 /** Names select exact retained names; function names retain every arity and row. */
 export const erlangBeamViewRequestSchema = z.discriminatedUnion("collection", [
-  z.strictObject({
-    ...page,
-    collection: z.literal("atoms"),
-    fields: z.array(atom.keyof()).optional(),
-  }),
-  z.strictObject({
-    ...page,
-    collection: z.literal("exports"),
-    fields: z.array(exported.keyof()).optional(),
-  }),
+  collectionRequest("atoms", atom.keyof()),
+  collectionRequest("exports", exported.keyof()),
   z.strictObject({
     ...page,
     collection: z.literal("imports"),
     modules: z.array(z.string()).optional(),
     fields: z.array(imported.keyof()).optional(),
   }),
-  z.strictObject({
-    ...page,
-    collection: z.literal("lambdas"),
-    fields: z.array(lambda.keyof()).optional(),
-  }),
-  z.strictObject({
-    ...page,
-    collection: z.literal("chunks"),
-    fields: z.array(chunk.keyof()).optional(),
-  }),
+  collectionRequest("lambdas", lambda.keyof()),
+  collectionRequest("chunks", chunk.keyof()),
 ]);
 const index = { source_index: z.int().nonnegative() };
+const collectionPage = <Collection extends Table, Item extends z.ZodType>(
+  collection: Collection,
+  item: Item,
+) =>
+  z.strictObject({ collection: z.literal(collection), items: z.array(item) });
+
 export const erlangBeamViewPageSchema = z.discriminatedUnion("collection", [
-  z.strictObject({
-    collection: z.literal("atoms"),
-    items: z.array(atom.partial().extend(index)),
-  }),
-  z.strictObject({
-    collection: z.literal("exports"),
-    items: z.array(exported.partial().extend(index)),
-  }),
-  z.strictObject({
-    collection: z.literal("imports"),
-    items: z.array(imported.partial().extend(index)),
-  }),
-  z.strictObject({
-    collection: z.literal("lambdas"),
-    items: z.array(lambda.partial().extend(index)),
-  }),
-  z.strictObject({
-    collection: z.literal("chunks"),
-    items: z.array(chunk.partial().extend(index)),
-  }),
+  collectionPage("atoms", atom.partial().extend(index)),
+  collectionPage("exports", exported.partial().extend(index)),
+  collectionPage("imports", imported.partial().extend(index)),
+  collectionPage("lambdas", lambda.partial().extend(index)),
+  collectionPage("chunks", chunk.partial().extend(index)),
 ]);
 const count = z.int().nonnegative();
 /** Null counts preserve unavailable tables separately from decoded empty tables. */
@@ -104,14 +94,10 @@ export const erlangBeamSummarySchema = erlangBeamSchema
     }),
     limitation_count: count,
   });
-export const erlangBeamCompleteDeliveryShape = {
-  detail: z.literal("complete").optional().default("complete"),
-  view: z.never().exactOptional(),
-};
-export const erlangBeamSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  view: erlangBeamViewRequestSchema.exactOptional(),
-};
+export const erlangBeamCompleteDeliveryShape = completeDelivery();
+export const erlangBeamSummaryDeliveryShape = summaryDelivery(
+  erlangBeamViewRequestSchema,
+);
 const readReport = createAnalysisViewResultReader(erlangBeamSchema);
 type Table = "atoms" | "exports" | "imports" | "lambdas" | "chunks";
 type Row = NonNullable<ErlangBeam[Table]>[number];
@@ -121,19 +107,12 @@ type BeamView = z.infer<typeof erlangBeamViewRequestSchema>;
 const selectRows = (source: readonly Row[], view: BeamView) => {
   const names = filterSet(view.names);
   const indices = filterSet(view.indices);
-  const modules =
-    view.collection === "imports" && view.modules !== undefined
-      ? new Set(view.modules)
-      : undefined;
+  const modules = filterSet(
+    view.collection === "imports" ? view.modules : undefined,
+  );
   const fields = filterSet<string>(view.fields);
-  const project = (row: Row, source_index: number) => ({
-    ...Object.fromEntries(
-      Object.entries(row).filter(
-        ([key]) => fields === undefined || fields.has(key),
-      ),
-    ),
-    source_index,
-  });
+  const project = (row: Row, source_index: number): { source_index: number } =>
+    Object.assign(pickSourceOrderedFields(row, fields), { source_index });
   const matches =
     names === undefined && modules === undefined
       ? undefined
@@ -178,48 +157,27 @@ export const projectErlangBeamView = (
     limitation_count: limitations.length,
   };
   const shared = {
-    ...viewParentIdentity(parent, "inspect_erlang_beam"),
-    artifact: {
-      path: identity.artifact.path,
-      sha256: identity.artifact.sha256,
-    },
-    limitations: boundedViewLimitations(parent, limitations),
-    unknowns: (["atoms", "exports", "imports", "lambdas"] as const)
-      .filter((key) => summary.counts[key] === null)
+    ...artifactReportContext(parent, "inspect_erlang_beam", parsed.value),
+    unknowns: Object.entries(summary.counts)
+      .filter(([, count]) => count === null)
       .map(
-        (key) =>
+        ([key]) =>
           `No ${key} table was decoded; runtime absence is not established.`,
       ),
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary,
-      coverage: completeWithinViewCoverage(chunks.length),
-    });
+    return completeSummaryView(shared, view, summary, summary.counts.chunks);
   const rows = parsed.value[view.collection];
-  if (rows === null)
-    return ok({
-      ...shared,
-      kind: "beam" as const,
-      view,
-      beam: summary,
-      page: { collection: view.collection, items: [] },
-      coverage: unavailableViewCoverage(),
-    });
-  const selected = selectRows(rows, view);
+  const { items, coverage } =
+    rows === null
+      ? { items: [], coverage: unavailableViewCoverage() }
+      : selectedViewPage(view.offset, selectRows(rows, view));
   return ok({
     ...shared,
     kind: "beam" as const,
     view,
     beam: summary,
-    page: { collection: view.collection, items: selected.rows },
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
+    page: { collection: view.collection, items },
+    coverage,
   });
 };

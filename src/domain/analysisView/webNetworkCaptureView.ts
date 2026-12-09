@@ -1,9 +1,10 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  itemsPageOwner,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 import { isRecord } from "../../kernel/isRecord.js";
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import {
   projectProtobufCapturePage,
   protobufViewRequestSchema,
@@ -30,7 +31,7 @@ import {
 } from "../webNetworkCapture.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -243,17 +244,6 @@ const headlineShape = (field: string, value: JsonValue): boolean => {
       return false;
   }
 };
-/** Strict ancestors of a JSON pointer, from the root down. */
-const ancestorsOf = (pointer: string): string[] => {
-  const ancestors: string[] = [];
-  for (
-    let at = pointer.indexOf("/");
-    at !== -1;
-    at = pointer.indexOf("/", at + 1)
-  )
-    ancestors.push(pointer.slice(0, at));
-  return ancestors;
-};
 /** The only coordinates a mitmproxy headline check asks about. */
 const HEADLINE_POINTERS: ReadonlySet<string> = new Set([
   "/type",
@@ -268,7 +258,7 @@ const HEADLINE_CHILD_PREFIXES = [...HEADLINE_POINTERS].map(
 const INDEXED_POINTERS: ReadonlySet<string> = new Set(
   [...HEADLINE_POINTERS].flatMap((pointer) => [
     pointer,
-    ...ancestorsOf(pointer),
+    ...slashPrefixes(pointer),
   ]),
 );
 /** Mark the headline coordinates a facet lies beneath, without deriving strings from its pointer. */
@@ -341,7 +331,7 @@ const indexFacets = (record: WebNetworkCaptureRecord): FacetIndex => {
  * facet sits beneath it (the producer held a container at it).
  */
 const usableScalar = (index: FacetIndex, pointer: string): boolean => {
-  const ancestors = ancestorsOf(pointer);
+  const ancestors = slashPrefixes(pointer);
   return (
     !index.omittedNames.has(pointer) &&
     !index.containers.has(pointer) &&
@@ -489,23 +479,18 @@ const parseCaptureParent = (
 /** Page immutable retained facts; no capture file, provider or network is consulted. */
 export const projectWebNetworkCaptureView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (
-    view.kind !== "summary" &&
-    view.kind !== "capture" &&
-    view.kind !== "protobuf" &&
-    view.kind !== "qlog"
-  )
-    return invalidAnalysisView(
-      "Historical captures support summary, capture record pages, qlog fact pages and admitted api-surface, environment-manifest, environment-state or environment-coverage views.",
-    );
-  assertOwnedView<
+  const view = ownedView<
     | SummaryAnalysisView
     | z.output<typeof captureViewRequestSchema>
     | z.output<typeof protobufViewRequestSchema>
     | z.output<typeof qlogViewRequestSchema>
-  >(view, "summary", "capture", "protobuf", "qlog");
+  >(admitted, "summary", "capture", "protobuf", "qlog");
+  if (view === undefined)
+    return invalidAnalysisView(
+      "Historical captures support summary, capture record pages, qlog fact pages and admitted api-surface, environment-manifest, environment-state or environment-coverage views.",
+    );
   const parsed = parseCaptureParent(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
@@ -593,11 +578,7 @@ export const projectWebNetworkCaptureView = (
       project: (record) =>
         view.detail === "complete" ? record : preview(record, report.format),
     },
-    {
-      parentEvidenceId: parent.evidenceId,
-      envelope: { ...envelope, items: [], coverage: PLACEHOLDER_COVERAGE },
-      facet: "capture record",
-    },
+    itemsPageOwner(parent.evidenceId, "capture record", envelope),
   );
   if (!selected.ok) return selected;
   const { rows, total } = selected.value;

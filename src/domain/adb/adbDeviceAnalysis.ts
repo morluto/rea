@@ -734,6 +734,16 @@ export const adbListingPageSchema = z.strictObject({
 });
 export type AdbListingPage = z.output<typeof adbListingPageSchema>;
 
+const adbListingResult = <Shape extends z.ZodRawShape>(fields: Shape) =>
+  z.strictObject({
+    client,
+    serial: z.string().min(1),
+    ...fields,
+    unparsed_lines: z.array(z.string().min(1)),
+    page: adbListingPageSchema,
+    coverage: knownCoverageStatusSchema,
+  });
+
 export const adbResultSchemas = {
   inspect_adb_client: z.strictObject({
     client,
@@ -761,9 +771,7 @@ export const adbResultSchemas = {
     property_count: z.int().nonnegative(),
     emulator_observed: z.boolean().nullable(),
   }),
-  list_adb_packages: z.strictObject({
-    client,
-    serial: z.string().min(1),
+  list_adb_packages: adbListingResult({
     scope: z.enum(["all", "third_party", "system"]),
     packages: z.array(
       z.strictObject({
@@ -772,9 +780,6 @@ export const adbResultSchemas = {
         base_apk_device_path: z.string().min(1),
       }),
     ),
-    unparsed_lines: z.array(z.string().min(1)),
-    page: adbListingPageSchema,
-    coverage: knownCoverageStatusSchema,
   }),
   pull_adb_package: z.strictObject({
     client,
@@ -847,9 +852,7 @@ export const adbResultSchemas = {
     width: z.int().positive().nullable(),
     height: z.int().positive().nullable(),
   }),
-  list_adb_processes: z.strictObject({
-    client,
-    serial: z.string().min(1),
+  list_adb_processes: adbListingResult({
     columns: z.string().nullable(),
     processes: z.array(
       z.strictObject({
@@ -861,13 +864,8 @@ export const adbResultSchemas = {
         name: z.string(),
       }),
     ),
-    unparsed_lines: z.array(z.string().min(1)),
-    page: adbListingPageSchema,
-    coverage: knownCoverageStatusSchema,
   }),
-  list_adb_directory: z.strictObject({
-    client,
-    serial: z.string().min(1),
+  list_adb_directory: adbListingResult({
     device_path: z.string().min(1),
     entries: z.array(
       z.strictObject({
@@ -881,35 +879,22 @@ export const adbResultSchemas = {
         link_target: z.string().nullable(),
       }),
     ),
-    unparsed_lines: z.array(z.string().min(1)),
-    page: adbListingPageSchema,
-    coverage: knownCoverageStatusSchema,
   }),
-  list_adb_features: z.strictObject({
-    client,
-    serial: z.string().min(1),
+  list_adb_features: adbListingResult({
     features: z.array(
       z.strictObject({
         name: z.string().min(1),
         version: z.int().nullable(),
       }),
     ),
-    unparsed_lines: z.array(z.string().min(1)),
-    page: adbListingPageSchema,
-    coverage: knownCoverageStatusSchema,
   }),
-  list_adb_services: z.strictObject({
-    client,
-    serial: z.string().min(1),
+  list_adb_services: adbListingResult({
     services: z.array(
       z.strictObject({
         name: z.string().min(1),
         interface: z.string().nullable(),
       }),
     ),
-    unparsed_lines: z.array(z.string().min(1)),
-    page: adbListingPageSchema,
-    coverage: knownCoverageStatusSchema,
   }),
   inspect_adb_display: z.strictObject({
     client,
