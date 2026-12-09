@@ -16,7 +16,7 @@ import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSche
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 
 import { expect } from "vitest";
-import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
+import { createSingleEntryZip } from "../../fixtures/zipNames.js";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
@@ -479,9 +479,10 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-inventory-view-cli-");
     const archive = join(root, "fixture.zip");
-    const writer = new ZipWriter(new Uint8ArrayWriter());
-    await writer.add("main.js", new TextReader("console.log('portable');\n"));
-    await writeFile(archive, await writer.close());
+    await writeFile(
+      archive,
+      await createSingleEntryZip("main.js", "console.log('portable');\n"),
+    );
     const bundlePath = join(root, "inspection-bundle.json");
     const inspected = await cli.run({
       arguments: [
@@ -584,9 +585,10 @@ cliTest(
       "rea-inventory-diagnostics-cli-",
     );
     const archive = join(root, "fixture.zip");
-    const writer = new ZipWriter(new Uint8ArrayWriter());
-    await writer.add("main.js", new TextReader("console.log(1);\n"));
-    await writeFile(archive, await writer.close());
+    await writeFile(
+      archive,
+      await createSingleEntryZip("main.js", "console.log(1);\n"),
+    );
     const inspected = await cli.run({
       arguments: ["inspect-artifact", archive, "--json"],
     });
