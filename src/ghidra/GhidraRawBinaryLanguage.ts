@@ -32,10 +32,12 @@ export const GHIDRA_VARIANT_LANGUAGES = {
 } as const satisfies Record<ArchitectureVariant, string>;
 
 /**
- * Observed with Ghidra 12.1.4 and 12.2 on the verifier's Cortex-M55 image: WLS and LE
- * decode with LLVM's mnemonics, but WLS branched 2 bytes short, LE branched 4
- * bytes past the loop start, and LE had no fall-through, so the code after the
- * loop was not disassembled.
+ * Observed with Ghidra 12.1.4 and 12.2, where WLS and LE decode with LLVM's
+ * mnemonics. In the raw verifier's Cortex-M55 image, WLS branched 2 bytes
+ * short, LE branched 4 bytes past the loop start, and LE had no fall-through,
+ * so the code after the loop was not disassembled. In the ELF verifier's, WLS
+ * branched to its target and LE 2 bytes past the loop start, again without a
+ * fall-through.
  */
 const GHIDRA_LOW_OVERHEAD_LOOPS =
   "Ghidra 12.2 decodes the ARMv8.1-M low-overhead-loop branches WLS and LE, but their targets can be wrong and LE has no fall-through, so code after such a loop may be left undisassembled.";

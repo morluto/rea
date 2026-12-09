@@ -1073,6 +1073,11 @@ read when a target is opened and must not change while that session is open
 over a shared MCP server. Seeds derived from byte patterns are inferences;
 confirm each in the disassembly before citing it. Windows Ghidra P0 admits raw images only for `6502`. See [raw binary guide](https://github.com/morluto/rea/blob/main/docs/providers/raw-binary.md).
 
+Cortex-M ELF executables need none of these inputs: a fresh import pins the
+M-profile decoder that `.ARM.attributes` declares, and the session names a float
+ABI the lane has not verified. Existing projects and checkpoints keep their
+saved language, and the session says so. See [ARM ELF guide](https://github.com/morluto/rea/blob/main/docs/providers/ghidra-arm.md).
+
 Intel HEX, S-record, UF2 and DfuSe files are containers, not raw images:
 `inspect_artifact` lists address regions (UF2 per familyID, DfuSe per element
 with its alternate setting), and `extract_artifact` writes each region. Open an
