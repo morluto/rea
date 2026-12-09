@@ -1527,6 +1527,7 @@
 * share JSON character byte sizing ([#18221](https://github.com/morluto/rea/issues/18221)) ([6119600](https://github.com/morluto/rea/commit/61196001f24e0cbc01ab108a35694ca2b331f59a))
 * share JSON control escape lengths ([#17920](https://github.com/morluto/rea/issues/17920)) ([2e417a1](https://github.com/morluto/rea/commit/2e417a14d783d7a11e8dae972bc59fae3a1950aa))
 * share JSON record name selection ([#17707](https://github.com/morluto/rea/issues/17707)) ([e8f279b](https://github.com/morluto/rea/commit/e8f279b21500abcccc83cdc51731fcdc228a5733))
+* share Kilo client path fallback ([#18249](https://github.com/morluto/rea/issues/18249)) ([f623164](https://github.com/morluto/rea/commit/f62316495a9c037f401dbf84b354ba2212390e9b))
 * share ledger obligation grouping ([#18174](https://github.com/morluto/rea/issues/18174)) ([c6cd0dd](https://github.com/morluto/rea/commit/c6cd0dd231f5a29c98a0916168fb3a5a87fd1c0c))
 * share lint expression unwrapping ([#18211](https://github.com/morluto/rea/issues/18211)) ([9d94033](https://github.com/morluto/rea/commit/9d940335cb5eaefaa2f2c0fd935db99b28acfba9))
 * share macOS package XML size refusal assembly ([#18113](https://github.com/morluto/rea/issues/18113)) ([c05bb7b](https://github.com/morluto/rea/commit/c05bb7bd25bcfcb8f19d78a2cdcda6516a5409d6))
