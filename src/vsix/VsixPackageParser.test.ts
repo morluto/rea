@@ -259,38 +259,61 @@ it("records identity, engine and dependency disagreements", async () => {
   expect(report.extension_dependencies.disagreement).toBe(true);
 });
 
-it("adds default localized command titles while preserving manifest keys", async () => {
-  const bytes = await vsixPackageFixture({
-    packageJson: JSON.stringify({
-      ...JSON.parse(defaultPackageJson),
-      contributes: {
-        commands: [
-          { command: "demo.run", title: "%demo.run.title%" },
-          { command: "demo.missing", title: "%missing%" },
-          { command: "demo.literal", title: "Run 100%" },
-        ],
+it.each([
+  "Run Demo",
+  { message: "Run Demo", comment: ["Command Palette label"] },
+])(
+  "adds default localized command titles while preserving manifest keys (%j)",
+  async (translation) => {
+    const bytes = await vsixPackageFixture({
+      packageJson: JSON.stringify({
+        ...JSON.parse(defaultPackageJson),
+        contributes: {
+          commands: [
+            { command: "demo.run", title: "%demo.run.title%" },
+            { command: "demo.missing", title: "%missing%" },
+            { command: "demo.literal", title: "Run 100%" },
+          ],
+        },
+      }),
+      extraMembers: {
+        "extension/package.nls.json": JSON.stringify({
+          "demo.run.title": translation,
+        }),
+        "extension/package.nls.fr.json": JSON.stringify({
+          "demo.run.title": "Lancer la démo",
+        }),
       },
-    }),
-    extraMembers: {
-      "extension/package.nls.json": JSON.stringify({
-        "demo.run.title": "Run Demo",
-      }),
-      "extension/package.nls.fr.json": JSON.stringify({
-        "demo.run.title": "Lancer la démo",
-      }),
-    },
-  });
-  const report = await parseVsixPackage(bytes, artifactOf(bytes), defaults);
-  expect(report.contributes.commands).toEqual([
-    {
-      command: "demo.run",
-      title: "%demo.run.title%",
-      default_title: "Run Demo",
-    },
-    { command: "demo.missing", title: "%missing%" },
-    { command: "demo.literal", title: "Run 100%" },
-  ]);
-});
+    });
+    const report = await parseVsixPackage(bytes, artifactOf(bytes), defaults);
+    expect(report.contributes.commands).toEqual([
+      {
+        command: "demo.run",
+        title: "%demo.run.title%",
+        default_title: "Run Demo",
+      },
+      { command: "demo.missing", title: "%missing%" },
+      { command: "demo.literal", title: "Run 100%" },
+    ]);
+  },
+);
+
+it.each([null, {}, { message: 42 }, { message: "   " }])(
+  "preserves the raw title when a translation has no usable message (%j)",
+  async (translation) => {
+    const row = { command: "demo.run", title: "%demo.run.title%" };
+    const bytes = await vsixPackageFixture({
+      packageJson: JSON.stringify({ contributes: { commands: [row] } }),
+      extraMembers: {
+        "extension/package.nls.json": JSON.stringify({
+          "demo.run.title": translation,
+        }),
+      },
+    });
+    const report = await parseVsixPackage(bytes, artifactOf(bytes), defaults);
+    expect(report.contributes.commands).toEqual([row]);
+  },
+);
 
 it("bounds repeated localized titles and keeps rows if the sidecar is oversized", async () => {
   const title = "%demo.title%";

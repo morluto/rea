@@ -205,7 +205,8 @@ const addDefaultCommandTitles = (
   const commands = contributes.commands.map((row) => {
     const key = commandTitleKey(row.title);
     if (key === undefined || !Object.hasOwn(messages, key)) return row;
-    const value = messages[key];
+    const translated = messages[key];
+    const value = isRecord(translated) ? translated.message : translated;
     if (typeof value !== "string" || value.trim() === "") return row;
     // Repeated references can expand one manifest string into many output rows.
     if (!budget.tryCharge(jsonStringByteLength(value, budget.remaining))) {

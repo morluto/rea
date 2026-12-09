@@ -45,9 +45,12 @@ const connect = async (
   return { client, session };
 };
 
-mcpTest(
-  "advertises inspect_vsix_package and reads package identity",
-  async ({ mcp }) => {
+mcpTest.for([
+  "Run Demo",
+  { message: "Run Demo", comment: ["Command Palette label"] },
+])(
+  "advertises inspect_vsix_package and reads package identity (%j)",
+  async (translation, { mcp }) => {
     const { client, session } = await connect(mcp, "budgeted");
     try {
       const advertised = (await client.listTools()).tools.find(
@@ -69,7 +72,9 @@ mcpTest(
             },
           }),
           extraMembers: {
-            "extension/package.nls.json": '{"demo.title":"Run Demo"}',
+            "extension/package.nls.json": JSON.stringify({
+              "demo.title": translation,
+            }),
           },
         }),
       );
