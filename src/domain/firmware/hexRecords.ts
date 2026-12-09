@@ -148,10 +148,18 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       const ended = this.#endLine(false);
       if (!ended.ok) return ended;
     }
-    const merged = mergeRuns(this.#runs, this.#arena);
+    const merged = mergeArenaRuns(this.#runs, this.#arena);
     this.#arena = new Uint8Array(0);
-    if (!merged.ok) return merged;
-    const { regions, duplicateBytes } = merged.value;
+    if (!merged.ok) return err(conflict(merged.error));
+    const { ranges, duplicateBytes } = merged.value;
+    const regions = ranges.map((range) => ({
+      start: range.start,
+      end: range.end,
+      bytes: range.bytes,
+      recordCount: range.sourceCount,
+      firstLine: range.firstSource,
+      lastLine: range.lastSource,
+    }));
     return ok({
       metadata: this.#metadata(regions, duplicateBytes),
       regions,
@@ -364,16 +372,11 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       if (this.#linearRecords) return "I32HEX";
       return this.#segmentRecords ? "I16HEX" : "I8HEX";
     }
-    const widths = new Set(
-      [...this.#dataTypes].map((type) => SREC_WIDTH_OF[type]),
-    );
-    if (widths.size > 1) return "mixed";
-    const width =
-      [...widths][0] ??
-      (this.#termination === undefined
-        ? undefined
-        : SREC_WIDTH_OF[this.#termination.value]);
-    return width === "S19" || width === "S28" || width === "S37" ? width : null;
+    // Data record types S1, S2 and S3 each imply a distinct width.
+    if (this.#dataTypes.size > 1) return "mixed";
+    const [dataType] = this.#dataTypes;
+    const type = dataType ?? this.#termination?.value;
+    return type === undefined ? null : (SREC_WIDTH_OF[type] ?? null);
   }
 
   #limitations(): string[] {
@@ -445,29 +448,6 @@ const lineSpan = (run: ArenaRun): string =>
   run.firstSource === run.lastSource
     ? `line ${String(run.firstSource)}`
     : `lines ${String(run.firstSource)}-${String(run.lastSource)}`;
-
-/** Merge runs sorted by address; overlaps must repeat the same byte values. */
-const mergeRuns = (
-  runs: readonly ArenaRun[],
-  arena: Uint8Array,
-): Result<
-  { regions: HexRecordRegion[]; duplicateBytes: number },
-  RegionDecodeFailure
-> => {
-  const merged = mergeArenaRuns(runs, arena);
-  if (!merged.ok) return err(conflict(merged.error));
-  return ok({
-    regions: merged.value.ranges.map((range) => ({
-      start: range.start,
-      end: range.end,
-      bytes: range.bytes,
-      recordCount: range.sourceCount,
-      firstLine: range.firstSource,
-      lastLine: range.lastSource,
-    })),
-    duplicateBytes: merged.value.duplicateBytes,
-  });
-};
 
 const conflict = ({
   address,

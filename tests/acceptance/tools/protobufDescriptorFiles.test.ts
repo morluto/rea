@@ -24,6 +24,7 @@ import {
   protobufHar,
   protobufHarRecordCliArguments,
   protobufHarRecordMcpArguments,
+  expectedProtobufDescriptorRefusal,
 } from "../../fixtures/protobufCapture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -139,18 +140,9 @@ cliTest(
         const text = protobufHar(captured, "application/x-protobuf");
         await writeFile(descriptor, bytes);
         await writeFile(capture, text);
-        const expected = {
-          code: "invalid_request",
-          details: {
-            issues: [
-              {
-                path: ["protobuf", "schema", "descriptor_set_path"],
-                reason: "invalid_format",
-                message: expect.stringContaining("Conflicting file identity"),
-              },
-            ],
-          },
-        };
+        const expected = expectedProtobufDescriptorRefusal(
+          "Conflicting file identity",
+        );
         if (change === "declarations" && !reverse) {
           const output = await cli.run({
             arguments: protobufHarRecordCliArguments(

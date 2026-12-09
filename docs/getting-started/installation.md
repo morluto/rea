@@ -1877,6 +1877,14 @@ in the project root; when omitted it defaults to the selected target's filename.
 Paths, globs and command flags are not program names. The matching `.rep`
 directory must be present; restore `.grez` archives with Ghidra first.
 
+Ghidra opens a project only for the user recorded as its owner, and a project
+copied from another user account or machine keeps that owner. REA reports this
+refusal as `configuration_invalid` for `REA_GHIDRA_PROJECT_PATH` and names the
+recorded owner. To use the project, have its owner archive it in Ghidra
+(**File > Archive Current Project**) and restore the archive as the user that
+runs REA (**File > Restore Project**). The restoring user owns the restored
+project. REA does not change the recorded owner.
+
 For a `.gzf` packed program, first import it into a new Ghidra project in an
 existing, caller-selected directory. A packed program is not a `.grez` project
 archive:

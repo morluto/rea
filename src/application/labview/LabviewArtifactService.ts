@@ -33,7 +33,6 @@ export class LabviewArtifactService {
         provider: this.provider,
         invalidOutputMessage:
           "LabVIEW RSRC reader returned malformed output or changed the selected artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path,
         buildEvidence: observedFileEvidenceFor(OPERATION),

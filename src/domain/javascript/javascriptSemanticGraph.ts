@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { firstNonIncreasingIndex, uniqueSorted } from "../canonicalOrdering.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { canonicalJsonDigestSteps } from "../canonicalJsonDigestSteps.js";
 import {
@@ -10,6 +10,7 @@ import {
   freezeOwnedJsonTreeSnapshot,
 } from "../immutableJson.js";
 import {
+  addSortedUniqueIssue,
   arrayContainerSchema,
   parseElementSteps,
 } from "../zodCollectionSteps.js";
@@ -48,32 +49,28 @@ import { prefixedDigestSchema } from "../digests.js";
 
 const normalizeEvidence = (
   evidence: ApplicationGraphEvidence,
-): ApplicationGraphEvidence => ({
-  ...evidence,
-  coverage:
-    evidence.coverage.limits.length <= 1
-      ? {
-          ...evidence.coverage,
-          limits: [...evidence.coverage.limits],
-        }
-      : {
-          ...evidence.coverage,
-          limits: [...evidence.coverage.limits].sort((left, right) =>
-            compareUnicodeCodePoints(
-              canonicalJson(left, "JavaScript semantic graph"),
-              canonicalJson(right, "JavaScript semantic graph"),
-            ),
-          ),
-        },
-  limitations:
-    evidence.limitations.length <= 1
-      ? [...evidence.limitations]
-      : uniqueSorted(evidence.limitations),
-  evidence_ids:
-    evidence.evidence_ids.length <= 1
-      ? [...evidence.evidence_ids]
-      : uniqueSorted(evidence.evidence_ids),
-});
+): ApplicationGraphEvidence => {
+  const limits = [...evidence.coverage.limits];
+  if (limits.length > 1)
+    limits.sort((left, right) =>
+      compareUnicodeCodePoints(
+        canonicalJson(left, "JavaScript semantic graph"),
+        canonicalJson(right, "JavaScript semantic graph"),
+      ),
+    );
+  return {
+    ...evidence,
+    coverage: { ...evidence.coverage, limits },
+    limitations:
+      evidence.limitations.length <= 1
+        ? [...evidence.limitations]
+        : uniqueSorted(evidence.limitations),
+    evidence_ids:
+      evidence.evidence_ids.length <= 1
+        ? [...evidence.evidence_ids]
+        : uniqueSorted(evidence.evidence_ids),
+  };
+};
 
 const evidenceContextId = (context: ApplicationGraphEvidenceContext): string =>
   `jsrg_evidence_${digestCanonicalValue(context, "JavaScript semantic evidence context")}`;
@@ -487,7 +484,8 @@ const tryParseInternedFact = <Fields extends object>(
   return parsed.success ? { ...parsed.data, evidence } : undefined;
 };
 
-const buildSemanticGraphNode = (
+/** Normalize one semantic entity and derive its artifact-version identifier. */
+export const createJavaScriptSemanticGraphNode = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphNode => {
@@ -519,19 +517,12 @@ const buildSemanticGraphNode = (
   };
 };
 
-/** Normalize one semantic entity and derive its artifact-version identifier. */
-export const createJavaScriptSemanticGraphNode = (
-  input: unknown,
-  evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
-): JavaScriptSemanticGraphNode =>
-  buildSemanticGraphNode(input, evidenceContexts);
-
 /** Normalize and seal one exclusively owned semantic entity. */
 export const createOwnedJavaScriptSemanticGraphNode = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphNode =>
-  sealSemanticNode(buildSemanticGraphNode(input, evidenceContexts));
+  sealSemanticNode(createJavaScriptSemanticGraphNode(input, evidenceContexts));
 
 /** Bind validated application-node identifiers while preserving node sealing. */
 export const withJavaScriptSemanticNodeApplicationIds = (
@@ -569,7 +560,8 @@ export const withJavaScriptSemanticNodeApplicationIds = (
   });
 };
 
-const buildSemanticGraphRelation = (
+/** Normalize one semantic relationship and derive its exact identifier. */
+export const createJavaScriptSemanticGraphRelation = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphRelation => {
@@ -601,21 +593,17 @@ const buildSemanticGraphRelation = (
   };
 };
 
-/** Normalize one semantic relationship and derive its exact identifier. */
-export const createJavaScriptSemanticGraphRelation = (
-  input: unknown,
-  evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
-): JavaScriptSemanticGraphRelation =>
-  buildSemanticGraphRelation(input, evidenceContexts);
-
 /** Normalize and seal one exclusively owned semantic relationship. */
 export const createOwnedJavaScriptSemanticGraphRelation = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphRelation =>
-  sealSemanticRelation(buildSemanticGraphRelation(input, evidenceContexts));
+  sealSemanticRelation(
+    createJavaScriptSemanticGraphRelation(input, evidenceContexts),
+  );
 
-const buildSemanticGraphUnknown = (
+/** Normalize one unresolved semantic frontier and derive its identifier. */
+export const createJavaScriptSemanticGraphUnknown = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphUnknown => {
@@ -651,19 +639,14 @@ const buildSemanticGraphUnknown = (
   };
 };
 
-/** Normalize one unresolved semantic frontier and derive its identifier. */
-export const createJavaScriptSemanticGraphUnknown = (
-  input: unknown,
-  evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
-): JavaScriptSemanticGraphUnknown =>
-  buildSemanticGraphUnknown(input, evidenceContexts);
-
 /** Normalize and seal one exclusively owned unresolved semantic frontier. */
 export const createOwnedJavaScriptSemanticGraphUnknown = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphUnknown =>
-  sealSemanticUnknown(buildSemanticGraphUnknown(input, evidenceContexts));
+  sealSemanticUnknown(
+    createJavaScriptSemanticGraphUnknown(input, evidenceContexts),
+  );
 
 const fingerprintComponentsDigest = (
   components: JavaScriptSemanticFingerprint["components"],
@@ -699,7 +682,8 @@ const commitSemanticFingerprint = (
   };
 };
 
-const buildSemanticFingerprint = (
+/** Normalize one function fingerprint and derive its component commitment. */
+export const createJavaScriptSemanticFingerprint = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticFingerprint => {
@@ -734,19 +718,14 @@ const buildSemanticFingerprint = (
   return commitSemanticFingerprint(semantic);
 };
 
-/** Normalize one function fingerprint and derive its component commitment. */
-export const createJavaScriptSemanticFingerprint = (
-  input: unknown,
-  evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
-): JavaScriptSemanticFingerprint =>
-  buildSemanticFingerprint(input, evidenceContexts);
-
 /** Normalize and seal one exclusively owned function fingerprint. */
 export const createOwnedJavaScriptSemanticFingerprint = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticFingerprint =>
-  sealSemanticFingerprint(buildSemanticFingerprint(input, evidenceContexts));
+  sealSemanticFingerprint(
+    createJavaScriptSemanticFingerprint(input, evidenceContexts),
+  );
 
 type GraphRecord = z.infer<typeof javaScriptSemanticGraphRecordSchema>;
 
@@ -765,15 +744,7 @@ const sortedUniqueIssue = (
   path: PropertyKey[],
   label: string,
   context: GraphIssueReporter,
-): void => {
-  const index = firstNonIncreasingIndex(values);
-  if (index !== undefined)
-    context.addIssue({
-      code: "custom",
-      path: [...path, index],
-      message: `${label} must be sorted and unique`,
-    });
-};
+): void => addSortedUniqueIssue(values, path, label, context, "");
 
 function* checkCoverageSteps(
   graph: GraphRecord,

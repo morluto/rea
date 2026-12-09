@@ -142,6 +142,28 @@ describe("parseCliArgv", () => {
     });
   });
 
+  it.each(["0x10", "1e3", "-1", "4.0", "abc"])(
+    "names the decimal rule when a decimal option is given %j",
+    (value) => {
+      const decimal = {
+        options: z.object({
+          limit: cliDecimalField(z.number().int().nonnegative().optional()),
+        }),
+      };
+      expect(failure([`--limit=${value}`], decimal)).toMatchObject({
+        kind: "validation",
+        message: "Expected a decimal integer",
+        fieldErrors: [
+          {
+            code: "invalid_union",
+            path: "limit",
+            message: "Expected a decimal integer",
+          },
+        ],
+      });
+    },
+  );
+
   it.each([
     [["file", "--blockSize", "512"], "--blockSize", "--block-size"],
     [["file", "--blockSize=512"], "--blockSize", "--block-size"],

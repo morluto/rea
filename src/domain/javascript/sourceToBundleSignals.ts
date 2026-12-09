@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 
 import { addToMapSet } from "../addToMapSet.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import {
   compareUnicodeCodePoints,
   compositeKey,
@@ -304,9 +305,7 @@ const projectCurrentNode = (
     representations:
       previous === undefined
         ? [node.node_id]
-        : [...new Set([...previous.representations, node.node_id])].sort(
-            compareUnicodeCodePoints,
-          ),
+        : uniqueSorted([...previous.representations, node.node_id]),
     digests,
     paths: uniquePaths(
       previous === undefined ? paths : [...paths, ...previous.paths],
@@ -379,7 +378,7 @@ const signal = (
   kind,
   weight: signalWeight(kind),
   source_value: sourceValue,
-  current_values: [...new Set(currentValues)].sort(compareUnicodeCodePoints),
+  current_values: uniqueSorted(currentValues),
 });
 
 const candidateConfidence = (

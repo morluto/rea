@@ -1,4 +1,4 @@
-import { appendToMapList } from "./appendToMapList.js";
+import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { uniqueSorted } from "./canonicalOrdering.js";
 import { z } from "zod";
@@ -340,8 +340,8 @@ const retainedComparisonInventory = (input: unknown): InventorySet => {
 const compareOccurrences = (
   left: InventorySet,
   right: InventorySet,
-  leftByPath: ReadonlyMap<string, ArtifactOccurrence[]>,
-  rightByPath: ReadonlyMap<string, ArtifactOccurrence[]>,
+  leftByPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
+  rightByPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
   evidenceLinks: readonly string[],
   coverage: { readonly root: boolean; readonly entries: boolean },
 ): {
@@ -443,15 +443,8 @@ const compareOccurrences = (
   };
 };
 
-const occurrencesByPath = (
-  occurrences: readonly ArtifactOccurrence[],
-): ReadonlyMap<string, ArtifactOccurrence[]> => {
-  const output = new Map<string, ArtifactOccurrence[]>();
-  for (const occurrence of occurrences) {
-    appendToMapList(output, occurrence.logical_path, occurrence);
-  }
-  return output;
-};
+const occurrencesByPath = (occurrences: readonly ArtifactOccurrence[]) =>
+  groupByNonNullKey(occurrences, ({ logical_path }) => logical_path);
 
 interface ClassifyPathInput {
   readonly metadata: OccurrenceMetadata;
@@ -877,7 +870,6 @@ const relationsForOccurrence = (
       unresolvedPaths.add(path);
       continue;
     }
-    const values = output.get(path);
     const projection = canonicalJson({
       parent_logical_path: parent?.logical_path ?? null,
       // Containment roots are path-normalized to avoid graph-wide deltas, but
@@ -893,8 +885,7 @@ const relationsForOccurrence = (
       logical_path: occurrence.logical_path,
       producer: edge.producer,
     });
-    if (values === undefined) output.set(path, [projection]);
-    else values.push(projection);
+    appendToMapList(output, path, projection);
   }
   for (const values of output.values()) values.sort(compareUnicodeCodePoints);
   return (occurrence) => {

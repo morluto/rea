@@ -140,24 +140,16 @@ const applicationRoots = (
   if (subject.format === "directory" && /\.app$/iu.test(subject.name))
     return ["."];
   const found = new Set<string>();
-  for (const path of directoryPaths(tree)) {
-    const segments = path.split("/");
-    const app = segments[1];
-    if (subject.format === "ipa") {
-      if (
-        anatomyNameIs(segments[0] ?? "", "Payload") &&
-        app !== undefined &&
-        /\.app$/iu.test(app)
-      )
-        found.add(`${segments[0]}/${app}`);
-      continue;
+  if (subject.format === "ipa") {
+    for (const payload of tree.directories.get("") ?? []) {
+      if (!anatomyNameIs(payload, "Payload")) continue;
+      for (const app of tree.directories.get(payload) ?? [])
+        if (/\.app$/iu.test(app)) found.add(joinPath(payload, app));
     }
-    const index = segments.findIndex(
-      (segment, position) =>
-        /\.app$/iu.test(segment) &&
-        anatomyNameIs(segments[position + 1] ?? "", "Contents"),
-    );
-    if (index >= 0) found.add(segments.slice(0, index + 1).join("/"));
+  } else {
+    for (const [path, children] of tree.directories)
+      if (/\.app$/iu.test(path) && anatomyChild(children, "Contents") !== null)
+        found.add(path);
   }
   return [...found]
     .filter((root) => !isWithinAnyRoot(parentPath(root), found))

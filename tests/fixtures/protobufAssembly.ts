@@ -1,3 +1,4 @@
+import { fatMethodBody } from "../../scripts/fixtures/managed/pe.mjs";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { FileDescriptorProtoSchema } from "@bufbuild/protobuf/wkt";
 import {
@@ -31,14 +32,6 @@ export const descriptor = (dependencies: string[] = []) =>
     }),
   );
 
-/** A fat method header, so any IL length fits. */
-const fatBody = (il: Buffer): Buffer => {
-  const header = Buffer.alloc(12);
-  header.writeUInt16LE(0x3003, 0);
-  header.writeUInt16LE(8, 2);
-  header.writeUInt32LE(il.length, 4);
-  return Buffer.concat([header, il]);
-};
 const token = (opcode: number, value: number): Buffer => {
   const instruction = Buffer.alloc(5);
   instruction[0] = opcode;
@@ -71,7 +64,7 @@ const staticConstructor = (literals: readonly number[]): Buffer => {
           ]),
           token(0x28, CONCAT),
         ];
-  return fatBody(
+  return fatMethodBody(
     Buffer.concat([...joined, token(0x28, FROM_BASE64), Buffer.of(0x26, 0x2a)]),
   );
 };

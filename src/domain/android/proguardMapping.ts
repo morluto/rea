@@ -250,19 +250,16 @@ const chargeProjection = (
   state.projectionBytes.set(record.residualName, bytes);
   return true;
 };
-const fieldProjectionBytes = (mapped: MappedField): number =>
-  128 +
-  jsonStringByteLength(mapped.class) +
-  jsonStringByteLength(mapped.name) +
-  jsonStringByteLength(mapped.type);
-const methodProjectionBytes = (mapped: MappedMethod): number => {
+const memberProjectionBytes = (mapped: MappedField | MappedMethod): number => {
+  const method = "parameter_types" in mapped;
   let bytes =
-    160 +
+    (method ? 160 : 128) +
     jsonStringByteLength(mapped.class) +
     jsonStringByteLength(mapped.name) +
-    jsonStringByteLength(mapped.return_type);
-  for (const type of mapped.parameter_types)
-    bytes += jsonStringByteLength(type) + 1;
+    jsonStringByteLength(method ? mapped.return_type : mapped.type);
+  if (method)
+    for (const type of mapped.parameter_types)
+      bytes += jsonStringByteLength(type) + 1;
   return bytes;
 };
 
@@ -274,11 +271,9 @@ export const proguardResolutionBytes = (
   >,
 ): number => {
   const mappedBytes = (mapped: MappedClass | MappedField | MappedMethod) =>
-    "parameter_types" in mapped
-      ? methodProjectionBytes(mapped)
-      : "type" in mapped
-        ? fieldProjectionBytes(mapped)
-        : 128 + jsonStringByteLength(mapped.name);
+    "parameter_types" in mapped || "type" in mapped
+      ? memberProjectionBytes(mapped)
+      : 128 + jsonStringByteLength(mapped.name);
   if (resolution.status === "unmapped") return 64;
   if (resolution.status === "mapped")
     return 64 + mappedBytes(resolution.mapped);
@@ -353,7 +348,7 @@ const closeGroup = (state: ParseState): void => {
     !chargeProjection(
       state,
       group.record,
-      methodProjectionBytes(group.outermost),
+      memberProjectionBytes(group.outermost),
       group.line,
     )
   )
@@ -439,7 +434,7 @@ const parseField = (
       state,
       memberIndexBytes(mapped, record.name) + stringBytes(obfuscated) + 96,
     ) ||
-    !chargeProjection(state, record, fieldProjectionBytes(mapped))
+    !chargeProjection(state, record, memberProjectionBytes(mapped))
   )
     return true;
   const field: MemberRecord<MappedField> = {
