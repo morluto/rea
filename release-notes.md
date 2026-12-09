@@ -1318,6 +1318,7 @@
 * reuse desktop upkeep change pointers ([#18349](https://github.com/morluto/rea/issues/18349)) ([0af24b0](https://github.com/morluto/rea/commit/0af24b07b4a2153ca32a6c1b315a17ae41fc072b))
 * reuse disjoint Rust dependency component members ([#18337](https://github.com/morluto/rea/issues/18337)) ([59ff594](https://github.com/morluto/rea/commit/59ff5948e680b99cd2db7625bd193fd7a36e9e4f))
 * reuse doctor host platform probes ([#17974](https://github.com/morluto/rea/issues/17974)) ([f6afa36](https://github.com/morluto/rea/commit/f6afa366329da7b0b3a59af8f0c467ace6cb3238))
+* reuse Electron fuse missing path predicate ([#18435](https://github.com/morluto/rea/issues/18435)) ([a8834bf](https://github.com/morluto/rea/commit/a8834bf3b55e4abf35e6ec123d127c283b319fa9))
 * reuse ELF dependency path validation ([#17954](https://github.com/morluto/rea/issues/17954)) ([1deedbf](https://github.com/morluto/rea/commit/1deedbf4dddaf87be0d262f83610e3719f3940cc))
 * reuse ELF dynamic table walker for initializers ([#18035](https://github.com/morluto/rea/issues/18035)) ([4747ed5](https://github.com/morluto/rea/commit/4747ed5eb7ec271cf6e33b0782f9df7c7dc1adce))
 * reuse ELF symbol value decoding ([#17976](https://github.com/morluto/rea/issues/17976)) ([95dc87f](https://github.com/morluto/rea/commit/95dc87f2b7e2a5b57b5a6e8bef760fa9b281afed))
