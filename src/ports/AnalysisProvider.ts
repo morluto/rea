@@ -34,7 +34,10 @@ import {
 import type { ProgressReporter } from "./ProgressReporter.js";
 import type { ProviderRejectionCode } from "../domain/providerSelection.js";
 import type { ProcessLineageObservation } from "../process/ProcessOwnership.js";
-import type { ProviderOperationHealth } from "../domain/providerOperationHealth.js";
+import type {
+  ProviderOperationHealth,
+  ProviderRequestCallerState,
+} from "../domain/providerOperationHealth.js";
 import type { ProviderReleaseVerification } from "../domain/providerReleaseVerification.js";
 import {
   relationshipCoverageSchema,
@@ -295,7 +298,7 @@ export interface ProviderRequestActivitySnapshot {
     readonly requestId: number;
     readonly operation: string;
     readonly elapsedMs: number;
-    readonly callerState: "waiting" | "cancelled";
+    readonly callerState: ProviderRequestCallerState;
   } | null;
   readonly queuedRequests: number;
 }

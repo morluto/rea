@@ -20,12 +20,11 @@ const runNodeTests = async (file: string): Promise<void> => {
 
 it("runs HTTP/3 capture assertion regressions", async () => {
   await runNodeTests("scripts/lib/http3-capture-assertions.test.mjs");
-}, 60_000);
+});
 
 it.skipIf(process.platform === "win32")(
   "runs POSIX HTTP/3 lifecycle regressions",
   async () => {
     await runNodeTests("scripts/lib/http3-verifier-lifecycle.test.mjs");
   },
-  60_000,
 );

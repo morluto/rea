@@ -103,12 +103,12 @@ it("returns a first-call overview and pages the unchanged source after its file 
     expect(complete.operation).toBe("inspect_managed_artifact");
     expect(complete.evidence_id).toBe(parent.evidence_id);
   }
-  const reused = await client.callTool({
+  const boundaries = await client.callTool({
     name: "inspect_managed_native_boundaries",
-    arguments: {},
+    arguments: { path },
   });
-  expect(reused.isError).not.toBe(true);
-  expect(parseEvidence(reused.structuredContent).subject?.local_path).toBe(
+  expect(boundaries.isError).not.toBe(true);
+  expect(parseEvidence(boundaries.structuredContent).subject?.local_path).toBe(
     path,
   );
   const original = JSON.stringify(parent);

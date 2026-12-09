@@ -32,10 +32,23 @@ import {
 } from "./bun/BunModuleGraphLayout.js";
 import {
   decodeBunModuleGraph,
+  type BunByteRange,
   type BunDecodedModule,
 } from "./bun/BunModuleGraphMembers.js";
 
-const REGIONS = ["contents", "sourcemap", "bytecode", "module-info"] as const;
+/**
+ * Bun 1.4.3+ `HAS_LINKED_BYTECODE_PAYLOAD` (`1 << 13`, padding in Bun 1.3).
+ * Every module's bytecode pointer then runs from its cache entry to the end
+ * of one shared payload, so the pointers nest instead of partitioning it.
+ */
+const BUN_LINKED_BYTECODE_PAYLOAD = 1 << 13;
+
+const REGIONS = [
+  { field: "contents", region: "contents", suffix: "" },
+  { field: "sourcemap", region: "sourcemap", suffix: ".bunmap" },
+  { field: "bytecode", region: "bytecode", suffix: ".bytecode" },
+  { field: "moduleInfo", region: "module-info", suffix: ".module-info" },
+] as const;
 type BunRegion = (typeof REGIONS)[number];
 interface BunModuleDestination {
   readonly path: string;
@@ -63,11 +76,6 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
     if (admitted !== undefined && "kind" in admitted) {
       this.#admission = admitted;
     }
-  }
-
-  formatMetadata(): BunStandaloneMetadata | undefined {
-    const header = this.preparedFormatMetadata;
-    return header === undefined ? undefined : { ...header };
   }
 
   override async close(): Promise<void> {
@@ -145,6 +153,7 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
       this.expandedBytes ??
         artifactExpansionBudgetBytes(located.graph.payloadLength),
     );
+    const linkedBytecode = linkedBytecodeRanges(decoded.modules, decoded.flags);
     const paths = new ArtifactPathRegistry({
       group: "bun",
       maxParts: this.limits.path_parts,
@@ -157,7 +166,11 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
           ? entryDestination
           : logicalModulePath(module, this.limits.path_parts);
       for (const region of REGIONS) {
-        const range = regionRange(module, region);
+        const linked =
+          region.field === "bytecode"
+            ? linkedBytecode?.get(module.index)
+            : undefined;
+        const range = linked?.range ?? module[region.field];
         if (range === null) continue;
         declaredPlaintext += BigInt(range.length);
         if (declaredPlaintext > expansionBudget)
@@ -172,7 +185,15 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
           module,
           region,
           range,
-          destination,
+          linked === undefined
+            ? destination
+            : {
+                ...destination,
+                limitations: [
+                  ...(destination.limitations ?? []),
+                  linked.limitation,
+                ],
+              },
         );
         paths.reservePath(entry.path);
         retainedBytes += jsonValueByteLength(
@@ -194,31 +215,13 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
   }
 }
 
-const regionRange = (
-  module: BunDecodedModule,
-  region: BunRegion,
-): { readonly offset: number; readonly length: number } | null => {
-  if (region === "contents") return module.contents;
-  if (region === "sourcemap") return module.sourcemap;
-  if (region === "bytecode") return module.bytecode;
-  return module.moduleInfo;
-};
-
 const moduleEntry = (
   graph: LocatedBunGraph,
   module: BunDecodedModule,
-  region: BunRegion,
-  range: { readonly offset: number; readonly length: number },
+  { region, suffix }: BunRegion,
+  range: BunDecodedModule["contents"],
   located: BunModuleDestination,
 ): ArtifactEntry => {
-  const suffix =
-    region === "contents"
-      ? ""
-      : region === "sourcemap"
-        ? ".bunmap"
-        : region === "bytecode"
-          ? ".bytecode"
-          : ".module-info";
   const metadata: BunStandaloneEntryMetadata = {
     kind: "bun-standalone-entry",
     index: module.index,
@@ -257,6 +260,53 @@ const moduleEntry = (
     adapterKey: `bun:${String(module.index)}:${region}`,
     formatMetadata: metadata,
   };
+};
+
+interface LinkedBytecodeRegion {
+  readonly range: BunByteRange;
+  readonly limitation: string;
+}
+
+/**
+ * With a linked bytecode payload, end each module's bytecode where the next
+ * module's cache entry starts, so the payload is charged and extracted once.
+ * Bun's declared length stays in `bytecode_bytes`. Any other shape keeps the
+ * declared ranges.
+ */
+const linkedBytecodeRanges = (
+  modules: readonly BunDecodedModule[],
+  flags: number,
+): ReadonlyMap<number, LinkedBytecodeRegion> | null => {
+  if ((flags & BUN_LINKED_BYTECODE_PAYLOAD) === 0) return null;
+  const linked = modules.flatMap(({ index, bytecode }) =>
+    bytecode === null ? [] : [{ index, bytecode }],
+  );
+  const first = linked[0]?.bytecode;
+  if (first === undefined) return null;
+  const payloadEnd = first.offset + first.length;
+  if (
+    linked.some(
+      ({ bytecode }) => bytecode.offset + bytecode.length !== payloadEnd,
+    )
+  )
+    return null;
+  const starts = [...new Set(linked.map(({ bytecode }) => bytecode.offset))];
+  starts.sort((left, right) => left - right);
+  const ends = new Map(
+    starts.map((start, index) => [start, starts[index + 1] ?? payloadEnd]),
+  );
+  return new Map(
+    linked.map(({ index, bytecode }) => [
+      index,
+      {
+        range: {
+          offset: bytecode.offset,
+          length: (ends.get(bytecode.offset) ?? payloadEnd) - bytecode.offset,
+        },
+        limitation: `Bun declares this bytecode to run to the end of its linked bytecode payload (${String(bytecode.length)} bytes). This region ends at the next module's cache entry; the entry refers to other bytes of that payload, so it is not decodable alone.`,
+      },
+    ]),
+  );
 };
 
 /**

@@ -1,9 +1,8 @@
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
-import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { expect, it } from "vitest";
+import { connectRetainedFacts } from "../../fixtures/applicationMcpHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { advertisedInputJsonSchema } from "../../../src/contracts/toolSchemaMetadata.js";
@@ -24,18 +23,8 @@ import {
   createJavaScriptApplicationNode,
 } from "../../../src/domain/javascript/javascriptApplicationGraph.js";
 
-const connect = async () => {
-  const harness = await createApplicationMcpHarness({
-    session: createTestBinarySession(() => {
-      throw new Error("Reading retained facts must not start a deep provider");
-    }),
-  });
-  onTestFinished(() => harness.close());
-  return harness;
-};
-
 const facts = async (
-  harness: Awaited<ReturnType<typeof connect>>,
+  harness: Awaited<ReturnType<typeof connectRetainedFacts>>,
   source: unknown,
   view: unknown,
 ) => {
@@ -57,7 +46,7 @@ const facts = async (
 
 /** Summary counts and both Evidence lookup paths preserve selected/excluded source facts. */
 const expectSelectedSourceCoverage = async (
-  harness: Awaited<ReturnType<typeof connect>>,
+  harness: Awaited<ReturnType<typeof connectRetainedFacts>>,
   parent: Evidence,
   summary: Extract<
     AnalysisViewResult,
@@ -119,7 +108,7 @@ it("pages selected real filesystem observations with shared identities and porta
       ] as const
     ).map(([path, value]) => writeFile(join(root, path), value)),
   );
-  const harness = await connect();
+  const harness = await connectRetainedFacts();
   const preparation = await harness.client.callTool({
     name: "analyze_javascript_application",
     arguments: { input_path: root, source_paths: ["a.js"], detail: "summary" },
@@ -327,7 +316,7 @@ const evidenceWithMixedLocations = () => {
 
 it("uses exact evidence locations without normalizing display properties or dropping unknown observations", async () => {
   const { parent, node, locations } = evidenceWithMixedLocations();
-  const harness = await connect();
+  const harness = await connectRetainedFacts();
   const recorded = harness.session.recordEvidence(parent);
   if (!recorded.ok) throw recorded.error;
   const source = { kind: "retained-evidence", evidence_id: parent.evidence_id };

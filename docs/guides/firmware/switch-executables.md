@@ -73,7 +73,9 @@ limitation. Bytes after an NRO image that do not start with `ASET`, and an
 `ASET` header cut short, are reported as uninterpreted; the segments are still
 listed. Bytes beyond the end of a valid ASET header and its declared asset
 ranges also leave coverage `unknown`. The inventory reports that suffix's file
-offset and length while retaining the declared assets.
+offset and length while retaining the declared assets. A non-empty asset
+whose start falls inside the ASET header is omitted and named in a
+limitation. Other assets and executable segments remain available.
 
 ## CLI
 

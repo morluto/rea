@@ -92,20 +92,15 @@ export const parseTarNumber = (field: Uint8Array): bigint | undefined => {
   let index = 0;
   while (index < field.length && field[index] === 0x20) index++;
   let value = 0n;
-  let digits = 0;
   for (; index < field.length; index++) {
     const byte = field[index]!;
-    if (byte >= 0x30 && byte <= 0x37) {
-      value = value * 8n + BigInt(byte - 0x30);
-      digits++;
-      continue;
-    }
-    if (byte === 0 || byte === 0x20) break;
-    return undefined;
+    if (byte >= 0x30 && byte <= 0x37) value = value * 8n + BigInt(byte - 0x30);
+    else if (byte === 0 || byte === 0x20) break;
+    else return undefined;
   }
   for (; index < field.length; index++)
     if (field[index] !== 0 && field[index] !== 0x20) return undefined;
-  return digits === 0 ? 0n : value;
+  return value;
 };
 
 /** Bytes of a NUL-terminated header string field. */
@@ -207,15 +202,12 @@ export const hasTarHeader = (prefix: Uint8Array): boolean =>
 const GZIP_TAR_PROBE_INPUT_BYTES = 2048;
 const GZIP_TAR_PROBE_OUTPUT_BYTES = 4 * 1024 * 1024;
 
-/**
- * Prefix needed for a gzip member with an RFC 1952 FEXTRA field. XLEN is a
- * 16-bit byte count, so readers can extend acquisition only for this framing
- * without raising their ordinary format probe limit.
- */
-export const gzipTarExtraFieldProbeBytes = (prefix: Uint8Array): number =>
-  prefix.length >= 12 && hasGzipMagic(prefix) && (prefix[3]! & 0x4) !== 0
-    ? 12 + (prefix[10]! | (prefix[11]! << 8)) + GZIP_TAR_PROBE_INPUT_BYTES + 8
-    : 0;
+const GZIP_MEMBER_TRAILER_BYTES = 8;
+const GZIP_TAR_PROBE_AFTER_HEADER_BYTES =
+  GZIP_TAR_PROBE_INPUT_BYTES + GZIP_MEMBER_TRAILER_BYTES;
+// Keep the same ceiling as a member with a maximal RFC 1952 XLEN.
+const MAX_GZIP_TAR_PROBE_BYTES =
+  12 + 0xffff + GZIP_TAR_PROBE_AFTER_HEADER_BYTES;
 
 /**
  * Bytes of an RFC 1952 member header, including FEXTRA, FNAME, FCOMMENT and
@@ -239,6 +231,25 @@ const gzipHeaderBytes = (prefix: Uint8Array): number | undefined => {
   return at <= prefix.length ? at : undefined;
 };
 
+/** Grow the probe only when optional RFC 1952 framing needs more bytes. */
+export const gzipTarProbePrefixBytes = (prefix: Uint8Array): number => {
+  if (prefix.length < 12 || !hasGzipMagic(prefix)) return 0;
+  const flags = prefix[3]!;
+  if ((flags & 0x18) !== 0) {
+    const header = gzipHeaderBytes(prefix);
+    return header === undefined
+      ? MAX_GZIP_TAR_PROBE_BYTES
+      : Math.min(
+          header + GZIP_TAR_PROBE_AFTER_HEADER_BYTES,
+          MAX_GZIP_TAR_PROBE_BYTES,
+        );
+  }
+  if ((flags & 0x4) === 0) return 0;
+  return (
+    12 + (prefix[10]! | (prefix[11]! << 8)) + GZIP_TAR_PROBE_AFTER_HEADER_BYTES
+  );
+};
+
 /**
  * Whether the leading bytes are a gzip member whose first decompressed block
  * is a tar header. Only a bounded prefix is inflated; a gzip stream that is
@@ -256,7 +267,10 @@ export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
     if (header === undefined) return false;
     const input = prefix.subarray(
       0,
-      Math.min(header + GZIP_TAR_PROBE_INPUT_BYTES, prefix.length - 8),
+      Math.min(
+        header + GZIP_TAR_PROBE_INPUT_BYTES,
+        prefix.length - GZIP_MEMBER_TRAILER_BYTES,
+      ),
     );
     const inflated = gunzipSync(input, {
       finishFlush: zlibConstants.Z_SYNC_FLUSH,
@@ -365,12 +379,15 @@ export const walkPaxRecords = (
  */
 const PAX_BINARY_KEYWORDS = new Set(["path", "linkpath", "uname", "gname"]);
 
+const SCHILY_XATTR_PREFIX = "SCHILY.xattr.";
+
 /**
  * Parse pax extended-header records: `"<length> <key>=<value>\n"`, where
  * `length` counts the whole record in bytes. Values are UTF-8, except path,
  * linkpath, uname and gname, which may hold raw bytes; those that are not
  * UTF-8 are decoded as Latin-1 and named in `latin1`. `binary` tells whether
  * the header declared `hdrcharset=BINARY` for them.
+ * Named SCHILY extended attributes carry opaque bytes and are not inventoried.
  */
 export const parsePaxRecords = (
   bytes: Uint8Array,
@@ -383,7 +400,17 @@ export const parsePaxRecords = (
   | { readonly reason: string } => {
   const values: [string, Uint8Array][] = [];
   const error = walkPaxRecords(bytes, (key, value) => {
-    values.push([Buffer.from(key).toString("utf8"), value]);
+    const keyword = Buffer.from(key).toString("utf8");
+    // libarchive's SCHILY representation stores the attribute value verbatim.
+    // Framing has already been checked; the inventory does not restore xattrs.
+    if (
+      keyword.startsWith(SCHILY_XATTR_PREFIX) &&
+      keyword.length > SCHILY_XATTR_PREFIX.length &&
+      !key.includes(0) &&
+      isStrictUtf8(key)
+    )
+      return;
+    values.push([keyword, value]);
   });
   if (error !== undefined) return { reason: error.reason };
   const binary = values.some(

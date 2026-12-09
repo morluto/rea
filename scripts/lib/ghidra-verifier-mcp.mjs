@@ -5,8 +5,10 @@ export function createGhidraVerifierMcpOperations(client, requestOptions) {
     connect: (transport) => client.connect(transport, requestOptions),
     callTool,
     decodedCall:
-      (decode) =>
-      async (name, args = {}) =>
-        decode(await callTool({ name, arguments: args }), name),
+      (decode, beforeCall) =>
+      async (name, args = {}) => {
+        beforeCall?.();
+        return decode(await callTool({ name, arguments: args }), name);
+      },
   };
 }

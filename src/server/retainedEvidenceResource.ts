@@ -34,6 +34,7 @@ const pagingCall = (evidenceId: string) => ({
   arguments: {
     source: { kind: "retained-evidence", evidence_id: evidenceId },
     view: { kind: "evidence-json", offset: 0 },
+    retain_page: false,
   },
 });
 
@@ -43,12 +44,13 @@ const pagingCall = (evidenceId: string) => ({
  * `budgetBytes` of UTF-8 and within REA's single-string limit. The read and
  * the link offer share this check, so a linked record never refuses its
  * read. Measures part by part and stops at the first bound it crosses,
- * without a document-sized string.
+ * optionally collecting admitted chunks for delivery.
  */
-export const retainedEvidenceReadFits = (
+const measureRetainedEvidenceRead = (
   evidence: Evidence,
   budgetBytes: number,
-  stringLimit = MCP_RESULT_STRING_LIMIT,
+  stringLimit: number,
+  parts?: string[],
 ): boolean => {
   let bytes = READ_ENVELOPE_BYTES;
   let codeUnits = READ_ENVELOPE_BYTES;
@@ -58,9 +60,17 @@ export const retainedEvidenceReadFits = (
     bytes += jsonStringByteLength(part, budgetBytes - bytes + 2) - 2;
     codeUnits += jsonStringCodeUnits(part) - 2;
     if (bytes > budgetBytes || codeUnits > stringLimit) return false;
+    parts?.push(part);
   }
   return true;
 };
+
+/** Test whether a resource link can promise a complete read. */
+export const retainedEvidenceReadFits = (
+  evidence: Evidence,
+  budgetBytes: number,
+  stringLimit = MCP_RESULT_STRING_LIMIT,
+): boolean => measureRetainedEvidenceRead(evidence, budgetBytes, stringLimit);
 
 /**
  * Read one retained record as its exact JSON text: byte-identical to the
@@ -81,7 +91,15 @@ export const readRetainedEvidenceResource = (
       uri.href,
       `Evidence ${evidenceId} is not retained in this MCP session. Only Evidence retained by this session can be read, and a session reset clears it; call get_evidence_bundle with detail summary to list what is retained.`,
     );
-  if (!retainedEvidenceReadFits(evidence, budgetBytes))
+  const parts: string[] = [];
+  if (
+    !measureRetainedEvidenceRead(
+      evidence,
+      budgetBytes,
+      MCP_RESULT_STRING_LIMIT,
+      parts,
+    )
+  )
     throw new ProtocolError(
       ProtocolErrorCode.InvalidRequest,
       `Evidence ${evidenceId} is larger than one MCP response on this connection (${String(budgetBytes)} bytes). Page its exact JSON with next, an inspect_analysis_view evidence-json cursor, following coverage.next_offset.`,
@@ -92,7 +110,7 @@ export const readRetainedEvidenceResource = (
         next: pagingCall(evidenceId),
       },
     );
-  const text = [...jsonParts(evidence)].join("");
+  const text = parts.join("");
   return { contents: [{ uri: uri.href, mimeType: MIME_TYPE, text }] };
 };
 

@@ -28,7 +28,9 @@ it("rejects invalid string addresses before reading and resolves canonical selec
 
   await expect(
     runner.run("list_strings", { address: "invalid" }),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    issues: [expect.objectContaining({ path: [], code: "invalid_format" })],
+  });
   expect(producer.calls).toEqual([]);
   expect(await runner.run("list_strings", { address: "0X0010" })).toEqual([
     { address: "0x10", value: "selected" },
@@ -59,7 +61,7 @@ it("rejects file coordinates before any symbol lookup", async () => {
   });
 });
 
-it("projects the native xref source function and retains unused span evidence", async () => {
+it("reads native xref rows as source addresses and retains the raw response", async () => {
   const producer = new RecordingIdaMcp(target, "attached");
   const runner = new IdaOperationRunner(producer, "native");
   const response = [
@@ -77,13 +79,7 @@ it("projects the native xref source function and retains unused span evidence", 
   ];
   producer.overrideCall = (tool) =>
     tool === "xrefs_to" ? response : undefined;
-  expect(await runner.xrefs("0x1000")).toEqual([
-    {
-      address: "0x1004",
-      type: "code",
-      function: { address: "0x1000", name: "main" },
-    },
-  ]);
+  expect(await runner.xrefs("0x1000")).toEqual(["0x1004"]);
   expect(runner.raw).toEqual([
     {
       tool: "xrefs_to",

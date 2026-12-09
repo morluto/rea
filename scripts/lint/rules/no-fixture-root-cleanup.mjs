@@ -1,7 +1,7 @@
-import { findBinding } from "../bindings.mjs";
+import { createExpressionUnwrapper, findBinding } from "../bindings.mjs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveImportSource } from "./import-source.mjs";
+import { resolveImportSource, scriptSourceKey } from "./import-source.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const fixtureModule = resolve(root, "tests/fixtures/temporaryDirectory");
@@ -10,19 +10,12 @@ const workspaceModule = resolve(
   "tests/support/workspace/workspaceFixture",
 );
 const hooks = new Set(["afterEach", "afterAll", "onTestFinished"]);
-const unwrap = (node) => {
-  while (
-    node &&
-    [
-      "AwaitExpression",
-      "TSAsExpression",
-      "TSNonNullExpression",
-      "ChainExpression",
-    ].includes(node.type)
-  )
-    node = node.argument ?? node.expression;
-  return node;
-};
+const unwrap = createExpressionUnwrapper(
+  "AwaitExpression",
+  "TSAsExpression",
+  "TSNonNullExpression",
+  "ChainExpression",
+);
 const isFunction = (node) =>
   node &&
   [
@@ -70,10 +63,8 @@ export default {
             : member.property.name
           : (definition.node.imported.name ?? definition.node.imported.value),
         module:
-          resolveImportSource(filename, specifier)?.replace(
-            /\.(?:[cm]?[jt]s)$/u,
-            "",
-          ) ?? specifier,
+          scriptSourceKey(resolveImportSource(filename, specifier)) ??
+          specifier,
       };
     };
     const fixtureRoot = (raw, seen = new Set()) => {

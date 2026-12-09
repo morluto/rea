@@ -1,9 +1,14 @@
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import {
+  Client,
+  InMemoryTransport,
+  SdkErrorCode,
+} from "@modelcontextprotocol/client";
 import type { Tool, ServerContext } from "@modelcontextprotocol/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { DISCOVER_TOOLS } from "../contracts/catalog/catalogDiscovery.js";
+import { REA_MCP_META_KEY } from "../contracts/toolContractTypes.js";
 import { presentAdvertisedOutputSchema } from "../contracts/compactOutputSchema.js";
 import { COMPACT_OUTPUT_SCHEMA_PRESENTATION } from "../contracts/mcpSchemaPresentation.js";
 import { isRecord } from "../kernel/isRecord.js";
@@ -26,6 +31,7 @@ import {
 
 const input = z.strictObject({ n: z.number().int().nonnegative().default(3) });
 const output = z.strictObject({ n: z.number().int() });
+const familyMeta = { [REA_MCP_META_KEY]: { family: "artifact" } };
 const parameters = {
   document: {
     description: "Document name",
@@ -57,6 +63,7 @@ const catalog: RecordedMcpCatalog = {
         io: "input",
       }) as Tool["inputSchema"],
       outputSchema: z.toJSONSchema(output),
+      _meta: familyMeta,
     },
   ],
   toolFamilies: { fixture: "artifact" },
@@ -133,7 +140,11 @@ const fixture = async (
       target.materialize(() => {
         target.registerTool(
           "fixture",
-          { inputSchema: input, outputSchema: canonicalOutput },
+          {
+            inputSchema: input,
+            outputSchema: canonicalOutput,
+            _meta: familyMeta,
+          },
           async (args, context) => {
             calls(args.n, context);
             await options.execute?.();
@@ -256,9 +267,9 @@ it("loads cold definitions without initializing analysis and preserves canonical
     catalog.identity.digests.combined_sha256,
   );
   expect(identity.counts.mcp_tools).toBe(2);
-  expect((await f.client.listTools()).tools.map(({ name }) => name)).toEqual([
-    "discover_tools",
-  ]);
+  const initial = (await f.client.listTools()).tools;
+  expect(initial.map(({ name }) => name)).toEqual(["discover_tools"]);
+  expect(initial[0]?._meta?.[REA_MCP_META_KEY]).toBeUndefined();
   const changed = vi.fn();
   f.client.setNotificationHandler("notifications/tools/list_changed", changed);
   const discover = () =>
@@ -267,6 +278,11 @@ it("loads cold definitions without initializing analysis and preserves canonical
       arguments: { names: ["fixture"] },
     });
   expect((await discover()).isError).not.toBe(true);
+  expect(f.loads()).toBe(0);
+  expect(
+    (await f.client.listTools()).tools.find(({ name }) => name === "fixture")
+      ?._meta,
+  ).toEqual(familyMeta);
   expect(f.loads()).toBe(0);
   expect(changed).toHaveBeenCalledTimes(1);
   await discover();
@@ -281,6 +297,10 @@ it("loads cold definitions without initializing analysis and preserves canonical
     (await f.client.callTool({ name: "fixture", arguments: {} }))
       .structuredContent,
   ).toEqual({ n: 3 });
+  expect(
+    (await f.client.listTools()).tools.find(({ name }) => name === "fixture")
+      ?._meta,
+  ).toEqual(familyMeta);
   expect(f.server.catalogIdentity).toEqual(identity);
   expect(changed).toHaveBeenCalledTimes(1);
   const independent = await fixture({ progressive: true });
@@ -356,6 +376,7 @@ it("discovers without initialization, then shares one canonical runtime and pres
   expect(before.tools).toEqual(
     catalog.tools.map(({ outputSchema: _output, ...tool }) => tool),
   );
+  expect(before.tools[0]?._meta).toEqual(familyMeta);
   expect((await f.client.listPrompts()).prompts).toEqual(
     catalog.prompts.map(({ parameters: _parameters, ...prompt }) => prompt),
   );
@@ -478,7 +499,10 @@ it("does not execute a tool cancelled while canonical loading is pending", async
     { name: "fixture", arguments: {} },
     { signal: controller.signal },
   );
-  const rejected = expect(pending).rejects.toBeDefined();
+  // The SDK reports a caller abort as REQUEST_TIMEOUT.
+  const rejected = expect(pending).rejects.toMatchObject({
+    code: SdkErrorCode.RequestTimeout,
+  });
   try {
     await startup.reached(pending, "cancelled caller initialization");
     controller.abort();
@@ -595,7 +619,11 @@ it("cancels in-flight initialization when the server closes", async () => {
 it("retains failed cleanup for retry without loading a replacement runtime", async () => {
   let denied = true;
   const f = await fixture({ failClose: () => denied });
-  await f.client.callTool({ name: "fixture", arguments: {} });
+  const callResult = await f.client.callTool({
+    name: "fixture",
+    arguments: {},
+  });
+  expect(callResult.isError).not.toBe(true);
   await expect(f.server.close()).rejects.toThrow("cleanup");
   await expect(f.server.ensureRuntime()).rejects.toThrow("closed");
   denied = false;
@@ -659,7 +687,8 @@ it("keeps one accepted settings snapshot through a deferred handler while the ne
     await Promise.allSettled([pending]);
   }
   expect((await pending).isError).not.toBe(true);
-  await f.client.callTool({ name: "fixture", arguments: {} });
+  const second = await f.client.callTool({ name: "fixture", arguments: {} });
+  expect(second.isError).not.toBe(true);
   expect(seen).toEqual([undefined, 33554432]);
 });
 
@@ -668,6 +697,7 @@ it("suggests advertised deferred tools for an unknown tool call without loading 
   let message = "";
   try {
     await f.client.callTool({ name: "fixture-call", arguments: {} });
+    expect.unreachable("expected unknown tool call to fail");
   } catch (error) {
     expect(error).toMatchObject({ code: -32602 });
     message = error instanceof Error ? error.message : String(error);

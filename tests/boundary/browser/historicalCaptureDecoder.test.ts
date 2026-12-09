@@ -30,6 +30,7 @@ import { historicalHar } from "../../fixtures/historicalHar.js";
 import { decodeHarCapture } from "../../../src/browser/history/HarCapture.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { primaryAnalysisError } from "../../../src/domain/analysisErrorBase.js";
+import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { waitFor } from "../../support/testWait.js";
 
@@ -64,6 +65,24 @@ linux("allows a symlink to a regular mitmdump executable", async () => {
       join(root, "runtime"),
     ),
   ).resolves.toMatchObject({ command });
+});
+
+it("refuses an unsupported host before reading the mitmdump configuration", async () => {
+  const refusal: unknown = await new MitmproxyCaptureAdapter(
+    { REA_MITMDUMP_COMMAND: "/opt/mitmdump" },
+    "darwin",
+  )
+    .command("/unused/request.json", "/unused/runtime")
+    .catch((cause: unknown) => cause);
+  if (!(refusal instanceof AnalysisCapabilityUnavailableError))
+    throw new Error("Expected a capability refusal");
+  // The variable is already set; the remediation names the host instead.
+  expect(projectAnalysisError(refusal)).toMatchObject({
+    code: "capability_unavailable",
+    remediation: {
+      action: expect.stringContaining("on a Linux host"),
+    },
+  });
 });
 
 it("keeps the admitted decoder environment across adapter preparation and refreshes it for the next call", async () => {

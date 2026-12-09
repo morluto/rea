@@ -7,7 +7,7 @@ import { clientRegistrationEnvironmentDetails } from "../application/ClientRegis
 import { explicitSetupRegistrationEnvironment } from "../application/SetupRegistrationEnvironment.js";
 import {
   mcpProviderDeadlineAllowanceMs,
-  recommendedMcpToolTimeoutSeconds,
+  recommendedMcpToolTimeoutMs,
 } from "./mcpStartupPolicy.js";
 
 const inputs = {
@@ -36,7 +36,7 @@ describe("MCP tool deadline allowance for a Ghidra decompile limit", () => {
   it("keeps the startup-only allowance when no decompile limit is set", () => {
     const allowance = { ...inputs, analysisProvider: "ghidra" } as const;
     expect(mcpProviderDeadlineAllowanceMs(allowance)).toBe(330_000);
-    expect(recommendedMcpToolTimeoutSeconds(allowance)).toBe(450);
+    expect(recommendedMcpToolTimeoutMs(allowance)).toBe(450_000);
   });
 
   it("derives the registration allowance from REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS", () => {
@@ -70,7 +70,7 @@ describe("MCP tool deadline allowance for a Ghidra decompile limit", () => {
     const timeoutInputs = details.value.timeoutInputs;
     if (timeoutInputs === undefined)
       throw new Error("Expected resolved decompile timeout inputs");
-    expect(recommendedMcpToolTimeoutSeconds(timeoutInputs)).toBe(1050);
+    expect(recommendedMcpToolTimeoutMs(timeoutInputs)).toBe(1_050_000);
   });
 
   it("forwards selected launch and response limits without copying transport credentials or unrelated settings", () => {

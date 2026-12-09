@@ -11,14 +11,15 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
-import { MCP_TRANSPORT_EVIDENCE_SUMMARY } from "../../../src/domain/analysisErrorPresentation.js";
+import { MCP_TRANSPORT_EVIDENCE_RECORDS } from "../../../src/domain/analysisErrorPresentation.js";
+import { createServer } from "../../../src/server/createServer.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import {
   createEvidence,
   parseEvidence,
   type Evidence,
 } from "../../../src/domain/evidence.js";
-import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import {
   jsonObjectSchema,
   type JsonValue,
@@ -31,10 +32,10 @@ import type { WithAdmittedAnalysis } from "../../../src/server/analysisAdmission
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { mcpResponseOverflowProjection } from "../../../src/server/ToolResultDelivery.js";
 import {
-  MINIMUM_RESPONSE_BYTES,
   nodeStringCeilingRecovery,
   stdioResponseBudgetRecovery,
 } from "../../../src/config/mcpResponseBudget.js";
+import { MINIMUM_RESPONSE_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
@@ -133,7 +134,7 @@ describe("MCP response budget recovery", () => {
       completed: true,
       constraint: "receive-buffer",
       effectiveResponseBytes: MINIMUM_RESPONSE_BYTES,
-      nextStep: "Use complete CLI JSON output to consume the analysis.",
+      nextStep: "Page the retained result with inspect_analysis_view.",
     });
     expect(NODE_MAX_STRING_LENGTH - MCP_RESULT_STRING_LIMIT).toBe(1024);
     const guidance = stdioResponseBudgetRecovery(
@@ -144,7 +145,7 @@ describe("MCP response budget recovery", () => {
     expect(projected.reason).toContain(guidance);
     expect(projected.remediationAction).toContain(guidance);
     expect(projected.reason).toContain(
-      "Use complete CLI JSON output to consume the analysis.",
+      "Page the retained result with inspect_analysis_view.",
     );
   });
 
@@ -153,7 +154,7 @@ describe("MCP response budget recovery", () => {
       completed: false,
       constraint: "string-length",
       effectiveResponseBytes: MINIMUM_RESPONSE_BYTES * 2,
-      nextStep: "Use complete CLI JSON output when the analysis completed.",
+      nextStep: "Narrow the request so its failure reports less.",
     });
     const guidance = nodeStringCeilingRecovery(
       MCP_RESULT_STRING_LIMIT,
@@ -162,53 +163,69 @@ describe("MCP response budget recovery", () => {
     expect(projected.reason).toContain(guidance);
     expect(projected.remediationAction).toContain(guidance);
     expect(projected.reason).toContain(
-      "Use complete CLI JSON output when the analysis completed.",
+      "Narrow the request so its failure reports less.",
     );
   });
 
-  it("keeps summary discovery when a complete evidence bundle exceeds the budget", () => {
-    const tight = createToolResultDelivery(2048);
-    const delivered = tight.toCallToolResult(
-      ok({ records: "x".repeat(1500) }),
-      toolContract("get_evidence_bundle"),
-    );
-    expect(delivered.isError).toBe(true);
-    const action = z
-      .object({
-        error: z.object({ remediation: z.object({ action: z.string() }) }),
-      })
-      .parse(delivered.structuredContent).error.remediation.action;
-    expect(action).toContain("get_evidence_bundle and detail: summary");
-    expect(action).toContain(
-      stdioResponseBudgetRecovery(
-        2048,
-        MCP_RESULT_STRING_LIMIT,
-        NODE_MAX_STRING_LENGTH,
-      ),
-    );
-  });
-
-  it("offers metadata pagination and export when the evidence summary exceeds the budget", () => {
-    const tight = createToolResultDelivery(2048);
-    const delivered = tight.toCallToolResult(
-      ok({
-        kind: "evidence-bundle-summary",
-        records: "x".repeat(1500),
-      }),
-      toolContract("get_evidence_bundle"),
-    );
-    expect(delivered.isError).toBe(true);
-    const { error } = z
-      .object({ error: analysisErrorProjectionSchema })
-      .parse(delivered.structuredContent);
-    const action = error.remediation.action;
-    expect(error.details).toMatchObject({
-      reported_limits: { next_operation: "get_evidence_bundle" },
+  it("names the smaller read each get_evidence_bundle projection declares, never the CLI", async () => {
+    const session = createTestBinarySession(() => {
+      throw new Error("Bundle inspection must not start a provider");
     });
-    expect(action).toContain(MCP_TRANSPORT_EVIDENCE_SUMMARY);
-    expect(action).toContain("export_evidence_bundle");
-    expect(action).toContain("caller-selected path");
-    expect(action).toContain("or use complete CLI JSON output");
+    const server = createServer(
+      { kind: "session", session },
+      { delivery: createToolResultDelivery(8 * 1024) },
+    );
+    const client = new Client(
+      { name: "bundle-overflow", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      for (let index = 0; index < 5; index += 1) {
+        const recorded = await client.callTool({
+          name: "record_unknown",
+          arguments: {
+            question: `${String(index)}-${"q".repeat(1800)}`,
+            severity: "medium",
+            domain: "bundle-overflow",
+            required_authority: null,
+            required_confidence: "observed",
+            required_environment: null,
+            recommended_probes: [],
+            relationships: [],
+          },
+        });
+        expect(recorded.isError).not.toBe(true);
+      }
+      const overflowed = async (detail: string) =>
+        parseMcpToolError(
+          await client.callTool({
+            name: "get_evidence_bundle",
+            arguments: { detail },
+          }),
+        ).error;
+      const records = await overflowed("records");
+      expect(records.details).toMatchObject({
+        reported_limits: { next_operation: "get_evidence_bundle" },
+      });
+      expect(records.remediation.action).toContain(
+        MCP_TRANSPORT_EVIDENCE_RECORDS,
+      );
+      expect(records.remediation.action).toContain(
+        stdioResponseBudgetRecovery(
+          8 * 1024,
+          MCP_RESULT_STRING_LIMIT,
+          NODE_MAX_STRING_LENGTH,
+        ),
+      );
+      // A session's records do not exist in a new CLI process.
+      expect(records.remediation.action).not.toContain("CLI");
+    } finally {
+      await Promise.all([client.close(), server.close(), session.close()]);
+    }
   });
 });
 
@@ -311,6 +328,37 @@ describe("oversized Evidence MCP retention", () => {
       STDIO_DEFAULT_MAX_BUFFER_SIZE,
     );
   });
+
+  it.each([
+    ["accesses", "armv7-m"],
+    ["arm_entries", "armv7-m"],
+    ["riscv_slots", "riscv"],
+    ["arm_ar_slots", "arm-a-r"],
+    ["avr_slots", "avr"],
+    ["m68k_entries", "m68k"],
+  ])(
+    "pages oversized firmware Evidence via %s (%s)",
+    (collection, architecture) => {
+      const mmio = collection === "accesses";
+      const operation = mmio
+        ? "inspect_firmware_mmio"
+        : "inspect_firmware_vector_table";
+      const kind = mmio ? "firmware-mmio" : "firmware-vector-table";
+      const evidence = createEvidence(unknownTarget("not-observed"), provider, {
+        operation,
+        parameters: {},
+        result: { architecture, fixture: "x".repeat(MINIMUM_RESPONSE_BYTES) },
+      });
+      const retained = createToolResultDelivery(
+        MINIMUM_RESPONSE_BYTES,
+      ).toEvidenceToolResult(evidence, toolContract(operation), ok("added"));
+      expect(retained.isError).toBe(true);
+      expect(retained.structuredContent).toHaveProperty(
+        "error.details.reported_limits.continuation.arguments.view",
+        { kind, collection, limit: 64, offset: 0 },
+      );
+    },
+  );
 
   it("does not claim retention without a recording acknowledgment", () => {
     const evidence = createEvidence(unknownTarget("not-observed"), provider, {

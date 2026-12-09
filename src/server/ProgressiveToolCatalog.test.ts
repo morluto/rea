@@ -351,6 +351,7 @@ it("points unknown tool calls to discover_tools and only suggests currently adve
   let reconnectMessage = "";
   try {
     await nextClient.callTool({ name: "alpha-sqlite", arguments: {} });
+    expect.unreachable("expected unknown tool call after reconnect to fail");
   } catch (error) {
     expect(error).toMatchObject({ code: -32602 });
     reconnectMessage = error instanceof Error ? error.message : String(error);

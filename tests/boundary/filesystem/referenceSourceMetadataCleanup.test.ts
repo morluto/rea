@@ -18,6 +18,13 @@ import { importReferenceSource } from "../../../src/application/ReferenceSourceI
 import { readReferenceSourceVcs } from "../../../src/application/ReferenceSourceVcsAdapter.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
+const cancellableImportRequest = (root: string, signal: AbortSignal) => ({
+  root,
+  caller: "test",
+  policy: { secretPatterns: [] },
+  signal,
+});
+
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -319,12 +326,7 @@ it.each([
     }
     try {
       const result = await importReferenceSource(
-        {
-          root,
-          caller: "test",
-          policy: { secretPatterns: [] },
-          signal: controller.signal,
-        },
+        cancellableImportRequest(root, controller.signal),
         resources,
       );
       if (result.ok)
@@ -422,6 +424,7 @@ it.each([
       ).toBe(true);
       allowClose = true;
       await resources.close();
+      expect(handles.length).toBeGreaterThan(0);
       expect(handles.every((handle) => handle.fd === -1)).toBe(true);
       expect(resources.hasPending).toBe(false);
     } finally {
@@ -457,12 +460,7 @@ it("preserves cancellation during final policy close and retains the descriptor 
   });
   try {
     const result = await importReferenceSource(
-      {
-        root,
-        caller: "test",
-        policy: { secretPatterns: [] },
-        signal: controller.signal,
-      },
+      cancellableImportRequest(root, controller.signal),
       resources,
     );
     expect(result).toMatchObject({
@@ -513,12 +511,7 @@ it.each([false, true])(
     });
     try {
       const result = await importReferenceSource(
-        {
-          root,
-          caller: "test",
-          policy: { secretPatterns: [] },
-          signal: controller.signal,
-        },
+        cancellableImportRequest(root, controller.signal),
         resources,
       );
       expect(result).toMatchObject({
@@ -573,12 +566,7 @@ it("preserves physical Git failure and exact cancellation across parallel traver
   });
   try {
     const result = await importReferenceSource(
-      {
-        root,
-        caller: "test",
-        policy: { secretPatterns: [] },
-        signal: controller.signal,
-      },
+      cancellableImportRequest(root, controller.signal),
       resources,
     );
     if (result.ok) throw new Error("Expected failure");
@@ -622,12 +610,7 @@ it.each(["metadata", "import"] as const)(
         surface === "metadata"
           ? await readReferenceSourceVcs(root, resources, controller.signal)
           : await importReferenceSource(
-              {
-                root,
-                caller: "test",
-                policy: { secretPatterns: [] },
-                signal: controller.signal,
-              },
+              cancellableImportRequest(root, controller.signal),
               resources,
             );
       expect(probed).toBe(true);
@@ -687,12 +670,7 @@ it.each([
       });
     try {
       const result = await importReferenceSource(
-        {
-          root,
-          caller: "test",
-          policy: { secretPatterns: [] },
-          signal: controller.signal,
-        },
+        cancellableImportRequest(root, controller.signal),
         resources,
       );
       expect(result).toMatchObject({
@@ -723,12 +701,7 @@ it("preserves real cancellation between Git directory lookup checkpoints", async
   });
   try {
     const result = await importReferenceSource(
-      {
-        root,
-        caller: "test",
-        policy: { secretPatterns: [] },
-        signal: controller.signal,
-      },
+      cancellableImportRequest(root, controller.signal),
       resources,
     );
     expect(result).toMatchObject({

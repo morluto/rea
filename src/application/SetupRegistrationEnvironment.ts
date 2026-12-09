@@ -10,7 +10,8 @@ const registeredSettingValue = (key: string, value: string): string =>
     ? absoluteCallerSelection(value)
     : value;
 
-const SELECTED_REGISTRATION_SETTINGS = [
+/** Explicit registration seeds setup may copy from the launch environment. */
+export const SELECTED_REGISTRATION_SETTINGS = [
   "GHIDRA_INSTALL_DIR",
   "GHIDRA_HEADLESS_MAXMEM",
   "GHIDRA_MAXMEM",
@@ -71,6 +72,7 @@ const SELECTED_REGISTRATION_SETTINGS = [
   "REA_GHIDRA_VALUE_FLOW_MAX_OPERATIONS",
   "REA_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION",
   "REA_GHIDRA_VALUE_FLOW_MAX_EDGES",
+  "REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS",
   "REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB",
   "REA_BRIDGE_MAX_REQUEST_BYTES",
   "REA_BRIDGE_MAX_REPLY_BYTES",
