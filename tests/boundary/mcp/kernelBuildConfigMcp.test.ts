@@ -7,20 +7,17 @@ import {
   truncatedKernelConfigFixture,
 } from "../../../src/native/elf/KernelBuildConfig.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 const contract = toolContract("inspect_kernel_build_config");
 
 fileInspectionTest(
   "advertises inspect_kernel_build_config and reads a bzImage gzip payload",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_kernel_build_config",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_kernel_build_config");
     const root = await createTestTempDirectory("rea-kernel-config-mcp-");
     const path = join(root, "bzImage");
     await writeFile(path, bzImageGzipFixture());

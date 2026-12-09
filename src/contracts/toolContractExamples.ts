@@ -31,6 +31,7 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   read_function_instructions: { procedure: "main" },
   read_bytes: { address: "0x1000", length: 16 },
   search_bytes: { pattern: "48 8B ?? ?? 89" },
+  search_instructions: { scalar: "0x5a827999" },
   address_to_file_offset: { address: "0x1000" },
   procedure_references: { procedure: "main" },
   procedure_pseudo_code: { procedure: "main" },
@@ -53,6 +54,10 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   },
   analyze_swift_types: { category: "classes", pattern: "Account" },
   inspect_native_api: { procedure: "main" },
+  inspect_procedure_hardware_instructions: {
+    procedure: "Reset_Handler",
+    hardware_architecture: "arm",
+  },
   trace_feature: { query: "license" },
   trace_call_path: { start: "0x1000", goal: "0x1100" },
   trace_native_ui_action: { action: "buildTapped:" },

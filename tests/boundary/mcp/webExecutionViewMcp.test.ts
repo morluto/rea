@@ -30,7 +30,7 @@ const connect = async (padding: number) => {
     // These cases cover the budget's choice for an omitted detail.
     testDelivery: "budgeted",
   });
-  const call = listedEvidenceCaller(client, (await client.listTools()).tools);
+  const { call } = await listedEvidenceCaller(client);
   const observe = {
     cdp_endpoint: browser.endpoint,
     target_id: "allowed-page",

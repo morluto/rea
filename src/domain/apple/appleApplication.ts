@@ -1,6 +1,7 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { evidenceSubjectDisplay } from "../evidence.js";
 import { z } from "zod";
-import { AnalysisInputError } from "../analysisErrorCore.js";
+import type { AnalysisInputError } from "../analysisErrorCore.js";
 
 import {
   anatomyNameIs,
@@ -15,6 +16,7 @@ import {
 } from "./appleBundleAnatomy.js";
 import {
   isSwiftRuntimeLibrary,
+  nativeRuntimeBridgeBasis,
   nativeRuntimeConvention,
 } from "../nativeConvention.js";
 import type { ParsedInventorySet } from "../artifactInventoryEvidence.js";
@@ -25,6 +27,7 @@ import {
   projectCartesianCandidates,
 } from "../bridgeCandidateProjection.js";
 import {
+  invalidInventoryRootFormat,
   projectedComponentSchema,
   projectionCoverage,
   projectionCoverageSchema,
@@ -37,7 +40,7 @@ import {
 } from "../mobileApplicationGraphProjection.js";
 import { uniqueSortedBy } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 
 const APPLE_ROOT_FORMATS = ["ipa", "directory", "zip", "dmg"] as const;
 
@@ -104,9 +107,15 @@ export const projectAppleInventory = (
   source: ParsedInventorySet,
 ): Result<AppleApplicationProjectionResult, AnalysisInputError> => {
   const { evidence, inventory } = source;
-  const rootFormatResult = appleRootFormat(inventory.manifest.root_format);
-  if (!rootFormatResult.ok) return rootFormatResult;
-  const rootFormat = rootFormatResult.value;
+  const format = inventory.manifest.root_format;
+  const rootFormat = APPLE_ROOT_FORMATS.find(
+    (candidate) => candidate === format,
+  );
+  if (rootFormat === undefined)
+    return invalidInventoryRootFormat(
+      "project_apple_application_graph",
+      `Apple application projection requires IPA, directory, ZIP, or DMG inventory Evidence (got ${format})`,
+    );
   const { entries, limitations: unresolved } =
     projectedInventoryEntries(inventory);
   const inventoried = projectedFileComponents(entries);
@@ -129,12 +138,11 @@ export const projectAppleInventory = (
     roots,
     rootFormat,
   );
-  const classified = classifyComponents(entries, all, roots, bundles);
-  const runtimeFamilies = identifyRuntimeFamilies(all);
+  const { families, ...components } = classify(entries, all, roots, bundles);
   const bridgeProjection = identifyBridgeCandidates(
-    classified.javascript,
+    components.javascript,
     uniqueSortedBy(
-      [...classified.executables, ...classified.native_libraries],
+      [...components.executables, ...components.native_libraries],
       (component) => component.path,
     ),
     roots,
@@ -167,13 +175,13 @@ export const projectAppleInventory = (
       .sort(compare),
     application_roots: roots,
     bundles,
-    components: classified,
+    components,
     unavailable_components: unavailable.all,
     symlinks: entries
       .filter(({ kind }) => kind === "symlink")
       .map(({ path }) => path)
       .sort(compare),
-    runtime_families: runtimeFamilies,
+    runtime_families: families,
     bridge_candidates: bridgeProjection.candidates,
     bridge_candidate_coverage: bridgeProjection.coverage,
     coverage,
@@ -209,29 +217,6 @@ const attributeComponents = <Entry extends { readonly path: string }>(
   return { all, unattributed: visible.length - all.length };
 };
 
-const appleRootFormat = (
-  format: string,
-): Result<RootFormat, AnalysisInputError> => {
-  const root = APPLE_ROOT_FORMATS.find((candidate) => candidate === format);
-  if (root === undefined)
-    return err(
-      new AnalysisInputError("project_apple_application_graph", {}, [
-        {
-          path: [
-            "inventory_evidence",
-            0,
-            "normalized_result",
-            "manifest",
-            "root_format",
-          ],
-          reason: "invalid_value",
-          message: `Apple application projection requires IPA, directory, ZIP, or DMG inventory Evidence (got ${format})`,
-        },
-      ]),
-    );
-  return ok(root);
-};
-
 const isNativeLibrary = (path: string): boolean =>
   /\.(?:dylib|so)$/iu.test(path);
 
@@ -243,7 +228,7 @@ const launchdDomain = (path: string): "agent" | "daemon" | undefined => {
   return undefined;
 };
 
-const classifyComponents = (
+const classify = (
   entries: readonly ProjectedInventoryEntry[],
   all: readonly Component[],
   roots: readonly string[],
@@ -264,17 +249,28 @@ const classifyComponents = (
   const native_libraries: Component[] = [];
   const javascript: Component[] = [];
   const signing: Component[] = [];
+  const families = new Set<
+    AppleApplicationProjectionResult["runtime_families"][number]
+  >();
   for (const component of all) {
     const { path, format } = component;
     const tail = lastSegment(path);
     const nativeLib = isNativeLibrary(path);
     if (anatomyNameIs(tail, "Info.plist")) bundle_metadata.push(component);
-    // An unrooted IPA library is listed only under native_libraries.
-    if (isMachOFormat(format) && (!nativeLib || withinApp(path)))
-      executables.push(component);
+    if (isMachOFormat(format)) {
+      families.add("native");
+      // An unrooted IPA library is listed only under native_libraries.
+      if (!nativeLib || withinApp(path)) executables.push(component);
+    } else if (format === "javascript-bundle") {
+      javascript.push(component);
+      families.add("javascript");
+    }
     if (isWithinAnyRoot(path, frameworkRootSet)) frameworks.push(component);
     if (nativeLib) native_libraries.push(component);
-    if (format === "javascript-bundle") javascript.push(component);
+    if (!families.has("swift-objective-c") && isSwiftRuntimeLibrary(path))
+      families.add("swift-objective-c");
+    const convention = nativeRuntimeConvention(path);
+    if (convention !== null) families.add(convention);
     if (
       anatomyTailMatches(path, ["_CodeSignature", "CodeResources"]) ||
       anatomyNameIs(tail, "embedded.mobileprovision") ||
@@ -314,24 +310,8 @@ const classifyComponents = (
     privileged_helpers,
     launchd_plists,
     helpers,
+    families: [...families].sort(compare),
   };
-};
-
-const identifyRuntimeFamilies = (all: readonly Component[]) => {
-  const families = new Set<
-    z.infer<
-      typeof appleApplicationProjectionResultSchema
-    >["runtime_families"][number]
-  >();
-  for (const { path, format } of all) {
-    if (isMachOFormat(format)) families.add("native");
-    else if (format === "javascript-bundle") families.add("javascript");
-    if (!families.has("swift-objective-c") && isSwiftRuntimeLibrary(path))
-      families.add("swift-objective-c");
-    const convention = nativeRuntimeConvention(path);
-    if (convention !== null) families.add(convention);
-  }
-  return [...families].sort(compare);
 };
 
 /** Pair scripts and native code within matching application-root groups. */
@@ -350,12 +330,8 @@ const identifyBridgeCandidates = (
     else scriptGroups.push({ root, left: [script] });
   }
   const nativeByRoot = new Map<string | null, Component[]>();
-  for (const item of native) {
-    const root = owner(item.path);
-    const scoped = nativeByRoot.get(root) ?? [];
-    scoped.push(item);
-    nativeByRoot.set(root, scoped);
-  }
+  for (const item of native)
+    appendToMapList(nativeByRoot, owner(item.path), item);
   const groups = scriptGroups.map(({ root, left }) => ({
     left,
     right: nativeByRoot.get(root) ?? [],
@@ -365,23 +341,10 @@ const identifyBridgeCandidates = (
     createCandidate: (source_path, item) => ({
       source_path,
       native_path: item.path,
-      basis: bridgeBasis(item.path),
+      basis:
+        nativeRuntimeBridgeBasis(item.path) ?? "javascript-and-native-content",
     }),
   });
-};
-
-const bridgeBasis = (
-  path: string,
-):
-  | "javascript-and-native-content"
-  | "react-native-convention"
-  | "flutter-convention"
-  | "unity-convention" => {
-  const convention = nativeRuntimeConvention(path);
-  if (convention === "react-native") return "react-native-convention";
-  if (convention === "flutter") return "flutter-convention";
-  if (convention === "unity") return "unity-convention";
-  return "javascript-and-native-content";
 };
 
 const projectionLimitations = (facts: {

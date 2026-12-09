@@ -7,6 +7,7 @@ import {
 import {
   environmentServeSource,
   environmentStateServeFixture,
+  type EnvironmentStateServeFixture,
 } from "../../../tests/fixtures/environmentServe.js";
 import {
   BOOK_INIT_ROWS,
@@ -19,7 +20,10 @@ import {
   scenarioCaptureEvidence,
   scenarioCaptureFixture,
 } from "../../../tests/fixtures/browserScenarioCapture.js";
-import { compareEnvironment } from "./environmentCompare.js";
+import {
+  compareEnvironment,
+  type CompareProbeInput,
+} from "./environmentCompare.js";
 
 const RECORDED: readonly TimedCaptureRow[] = [
   ...BOOK_INIT_ROWS,
@@ -28,6 +32,17 @@ const RECORDED: readonly TimedCaptureRow[] = [
   ["GET", "/api/books", [FIRST_BOOK]],
 ];
 
+const compareRecordedProbe = (
+  fixture: EnvironmentStateServeFixture,
+  probe: CompareProbeInput,
+) =>
+  compareEnvironment({
+    source: environmentServeSource(fixture),
+    captureValue: fixture.capture,
+    probes: [probe],
+    operation: "environment-compare",
+  });
+
 describe("browser probe request-body admission", () => {
   it.each([200, undefined])(
     "refuses a browser bulk delete without selected request bodies (response status %s)",
@@ -35,33 +50,26 @@ describe("browser probe request-body admission", () => {
       const fixture = environmentStateServeFixture(
         timedCaptureEvidence(RECORDED),
       );
-      const report = compareEnvironment({
-        source: environmentServeSource(fixture),
-        captureValue: fixture.capture,
-        probes: [
-          {
-            label: "bulk-delete-without-body",
-            value: scenarioCaptureEvidence(
-              scenarioCaptureFixture(
-                [
-                  {
-                    method: "DELETE",
-                    url: "/api/books",
-                    ...(status === undefined ? {} : { status }),
-                    mediaType: "application/json",
-                    body: '[{"id":1}]',
-                  },
-                ],
-                {
-                  request_body: false,
-                  response_body: true,
-                  header_values: false,
-                },
-              ),
-            ),
-          },
-        ],
-        operation: "environment-compare",
+      const report = compareRecordedProbe(fixture, {
+        label: "bulk-delete-without-body",
+        value: scenarioCaptureEvidence(
+          scenarioCaptureFixture(
+            [
+              {
+                method: "DELETE",
+                url: "/api/books",
+                ...(status === undefined ? {} : { status }),
+                mediaType: "application/json",
+                body: '[{"id":1}]',
+              },
+            ],
+            {
+              request_body: false,
+              response_body: true,
+              header_values: false,
+            },
+          ),
+        ),
       });
       expect(report.ok).toBe(false);
       if (report.ok) return;
@@ -75,35 +83,28 @@ describe("browser probe request-body admission", () => {
     const fixture = environmentStateServeFixture(
       timedCaptureEvidence(RECORDED),
     );
-    const report = compareEnvironment({
-      source: environmentServeSource(fixture),
-      captureValue: fixture.capture,
-      probes: [
-        {
-          label: "bulk-delete-with-body",
-          value: scenarioCaptureEvidence(
-            scenarioCaptureFixture([
-              {
-                method: "DELETE",
-                url: "/api/books",
-                status: 200,
-                mediaType: "application/json",
-                body: '[{"id":1}]',
-                requestMediaType: "application/json",
-                requestBody: '[{"id":1}]',
-              },
-              {
-                method: "GET",
-                url: "/api/books/1",
-                status: 404,
-                mediaType: "application/json",
-                body: JSON.stringify(BOOK_NOT_FOUND),
-              },
-            ]),
-          ),
-        },
-      ],
-      operation: "environment-compare",
+    const report = compareRecordedProbe(fixture, {
+      label: "bulk-delete-with-body",
+      value: scenarioCaptureEvidence(
+        scenarioCaptureFixture([
+          {
+            method: "DELETE",
+            url: "/api/books",
+            status: 200,
+            mediaType: "application/json",
+            body: '[{"id":1}]',
+            requestMediaType: "application/json",
+            requestBody: '[{"id":1}]',
+          },
+          {
+            method: "GET",
+            url: "/api/books/1",
+            status: 404,
+            mediaType: "application/json",
+            body: JSON.stringify(BOOK_NOT_FOUND),
+          },
+        ]),
+      ),
     });
     if (!report.ok) throw report.error;
     expect(report.value.summary).toMatchObject({ steps: 2, equal: 2 });
@@ -113,25 +114,18 @@ describe("browser probe request-body admission", () => {
     const fixture = environmentStateServeFixture(
       timedCaptureEvidence(BOOK_ROWS),
     );
-    const report = compareEnvironment({
-      source: environmentServeSource(fixture),
-      captureValue: fixture.capture,
-      probes: [
-        {
-          label: "item-delete-without-body",
-          value: scenarioCaptureEvidence(
-            scenarioCaptureFixture(
-              [{ method: "DELETE", url: "/api/books/2", status: 204 }],
-              {
-                request_body: false,
-                response_body: true,
-                header_values: false,
-              },
-            ),
-          ),
-        },
-      ],
-      operation: "environment-compare",
+    const report = compareRecordedProbe(fixture, {
+      label: "item-delete-without-body",
+      value: scenarioCaptureEvidence(
+        scenarioCaptureFixture(
+          [{ method: "DELETE", url: "/api/books/2", status: 204 }],
+          {
+            request_body: false,
+            response_body: true,
+            header_values: false,
+          },
+        ),
+      ),
     });
     if (!report.ok) throw report.error;
     expect(report.value.summary).toMatchObject({ steps: 1, equal: 1 });
@@ -143,20 +137,13 @@ describe("environment comparison of bulk writes", () => {
     const fixture = environmentStateServeFixture(
       timedCaptureEvidence(RECORDED),
     );
-    const report = compareEnvironment({
-      source: environmentServeSource(fixture),
-      captureValue: fixture.capture,
-      probes: [
-        {
-          label: "bulk-delete",
-          value: timedCaptureEvidence([
-            ["GET", "/api/books/1", FIRST_BOOK],
-            ["DELETE", "/api/books", [{ id: 1 }], 200, [{ id: 1 }]],
-            ["GET", "/api/books/1", BOOK_NOT_FOUND, 404],
-          ]),
-        },
-      ],
-      operation: "environment-compare",
+    const report = compareRecordedProbe(fixture, {
+      label: "bulk-delete",
+      value: timedCaptureEvidence([
+        ["GET", "/api/books/1", FIRST_BOOK],
+        ["DELETE", "/api/books", [{ id: 1 }], 200, [{ id: 1 }]],
+        ["GET", "/api/books/1", BOOK_NOT_FOUND, 404],
+      ]),
     });
     if (!report.ok) throw report.error;
     const [, deleted, read] = report.value.probes[0]!.results;
@@ -175,21 +162,14 @@ describe("environment comparison of bulk writes", () => {
     );
     // The probe reuses id 100 for the project and for the first book.
     const live = (id: number) => ({ ...FIRST_BOOK, id });
-    const report = compareEnvironment({
-      source: environmentServeSource(fixture),
-      captureValue: fixture.capture,
-      probes: [
-        {
-          label: "shared-id",
-          value: timedCaptureEvidence([
-            ["GET", "/api/projects", [{ ...project, id: 100 }]],
-            ["GET", "/api/books", [live(100), { ...SECOND_BOOK, id: 101 }]],
-            ["DELETE", "/api/books", [{ id: 100 }], 200, [{ id: 100 }]],
-            ["GET", "/api/books/100", BOOK_NOT_FOUND, 404],
-          ]),
-        },
-      ],
-      operation: "environment-compare",
+    const report = compareRecordedProbe(fixture, {
+      label: "shared-id",
+      value: timedCaptureEvidence([
+        ["GET", "/api/projects", [{ ...project, id: 100 }]],
+        ["GET", "/api/books", [live(100), { ...SECOND_BOOK, id: 101 }]],
+        ["DELETE", "/api/books", [{ id: 100 }], 200, [{ id: 100 }]],
+        ["GET", "/api/books/100", BOOK_NOT_FOUND, 404],
+      ]),
     });
     if (!report.ok) throw report.error;
     const [, , deleted, read] = report.value.probes[0]!.results;

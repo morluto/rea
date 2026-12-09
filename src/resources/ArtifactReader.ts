@@ -37,6 +37,13 @@ import {
 } from "../domain/targetFailure.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 
+/** One rejected close, with facts and optional authority from its owner. */
+export interface ArtifactCleanupRejection {
+  readonly cause: unknown;
+  readonly cleanup: AnalysisCleanupObservation;
+  readonly cleanupLeases?: readonly AnalysisCleanupLease[] | undefined;
+}
+
 export interface ArtifactReaderFailureOptions extends ErrorOptions {
   /** Recovery guidance established by the producing adapter, separate from diagnostics. */
   readonly userMessage?: string | undefined;
@@ -46,7 +53,10 @@ export interface ArtifactReaderFailureOptions extends ErrorOptions {
   readonly cleanup?: AnalysisCleanupObservation | undefined;
   /** Exact authority for all reported cleanup; undefined leaves ownership unknown. */
   readonly cleanupLeases?: readonly AnalysisCleanupLease[] | undefined;
+  /** Independently rejected closes; retain their typed facts and ownership. */
+  readonly cleanupRejections?: readonly ArtifactCleanupRejection[] | undefined;
   readonly partialObservation?: AnalysisPartialObservation | undefined;
+  readonly secondaryFailures?: readonly ArtifactReaderFailure[];
   /** The constrained resource bound for a limit failure. */
   readonly boundary?: ArtifactLimitBoundary;
   /** For a `file-size` limit, the observed size the refused read needs. */
@@ -74,7 +84,8 @@ export interface ArtifactEntry {
   readonly kind: "file" | "directory" | "symlink" | "slice" | "metadata";
   readonly declaredSize: number | null;
   readonly compressedSize: number | null;
-  readonly executable: boolean;
+  /** null means the source did not provide readable permission bits. */
+  readonly executable: boolean | null;
   readonly encrypted: boolean;
   readonly byteOffset: number | null;
   /** Stored source extent; expanded size may differ for compressed members. */
@@ -253,13 +264,18 @@ export interface ArtifactReader {
     | ZipPackageFormat
     | "asar"
     | "ines"
+    | "game-boy-rom"
+    | "gba-rom"
     | "nds"
     | "mega-drive-rom"
     | "n64-rom"
+    | "psx-exe"
     | "godot-pck"
     | "unityfs"
     | "wxapkg"
     | "tar"
+    | "ar"
+    | "dotnet-resources"
     | "dds"
     | "glb"
     | "ktx"
@@ -276,11 +292,13 @@ export interface ArtifactReader {
     | "android-ota-payload"
     | "android-vbmeta"
     | "android-sparse-image"
+    | "android-super-image"
     | "ubi-image"
     | "iso9660"
     | "uefi"
     | "pyinstaller"
     | "dotnet-bundle"
+    | "dotnet-assembly"
     | "bun-standalone"
     | "deno-standalone"
     | "node-sea"
@@ -292,8 +310,12 @@ export interface ArtifactReader {
     | "bflt"
     | "esp-flash-image"
     | "fit"
+    | "swf"
+    | "mcuboot"
     | "qualcomm-mbn"
     | "apple-img4"
+    | "mql-program"
+    | "esp8266-image"
     | "ntfs-mft"
     | "systemd-journal"
     | "auditd-log"
@@ -334,7 +356,9 @@ export class ArtifactReaderFailure extends Error {
   readonly cancellation: { readonly reason: unknown } | undefined;
   readonly cleanup: AnalysisCleanupObservation | undefined;
   readonly cleanupLeases: readonly AnalysisCleanupLease[] | undefined;
+  readonly cleanupRejections: readonly ArtifactCleanupRejection[] | undefined;
   partialObservation: AnalysisPartialObservation | undefined;
+  secondaryFailures: readonly ArtifactReaderFailure[] | undefined;
   /** The constrained bound for a `limit` reason, when the reader knows it. */
   readonly boundary: ArtifactLimitBoundary | undefined;
   readonly observedBytes: bigint | undefined;
@@ -402,7 +426,9 @@ export class ArtifactReaderFailure extends Error {
     this.cleanup = options?.cleanup;
     this.cleanupLeases =
       options?.cleanupLeases ?? (this.cleanup === undefined ? [] : undefined);
+    this.cleanupRejections = options?.cleanupRejections;
     this.partialObservation = options?.partialObservation;
+    this.secondaryFailures = options?.secondaryFailures;
     this.boundary = options?.boundary;
     this.observedBytes = options?.observedBytes;
     this.admission = options?.admission;
@@ -430,6 +456,7 @@ export class ArtifactReaderFailure extends Error {
     | "parserLimit"
     | "fixedAllowance"
     | "parseFailure"
+    | "secondaryFailures"
   > & { readonly integrityCheck: ArtifactIntegrityCheck | undefined } {
     return {
       ...(this.userMessage === undefined
@@ -455,6 +482,9 @@ export class ArtifactReaderFailure extends Error {
       ...(this.parseFailure === undefined
         ? {}
         : { parseFailure: this.parseFailure }),
+      ...(this.secondaryFailures === undefined
+        ? {}
+        : { secondaryFailures: this.secondaryFailures }),
       integrityCheck: this.integrityCheck,
     };
   }
@@ -465,12 +495,18 @@ export class ArtifactReaderFailure extends Error {
     return this;
   }
 
+  retainSecondaryFailure(failure: ArtifactReaderFailure): this {
+    this.secondaryFailures = [...(this.secondaryFailures ?? []), failure];
+    return this;
+  }
+
   /** Preserve the primary failure and observation. Supplied leases must cover all merged cleanup. */
   static withCleanup(
     cause: unknown,
     cleanup: AnalysisCleanupObservation,
     partialObservation?: AnalysisPartialObservation,
     cleanupLeases?: readonly AnalysisCleanupLease[],
+    addedRejections?: readonly ArtifactCleanupRejection[],
   ): ArtifactReaderFailure {
     const primary =
       cause instanceof ArtifactReaderFailure
@@ -508,6 +544,18 @@ export class ArtifactReaderFailure extends Error {
           : appendCleanupObservation(previousCleanup, cleanup),
         cleanupLeases:
           cleanupLeases ?? (sameCleanup ? primary.cleanupLeases : undefined),
+        ...(primary.cleanupRejections === undefined
+          ? {}
+          : {
+              cleanupRejections: sameCleanup
+                ? primary.cleanupRejections
+                : [
+                    ...primary.cleanupRejections,
+                    ...(addedRejections ?? [
+                      { cause: undefined, cleanup, cleanupLeases },
+                    ]),
+                  ],
+            }),
         ...(mergedObservation === undefined
           ? {}
           : { partialObservation: mergedObservation }),
@@ -605,6 +653,12 @@ export const malformedArtifact = (
     { kind: "malformed", format, detail, ...located(offset, field) },
     options,
   );
+
+/** Bind the diagnostic used when bytes break a named format's rules. */
+export const malformedArtifactFor =
+  (format: string, label: string) =>
+  (detail: string, site?: ArtifactFormatSite): ArtifactReaderFailure =>
+    malformedArtifact(format, `${label} is malformed: ${detail}`, site);
 
 /**
  * The throwable for a failure a reader established. Bytes that came up short

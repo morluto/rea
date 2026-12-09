@@ -1,3 +1,6 @@
+import type { auditdLogMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
+import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
+import { AuditLogLines, auditLogFileSizeLimit } from "./auditLogLines.js";
 import { createHash } from "node:crypto";
 
 import { boundedList } from "../boundedList.js";
@@ -76,102 +79,15 @@ const RECORD_HEADER =
 /** `msg=audit(...)` can precede or follow `type=`; auditd always emits type first. */
 const AUDIT_REFERENCE = /audit\((\d+)\.(\d{1,3}):(\d+)\)/u;
 
-export interface AuditRecordDiagnostic {
-  /** 1-based source line, as counted by the reader. */
-  readonly line: number;
-  readonly reason: string;
-  /** Bounded excerpt of the offending text, never the whole record. */
-  readonly excerpt: string;
-  /** The excerpt's raw bytes, present only when they are not valid UTF-8. */
-  readonly excerpt_hex?: string;
-}
-
-export interface AuditEventTypeCount {
-  /** The label as UTF-8 text; lossy only when `type_hex` is present. */
-  readonly type: string;
-  /** The label's raw bytes, present only when they are not valid UTF-8. */
-  readonly type_hex?: string;
-  readonly count: number;
-}
-
-export interface AuditEventSummary {
-  /**
-   * `<node> <seconds>.<millis>:<serial>`, the identity records are joined on.
-   * The node part is the node's bytes with `%` and every byte outside printable
-   * ASCII percent-encoded, so distinct raw nodes never share an identity.
-   */
-  readonly event_id: string;
-  /**
-   * The `node=` host as UTF-8 text, or `null` when unqualified. Lossy only when
-   * `node_hex` is present.
-   */
-  readonly node: string | null;
-  /** The node's raw bytes, present only when they are not valid UTF-8. */
-  readonly node_hex?: string;
-  readonly event_seconds: number;
-  readonly event_millis: number;
-  readonly serial: number;
-  readonly record_count: number;
-  readonly record_types: readonly AuditEventTypeCount[];
-  /**
-   * Distinct `type=` labels not in `record_types` because the event held its
-   * per-event type cap, plus the labels the display list dropped. Each label's
-   * records are still counted in `record_count`.
-   */
-  readonly record_types_omitted: number;
-  /**
-   * False when more distinct labels passed the per-event cap than were retained,
-   * so `record_types_omitted` is a lower bound.
-   */
-  readonly record_types_omitted_exact: boolean;
-  readonly first_line: number;
-  readonly last_line: number;
-  /** Record types the event repeats with the same `item=` index. */
-  readonly duplicate_record_count: number;
-  /** A record for this event appeared after a later event started. */
-  readonly interleaved: boolean;
-}
+type AuditdLogMetadata = ReadonlySchemaOutput<typeof auditdLogMetadataSchema>;
+export type AuditRecordDiagnostic =
+  AuditdLogMetadata["malformed_lines"][number];
+export type AuditEventTypeCount =
+  AuditdLogMetadata["event_type_counts"][number];
+export type AuditEventSummary = AuditdLogMetadata["events"][number];
 
 export interface AuditdLogInventory {
-  readonly metadata: {
-    readonly kind: "auditd-log";
-    readonly line_count: number;
-    readonly record_count: number;
-    readonly event_count: number;
-    readonly event_type_counts: readonly AuditEventTypeCount[];
-    readonly malformed_line_count: number;
-    readonly malformed_lines: readonly AuditRecordDiagnostic[];
-    readonly omitted_malformed_lines: number;
-    readonly out_of_order_record_count: number;
-    readonly duplicate_record_count: number;
-    readonly interleaved_event_count: number;
-    readonly events: readonly AuditEventSummary[];
-    /**
-     * Events the sample does not list. Past the retained window events are
-     * counted without joining their records; `event_count_upper_bound` says
-     * whether that count, and therefore this difference, can over-count.
-     */
-    readonly omitted_events: number;
-    /**
-     * True when an event past the retained window was counted once per run of
-     * its records rather than once, so `event_count` (and `omitted_events`) may
-     * include repeats of an event already counted.
-     */
-    readonly event_count_upper_bound: boolean;
-    /**
-     * Always false. A tail run repeats an event whenever it rejoins one already
-     * counted, so no total past the window is a guaranteed minimum; the field
-     * remains in the contract so a caller can read both bounds unconditionally.
-     */
-    readonly event_count_lower_bound: boolean;
-    /**
-     * True when the tail held no identity for some records, so an event the
-     * total counted may have been counted before and the total says nothing
-     * about how many distinct events exist. Both bound flags stay false.
-     */
-    readonly event_count_identity_omitted: boolean;
-    readonly trailing_bytes: number;
-  };
+  readonly metadata: AuditdLogMetadata;
   readonly limitations: readonly string[];
 }
 
@@ -295,16 +211,7 @@ const failure = (message: string): RegionDecodeFailure => ({
  * out-of-order and interleaved writes are reported rather than silently
  * reordered into a tidy timeline.
  */
-class AuditdLogScanner {
-  readonly #fileBytes: number;
-  #pendingLine: Buffer[] = [];
-  // not-an-allowance: pending bytes of the line being assembled, bounded by a fixed line ceiling rather than charged from a resource budget.
-  #pendingBytes = 0;
-  // not-an-allowance: bytes of the line being assembled that were dropped after it overflowed the fixed line ceiling; only fed to the trailing-byte tally, never charged from a resource budget.
-  #pendingFlushedBytes = 0;
-  #lineNumber = 0;
-  // not-an-allowance: bytes of a final line that ended without a newline, a tally of what the file held rather than a budget.
-  #trailingBytes = 0;
+class AuditdLogScanner extends AuditLogLines {
   #recordCount = 0;
   // not-an-allowance: observed per-type record totals for the whole file; admitted at most AUDITD_RETAINED_TYPE_LIMIT distinct labels, which the scanner tallies rather than refuses.
   readonly #typeCounts = new Map<string, number>();
@@ -367,42 +274,19 @@ class AuditdLogScanner {
    */
   #orderingNodeOmitted = false;
   #lastEventKey: string | null = null;
-  #lineOverflow = false;
 
-  constructor(fileBytes: number) {
-    this.#fileBytes = fileBytes;
-  }
-
-  write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
-    const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-    let start = 0;
-    for (let index = 0; index < chunk.length; index += 1) {
-      if (chunk[index] !== 0x0a) continue;
-      this.#acceptSegment(bytes.subarray(start, index));
-      this.#finishLine();
-      start = index + 1;
-    }
-    if (start < bytes.length) this.#acceptSegment(bytes.subarray(start));
-    return ok(undefined);
+  constructor() {
+    super(MAX_RECORD_LINE_BYTES);
   }
 
   finish(): Result<AuditdLogInventory, RegionDecodeFailure> {
-    if (this.#pendingBytes > 0 || this.#pendingFlushedBytes > 0) {
-      this.#trailingBytes = this.#pendingBytes + this.#pendingFlushedBytes;
-      this.#finishLine();
-    }
-    if (this.#lineOverflow)
-      return err(
-        failure(
-          `the file declares ${String(this.#fileBytes)} bytes but more were supplied`,
-        ),
-      );
-    if (this.#lineNumber === 0)
+    this.finishPendingLine();
+    if (this.lineNumber === 0)
       return err(failure("file holds no audit records"));
     if (this.#recordCount === 0)
       return err(
         failure(
-          `${String(this.#lineNumber)} line(s) were read but none is an auditd record`,
+          `${String(this.lineNumber)} line(s) were read but none is an auditd record`,
         ),
       );
 
@@ -417,7 +301,7 @@ class AuditdLogScanner {
     return ok({
       metadata: {
         kind: "auditd-log",
-        line_count: this.#lineNumber,
+        line_count: this.lineNumber,
         record_count: this.#recordCount,
         event_count: this.#windowEventCount + this.#beyondWindowEventCount,
         // Past the window an event is counted once per run of its records, so a
@@ -442,7 +326,7 @@ class AuditdLogScanner {
         events,
         omitted_events:
           this.#windowEventCount + this.#beyondWindowEventCount - events.length,
-        trailing_bytes: this.#trailingBytes,
+        trailing_bytes: this.trailingBytes,
       },
       limitations,
     });
@@ -502,42 +386,15 @@ class AuditdLogScanner {
     return limitations;
   }
 
-  #acceptSegment(segment: Buffer): void {
-    if (this.#lineOverflow) {
-      this.#pendingFlushedBytes += segment.length;
-      return;
-    }
-    if (this.#pendingBytes + segment.length > MAX_RECORD_LINE_BYTES) {
-      this.#lineOverflow = true;
-      this.#pendingFlushedBytes = this.#pendingBytes + segment.length;
-      this.#pendingBytes = 0;
-      this.#pendingLine = [];
-      return;
-    }
-    if (segment.length > 0) this.#pendingLine.push(Buffer.from(segment));
-    this.#pendingBytes += segment.length;
+  protected override skipOversizedLine(): void {
+    this.#diagnose(
+      this.lineNumber,
+      `line exceeds the fixed ${String(MAX_RECORD_LINE_BYTES)}-byte record ceiling`,
+      "",
+    );
   }
 
-  #finishLine(): void {
-    this.#lineNumber += 1;
-    const lineBytes = Buffer.concat(this.#pendingLine);
-    this.#pendingBytes = 0;
-    this.#pendingFlushedBytes = 0;
-    this.#pendingLine = [];
-
-    if (this.#lineOverflow) {
-      this.#lineOverflow = false;
-      this.#diagnose(
-        this.#lineNumber,
-        `line exceeds the fixed ${String(MAX_RECORD_LINE_BYTES)}-byte record ceiling`,
-        "",
-      );
-      return;
-    }
-    this.#acceptLine(lineBytes);
-  }
-
-  #acceptLine(lineBytes: Buffer): void {
+  protected override acceptLine(lineBytes: Buffer): void {
     // The header is printable ASCII, so it must decode exactly: a lossy decode
     // maps different invalid bytes to the same U+FFFD and two distinct `node=`
     // or `type=` values would then share an identity. Decoding the header's raw
@@ -550,7 +407,7 @@ class AuditdLogScanner {
     if (match?.groups === undefined) {
       const reference = AUDIT_REFERENCE.exec(line);
       this.#diagnose(
-        this.#lineNumber,
+        this.lineNumber,
         reference === null
           ? "line is not a `type=… msg=audit(<sec>.<millis>:<serial>):` record"
           : "record header is malformed around its audit event identity",
@@ -566,7 +423,7 @@ class AuditdLogScanner {
     const type = match.groups["type"]!;
     if (![seconds, millis, serial].every(Number.isSafeInteger)) {
       this.#diagnose(
-        this.#lineNumber,
+        this.lineNumber,
         "audit event identity exceeds the safe integer range",
         line,
       );
@@ -644,8 +501,8 @@ class AuditdLogScanner {
         omittedTypeLabels: new Set(),
         omittedTypeLabelsSaturated: false,
         seenRecords: new Set(),
-        firstLine: this.#lineNumber,
-        lastLine: this.#lineNumber,
+        firstLine: this.lineNumber,
+        lastLine: this.lineNumber,
         duplicateCount: 0,
         interleaved: false,
       } satisfies PendingEvent);
@@ -683,7 +540,7 @@ class AuditdLogScanner {
     // record not tallied, because it repeats one already counted here.
     if (!duplicate) this.#tallyEventType(event, type);
     event.recordCount += 1;
-    event.lastLine = this.#lineNumber;
+    event.lastLine = this.lineNumber;
   }
 
   /**
@@ -790,12 +647,5 @@ export const hasAuditdLogRecord = (prefix: Uint8Array): boolean => {
 export const createAuditdLogDecoder = (
   fileBytes: number,
 ): Result<RegionDecoder<AuditdLogInventory>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= AUDITD_LOG_MAX_FILE_BYTES
-    ? ok(new AuditdLogScanner(fileBytes))
-    : err({
-        kind: "limit",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(AUDITD_LOG_MAX_FILE_BYTES)}-byte (4 GiB) ceiling`,
-        boundary: "file-size",
-      });
+  auditLogFileSizeLimit(fileBytes, AUDITD_LOG_MAX_FILE_BYTES) ??
+  ok(new AuditdLogScanner());

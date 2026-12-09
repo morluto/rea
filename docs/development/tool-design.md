@@ -109,6 +109,15 @@ both `source.kind: "retained-evidence"` and `view: {kind: "native", facet:
 Use the producer's handoff for other supported views rather than maintaining
 another supposedly exhaustive list in the shared consumer description.
 
+State prerequisites in the listing. A tool that acts on state an earlier call
+establishes, such as an open target, a resource-only session or a debugger
+session, says so in its advertised description and names the tool that
+establishes it. Derive that statement from the contract's availability
+declaration rather than writing it per tool, so the listing, `binary_session`
+availability and the refusal agree. A call made without the prerequisite gets
+recovery that names that tool, including when its arguments also fail
+validation; schema guidance alone sends the agent back to the wrong fix.
+
 Make an input refusal teach the rule it applies. Below the first level the
 compact profile keeps no refinement, `pattern`, `not` or description, so a
 nested rule reaches the agent only when a call is refused. Report the issue
@@ -172,6 +181,15 @@ target or operation. A selector that resolves to the wrong kind of object, such
 as an import slot passed where a procedure is expected, reports what it
 resolved to and names the operations that answer it on that provider.
 
+A fallback named in recovery must fit what the refusal observed and must
+accept the refused input. Name operations that accept any input of that kind,
+and qualify one that only suits some cases. For example, a raw machine-code
+load fits headerless firmware, not an unrecognized data container. Report the
+facts the refusal already read, such as size and leading bytes, so the
+fallback starts from them. Test that each named fallback accepts the refused
+input. When no tool can take the next step, say so rather than naming the
+closest one.
+
 For prerequisite failures, identify what the requested operation actually needs.
 A missing executable, a wrong path, an incompatible host or version, denied
 permission, and a download timeout need different repairs. Preserve the observed
@@ -188,6 +206,23 @@ Keep repair instructions with the contract that owns the failure, and preserve
 them through provider readiness, capability discovery, doctor and CLI/MCP output.
 An error description is not a repair instruction. Do not make each consumer
 guess the fix from diagnostic text or invent another list of prerequisites.
+
+When the repair is the person's decision, such as installing software,
+accepting a license or changing something outside REA, the recovery gives the
+agent what it needs to explain the choice in plain words: what the tool is,
+what setting it up installs, and the step to take. It tells the agent to ask
+the person before acting. The owning contract supplies that description, so it
+stays accurate. When no tool can run, also say what REA can still do without it.
+
+Make the producer state recovery and retry semantics, and make the error type
+require them. Each refusal carries its remediation and whether the unchanged
+request, a changed request or no retry can succeed; shared projection formats
+those facts for CLI and MCP but does not fill them in from a code table or
+default text. A typed limit refusal supplies them through its limit facts. A
+refusal that conforms to the input contract never falls back to schema
+guidance. When a field is optional, producers omit it and the default wins
+silently; a required field turns each missing recovery into a compile error
+at the producer that owns it.
 
 Keep recovery within the selected target, provider, project and authority. If
 another context could help, describe it as an explicit choice and state any
@@ -332,7 +367,9 @@ incompatible workflow roles are explicit failures; do not infer a substitute
 from ledger order, display names or the active target. A summary or inspection
 page has its own identity: consumers needing complete source facts use its
 `normalized_result.parent_evidence_id`, unless their contract explicitly accepts
-that view.
+that view. Name those producers in `resolveEvidenceRequest`'s
+`completeProducers`; the shared resolver then replaces a selected summary with
+its retained parent before format admission.
 
 New provider-owned source observations require a retention owner. Existing
 caller-owned inputs can also compose on a fixed port without a recorder;
@@ -862,6 +899,18 @@ relevant docs together. Verify converted advertised schemas and success,
 malformed, unavailable, cancellation, and partial outcomes through affected
 consumers. Real-engine claims require the matching provider lane; see
 [testing.md](testing.md).
+
+Test the schema clients receive. Schema parity tests run against the served
+listing, after compact presentation and dialect projection, not against a
+schema registered directly from the canonical contract. Root-level facts
+survive in the served schema or in generated guidance: patterns such as the
+absolute-path envelope, enum values, defaults, numeric and alignment bounds,
+cross-field rules and prerequisites. For each constrained canonical field, a
+value the handler rejects is either rejected by the served schema or named in
+the tool's advertised guidance. A refusal must not claim that arguments fail
+the advertised schema when the served schema accepts them. Nested rules the
+compact profile drops are taught by the refusal, as described in
+[descriptions](#write-descriptions-for-selection-and-a-valid-first-call).
 
 For fixed tuples in public contracts, use `src/domain/fixedTupleSchema.ts`:
 Zod's tuple projection omits implicit length bounds and Draft 2020-12 `items`,

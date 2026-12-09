@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 as sha } from "../../../tests/support/sha256.js";
 import { execFileSync } from "node:child_process";
 import { chmod, mkdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,9 +8,6 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import { directoryTreeDigest } from "../../domain/directoryTreeDigest.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { inventoryArtifact } from "./ArtifactInventory.js";
-
-const sha = (bytes: string | Buffer) =>
-  createHash("sha256").update(bytes).digest("hex");
 
 const inventory = async (
   path: string,

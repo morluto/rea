@@ -2,7 +2,7 @@ import { boundedList } from "../boundedList.js";
 import { z } from "zod";
 
 import { runtimeFile } from "./runtimeFiles.js";
-import { namedInTitles } from "./stateRoles.js";
+import { namedInTitles, relativeHomePath } from "./stateRoles.js";
 
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/u);
 const milliseconds = z.int().min(0);
@@ -126,8 +126,7 @@ export const checkpointTaken = (
   selectedPaths: readonly string[] = [],
   titles: readonly string[] = [],
 ): Extract<DesktopCaptureEvent, { kind: "checkpoint" }> => {
-  const relative = (path: string) =>
-    path.startsWith(`${home}/`) ? path.slice(home.length + 1) : path;
+  const relative = (path: string) => relativeHomePath(path, home) ?? path;
   const rank = (change: DesktopStateChange): number => {
     if (namedInTitles(change.path, home, titles)) return 0;
     if (selectedPaths.includes(change.path)) return 1;
@@ -229,6 +228,10 @@ const packageFileSchema = z.strictObject({
   /** Each Depends entry as the file declares it, alternatives and version constraints included. */
   depends: z.array(z.string()),
   pre_depends: z.array(z.string()),
+  /** The installed packages that provided each dependency the host had no package of, by the dependency's name; absent when dpkg-query did not say, and from captures written before it was recorded. */
+  dependency_providers: z.record(z.string(), z.array(z.string())).optional(),
+  /** Why the providers of the dependencies are unknown. */
+  dependency_providers_reason: z.string().optional(),
 });
 export type DesktopPackageFile = z.infer<typeof packageFileSchema>;
 

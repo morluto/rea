@@ -902,14 +902,18 @@ it.skipIf(process.platform === "win32")(
         reason: "cancelled",
         userCategory: "cancelled",
       });
-      await expect(access(firstAttempt.root)).rejects.toThrow();
+      await expect(access(firstAttempt.root)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
 
       await reader.prepare();
       const retry = await waitForCompileState(fakeCompiler.statePath);
       expect(retry).toMatchObject({ calls: 2 });
       await expect(access(retry.output)).resolves.toBeUndefined();
       await reader.close();
-      await expect(access(retry.root)).rejects.toThrow();
+      await expect(access(retry.root)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     } finally {
       if (!controller.signal.aborted) controller.abort();
       await compilation;
@@ -999,7 +1003,9 @@ it.skipIf(process.platform === "win32")(
       await reader.close();
       // A job that outlived the compiler would recreate the root by now.
       await new Promise((resolve) => setTimeout(resolve, 600));
-      await expect(access(state.root)).rejects.toThrow();
+      await expect(access(state.root)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     } finally {
       if (!controller.signal.aborted) controller.abort();
       await preparation;
@@ -1061,7 +1067,9 @@ it.skipIf(process.platform === "win32").each(["first", "second"] as const)(
       if (outcome.state !== "fulfilled") throw outcome.cause;
       expect(outcome.value).toBe(state.output);
       await reader.close();
-      await expect(access(state.root)).rejects.toThrow();
+      await expect(access(state.root)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     } finally {
       if (!firstController.signal.aborted) firstController.abort();
       if (!secondController.signal.aborted) secondController.abort();
@@ -1101,7 +1109,13 @@ it
       const outcome = await preparation;
       expect(outcome.state).toBe("rejected");
       if (retry === "reader-close") {
-        await expect(reader.close()).rejects.toThrow();
+        await expect(reader.close()).rejects.toMatchObject({
+          providerId: "process-ownership",
+          diagnostics: {
+            reason:
+              "The Darwin ownership helper root remains owned until removal succeeds.",
+          },
+        });
         await chmod(state.root, 0o700);
         await reader.close();
       } else {
@@ -1113,7 +1127,13 @@ it
         const failure = outcome.cause;
         expect(failure.cleanupOwner).toBeDefined();
         expect(failure.cleanupFailure?.cleanupIncomplete).toBe(true);
-        await expect(failure.cleanupOwner?.close()).rejects.toThrow();
+        await expect(failure.cleanupOwner?.close()).rejects.toMatchObject({
+          providerId: "process-ownership",
+          diagnostics: {
+            reason:
+              "The Darwin ownership helper root remains owned until removal succeeds.",
+          },
+        });
         await chmod(state.root, 0o700);
         await failure.cleanupOwner?.close();
         expect(failure.cleanupFailure?.cleanupIncomplete).toBe(false);
@@ -1129,7 +1149,9 @@ it
           throw new Error("Expected producer-owned inspection cancellation");
         expect(cancelled.reason).toBe(reason);
       }
-      await expect(access(state.root)).rejects.toThrow();
+      await expect(access(state.root)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     } finally {
       if (!controller.signal.aborted) controller.abort();
       await preparation;
@@ -1168,7 +1190,9 @@ it.skipIf(process.platform === "win32")(
         throw new Error("Expected producer-owned inspection cancellation");
       // Closing the reader is owner-initiated, so it carries the typed reason.
       expect(outcome.cause.reason).toBe(OwnerCancellation.ownerClosed);
-      await expect(access(state.root)).rejects.toThrow();
+      await expect(access(state.root)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
       await expect(reader.prepare()).rejects.toMatchObject({
         _tag: "ProcessAdmissionError",
         code: "reader_closed",
@@ -1224,7 +1248,9 @@ it.skipIf(process.platform === "win32")(
         error: { _tag: "AnalysisCancelledError" },
       });
       expect(launchSpy).not.toHaveBeenCalled();
-      await expect(access(compileState.root)).rejects.toThrow();
+      await expect(access(compileState.root)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     } finally {
       if (!controller.signal.aborted) controller.abort();
       if (captureOutcome !== undefined) await captureOutcome;
@@ -1283,7 +1309,9 @@ it.skipIf(process.platform === "win32").each(["baseline", "tokens"] as const)(
       await baseline;
       await host.close?.();
       if (helperRoot !== undefined)
-        await expect(access(helperRoot)).rejects.toThrow();
+        await expect(access(helperRoot)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
     }
   },
 );
@@ -1579,7 +1607,7 @@ it.skipIf(!onDarwin)(
         const entry = (await host.listProcesses()).find(
           ({ pid }) => pid === titleMutated.pid,
         );
-        return entry !== undefined && /^npm run check/u.test(entry.command)
+        return entry !== undefined && entry.command.startsWith("npm run check")
           ? entry.command
           : undefined;
       });
