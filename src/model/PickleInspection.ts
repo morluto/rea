@@ -1,3 +1,4 @@
+import { incrementCount } from "../domain/valueCounts.js";
 import { boundedList } from "../domain/boundedList.js";
 import { escapeJsonPointerToken } from "../domain/jsonPointer.js";
 import type {
@@ -575,6 +576,8 @@ export const tensorRows = (
   storages: ReadonlyMap<string, PytorchStorage>,
   budget: ModelReportBudget,
 ): { rows: ModelTensor[]; unnamed: number } => {
+  let unnamed = 0;
+  const countsByName = new Map<string, number>();
   const rows: ModelTensor[] = tensors.map(({ tensor, path }, index) => {
     const storage = storages.get(tensor.storage.key)!;
     const known = storageType(storage.storage_type);
@@ -638,6 +641,8 @@ export const tensorRows = (
         : safe(tensor.storageOffset * itemsize, "tensor offset");
     const name = path?.join(".") ?? `#${String(index)}`;
     budget.charge(256 + 2 * name.length + 24 * tensor.shape.length);
+    incrementCount(countsByName, name);
+    if (path === undefined) unnamed++;
     return {
       index,
       name,
@@ -663,18 +668,9 @@ export const tensorRows = (
           : `/${path.map(escapeJsonPointerToken).join("/")}`,
     };
   });
-  // Names identify rows; a key path that collides with another row is not
-  // unambiguous. One pass: names used once are kept, colliding rows take
-  // their `#index` fallback unless that name is already kept or assigned.
-  let unnamed = rows.filter((row) => row.json_pointer === null).length;
-  const countsByName = new Map<string, number>();
-  for (const row of rows)
-    countsByName.set(row.name, (countsByName.get(row.name) ?? 0) + 1);
-  const used = new Set(
-    rows
-      .filter((row) => (countsByName.get(row.name) ?? 0) === 1)
-      .map((row) => row.name),
-  );
+  // Keep names used once; colliding paths take a free #index fallback.
+  const used = new Set<string>();
+  for (const [name, count] of countsByName) if (count === 1) used.add(name);
   for (const row of rows) {
     if (row.json_pointer === null || (countsByName.get(row.name) ?? 0) === 1)
       continue;
