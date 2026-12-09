@@ -100,7 +100,9 @@ const artifact = <
   description: string,
   inputSchema: Schema,
   retainedSummary?: ToolContract["retainedSummary"],
-  requiresActiveTarget = true,
+  // `inspect_artifact` reads its `path`, else the open target: whether it
+  // needs a target depends on the request, so it declares none.
+  prerequisite: "active-target" | "request-dependent" = "active-target",
 ) => {
   const outputSchema = requireOutputSchema(artifactOutputSchemas, name);
   return {
@@ -109,7 +111,9 @@ const artifact = <
     description,
     kind: "artifact-provider",
     cli: true,
-    requiresActiveTarget,
+    ...(prerequisite === "active-target"
+      ? { availability: "active-target" as const }
+      : {}),
     ...(retainedSummary === undefined ? {} : { retainedSummary }),
     inputSchema,
     outputSchema,
@@ -130,7 +134,7 @@ export const ARTIFACT_TOOL_CONTRACTS = [
     "Inventory an archive, app package, directory, firmware container or supported packaged executable without running it: the path given, else the open target. A directory's subject is its content-addressed root digest; a walk a limit stops is partial and has none. Returns nested content-addressed inventory Evidence with integrity observations, unexplored branches and next probes. Default complete returns the full graph; detail summary retains it for inspect_analysis_view kind inventory using parent_evidence_id, exact paths/IDs, path globs, size order, fields and paging. Summary changes delivery, not inventory coverage. Bun/Node SEA/Deno carriers expose stored modules/assets and recorded metadata; opaque bytecode and npm snapshots are not decoded. Local Evidence can include environment-file values and certificate bytes. iNES and NES 2.0 add file-region/reconstruction facts, not mapper execution. Integrity mismatches fail unless record-and-continue explicitly retains untrusted contradictions. Supported macOS DMGs are mounted read-only. Use extract_artifact to materialize regular contents; DMGs instead need a caller-managed read-only mount.",
     artifactInspectionInputSchema,
     { evidenceParameters: "preserve-detail" },
-    false,
+    "request-dependent",
   ),
   artifact(
     "extract_artifact",

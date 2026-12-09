@@ -56,6 +56,8 @@ export interface BunFixtureModule {
   readonly moduleFormat?: number;
   readonly side?: number;
   readonly contentsPointer?: BunStringPointer;
+  /** Point this module's bytecode into another module's stored bytecode, from `skip` to its end (a Bun linked bytecode payload). */
+  readonly bytecodeWithin?: { readonly module: number; readonly skip: number };
 }
 
 /** Build the graph payload: data, Offsets, and the Bun trailer. No length prefix. */
@@ -106,10 +108,19 @@ export const bunModuleGraphPayload = (input: {
       (index + 1) * recordBytes,
     );
     const contents = row.module.contentsPointer ?? row.contents;
+    const within = row.module.bytecodeWithin;
+    const host = within === undefined ? undefined : placed[within.module];
+    const bytecode =
+      within === undefined || host === undefined
+        ? row.bytecode
+        : {
+            offset: host.bytecode.offset + within.skip,
+            length: host.bytecode.length - within.skip,
+          };
     writePointer(record, 0, row.name);
     writePointer(record, 8, contents);
     writePointer(record, 16, row.sourcemap);
-    writePointer(record, 24, row.bytecode);
+    writePointer(record, 24, bytecode);
     const metadataAt = recordBytes === RECORD_BYTES_1_3_9 ? 48 : 32;
     if (recordBytes === RECORD_BYTES_1_3_9) {
       writePointer(record, 32, row.moduleInfo);

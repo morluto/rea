@@ -75,43 +75,34 @@ export const protobufViewRequestSchema = z.discriminatedUnion("collection", [
     fields: z.array(fieldRow.keyof()).optional(),
   }),
 ]);
+const embeddedRowFields = new Set(["frames", "fields", "pointer"]);
+const optInRowFields = new Set(["text", "schema_value", "schema_enum_values"]);
+
+const requiredBodyFields = {
+  record_ordinal: true,
+  body_pointer: true,
+  body_sha256: true,
+  body_status: true,
+  offset_basis: true,
+} as const;
+const mandatoryFields = {
+  bodies: requiredBodyFields,
+  frames: { ...requiredBodyFields, index: true, offset: true },
+  fields: {
+    ...requiredBodyFields,
+    index: true,
+    frame_index: true,
+    field_id: true,
+    parent_field_id: true,
+    offset: true,
+    payload_offset: true,
+    payload_bytes: true,
+  },
+} as const;
 export const protobufViewItemsSchema = z.union([
-  z.array(
-    bodyRow.partial().required({
-      record_ordinal: true,
-      body_pointer: true,
-      body_sha256: true,
-      body_status: true,
-      offset_basis: true,
-    }),
-  ),
-  z.array(
-    frameRow.partial().required({
-      record_ordinal: true,
-      body_pointer: true,
-      body_sha256: true,
-      body_status: true,
-      offset_basis: true,
-      index: true,
-      offset: true,
-    }),
-  ),
-  z.array(
-    fieldRow.partial().required({
-      record_ordinal: true,
-      body_pointer: true,
-      body_sha256: true,
-      body_status: true,
-      offset_basis: true,
-      index: true,
-      frame_index: true,
-      field_id: true,
-      parent_field_id: true,
-      offset: true,
-      payload_offset: true,
-      payload_bytes: true,
-    }),
-  ),
+  z.array(bodyRow.partial().required(mandatoryFields.bodies)),
+  z.array(frameRow.partial().required(mandatoryFields.frames)),
+  z.array(fieldRow.partial().required(mandatoryFields.fields)),
 ]);
 export const protobufViewContextSchema = z.strictObject({
   source_status: coverageStatusSchema,
@@ -135,19 +126,14 @@ const fieldSelection = (
   view: Extract<Request, { collection: "fields" }>,
   reusable: boolean,
 ): FieldSelection | undefined => {
-  if (
-    view.frame_indices === undefined &&
-    view.field_ids === undefined &&
-    view.field_numbers === undefined &&
-    view.schema_names === undefined
-  )
-    return undefined;
-  const key = JSON.stringify([
+  const selectors = [
     view.frame_indices,
     view.field_ids,
     view.field_numbers,
     view.schema_names,
-  ]);
+  ];
+  if (selectors.every((value) => value === undefined)) return undefined;
+  const key = JSON.stringify(selectors);
   const cached = reusable ? fieldQueries.get(report) : undefined;
   if (cached?.key === key) return cached;
   // Selector strings must fit within one 8-byte reference per retained field.
@@ -214,9 +200,9 @@ export const projectProtobufCapturePage = <
   const ordinals = filterSet(view.record_ordinals);
   const pointers = filterSet(view.body_pointers);
   const frames =
-    "frame_indices" in view && view.frame_indices !== undefined
-      ? new Set(view.frame_indices)
-      : undefined;
+    view.collection === "frames" ? filterSet(view.frame_indices) : undefined;
+  const mandatory = Object.keys(mandatoryFields[view.collection]);
+  const fields = view.fields;
   let total = 0;
   const items: Record<string, unknown>[] = [];
   const envelope = {
@@ -273,39 +259,6 @@ export const projectProtobufCapturePage = <
               field_count: decoding.fields.length,
             }
           : source;
-      const mandatory = [
-        "record_ordinal",
-        "body_pointer",
-        "body_sha256",
-        "body_status",
-        "offset_basis",
-        ...(view.collection === "fields"
-          ? [
-              "index",
-              "frame_index",
-              "field_id",
-              "parent_field_id",
-              "offset",
-              "payload_offset",
-              "payload_bytes",
-            ]
-          : view.collection === "frames"
-            ? ["index", "offset"]
-            : []),
-      ];
-      const keys =
-        view.fields ??
-        Object.keys(row).filter(
-          (key) =>
-            ![
-              "frames",
-              "fields",
-              "pointer",
-              "text",
-              "schema_value",
-              "schema_enum_values",
-            ].includes(key),
-        );
       const projected: Record<string, unknown> = {
         record_ordinal: recordOrdinal,
         body_pointer: decoding.pointer,
@@ -313,10 +266,11 @@ export const projectProtobufCapturePage = <
         body_status: decoding.status,
         offset_basis: decoding.offset_basis,
       };
-      for (const key of keys)
+      for (const key of fields ?? Object.keys(row))
         if (
-          Object.hasOwn(row, key) &&
-          !["frames", "fields", "pointer"].includes(key)
+          !embeddedRowFields.has(key) &&
+          (fields != null || !optInRowFields.has(key)) &&
+          Object.hasOwn(row, key)
         )
           projected[key] = row[key];
       for (const key of mandatory)

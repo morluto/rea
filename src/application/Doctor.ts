@@ -76,12 +76,10 @@ import {
   copyableProviderRegistrationSettings,
   registrationSpelledSettings,
 } from "./SetupRegistrationEnvironment.js";
-import {
-  collectDoctorDiagnostics,
-  doctorHealthy,
-} from "./DoctorDiagnostics.js";
+import { collectDoctorDiagnostics } from "./DoctorDiagnostics.js";
 import {
   clientRegistrationCheck,
+  doctorHealthy,
   normalizeDoctorScope,
   scopeDoctorChecks,
   type DoctorScopeReport,
@@ -172,11 +170,14 @@ export interface DoctorHost {
 export type DoctorProviderProbeHost = Pick<
   DoctorHost,
   | "platform"
+  | "architecture"
   | "homeDirectory"
   | "configuredHopperPath"
   | "nativeConfiguration"
   | "configuredIlspyCmdPath"
   | "executable"
+  | "macosVersion"
+  | "linuxDistribution"
   | "inspectLinuxHopper"
   | "linuxDemoRuntimeCheck"
   | "brewHopperPath"
@@ -1003,7 +1004,13 @@ export const systemDoctorHost = (
     const probeCommandEnvironment = { env: probeEnvironment };
     return {
       platform,
+      architecture,
       homeDirectory: probeHome,
+      // The platform facts are host-scoped, not environment-scoped: a selected
+      // client's environment changes paths and settings, not the machine.
+      macosVersion: () =>
+        readMacosVersion(hostExecFileOutput, commandEnvironment),
+      linuxDistribution: () => readLinuxDistribution(architecture),
       ...(probeEnvironment.HOPPER_LAUNCHER_PATH === undefined
         ? {}
         : { configuredHopperPath: probeEnvironment.HOPPER_LAUNCHER_PATH }),
@@ -1089,11 +1096,7 @@ export const systemDoctorHost = (
   const host: DoctorHost = {
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...terminalProbeHost,
-    architecture,
     runtime: javaScriptRuntime(process.versions),
-    macosVersion: () =>
-      readMacosVersion(hostExecFileOutput, commandEnvironment),
-    linuxDistribution: () => readLinuxDistribution(architecture),
     async inspectTarget(path) {
       const { parseBinaryTarget } = await import("./BinaryTargetResolver.js");
       const result = await parseBinaryTarget(path, {

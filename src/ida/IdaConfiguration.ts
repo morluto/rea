@@ -1,3 +1,4 @@
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { readProviderRegistration } from "../providers/ReadProviderRegistration.js";
 import { isAbsolute } from "node:path";
@@ -250,3 +251,9 @@ export const idaConfigurationError = (
     ...(cause === undefined ? {} : { cause }),
     settings: [{ setting: "REA_IDA_MCP_CONFIG", constraint }],
   });
+
+/** Remediation when no IDA registration is selected: what IDA is, then how. */
+export const IDA_NOT_CONFIGURED_REMEDIATION = toolSetupRemediation(
+  "ida",
+  "Set REA_IDA_MCP_CONFIG to your upstream IDA MCP registration JSON; see docs/providers/ida-provider.md.",
+);

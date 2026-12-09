@@ -77,7 +77,15 @@ it("keeps a failed start whose teardown is unconfirmed, so close and shutdown ca
   ).toBe(false);
   await rm(down);
   await computers.closeAll();
-  expect(await computers.close(id)).toMatchObject({ ok: false });
+  // closeAll released the owner, so the id is now unknown, not still retained.
+  expect(await computers.close(id)).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisInputError",
+      cleanupIncomplete: false,
+      cleanupResources: [],
+    },
+  });
   expect(await runner.notes("teardowns.jsonl")).toHaveLength(1);
 });
 

@@ -101,7 +101,7 @@ it("refuses a wxapkg member table above artifact_limits.wxapkg.table_bytes and a
   expect(reply.isError, JSON.stringify(reply)).toBe(true);
   const { error } = parseMcpToolError(reply);
   expect(error).toMatchObject({
-    retryable: true,
+    retryable: false,
     details: {
       reader_limit: {
         parameter: "artifact_limits.wxapkg.table_bytes",

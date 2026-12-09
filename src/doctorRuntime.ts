@@ -52,6 +52,7 @@ import {
   type ProjectConfigurationReadOptions,
 } from "./application/ClientConfigurationFiles.js";
 import { mastracodeMcpDisabled } from "./application/MastraCodeSettings.js";
+import { vibeMcpEnvDisabled } from "./application/VibeClientSettings.js";
 import { clientRegistrationEnvironmentDetails } from "./application/ClientRegistrationEnvironment.js";
 import {
   mergeEnvironmentOverrides,
@@ -117,7 +118,9 @@ const selectedRegistrationEnvironment = async (
   // Host diagnostics use the terminal when the client supplies no active overlay.
   if (
     client.format === "unsupported" ||
-    (client.name === "mastracode" && mastracodeMcpDisabled(processEnvironment))
+    (client.name === "mastracode" &&
+      mastracodeMcpDisabled(processEnvironment)) ||
+    (client.name === "vibe" && vibeMcpEnvDisabled(processEnvironment))
   )
     return undefined;
   const project = await resolveClientProjectConfiguration(
@@ -235,6 +238,12 @@ const readSelectedRegistration = async (
     return { unavailable: "unreadable" };
   }
   if (configuration.value.document === undefined) return undefined;
+  if (client.name === "vibe") {
+    const enabled = configuration.value.document.document.enable_mcp;
+    if (enabled === false) return undefined;
+    if (enabled !== undefined && typeof enabled !== "boolean")
+      return { unavailable: "unreadable" };
+  }
   if (hasProjectRegistrationContribution(configuration.value))
     return { unavailable: "project_scope" };
   const details = clientRegistrationEnvironmentDetails(

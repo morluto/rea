@@ -495,8 +495,8 @@ Each category says which selected file is at fault:
 - **conflict**: both files parsed but do not agree. They may come from
   different builds, either file may be damaged, or the binary's registration
   layout may be outside coverage; nothing establishes which. The refusal has
-  code `input_conflict`, `details.failure_kind` `conflict`, `retry`
-  `after_change` and no `recovery`. `details.inputs` lists both files as
+  code `input_conflict`, `details.failure_kind` `conflict`, `retry_class`
+  `change_first` and no `recovery`. `details.inputs` lists both files as
   `{ field, path }`: `path` for the metadata and `binary_path` for the binary
   (`binary` in the CLI, after its `--binary` option). `details.path` names
   the metadata. Neither file is called malformed; select a pair from the same

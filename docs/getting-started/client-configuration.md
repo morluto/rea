@@ -164,6 +164,35 @@ does not repair a client's naming behavior or infer permission drift from an
 unfamiliar prefix. The unavailable fork reported in
 [#5512](https://github.com/morluto/rea/issues/5512) has not been reverified.
 
+<a id="client-tool-limits"></a>
+
+## Clients with tool limits
+
+REA offers many tools by default (the
+[generated catalog](../reference/mcp-contracts.md#generated-catalog) has the
+count). Some apps limit how many tools a model can see at once:
+
+- **VS Code (Copilot):** a chat request can include at most 128. Above that,
+  VS Code groups tools into virtual tools that the model opens when it needs them
+  ([VS Code docs](https://code.visualstudio.com/docs/agents/run/tools)).
+- **Codex:** no tool-count limit. Codex can hide MCP tools behind its tool search
+  until the model asks for them, and `enabled_tools` or `disabled_tools` in its
+  config choose which REA tools it keeps
+  ([Codex MCP docs](https://developers.openai.com/codex/mcp)).
+- **Cline:** no tool-count limit; it offers every tool of each enabled server
+  ([Cline source](https://github.com/cline/cline)).
+- **Windsurf (Devin Desktop):** at most 100 in total across all servers. Turn
+  individual tools on or off on each server's settings page
+  ([Windsurf docs](https://docs.windsurf.com/windsurf/cascade/mcp)).
+
+If your app limits tools, or answers get worse with many tools, give REA fewer
+tools. Either rerun setup with only the tool families you need, for example
+`rea setup --client <id> --tool-families electron,javascript-runtime`
+(this sets `REA_MCP_TOOL_FAMILIES`; see
+[tool family scope](../reference/mcp-contracts.md#tool-family-advertising-scope)),
+or use a [hot/cold catalog](#hotcold-catalogs) if your app refreshes its tool
+list. You can also ask your agent to do this for you.
+
 <a id="hotcold-catalogs"></a>
 
 ## Hot/cold catalogs
@@ -1163,6 +1192,48 @@ the [CLI guide](cli.md). Kilo also reads its legacy extension MCP files
 `.kilocode/mcp.json` and `.kilo/mcp.json`) at the lowest precedence, below any
 `kilo.json` layer. REA neither inspects nor removes them, so a `rea` entry added
 there by hand stays in effect after uninstall.
+
+## Mistral Vibe CLI
+
+For [Mistral Vibe CLI](https://docs.mistral.ai/vibe/code/cli/mcp-servers),
+`rea setup --client vibe` writes a named `[[mcp_servers]]` stdio entry (`name = "rea"`,
+`transport = "stdio"`, `command`, `args`, and `[mcp_servers.env]` when provider
+overrides are set) into `~/.vibe/config.toml`, or `$VIBE_HOME/config.toml` when
+`VIBE_HOME` is set. Leading `~` in `VIBE_HOME` expands to the user's home; a
+relative or Windows drive-less `VIBE_HOME` depends on Vibe's working directory
+and is refused until made absolute.
+
+Setup and `rea uninstall` preserve sibling `[[mcp_servers]]` entries (including
+nested tables such as `[mcp_servers.env]` and `[mcp_servers.auth]`), unrelated
+TOML settings, and comments. Re-running setup keeps a single REA entry. A
+user-owned `name = "rea"` entry (or duplicate `rea` rows where any entry is not
+REA-owned) is reported as a collision and left unchanged. Malformed TOML or a
+non-array `mcp_servers` value blocks setup and uninstall before any write.
+
+If `rea` is on `PATH`, Vibe's manual registration command is:
+
+```bash
+vibe mcp add rea --transport stdio --command rea --arg mcp
+```
+
+Mistral Vibe CLI's `enable_mcp = false` setting blocks MCP tools and native
+registration commands. When `enable_mcp = false` appears in `config.toml` or
+`VIBE_ENABLE_MCP` is set to a falsy value (`0`, `false`, `f`, `n`, `no`, `off`),
+setup refuses to report a usable registration and `rea doctor --client vibe`
+reports why MCP is unavailable. A non-boolean `enable_mcp` value is reported as
+malformed. Setup edits only the user-level `config.toml`; project-level
+`.vibe/config.toml` overrides and remote organization/workspace admin
+configurations (cached by Vibe in `managed_config_cache.json`) are outside
+setup's scope and are not verified offline unless reflected in `config.toml`.
+
+Vibe discovers user skills from `~/.agents/skills` (as well as `~/.vibe/skills`),
+so setup uses the shared `~/.agents/skills` destination instead of writing a
+second copy. Disposable-profile TOML round trips, collisions, malformed files,
+and `enable_mcp = false` checks are covered by REA's tests. With Mistral Vibe
+3.2.0 on Linux, Vibe's configuration schema loaded this registration and its
+MCP integration discovered REA's tools over stdio; after `vibe mcp add`
+rewrote the file, setup left it unchanged and `rea uninstall` removed only the
+REA entry. Other Vibe releases and platforms are unverified.
 
 ## WorkBuddy
 

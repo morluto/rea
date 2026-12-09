@@ -6,12 +6,15 @@ import type { BinaryHardeningService } from "../application/binaryDiagnostics/Bi
 import type { ByteEntropyService } from "../application/binaryDiagnostics/ByteEntropyService.js";
 import type { DevicetreeService } from "../application/binaryDiagnostics/DevicetreeService.js";
 import type { EspNvsService } from "../application/binaryDiagnostics/EspNvsService.js";
+import type { FirmwareMmioService } from "../application/binaryDiagnostics/FirmwareMmioService.js";
 import type { FirmwareVectorTableService } from "../application/binaryDiagnostics/FirmwareVectorTableService.js";
 import type { DwarfUnitsService } from "../application/binaryDiagnostics/DwarfUnitsService.js";
+import type { NativeToolchainService } from "../application/binaryDiagnostics/NativeToolchainService.js";
 import type { ElfDebugLinkService } from "../application/binaryDiagnostics/ElfDebugLinkService.js";
 import type { ElfDependenciesService } from "../application/binaryDiagnostics/ElfDependenciesService.js";
 import type { ElfNotesService } from "../application/binaryDiagnostics/ElfNotesService.js";
 import type { ElfUnwindRangesService } from "../application/binaryDiagnostics/ElfUnwindRangesService.js";
+import type { FirmwareArchitectureCandidatesService } from "../application/binaryDiagnostics/FirmwareArchitectureCandidatesService.js";
 import type { KernelBuildConfigService } from "../application/binaryDiagnostics/KernelBuildConfigService.js";
 import type { KernelModuleService } from "../application/binaryDiagnostics/KernelModuleService.js";
 import type { LabviewArtifactService } from "../application/labview/LabviewArtifactService.js";
@@ -25,6 +28,7 @@ import type { PeUnwindRangesService } from "../application/binaryDiagnostics/PeU
 import type { PeOverlayService } from "../application/binaryDiagnostics/PeOverlayService.js";
 import type { PeResourcesService } from "../application/binaryDiagnostics/PeResourcesService.js";
 import type { RecordedCrashService } from "../application/binaryDiagnostics/RecordedCrashService.js";
+import type { UniffiLibraryService } from "../application/binaryDiagnostics/UniffiLibraryService.js";
 import type { WindowsShortcutService } from "../application/binaryDiagnostics/WindowsShortcutService.js";
 import type { DebPackageService } from "../application/deb/DebPackageService.js";
 import type { BeamService } from "../application/erlang/BeamService.js";
@@ -38,6 +42,9 @@ import type { ModelArtifactService } from "../application/model/ModelArtifactSer
 import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.js";
 import type { OciImageLayoutService } from "../application/oci/OciImageLayoutService.js";
 import type { PythonPycService } from "../application/python/PythonPycService.js";
+import type { BamlService } from "../application/managed/BamlService.js";
+import type { ProtobufDescriptorsService } from "../application/managed/ProtobufDescriptorsService.js";
+import type { ManagedFeatureInventoryService } from "../application/managed/ManagedFeatureInventoryService.js";
 import type { ReleaseExposureService } from "../application/releaseExposure/ReleaseExposureService.js";
 import type { RustBinaryService } from "../application/rust/RustBinaryService.js";
 import type { SqliteDatabaseService } from "../application/sqlite/SqliteDatabaseService.js";
@@ -48,11 +55,24 @@ import type { YaraMatchesService } from "../application/yara/YaraMatchesService.
 import { compareWasmInterfaces } from "../application/wasm/WasmInterfaceComparisonService.js";
 import { ok } from "../domain/result.js";
 import type { ContractToolBindings } from "./contractToolBindings.js";
+import type { RetainedSummaryOperation } from "./contractToolHandler.js";
 
 type Bind<Service> = (
   service: Service,
   retention: AnalysisViewRetention,
 ) => ContractToolBindings;
+
+type ApplicationSummary = Extract<
+  RetainedSummaryOperation<unknown>,
+  { readonly admission: "application" }
+>;
+
+const applicationSummary = (service: {
+  readonly inspect: ApplicationSummary["summary"];
+}): ApplicationSummary => ({
+  admission: "application",
+  summary: (input, options) => service.inspect(input, options),
+});
 
 /**
  * MCP bindings for offline single-artifact inspection services (binary
@@ -66,28 +86,19 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
     },
   })) satisfies Bind<ByteEntropyService>,
   peResources: ((service) => ({
-    inspect_pe_resources: {
-      admission: "application",
-      run: (input, options) => service.inspect(input, options),
-    },
+    inspect_pe_resources: applicationSummary(service),
   })) satisfies Bind<PeResourcesService>,
+  uniffiLibrary: ((service) => ({
+    inspect_uniffi_library: applicationSummary(service),
+  })) satisfies Bind<UniffiLibraryService>,
   labviewArtifact: ((service) => ({
-    inspect_labview_artifact: {
-      admission: "application",
-      summary: (input, options) => service.inspect(input, options),
-    },
+    inspect_labview_artifact: applicationSummary(service),
   })) satisfies Bind<LabviewArtifactService>,
   nativeExports: ((service) => ({
-    inspect_native_exports: {
-      admission: "application",
-      summary: (input, options) => service.inspect(input, options),
-    },
+    inspect_native_exports: applicationSummary(service),
   })) satisfies Bind<NativeExportsService>,
   devicetree: ((service) => ({
-    inspect_devicetree: {
-      admission: "application",
-      summary: (input, options) => service.inspect(input, options),
-    },
+    inspect_devicetree: applicationSummary(service),
   })) satisfies Bind<DevicetreeService>,
   elfNotes: ((service) => ({
     inspect_elf_notes: {
@@ -176,7 +187,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   peImports: ((service) => ({
     inspect_pe_imports: {
       admission: "sdk",
-      run: (input, options) => service.inspect(input, options),
+      summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeImportsService>,
   windowsShortcut: ((service) => ({
@@ -185,6 +196,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<WindowsShortcutService>,
+  firmwareArchitectureCandidates: ((service) => ({
+    inspect_firmware_architecture_candidates: {
+      admission: "application",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<FirmwareArchitectureCandidatesService>,
   recordedCrash: ((service) => ({
     inspect_recorded_crash: {
       admission: "application",
@@ -192,10 +209,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
     },
   })) satisfies Bind<RecordedCrashService>,
   desktopApplication: ((service) => ({
-    inspect_desktop_application: {
-      admission: "application",
-      summary: (input, options) => service.inspect(input, options),
-    },
+    inspect_desktop_application: applicationSummary(service),
   })) satisfies Bind<DesktopApplicationService>,
   modelArtifact: ((service, retention) => ({
     inspect_model_artifact: {
@@ -210,10 +224,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
     },
   })) satisfies Bind<GpuCodeObjectsService>,
   evmInterface: ((service) => ({
-    inspect_evm_interface: {
-      admission: "application",
-      summary: (input, options) => service.inspect(input, options),
-    },
+    inspect_evm_interface: applicationSummary(service),
   })) satisfies Bind<EvmInterfaceService>,
   goBinary: ((service, retention) => ({
     inspect_go_binary: {
@@ -234,28 +245,16 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
     },
   })) satisfies Bind<RustBinaryService>,
   nugetNupkg: ((service) => ({
-    inspect_nuget_nupkg: {
-      admission: "application",
-      summary: (input, options) => service.inspect(input, options),
-    },
+    inspect_nuget_nupkg: applicationSummary(service),
   })) satisfies Bind<NugetNupkgService>,
   debPackage: ((service) => ({
-    inspect_deb_package: {
-      admission: "application",
-      run: (input, options) => service.inspect(input, options),
-    },
+    inspect_deb_package: applicationSummary(service),
   })) satisfies Bind<DebPackageService>,
   vsixPackage: ((service) => ({
-    inspect_vsix_package: {
-      admission: "application",
-      summary: (input, options) => service.inspect(input, options),
-    },
+    inspect_vsix_package: applicationSummary(service),
   })) satisfies Bind<VsixPackageService>,
   ociImageLayout: ((service) => ({
-    inspect_oci_image_layout: {
-      admission: "application",
-      summary: (input, options) => service.inspect(input, options),
-    },
+    inspect_oci_image_layout: applicationSummary(service),
   })) satisfies Bind<OciImageLayoutService>,
   yaraMatches: ((service) => ({
     inspect_yara_matches: {
@@ -264,16 +263,19 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
     },
   })) satisfies Bind<YaraMatchesService>,
   pythonPyc: ((service) => ({
-    inspect_python_pyc: {
-      admission: "application",
-      summary: (input, options) => service.inspect(input, options),
-    },
+    inspect_python_pyc: applicationSummary(service),
   })) satisfies Bind<PythonPycService>,
+  baml: ((service) => ({
+    inspect_baml: applicationSummary(service),
+  })) satisfies Bind<BamlService>,
+  protobufDescriptors: ((service) => ({
+    recover_protobuf_descriptors: applicationSummary(service),
+  })) satisfies Bind<ProtobufDescriptorsService>,
+  managedFeatureInventory: ((service) => ({
+    inventory_managed_features: applicationSummary(service),
+  })) satisfies Bind<ManagedFeatureInventoryService>,
   erlangBeam: ((service) => ({
-    inspect_erlang_beam: {
-      admission: "application",
-      summary: (input, options) => service.inspect(input, options),
-    },
+    inspect_erlang_beam: applicationSummary(service),
   })) satisfies Bind<BeamService>,
   v8CodeCache: ((service) => ({
     inspect_v8_code_cache: {
@@ -298,10 +300,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
         return result.ok ? ok(result.value.evidence) : result;
       },
     },
-    inspect_wasm_artifact: {
-      admission: "application",
-      summary: (input, options) => service.inspect(input, options),
-    },
+    inspect_wasm_artifact: applicationSummary(service),
   })) satisfies Bind<Pick<WasmArtifactService, "inspect">>,
   apkSignature: ((service, retention) => ({
     inspect_apk_signature: {
@@ -327,11 +326,14 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<DwarfUnitsService>,
-  elfDependencies: ((service) => ({
-    inspect_elf_dependencies: {
+  nativeToolchain: ((service) => ({
+    identify_native_toolchain: {
       admission: "application",
-      summary: (input, options) => service.inspect(input, options),
+      run: (input, options) => service.inspect(input, options),
     },
+  })) satisfies Bind<NativeToolchainService>,
+  elfDependencies: ((service) => ({
+    inspect_elf_dependencies: applicationSummary(service),
   })) satisfies Bind<ElfDependenciesService>,
   espNvs: ((service, retention) => ({
     inspect_esp_nvs: {
@@ -339,10 +341,10 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options, retention),
     },
   })) satisfies Bind<EspNvsService>,
+  firmwareMmio: ((service) => ({
+    inspect_firmware_mmio: applicationSummary(service),
+  })) satisfies Bind<FirmwareMmioService>,
   firmwareVectorTable: ((service) => ({
-    inspect_firmware_vector_table: {
-      admission: "application",
-      summary: (input, options) => service.inspect(input, options),
-    },
+    inspect_firmware_vector_table: applicationSummary(service),
   })) satisfies Bind<FirmwareVectorTableService>,
 } as const;

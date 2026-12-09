@@ -31,6 +31,20 @@ export interface HopperLauncherDiscovery {
   readonly fallback: string;
 }
 
+/** Hopper runs only on macOS and Linux; every other host has no Hopper provider. */
+export const hopperHostSupported = (platform: NodeJS.Platform): boolean =>
+  platform === "darwin" || platform === "linux";
+
+/**
+ * Plain-language advice for a host `hopperHostSupported` rejects: why Hopper
+ * is unavailable, and the native providers people can set up instead.
+ */
+export const unsupportedHopperHostAdvice = (platform: NodeJS.Platform) => ({
+  reason: `Hopper does not run on ${platform === "win32" ? "Windows" : platform}, so setup cannot install it.`,
+  alternative:
+    "For native analysis, set GHIDRA_INSTALL_DIR to your Ghidra folder or set up IDA",
+});
+
 /** Select the automatic Hopper launcher candidates for one platform. */
 export const hopperLauncherDiscovery = (
   platform: NodeJS.Platform,

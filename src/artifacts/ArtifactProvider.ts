@@ -10,6 +10,7 @@ import {
   type ArtifactReaderLimitsInput,
 } from "../domain/artifactReaderLimits.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
+import { callerSelectedRootFormat } from "../domain/targetFormats.js";
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import { runtimeAsarHeaderAdmission } from "../config/runtimeAnalysisSettings.js";
@@ -21,6 +22,7 @@ import {
   ArtifactResourceScope,
   withArtifactTargetIdentity,
   translateArtifactFailure,
+  outputDirectoryAdmissionRefusal,
 } from "../resources/index.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -479,7 +481,14 @@ class ArtifactClient implements AnalysisClient {
             resourceScope: this.#resourceScope,
           },
           options?.signal,
-        );
+        ).catch((cause: unknown) => {
+          // A refused destination is the caller's output_root, not the archive.
+          throw outputDirectoryAdmissionRefusal(
+            "extract_artifact",
+            "output_root",
+            cause,
+          );
+        });
         return ok(
           createAnalysisExecution(result, ARTIFACT_GRAPH_PROVIDER, {
             rawResult: null,
@@ -635,6 +644,7 @@ class ArtifactClient implements AnalysisClient {
       selectedPath: this.target.artifactSelectedPath,
       resourceScope: this.#resourceScope,
       espFlashSelection: espFlashSelection(this.target),
+      selectedRootFormat: callerSelectedRootFormat(this.target.format),
       ...inventoryRuntimeOptions(
         this.environment,
         this.settings,

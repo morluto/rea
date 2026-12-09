@@ -2,10 +2,6 @@ import { mkdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
 
-import {
-  effectiveClientServer,
-  type ClientConfigurationDocument,
-} from "../../../src/application/ClientConfigurationDocument.js";
 import { readEffectiveClientRegistrationConfiguration } from "../../../src/application/ClientConfigurationFiles.js";
 import {
   configureClientConfiguration,
@@ -15,22 +11,17 @@ import { clientProjectConfigurationPaths } from "../../../src/application/Suppor
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { systemUninstallHost } from "../../../src/application/Uninstall.js";
 import { uninstallConfigPaths } from "../../../src/application/UninstallClientConfiguration.js";
+import {
+  readProjectRegistration,
+  projectServer as reaServer,
+  writeProjectConfiguration as writeJson,
+} from "../../fixtures/projectRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const writeText = async (path: string, text: string) => {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, text);
 };
-
-const writeJson = async (path: string, value: unknown) => {
-  await writeText(path, JSON.stringify(value));
-};
-
-const reaServer = (
-  document: ClientConfigurationDocument | undefined,
-  name = "rea",
-) =>
-  document === undefined ? undefined : effectiveClientServer(document, name);
 
 const copilotServer = (
   command: string,
@@ -67,13 +58,7 @@ const layout = async (git = true) => {
     name: string,
     directory = projectDirectory,
     env: NodeJS.ProcessEnv = {},
-  ) =>
-    readEffectiveClientRegistrationConfiguration(
-      clientFor(name, env),
-      undefined,
-      process.platform,
-      { projectDirectory: directory },
-    );
+  ) => readProjectRegistration(clientFor(name, env), directory);
   return { root, home, repository, projectDirectory, clientFor, read };
 };
 
@@ -144,11 +129,10 @@ it("uses the nearest Copilot project rea server and keeps unrelated user servers
     copilotServer("/user/peer"),
   );
 
-  const owned = await readEffectiveClientRegistrationConfiguration(
+  const owned = await readProjectRegistration(
     client,
-    undefined,
-    process.platform,
-    { projectDirectory, mode: "ownership" },
+    projectDirectory,
+    "ownership",
   );
   if (!owned.ok) throw new Error(owned.error.detail);
   expect(
@@ -222,11 +206,10 @@ it("keeps the Codex user registration when the project directory is not trusted"
   expect(reaServer(untrusted.value.document, "rea")).toMatchObject({
     command: "/user/node",
   });
-  const owned = await readEffectiveClientRegistrationConfiguration(
+  const owned = await readProjectRegistration(
     clientFor("codex"),
-    undefined,
-    process.platform,
-    { projectDirectory, mode: "ownership" },
+    projectDirectory,
+    "ownership",
   );
   if (!owned.ok) throw new Error(owned.error.detail);
   expect(owned.value.projectSources ?? []).toEqual([]);
@@ -349,11 +332,10 @@ it("names every Kiro agent file that defines rea instead of choosing one", async
   expect(result.error.detail).toContain(first);
   expect(result.error.detail).toContain(second);
 
-  const owned = await readEffectiveClientRegistrationConfiguration(
+  const owned = await readProjectRegistration(
     clientFor("kiro"),
-    undefined,
-    process.platform,
-    { projectDirectory, mode: "ownership" },
+    projectDirectory,
+    "ownership",
   );
   if (!owned.ok) throw new Error(owned.error.detail);
   expect(

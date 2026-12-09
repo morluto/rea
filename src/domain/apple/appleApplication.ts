@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { evidenceSubjectDisplay } from "../evidence.js";
 import { z } from "zod";
 import type { AnalysisInputError } from "../analysisErrorCore.js";
@@ -15,6 +16,7 @@ import {
 } from "./appleBundleAnatomy.js";
 import {
   isSwiftRuntimeLibrary,
+  nativeRuntimeBridgeBasis,
   nativeRuntimeConvention,
 } from "../nativeConvention.js";
 import type { ParsedInventorySet } from "../artifactInventoryEvidence.js";
@@ -334,12 +336,8 @@ const identifyBridgeCandidates = (
     else scriptGroups.push({ root, left: [script] });
   }
   const nativeByRoot = new Map<string | null, Component[]>();
-  for (const item of native) {
-    const root = owner(item.path);
-    const scoped = nativeByRoot.get(root) ?? [];
-    scoped.push(item);
-    nativeByRoot.set(root, scoped);
-  }
+  for (const item of native)
+    appendToMapList(nativeByRoot, owner(item.path), item);
   const groups = scriptGroups.map(({ root, left }) => ({
     left,
     right: nativeByRoot.get(root) ?? [],
@@ -349,23 +347,10 @@ const identifyBridgeCandidates = (
     createCandidate: (source_path, item) => ({
       source_path,
       native_path: item.path,
-      basis: bridgeBasis(item.path),
+      basis:
+        nativeRuntimeBridgeBasis(item.path) ?? "javascript-and-native-content",
     }),
   });
-};
-
-const bridgeBasis = (
-  path: string,
-):
-  | "javascript-and-native-content"
-  | "react-native-convention"
-  | "flutter-convention"
-  | "unity-convention" => {
-  const convention = nativeRuntimeConvention(path);
-  if (convention === "react-native") return "react-native-convention";
-  if (convention === "flutter") return "flutter-convention";
-  if (convention === "unity") return "unity-convention";
-  return "javascript-and-native-content";
 };
 
 const projectionLimitations = (facts: {

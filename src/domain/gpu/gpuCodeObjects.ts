@@ -542,12 +542,5 @@ export type GpuCodeObjectsInput = Pick<
   | "object_ids"
   | "targets"
   | "expected_sha256"
-  | "max_object_bytes"
-  | "max_work_bytes"
-  | "max_report_bytes"
-  | "max_metadata_bytes"
-  | "max_structure_bytes"
-  | "max_parser_entries"
-  | "max_parser_visits"
-  | "max_token_bytes"
+  | keyof typeof gpuCodeObjectsBudgetFields
 >;

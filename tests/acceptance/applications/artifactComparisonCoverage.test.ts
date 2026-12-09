@@ -123,13 +123,28 @@ const assertCoverageControls = async ({
   });
 
   const { coverage: _coverage, ...withoutCoverage } = inventory;
-  expect(() => artifactInventoryResultSchema.parse(withoutCoverage)).toThrow();
+  expect(() => artifactInventoryResultSchema.parse(withoutCoverage)).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({ code: "invalid_type", path: ["coverage"] }),
+      ],
+    }),
+  );
   expect(() =>
     artifactInventoryResultSchema.parse({
       ...inventory,
       coverage_status: "complete",
     }),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({
+          code: "unrecognized_keys",
+          keys: ["coverage_status"],
+        }),
+      ],
+    }),
+  );
 };
 
 const assertMalformedImportsRejected = async (

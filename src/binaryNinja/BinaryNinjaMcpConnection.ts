@@ -20,8 +20,11 @@ import {
 import type { BinaryNinjaConfiguration } from "./BinaryNinjaConfiguration.js";
 import { binaryNinjaToolErrorSchema } from "./BinaryNinjaProtocolValues.js";
 import {
+  MCP_HTTP_MAX_MESSAGE_BYTES,
+  McpHttpMessageLimitError,
   McpHttpUtf8Error,
   validateMcpHttpResponse,
+  type McpHttpResponseFailure,
 } from "../providers/Utf8McpResponse.js";
 
 /** One decoded tool reply: rendered text, structured content, or both. */
@@ -146,15 +149,22 @@ export const createBinaryNinjaMcpConnection = (
   });
   const headers = new Headers(config.headers);
   const redact = createBinaryNinjaRedactor(headers);
-  let httpUtf8Failure: McpHttpUtf8Error | undefined;
+  let httpResponseFailure: McpHttpResponseFailure | undefined;
   const transport = new StreamableHTTPClientTransport(new URL(config.url), {
     requestInit: { headers, redirect: "error" },
     fetch: async (input, init) =>
-      validateMcpHttpResponse(await fetch(input, init), (failure) => {
-        httpUtf8Failure ??= failure;
-        // Closing the actual transport also settles other pending SSE calls.
-        void transport.close().catch(() => undefined);
-      }),
+      validateMcpHttpResponse(
+        await fetch(input, init),
+        (failure) => {
+          httpResponseFailure ??= failure;
+          // Closing the actual transport also settles other pending SSE calls.
+          void transport.close().catch(() => undefined);
+        },
+        {
+          label: "Binary Ninja MCP",
+          maxMessageBytes: MCP_HTTP_MAX_MESSAGE_BYTES,
+        },
+      ),
   });
   const throwIfCancelled = (
     operation: string,
@@ -169,13 +179,17 @@ export const createBinaryNinjaMcpConnection = (
     signal: AbortSignal | undefined,
   ): never => {
     throwIfCancelled(operation, signal);
-    if (cause instanceof McpHttpUtf8Error) throw cause;
     if (
-      httpUtf8Failure !== undefined &&
+      cause instanceof McpHttpUtf8Error ||
+      cause instanceof McpHttpMessageLimitError
+    )
+      throw cause;
+    if (
+      httpResponseFailure !== undefined &&
       cause instanceof SdkError &&
       cause.code === SdkErrorCode.ConnectionClosed
     )
-      throw httpUtf8Failure;
+      throw httpResponseFailure;
     const reason = redact(
       cause instanceof Error
         ? cause.message

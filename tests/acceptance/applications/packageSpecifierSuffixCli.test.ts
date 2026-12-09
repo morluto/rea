@@ -1,7 +1,5 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { expect } from "vitest";
@@ -36,140 +34,80 @@ const encodedDotSpecifiers = ["\t", "\n", "\r"].flatMap((control) => [
   `legacy/child/.%2${control}E/feature.js`,
 ]);
 
+const rejectedDirectoryImport = (specifier: string) => ({
+  specifier,
+  target: null,
+  status: "rejected" as const,
+  value: null,
+  error: "ERR_UNSUPPORTED_DIR_IMPORT",
+});
+
+const resolvedPackageImport = (
+  specifier: string,
+  target: string,
+  value: string | number,
+) => ({ specifier, target, status: "resolved" as const, value, error: null });
+
+const unexportedPackageImport = (specifier: string) => ({
+  specifier,
+  target: null,
+  status: "external" as const,
+  value: null,
+  error: "ERR_PACKAGE_PATH_NOT_EXPORTED",
+});
+
 const requests = [
-  {
-    specifier: "rea-self-fixture",
-    target: "root.cjs",
-    status: "resolved",
-    value: 11,
-    error: null,
-  },
-  {
-    specifier: "rea-self-fixture/feature",
-    target: "feature.cjs",
-    status: "resolved",
-    value: 22,
-    error: null,
-  },
-  {
-    specifier: "rea-self-fixture/feature?cache=1",
-    target: "punctuated.cjs",
-    status: "resolved",
-    value: 33,
-    error: null,
-  },
-  {
-    specifier: "rea-self-fixture/feature?cache=2",
-    target: null,
-    status: "external",
-    value: null,
-    error: "ERR_PACKAGE_PATH_NOT_EXPORTED",
-  },
-  {
-    specifier: "rea-self-fixture/feature#entry",
-    target: null,
-    status: "external",
-    value: null,
-    error: "ERR_PACKAGE_PATH_NOT_EXPORTED",
-  },
-  {
-    specifier: "fixture/feature?cache=1",
-    target: null,
-    status: "external",
-    value: null,
-    error: "ERR_PACKAGE_PATH_NOT_EXPORTED",
-  },
-  {
-    specifier: "fixture/feature#entry",
-    target: null,
-    status: "external",
-    value: null,
-    error: "ERR_PACKAGE_PATH_NOT_EXPORTED",
-  },
-  {
-    specifier: "fixture/literal?cache=1",
-    target: "node_modules/fixture/literal.cjs",
-    status: "resolved",
-    value: "literal",
-    error: null,
-  },
-  {
-    specifier: "legacy/?cache=1",
-    target: null,
-    status: "rejected",
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  },
-  {
-    specifier: "legacy/#entry",
-    target: null,
-    status: "rejected",
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  },
-  {
-    specifier: "legacy/nested/?cache=1",
-    target: null,
-    status: "rejected",
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  },
-  {
-    specifier: "legacy/nested/#entry",
-    target: null,
-    status: "rejected",
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  },
-  {
-    specifier: "legacy/feature.js",
-    target: "node_modules/legacy/feature.js",
-    status: "resolved",
-    value: "legacy feature",
-    error: null,
-  },
-  {
-    specifier: "legacy/feature.js?cache=1",
-    target: "node_modules/legacy/feature.js",
-    status: "resolved",
-    value: "legacy feature",
-    error: null,
-  },
-  {
-    specifier: "legacy/feature.js#entry",
-    target: "node_modules/legacy/feature.js",
-    status: "resolved",
-    value: "legacy feature",
-    error: null,
-  },
-  {
-    specifier: "legacy/with%20space.js?cache=1",
-    target: "node_modules/legacy/with space.js",
-    status: "resolved",
-    value: "legacy spaced feature",
-    error: null,
-  },
-  ...directoryFormSpecifiers.map((specifier) => ({
-    specifier,
-    target: null,
-    status: "rejected" as const,
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  })),
-  ...encodedDotSpecifiers.map((specifier) => ({
-    specifier,
-    target: "node_modules/legacy/feature.js",
-    status: "resolved" as const,
-    value: "legacy feature",
-    error: null,
-  })),
-  {
-    specifier: "legacy/feature.js/%2e",
-    target: null,
-    status: "rejected",
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  },
+  resolvedPackageImport("rea-self-fixture", "root.cjs", 11),
+  resolvedPackageImport("rea-self-fixture/feature", "feature.cjs", 22),
+  resolvedPackageImport(
+    "rea-self-fixture/feature?cache=1",
+    "punctuated.cjs",
+    33,
+  ),
+  unexportedPackageImport("rea-self-fixture/feature?cache=2"),
+  unexportedPackageImport("rea-self-fixture/feature#entry"),
+  unexportedPackageImport("fixture/feature?cache=1"),
+  unexportedPackageImport("fixture/feature#entry"),
+  resolvedPackageImport(
+    "fixture/literal?cache=1",
+    "node_modules/fixture/literal.cjs",
+    "literal",
+  ),
+  rejectedDirectoryImport("legacy/?cache=1"),
+  rejectedDirectoryImport("legacy/#entry"),
+  rejectedDirectoryImport("legacy/nested/?cache=1"),
+  rejectedDirectoryImport("legacy/nested/#entry"),
+  resolvedPackageImport(
+    "legacy/feature.js",
+    "node_modules/legacy/feature.js",
+    "legacy feature",
+  ),
+  resolvedPackageImport(
+    "legacy/feature.js?cache=1",
+    "node_modules/legacy/feature.js",
+    "legacy feature",
+  ),
+  resolvedPackageImport(
+    "legacy/feature.js#entry",
+    "node_modules/legacy/feature.js",
+    "legacy feature",
+  ),
+  resolvedPackageImport(
+    "legacy/with%20space.js?cache=1",
+    "node_modules/legacy/with space.js",
+    "legacy spaced feature",
+  ),
+  ...directoryFormSpecifiers.map((specifier) =>
+    rejectedDirectoryImport(specifier),
+  ),
+  ...encodedDotSpecifiers.map((specifier) =>
+    resolvedPackageImport(
+      specifier,
+      "node_modules/legacy/feature.js",
+      "legacy feature",
+    ),
+  ),
+  rejectedDirectoryImport("legacy/feature.js/%2e"),
   {
     specifier: "legacy/feature.js/.%09",
     target: null,
@@ -191,32 +129,30 @@ const requests = [
     "legacy/feature.js?cache=%2\te",
     "legacy/feature.js#entry=%2\nf",
     "legacy/child/../feature.js",
-  ].map((specifier) => ({
-    specifier,
-    target: "node_modules/legacy/feature.js",
-    status: "resolved" as const,
-    value: "legacy feature",
-    error: null,
-  })),
+  ].map((specifier) =>
+    resolvedPackageImport(
+      specifier,
+      "node_modules/legacy/feature.js",
+      "legacy feature",
+    ),
+  ),
   ...[
     "fixture/feature.js/.",
     "fixture/feature.js/.\t",
     "fixture/child/%2\te%2\te/feature",
     "legacy/../fixture/literal.cjs",
-  ].map((specifier) => ({
-    specifier,
-    target: "node_modules/fixture/literal.cjs",
-    status: "resolved" as const,
-    value: "literal",
-    error: null,
-  })),
-  {
-    specifier: "legacy/literal%252e.js",
-    target: "node_modules/legacy/literal%2e.js",
-    status: "resolved",
-    value: "legacy literal percent",
-    error: null,
-  },
+  ].map((specifier) =>
+    resolvedPackageImport(
+      specifier,
+      "node_modules/fixture/literal.cjs",
+      "literal",
+    ),
+  ),
+  resolvedPackageImport(
+    "legacy/literal%252e.js",
+    "node_modules/legacy/literal%2e.js",
+    "legacy literal percent",
+  ),
   {
     specifier: "legacy/feature",
     target: null,
@@ -231,15 +167,14 @@ const createPackageSpecifierFixture = async (): Promise<{
   readonly source: string;
 }> => {
   const root = await createTestTempDirectory("rea-package-specifier-suffix-");
-  const packagePath = join(root, "node_modules", "fixture");
-  const legacyPackagePath = join(root, "node_modules", "legacy");
-  await Promise.all([
-    mkdir(packagePath, { recursive: true }),
-    mkdir(join(legacyPackagePath, "nested"), { recursive: true }),
-  ]);
-  await writeFile(
-    join(root, "package.json"),
-    JSON.stringify({
+  const source = requests
+    .map(
+      ({ specifier }, index) =>
+        `import value${index} from ${JSON.stringify(specifier)};`,
+    )
+    .join("\n");
+  await writeFixtureFiles(root, {
+    "package.json": JSON.stringify({
       name: "rea-self-fixture",
       exports: {
         ".": { import: "./root.cjs", require: "./require.cjs" },
@@ -250,23 +185,12 @@ const createPackageSpecifierFixture = async (): Promise<{
         },
       },
     }),
-  );
-  const source = requests
-    .map(
-      ({ specifier }, index) =>
-        `import value${index} from ${JSON.stringify(specifier)};`,
-    )
-    .join("\n");
-  await Promise.all([
-    writeFile(join(root, "main.mjs"), source),
-    writeFile(join(root, "root.cjs"), "module.exports = 11;"),
-    writeFile(join(root, "feature.cjs"), "module.exports = 22;"),
-    writeFile(join(root, "punctuated.cjs"), "module.exports = 33;"),
-    writeFile(join(root, "require.cjs"), "module.exports = -1;"),
-  ]);
-  await writeFile(
-    join(packagePath, "package.json"),
-    JSON.stringify({
+    "main.mjs": source,
+    "root.cjs": "module.exports = 11;",
+    "feature.cjs": "module.exports = 22;",
+    "punctuated.cjs": "module.exports = 33;",
+    "require.cjs": "module.exports = -1;",
+    "node_modules/fixture/package.json": JSON.stringify({
       exports: {
         "./feature": "./feature.cjs",
         "./literal?cache=1": "./literal.cjs",
@@ -275,39 +199,23 @@ const createPackageSpecifierFixture = async (): Promise<{
         "./child/%2\te%2\te/feature": "./literal.cjs",
       },
     }),
-  );
-  await Promise.all([
-    writeFile(join(packagePath, "feature.cjs"), 'module.exports = "feature";'),
-    writeFile(join(packagePath, "literal.cjs"), 'module.exports = "literal";'),
-    writeFile(
-      join(legacyPackagePath, "package.json"),
-      JSON.stringify({ name: "legacy", main: "./main.cjs" }),
-    ),
-    writeFile(
-      join(legacyPackagePath, "main.cjs"),
-      'module.exports = "legacy root";',
-    ),
-    writeFile(
-      join(legacyPackagePath, "feature.js"),
-      'module.exports = "legacy feature";',
-    ),
-    writeFile(
-      join(legacyPackagePath, "with space.js"),
+    "node_modules/fixture/feature.cjs": 'module.exports = "feature";',
+    "node_modules/fixture/literal.cjs": 'module.exports = "literal";',
+    "node_modules/legacy/package.json": JSON.stringify({
+      name: "legacy",
+      main: "./main.cjs",
+    }),
+    "node_modules/legacy/main.cjs": 'module.exports = "legacy root";',
+    "node_modules/legacy/feature.js": 'module.exports = "legacy feature";',
+    "node_modules/legacy/with space.js":
       'module.exports = "legacy spaced feature";',
-    ),
-    writeFile(
-      join(legacyPackagePath, "literal%2e.js"),
+    "node_modules/legacy/literal%2e.js":
       'module.exports = "legacy literal percent";',
-    ),
-    writeFile(
-      join(legacyPackagePath, "nested", "package.json"),
-      JSON.stringify({ main: "./main.cjs" }),
-    ),
-    writeFile(
-      join(legacyPackagePath, "nested", "main.cjs"),
-      'module.exports = "legacy nested";',
-    ),
-  ]);
+    "node_modules/legacy/nested/package.json": JSON.stringify({
+      main: "./main.cjs",
+    }),
+    "node_modules/legacy/nested/main.cjs": 'module.exports = "legacy nested";',
+  });
   return { root, source };
 };
 

@@ -12,6 +12,9 @@ import {
   assertDenseSwitchDossier,
   assertDossier,
   assertLocalProcedureInfo,
+  assertProcedureInstructionSearchNoMatch,
+  assertProcedureMaskedScalarSearch,
+  assertProcedureScalarSearch,
   assertProviderText,
   assertReferenceMetadata,
   dossierSummary,
@@ -50,6 +53,199 @@ async function inventoryCall(client, operation, parameters) {
   const parsed = parseGhidraInventoryResult(operation, called.value);
   if (!parsed.ok) throw parsed.error;
   return parsed.value.value;
+}
+
+/** The provider client sends the runtime budget; this direct client supplies it. */
+async function instructionSearch(
+  client,
+  parameters,
+  maxInstructions = 1_000_000,
+) {
+  const input = parseGhidraInventoryInput("search_instructions", parameters);
+  if (!input.ok) throw input.error;
+  const called = await client.callTool("search_instructions", {
+    ...input.value,
+    max_instructions: maxInstructions,
+  });
+  if (!called.ok)
+    throw new Error(
+      `Ghidra search_instructions failed for ${JSON.stringify(input.value)}: ${called.error.message}`,
+      { cause: called.error },
+    );
+  const parsed = parseGhidraInventoryResult(
+    "search_instructions",
+    called.value,
+  );
+  if (!parsed.ok) throw parsed.error;
+  return parsed.value.value;
+}
+
+/** Collect every page of one query, failing on a page that makes no progress. */
+async function instructionSearchPages(client, parameters, maxInstructions) {
+  const matches = [];
+  let cursor;
+  for (let page = 0; page < 10_000; page += 1) {
+    const result = await instructionSearch(
+      client,
+      cursor === undefined ? parameters : { ...parameters, cursor },
+      maxInstructions,
+    );
+    matches.push(...result.matches);
+    if (result.complete) return matches;
+    if (result.next_cursor === cursor)
+      throw new Error("Ghidra instruction search cursor made no progress");
+    cursor = result.next_cursor;
+  }
+  throw new Error("Ghidra instruction search did not complete");
+}
+
+/**
+ * Scalar, masked-scalar, signed-scalar, absent-value, mnemonic and operand
+ * The inventory switch exposes a narrow negative scalar through its default
+ * return on x86_64 and its unscaled frame accesses on AArch64.
+ */
+function signedSwitchScalar(architecture) {
+  if (architecture.startsWith("x86:")) return "-1";
+  if (architecture.startsWith("AARCH64:")) return "-4";
+  throw new Error(
+    `Ghidra signed scalar probe has no fixture expectation for ${architecture}`,
+  );
+}
+
+async function verifyScalarInstructionSearch(
+  client,
+  { switchProcedure, architecture },
+) {
+  const procedure = switchProcedure.address;
+  const scalar = await instructionSearch(client, {
+    scalar: "0x55",
+    procedure,
+  });
+  assertProcedureScalarSearch(scalar, {
+    procedureAddress: procedure,
+    expectedUnsigned: "0x55",
+    expectedSigned: "85",
+    label: "positive scalar",
+  });
+  const absent = await instructionSearch(client, {
+    scalar: "0x5a5a5a5a",
+    procedure,
+  });
+  assertProcedureInstructionSearchNoMatch(absent, "absent scalar");
+
+  const expectedSigned = signedSwitchScalar(architecture);
+  const signedMatch = await instructionSearch(client, {
+    scalar: expectedSigned,
+    procedure,
+  });
+  assertProcedureScalarSearch(signedMatch, {
+    procedureAddress: procedure,
+    expectedSigned,
+    requireSignedOnly: true,
+    label: "signed scalar",
+  });
+  const signedMiss = await instructionSearch(client, {
+    scalar: "-0x55",
+    procedure,
+  });
+  assertProcedureInstructionSearchNoMatch(
+    signedMiss,
+    "nonmatching signed scalar",
+  );
+
+  // The switch's 0x55 matches when the query's bit 32 and the operand's
+  // low nibble are masked out. Keeping bit 32 makes the same query miss.
+  const maskedQuery = { scalar: "0x100000050", procedure };
+  const mask = "0xfffffff0";
+  const maskedMatch = await instructionSearch(client, {
+    ...maskedQuery,
+    scalar_mask: mask,
+  });
+  assertProcedureMaskedScalarSearch(maskedMatch, {
+    procedureAddress: procedure,
+    mask,
+    expectedMasked: maskedQuery.scalar,
+    expectedUnsigned: "0x55",
+    expectedAddress: scalar.matches[0].address,
+  });
+  const unmaskedMiss = await instructionSearch(client, maskedQuery);
+  assertProcedureInstructionSearchNoMatch(
+    unmaskedMiss,
+    "unmasked scalar_mask control",
+  );
+  const maskedMiss = await instructionSearch(client, {
+    ...maskedQuery,
+    scalar_mask: "0x1fffffff0",
+  });
+  assertProcedureInstructionSearchNoMatch(
+    maskedMiss,
+    "nonmatching masked scalar",
+  );
+}
+
+async function verifyInstructionSearch(
+  client,
+  { leaf, switchProcedure, architecture },
+) {
+  await verifyScalarInstructionSearch(client, {
+    switchProcedure,
+    architecture,
+  });
+  const operand = await instructionSearch(client, {
+    operand: "0x55",
+    procedure: switchProcedure.address,
+  });
+  if (
+    operand.matches.length === 0 ||
+    operand.matches.some(
+      (match) => match.procedure?.address !== switchProcedure.address,
+    )
+  )
+    throw new Error("Ghidra operand search left its procedure scope");
+  const returns = await instructionSearch(client, {
+    mnemonic: "^ret[a-z]*$",
+    mode: "regex",
+  });
+  if (
+    !returns.complete ||
+    returns.truncated ||
+    !returns.matches.some((match) => match.procedure?.address === leaf.address)
+  )
+    throw new Error("Ghidra mnemonic regex search missed the leaf return");
+  // Pages bounded by match count and by instruction budget must both
+  // reproduce the unpaged result exactly.
+  const key = (match) => match.address;
+  const expected = returns.matches.map(key);
+  const byLimit = await instructionSearchPages(
+    client,
+    { mnemonic: "^ret[a-z]*$", mode: "regex", limit: 1 },
+    1_000_000,
+  );
+  const truncated = await instructionSearch(
+    client,
+    { mnemonic: "^ret[a-z]*$", mode: "regex" },
+    1,
+  );
+  if (
+    returns.searched.instructions > 1 &&
+    (!truncated.truncated || truncated.complete)
+  )
+    throw new Error("Ghidra instruction budget did not truncate the page");
+  if (truncated.budget.setting !== "ghidra.instruction_search_max_instructions")
+    throw new Error("Ghidra instruction budget did not name its setting");
+  const byBudget = await instructionSearchPages(
+    client,
+    { mnemonic: "^ret[a-z]*$", mode: "regex" },
+    Math.max(1, Math.floor(returns.searched.instructions / 7)),
+  );
+  for (const [label, paged] of [
+    ["limit", byLimit],
+    ["budget", byBudget],
+  ])
+    if (JSON.stringify(paged.map(key)) !== JSON.stringify(expected))
+      throw new Error(
+        `Ghidra instruction search ${label} pages did not reproduce the unpaged result`,
+      );
 }
 
 export async function verifyDebugFunctionOperations(
@@ -131,6 +327,11 @@ export async function verifyDebugFunctionOperations(
       "Ghidra read_function_instructions failed its complete fast-path contract",
     );
   assertEntryCallGraph({ branch, indirect, main, callees, callers });
+  await verifyInstructionSearch(client, {
+    leaf,
+    switchProcedure,
+    architecture: instruction.architecture,
+  });
   const { xrefOwners, xrefOwnerFailures } = await resolveXrefOwners(
     client,
     entryXrefs,

@@ -27,6 +27,7 @@ export type DirectAnalysisTool =
   | "inspect_native_load_image"
   | "read_bytes"
   | "search_bytes"
+  | "search_instructions"
   | "address_to_file_offset"
   | "binary_overview"
   | "procedure_pseudo_code"
@@ -37,6 +38,7 @@ export type DirectAnalysisTool =
   | "resolve_native_call_targets"
   | "analyze_function"
   | "inspect_native_api"
+  | "inspect_procedure_hardware_instructions"
   | "inspect_native_dispatch_metadata"
   | "search_strings"
   | "search_procedures"
@@ -52,7 +54,7 @@ export type DirectEnhancedToolName = Exclude<
   "analyze_function"
 >;
 
-type OneShotOperation =
+export type OneShotOperation =
   | DirectAnalysisTool
   | NativeToolName
   | ArtifactAnalysisOperation

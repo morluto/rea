@@ -323,8 +323,11 @@ it.each([
 
 it("retains same-run reuse and rejects failed registry lookups", async () => {
   const fixture = await createFixture({ override: { runAttempt: 1 } });
-  await expect(preparePublication(fixture, "unknown")).rejects.toThrow();
-  expect(await readFile(fixture.output, "utf8")).toBe("");
+  await expectFailure(
+    fixture,
+    preparePublication(fixture, "unknown"),
+    "npm registry lookup failed: HTTP 503",
+  );
   await preparePublication(fixture);
   expect(await readFile(fixture.output, "utf8")).toBe(
     "tag=latest\npublished=false\n",
@@ -364,13 +367,25 @@ process.exitCode = 1;
   );
 });
 
-it.each(["integrity", "channel"])(
+it.each([
+  [
+    "integrity",
+    "Published npm integrity differs from the original qualified package",
+  ],
+  [
+    "channel",
+    "Expected npm latest to select 1.2.3, observed missing; refusing to change an existing dist-tag",
+  ],
+])(
   "refuses existing registry %s drift before returning publication intent",
-  async (kind) => {
+  async (kind, diagnostic) => {
     const fixture = await createFixture();
     if (kind === "integrity") fixture.integrity = "sha512-wrong";
     else fixture.tag = "next";
-    await expect(preparePublication(fixture, "true")).rejects.toThrow();
-    expect(await readFile(fixture.output, "utf8")).toBe("");
+    await expectFailure(
+      fixture,
+      preparePublication(fixture, "true"),
+      diagnostic,
+    );
   },
 );

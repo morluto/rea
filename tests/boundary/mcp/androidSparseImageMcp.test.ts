@@ -91,8 +91,8 @@ it("refuses a chunk table above the selected budget and admits it on retry throu
     artifact_limits: { android_sparse_image: { chunk_count: 3 } },
   });
   expect(parseMcpToolError(refused).error).toMatchObject({
-    code: "partial",
-    retryable: true,
+    code: "resource_constraint",
+    retryable: false,
     details: {
       reader_limit: {
         parameter: "artifact_limits.android_sparse_image.chunk_count",
