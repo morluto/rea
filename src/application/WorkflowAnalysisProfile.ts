@@ -12,8 +12,9 @@ const workflowRevisions = new Map<AnalysisOperation | undefined, number>([
   ["get_call_graph", 3],
   ["trace_native_values", 3],
   ["trace_call_path", 2],
-  // Revision 2 reports Objective-C class-list coverage.
-  ["inspect_native_dispatch_metadata", 2],
+  // Revision 2 reports Objective-C class-list coverage; revision 3 gives each
+  // metadata family its own record allowance.
+  ["inspect_native_dispatch_metadata", 3],
 ]);
 
 /** Commit a workflow result to its upstream profile and applicable semantic revision. */

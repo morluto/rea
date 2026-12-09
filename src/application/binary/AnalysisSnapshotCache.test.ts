@@ -1256,13 +1256,26 @@ it.each([
     parameters: {},
     result: { coverage: [] },
   },
+  {
+    operation: "inspect_native_dispatch_metadata",
+    parameters: {},
+    result: { coverage: [] },
+    // Revision 2 shared one record allowance across metadata families.
+    priorRevision: 2,
+  },
 ] as const)(
   "does not replay old $operation results under the revised workflow profile",
-  ({ operation, parameters, result: oldResult }) => {
+  ({ operation, parameters, result: oldResult, ...prior }) => {
     const cache = new AnalysisSnapshotCache();
     const target = ANALYSIS_SNAPSHOT_TARGET;
     const profile = ANALYSIS_SNAPSHOT_PROFILE;
-    const oldProfile = workflowAnalysisProfile(profile);
+    const oldProfile =
+      "priorRevision" in prior
+        ? createAnalysisProfile(REA_WORKFLOW_PROVIDER, {
+            ...workflowAnalysisProfile(profile, operation).parameters,
+            workflow_revision: prior.priorRevision,
+          })
+        : workflowAnalysisProfile(profile);
     const revisedProfile = workflowAnalysisProfile(profile, operation);
     cache.recordWorkflow({
       target,

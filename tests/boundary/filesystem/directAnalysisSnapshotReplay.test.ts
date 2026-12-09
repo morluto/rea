@@ -1970,8 +1970,9 @@ const expectProfilelessWorkflowSnapshotRejections = async (
     if (!opened.ok) throw opened.error;
     const readerIdentity = APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE.provider;
     // Reader v2 could discard owners when their adopted-protocol list was
-    // unreadable; reader v6 reported no Objective-C class-list coverage.
-    for (const revision of [2, 6]) {
+    // unreadable; reader v6 reported no Objective-C class-list coverage, and
+    // reader v7 shared one record allowance across metadata families.
+    for (const revision of [2, 6, 7]) {
       const wrongReader = structuredClone(snapshot);
       const otherReaderProfile = createAnalysisProfile(
         {
