@@ -128,9 +128,84 @@ await withVerifierFixture(workspaceFixture, async () => {
     rejected,
   );
   assert.ok(!rejected.includes("REA_ANALYZER_OPTIONS_DISABLED_OK"), rejected);
+
+  const timeout = {
+    analyzer,
+    option: "Analysis Decompiler Timeout (sec)",
+    value: 30,
+  };
+  const optionPath = `${timeout.analyzer}.${timeout.option}`;
+  const notRegistered = {
+    analyzer: formatSpecificAnalyzer,
+    option: "REA Unregistered Option",
+    value: true,
+  };
+  const optionsFile = async (name, options) => {
+    const path = join(workspace, name);
+    await writeFile(
+      path,
+      `${JSON.stringify({ format: "rea-ghidra-analyzer-options-v1", options })}\n`,
+    );
+    return path;
+  };
+  const applied = await runHeadless(target, "analyzer-sub-option-valid", [
+    "-preScript",
+    "ReaGhidraAnalyzerOptions.java",
+    await optionsFile("analyzer-options.json", [timeout, notRegistered]),
+    "-postScript",
+    "ReaAnalyzerSubOptionRegressionProbe.java",
+    optionPath,
+    String(timeout.value),
+  ]);
+  assert.ok(
+    applied.includes(
+      `REA_ANALYZER_SUB_OPTION_REPORT ${JSON.stringify({
+        format: "rea-ghidra-analyzer-options-v1",
+        options: [
+          {
+            ...timeout,
+            status: "applied",
+            type: "INT_TYPE",
+            effective: String(timeout.value),
+          },
+          { ...notRegistered, status: "not_applicable" },
+        ],
+      })}`,
+    ),
+    applied,
+  );
+
+  // One unregistered option of a registered analyzer refuses the whole file,
+  // so the valid entry beside it is not set either.
+  const refused = await runHeadless(target, "analyzer-sub-option-unknown", [
+    "-preScript",
+    "ReaGhidraAnalyzerOptions.java",
+    await optionsFile("analyzer-options-refused.json", [
+      timeout,
+      { analyzer, option: "REA Unknown Option", value: 1 },
+    ]),
+    "-postScript",
+    "ReaAnalyzerSubOptionRegressionProbe.java",
+    optionPath,
+    String(timeout.value),
+  ]);
+  assert.ok(
+    refused.includes(
+      `REA setting rejected: ${JSON.stringify({
+        setting: "REA_GHIDRA_ANALYZER_OPTIONS",
+        constraint: `names option "REA Unknown Option" of ${analyzer}, which Ghidra did not register for this program`,
+      })}`,
+    ),
+    refused,
+  );
+  assert.ok(
+    refused.includes("Processing aborted as a result of pre-script."),
+    refused,
+  );
+  assert.ok(!refused.includes("REA_ANALYZER_SUB_OPTION_OK"), refused);
 });
 console.log(
-  "Real Ghidra pre-script regression passed: descending function order, out-of-range seed, BSS label, BSS code rejection, analyzer option readback, not-applicable analyzer report, unknown-analyzer abort before post-scripts, and owned-process cleanup.",
+  "Real Ghidra pre-script regression passed: descending function order, out-of-range seed, BSS label, BSS code rejection, analyzer option readback, not-applicable analyzer report, unknown-analyzer abort before post-scripts, analyzer sub-option readback, unregistered sub-option abort, and owned-process cleanup.",
 );
 
 async function runHeadless(target, project, scriptArguments) {
