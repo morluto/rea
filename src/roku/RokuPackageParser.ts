@@ -49,6 +49,8 @@ import {
 } from "../domain/roku/rokuPackage.js";
 import { parseRokuManifest } from "../domain/roku/rokuManifest.js";
 import { indexBrightScript } from "../domain/roku/brightScriptIndex.js";
+import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 
 type Component = RokuPackage["components"][number];
 type Unparsed = RokuPackage["unparsed_members"][number];
@@ -439,6 +441,29 @@ export const parseRokuPackage = async (
       return false;
     };
 
+    // Package-controlled source can declare far more rows than its decoded
+    // bytes suggest, so each fact group is measured before the report keeps
+    // it and the read is refused rather than truncated.
+    let reportBytes = 0;
+    const retain = <T>(value: T): T => {
+      reportBytes += jsonValueByteLength(
+        value as JsonValue,
+        input.max_report_bytes - reportBytes + 1,
+      );
+      if (reportBytes > input.max_report_bytes)
+        throw decodeLimit(
+          ROKU_PACKAGE_FORMAT,
+          `Roku package facts exceed the ${String(input.max_report_bytes)}-byte report budget.`,
+          {
+            name: "max_report_bytes",
+            maximum: input.max_report_bytes,
+            required: reportBytes,
+          },
+        );
+      return value;
+    };
+    retain(contents);
+
     let manifest: RokuPackage["manifest"] = null;
     let identity: RokuPackage["identity"] = null;
     let manifestEntries: RokuPackage["manifest_entries"] = [];
@@ -462,7 +487,7 @@ export const parseRokuPackage = async (
       else {
         const parsed = parseRokuManifest(text);
         identity = parsed.identity;
-        manifestEntries = parsed.entries;
+        manifestEntries = retain(parsed.entries);
         for (const limitation of parsed.limitations)
           limitations.push(limitation);
       }
@@ -544,7 +569,7 @@ export const parseRokuPackage = async (
         const text = await readSource(file);
         if (text !== undefined)
           sourceFiles.push(
-            indexBrightScript(file.path, text, Buffer.byteLength(text)),
+            retain(indexBrightScript(file.path, text, Buffer.byteLength(text))),
           );
         continue;
       }
@@ -572,7 +597,7 @@ export const parseRokuPackage = async (
         );
       else if ("limitation" in parsed) limitations.push(parsed.limitation);
       else {
-        components.push(parsed.component);
+        components.push(retain(parsed.component));
         if (parsed.component.inline_scripts > 0)
           limitations.push(ROKU_LIMITATIONS.inlineScripts(file.path));
       }

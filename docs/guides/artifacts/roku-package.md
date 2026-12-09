@@ -65,9 +65,10 @@ their kind. Each also adds a limitation.
 
 ## Budgets
 
-| Parameter            | Default | Effect                                                                               |
-| -------------------- | ------- | ------------------------------------------------------------------------------------ |
-| `max_file_bytes`     | 64 MiB  | Package bytes read; larger files fail.                                               |
-| `max_entries`        | 4096    | ZIP entries inventoried; more fail without partial success.                          |
-| `max_manifest_bytes` | 64 KiB  | Decoded manifest bytes; a larger manifest fails.                                     |
-| `max_source_bytes`   | 1 MiB   | Decoded bytes per `.brs` or component XML; larger are listed; also bounds XML nodes. |
+| Parameter            | Default | Effect                                                                                               |
+| -------------------- | ------- | ---------------------------------------------------------------------------------------------------- |
+| `max_file_bytes`     | 64 MiB  | Package bytes read; larger files fail.                                                               |
+| `max_entries`        | 4096    | ZIP entries inventoried; more fail without partial success.                                          |
+| `max_manifest_bytes` | 64 KiB  | Decoded manifest bytes; a larger manifest fails.                                                     |
+| `max_source_bytes`   | 1 MiB   | Decoded bytes per `.brs` or component XML; larger are listed; also bounds XML nodes.                 |
+| `max_report_bytes`   | 64 MiB  | JSON bytes of indexed functions, calls, components and inventory; more fail without partial success. |

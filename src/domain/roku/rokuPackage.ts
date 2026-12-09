@@ -21,6 +21,8 @@ export const MAX_INSPECT_ROKU_PACKAGE_ENTRIES = 65536;
 export const MAX_INSPECT_ROKU_PACKAGE_MANIFEST_BYTES = 1024 * 1024;
 /** Hard ceiling on decoded bytes of one BrightScript or SceneGraph XML member. */
 export const MAX_INSPECT_ROKU_PACKAGE_SOURCE_BYTES = 16 * 1024 * 1024;
+/** Hard ceiling on the JSON bytes of the facts one package report retains. */
+export const MAX_INSPECT_ROKU_PACKAGE_REPORT_BYTES = 512 * 1024 * 1024;
 
 /** Each per-call budget's schema bounds and omitted value. */
 export const ROKU_PACKAGE_BUDGETS = {
@@ -47,6 +49,12 @@ export const ROKU_PACKAGE_BUDGETS = {
     minimum: 1,
     maximum: MAX_INSPECT_ROKU_PACKAGE_SOURCE_BYTES,
     default_value: 1048576,
+  },
+  max_report_bytes: {
+    unit: "bytes",
+    minimum: 1024,
+    maximum: MAX_INSPECT_ROKU_PACKAGE_REPORT_BYTES,
+    default_value: 67108864,
   },
 } as const;
 export type RokuPackageBudget = keyof typeof ROKU_PACKAGE_BUDGETS;
@@ -128,6 +136,11 @@ export const inspectRokuPackageInputSchema = z.strictObject({
     ROKU_PACKAGE_BUDGETS.max_source_bytes,
   ).describe(
     "Maximum expanded bytes decoded for one BrightScript or SceneGraph XML member; a larger member is listed as unparsed",
+  ),
+  max_report_bytes: parameterBudgetSchema(
+    ROKU_PACKAGE_BUDGETS.max_report_bytes,
+  ).describe(
+    "Maximum JSON bytes of indexed facts (functions, calls, components, inventory) kept for one package; exceeding the budget fails without partial success",
   ),
 });
 

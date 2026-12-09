@@ -330,6 +330,46 @@ it("fails without partial success when the manifest exceeds its budget", async (
   }
 });
 
+it("refuses a package whose declarations outgrow the report budget", async () => {
+  const root = await createTestTempDirectory("rea-roku-report-");
+  const path = join(root, "channel.zip");
+  // 16 decoded bytes become one function row each.
+  await writeFile(
+    path,
+    await rokuPackageFixture({
+      "source/many.brs": "sub F()\nend sub\n".repeat(60_000),
+    }),
+  );
+  const provider = new RokuPackageProvider();
+  try {
+    const result = await provider.inspect(
+      inspectRokuPackageInputSchema.parse({
+        path,
+        max_report_bytes: 1024 * 1024,
+      }),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(projectAnalysisError(result.error).details).toMatchObject({
+      limit: { parameter: "max_report_bytes", effective_value: 1024 * 1024 },
+    });
+  } finally {
+    await provider.close();
+  }
+});
+
+it("keeps every declaration that fits the report budget", async () => {
+  const report = await parse(
+    await rokuPackageFixture({
+      "source/many.brs": "sub F()\nend sub\n".repeat(60_000),
+    }),
+  );
+  expect(
+    report.source_files.find((file) => file.path === "source/many.brs")
+      ?.functions,
+  ).toHaveLength(60_000);
+});
+
 it("keeps each manifest line's original text", () => {
   const parsed = parseRokuManifest("  title =  Demo  \n");
   expect(parsed.entries).toEqual([
