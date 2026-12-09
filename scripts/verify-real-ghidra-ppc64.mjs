@@ -19,6 +19,7 @@ import { parseEvidence } from "../dist/domain/evidence.js";
 import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
 import { requireVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { ghidraOnlyVerifierEnvironment } from "./lib/ghidra-verifier-environment.mjs";
 import { buildPowerPc64Fixture } from "../tests/conformance/ghidra/ppc-fixture.mjs";
 import {
   requireMcpOperationResult,
@@ -57,19 +58,7 @@ const workspaceFixture = await VerifierFixture.open({
 const workspace = workspaceFixture.path;
 const runtime = join(workspace, "runtime");
 await mkdir(runtime);
-const env = {
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
-  TMPDIR: runtime,
-  REA_LOG_LEVEL: "silent",
-  REA_ANALYSIS_PROVIDER: "ghidra",
-  REA_PROCESS_RUN_ID: run.run_id,
-  GHIDRA_INSTALL_DIR: installation.installDir,
-  JAVA_HOME: installation.javaHome,
-  HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
-};
-for (const setting of ["GHIDRA_HEADLESS_MAXMEM", "GHIDRA_MAXMEM"]) {
-  if (process.env[setting] !== undefined) env[setting] = process.env[setting];
-}
+const env = ghidraOnlyVerifierEnvironment(installation, runtime, run.run_id);
 
 // Compiler, reader and CLI launches share one command owner. Its process group is what
 // a timeout stops, including a linker that would otherwise outlive Clang.
