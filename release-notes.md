@@ -1533,6 +1533,7 @@
 * share ELF debug-link report validation ([#17949](https://github.com/morluto/rea/issues/17949)) ([a7741eb](https://github.com/morluto/rea/commit/a7741ebffaab7664b6308fbf7f9b7a669a406238))
 * share ELF debug-link section validation ([#18260](https://github.com/morluto/rea/issues/18260)) ([357d2d5](https://github.com/morluto/rea/commit/357d2d5eae56c800244155dc22a56ef54068f8db))
 * share ENOENT-only path probe ([#18117](https://github.com/morluto/rea/issues/18117)) ([1b3b370](https://github.com/morluto/rea/commit/1b3b37044af59b05e4d463019d40ad873dbcd45f))
+* share environment identifier character classes ([#18357](https://github.com/morluto/rea/issues/18357)) ([0834f25](https://github.com/morluto/rea/commit/0834f25fbaed5ec55f2106d7f3322016afa1738c))
 * share environment origin tallies ([#18356](https://github.com/morluto/rea/issues/18356)) ([2cf101c](https://github.com/morluto/rea/commit/2cf101c41413587a59a1e3bf45fa17fac293bae8))
 * share Evidence file-offset location construction ([#18205](https://github.com/morluto/rea/issues/18205)) ([16fad54](https://github.com/morluto/rea/commit/16fad54525c565e24032c6e61ce1bc9c785eb872))
 * share Evidence ID indexing ([#18216](https://github.com/morluto/rea/issues/18216)) ([238a08e](https://github.com/morluto/rea/commit/238a08e06adbecde4e04d378effd02214a7232ca))
