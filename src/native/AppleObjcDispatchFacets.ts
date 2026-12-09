@@ -141,6 +141,8 @@ export const decodeObjcDispatchFacets = (input: {
   objcListScanTruncated: boolean;
   objcClassListScanTruncated: boolean;
   classList: ObjcClassListScan;
+  /** Why Objective-C owners whose decoding stopped part way were left unread. */
+  unreadOwners: readonly string[];
 } => {
   const {
     sections,
@@ -154,6 +156,7 @@ export const decodeObjcDispatchFacets = (input: {
     result,
   } = input;
   const failures: string[] = [];
+  const unreadOwners: string[] = [];
   const categoryIssues: DecodeIssue[] = [];
   let classObjectsExamined = 0;
   /** Decode one method list; its records belong to the object that owns the list. */
@@ -375,6 +378,7 @@ export const decodeObjcDispatchFacets = (input: {
         // record() admits the slot itself before decoding, so admitting
         // again here would count one protocol twice.
         failures.push(`${hex(field)}: ${errorMessage(cause)}`);
+        unreadOwners.push(`protocol at ${hex(field)}: ${errorMessage(cause)}`);
       }
     }
   }
@@ -525,6 +529,7 @@ export const decodeObjcDispatchFacets = (input: {
       } catch (cause) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         failures.push(`Metaclass of ${name}: ${errorMessage(cause)}`);
+        unreadOwners.push(`metaclass of ${name}: ${errorMessage(cause)}`);
       }
     }
     return true;
@@ -580,6 +585,7 @@ export const decodeObjcDispatchFacets = (input: {
         // with larger limits malformed classes would starve valid ones.
         classListEntriesUnread++;
         failures.push(`${hex(field)}: ${errorMessage(cause)}`);
+        unreadOwners.push(`class at ${hex(field)}: ${errorMessage(cause)}`);
       }
     }
   }
@@ -615,5 +621,6 @@ export const decodeObjcDispatchFacets = (input: {
     objcListScanTruncated,
     objcClassListScanTruncated,
     classList,
+    unreadOwners,
   };
 };

@@ -1508,6 +1508,24 @@ describe("Objective-C ivar layout assigned by a Swift metadata initializer", () 
 });
 
 describe("Apple dispatch coverage ownership", () => {
+  it("keeps relative-pointer coverage partial when an owner stops decoding before its pointers", () => {
+    const decoded = decodeAppleDispatchMetadata(fixture(true), 100, provenance);
+    expect(decoded.relative_pointers).toHaveLength(2);
+    const bytes = fixture(true);
+    // The class's method list now points past the mapped file bytes.
+    bytes.writeBigUInt64LE(base + 0x2000n, 0x320);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.relative_pointers).toEqual([]);
+    expect(
+      result.coverage.find(({ facet }) => facet === "binary_relative_pointers"),
+    ).toMatchObject({
+      status: "partial",
+      reason: expect.stringContaining(
+        "relative_pointer_owner_unread: class at",
+      ),
+    });
+  });
+
   it("keeps unsupported pointers and record truncation explicit", () => {
     const bytes = fixture();
     bytes.writeBigUInt64LE(0xffffffffffffffffn, 0x498);

@@ -59,6 +59,8 @@ export const pushDispatchCoverage = (input: {
   readonly objcListScanTruncated: boolean;
   readonly objcClassListScanTruncated: boolean;
   readonly classList: ObjcClassListScan;
+  /** Objective-C owners whose decoding stopped part way. */
+  readonly unreadOwners: readonly string[];
   readonly fixups: PointerFixups;
   readonly declarations: FacetDecodeFacts;
   readonly vtables: FacetDecodeFacts;
@@ -76,6 +78,7 @@ export const pushDispatchCoverage = (input: {
     objcListScanTruncated,
     objcClassListScanTruncated,
     classList,
+    unreadOwners,
     fixups,
     declarations,
     vtables,
@@ -184,17 +187,18 @@ export const pushDispatchCoverage = (input: {
   }
   const hasUnresolvedRelativePointers =
     decodedRelativePointers < result.relative_pointers.length;
-  // An unbacked owner list leaves its records, and the relative pointers
-  // they hold, unvisited.
+  // An unbacked owner list, or an owner whose decoding stopped part way,
+  // leaves relative pointers it holds unrecorded.
   const unvisitedPointerOwners = new Set([
     ...classList.unbacked,
+    ...unreadOwners.map((reason) => `relative_pointer_owner_unread: ${reason}`),
     ...[
       ...categoryIssues,
       ...swift.issues,
       ...declarations.issues,
       ...vtables.issues,
     ]
-      .filter(({ code }) => code === "section_unbacked")
+      .filter(({ code }) => POINTER_OWNER_GAPS.has(code))
       .map(formatIssue),
   ]);
   const relativePointerReasons = [
@@ -328,6 +332,15 @@ export const pushDispatchCoverage = (input: {
     decoded: vtables.decoded,
   });
 };
+
+/** Issue codes for owners whose relative pointers were not all visited. */
+const POINTER_OWNER_GAPS: ReadonlySet<string> = new Set([
+  "section_unbacked",
+  "category_decode_failed",
+  "conformance_decode_failed",
+  "type_decode_failed",
+  "vtable_decode_failed",
+]);
 
 const formatIssue = ({ code, location, message }: DecodeIssue): string =>
   `${code}${location === undefined ? "" : ` at ${location}`}: ${message}`;

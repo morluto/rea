@@ -246,6 +246,7 @@ export function* decodeAppleDispatchMetadataSteps(
     objcListScanTruncated,
     objcClassListScanTruncated,
     classList,
+    unreadOwners,
   } = decodeObjcDispatchFacets({
     sections,
     segments,
@@ -352,6 +353,7 @@ export function* decodeAppleDispatchMetadataSteps(
     objcListScanTruncated,
     objcClassListScanTruncated,
     classList,
+    unreadOwners,
     maxRecords,
     families: budgets,
     fixups,
