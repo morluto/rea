@@ -65,7 +65,9 @@ complete Evidence and print the summary. `inspect_analysis_view` kind
 A file that is not a Debian ar archive, a member whose declared size runs past
 EOF, or a tar header whose checksum fails reports `unsupported_target` with
 a `failure_kind` of `malformed` or `truncated`. Members and control facts
-already parsed stay on the refusal as partial diagnostics.
+already parsed stay on the refusal as partial diagnostics. A per-file pax
+header, GNU long name or long link with no following member also reports
+`malformed` and retains the preceding entries.
 
 A bzip2 or lzma control or data member is `unsupported_target`. An xz member
 whose native decoder cannot load on this platform is the same refusal. Truncated

@@ -1089,6 +1089,29 @@ it.for([
   expect(error.kind).toBe("truncated");
 });
 
+it.each(["x", "L", "K"])(
+  "preserves prior data when a %s header has no following member",
+  async (type) => {
+    const bytes = tarArchive([
+      { name: "prior", content: "ok" },
+      {
+        name: "extension",
+        type,
+        content: type === "x" ? paxRecord("comment", "value") : "missing\0",
+      },
+    ]);
+    const error = await expectFailure(
+      () => parseDataTar(bytes),
+      DebPackageFormatFailure,
+    );
+    expect(error.kind).toBe("malformed");
+    expect(error.partial?.control?.package).toBe("hello");
+    expect(error.partial?.data_entries.map(({ path }) => path)).toEqual([
+      "prior",
+    ]);
+  },
+);
+
 it("reads an entry whose PAX size record overrides its header size", async () => {
   const control = Buffer.from(DEFAULT_CONTROL_TEXT, "utf8");
   const block = Buffer.alloc(Math.ceil(control.length / 512) * 512);
