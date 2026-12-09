@@ -2534,6 +2534,7 @@
 * **resources:** reuse bundle cleanup promise fixtures ([#15715](https://github.com/morluto/rea/issues/15715)) ([35a4370](https://github.com/morluto/rea/commit/35a43708bfa33c97bdb9e9da2e1fa6a7942eb241))
 * reuse artifact MCP Evidence assertions ([#18282](https://github.com/morluto/rea/issues/18282)) ([83996c0](https://github.com/morluto/rea/commit/83996c0b1e030eaf66a09342e7aeb702ac26304b))
 * reuse ASAR entry collection ([#18400](https://github.com/morluto/rea/issues/18400)) ([def2dfb](https://github.com/morluto/rea/commit/def2dfb9bb096c2ccc31462c291fa88905025dd9))
+* reuse audit log file and coverage fixtures ([#18407](https://github.com/morluto/rea/issues/18407)) ([d7a517f](https://github.com/morluto/rea/commit/d7a517fcd9000c2a712dd175f196aaa438798e97))
 * reuse available-provider results in request service fixtures ([#17884](https://github.com/morluto/rea/issues/17884)) ([b4a0f2a](https://github.com/morluto/rea/commit/b4a0f2afc369f001d05636e626869ed8a43a439a))
 * reuse CLI artifact inspection assertions ([#18233](https://github.com/morluto/rea/issues/18233)) ([fc904b1](https://github.com/morluto/rea/commit/fc904b1f90784c16aa3537805f8140709292a6bc))
 * reuse CLI result output capture fixtures ([#18292](https://github.com/morluto/rea/issues/18292)) ([d0f70ac](https://github.com/morluto/rea/commit/d0f70ac2a299b8539a13b992aff3c996dfc83085))
