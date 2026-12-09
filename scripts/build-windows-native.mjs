@@ -16,11 +16,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
-const { WINDOWS_NATIVE_ARTIFACT, createWindowsNativeManifest } =
-  await importVerifierSource(
-    new URL("../src/domain/windowsNativeArtifact.ts", import.meta.url).href,
-    import.meta.url,
-  );
+const {
+  WINDOWS_NATIVE_ARTIFACT,
+  createWindowsNativeManifest,
+  validateWindowsNativeDelayImports,
+} = await importVerifierSource(
+  new URL("../src/domain/windowsNativeArtifact.ts", import.meta.url).href,
+  import.meta.url,
+);
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const nodeVersion = "22.19.0";
@@ -121,7 +124,13 @@ const artifact = WINDOWS_NATIVE_ARTIFACT.artifact;
 // MSVC short-import libraries do not produce a correct Node import table with
 // GNU ld. Generate a GNU delay-import library for the exact stable Node-API
 // symbols; addon.cc binds it to the host executable, whatever its file name.
-const sources = ["addon.cc", "filesystem.cc", "process.cc"];
+const sources = [
+  "addon.cc",
+  "filesystem.cc",
+  "process.cc",
+  "process_sample.cc",
+  "ui.cc",
+];
 const sourceText = (
   await Promise.all(
     sources.map((path) =>
@@ -166,10 +175,17 @@ try {
       ? "tests/fixtures/windows-native-inspection-failure.cc"
       : "native/windows/src/filesystem.cc",
     "native/windows/src/process.cc",
+    "native/windows/src/process_sample.cc",
+    "native/windows/src/ui.cc",
     library,
     "-ladvapi32",
     "-lbcrypt",
+    "-lgdi32",
     "-lntdll",
+    "-lole32",
+    "-loleaut32",
+    "-luser32",
+    "-lwindowscodecs",
     "-o",
     join(output, artifact),
   ]);
@@ -180,6 +196,8 @@ const packageJson = JSON.parse(
   await readFile(join(root, "package.json"), "utf8"),
 );
 const bytes = await readFile(join(output, artifact));
+const delayImports = validateWindowsNativeDelayImports(bytes);
+if (!delayImports.ok) throw delayImports.error;
 const created = createWindowsNativeManifest(packageJson.version, bytes);
 if (!created.ok) throw created.error;
 const metadata = created.value;

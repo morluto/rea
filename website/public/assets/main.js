@@ -1,3 +1,52 @@
+// The header shows the saved count before the first paint; label it, and
+// ask GitHub again at most once an hour.
+async function initializeGitHubStars(t) {
+  const link = document.querySelector(".nav-github");
+  const count = link?.querySelector(".nav-github-count");
+  if (count === null || count === undefined) return;
+  const key = "rea-github-stars";
+  const show = (stars) => {
+    const formatted = new Intl.NumberFormat(
+      document.documentElement.lang,
+    ).format(stars);
+    const label = t("REA on GitHub ({count})", { count: formatted });
+    count.textContent = formatted;
+    count.hidden = false;
+    link.setAttribute("aria-label", label);
+    link.setAttribute("title", label);
+  };
+  const valid = (stars) => Number.isSafeInteger(stars) && stars >= 0;
+  let savedStars = null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (valid(saved?.stars)) savedStars = saved;
+  } catch {
+    // Without storage the count appears once GitHub answers.
+  }
+  if (savedStars !== null) show(savedStars.stars);
+  if (savedStars !== null && Date.now() - savedStars.time < 3_600_000) return;
+
+  try {
+    const response = await fetch("https://api.github.com/repos/morluto/rea", {
+      headers: { Accept: "application/vnd.github+json" },
+      credentials: "omit",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return;
+    const repository = await response.json();
+    const stars = repository.stargazers_count;
+    if (!valid(stars)) return;
+    show(stars);
+    try {
+      localStorage.setItem(key, JSON.stringify({ stars, time: Date.now() }));
+    } catch {
+      // Private browsing can refuse storage; the count still shows.
+    }
+  } catch {
+    // Keep the repository link usable when GitHub is unavailable.
+  }
+}
+
 async function initializeWebsite() {
   const { t } = await import("./i18n.js");
 
@@ -140,36 +189,7 @@ async function initializeWebsite() {
 
   initializeBackToTop();
 
-  async function initializeGitHubStars() {
-    const link = document.querySelector(".nav-github");
-    const count = link?.querySelector(".nav-github-count");
-    if (count === null || count === undefined) return;
-
-    try {
-      const response = await fetch("https://api.github.com/repos/morluto/rea", {
-        headers: { Accept: "application/vnd.github+json" },
-        credentials: "omit",
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!response.ok) return;
-      const repository = await response.json();
-      const stars = repository.stargazers_count;
-      if (!Number.isSafeInteger(stars) || stars < 0) return;
-
-      const formatted = new Intl.NumberFormat(
-        document.documentElement.lang,
-      ).format(stars);
-      const label = t("REA on GitHub ({count})", { count: formatted });
-      count.textContent = formatted;
-      count.hidden = false;
-      link.setAttribute("aria-label", label);
-      link.setAttribute("title", label);
-    } catch {
-      // Keep the repository link usable when GitHub is unavailable.
-    }
-  }
-
-  return initializeGitHubStars();
+  return initializeGitHubStars(t);
 }
 
 initializeWebsite().catch((cause) => {

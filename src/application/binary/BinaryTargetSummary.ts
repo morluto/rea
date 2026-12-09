@@ -4,22 +4,15 @@ import type {
 } from "../../domain/binaryTargetTypes.js";
 
 import { liveBinaryTargetSummarySchema } from "../../domain/liveBinaryTargetSummary.js";
-import { isLegacyRawLoad } from "../../domain/rawBinary.js";
+import {
+  isLegacyRawLoad,
+  rawLoadAddressFields,
+} from "../../domain/rawBinary.js";
 
 /** A legacy-equivalent load reports only its entry, exactly as before. */
 const rawLoadSummary = (load: RawBinaryLoad) => ({
   entry_point: load.entryPoint,
-  ...(isLegacyRawLoad(load)
-    ? {}
-    : {
-        base_address: load.baseAddress,
-        ...(load.architectureVariant === undefined
-          ? {}
-          : { architecture_variant: load.architectureVariant }),
-        ...(load.entrySource.kind === "vector-table"
-          ? { vector_table_address: load.entrySource.address }
-          : {}),
-      }),
+  ...(isLegacyRawLoad(load) ? {} : rawLoadAddressFields(load)),
 });
 
 /** Preserve the admitted target interpretation in public lifecycle results. */

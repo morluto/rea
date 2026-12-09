@@ -24,6 +24,7 @@ vi.mock("../process/ProviderProcess.js", async (original) => ({
   spawnOwnedProviderProcess: vi.fn(),
 }));
 
+import { commandOutput } from "../../tests/fixtures/commandOutput.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
@@ -188,13 +189,6 @@ const recordingChild = () => {
   });
   return { child, finish };
 };
-
-const commandOutput = (stdout: string) => ({
-  stdout,
-  stderr: "",
-  stdoutBytes: Buffer.byteLength(stdout),
-  stderrBytes: 0,
-});
 
 const observeSamplingFailure = (
   route: Route,

@@ -93,12 +93,7 @@ export const addElectronCallPaths = (
       const first = nodes[0],
         entry = path.steps[0];
       const owner = entry
-        ? electronFindingSourceNode(
-            context,
-            file,
-            entry.module_key,
-            entry.module_runtime ?? undefined,
-          )
+        ? electronFindingSourceNode(context, file, entry)
         : undefined;
       if (first && entry && owner)
         addElectronInferenceEdge(context, {

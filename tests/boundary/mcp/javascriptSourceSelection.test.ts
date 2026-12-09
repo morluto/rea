@@ -1,7 +1,5 @@
-import {
-  canonicalInputSchema,
-  canonicalOutputSchema,
-} from "../../fixtures/canonicalOutputSchema.js";
+import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
+import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { Client } from "@modelcontextprotocol/client";
 import { createPackageWithOptions } from "@electron/asar";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -145,12 +143,17 @@ it("advertises exact source selection and retains its scope through summary, Evi
     const validate = new Ajv2020({
       strict: false,
       validateFormats: false,
-    }).compile(canonicalInputSchema("analyze_javascript_application"));
+    }).compile(schema);
+    const canonical = toolContract("analyze_javascript_application");
     expect(validate({ input_path: root, source_paths: ["main.mjs"] })).toBe(
       true,
     );
+    expect(validate({ input_path: root, source_paths: [1] })).toBe(false);
     for (const source_paths of [[], [""], [1]])
-      expect(validate({ input_path: root, source_paths })).toBe(false);
+      expect(
+        canonical.inputSchema.safeParse({ input_path: root, source_paths })
+          .success,
+      ).toBe(false);
     const selected = await client.callTool({
       name: "analyze_javascript_application",
       arguments: {

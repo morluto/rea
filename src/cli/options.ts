@@ -1,10 +1,11 @@
 import { z } from "zod";
 
-import { declaredTokenPattern } from "../domain/schemaConstraints.js";
+import { declaredCheckedPattern } from "../domain/schemaConstraints.js";
 import { decimalTokenPattern } from "./decimalTokenPattern.js";
 
 /** Decimal integer argv text. Leading zeros stay decimal; `0x` and exponent spellings do not. */
 const DECIMAL_INTEGER_TOKEN = /^[0-9]+$/u;
+const DECIMAL_INTEGER_MESSAGE = "Expected a decimal integer";
 
 type DecimalWrapper =
   | { readonly kind: "default"; readonly value: number | null }
@@ -14,8 +15,8 @@ type DecimalWrapper =
     };
 
 const decimalToken = (domain: z.ZodNumber) =>
-  declaredTokenPattern(
-    z.string().regex(DECIMAL_INTEGER_TOKEN, "Expected a decimal integer"),
+  declaredCheckedPattern(
+    z.string().regex(DECIMAL_INTEGER_TOKEN, DECIMAL_INTEGER_MESSAGE),
     new RegExp(decimalTokenPattern(domain), "u"),
   )
     .pipe(z.coerce.number<string>())
@@ -52,43 +53,21 @@ const numericStack = (
   for (;;) {
     if (description === undefined && current.description !== undefined)
       description = current.description;
-    if (current instanceof z.ZodDefault) {
+    if (current instanceof z.ZodDefault || current instanceof z.ZodPrefault)
       wrappers.push({
-        kind: "default",
+        kind: current instanceof z.ZodDefault ? "default" : "prefault",
         value: current.parse(undefined) as number | null,
       });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodPrefault) {
-      wrappers.push({
-        kind: "prefault",
-        value: current.parse(undefined) as number | null,
-      });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodOptional) {
+    else if (current instanceof z.ZodOptional)
       wrappers.push({ kind: "optional" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodExactOptional) {
+    else if (current instanceof z.ZodExactOptional)
       wrappers.push({ kind: "exactOptional" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodNullable) {
+    else if (current instanceof z.ZodNullable)
       wrappers.push({ kind: "nullable" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodReadonly) {
+    else if (current instanceof z.ZodReadonly)
       wrappers.push({ kind: "readonly" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    break;
+    else break;
+    current = unwrapSchema(current);
   }
   return current instanceof z.ZodNumber
     ? { core: current, wrappers, description }
@@ -126,8 +105,12 @@ export const cliDecimalField = <Field extends z.ZodType>(
     throw new Error(
       `cliDecimalField expected a numeric domain field, received ${field.constructor.name}`,
     );
+  // The union fails as a whole only when neither a number nor a decimal token
+  // was given; a decimal outside the domain reports the domain's own issue.
   const admitted = applyDecimalWrappers(
-    z.union([numeric.core, decimalToken(numeric.core)]),
+    z.union([numeric.core, decimalToken(numeric.core)], {
+      error: DECIMAL_INTEGER_MESSAGE,
+    }),
     numeric.wrappers,
   );
   const described =

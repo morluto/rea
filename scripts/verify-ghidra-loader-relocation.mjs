@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "./lib/conformance-fixtures.mjs";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -233,8 +233,4 @@ async function buildFixture(compiler, source, provider, output) {
     output,
   ];
   await exec(compiler, arguments_, { timeout: 60_000 });
-}
-
-function digest(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
 }

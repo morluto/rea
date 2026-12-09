@@ -39,8 +39,11 @@ export class RetainedRegularFileCleanupFailure<
     { readonly kind: "lease" }
   >;
   readonly cleanupLease: AnalysisCleanupLease;
-  constructor(failure: RegularFileCleanupFailure<Value>) {
-    super(failure);
+  constructor(
+    failure: RegularFileCleanupFailure<Value>,
+    completionCancellation = failure.completionCancellation,
+  ) {
+    super({ ...failure, completionCancellation });
     this.cleanupLease =
       failure instanceof RetainedRegularFileCleanupFailure
         ? failure.cleanupLease
@@ -129,7 +132,16 @@ export const retryRegularFileCleanup = async <Value>(
   return {
     outcome,
     cleanupLease: released.lease,
-    failure: retained,
+    // A completed read can acquire cancellation while its close is retried.
+    // Preserve the same lease and leave physical read failures primary.
+    failure:
+      outcome.kind === "completed" &&
+      signal?.aborted === true &&
+      retained.completionCancellation === undefined
+        ? new RetainedRegularFileCleanupFailure(retained, {
+            reason: signal.reason,
+          })
+        : retained,
     cleanup: {
       reason: `${errorMessage(failure.cleanupCause)}; retry: ${errorMessage(released.cause)}`,
       resources: [failure.path],

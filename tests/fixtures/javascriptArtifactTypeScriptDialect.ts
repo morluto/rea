@@ -11,6 +11,16 @@ import { expect, onTestFinished } from "vitest";
 import type { JavaScriptApplicationGraph } from "../../src/domain/javascript/javascriptApplicationGraph.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
+const wrappedRequire = {
+  kind: "require",
+  source: 'const value = require("./dep.js") as unknown;',
+} as const;
+
+const jsxImport = {
+  kind: "static-import",
+  source: 'const element = <section />;\nimport "./dep.js";',
+} as const;
+
 export const typeScriptDialectCases = [
   {
     path: "assertion.ts",
@@ -27,36 +37,16 @@ export const typeScriptDialectCases = [
     kind: "static-import",
     source: 'const value = 1 as number;\nimport "./dep.js";',
   },
-  {
-    path: "wrapped-as.ts",
-    kind: "require",
-    source: 'const value = require("./dep.js") as unknown;',
-  },
-  {
-    path: "wrapped-as.cts",
-    kind: "require",
-    source: 'const value = require("./dep.js") as unknown;',
-  },
+  { path: "wrapped-as.ts", ...wrappedRequire },
+  { path: "wrapped-as.cts", ...wrappedRequire },
   {
     path: "generic.ts",
     kind: "static-import",
     source: 'const identity = <T>(value: T): T => value;\nimport "./dep.js";',
   },
-  {
-    path: "component.tsx",
-    kind: "static-import",
-    source: 'const element = <section />;\nimport "./dep.js";',
-  },
-  {
-    path: "component.d.tsx",
-    kind: "static-import",
-    source: 'const element = <section />;\nimport "./dep.js";',
-  },
-  {
-    path: "component.jsx",
-    kind: "static-import",
-    source: 'const element = <section />;\nimport "./dep.js";',
-  },
+  { path: "component.tsx", ...jsxImport },
+  { path: "component.d.tsx", ...jsxImport },
+  { path: "component.jsx", ...jsxImport },
 ] as const;
 
 /** Establish syntax and emitted bytes with the actual locked native compiler. */

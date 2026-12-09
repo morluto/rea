@@ -16,6 +16,8 @@ import {
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
   MAXIMUM_GHIDRA_VALUE_FLOW_RECORDS,
+  DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+  MAXIMUM_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
   MAXIMUM_GHIDRA_DECOMPILE_PAYLOAD_MIB,
   DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
   DEFAULT_HOPPER_STARTUP_TIMEOUT_MS,
@@ -106,6 +108,22 @@ const timer = {
   appliesAt: "next_operation",
 } as const;
 
+const asarRelatedProviders = [
+  "rea-javascript-application",
+  "rea-cdp-electron",
+  "rea-v8-inspector",
+] as const;
+
+const asarOperations = [
+  "open_binary",
+  "inspect_artifact",
+  "inventory_artifact",
+  "extract_artifact",
+  "analyze_javascript_application",
+  "inspect_electron_page",
+  "observe_javascript_runtime",
+] as const;
+
 /** Operations that invoke Ghidra's decompiler directly or through a workflow. */
 const ghidraDecompileOperations = [
   "procedure_pseudo_code",
@@ -180,6 +198,7 @@ const hopperAndGhidraBridgeOperations = [
   "binary_overview",
   "inspect_native_load_image",
   "search_bytes",
+  "search_instructions",
   "annotate_native_function",
   "define_native_data_types",
   "inspect_native_data_type",
@@ -235,20 +254,8 @@ export const ANALYSIS_SETTINGS = {
     unit: "bytes",
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
-    relatedProviders: [
-      "rea-javascript-application",
-      "rea-cdp-electron",
-      "rea-v8-inspector",
-    ],
-    operations: [
-      "open_binary",
-      "inspect_artifact",
-      "inventory_artifact",
-      "extract_artifact",
-      "analyze_javascript_application",
-      "inspect_electron_page",
-      "observe_javascript_runtime",
-    ],
+    relatedProviders: [...asarRelatedProviders],
+    operations: [...asarOperations],
   },
   "ghidra.value_flow_max_operations": {
     updateMode: "runtime",
@@ -295,6 +302,17 @@ export const ANALYSIS_SETTINGS = {
       "trace_native_values",
     ],
   },
+  "ghidra.instruction_search_max_instructions": {
+    updateMode: "runtime",
+    environment: "REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS",
+    defaultValue: DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+    minimum: 1,
+    maximum: MAXIMUM_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+    unit: "count",
+    appliesAt: "next_operation",
+    provider: "ghidra",
+    operations: ["search_instructions"],
+  },
   "asar.max_header_bytes": {
     updateMode: "runtime",
     environment: "REA_ASAR_MAX_HEADER_BYTES",
@@ -304,20 +322,8 @@ export const ANALYSIS_SETTINGS = {
     unit: "bytes",
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
-    relatedProviders: [
-      "rea-javascript-application",
-      "rea-cdp-electron",
-      "rea-v8-inspector",
-    ],
-    operations: [
-      "open_binary",
-      "inspect_artifact",
-      "inventory_artifact",
-      "extract_artifact",
-      "analyze_javascript_application",
-      "inspect_electron_page",
-      "observe_javascript_runtime",
-    ],
+    relatedProviders: [...asarRelatedProviders],
+    operations: [...asarOperations],
   },
   "ghidra.startup_timeout_ms": {
     updateMode: "runtime",
@@ -735,6 +741,7 @@ export const ANALYSIS_SETTINGS = {
     relatedProviders: [
       "gpu-code-objects",
       "rea-dwarf-units",
+      "rea-native-toolchain",
       "rea-elf-notes",
       "rea-binary-hardening",
       "rea-elf-unwind-ranges",
@@ -752,6 +759,7 @@ export const ANALYSIS_SETTINGS = {
       "extract_artifact",
       "inspect_gpu_code_objects",
       "inspect_dwarf_units",
+      "identify_native_toolchain",
       "inspect_elf_notes",
       "inspect_binary_hardening",
       "inspect_elf_unwind_ranges",

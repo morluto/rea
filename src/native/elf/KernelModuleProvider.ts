@@ -1,8 +1,8 @@
+import { inspectElfArtifact } from "./elfArtifactInspection.js";
 import {
   projectStableArtifactFailure,
   closeArtifactResources,
   ArtifactReaderFailure,
-  withStableArtifactHandle,
   artifactFilePrimaryFacts,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -17,14 +17,12 @@ import {
   type KernelModule,
 } from "../../domain/native/kernelModule.js";
 import { elfReadBudgetLimit } from "../../domain/native/elfReadBudgets.js";
-import { err, ok } from "../../domain/result.js";
 import { KERNEL_MODULE_PROVIDER } from "../../domain/investigationProviders.js";
 import { isNativeStructureFailure } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import { parseKernelModuleFromHandle } from "./KernelModuleParser.js";
 
 const OPERATION = "inspect_kernel_module";
-const HEADER_PREFIX_BYTES = 4096;
 
 /** Portable parser over one bounded, identity-checked regular file. */
 export class KernelModuleProvider implements KernelModulePort {
@@ -40,43 +38,20 @@ export class KernelModuleProvider implements KernelModulePort {
   }
 
   async inspect(input: InspectKernelModuleInput, options?: ExecutionOptions) {
-    let completed: KernelModule | undefined;
-    let observed:
-      | { readonly sha256: string; readonly bytes: number }
-      | undefined;
-    try {
-      return await this.#resources.run(async () => {
-        const result = await withStableArtifactHandle<KernelModule>(
-          input.path,
-          input.max_file_bytes,
-          {
-            signal: options?.signal,
-            resourceScope: this.#resources,
-            retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
-            onIdentity: (identity) => {
-              observed = identity;
-            },
-            onVerifiedResult: (report) => {
-              completed = report;
-            },
-          },
-          (handle) =>
-            parseKernelModuleFromHandle(
-              handle,
-              {
-                path: input.path,
-                sha256: handle.sha256,
-                bytes: handle.size,
-              },
-              input,
-              options?.signal,
-            ),
-        );
-        return ok(result);
-      });
-    } catch (cause) {
-      return err(kernelModuleFailure(cause, input, observed, completed));
-    }
+    return inspectElfArtifact(
+      this.#resources,
+      input,
+      options,
+      (handle, artifact) =>
+        parseKernelModuleFromHandle(handle, artifact, input, options?.signal),
+      (cause, observed) =>
+        kernelModuleFailure(
+          cause,
+          input,
+          observed.identity,
+          observed.completed,
+        ),
+    );
   }
 }
 

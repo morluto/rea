@@ -71,7 +71,10 @@ cliTest(
       path,
       archive.replace(
         /<!DOCTYPE[^>]*>/u,
-        `<!DOCTYPE plist [<!ENTITY first "unused"><!ENTITY second "${"<dict>".repeat(130)}">]>`,
+        // Markup inside the DOCTYPE's quoted identifiers is opaque text, so it
+        // counts toward neither plist nesting nor XML element depth. An
+        // internal subset would be refused before decoding instead.
+        `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "${"<dict>".repeat(130)}">`,
       ),
     );
     const output = await cli.run({
