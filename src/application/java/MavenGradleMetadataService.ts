@@ -1,4 +1,3 @@
-import { fileOffsetRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { MavenGradleMetadataPort } from "../../ports/java/MavenGradleMetadataPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -10,7 +9,7 @@ import {
 } from "../../domain/java/mavenGradleMetadata.js";
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
+import { observedWholeFileEvidenceFor } from "../observedFileEvidence.js";
 import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_maven_gradle_metadata";
@@ -37,14 +36,10 @@ export class MavenGradleMetadataService {
         invalidOutputMessage:
           "Maven/Gradle metadata provider returned malformed output or changed artifact identity.",
         validateReport: inspection.reportAtPath(validReport),
-        buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(
-            value,
-            identity,
-            OPERATION,
-            selectedParameters(parameters),
-            [fileOffsetRangeLocation(0, value.artifact.bytes)],
-          ),
+        buildEvidence: observedWholeFileEvidenceFor(
+          OPERATION,
+          selectedParameters,
+        ),
       },
       rawInput,
       options,
