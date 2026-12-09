@@ -10,9 +10,9 @@ import {
   readObjcPropertyList,
 } from "./AppleObjcProperties.js";
 import type { PointerResolution } from "../domain/apple/appleMachoFixups.js";
-import {
-  OBJC_LIST_SLOT_UNRESOLVED,
-  type ObjcSwiftMetadata,
+import type {
+  ObjcListMembership,
+  ObjcSwiftMetadata,
 } from "../domain/native/objcSwiftMetadata.js";
 import type { SwiftNominalReaders } from "./AppleSwiftNominalTypes.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -67,6 +67,11 @@ export const createObjcProtocolReader = (input: {
 }) => {
   const { readers: read, result, failures } = input;
   const visited = new Set<bigint>();
+  // Protocols read only through unresolved slots, until a slot establishes them.
+  const unestablished = new Map<
+    bigint,
+    ObjcSwiftMetadata["objc_protocol_records"][number]
+  >();
   const name = (address: bigint) => read.string(read.pointer(address + 8n));
   /** Own the list pointer field as well as the list's count and entries. */
   function* protocolEntries(
@@ -152,9 +157,10 @@ export const createObjcProtocolReader = (input: {
     }
     return output;
   };
+  /** `membership` is the listing slot's, for a protocol read from the protocol list. */
   function* readProtocol(
     address: bigint,
-    unresolvedSlot = false,
+    membership?: ObjcListMembership,
   ): Generator<bigint, void, void> {
     if (address === 0n || visited.has(address) || !read.admit()) return;
     visited.add(address);
@@ -251,7 +257,6 @@ export const createObjcProtocolReader = (input: {
         ...(adopted.ok ? [] : ["protocol_list_unreadable"]),
         ...(skipped.length === 0 ? [] : ["protocol_method_selector_empty"]),
         ...(budgetTruncated ? ["max_records_reached"] : []),
-        ...(unresolvedSlot ? [OBJC_LIST_SLOT_UNRESOLVED] : []),
       ];
       result.objc_protocols.push({
         name: protocolName,
@@ -259,21 +264,26 @@ export const createObjcProtocolReader = (input: {
         optional_methods: optional,
         properties,
       });
-      result.objc_protocol_records.push({
-        name: protocolName,
-        adopted_protocols: adopted.ok ? adopted.value : adopted.error.names,
-        methods: required,
-        optional_methods: optional,
-        location: read.location(address),
-        decode:
-          decodeReasons.length === 0
-            ? { status: "decoded", reason: null }
-            : { status: "partial", reason: decodeReasons.join("; ") },
-        evidence: read.evidence(
-          address,
-          "Objective-C protocol declaration and encoded method lists; IMP fields are not handler targets",
-        ),
-      });
+      const protocolRecord: ObjcSwiftMetadata["objc_protocol_records"][number] =
+        {
+          name: protocolName,
+          adopted_protocols: adopted.ok ? adopted.value : adopted.error.names,
+          methods: required,
+          optional_methods: optional,
+          location: read.location(address),
+          ...(membership === undefined ? {} : { list_membership: membership }),
+          decode:
+            decodeReasons.length === 0
+              ? { status: "decoded", reason: null }
+              : { status: "partial", reason: decodeReasons.join("; ") },
+          evidence: read.evidence(
+            address,
+            "Objective-C protocol declaration and encoded method lists; IMP fields are not handler targets",
+          ),
+        };
+      result.objc_protocol_records.push(protocolRecord);
+      if (membership === "unresolved")
+        unestablished.set(address, protocolRecord);
     } catch (cause) {
       if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
       failures.push(
@@ -283,12 +293,19 @@ export const createObjcProtocolReader = (input: {
   }
 
   /**
-   * Resume each declaration after its adopted declarations finish. A
-   * protocol read through a list slot whose fixups are unknown is not an
-   * established list member.
+   * Resume each declaration after its adopted declarations finish.
+   * `membership` is the listing slot's for a protocol read from the protocol
+   * list; an adopted protocol carries none.
    */
-  const record = (address: bigint, unresolvedSlot = false): void => {
-    const pending = [readProtocol(address, unresolvedSlot)];
+  const record = (address: bigint, membership?: ObjcListMembership): void => {
+    // Any slot that establishes the address makes the protocol a member,
+    // whichever slot the list visits first.
+    const listed = unestablished.get(address);
+    if (listed !== undefined && membership === "established") {
+      listed.list_membership = "established";
+      unestablished.delete(address);
+    }
+    const pending = [readProtocol(address, membership)];
     for (
       let current = pending.at(-1);
       current !== undefined;

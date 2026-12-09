@@ -71,8 +71,10 @@ export const pushDispatchCoverage = (input: {
     status: classListReasons.length > 0 ? "partial" : "complete",
     reason: classListReasons.join("; ") || null,
     examined: classList.examined,
+    // Classes read only through unresolved slots are counted as unresolved.
     decoded: result.objc_classes.filter(
-      ({ is_meta_class }) => is_meta_class === false,
+      ({ is_meta_class, list_membership }) =>
+        is_meta_class === false && list_membership !== "unresolved",
     ).length,
   });
   const classRecords: string[] = [];

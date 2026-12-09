@@ -171,7 +171,11 @@ it("excludes pointer and string labels that only contain a class marker", () => 
 });
 
 it("lists no image class whose class-list slot is unresolved", () => {
-  const imageClass = (name: string, reason: string | null) =>
+  const imageClass = (
+    name: string,
+    address: string,
+    membership: "established" | "unresolved",
+  ) =>
     objcClassSchema.parse({
       name,
       super_class: null,
@@ -179,19 +183,14 @@ it("lists no image class whose class-list slot is unresolved", () => {
       is_root_class: true,
       ivar_count: 0,
       instance_size: 0,
-      location: {
-        address: name === "Listed" ? "0x2000" : "0x3000",
-        file_offset: 0,
-      },
-      decode:
-        reason === null
-          ? { status: "decoded", reason: null }
-          : { status: "partial", reason },
+      location: { address, file_offset: 0 },
+      list_membership: membership,
+      decode: { status: "decoded", reason: null },
       evidence: [
         {
           kind: "binary_metadata",
           description: "Objective-C class and class_ro_t records",
-          location: { address: "0x2000", file_offset: 0 },
+          location: { address, file_offset: 0 },
           artifact_path: "/fixture",
           artifact_sha256: "0".repeat(64),
         },
@@ -200,11 +199,8 @@ it("lists no image class whose class-list slot is unresolved", () => {
   expect(
     selectObjcImageClasses(
       [
-        imageClass("Listed", "superclass_binding_unresolved"),
-        imageClass(
-          "Unestablished",
-          "max_records_reached; list_slot_unresolved",
-        ),
+        imageClass("Listed", "0x2000", "established"),
+        imageClass("Unestablished", "0x3000", "unresolved"),
       ],
       "",
     ),
