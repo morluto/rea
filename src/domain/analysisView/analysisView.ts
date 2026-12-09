@@ -228,6 +228,8 @@ const retainedViewProjectors = new Map<string, RetainedViewProjector>([
     functionDossierSchema,
     projectNativeFunctionView,
   ),
+  retain("inspect_web_network_capture", projectWebNetworkCaptureView),
+  retain("inspect_pcap_capture", projectPcapCaptureView),
   retain("inspect_evtx_archive", projectEvtxArchiveView),
   retain("procedure_pseudo_code", projectProcedurePseudocodeView),
   retain("inspect_native_instruction", projectNativeInstructionReferencesView),
@@ -458,10 +460,6 @@ const projectSelectedAnalysisView = (
   if (view.kind === "web-bundle") return projectWebBundleView(parent, view);
   if (isGroupingView(view))
     return projectGroupingView(parent, view, accumulators);
-  if (parent.operation === "inspect_web_network_capture")
-    return projectWebNetworkCaptureView(parent, view);
-  if (parent.operation === "inspect_pcap_capture")
-    return projectPcapCaptureView(parent, view);
   const project = retainedViewProjectors.get(parent.operation);
   if (project !== undefined) return project(parent, view);
   return err(unsupportedParent(parent, view));
