@@ -1,4 +1,5 @@
-import { countValues } from "./valueCounts.js";
+import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
+import { consumeCount, countValues, incrementCount } from "./valueCounts.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
   compareUnicodeCodePoints,
@@ -76,6 +77,27 @@ const compareIdentities = (
   );
 };
 
+const finishDimension = (
+  changes: Change[],
+  incompleteReason: string | null,
+): Dimension => {
+  if (changes.length > 0)
+    return {
+      status: "changed",
+      total_changes: changes.length,
+      changes,
+      reason: null,
+    };
+  return incompleteReason === null
+    ? { status: "unchanged", total_changes: 0, changes: [], reason: null }
+    : {
+        status: "unknown",
+        total_changes: 0,
+        changes: [],
+        reason: incompleteReason,
+      };
+};
+
 const compareDimension = (
   before: ReadonlyMap<string, string>,
   after: ReadonlyMap<string, string>,
@@ -91,26 +113,7 @@ const compareDimension = (
         ? inventoryComplete
         : inventoryComplete(identity)),
   );
-  if (all.length > 0)
-    return {
-      status: "changed",
-      total_changes: all.length,
-      changes: all,
-      reason: null,
-    };
-  return complete
-    ? {
-        status: "unchanged",
-        total_changes: 0,
-        changes: [],
-        reason: null,
-      }
-    : {
-        status: "unknown",
-        total_changes: 0,
-        changes: [],
-        reason,
-      };
+  return finishDimension(all, complete ? null : reason);
 };
 
 const accessibilityDimension = (
@@ -126,34 +129,10 @@ const accessibilityDimension = (
     after.accessibility.nodes.every((node) => node.role !== null);
   const reason =
     "Accessibility tree, role, or text capture was incomplete in at least one observation.";
-  if (!nodesComparable)
-    return {
-      status: "unknown",
-      total_changes: 0,
-      changes: [],
-      reason,
-    };
+  if (!nodesComparable) return finishDimension([], reason);
   return compareDimension(
-    singleton(
-      "accessibility_tree",
-      digestCanonicalValue(
-        accessibilityProjection(
-          before.accessibility,
-          after.accessibility,
-          textComparable,
-        ),
-      ),
-    ),
-    singleton(
-      "accessibility_tree",
-      digestCanonicalValue(
-        accessibilityProjection(
-          after.accessibility,
-          before.accessibility,
-          textComparable,
-        ),
-      ),
-    ),
+    accessibilityMap(before.accessibility, after.accessibility, textComparable),
+    accessibilityMap(after.accessibility, before.accessibility, textComparable),
     beforeAccess.complete && afterAccess.complete && rolesComplete,
     reason,
   );
@@ -243,8 +222,7 @@ const compareResources = (
     "Resource inventory or content-size evidence was incomplete in at least one observation.";
   // Retained rows from an unavailable collection cannot prove addition,
   // removal, or equality. Truncation still uses directional coverage.
-  if (!beforeReadable || !afterReadable)
-    return { status: "unknown", total_changes: 0, changes: [], reason };
+  if (!beforeReadable || !afterReadable) return finishDimension([], reason);
   const complete = beforeComplete && afterComplete;
   const left = resourceGroups(before);
   const right = resourceGroups(after);
@@ -279,18 +257,10 @@ const compareResources = (
     )
       changes.push({ identity, change: "modified" });
   }
-  if (changes.length > 0)
-    return {
-      status: "changed",
-      total_changes: changes.length,
-      changes: changes.sort((leftChange, rightChange) =>
-        compareUnicodeCodePoints(leftChange.identity, rightChange.identity),
-      ),
-      reason: null,
-    };
-  if (!complete || unresolved)
-    return { status: "unknown", total_changes: 0, changes: [], reason };
-  return { status: "unchanged", total_changes: 0, changes: [], reason: null };
+  changes.sort((leftChange, rightChange) =>
+    compareUnicodeCodePoints(leftChange.identity, rightChange.identity),
+  );
+  return finishDimension(changes, complete && !unresolved ? null : reason);
 };
 
 const resourceGroups = (
@@ -606,15 +576,12 @@ const networkDimension = (
   const responseEvidenceReason =
     "HTTP response or redirect status, MIME type, byte count, or resource-type evidence is incomplete.";
   if (compared.status === "changed") return compared;
-  return {
-    status: "unknown",
-    total_changes: 0,
-    changes: [],
-    reason:
-      compared.reason === null
-        ? responseEvidenceReason
-        : `${responseEvidenceReason} ${compared.reason}`,
-  };
+  return finishDimension(
+    [],
+    compared.reason === null
+      ? responseEvidenceReason
+      : `${responseEvidenceReason} ${compared.reason}`,
+  );
 };
 
 const networkMap = (
@@ -636,49 +603,46 @@ const networkMap = (
     // their counts nor fingerprints establish a change to that typed group.
     if (projection.ambiguousIdentities.has(identity)) continue;
     const shapes = sources.get(identity);
-    const values = grouped.get(identity) ?? [];
     const response: Record<string, unknown> = {};
     for (const field of projection.metadataFields.get(identity) ?? [])
       response[field] = request[field];
-    values.push(
-      digestCanonicalValue({
-        ...response,
-        redirects: request.redirects.map(
-          (
-            {
-              request_timestamp: _requestTimestamp,
-              redirect_event_timestamp: _redirectEventTimestamp,
-              ...redirect
-            },
-            index,
-          ) => {
-            const response: Partial<
-              Record<NetworkMetadataField, number | string>
-            > = {};
-            for (const field of projection.metadataFields.get(
-              redirectNetworkIdentity(identity, index),
-            ) ?? [])
-              if (redirect[field] !== null) response[field] = redirect[field];
-            return {
-              url: redirect.url,
-              response_url: redirect.response_url,
-              method: redirect.method,
-              ...response,
-            };
+    const fingerprint = digestCanonicalValue({
+      ...response,
+      redirects: request.redirects.map(
+        (
+          {
+            request_timestamp: _requestTimestamp,
+            redirect_event_timestamp: _redirectEventTimestamp,
+            ...redirect
           },
-        ),
-        ...(projection.initiatorsComplete
-          ? { initiator: request.initiator }
-          : {}),
-        ...(shapes?.request === true
-          ? { request_shape: request.body_shapes.request }
-          : {}),
-        ...(shapes?.response === true
-          ? { response_shape: request.body_shapes.response }
-          : {}),
-      }),
-    );
-    grouped.set(identity, values);
+          index,
+        ) => {
+          const response: Partial<
+            Record<NetworkMetadataField, number | string>
+          > = {};
+          for (const field of projection.metadataFields.get(
+            redirectNetworkIdentity(identity, index),
+          ) ?? [])
+            if (redirect[field] !== null) response[field] = redirect[field];
+          return {
+            url: redirect.url,
+            response_url: redirect.response_url,
+            method: redirect.method,
+            ...response,
+          };
+        },
+      ),
+      ...(projection.initiatorsComplete
+        ? { initiator: request.initiator }
+        : {}),
+      ...(shapes?.request === true
+        ? { request_shape: request.body_shapes.request }
+        : {}),
+      ...(shapes?.response === true
+        ? { response_shape: request.body_shapes.response }
+        : {}),
+    });
+    appendToMapList(grouped, identity, fingerprint);
   }
   return grouped;
 };
@@ -714,11 +678,7 @@ const samplesContained = (
   complete: readonly string[],
 ): boolean => {
   const counts = countValues(complete);
-  for (const sample of samples) {
-    const count = counts.get(sample) ?? 0;
-    if (count === 0) return false;
-    counts.set(sample, count - 1);
-  }
+  for (const sample of samples) if (!consumeCount(counts, sample)) return false;
   return true;
 };
 
@@ -845,21 +805,13 @@ const webMcpDimension = (
   before: WebMcpDiscovery | null,
   after: WebMcpDiscovery | null,
 ): Dimension => {
-  const groups = (discovery: WebMcpDiscovery | null) => {
-    const result = new Map<string, Tool[]>();
-    // optional-fact-default: null discovery fails webMcpComplete, so its values are unknown.
-    for (const tool of discovery?.tools.items ?? []) {
-      const identity = `webmcp_${digestCanonicalValue({
-        name: tool.name,
-        frame_url: tool.frame_url,
-        owner_origin: tool.owner_origin,
-      })}`;
-      const tools = result.get(identity) ?? [];
-      tools.push(tool);
-      result.set(identity, tools);
-    }
-    return result;
-  };
+  const groups = (discovery: WebMcpDiscovery | null) =>
+    groupByNonNullKey(
+      // optional-fact-default: null discovery fails webMcpComplete, so its values are unknown.
+      discovery?.tools.items ?? [],
+      ({ name, frame_url, owner_origin }) =>
+        `webmcp_${digestCanonicalValue({ name, frame_url, owner_origin })}`,
+    );
   const previous = groups(before);
   const next = groups(after);
   const beforeComplete = webMcpComplete(before);
@@ -1127,22 +1079,12 @@ const domDimension = (
     changes.push({ identity: "document", change: "modified" });
   if (framesComplete && beforeFrames !== afterFrames)
     changes.push({ identity: "frames", change: "modified" });
-  if (changes.length > 0)
-    return {
-      status: "changed",
-      total_changes: changes.length,
-      changes,
-      reason: null,
-    };
-  return nodesComplete && framesComplete && lengthsComparable
-    ? { status: "unchanged", total_changes: 0, changes: [], reason: null }
-    : {
-        status: "unknown",
-        total_changes: 0,
-        changes: [],
-        reason:
-          "DOM or frame capture was incomplete, frame ancestry was unresolved, or DOM value-length units were missing or different in at least one observation.",
-      };
+  return finishDimension(
+    changes,
+    nodesComplete && framesComplete && lengthsComparable
+      ? null
+      : "DOM or frame capture was incomplete, frame ancestry was unresolved, or DOM value-length units were missing or different in at least one observation.",
+  );
 };
 
 type ScriptMapCandidate<Metadata> = {
@@ -1161,16 +1103,11 @@ const declarationCountsExceed = <Metadata>(
   if (needed.length > slots.length) return true;
   let unknown = 0;
   const exact = new Map<string | null, number>();
-  for (const slot of slots) {
-    if (slot.unknown) {
-      unknown += 1;
-      continue;
-    }
-    exact.set(slot.declaration, (exact.get(slot.declaration) ?? 0) + 1);
-  }
+  for (const slot of slots)
+    if (slot.unknown) unknown += 1;
+    else incrementCount(exact, slot.declaration);
   const required = new Map<string | null, number>();
-  for (const item of needed)
-    required.set(item.declaration, (required.get(item.declaration) ?? 0) + 1);
+  for (const { declaration } of needed) incrementCount(required, declaration);
   let surplus = 0;
   for (const [declaration, count] of required) {
     const available = exact.get(declaration) ?? 0;
@@ -1202,11 +1139,13 @@ const groupScriptMapFacts = <
   Item extends ScriptMapCandidate<Metadata>,
 >(
   items: readonly Item[],
-  keyFor: (item: Item) => string,
+  slotUnknown?: (item: Item) => boolean,
 ): Array<Item & { count: number }> => {
   const groups = new Map<string, Item & { count: number }>();
   for (const item of items) {
-    const key = keyFor(item);
+    const facts: unknown[] = [metadataEntries(item.metadata), item.declaration];
+    if (slotUnknown !== undefined) facts.push(slotUnknown(item));
+    const key = compositeKey(facts);
     const existing = groups.get(key);
     if (existing === undefined) groups.set(key, { ...item, count: 1 });
     else existing.count += 1;
@@ -1300,16 +1239,8 @@ const scriptMapFactsExceed = <Metadata>(
 ): boolean => {
   if (needed.length === 0) return false;
   if (declarationCountsExceed(needed, slots)) return true;
-  const needGroups = groupScriptMapFacts(needed, (item) =>
-    compositeKey([metadataEntries(item.metadata), item.declaration]),
-  );
-  const slotGroups = groupScriptMapFacts(slots, (slot) =>
-    compositeKey([
-      metadataEntries(slot.metadata),
-      slot.declaration,
-      slot.unknown,
-    ]),
-  );
+  const needGroups = groupScriptMapFacts(needed);
+  const slotGroups = groupScriptMapFacts(slots, ({ unknown }) => unknown);
   if (scriptMapMetadataFitsAll(needGroups, slotGroups, metadataCompatible))
     return false;
   return scriptMapGroupAssignmentExceeds(
@@ -1324,18 +1255,13 @@ const scriptsDimension = (
   after: WebPageInspection,
 ): Dimension => {
   type Script = WebPageInspection["scripts"]["items"][number];
-  const groups = (inspection: WebPageInspection) => {
-    const result = new Map<string, Script[]>();
-    for (const script of inspection.scripts.items) {
-      // Inventory keys include optional metadata. Their spelling cannot prove
-      // semantic identity when that metadata is missing in another capture.
-      const identity = `scrg_${digestCanonicalValue(script.url)}`;
-      const items = result.get(identity) ?? [];
-      items.push(script);
-      result.set(identity, items);
-    }
-    return result;
-  };
+  // Inventory keys include optional metadata. Their spelling cannot prove
+  // semantic identity when that metadata is missing in another capture.
+  const groups = (inspection: WebPageInspection) =>
+    groupByNonNullKey(
+      inspection.scripts.items,
+      ({ url }) => `scrg_${digestCanonicalValue(url)}`,
+    );
   const previous = groups(before);
   const next = groups(after);
   const beforeComplete =
@@ -1369,14 +1295,19 @@ const scriptsDimension = (
   for (const identity of new Set([...previous.keys(), ...next.keys()])) {
     const prior = previous.get(identity) ?? [];
     const later = next.get(identity) ?? [];
+    const bothObserved = prior.length > 0 && later.length > 0;
     const all = [...prior, ...later];
-    const fields = (
-      ["cdp_hash", "length", "is_module", "language"] as const
-    ).filter((field) => all.every((script) => script[field] !== null));
+    const metadataFields = [
+      "cdp_hash",
+      "length",
+      "is_module",
+      "language",
+    ] as const;
+    const fields = metadataFields.filter((field) =>
+      all.every((script) => script[field] !== null),
+    );
     const sourceComparable =
-      prior.length > 0 &&
-      later.length > 0 &&
-      all.every((script) => script.source.included);
+      bothObserved && all.every((script) => script.source.included);
     const mapComparable =
       prior.every(
         (script) => script.source_map_url !== null || !beforeMayOmitDeclaration,
@@ -1387,12 +1318,6 @@ const scriptsDimension = (
     // Match declarations only within the same fully observed metadata group.
     // An omitted declaration can explain one value in its own group, not a
     // declaration associated with a different observed script hash.
-    const metadataFields = [
-      "cdp_hash",
-      "length",
-      "is_module",
-      "language",
-    ] as const;
     type ScriptMetadata = Partial<
       Record<
         (typeof metadataFields)[number] | "source_sha256",
@@ -1447,8 +1372,7 @@ const scriptsDimension = (
     };
     const provenMapDifference =
       !mapComparable &&
-      prior.length > 0 &&
-      later.length > 0 &&
+      bothObserved &&
       ((afterComplete &&
         mapFactsExceed(
           prior,
@@ -1463,11 +1387,9 @@ const scriptsDimension = (
             prior,
             beforeMayOmitDeclaration,
           )));
-    if (prior.length > 0 && later.length > 0 && !mapComparable)
-      valuesComplete = false;
+    if (bothObserved && !mapComparable) valuesComplete = false;
     if (
-      prior.length > 0 &&
-      later.length > 0 &&
+      bothObserved &&
       (!fields.includes("length") ||
         !fields.includes("is_module") ||
         !fields.includes("language") ||
@@ -1496,22 +1418,15 @@ const scriptsDimension = (
       !(afterComplete && !samplesContained(priorSamples, laterSamples))
     )
       continue;
+    const sampleDigest = (samples: string[], side: "before" | "after") =>
+      digestCanonicalValue({
+        samples: samples.sort(),
+        proof: provenMapDifference ? side : null,
+      });
     if (prior.length > 0)
-      left.set(
-        identity,
-        digestCanonicalValue({
-          samples: priorSamples.sort(),
-          proof: provenMapDifference ? "before" : null,
-        }),
-      );
+      left.set(identity, sampleDigest(priorSamples, "before"));
     if (later.length > 0)
-      right.set(
-        identity,
-        digestCanonicalValue({
-          samples: laterSamples.sort(),
-          proof: provenMapDifference ? "after" : null,
-        }),
-      );
+      right.set(identity, sampleDigest(laterSamples, "after"));
   }
   return compareDimension(
     left,
@@ -1572,15 +1487,15 @@ const accessibilityComparable = (
   return { text, nodes, complete };
 };
 
-const accessibilityProjection = (
+const accessibilityMap = (
   accessibility: WebPageInspection["accessibility"],
   other: WebPageInspection["accessibility"],
   includeText: boolean,
-): unknown => {
+): ReadonlyMap<string, string> => {
   const nodeIndexes = new Map(
     accessibility.nodes.map((node, index) => [node.node_id, index]),
   );
-  return {
+  const projection = {
     total_nodes: accessibility.total_nodes,
     nodes: accessibility.nodes.map((node, index) => ({
       parent_index:
@@ -1598,10 +1513,15 @@ const accessibilityProjection = (
         : {}),
     })),
   };
+  return singleton("accessibility_tree", digestCanonicalValue(projection));
 };
 
 const storageKeysComparable = (inspection: WebPageInspection): boolean =>
   sectionsComplete(inspection, ["storage_keys"]);
+
+const storageFingerprintKey = (
+  fingerprint: WebPageInspection["storage"]["content_fingerprints"][number],
+) => `${fingerprint.scope}:${fingerprint.identity_sha256}`;
 
 const storageMap = (
   storage: WebPageInspection["storage"],
@@ -1636,7 +1556,7 @@ const storageMap = (
     add("cache", storage.cache_names);
   }
   for (const fingerprint of storage.content_fingerprints) {
-    const identity = `${fingerprint.scope}:${fingerprint.identity_sha256}`;
+    const identity = storageFingerprintKey(fingerprint);
     if (!fingerprintIdentities.has(identity)) continue;
     map.set(
       `storage:content:${identity}`,
@@ -1650,30 +1570,20 @@ const storageFingerprintIdentities = (
   before: WebPageInspection["storage"],
   after: WebPageInspection["storage"],
 ): ReadonlySet<string> => {
-  const beforeComplete = completeStorageFingerprints(before);
-  const afterComplete = completeStorageFingerprints(after);
-  const bothComplete =
-    before.fingerprints_complete && after.fingerprints_complete;
-  return bothComplete
-    ? new Set([...beforeComplete.keys(), ...afterComplete.keys()])
-    : new Set(
-        [...beforeComplete.keys()].filter((identity) =>
-          afterComplete.has(identity),
-        ),
-      );
+  const beforeComplete = completeStorageFingerprintKeys(before);
+  const afterComplete = completeStorageFingerprintKeys(after);
+  if (before.fingerprints_complete && after.fingerprints_complete)
+    return new Set([...beforeComplete, ...afterComplete]);
+  return new Set(
+    [...beforeComplete].filter((identity) => afterComplete.has(identity)),
+  );
 };
 
-const completeStorageFingerprints = (
+const completeStorageFingerprintKeys = (
   storage: WebPageInspection["storage"],
-): ReadonlyMap<
-  string,
-  WebPageInspection["storage"]["content_fingerprints"][number]
-> =>
-  new Map(
-    storage.content_fingerprints
-      .filter(({ complete }) => complete)
-      .map((fingerprint) => [
-        `${fingerprint.scope}:${fingerprint.identity_sha256}`,
-        fingerprint,
-      ]),
-  );
+): ReadonlySet<string> => {
+  const keys = new Set<string>();
+  for (const fingerprint of storage.content_fingerprints)
+    if (fingerprint.complete) keys.add(storageFingerprintKey(fingerprint));
+  return keys;
+};

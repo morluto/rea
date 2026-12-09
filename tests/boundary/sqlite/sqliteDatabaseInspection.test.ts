@@ -1,3 +1,4 @@
+import { writeDatabaseFixture } from "../../fixtures/sqlite/writeDatabase.js";
 import { DatabaseSync } from "node:sqlite";
 import { readFile, writeFile } from "node:fs/promises";
 import { describe, expect, it as nativeTest, onTestFinished, vi } from "vitest";
@@ -9,6 +10,7 @@ import {
 import { inspectSqliteDatabaseSnapshot } from "../../../src/sqlite/SqliteDatabaseInspection.js";
 import { SqliteInspectionFailure } from "../../../src/sqlite/SqliteDatabaseLimits.js";
 import { jsonByteLength } from "../../../src/domain/jsonSerialization.js";
+import type { SqliteValue } from "../../../src/domain/sqlite/sqliteDatabase.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
@@ -20,24 +22,27 @@ const createDatabase = async (sql: string): Promise<string> => {
   const workspace = await createTestWorkspace("rea-sqlite-expansion-");
   onTestFinished(() => removeTestWorkspace(workspace.root));
   const path = workspace.path("private.db");
-  const producer = new DatabaseSync(path);
-  try {
-    producer.exec(sql);
-  } finally {
-    producer.close();
-  }
+  writeDatabaseFixture(path, sql);
   return path;
 };
+
+const inspectFixture = (
+  path: string,
+  options: Omit<
+    Parameters<typeof inspectSqliteDatabaseSnapshot>[1],
+    "path"
+  > = {},
+) => inspectSqliteDatabaseSnapshot(path, { path, ...options });
+
+const rowValues = (row: readonly SqliteValue[]) =>
+  row.map((cell) => ("value" in cell ? cell.value : cell.type));
 
 it("preserves negative-zero REAL values through JSON separately from positive and integer zero", async () => {
   const path = await createDatabase(`
     CREATE TABLE numbers(value);
     INSERT INTO numbers VALUES (-0.0), (0.0), (0), (5e-324), (-5e-324);
   `);
-  const result = inspectSqliteDatabaseSnapshot(path, {
-    path,
-    table: "numbers",
-  });
+  const result = inspectFixture(path, { table: "numbers" });
   expect(JSON.parse(JSON.stringify(result.rows))).toMatchObject({
     values: [
       [{ type: "real", value: "-0" }],
@@ -57,10 +62,7 @@ it.each(["table", "view"] as const)(
       INSERT INTO "selected "" table" VALUES ('retained', 7);
       ${kind === "table" ? "CREATE TABLE pragma_table_xinfo(value TEXT)" : "CREATE VIEW pragma_table_xinfo AS SELECT 1"};
     `);
-    const result = inspectSqliteDatabaseSnapshot(path, {
-      path,
-      table: 'selected " table',
-    });
+    const result = inspectFixture(path, { table: 'selected " table' });
     expect(result.schema.tables).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -92,10 +94,7 @@ it.each([6, 9])(
       CREATE TABLE records(value TEXT);
       ${trigger};
     `);
-    const result = inspectSqliteDatabaseSnapshot(path, {
-      path,
-      schema_scope: "database",
-    });
+    const result = inspectFixture(path, { schema_scope: "database" });
     expect(result.schema.triggers).toEqual([
       { name: "large_definition", table: "records", sql: trigger },
     ]);
@@ -109,10 +108,7 @@ it("inspects a large schema identifier without expanding a native sort record", 
   const name = "x".repeat(4 * 1024 * 1024);
   const sql = `CREATE TABLE "${name}" (value TEXT)`;
   const path = await createDatabase(sql);
-  const result = inspectSqliteDatabaseSnapshot(path, {
-    path,
-    schema_scope: "database",
-  });
+  const result = inspectFixture(path, { schema_scope: "database" });
   expect(result.schema.tables).toMatchObject([
     { name, sql, columns: [{ name: "value", declared_type: "TEXT" }] },
   ]);
@@ -126,10 +122,10 @@ it("accounts for JSON escape expansion of a stored declaration in the reply limi
     CREATE TABLE records(value TEXT);
     CREATE TRIGGER expanded AFTER INSERT ON records BEGIN /*${"\u0001".repeat(3 * 1024 * 1024)}*/ SELECT 1; END;
   `);
-  expect(() =>
-    inspectSqliteDatabaseSnapshot(path, { path, schema_scope: "database" }),
-  ).toThrowError(expect.objectContaining({ reason: "output-limit" }));
-  const inventory = inspectSqliteDatabaseSnapshot(path, { path });
+  expect(() => inspectFixture(path, { schema_scope: "database" })).toThrowError(
+    expect.objectContaining({ reason: "output-limit" }),
+  );
+  const inventory = inspectFixture(path);
   expect(inventory.schema.triggers).toEqual([
     { name: "expanded", table: "records" },
   ]);
@@ -144,10 +140,7 @@ it("attributes triggers declared with another ASCII case to the stored table nam
     CREATE VIEW recent AS SELECT 1;
     CREATE TRIGGER recent_insert INSTEAD OF INSERT ON Recent BEGIN SELECT 1; END;
   `);
-  const selected = inspectSqliteDatabaseSnapshot(path, {
-    path,
-    table: "Users",
-  });
+  const selected = inspectFixture(path, { table: "Users" });
   expect(selected.schema).toMatchObject({
     scope: "selected_table",
     completeness: "complete",
@@ -161,7 +154,7 @@ it("attributes triggers declared with another ASCII case to the stored table nam
     { name: "audit_insert", table: "Users" },
     { name: "audit_delete", table: "Users" },
   ]);
-  const inventory = inspectSqliteDatabaseSnapshot(path, { path });
+  const inventory = inspectFixture(path);
   expect(inventory.schema.triggers).toEqual([
     { name: "audit_insert", table: "Users" },
     { name: "audit_delete", table: "Users" },
@@ -189,9 +182,7 @@ it.each([
       ${schema};
       CREATE TRIGGER expanded ${trigger} BEGIN /*${"\u0001".repeat(3 * 1024 * 1024)}*/ SELECT 1; END;
     `);
-    expect(() =>
-      inspectSqliteDatabaseSnapshot(path, { path, table }),
-    ).toThrowError(
+    expect(() => inspectFixture(path, { table })).toThrowError(
       expect.objectContaining({
         reason: "selection",
         message: `Selected ordinary table does not exist with that exact name: ${table}`,
@@ -205,10 +196,7 @@ it.each(["UTF-8", "UTF-16le", "UTF-16be"])(
   async (encoding) => {
     const sql = 'CREATE TABLE "\uFEFFé𝄞" ("列" TEXT DEFAULT \'\uFEFFvalue\')';
     const path = await createDatabase(`PRAGMA encoding='${encoding}'; ${sql}`);
-    const result = inspectSqliteDatabaseSnapshot(path, {
-      path,
-      schema_scope: "database",
-    });
+    const result = inspectFixture(path, { schema_scope: "database" });
     expect(result.schema.tables).toMatchObject([
       {
         name: "\uFEFFé𝄞",
@@ -227,10 +215,7 @@ it("counts schema names once when enforcing the complete reply budget", async ()
   const path = await createDatabase(
     names.map((name) => `CREATE TABLE "${name}" (value TEXT);`).join("\n"),
   );
-  const result = inspectSqliteDatabaseSnapshot(path, {
-    path,
-    schema_scope: "database",
-  });
+  const result = inspectFixture(path, { schema_scope: "database" });
   expect(result.schema.tables).toHaveLength(names.length);
   expect(result.schema.tables.map((table) => table.name)).toEqual(
     expect.arrayContaining(names),
@@ -250,10 +235,7 @@ it.each(["UTF-16le", "UTF-16be"] as const)(
       encoding,
     );
     for (const schema_scope of ["inventory", "database"] as const) {
-      const inspection = inspectSqliteDatabaseSnapshot(path, {
-        path,
-        schema_scope,
-      });
+      const inspection = inspectFixture(path, { schema_scope });
       expect(inspection.database_encoding).toBe(encoding);
       expect(inspection.schema).toMatchObject({
         scope: schema_scope,
@@ -299,10 +281,7 @@ it("keeps unrelated catalog names outside the selected-table reply budget", asyn
   } finally {
     producer.close();
   }
-  const selected = inspectSqliteDatabaseSnapshot(path, {
-    path,
-    table: "selected",
-  });
+  const selected = inspectFixture(path, { table: "selected" });
   expect(selected.schema).toMatchObject({
     scope: "selected_table",
     completeness: "complete",
@@ -316,18 +295,16 @@ it("keeps unrelated catalog names outside the selected-table reply budget", asyn
     returned_rows: 1,
     values: [[{ type: "text", value: "retained" }]],
   });
-  expect(() =>
-    inspectSqliteDatabaseSnapshot(path, { path, table: "absent" }),
-  ).toThrowError(
+  expect(() => inspectFixture(path, { table: "absent" })).toThrowError(
     expect.objectContaining({
       reason: "selection",
       message: expect.stringMatching(/ordinary table.*exact name.*absent/i),
     }),
   );
   for (const schema_scope of ["inventory", "database"] as const)
-    expect(() =>
-      inspectSqliteDatabaseSnapshot(path, { path, schema_scope }),
-    ).toThrowError(expect.objectContaining({ reason: "output-limit" }));
+    expect(() => inspectFixture(path, { schema_scope })).toThrowError(
+      expect.objectContaining({ reason: "output-limit" }),
+    );
 });
 
 it.each(["inventory", "selected_table", "database"] as const)(
@@ -336,8 +313,7 @@ it.each(["inventory", "selected_table", "database"] as const)(
     const path = await createDatabase(
       "CREATE TABLE records(id INTEGER); INSERT INTO records VALUES (1);",
     );
-    const result = inspectSqliteDatabaseSnapshot(path, {
-      path,
+    const result = inspectFixture(path, {
       table: "sqlite_schema",
       columns: ["name", "type"],
       schema_scope,
@@ -371,8 +347,7 @@ it.each(["inventory", "selected_table", "database"] as const)(
     const path = await createDatabase(
       "CREATE TABLE records(id INTEGER); INSERT INTO records VALUES (1);",
     );
-    const result = inspectSqliteDatabaseSnapshot(path, {
-      path,
+    const result = inspectFixture(path, {
       table: "sqlite_master",
       columns: ["name", "type"],
       schema_scope,
@@ -403,9 +378,7 @@ it.each(["sqlite_temp_schema", "sqlite_temp_master", "SQLITE_MASTER"] as const)(
   async (table) => {
     // The TEMP-only spellings and a case variant are not the documented anywhere-alias.
     const path = await createDatabase("CREATE TABLE records(id INTEGER);");
-    expect(() =>
-      inspectSqliteDatabaseSnapshot(path, { path, table }),
-    ).toThrowError(
+    expect(() => inspectFixture(path, { table })).toThrowError(
       expect.objectContaining({
         message: expect.stringContaining("does not exist with that exact name"),
       }),
@@ -422,9 +395,9 @@ it("rejects malformed schema bytes instead of returning replacement text", async
   if (marker < 0) throw new Error("Schema marker missing");
   bytes[marker] = 0xff;
   await writeFile(path, bytes);
-  expect(() =>
-    inspectSqliteDatabaseSnapshot(path, { path, schema_scope: "database" }),
-  ).toThrow(/schema sql contains malformed UTF-8 text/);
+  expect(() => inspectFixture(path, { schema_scope: "database" })).toThrow(
+    /schema sql contains malformed UTF-8 text/,
+  );
 });
 
 it("refuses possible shadow tables when their virtual module is unavailable", async () => {
@@ -443,11 +416,10 @@ it("refuses possible shadow tables when their virtual module is unavailable", as
   await writeFile(path, bytes);
 
   for (const table of ["SeArCh_É_data", "search_É_manual"])
-    expect(() => inspectSqliteDatabaseSnapshot(path, { path, table })).toThrow(
+    expect(() => inspectFixture(path, { table })).toThrow(
       /cannot determine.*shadow table/i,
     );
-  const result = inspectSqliteDatabaseSnapshot(path, {
-    path,
+  const result = inspectFixture(path, {
     table: "search_é_manual",
     schema_scope: "database",
   });
@@ -475,11 +447,7 @@ it("rejects an oversized generated cell through SQLite's native value limit", as
     INSERT INTO records(id) VALUES (1);
   `);
   try {
-    inspectSqliteDatabaseSnapshot(path, {
-      path,
-      table: "records",
-      row_limit: 1,
-    });
+    inspectFixture(path, { table: "records", row_limit: 1 });
     throw new Error("An oversized generated cell must not be projected");
   } catch (cause: unknown) {
     expect(cause).toMatchObject({
@@ -499,11 +467,7 @@ it("reports additional rows without expanding an unselected generated cell", asy
     );
     INSERT INTO records(id) VALUES (1), (2);
   `);
-  const result = inspectSqliteDatabaseSnapshot(path, {
-    path,
-    table: "records",
-    row_limit: 1,
-  });
+  const result = inspectFixture(path, { table: "records", row_limit: 1 });
   expect(result.rows).toMatchObject({
     columns: ["id", "payload"],
     values: [
@@ -528,11 +492,7 @@ it("rejects the combined representation of individually small generated cells", 
     INSERT INTO records(id) VALUES (1);
   `);
   try {
-    inspectSqliteDatabaseSnapshot(path, {
-      path,
-      table: "records",
-      row_limit: 1,
-    });
+    inspectFixture(path, { table: "records", row_limit: 1 });
     throw new Error(
       "Aggregate row expansion must be rejected before projection",
     );
@@ -574,7 +534,7 @@ it("attributes compile and row evaluation errors to each failing generated colum
   }
   const failure = (input: { columns?: string[]; row_limit?: number }) => {
     try {
-      inspectSqliteDatabaseSnapshot(path, { path, table: "t", ...input });
+      inspectFixture(path, { table: "t", ...input });
     } catch (cause: unknown) {
       return cause;
     }
@@ -597,8 +557,7 @@ it("attributes compile and row evaluation errors to each failing generated colum
   });
   // Only sampled rows are evaluated, and stored or built-in generated cells are read.
   expect(
-    inspectSqliteDatabaseSnapshot(path, {
-      path,
+    inspectFixture(path, {
       table: "t",
       columns: ["field", "stored_digest", "upper_payload"],
       row_limit: 1,
@@ -650,11 +609,7 @@ it("never recommends a selected column whose own probe fails for another reason"
     INSERT INTO t(id) VALUES (1);
   `);
   expect(() =>
-    inspectSqliteDatabaseSnapshot(path, {
-      path,
-      table: "t",
-      columns: ["payload", "digest", "id"],
-    }),
+    inspectFixture(path, { table: "t", columns: ["payload", "digest", "id"] }),
   ).toThrow(
     expect.objectContaining({
       reason: "column-evaluation",
@@ -684,8 +639,7 @@ it("recommends stored columns outside an inventory-scope selection without decod
     },
   );
   expect(() =>
-    inspectSqliteDatabaseSnapshot(path, {
-      path,
+    inspectFixture(path, {
       table: "t",
       schema_scope: "inventory",
       columns: ["digest"],
@@ -699,8 +653,7 @@ it("recommends stored columns outside an inventory-scope selection without decod
   );
   // The recommended stored columns are themselves selectable in the same scope.
   expect(
-    inspectSqliteDatabaseSnapshot(path, {
-      path,
+    inspectFixture(path, {
       table: "t",
       schema_scope: "inventory",
       columns: ["id", "payload"],
@@ -720,11 +673,7 @@ it("samples above 1000 rows and safe integer limits within the byte budget", asy
     WITH RECURSIVE numbers(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM numbers WHERE value < 1002)
     INSERT INTO items SELECT value FROM numbers;`);
   for (const row_limit of [1001, Number.MAX_SAFE_INTEGER]) {
-    const result = inspectSqliteDatabaseSnapshot(path, {
-      path,
-      table: "items",
-      row_limit,
-    });
+    const result = inspectFixture(path, { table: "items", row_limit });
     expect(result.rows).toMatchObject({
       row_limit,
       returned_rows: Math.min(row_limit, 1002),
@@ -736,11 +685,7 @@ it("samples above 1000 rows and safe integer limits within the byte budget", asy
 it("pages a rowid table in rowid order without repeating or dropping rows", async () => {
   const path = await createDatabase(`CREATE TABLE items(value TEXT);
     INSERT INTO items(value) VALUES ('a'), ('b'), ('c'), ('d'), ('e');`);
-  const first = inspectSqliteDatabaseSnapshot(path, {
-    path,
-    table: "items",
-    row_limit: 2,
-  });
+  const first = inspectFixture(path, { table: "items", row_limit: 2 });
   expect(first.rows).toMatchObject({
     order: "rowid",
     row_offset: 0,
@@ -748,8 +693,7 @@ it("pages a rowid table in rowid order without repeating or dropping rows", asyn
     truncated: true,
     next_row_offset: 2,
   });
-  const second = inspectSqliteDatabaseSnapshot(path, {
-    path,
+  const second = inspectFixture(path, {
     table: "items",
     row_limit: 2,
     row_offset: first.rows?.next_row_offset ?? 0,
@@ -761,8 +705,7 @@ it("pages a rowid table in rowid order without repeating or dropping rows", asyn
     truncated: true,
     next_row_offset: 4,
   });
-  const last = inspectSqliteDatabaseSnapshot(path, {
-    path,
+  const last = inspectFixture(path, {
     table: "items",
     row_limit: 2,
     row_offset: second.rows?.next_row_offset ?? 0,
@@ -777,9 +720,7 @@ it("pages a rowid table in rowid order without repeating or dropping rows", asyn
   // counts and offsets would pass even if a page repeated the first rows.
   expect(
     [first, second, last].flatMap((page) =>
-      (page.rows?.values ?? []).map((row) =>
-        row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-      ),
+      (page.rows?.values ?? []).map(rowValues),
     ),
   ).toEqual([["a"], ["b"], ["c"], ["d"], ["e"]]);
 });
@@ -790,17 +731,9 @@ it.each(["UTF-16le", "UTF-16be"] as const)(
     const path = await createDatabase(
       `PRAGMA encoding='${encoding}'; CREATE TABLE keyed(k INTEGER, label TEXT, PRIMARY KEY(k)) WITHOUT ROWID; INSERT INTO keyed VALUES (2, 'b'), (1, 'a');`,
     );
-    const result = inspectSqliteDatabaseSnapshot(path, {
-      path,
-      table: "keyed",
-      row_limit: 20,
-    });
+    const result = inspectFixture(path, { table: "keyed", row_limit: 20 });
     expect(result.rows).toMatchObject({ order: "primary_key" });
-    expect(
-      result.rows?.values.map((row) =>
-        row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-      ),
-    ).toEqual([
+    expect(result.rows?.values.map(rowValues)).toEqual([
       ["1", "a"],
       ["2", "b"],
     ]);
@@ -811,19 +744,14 @@ it("orders by a free rowid spelling when a virtual generated column shadows one"
   const path = await createDatabase(`
     CREATE TABLE generated(name TEXT, rowid TEXT GENERATED ALWAYS AS (name || '!') VIRTUAL);
     INSERT INTO generated(name) VALUES ('b'), ('a');`);
-  const result = inspectSqliteDatabaseSnapshot(path, {
-    path,
+  const result = inspectFixture(path, {
     table: "generated",
     columns: ["name"],
     row_limit: 20,
   });
   // Rowid order is insertion order, which the generated expression reverses.
   expect(result.rows).toMatchObject({ order: "rowid" });
-  expect(
-    result.rows?.values.map((row) =>
-      row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-    ),
-  ).toEqual([["b"], ["a"]]);
+  expect(result.rows?.values.map(rowValues)).toEqual([["b"], ["a"]]);
 });
 
 it("does not decode an unselected malformed primary-key name on a rowid table", async () => {
@@ -841,19 +769,14 @@ it("does not decode an unselected malformed primary-key name on a rowid table", 
       bytes[offset + 1] = 0xff;
     },
   );
-  const result = inspectSqliteDatabaseSnapshot(path, {
-    path,
+  const result = inspectFixture(path, {
     table: "wide",
     schema_scope: "inventory",
     columns: ["label"],
     row_limit: 20,
   });
   expect(result.rows).toMatchObject({ order: "rowid" });
-  expect(
-    result.rows?.values.map((row) =>
-      row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-    ),
-  ).toEqual([["a"], ["b"]]);
+  expect(result.rows?.values.map(rowValues)).toEqual([["a"], ["b"]]);
 });
 
 it("orders a WITHOUT ROWID table by its primary key, including DESC direction and collation", async () => {
@@ -861,18 +784,10 @@ it("orders a WITHOUT ROWID table by its primary key, including DESC direction an
     CREATE TABLE ordered(k INTEGER, label TEXT COLLATE NOCASE, PRIMARY KEY(k DESC, label)) WITHOUT ROWID;
     CREATE INDEX ordered_label ON ordered(label);
     INSERT INTO ordered VALUES (1, 'b'), (3, 'a'), (2, 'c'), (3, 'd');`);
-  const result = inspectSqliteDatabaseSnapshot(path, {
-    path,
-    table: "ordered",
-    row_limit: 20,
-  });
+  const result = inspectFixture(path, { table: "ordered", row_limit: 20 });
   expect(result.rows).toMatchObject({ order: "primary_key", truncated: false });
   // k DESC, then label in its declared NOCASE order for equal keys.
-  expect(
-    result.rows?.values.map((row) =>
-      row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-    ),
-  ).toEqual([
+  expect(result.rows?.values.map(rowValues)).toEqual([
     ["3", "a"],
     ["3", "d"],
     ["2", "c"],
@@ -887,19 +802,11 @@ it("keeps repeated primary-key terms in the order the index states them", async 
   const path = await createDatabase(`
     CREATE TABLE repeated(a TEXT, PRIMARY KEY(a COLLATE BINARY, a COLLATE NOCASE DESC)) WITHOUT ROWID;
     INSERT INTO repeated VALUES ('A'), ('a'), ('B');`);
-  const result = inspectSqliteDatabaseSnapshot(path, {
-    path,
-    table: "repeated",
-    row_limit: 20,
-  });
+  const result = inspectFixture(path, { table: "repeated", row_limit: 20 });
   expect(result.rows).toMatchObject({ order: "primary_key" });
   // BINARY order over the whole key: A (65), B (66), then a (97). Dropping the
   // first term would sort by NOCASE DESC instead and put B first.
-  expect(
-    result.rows?.values.map((row) =>
-      row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-    ),
-  ).toEqual([["A"], ["B"], ["a"]]);
+  expect(result.rows?.values.map(rowValues)).toEqual([["A"], ["B"], ["a"]]);
 });
 
 it("orders by the first rowid spelling the table leaves unshadowed", async () => {
@@ -908,38 +815,25 @@ it("orders by the first rowid spelling the table leaves unshadowed", async () =>
   const path =
     await createDatabase(`CREATE TABLE shadowed(rowid TEXT, value TEXT);
     INSERT INTO shadowed(rowid, value) VALUES ('z', 'first'), ('a', 'second'), ('z', 'third');`);
-  const first = inspectSqliteDatabaseSnapshot(path, {
-    path,
-    table: "shadowed",
-    row_limit: 2,
-  });
+  const first = inspectFixture(path, { table: "shadowed", row_limit: 2 });
   expect(first.rows).toMatchObject({
     order: "rowid",
     row_offset: 0,
     truncated: true,
     next_row_offset: 2,
   });
-  expect(
-    first.rows?.values.map((row) =>
-      row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-    ),
-  ).toEqual([
+  expect(first.rows?.values.map(rowValues)).toEqual([
     ["z", "first"],
     ["a", "second"],
   ]);
-  const second = inspectSqliteDatabaseSnapshot(path, {
-    path,
+  const second = inspectFixture(path, {
     table: "shadowed",
     row_limit: 2,
     row_offset: first.rows?.next_row_offset ?? 0,
   });
   // The page continues in insertion order rather than re-sorting by the text
   // column that shadows `rowid`.
-  expect(
-    second.rows?.values.map((row) =>
-      row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-    ),
-  ).toEqual([["z", "third"]]);
+  expect(second.rows?.values.map(rowValues)).toEqual([["z", "third"]]);
 });
 
 it("does not publish a next offset the row-offset rule would refuse", async () => {
@@ -947,11 +841,7 @@ it("does not publish a next offset the row-offset rule would refuse", async () =
     `CREATE TABLE shadowed(rowid TEXT, _rowid_ TEXT, oid TEXT);
      INSERT INTO shadowed VALUES ('a', 'a', 'a'), ('b', 'b', 'b');`,
   );
-  const result = inspectSqliteDatabaseSnapshot(path, {
-    path,
-    table: "shadowed",
-    row_limit: 1,
-  });
+  const result = inspectFixture(path, { table: "shadowed", row_limit: 1 });
   expect(result.rows).toMatchObject({
     order: "unspecified",
     truncated: true,
@@ -997,8 +887,7 @@ it("discovers a WITHOUT ROWID primary key the inventory projection omits", async
   const path = await createDatabase(`
     CREATE TABLE keyed(k INTEGER, label TEXT, PRIMARY KEY(k)) WITHOUT ROWID;
     INSERT INTO keyed VALUES (2, 'b'), (1, 'a');`);
-  const result = inspectSqliteDatabaseSnapshot(path, {
-    path,
+  const result = inspectFixture(path, {
     table: "keyed",
     schema_scope: "inventory",
     columns: ["label"],
@@ -1010,11 +899,7 @@ it("discovers a WITHOUT ROWID primary key the inventory projection omits", async
     truncated: true,
     next_row_offset: 1,
   });
-  expect(
-    result.rows?.values.map((row) =>
-      row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-    ),
-  ).toEqual([["a"]]);
+  expect(result.rows?.values.map(rowValues)).toEqual([["a"]]);
 });
 
 it.each(["", ", key INTEGER PRIMARY KEY DESC", ", key INT PRIMARY KEY"])(
@@ -1024,19 +909,13 @@ it.each(["", ", key INTEGER PRIMARY KEY DESC", ", key INT PRIMARY KEY"])(
       `CREATE TABLE shadowed(rowid TEXT, _rowid_ TEXT, oid TEXT${keyDeclaration});
        INSERT INTO shadowed(rowid, _rowid_, oid) VALUES ('a', 'a', 'a'), ('b', 'b', 'b');`,
     );
-    expect(
-      inspectSqliteDatabaseSnapshot(path, { path, table: "shadowed" }).rows,
-    ).toMatchObject({
+    expect(inspectFixture(path, { table: "shadowed" }).rows).toMatchObject({
       order: "unspecified",
       row_offset: 0,
       next_row_offset: null,
     });
     expect(() =>
-      inspectSqliteDatabaseSnapshot(path, {
-        path,
-        table: "shadowed",
-        row_offset: 1,
-      }),
+      inspectFixture(path, { table: "shadowed", row_offset: 1 }),
     ).toThrow(
       expect.objectContaining({
         reason: "row-offset",
@@ -1050,9 +929,9 @@ nativeTest.skipIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   "rejects a runtime without native limits before querying the snapshot",
   async () => {
     const path = await createDatabase("CREATE TABLE items(value INTEGER)");
-    expect(() =>
-      inspectSqliteDatabaseSnapshot(path, { path, schema_scope: "database" }),
-    ).toThrow("DatabaseSync.limits");
+    expect(() => inspectFixture(path, { schema_scope: "database" })).toThrow(
+      "DatabaseSync.limits",
+    );
   },
 );
 
@@ -1070,8 +949,7 @@ it("classifies SQLite's result-column capacity refusal without blaming the datab
   })();
   const columns = (count: number): string[] =>
     Array.from({ length: count }, () => "email");
-  const atLimit = inspectSqliteDatabaseSnapshot(path, {
-    path,
+  const atLimit = inspectFixture(path, {
     table: "records",
     columns: columns(engineColumnLimit),
   });
@@ -1080,8 +958,7 @@ it("classifies SQLite's result-column capacity refusal without blaming the datab
     returned_rows: 1,
   });
   expect(() =>
-    inspectSqliteDatabaseSnapshot(path, {
-      path,
+    inspectFixture(path, {
       table: "records",
       columns: columns(engineColumnLimit + 1),
     }),
@@ -1102,10 +979,7 @@ it.each(["inventory", "selected_table", "database"] as const)(
     onTestFinished(() => removeTestWorkspace(workspace.root));
     const path = createSqliteApplicationCollationFixture(workspace.root);
     const before = await readFile(path);
-    const schema = inspectSqliteDatabaseSnapshot(path, {
-      path,
-      schema_scope: "database",
-    });
+    const schema = inspectFixture(path, { schema_scope: "database" });
     expect(schema.rows).toBeNull();
     expect(schema.schema.tables[0]).toMatchObject({
       name: "items",
@@ -1119,8 +993,7 @@ it.each(["inventory", "selected_table", "database"] as const)(
     });
     for (const columns of [undefined, ["value"], ["generated_value"]])
       expect(() =>
-        inspectSqliteDatabaseSnapshot(path, {
-          path,
+        inspectFixture(path, {
           table: "items",
           schema_scope,
           ...(columns === undefined ? {} : { columns }),
@@ -1151,11 +1024,7 @@ describe("SQLite short-page truncation and reusable TextDecoder codecs", () => {
 
     try {
       prepareSpy.mockClear();
-      const shortPage = inspectSqliteDatabaseSnapshot(path, {
-        path,
-        table: "items",
-        row_limit: 10,
-      });
+      const shortPage = inspectFixture(path, { table: "items", row_limit: 10 });
       expect(shortPage.rows).toMatchObject({
         row_offset: 0,
         row_limit: 10,
@@ -1166,8 +1035,7 @@ describe("SQLite short-page truncation and reusable TextDecoder codecs", () => {
       expect(probeQueries()).toHaveLength(0);
 
       prepareSpy.mockClear();
-      const exactNonTruncated = inspectSqliteDatabaseSnapshot(path, {
-        path,
+      const exactNonTruncated = inspectFixture(path, {
         table: "items",
         row_limit: 3,
       });
@@ -1180,8 +1048,7 @@ describe("SQLite short-page truncation and reusable TextDecoder codecs", () => {
       expect(probeQueries()).toHaveLength(1);
 
       prepareSpy.mockClear();
-      const exactTruncated = inspectSqliteDatabaseSnapshot(path, {
-        path,
+      const exactTruncated = inspectFixture(path, {
         table: "items",
         row_limit: 2,
       });
@@ -1194,8 +1061,7 @@ describe("SQLite short-page truncation and reusable TextDecoder codecs", () => {
       expect(probeQueries()).toHaveLength(1);
 
       prepareSpy.mockClear();
-      const offsetShortPage = inspectSqliteDatabaseSnapshot(path, {
-        path,
+      const offsetShortPage = inspectFixture(path, {
         table: "items",
         row_offset: 2,
         row_limit: 5,
@@ -1362,8 +1228,7 @@ describe("SQLite lenient text decoder isolation across cells", () => {
         await writeFile(path, raw);
       }
 
-      const result = inspectSqliteDatabaseSnapshot(path, {
-        path,
+      const result = inspectFixture(path, {
         table: "items",
         columns: ["first", "second"],
       });

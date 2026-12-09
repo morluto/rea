@@ -101,7 +101,11 @@ export interface ObjcClassListScan {
   readonly examined: number;
   /** Examined slots whose class object could not be read. */
   readonly unread: number;
-  /** The class-object allowance may have skipped a listed class. */
+  /**
+   * The scan stopped before the list's end, or the class-object allowance
+   * refused a listed class object. A refused metaclass or nested record is
+   * not a skipped listed class; its own row and facet state that.
+   */
   readonly truncated: boolean;
   /** Class-list sections that declare more slots than their file bytes back. */
   readonly unbacked: readonly string[];
@@ -357,9 +361,10 @@ export const decodeObjcDispatchFacets = (input: {
     }
   }
   const visited = new Set<bigint>();
-  const readClass = (address: bigint, meta = false) => {
-    if (address === 0n || visited.has(address) || !classObjectBudget.admit())
-      return;
+  /** False only when the class-object allowance refused this class object. */
+  const readClass = (address: bigint, meta = false): boolean => {
+    if (address === 0n || visited.has(address)) return true;
+    if (!classObjectBudget.admit()) return false;
     // Coverage counts admitted class objects, including recursively visited
     // metaclasses, in the same units as the decoded objc_classes rows.
     classObjectsExamined++;
@@ -506,12 +511,14 @@ export const decodeObjcDispatchFacets = (input: {
         failures.push(`Metaclass of ${name}: ${errorMessage(cause)}`);
       }
     }
+    return true;
   };
   // Slots the file backs; declared slots past them are named, not scanned.
   let classListSlots = 0;
   const classListUnbacked: string[] = [];
   let classListSlotsExamined = 0;
   let classListEntriesUnread = 0;
+  let classListEntriesRefused = 0;
   for (const section of sections.filter(
     ({ name }) => name === "__objc_classlist",
   )) {
@@ -544,7 +551,7 @@ export const decodeObjcDispatchFacets = (input: {
       }
       classListSlotsExamined++;
       try {
-        readClass(pointer.value);
+        if (!readClass(pointer.value)) classListEntriesRefused++;
       } catch (cause) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         // The slot was already admitted inside readClass before anything
@@ -557,8 +564,8 @@ export const decodeObjcDispatchFacets = (input: {
       }
     }
   }
-  // A class the class-object allowance refused inside readClass leaves no
-  // record, so its truncation by the end of the list may have skipped one.
+  // Only listed class objects decide this coverage: a slot left unexamined
+  // or a listed class the class-object allowance refused may hide a class.
   const classList: ObjcClassListScan = {
     examined: classListSlotsExamined,
     unread: classListEntriesUnread,
@@ -566,7 +573,7 @@ export const decodeObjcDispatchFacets = (input: {
     truncated:
       objcClassListScanTruncated ||
       classListSlotsExamined < classListSlots ||
-      classObjectBudget.truncated,
+      classListEntriesRefused > 0,
   };
   const categories = decodeObjcCategories({
     sections,

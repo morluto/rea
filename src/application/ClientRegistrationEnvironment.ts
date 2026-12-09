@@ -11,6 +11,8 @@ import {
   gooseEnvironmentField,
 } from "./ClientRegistrationSource.js";
 import type { SetupClient } from "./SupportedClients.js";
+import type { ClientRegistrationCommandLookup } from "./ClientRegistrationIdentity.js";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 
 import { launchAnalysisSetting } from "../config/analysisSettings.js";
 import {
@@ -20,6 +22,7 @@ import {
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
+  clientConfigurationEnvironmentKey,
   effectiveClientServer,
   type ClientConfigurationDocument,
 } from "./ClientConfigurationDocument.js";
@@ -132,6 +135,54 @@ const expressionSettings = (
       )
     : new Set();
 
+/** Admission of the recorded strings alone, shared by ownership and readiness. */
+const readRecordedEnvironment = (
+  registration: unknown,
+  profile: SetupClient["registrationProfile"] | undefined,
+  key: ClientConfigurationDocument["environmentKey"],
+): Result<Readonly<Record<string, string>>, ConfigurationError> => {
+  const source = clientRegistrationSource(registration, profile);
+  const field =
+    key === "envs" ? gooseEnvironmentField(source.connection) : ok(key);
+  if (!field.ok) return field;
+  const raw = source.connection?.[field.value];
+  const existing = environmentSchema.safeParse(raw === undefined ? {} : raw);
+  if (!existing.success)
+    return err(
+      new ClientRegistrationEnvironmentShapeError(
+        source.nested ? `transport.${field.value}` : field.value,
+        existing.error.issues.flatMap(({ path: [key] }) =>
+          typeof key === "string" ? [key] : [],
+        ),
+      ),
+    );
+  return ok(existing.data);
+};
+
+/** A recorded PATH overrides the inherited PATH if its value is literal. */
+export const clientRegistrationCommandLookup = (
+  value: unknown,
+  client: SetupClient,
+  inherited: Readonly<NodeJS.ProcessEnv> = process.env,
+  key?: ClientConfigurationDocument["environmentKey"],
+): ClientRegistrationCommandLookup => {
+  if (client.format === "unsupported") return { unresolvedPath: true };
+  const recorded = readRecordedEnvironment(
+    value,
+    client.registrationProfile,
+    key ?? clientConfigurationEnvironmentKey(client.format ?? "json"),
+  );
+  if (!recorded.ok) return { unresolvedPath: true };
+  const platform = HOST_PLATFORM.platform;
+  return {
+    environment: mergeEnvironmentOverrides(inherited, recorded.value, platform),
+    unresolvedPath: [...expressionSettings(client.name, recorded.value)].some(
+      (name) =>
+        platform === "win32" ? name.toLowerCase() === "path" : name === "PATH",
+    ),
+  };
+};
+
 /** Read explicit REA overrides without dropping peers when one value is invalid. */
 export const clientRegistrationEnvironment = (
   parsed: ClientConfigurationDocument | undefined,
@@ -167,33 +218,20 @@ export const clientRegistrationEnvironmentDetails = (
     if (!environment.ok) return environment;
     return ok(environmentDetails(environment.value.values, environment.value));
   }
-  const key = parsed?.environmentKey ?? "env";
   const registration =
     parsed === undefined
       ? undefined
       : effectiveClientServer(parsed, PRODUCT_IDENTITY.mcpServerKey);
-  const source = clientRegistrationSource(
+  const existing = readRecordedEnvironment(
     registration,
     client?.registrationProfile,
+    parsed?.environmentKey ?? "env",
   );
-  const field =
-    key === "envs" ? gooseEnvironmentField(source.connection) : ok(key);
-  if (!field.ok) return field;
-  const raw = source.connection?.[field.value];
-  const existing = environmentSchema.safeParse(raw === undefined ? {} : raw);
-  if (!existing.success)
-    return err(
-      new ClientRegistrationEnvironmentShapeError(
-        source.nested ? `transport.${field.value}` : field.value,
-        existing.error.issues.flatMap(({ path: [key] }) =>
-          typeof key === "string" ? [key] : [],
-        ),
-      ),
-    );
+  if (!existing.ok) return existing;
   // Validate known settings with the runtime's parser, but retain the original
   // string overrides, including unknown client-specific keys and no defaults.
   const merged = mergeRegistrationEnvironment(
-    existing.data,
+    existing.value,
     overrides,
     platform,
   );

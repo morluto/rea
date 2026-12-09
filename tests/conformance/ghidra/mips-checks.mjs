@@ -412,16 +412,24 @@ export function carveMipsElfBeforeSectionTable(bytes, byteOrder) {
   };
 }
 
+/** Leading bytes a format refusal reports, matching the resolver's limit. */
+const MIPS_REFUSAL_LEADING_BYTES = 16;
+
 /**
  * Opening the carved copy fails before provider selection, naming the declared
- * range and the captured size; it is not admitted as a smaller program.
+ * range and the captured size; it is not admitted as a smaller program. The
+ * refusal also reports the carved copy's size and leading bytes.
  */
-export function assertMipsCarvedTargetRefusal(error, path, reason) {
+export function assertMipsCarvedTargetRefusal(error, path, carve) {
   assert.equal(error.code, "target_unavailable");
   assert.deepEqual(error.details, {
     path,
-    reason,
+    reason: carve.reason,
     constraint: "file_format_rejected",
+    file_bytes: carve.bytes.length,
+    leading_bytes: carve.bytes
+      .subarray(0, MIPS_REFUSAL_LEADING_BYTES)
+      .toString("hex"),
   });
 }
 

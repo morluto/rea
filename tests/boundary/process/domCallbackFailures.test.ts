@@ -136,12 +136,12 @@ for (const [directory, fails] of ${JSON.stringify([
     ])}) {
   const errors = [], listeners = new Map(), clicks = new Map(), writes = [];
   const root = { dataset: {} }, meta = { content: "" };
-  let ready, finish, hidden = true;
+  let ready, finish, hidden = false;
   const settled = new Promise((resolve) => { finish = resolve; });
   const button = {
     get hidden() { return hidden; },
-    set hidden(value) { hidden = value; if (!value) finish(); },
-    setAttribute(key, value) { this[key] = value; },
+    set hidden(value) { hidden = value; },
+    setAttribute(key, value) { this[key] = value; if (key === "aria-label") finish(); },
     addEventListener(type, callback) { clicks.set(type, callback); },
   };
   const path = join(directory, "theme.js");
@@ -159,7 +159,6 @@ for (const [directory, fails] of ${JSON.stringify([
     },
     window: {
       localStorage: { getItem: () => null, setItem: (...values) => writes.push(values) },
-      matchMedia: () => ({ matches: true, addEventListener() {} }),
       addEventListener(type, callback) { listeners.set(type, callback); },
       dispatchEvent(event) { listeners.get(event.type)?.(event); },
     },
@@ -167,15 +166,15 @@ for (const [directory, fails] of ${JSON.stringify([
     console: { error: (...arguments_) => { errors.push(arguments_); finish(); } },
   });
   assert.equal(root.dataset.theme, "dark");
-  assert.equal(meta.content, "#1e1e2e");
-  assert.equal(hidden, true);
+  assert.equal(meta.content, "#0b0e11");
+  assert.equal(hidden, false);
   ready(); // No event dispatcher awaits this return value.
   await settled;
   if (fails) {
     assert.deepEqual(errors, [["Theme toggle initialization failed", globalThis.translationFailure]]);
     assert.equal(hidden, true);
     assert.equal(root.dataset.theme, "dark");
-    assert.equal(meta.content, "#1e1e2e");
+    assert.equal(meta.content, "#0b0e11");
     assert.equal(clicks.size, 0);
   } else {
     assert.deepEqual(errors, []);

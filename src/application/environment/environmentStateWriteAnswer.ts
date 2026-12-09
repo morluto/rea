@@ -648,15 +648,10 @@ const targetEntity = (
     return err(
       err(refused(tool, `Tool ${tool.name} needs every path argument.`)),
     );
-  const entity = namedEntity(serving.store, plan.target ?? "", call);
+  const type = plan.target ?? "";
+  const entity = namedEntity(serving.store, type, call);
   return entity === undefined
-    ? err(
-        missingAnswer(serving, tool, {
-          type: plan.target ?? "",
-          collection: `/${call.segments.map(({ text }) => text).join("/")}`,
-          id: call.id,
-        }),
-      )
+    ? err(missingAnswer(serving, tool, type, call))
     : ok(entity);
 };
 

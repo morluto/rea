@@ -1,3 +1,4 @@
+import { inferredWorkflowObservation } from "../InferredWorkflowObservation.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import type { WebNetworkCapture } from "../../domain/webNetworkCapture.js";
 import { setImmediate } from "node:timers/promises";
@@ -22,8 +23,7 @@ import {
   type EvidenceLookup,
 } from "../EvidenceInputResolver.js";
 import {
-  applicationGraphEvidenceInputError,
-  parseApplicationGraphEvidence,
+  readApplicationGraph,
   type ApplicationGraphEvidenceSource,
 } from "./JavaScriptApplicationEvidenceGraph.js";
 
@@ -65,11 +65,8 @@ const readSources = (
   );
   if (!request.ok) return request;
   const input = request.value.input;
-  const source = parseApplicationGraphEvidence(input.application, [
-    "application",
-  ]);
-  if (!source.ok)
-    return err(applicationGraphEvidenceInputError(OPERATION, source.error));
+  const source = readApplicationGraph(OPERATION, input.application);
+  if (!source.ok) return source;
   if (source.value.kind !== "static-application")
     return err(
       new AnalysisInputError(OPERATION, undefined, [
@@ -185,13 +182,9 @@ const createComparison = (
       predicateType: "rea.static-observed-endpoint-comparison",
       operation: OPERATION,
       parameters,
-      result,
+      ...inferredWorkflowObservation(result),
       rawResult: null,
-      confidence: "inferred",
-      authority: "analyst-inference",
       environment: null,
-      limitations,
-      evidenceLinks,
     },
   );
   return ok({

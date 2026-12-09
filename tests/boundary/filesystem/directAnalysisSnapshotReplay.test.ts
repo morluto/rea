@@ -1,3 +1,4 @@
+import { noProviderEffects } from "../../fixtures/analysisExecution.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import {
@@ -1923,13 +1924,14 @@ describe("workflow snapshot profile and cancellation binding", () => {
 
 const expectReaderBindingMismatch = (
   error: AnalysisError,
+  snapshotVersion: string,
   selectedVersion: string,
   snapshotDigest: string,
 ): void => {
   expect(projectAnalysisError(error).details).toMatchObject({
     binding_mismatch: {
       provider: {
-        snapshot: { version: "apple-metadata-reader-2" },
+        snapshot: { version: snapshotVersion },
         selected: { version: selectedVersion },
       },
       profile_digest: { snapshot: snapshotDigest },
@@ -1967,28 +1969,35 @@ const expectProfilelessWorkflowSnapshotRejections = async (
     const opened = await session.open(path);
     if (!opened.ok) throw opened.error;
     const readerIdentity = APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE.provider;
-    const wrongReader = structuredClone(snapshot);
-    // Reader v2 could discard owners when their adopted-protocol list was unreadable.
-    const otherReaderProfile = createAnalysisProfile(
-      { ...readerIdentity, version: "apple-metadata-reader-2" },
-      {
-        operation: "inspect_native_dispatch_metadata",
-        reader: "apple-dispatch-metadata",
-        revision: 2,
-      },
-    );
-    wrongReader.binding = {
-      provider: otherReaderProfile.provider,
-      analysis_profile: otherReaderProfile,
-    };
-    const rejectedReader = session.importAnalysisSnapshot(wrongReader);
-    expect(rejectedReader.ok).toBe(false);
-    if (!rejectedReader.ok) {
-      expectReaderBindingMismatch(
-        rejectedReader.error,
-        readerIdentity.version,
-        otherReaderProfile.digest,
+    // Reader v2 could discard owners when their adopted-protocol list was
+    // unreadable; reader v6 reported no Objective-C class-list coverage.
+    for (const revision of [2, 6]) {
+      const wrongReader = structuredClone(snapshot);
+      const otherReaderProfile = createAnalysisProfile(
+        {
+          ...readerIdentity,
+          version: `apple-metadata-reader-${String(revision)}`,
+        },
+        {
+          operation: "inspect_native_dispatch_metadata",
+          reader: "apple-dispatch-metadata",
+          revision,
+        },
       );
+      wrongReader.binding = {
+        provider: otherReaderProfile.provider,
+        analysis_profile: otherReaderProfile,
+      };
+      const rejectedReader = session.importAnalysisSnapshot(wrongReader);
+      expect(rejectedReader.ok).toBe(false);
+      if (!rejectedReader.ok) {
+        expectReaderBindingMismatch(
+          rejectedReader.error,
+          otherReaderProfile.provider.version,
+          readerIdentity.version,
+          otherReaderProfile.digest,
+        );
+      }
     }
 
     expectProfilelessOperationMismatch(session, snapshot);
@@ -2104,15 +2113,7 @@ it("retains a native dispatch workflow snapshot without a deep provider profile"
       available: true,
       reason: null,
       cachePolicy: "snapshot",
-      effects: {
-        mutatesArtifact: false,
-        launchesProcess: false,
-        mayShowUi: false,
-        mayAccessNetwork: false,
-        mayWriteFilesystem: false,
-        changesPermissions: false,
-        requiresRoot: false,
-      },
+      effects: noProviderEffects(),
       limitations: [],
     },
   ];

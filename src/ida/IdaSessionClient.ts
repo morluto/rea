@@ -337,9 +337,15 @@ export class IdaSessionClient implements AnalysisClient {
   #lifecycle: JsonValue[] = [];
   /** Hex-Rays health reads of the current operation, kept whole beside the parsed metadata. */
   #healthObservations: IdaRawObservation[] = [];
-  /** Admitted-source reads; owners whose close failed are retried at close. */
+  /**
+   * Admitted-source reads. An owner whose close failed is retried before the
+   * next read is admitted, which fails while it stays unresolved, and at close.
+   */
   readonly #sourceReads = new ArtifactResourceScope();
-  /** Read once after startup; every later result carries it. */
+  /**
+   * Read once after startup; every later result carries it. Executions are
+   * serialized on #tail, so one read is in flight at a time.
+   */
   #encryptionLimitations: readonly string[] | undefined;
 
   constructor(
@@ -462,13 +468,14 @@ export class IdaSessionClient implements AnalysisClient {
     };
     try {
       if (!readyOnly) await this.#start(operation);
-      this.#encryptionLimitations ??=
-        await readMachoTargetEncryptionLimitations(
+      this.#encryptionLimitations ??= await this.#sourceReads.run(() =>
+        readMachoTargetEncryptionLimitations(
           this.target,
           this.#machoProgram(),
           this.#sourceReads,
           options?.signal,
-        );
+        ),
+      );
       const before = await this.#observe(options);
       failureContext.metadataBefore = before;
       if (isAborted(options?.signal))
@@ -1059,7 +1066,12 @@ export class IdaSessionClient implements AnalysisClient {
             ? "IDA auto-analysis is incomplete."
             : "IDA auto-analysis readiness is unknown.",
           {
-            retryable: metadata.auto_analysis_ready === false,
+            // Incomplete analysis finishes by itself; unknown readiness
+            // needs the worker inspected first.
+            retry:
+              metadata.auto_analysis_ready === false
+                ? "same_call"
+                : "change_first",
             remediationAction:
               metadata.auto_analysis_ready === false
                 ? "Wait for IDA auto-analysis to complete, then retry the request."

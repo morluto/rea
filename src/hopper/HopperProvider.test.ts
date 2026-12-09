@@ -221,6 +221,7 @@ describe("Hopper Xtensa support", () => {
       format: "elf",
       architecture: "xtensa",
       availableArchitectures: ["xtensa"],
+      xtensa: { elfClass: 32, byteOrder: "little", type: 2, flags: 0 },
     } as const satisfies BinaryTarget;
     expect(provider.inspectTargetSupport(target)).toMatchObject({
       status: "unsupported",
@@ -700,5 +701,30 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
     expect(await client.close()).toMatchObject({ ok: true });
     expect(fault.state.closeAttempts).toBe(2);
     expect(result.error.cleanupIncomplete).toBe(false);
+  });
+  it("reports a cancelled encryption read whose descriptor closed with the caller's own reason", async () => {
+    const { client, path } = await openEncrypted(encryptedMacho(1));
+    const controller = new AbortController();
+    const reason = new Error("caller cancelled");
+    const fault = await cancelReadWithFailingClose(path, controller, reason);
+    fault.release();
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    const result = await client.execute(
+      "list_documents",
+      {},
+      { signal: controller.signal },
+    );
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cause).toBe(reason);
+    expect(result.error.cleanupIncomplete).toBe(false);
+    const retried = await client.execute("list_documents", {});
+    if (!retried.ok) throw retried.error;
+    expect(retried.value.limitations.join("\n")).toContain(
+      "are ciphertext (cryptid 1);",
+    );
+    expect(await client.close()).toMatchObject({ ok: true });
   });
 });

@@ -99,9 +99,12 @@ export const machoProgramKeepsDeclaredAddresses = (
 export const machoEncryptionUnknownLimitation = (reason: string): string =>
   `Encryption status of the analyzed Mach-O slice is unknown: ${reason}. Results may be derived from ciphertext.`;
 
-// Segment and section records for mapping the ciphertext range to VM
-// addresses. A slice past it keeps its status with file offsets only.
-const MAPPING_RECORDS = 4096;
+// Range mapping keeps no allowance of its own. Each slice's segment and
+// section records are views into its load-command table, which the reader
+// admits only within MAX_LOAD_COMMAND_BYTES, and the result is one limitation
+// naming the mapped fragments; neither grows past what the admitted header
+// (`ncmds`, `sizeofcmds`) already bounds.
+const MAPPING_RECORDS = Number.POSITIVE_INFINITY;
 
 /**
  * Limitations that the analyzed slice's LC_ENCRYPTION_INFO(_64) state places

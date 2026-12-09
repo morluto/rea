@@ -591,7 +591,9 @@ describe("native Mach-O slice selection", () => {
       layoutFor(Buffer.from(mismatched), "arm64", fatSliceRange(mismatched, 0)),
     ).toThrow(/disagrees/u);
 
-    const unaligned = original.slice();
+    // One spare byte keeps the shifted slice inside the file.
+    const unaligned = new Uint8Array(original.length + 1);
+    unaligned.set(original);
     new DataView(unaligned.buffer).setUint32(16, 4097, false);
     expect(() =>
       layoutFor(Buffer.from(unaligned), "arm64", fatSliceRange(unaligned, 0)),

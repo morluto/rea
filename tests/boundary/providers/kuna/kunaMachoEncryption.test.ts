@@ -62,3 +62,60 @@ it("reports a cancelled encryption read with the descriptor cleanup it left, the
   expect(fault.state.closeAttempts).toBe(2);
   expect(result.error.cleanupIncomplete).toBe(false);
 });
+
+it("reports a cancelled encryption read whose descriptor closed with the caller's own reason", async () => {
+  const { open, target } = await encryptedSession(1);
+  const client = open();
+  const controller = new AbortController();
+  const reason = new Error("caller cancelled");
+  const fault = await cancelReadWithFailingClose(
+    target.path,
+    controller,
+    reason,
+  );
+  fault.release();
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const result = await client.execute(
+    "health",
+    {},
+    { signal: controller.signal },
+  );
+  if (result.ok) throw new Error("Expected cancellation");
+  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+  expect(result.error.cause).toBe(reason);
+  expect(result.error.cleanupIncomplete).toBe(false);
+  expect(await client.close()).toMatchObject({ ok: true });
+});
+
+it("retries a retained descriptor before the next read and refuses the read while it stays open", async () => {
+  const { open, target } = await encryptedSession(1);
+  const client = open();
+  const controller = new AbortController();
+  const fault = await cancelReadWithFailingClose(
+    target.path,
+    controller,
+    new Error("caller cancelled"),
+  );
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  expect(
+    (await client.execute("health", {}, { signal: controller.signal })).ok,
+  ).toBe(false);
+  expect(fault.state.closeAttempts).toBe(1);
+  const blocked = await client.execute("health", {});
+  if (blocked.ok) throw new Error("Expected the retained descriptor to block");
+  expect(blocked.error.cleanupIncomplete).toBe(true);
+  expect(blocked.error.cleanupResources).toContain(target.path);
+  expect(fault.state.closeAttempts).toBe(2);
+  fault.release();
+  const admitted = await client.execute("health", {});
+  if (!admitted.ok) throw admitted.error;
+  expect(fault.state.closeAttempts).toBe(3);
+  expect(admitted.value.limitations.join("\n")).toContain(
+    "are ciphertext (cryptid 1);",
+  );
+  expect(await client.close()).toMatchObject({ ok: true });
+});
