@@ -2435,6 +2435,7 @@
 * reuse available-provider results in request service fixtures ([#17884](https://github.com/morluto/rea/issues/17884)) ([b4a0f2a](https://github.com/morluto/rea/commit/b4a0f2afc369f001d05636e626869ed8a43a439a))
 * reuse CLI artifact inspection assertions ([#18233](https://github.com/morluto/rea/issues/18233)) ([fc904b1](https://github.com/morluto/rea/commit/fc904b1f90784c16aa3537805f8140709292a6bc))
 * reuse cooperative step completion helper ([#17750](https://github.com/morluto/rea/issues/17750)) ([e2cd5e0](https://github.com/morluto/rea/commit/e2cd5e0d706a0c33c18f21dded3e07de02e7ac3d))
+* reuse directory artifact fixture writer ([#18255](https://github.com/morluto/rea/issues/18255)) ([82053ca](https://github.com/morluto/rea/commit/82053ca593fdb650dc4b33b1d9270866f747394b))
 * reuse ELF export fixture integer writers ([#17848](https://github.com/morluto/rea/issues/17848)) ([7e698f0](https://github.com/morluto/rea/commit/7e698f0b016edf9de4e7045c15b0c5ac97c539ee))
 * reuse endian writers in MIPS shared-load fixtures ([#17977](https://github.com/morluto/rea/issues/17977)) ([679676c](https://github.com/morluto/rea/commit/679676ca5e7322664e5711971686458ef746806b))
 * reuse firmware vector MCP fixture setup ([#18251](https://github.com/morluto/rea/issues/18251)) ([ec442e0](https://github.com/morluto/rea/commit/ec442e0f9f8decdb74c918e1e7011eb1c92b3856))
