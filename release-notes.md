@@ -1610,6 +1610,7 @@
 * share summary text truncation notices ([#17904](https://github.com/morluto/rea/issues/17904)) ([c228014](https://github.com/morluto/rea/commit/c228014ae4fe05d19b87f29312f3c73bb111b7d3))
 * share SVD expansion budget accounting ([#18063](https://github.com/morluto/rea/issues/18063)) ([bb8207b](https://github.com/morluto/rea/commit/bb8207b2d9d073f16db973ae4a4faf4dc27373c8))
 * share SVD expansion byte accounting ([bb8207b](https://github.com/morluto/rea/commit/bb8207b2d9d073f16db973ae4a4faf4dc27373c8))
+* share SVD peripheral input parsing ([#18267](https://github.com/morluto/rea/issues/18267)) ([23703db](https://github.com/morluto/rea/commit/23703dbae7da790200f0da5641fc7b93e3b3bf0b))
 * share systemd journal header probe facts ([#18108](https://github.com/morluto/rea/issues/18108)) ([e08fa92](https://github.com/morluto/rea/commit/e08fa922905d3b119b48e6153d44d2c9439c95d1))
 * share TAR declaration projection across comparison sides ([#17852](https://github.com/morluto/rea/issues/17852)) ([bd73e45](https://github.com/morluto/rea/commit/bd73e4532cd49753fb5d59291eae76bddadd60d5))
 * share terminal coverage checks in process reports ([#17929](https://github.com/morluto/rea/issues/17929)) ([38b2caa](https://github.com/morluto/rea/commit/38b2caab626f73b1668c9bdca470a93f763c0acf))
