@@ -208,6 +208,7 @@
 * **ghidra:** close rejected shared startup once ([#15399](https://github.com/morluto/rea/issues/15399)) ([517e949](https://github.com/morluto/rea/commit/517e949f547db33b4bc3af5a2d428d3371b211f1))
 * **ghidra:** explain Windows P0 database edit limits ([#15225](https://github.com/morluto/rea/issues/15225)) ([2203740](https://github.com/morluto/rea/commit/220374038be5c7fedb465d81ba21b2c8a2886651))
 * **ghidra:** refuse Xtensa ELF unless .xtensa.info declares PC-relative literals ([#16664](https://github.com/morluto/rea/issues/16664)) ([782b12a](https://github.com/morluto/rea/commit/782b12a8260d48787d63d549f847625f00ea6850))
+* **ghidra:** report a selected project owned by another user as a configuration error ([#18300](https://github.com/morluto/rea/issues/18300)) ([11e27e6](https://github.com/morluto/rea/commit/11e27e6bb6cf19cced8885db4e9c144176960df5)), refs [#18240](https://github.com/morluto/rea/issues/18240)
 * **ghidra:** use host transport defaults for direct clients ([#6410](https://github.com/morluto/rea/issues/6410)) ([54a700e](https://github.com/morluto/rea/commit/54a700e18c1973ab1965d38f36499504ec094730))
 * **glb:** preserve JSON chunk read failures ([#15181](https://github.com/morluto/rea/issues/15181)) ([e9d024a](https://github.com/morluto/rea/commit/e9d024af7784624f291c2f68241d190efcc57cac))
 * **guidance:** report an oversized guide file as over its allowance ([#15568](https://github.com/morluto/rea/issues/15568)) ([a1a0f42](https://github.com/morluto/rea/commit/a1a0f4287cc8e9ee8e4d0f8b3f23269f3696dc3e))
