@@ -52,6 +52,12 @@ export function cursorPluginBundleIssues(
   input: CursorPluginBundleInput,
 ): readonly CursorPluginBundleIssue[];
 
+export function hasPinnedCursorSkillFallback(
+  skill: string,
+  packageName: string,
+  version: string,
+): boolean;
+
 export function syncCursorPluginSkill(options: {
   readonly root: string;
   readonly check: boolean;

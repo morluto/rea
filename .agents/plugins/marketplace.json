@@ -7,9 +7,8 @@
     {
       "name": "rea",
       "source": {
-        "source": "npm",
-        "package": "rea-agents",
-        "version": "7.0.0"
+        "source": "local",
+        "path": "./"
       },
       "policy": {
         "installation": "AVAILABLE",
