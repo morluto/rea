@@ -3,7 +3,7 @@
   "repository": "morluto/rea",
   "version": "7.1.0",
   "base": "fc6867c5145d81031fe7637a56b75e4b720f20c9",
-  "target": "5892c7c0511c1300cc2f4cd534411bd50d1df02f",
+  "target": "1d97c9726f25a87cc7cf4210c54c8d767b4f5508",
   "commits": [
     {
       "sha": "4446a71d705d840c4d4cf2a1a864e200d02ff520",
@@ -49549,6 +49549,90 @@
         }
       ],
       "pullRequests": [18444]
+    },
+    {
+      "sha": "005a176e9169647b1d9f371623c18d75487ed205",
+      "subject": "fix(analysis-view): fit Rust binary pages to byte budget (#18074)",
+      "body": "fix(analysis-view): fit Rust binary pages to byte budget (#18074)\n\n* fix(analysis-view): fit Rust binary pages to byte budget\n\n* fix(analysis-view): reject oversized Rust page metadata before delivery\n\n---------\n\nCo-authored-by: hhang <169027046+xu91102@users.noreply.github.com>",
+      "parents": ["5892c7c0511c1300cc2f4cd534411bd50d1df02f"],
+      "authors": [
+        {
+          "name": "hhang",
+          "email": "17309584214@163.com",
+          "user": {
+            "login": "xu91102",
+            "__typename": "User"
+          }
+        },
+        {
+          "name": "hhang",
+          "email": "169027046+xu91102@users.noreply.github.com",
+          "user": {
+            "login": "xu91102",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [18074]
+    },
+    {
+      "sha": "d8d8f0aad1c394db6838e14e5a260dc86c993e4d",
+      "subject": "refactor: share function relationship fact output (#18445)",
+      "body": "refactor: share function relationship fact output (#18445)",
+      "parents": ["005a176e9169647b1d9f371623c18d75487ed205"],
+      "authors": [
+        {
+          "name": "Vincent Koc",
+          "email": "vincentkoc@ieee.org",
+          "user": {
+            "login": "vincentkoc",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [18445]
+    },
+    {
+      "sha": "372f7345add770baf6ca48b0c467d2a89ba04726",
+      "subject": "refactor: simplify desktop build bundle file assembly (#18446)",
+      "body": "refactor: simplify desktop build bundle file assembly (#18446)",
+      "parents": ["d8d8f0aad1c394db6838e14e5a260dc86c993e4d"],
+      "authors": [
+        {
+          "name": "Vincent Koc",
+          "email": "vincentkoc@ieee.org",
+          "user": {
+            "login": "vincentkoc",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [18446]
+    },
+    {
+      "sha": "1d97c9726f25a87cc7cf4210c54c8d767b4f5508",
+      "subject": "fix(verification): bind client expectations to the selected runtime (#15423)",
+      "body": "fix(verification): bind client expectations to the selected runtime (#15423)\n\n* fix(verification): bind client expectations to the selected runtime\n\nNine native client verifiers launch the package selected by\nREA_VERIFY_RUNTIME_ROOT but compared its results with contracts imported\nfrom the checkout. Load the contract modules each verifier uses from the\nselected runtime and pass its readers to the shared catalog and Evidence\nhelpers. Each verifier keeps its own compatibility checks.\n\nFixes #15300\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* test(verification): run the selected-runtime test with its build\n\nThe test imports the shared verifier helpers, which read contracts from the\ncheckout's dist/. The source-only conformance group runs without a build,\nso on a fresh checkout the file failed to load. Move it to the built\nprocess-boundary group beside the other verifier tests.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+      "parents": ["372f7345add770baf6ca48b0c467d2a89ba04726"],
+      "authors": [
+        {
+          "name": "Paritosh Lahre",
+          "email": "155938586+SandstromPL@users.noreply.github.com",
+          "user": {
+            "login": "SandstromPL",
+            "__typename": "User"
+          }
+        },
+        {
+          "name": "Claude Opus 5.5",
+          "email": "noreply@anthropic.com",
+          "user": {
+            "login": "claude",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [15423]
     }
   ],
   "pullRequests": [
@@ -52648,6 +52732,31 @@
         "oid": "c18e77607a0617527e6d650b47247b2a633cb203"
       },
       "issues": []
+    },
+    {
+      "number": 15423,
+      "title": "fix(verification): bind client expectations to the selected runtime",
+      "url": "https://github.com/morluto/rea/pull/15423",
+      "author": {
+        "login": "SandstromPL",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "1d97c9726f25a87cc7cf4210c54c8d767b4f5508"
+      },
+      "issues": [
+        {
+          "number": 15300,
+          "url": "https://github.com/morluto/rea/issues/15300",
+          "author": {
+            "login": "vincentkoc",
+            "__typename": "User"
+          },
+          "repository": {
+            "nameWithOwner": "morluto/rea"
+          }
+        }
+      ]
     },
     {
       "number": 15426,
@@ -82103,6 +82212,19 @@
       "issues": []
     },
     {
+      "number": 18074,
+      "title": "fix(analysis-view): fit Rust binary pages to byte budget",
+      "url": "https://github.com/morluto/rea/pull/18074",
+      "author": {
+        "login": "xu91102",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "005a176e9169647b1d9f371623c18d75487ed205"
+      },
+      "issues": []
+    },
+    {
       "number": 18075,
       "title": "refactor: remove unused inventory projection forwarding",
       "url": "https://github.com/morluto/rea/pull/18075",
@@ -86409,6 +86531,32 @@
       },
       "mergeCommit": {
         "oid": "5892c7c0511c1300cc2f4cd534411bd50d1df02f"
+      },
+      "issues": []
+    },
+    {
+      "number": 18445,
+      "title": "refactor: share function relationship fact output",
+      "url": "https://github.com/morluto/rea/pull/18445",
+      "author": {
+        "login": "vincentkoc",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "d8d8f0aad1c394db6838e14e5a260dc86c993e4d"
+      },
+      "issues": []
+    },
+    {
+      "number": 18446,
+      "title": "refactor: simplify desktop build bundle file assembly",
+      "url": "https://github.com/morluto/rea/pull/18446",
+      "author": {
+        "login": "vincentkoc",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "372f7345add770baf6ca48b0c467d2a89ba04726"
       },
       "issues": []
     }
