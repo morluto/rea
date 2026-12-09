@@ -22,6 +22,7 @@ import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { extractArtifact } from "../../../src/artifacts/extraction/ArtifactExtraction.js";
 import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
+import { collectEntries } from "../../fixtures/artifactEntries.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { resolveAsarHeaderAdmission } from "../../../src/resources/index.js";
 
@@ -240,8 +241,7 @@ it("preserves POSIX literal backslashes and rejects Windows component separators
   const reader = new AsarArtifactReader(path);
   try {
     const list = async () => {
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
+      const entries = await collectEntries(reader);
       return entries;
     };
     if (process.platform === "win32") {
@@ -522,8 +522,7 @@ it("preserves directory and link priority with unrecognized integrity declaratio
   const path = await archiveWith(bytes);
   const reader = new AsarArtifactReader(path);
   try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     expect(entries).toMatchObject([
       {
         path: "directory",
