@@ -258,11 +258,13 @@ const DYLD_INFO_WORD_FIELDS = [
   "export_size",
 ] as const;
 
+const SYMTAB_WORD_FIELDS = ["symoff", "nsyms", "stroff", "strsize"] as const;
+
 const FIXED_WORD_FIELDS: ReadonlyMap<number, readonly string[]> = new Map<
   number,
   readonly string[]
 >([
-  [LC.SYMTAB, ["symoff", "nsyms", "stroff", "strsize"]],
+  [LC.SYMTAB, SYMTAB_WORD_FIELDS],
   [LC.SYMSEG, ["offset", "size"]],
   [
     LC.DYSYMTAB,
@@ -346,34 +348,16 @@ export const readMachoDyldInfoCommand = (
 ) =>
   decodeMachoWordFields(DYLD_INFO_WORD_FIELDS, body.subarray(8), littleEndian);
 
-interface MachoSymtabDeclaration {
-  readonly symoff: number;
-  readonly nsyms: number;
-  readonly stroff: number;
-  readonly strsize: number;
-}
+type MachoSymtabDeclaration = Readonly<
+  Record<(typeof SYMTAB_WORD_FIELDS)[number], number>
+>;
 
 /** `symtab_command` fields from an admitted command body. Null when truncated. */
 export const readMachoSymtabCommand = (
   body: Uint8Array,
   littleEndian: boolean,
-): MachoSymtabDeclaration | null => {
-  const fields = decodeMachoFixedWordFields(
-    LC.SYMTAB,
-    body.subarray(8),
-    littleEndian,
-  );
-  if (fields === null || fields === undefined) return null;
-  const { symoff, nsyms, stroff, strsize } = fields;
-  if (
-    symoff === undefined ||
-    nsyms === undefined ||
-    stroff === undefined ||
-    strsize === undefined
-  )
-    return null;
-  return { symoff, nsyms, stroff, strsize };
-};
+): MachoSymtabDeclaration | null =>
+  decodeMachoWordFields(SYMTAB_WORD_FIELDS, body.subarray(8), littleEndian);
 
 /** Admit slice-relative LC_SYMTAB ranges before applying a consumer's scan allowance. */
 export const admitMachoSymtabRanges = (

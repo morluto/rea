@@ -140,6 +140,19 @@ describe("parseCliArgv", () => {
     expect(bound(["--limit=4", "--limit=8"], decimal).options).toEqual({
       limit: 8,
     });
+
+    const widths = {
+      options: z.object({
+        bits: cliDecimalField(z.literal([4, 8, 16, 32, 64]).optional()),
+      }),
+    };
+    expect(failure(["--bits=17", "--bits=16"], widths)).toMatchObject({
+      kind: "validation",
+      fieldErrors: [{ path: "bits", code: "invalid_union" }],
+    });
+    expect(bound(["--bits=8", "--bits=16"], widths).options).toEqual({
+      bits: 16,
+    });
   });
 
   it.each(["0x10", "1e3", "-1", "4.0", "abc"])(
@@ -179,6 +192,49 @@ describe("parseCliArgv", () => {
       });
     },
   );
+
+  it("binds canonical and legacy flags to the same option", () => {
+    const selected = {
+      options: z.object({
+        rule_paths: z.array(z.string()),
+        all_matches: z.boolean(),
+        evidence_output: z.string(),
+      }),
+    };
+    expect(
+      bound(
+        [
+          "--rule-paths",
+          "first",
+          "--rule_paths=second",
+          "--all_matches",
+          "--no-all-matches",
+          "--evidence_output",
+          "bundle.json",
+        ],
+        selected,
+      ).options,
+    ).toEqual({
+      rule_paths: ["first", "second"],
+      all_matches: false,
+      evidence_output: "bundle.json",
+    });
+  });
+
+  it("suggests the declared flag when a caller swaps separators", () => {
+    expect(failure(["file", "--block_size=256"])).toMatchObject({
+      kind: "flag_spelling",
+      documented: "--block-size",
+    });
+    expect(
+      failure(["--evidence-output", "bundle.json"], {
+        options: z.object({ evidence_output: z.string() }),
+      }),
+    ).toMatchObject({
+      kind: "flag_spelling",
+      documented: "--evidence_output",
+    });
+  });
 
   it("stacks short aliases when all but the last are booleans", () => {
     expect(bound(["file", "-ym", "a"]).options).toMatchObject({

@@ -163,18 +163,12 @@ const collectImportEquals = (
       ? moduleReference.expression.value
       : null);
   if (specifier === null) return;
-  addModuleLink(
-    state,
-    {
-      kind: node.importKind === "type" ? "type-import" : "require",
-      specifier,
-      importedName: null,
-      localName: node.id.name,
-      exportedName: null,
-      location: range(node),
-    },
-    node,
-  );
+  addImportModuleLink(state, node, {
+    kind: node.importKind === "type" ? "type-import" : "require",
+    specifier,
+    importedName: null,
+    localName: node.id.name,
+  });
 };
 
 /** Collect lexical references after definitions exist, optionally for one name. */
@@ -362,21 +356,16 @@ const collectImports = (
   state: JavaScriptSemanticAnalysisState,
 ): void => {
   if (node.specifiers.length === 0)
-    addModuleLink(
-      state,
-      {
-        kind: isTypeOnlyImport(node) ? "type-import" : "import",
-        specifier: node.source.value,
-        importedName: null,
-        localName: null,
-        exportedName: null,
-        location: range(node),
-      },
-      node,
-    );
+    addImportModuleLink(state, node, {
+      kind: isTypeOnlyImport(node) ? "type-import" : "import",
+      specifier: node.source.value,
+      importedName: null,
+      localName: null,
+    });
   for (const specifier of node.specifiers)
-    addModuleLink(
+    addImportModuleLink(
       state,
+      node,
       {
         kind:
           isTypeOnlyImport(node) ||
@@ -390,10 +379,8 @@ const collectImports = (
             ? "*"
             : propertyName(specifier.imported),
         localName: specifier.local.name,
-        exportedName: null,
-        location: range(specifier),
       },
-      node,
+      specifier,
     );
 };
 
@@ -457,21 +444,15 @@ const collectRequireLink = (
   const { origin, call } = required;
   const bindings = requirePatternBindings(node.id, origin.importedPath);
   for (const binding of bindings)
-    addModuleLink(
-      state,
-      {
-        kind: "require",
-        ...(origin.loaderAuthority === "candidate"
-          ? { loaderAuthority: "candidate" as const }
-          : {}),
-        specifier: origin.specifier,
-        importedName: binding.importedName,
-        localName: binding.localName,
-        exportedName: null,
-        location: range(node),
-      },
-      node,
-    );
+    addImportModuleLink(state, node, {
+      kind: "require",
+      ...(origin.loaderAuthority === "candidate"
+        ? { loaderAuthority: "candidate" as const }
+        : {}),
+      specifier: origin.specifier,
+      importedName: binding.importedName,
+      localName: binding.localName,
+    });
   if (bindings.length > 0) state.linkedRequireCalls.add(call);
 };
 
@@ -482,21 +463,15 @@ const collectUnboundRequireLink = (
   if (state.linkedRequireCalls.has(node)) return;
   const required = semanticRequireOriginCandidate(node, state);
   if (required === undefined) return;
-  addModuleLink(
-    state,
-    {
-      kind: "require",
-      ...(required.origin.loaderAuthority === "candidate"
-        ? { loaderAuthority: "candidate" as const }
-        : {}),
-      specifier: required.origin.specifier,
-      importedName: null,
-      localName: null,
-      exportedName: null,
-      location: range(node),
-    },
-    node,
-  );
+  addImportModuleLink(state, node, {
+    kind: "require",
+    ...(required.origin.loaderAuthority === "candidate"
+      ? { loaderAuthority: "candidate" as const }
+      : {}),
+    specifier: required.origin.specifier,
+    importedName: null,
+    localName: null,
+  });
   state.linkedRequireCalls.add(node);
 };
 
@@ -604,6 +579,21 @@ const addCommonJsExport = (
   if (origin !== undefined && required !== undefined)
     state.linkedRequireCalls.add(required.call);
 };
+
+const addImportModuleLink = (
+  state: JavaScriptSemanticAnalysisState,
+  referenceNode: t.Node,
+  link: Omit<
+    JavaScriptSemanticModuleLink,
+    "exportedName" | "location" | "callableId"
+  >,
+  locationNode = referenceNode,
+): void =>
+  addModuleLink(
+    state,
+    { ...link, exportedName: null, location: range(locationNode) },
+    referenceNode,
+  );
 
 const addModuleLink = (
   state: JavaScriptSemanticAnalysisState,

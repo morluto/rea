@@ -11,6 +11,7 @@ import {
   artifactNodeSchema,
   artifactOccurrenceSchema,
   artifactOccurrenceRelationshipCoverage,
+  artifactRootOccurrence,
   artifactEdgeSchema,
   integrityContradictionSchema,
 } from "../artifactGraph.js";
@@ -325,8 +326,7 @@ const parseSourceUncached = (
           }
         : parseArtifactInspectionInventoryResult(normalizedResult, subject);
     const rootMetadata =
-      source.inventory.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata ?? null;
+      artifactRootOccurrence(source.inventory)?.format_metadata ?? null;
     return ok({ ...source, rootMetadata });
   } catch (cause: unknown) {
     return sourceFailure(parent.normalizedResult, cause);
@@ -393,6 +393,7 @@ export const projectArtifactInventoryView = (
     inventory.manifest.root_format === "game-boy-rom" ||
     inventory.manifest.root_format === "gba-rom" ||
     inventory.manifest.root_format === "nds" ||
+    inventory.manifest.root_format === "lua-bytecode" ||
     inventory.manifest.root_format === "mega-drive-rom" ||
     inventory.manifest.root_format === "n64-rom" ||
     inventory.manifest.root_format === "psx-exe" ||
