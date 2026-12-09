@@ -3660,6 +3660,18 @@ describe("Objective-C class-list slots", () => {
     expect(decoded.classList).toMatchObject({ examined: 1, unresolved: 1 });
   });
 
+  it("counts a nonzero slot whose fixups are unknown as unresolved, keeping its stored word", () => {
+    const decoded = scan(() => ({
+      kind: "unknown",
+      raw: 0x2000n,
+      reason: "fixups were not decoded",
+    }));
+    expect(decoded.classList).toMatchObject({ examined: 1, unresolved: 1 });
+    expect(decoded.failures).toContain(
+      "0x1000: fixups were not decoded; read from its stored word 0x2000",
+    );
+  });
+
   it("reads a rebased zero slot as an empty slot", () => {
     const decoded = scan(() => ({ kind: "rebase", target: 0n }));
     expect(decoded.classList).toMatchObject({

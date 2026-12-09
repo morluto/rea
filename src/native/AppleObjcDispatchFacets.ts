@@ -287,7 +287,9 @@ export const decodeObjcDispatchFacets = (input: {
   let objcClassListScanTruncated = false;
   // A list slot names an object in this image only through a raw or rebased
   // pointer. A bind names another image's symbol, and a zero whose fixups are
-  // unknown may be either, so neither establishes an empty slot.
+  // unknown may be either, so neither establishes an empty slot. A nonzero
+  // word whose fixups are unknown is still read, as structural metadata is,
+  // but does not establish the object it names.
   const createListSlotReader = () => {
     let listSlotsExamined = 0;
     const refuse = (
@@ -301,7 +303,10 @@ export const decodeObjcDispatchFacets = (input: {
     };
     return (
       field: bigint,
-    ): Result<bigint, "unmapped" | "unresolved" | "exhausted"> => {
+    ): Result<
+      { readonly address: bigint; readonly established: boolean },
+      "unmapped" | "unresolved" | "exhausted"
+    > => {
       if (listSlotsExamined >= maxListSlots) {
         objcListScanTruncated = true;
         return err("exhausted");
@@ -314,8 +319,14 @@ export const decodeObjcDispatchFacets = (input: {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         return refuse(field, errorMessage(cause), "unmapped");
       }
-      if (slot.kind === "raw" || slot.kind === "rebase") return ok(slot.target);
-      if (slot.kind === "unknown" && slot.raw !== 0n) return ok(slot.raw);
+      if (slot.kind === "raw" || slot.kind === "rebase")
+        return ok({ address: slot.target, established: true });
+      if (slot.kind === "unknown" && slot.raw !== 0n) {
+        failures.push(
+          `${hex(field)}: ${slot.reason}; read from its stored word ${hex(slot.raw)}`,
+        );
+        return ok({ address: slot.raw, established: false });
+      }
       return refuse(
         field,
         slot.kind === "bind"
@@ -347,7 +358,7 @@ export const decodeObjcDispatchFacets = (input: {
         continue;
       }
       try {
-        protocolReader.record(pointer.value);
+        protocolReader.record(pointer.value.address);
       } catch (cause) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         // record() admits the slot itself before decoding, so admitting
@@ -541,8 +552,9 @@ export const decodeObjcDispatchFacets = (input: {
         continue;
       }
       classListSlotsExamined++;
+      if (!pointer.value.established) classListEntriesUnresolved++;
       try {
-        if (!readClass(pointer.value)) classListEntriesRefused++;
+        if (!readClass(pointer.value.address)) classListEntriesRefused++;
       } catch (cause) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         // The slot was already admitted inside readClass before anything
