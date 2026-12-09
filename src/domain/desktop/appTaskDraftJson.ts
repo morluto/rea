@@ -1,3 +1,4 @@
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import {
   escapeJsonPointerToken,
   jsonPointerTokens,
@@ -147,9 +148,7 @@ export const ownNamesUnreadOtherwise = (
   );
   const read = new Set<string>();
   const reads = (pointer: string) => {
-    const parts = pointer.split("/");
-    for (let end = 1; end < parts.length; end += 1)
-      read.add(parts.slice(0, end).join("/"));
+    for (const prefix of slashPrefixes(pointer)) read.add(prefix);
   };
   const kept = checks.filter((check, index) => {
     if (records[index] !== undefined) return false;
@@ -478,12 +477,6 @@ export const recordGuards = (
   // generation-cap: suggested guards
   return guards.slice(0, MAX_GUARDS);
 };
-
-/** Pointers without a listed ancestor: a record removed whole is checked gone by its own pointer. */
-export const outermost = (pointers: readonly string[]): readonly string[] =>
-  pointers.filter(
-    (pointer) => !pointers.some((other) => pointer.startsWith(`${other}/`)),
-  );
 
 /** The checks that tell a file's ends apart: none the seed already passes, nor an absence the end fills, as a place by position another record took. */
 export const decisive = (
