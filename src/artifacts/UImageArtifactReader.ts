@@ -8,7 +8,7 @@ import type {
 import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
 import {
   ArtifactReaderFailure,
-  malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
 } from "../resources/index.js";
 import {
@@ -46,11 +46,6 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
   ) {
     super(path, "uImage", admitted, "U-Boot uImage");
     this.#integrity = integrity;
-  }
-
-  formatMetadata(): UImageMetadata | undefined {
-    const header = this.preparedFormatMetadata;
-    return header === undefined ? undefined : { ...header };
   }
 
   protected override entryEndedEarly(
@@ -177,11 +172,7 @@ const uImageCoverage = (
   };
 };
 
-const formatFailure = (
-  detail: string,
-  options?: ErrorOptions,
-): ArtifactReaderFailure =>
-  malformedArtifact("uimage", `uImage is malformed: ${detail}`, options);
+const formatFailure = malformedArtifactFor("uimage", "uImage");
 
 const parseFailure = (failure: UImageParseError): ArtifactReaderFailure =>
   failure._tag === "UImageCapacityFailure"

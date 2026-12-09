@@ -18,6 +18,7 @@ import { browserScenarioCaptureSchema } from "../../../src/domain/browserScenari
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -114,7 +115,7 @@ describe("browser comparison input boundary", () => {
       toolRegistrationOptions(contract),
       async (input) => {
         calls += 1;
-        const compared = await compareWebCaptureEvidence(provider, input);
+        const compared = await compareWebCaptureEvidence(input);
         return compared.ok
           ? delivery.toEvidenceToolResult(compared.value, contract, undefined)
           : delivery.toErrorToolResult(
@@ -268,3 +269,26 @@ it("asks for one comparison pair when neither is supplied", async () => {
     },
   ]);
 });
+
+it.each(["compare_web_captures", "compare_web_screenshots"] as const)(
+  "runs %s and reports invalid input without a browser observation provider",
+  async (name) => {
+    const { client } = await createApplicationMcpHarness();
+    const comparison = toolContract(name);
+    const fixture = comparison.examples[0];
+    if (fixture === undefined) throw new Error("Expected a comparison fixture");
+    const valid = await client.callTool({ name, arguments: fixture.input });
+    expect(valid.isError, JSON.stringify(valid.content)).not.toBe(true);
+    expect(
+      comparison.outputSchema.parse(valid.structuredContent),
+    ).toMatchObject({
+      operation: name,
+      provider: { id: "rea-cdp-browser", version: "2" },
+    });
+    const invalid = await client.callTool({ name, arguments: {} });
+    expect(parseMcpToolError(invalid).error).toMatchObject({
+      code: "invalid_request",
+      details: { operation: name, issues: expect.any(Array) },
+    });
+  },
+);

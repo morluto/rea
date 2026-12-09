@@ -1,3 +1,4 @@
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import type { FileHandle } from "node:fs/promises";
@@ -25,7 +26,7 @@ import {
   DEFAULT_WXAPKG_READER_LIMITS,
   type WxapkgReaderLimits,
 } from "../domain/artifactReaderLimits.js";
-import { wxapkgUnaccountedBytes } from "../domain/wxapkgFormat.js";
+import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import {
   readWxapkgFileTable,
   readWxapkgHeader,
@@ -117,10 +118,7 @@ export class WxapkgArtifactReader implements ArtifactReader {
     // A close while paused at yield must not turn a cleared map into completion.
     this.#assertOpen(signal);
     const limitations = [...this.#coverageLimitations];
-    options?.onCoverage?.({
-      status: limitations.length === 0 ? "complete" : "unknown",
-      limitations,
-    });
+    options?.onCoverage?.(readerCoverageFromLimitations(limitations));
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
@@ -240,7 +238,9 @@ export class WxapkgArtifactReader implements ArtifactReader {
         1024,
         members.length + Math.ceil(Number(declaredBytes) / CHUNK_BYTES),
       );
-    const unaccounted = wxapkgUnaccountedBytes(rowsEnd, initial.size, members);
+    // Unused index bytes, gaps between members and bytes after the last
+    // member are all unaccounted.
+    const unaccounted = unaccountedBytes(rowsEnd, initial.size, members);
     await this.#source.read(signal);
     this.#assertOpen(signal);
     this.#header = metadata;

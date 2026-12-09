@@ -22,10 +22,10 @@ import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { createAnalysisExecutionEvidence } from "../../domain/analysisObservation.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import { ok, type Result } from "../../domain/result.js";
+import { NATIVE_ANALYSIS_PROVIDER_IDS } from "../../domain/providerSelection.js";
 import { admitCompletedAnalysis } from "../investigation/admitCompletedAnalysis.js";
 import type { RecoveryAdmission } from "../investigation/InvestigationRetention.js";
 
-const NATIVE_PROVIDERS = new Set(["hopper", "ghidra", "ida", "kuna"]);
 const executionSelections = new WeakMap<
   AnalysisExecution,
   | {
@@ -48,7 +48,7 @@ export const bindFreshNativeExecution = (
   const binding = route.binding;
   if (
     binding === null ||
-    !NATIVE_PROVIDERS.has(binding.identity.id) ||
+    !NATIVE_ANALYSIS_PROVIDER_IDS.has(binding.identity.id) ||
     execution.provider.id !== binding.identity.id ||
     (execution.provider.version !== null &&
       binding.identity.version !== null &&

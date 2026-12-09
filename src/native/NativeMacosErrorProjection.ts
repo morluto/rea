@@ -26,8 +26,8 @@ import {
   type AnalysisOperation,
 } from "../ports/AnalysisProvider.js";
 import {
-  NATIVE_TOOL_CONTRACTS,
-  type NativeToolName,
+  NATIVE_MACOS_TOOL_CONTRACTS,
+  type NativeMacOSToolName,
 } from "../contracts/native/nativeToolContracts.js";
 import {
   isMachOFormat,
@@ -50,10 +50,7 @@ import {
 } from "../domain/jsonValue.js";
 import {
   projectPlistValue,
-  nonFiniteRealLimitation,
-  negativeZeroRealLimitation,
-  unknownDateLimitation,
-  unknownScalarLimitation,
+  projectedScalarLimitations,
 } from "../domain/apple/plistValue.js";
 import { createPlistNumberProjection } from "../domain/apple/plistNumbers.js";
 import { parseXmlPropertyList } from "../domain/propertyListKeys.js";
@@ -414,8 +411,8 @@ export interface NativeObservation {
 
 export const isNativeOperation = (
   operation: AnalysisOperation,
-): operation is NativeToolName =>
-  NATIVE_TOOL_CONTRACTS.some(({ name }) => name === operation);
+): operation is NativeMacOSToolName =>
+  NATIVE_MACOS_TOOL_CONTRACTS.some(({ name }) => name === operation);
 
 const translateCodeSignExitFailure = (
   capture: NativeCommandCapture,
@@ -608,18 +605,7 @@ export const parseEntitlements = (
     limitations: [
       ...numbers.limitations(),
       ...plistDuplicateKeyLimitations(decoded.duplicateKeys),
-      ...(projected.nonFiniteRealCount === 0
-        ? []
-        : [nonFiniteRealLimitation(projected.nonFiniteRealCount)]),
-      ...(projected.negativeZeroRealCount === 0
-        ? []
-        : [negativeZeroRealLimitation(projected.negativeZeroRealCount)]),
-      ...(projected.unknownDateCount === 0
-        ? []
-        : [unknownDateLimitation(projected.unknownDateCount)]),
-      ...(projected.unknownScalarCount === 0
-        ? []
-        : [unknownScalarLimitation(projected.unknownScalarCount)]),
+      ...projectedScalarLimitations(projected),
     ],
   };
 };

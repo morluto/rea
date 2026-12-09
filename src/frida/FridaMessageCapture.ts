@@ -6,7 +6,10 @@ import {
   explicitValuesOccurIn,
 } from "../domain/explicitSensitiveValues.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
+import {
+  jsonStringByteLength,
+  jsonStringCharacterByteLength,
+} from "../domain/jsonStringByteLength.js";
 import {
   MAX_MESSAGE_METADATA_BYTES,
   type FridaOwnedCaptureLimit,
@@ -129,15 +132,6 @@ const captureBinaryData = (
 const REDACTED_MARKER = "[redacted]";
 const REDACTED_BODY_BYTES = 10;
 
-const CONTROL_CHAR_JSON_BYTES = (unit: number): number =>
-  unit === 0x08 ||
-  unit === 0x09 ||
-  unit === 0x0a ||
-  unit === 0x0c ||
-  unit === 0x0d
-    ? 2
-    : 6;
-
 const scanBoundedJsonBody = (
   input: string,
   start: number,
@@ -147,26 +141,8 @@ const scanBoundedJsonBody = (
   let cursor = start;
   let bytes = 0;
   while (cursor < end) {
-    const unit = input.charCodeAt(cursor);
-    let charBytes: number;
-    let step = 1;
-    if (unit >= 0x20 && unit < 0x80) {
-      charBytes = unit === 0x22 || unit === 0x5c ? 2 : 1;
-    } else if (unit < 0x20) {
-      charBytes = CONTROL_CHAR_JSON_BYTES(unit);
-    } else if (unit < 0x800) {
-      charBytes = 2;
-    } else if (unit >= 0xd800 && unit <= 0xdbff) {
-      const next = input.charCodeAt(cursor + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        charBytes = 4;
-        step = 2;
-      } else {
-        charBytes = 6;
-      }
-    } else {
-      charBytes = unit >= 0xdc00 && unit <= 0xdfff ? 6 : 3;
-    }
+    const charBytes = jsonStringCharacterByteLength(input, cursor);
+    const step = charBytes === 4 ? 2 : 1;
     if (cursor + step > end || bytes + charBytes > remainingBytes) break;
     bytes += charBytes;
     cursor += step;

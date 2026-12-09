@@ -6,11 +6,9 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 import { fc } from "@fast-check/vitest";
 import { expect, it } from "vitest";
 
-import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
-import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { ManagedStaticProvider } from "../../../src/dotnet/ManagedStaticProvider.js";
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
+import { createManagedStaticTestSession } from "../../fixtures/managedStaticSession.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -164,9 +162,7 @@ const startSession = async (
   readonly real: Real;
   readonly close: () => Promise<void>;
 }> => {
-  const session = composeBinarySession(new AnalysisProviderRegistry([]), [
-    new ManagedStaticProvider(),
-  ]);
+  const session = createManagedStaticTestSession();
   const { client, close } = await createApplicationMcpHarness({
     session,
     clientIdentity: { name: "lifecycle-model", version: "1" },

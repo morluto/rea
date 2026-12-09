@@ -5,6 +5,7 @@ import {
 } from "node:http";
 
 import type { Duplex } from "node:stream";
+import { promisify } from "node:util";
 
 import { WebSocket, WebSocketServer } from "ws";
 
@@ -150,11 +151,7 @@ export const startFakeCdpBrowser = async (
       for (const socket of heldUpgrades) socket.destroy();
       for (const socket of sockets) socket.terminate();
       await new Promise<void>((resolve) => webSockets.close(() => resolve()));
-      await new Promise<void>((resolve, reject) =>
-        http.close((error) =>
-          error === undefined ? resolve() : reject(error),
-        ),
-      );
+      await promisify(http.close).call(http);
     },
   };
 };

@@ -1,4 +1,4 @@
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, bufferView } from "../binaryContainer.js";
 import { LC } from "./machoLoadCommandCodes.js";
 import type { MachoDependency } from "./dylibResolution.js";
 import { err, ok, type Result } from "../result.js";
@@ -48,13 +48,7 @@ export const readMachoDylibFields = (
   nameOffset: number,
   littleEndian: boolean,
 ) => {
-  const reader = new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "macho",
-  );
+  const reader = new BinaryReader(bufferView(bytes), littleEndian, "macho");
   const timestamp = reader.u32(0);
   return {
     nameOffset,

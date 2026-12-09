@@ -7,6 +7,27 @@ import {
   projectAppleAssetCatalogPage,
 } from "./appleAssetCatalog.js";
 
+const catalogPage = (
+  catalogs: Parameters<typeof projectAppleAssetCatalogPage>[0]["catalogs"],
+  offset: number,
+  limit: number,
+) =>
+  projectAppleAssetCatalogPage({
+    targetSha256: "c".repeat(64),
+    catalogs,
+    offset,
+    limit,
+  });
+
+const resourceReferences = (...keys: string[]) =>
+  keys.map((key, index) => ({
+    sourceNodeId: `ib:Main.nib:object:${index + 1}`,
+    sourcePath: "Main.nib",
+    sourceArchiveSha256: "d".repeat(64),
+    field: "imageName",
+    key,
+  }));
+
 it("requires resource-root provenance when asset results have no executable identity", () => {
   const base = {
     target_sha256: null,
@@ -73,22 +94,7 @@ describe("compiled Apple asset catalog projection", () => {
       catalogs,
       offset: 0,
       limit: 2,
-      resourceReferences: [
-        {
-          sourceNodeId: "ib:Main.nib:object:1",
-          sourcePath: "Main.nib",
-          sourceArchiveSha256: "d".repeat(64),
-          field: "imageName",
-          key: "Toolbar",
-        },
-        {
-          sourceNodeId: "ib:Main.nib:object:2",
-          sourcePath: "Main.nib",
-          sourceArchiveSha256: "d".repeat(64),
-          field: "imageName",
-          key: "Missing",
-        },
-      ],
+      resourceReferences: resourceReferences("Toolbar", "Missing"),
     });
     expect(first.records.map(({ kind }) => kind)).toEqual([
       "catalog",
@@ -105,12 +111,7 @@ describe("compiled Apple asset catalog projection", () => {
     expect(first.next_offset).toBe(2);
     expect(first.truncated).toBe(true);
 
-    const second = projectAppleAssetCatalogPage({
-      targetSha256: "c".repeat(64),
-      catalogs,
-      offset: 2,
-      limit: 2,
-    });
+    const second = catalogPage(catalogs, 2, 2);
     expect(second.records[0]?.catalog_path).toBe("Resources/B/Assets.car");
     expect(second.next_offset).toBeNull();
     expect(second.total_records).toBe(3);
@@ -158,13 +159,7 @@ it("keeps exact matches from outside a cross-catalog page", () => {
   const input = {
     targetSha256: "c".repeat(64),
     catalogs,
-    resourceReferences: ["Toolbar", "Toolbar", "Missing"].map((key, index) => ({
-      sourceNodeId: `ib:Main.nib:object:${index + 1}`,
-      sourcePath: "Main.nib",
-      sourceArchiveSha256: "d".repeat(64),
-      field: "imageName",
-      key,
-    })),
+    resourceReferences: resourceReferences("Toolbar", "Toolbar", "Missing"),
   };
   const page = projectAppleAssetCatalogPage({
     ...input,
@@ -215,14 +210,7 @@ it("keeps exact matches from outside a cross-catalog page", () => {
 it("reports truncation only when a nonempty inventory has omitted records", () => {
   const empty = [{ path: "Assets.car", sha256: "a".repeat(64), records: [] }];
   for (const offset of [0, 1, 5]) {
-    expect(
-      projectAppleAssetCatalogPage({
-        targetSha256: "c".repeat(64),
-        catalogs: empty,
-        offset,
-        limit: 1,
-      }),
-    ).toMatchObject({
+    expect(catalogPage(empty, offset, 1)).toMatchObject({
       total_records: 0,
       records: [],
       next_offset: null,
@@ -236,26 +224,12 @@ it("reports truncation only when a nonempty inventory has omitted records", () =
     { Name: "Three" },
   ]);
   const catalogs = [{ path: "Assets.car", sha256: "a".repeat(64), records }];
-  expect(
-    projectAppleAssetCatalogPage({
-      targetSha256: "c".repeat(64),
-      catalogs,
-      offset: 0,
-      limit: 3,
-    }),
-  ).toMatchObject({
+  expect(catalogPage(catalogs, 0, 3)).toMatchObject({
     records: records.map((metadata, index) => ({ index, metadata })),
     next_offset: null,
     truncated: false,
   });
-  expect(
-    projectAppleAssetCatalogPage({
-      targetSha256: "c".repeat(64),
-      catalogs,
-      offset: 0,
-      limit: 2,
-    }),
-  ).toMatchObject({
+  expect(catalogPage(catalogs, 0, 2)).toMatchObject({
     records: expect.arrayContaining([
       expect.objectContaining({ index: 0 }),
       expect.objectContaining({ index: 1 }),
@@ -263,20 +237,13 @@ it("reports truncation only when a nonempty inventory has omitted records", () =
     next_offset: 2,
     truncated: true,
   });
-  expect(
-    projectAppleAssetCatalogPage({
-      targetSha256: "c".repeat(64),
-      catalogs,
-      offset: 1,
-      limit: 2,
-    }),
-  ).toMatchObject({ next_offset: null, truncated: true });
-  expect(
-    projectAppleAssetCatalogPage({
-      targetSha256: "c".repeat(64),
-      catalogs,
-      offset: 3,
-      limit: 2,
-    }),
-  ).toMatchObject({ records: [], next_offset: null, truncated: true });
+  expect(catalogPage(catalogs, 1, 2)).toMatchObject({
+    next_offset: null,
+    truncated: true,
+  });
+  expect(catalogPage(catalogs, 3, 2)).toMatchObject({
+    records: [],
+    next_offset: null,
+    truncated: true,
+  });
 });

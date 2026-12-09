@@ -554,7 +554,20 @@ it("reports contradictory unknown input as a correctable request", async () => {
     code: "invalid_request",
     category: "invalid_input",
     retryable: false,
-    details: { reason: "already-exists" },
+    message: expect.stringContaining(created.unknown_id),
+    remediation: {
+      action: expect.stringMatching(
+        new RegExp(
+          `Reuse unknown_id ${created.unknown_id}.*expected_revision ${String(created.revision)}`,
+          "iu",
+        ),
+      ),
+    },
+    details: {
+      reason: "already-exists",
+      existing_unknown_id: created.unknown_id,
+      current_revision: created.revision,
+    },
   });
   const evidenceId = created.mutation_evidence_ids[0];
 

@@ -1,5 +1,7 @@
 /** Synthetic WeChat mini-program package (wxapkg) builders for reader tests. */
 
+import { uint32BE } from "../../src/native/BinaryInteger.fixture.js";
+
 export interface WxapkgMember {
   readonly path: string;
   readonly data: string | Buffer;
@@ -34,11 +36,6 @@ interface WxapkgOptions {
 }
 
 const utf8 = (value: string): Buffer => Buffer.from(value, "utf8");
-const u32 = (value: number): Buffer => {
-  const out = Buffer.alloc(4);
-  out.writeUInt32BE(value);
-  return out;
-};
 
 /** Encrypted PC-client package prefix, without plaintext members. */
 export const wxapkgEncryptedBytes = (): Buffer =>
@@ -83,10 +80,10 @@ export const buildWxapkg = (
     const size = member.size ?? data.length;
     firstOffset ??= offset;
     rows.push(
-      u32(options.nameLength ?? name.length),
+      uint32BE(options.nameLength ?? name.length),
       name,
-      u32(offset),
-      u32(size),
+      uint32BE(offset),
+      uint32BE(size),
     );
     if (!aliased) {
       payload.push(data);
@@ -97,11 +94,11 @@ export const buildWxapkg = (
     options.declaredDataLength ?? Math.max(0, cursor - dataStart);
   const header = Buffer.concat([
     Buffer.from([options.firstMark ?? 0xbe]),
-    u32(options.info ?? 0),
-    u32(indexLength),
-    u32(dataLength),
+    uint32BE(options.info ?? 0),
+    uint32BE(indexLength),
+    uint32BE(dataLength),
     Buffer.from([options.lastMark ?? 0xed]),
-    u32(options.declaredFileCount ?? members.length),
+    uint32BE(options.declaredFileCount ?? members.length),
   ]);
   const table = Buffer.concat([
     ...rows,

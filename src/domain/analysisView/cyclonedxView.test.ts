@@ -5,6 +5,7 @@ import {
   AnalysisTargetFailureError,
 } from "../analysisErrorCore.js";
 import { createEvidence } from "../evidence.js";
+import { freezeOwnedJsonTreeSnapshot } from "../immutableJson.js";
 import { unknownTarget } from "../targetIdentity.js";
 import {
   goBinarySchema,
@@ -108,12 +109,7 @@ const projectGo = (report: GoBinary) => {
   return result.value;
 };
 
-const rustMetadata = (
-  packages: NonNullable<RustBinary["auditable_metadata"]>["packages"],
-  edges: NonNullable<RustBinary["auditable_metadata"]>["dependency_edges"],
-  cycles: number[],
-  root: number | null,
-) =>
+const rustReport = (auditableMetadata: RustBinary["auditable_metadata"]) =>
   rustBinarySchema.parse({
     artifact: {
       path: "/artifacts/rustapp",
@@ -127,18 +123,26 @@ const rustMetadata = (
     byte_order: "little",
     limitations: [],
     rustc_commit: null,
-    auditable_metadata: {
-      section_name: ".dep-v0",
-      file_offset: 32,
-      section_bytes: 64,
-      compressed_bytes: 64,
-      uncompressed_bytes: 128,
-      format_version: 1,
-      packages,
-      root_package_index: root,
-      dependency_edges: edges,
-      cyclic_dependency_indices: cycles,
-    },
+    auditable_metadata: auditableMetadata,
+  });
+
+const rustMetadata = (
+  packages: NonNullable<RustBinary["auditable_metadata"]>["packages"],
+  edges: NonNullable<RustBinary["auditable_metadata"]>["dependency_edges"],
+  cycles: number[],
+  root: number | null,
+) =>
+  rustReport({
+    section_name: ".dep-v0",
+    file_offset: 32,
+    section_bytes: 64,
+    compressed_bytes: 64,
+    uncompressed_bytes: 128,
+    format_version: 1,
+    packages,
+    root_package_index: root,
+    dependency_edges: edges,
+    cyclic_dependency_indices: cycles,
   });
 
 const refusedAllowance = (operation: string, report: unknown) => {
@@ -852,21 +856,7 @@ it("links the binary to its recorded Rust root and leaves a null root unknown", 
 });
 
 it("keeps missing Rust metadata unknown instead of an empty inventory", () => {
-  const report = rustBinarySchema.parse({
-    artifact: {
-      path: "/artifacts/rustapp",
-      file_name: "rustapp",
-      sha256: SHA,
-      bytes: 512,
-    },
-    format: "elf",
-    architecture: "amd64",
-    bits: 64,
-    byte_order: "little",
-    limitations: [],
-    rustc_commit: null,
-    auditable_metadata: null,
-  });
+  const report = rustReport(null);
   const view = projectRust(report);
   expect(view.unknowns).toEqual(
     expect.arrayContaining([...rustBinaryUnknowns(report).values]),
@@ -1265,9 +1255,14 @@ it("names the parent input path when CycloneDX has no artifact path", () => {
   expect(result.error.path).toBe("/artifacts/layout-input");
 });
 
-it("refuses a Go parent whose subject does not match the report", () => {
+it("checks the CycloneDX parent subject after the Go summary caches report facts", () => {
   const report = goReport(null);
-  const parent = parentFor("inspect_go_binary", report);
+  const parent = {
+    ...parentFor("inspect_go_binary", report),
+    normalizedResult: freezeOwnedJsonTreeSnapshot(report),
+    sealedResult: true,
+  };
+  expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(true);
   const identity = parent.subject?.identity;
   if (identity?.kind !== "file") throw new Error("Expected a file subject");
   const result = projectAnalysisView(

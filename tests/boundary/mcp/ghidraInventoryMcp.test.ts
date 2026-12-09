@@ -890,3 +890,128 @@ it("refuses a read_bytes length over the per-call ceiling and delivers a full re
     await harness.close();
   }
 });
+
+it("pages instruction-search matches, retains budget truncation and refuses malformed queries before the bridge", async () => {
+  const match = (address: string) => ({
+    address,
+    procedure: { address: "0x401000", name: "main" },
+    mnemonic: "MOV",
+    operands: ["EAX", "0x5a827999"],
+    bytes: "b899798250",
+    matched_operand: 1,
+    matched_scalar: {
+      unsigned: "0x5a827999",
+      signed: "1518500249",
+      bit_width: 32,
+    },
+  });
+  const page = (matches: ReturnType<typeof match>[], next: string | null) => ({
+    matches,
+    searched: {
+      scope: "program",
+      ranges: [{ start: "0x401000", end: "0x401fff" }],
+      skipped: [{ segment: ".bss", reason: "uninitialized" }],
+      instructions: 4,
+      first: "0x401000",
+      last: "0x401010",
+    },
+    budget: {
+      setting: "ghidra.instruction_search_max_instructions",
+      max_instructions: 4,
+    },
+    truncated: next !== null,
+    complete: next === null,
+    next_cursor: next,
+  });
+  const inputs: unknown[] = [];
+  let output = jsonValueSchema.parse(
+    page([match("0x401004")], "binding:0x401014"),
+  );
+  const harness = await connectGhidraMcp(
+    "instruction-search-projection",
+    (_operation, input) => {
+      inputs.push(input);
+      return Promise.resolve(ok(output));
+    },
+  );
+  try {
+    const first = await harness.mcp.callTool({
+      name: "search_instructions",
+      arguments: { scalar: "0x5a827999" },
+    });
+    expect(first.isError).not.toBe(true);
+    const evidence = sessionEvidence(harness.session, first.structuredContent);
+    expect(evidence.normalized_result).toEqual(output);
+    expect(evidence.normalized_result).toMatchObject({
+      truncated: true,
+      budget: { setting: "ghidra.instruction_search_max_instructions" },
+    });
+    output = jsonValueSchema.parse(page([match("0x401020")], null));
+    const last = await harness.mcp.callTool({
+      name: "search_instructions",
+      arguments: { scalar: "0x5a827999", cursor: "binding:0x401014" },
+    });
+    expect(last.isError).not.toBe(true);
+    expect(inputs).toEqual([
+      {
+        scalar: "0x5a827999",
+        mode: "literal",
+        case_sensitive: false,
+        document: null,
+        limit: 100,
+        max_instructions: 1_000_000,
+      },
+      {
+        scalar: "0x5a827999",
+        mode: "literal",
+        case_sensitive: false,
+        document: null,
+        limit: 100,
+        cursor: "binding:0x401014",
+        max_instructions: 1_000_000,
+      },
+    ]);
+
+    const empty = await harness.mcp.callTool({
+      name: "search_instructions",
+      arguments: { procedure: "main" },
+    });
+    expect(parseMcpToolError(empty)).toMatchObject({
+      error: { code: "invalid_request" },
+    });
+    const misnamed = await harness.mcp.callTool({
+      name: "search_instructions",
+      arguments: { immediate: "0x2a" },
+    });
+    expect(parseMcpToolError(misnamed)).toMatchObject({
+      error: {
+        code: "invalid_request",
+        recovery: {
+          kind: "inspect_input_contract",
+          operation: "search_instructions",
+        },
+        details: {
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              path: ["immediate"],
+              reason: "unknown_argument",
+              expected: "scalar",
+            }),
+          ]),
+        },
+      },
+    });
+    expect(inputs).toHaveLength(2);
+
+    output = jsonValueSchema.parse({ ...page([], null), truncated: true });
+    const malformed = await harness.mcp.callTool({
+      name: "search_instructions",
+      arguments: { mnemonic: "^cpuid$", mode: "regex" },
+    });
+    expect(parseMcpToolError(malformed)).toMatchObject({
+      error: { code: "unreadable_output" },
+    });
+  } finally {
+    await harness.close();
+  }
+});
