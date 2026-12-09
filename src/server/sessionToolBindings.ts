@@ -57,7 +57,7 @@ import { exportEnvironmentBundleTool } from "../application/environment/environm
 import { PlaywrightTraceService } from "../application/playwrightTrace/PlaywrightTraceService.js";
 import { PlaywrightTraceDecoder } from "../browser/history/playwrightTrace/PlaywrightTraceDecoder.js";
 import {
-  evidenceBundleExportReceipt,
+  evidenceBundleExportResult,
   readImmutableEvidenceBundle,
   writeEvidenceBundle,
 } from "../application/EvidenceBundleFiles.js";
@@ -635,9 +635,7 @@ export const bindSessionRecordTools = ({
         resources,
         signal,
       );
-      return written.ok
-        ? ok(evidenceBundleExportReceipt(bundle, written.value))
-        : written;
+      return evidenceBundleExportResult(bundle, written);
     },
   },
   import_evidence_bundle: {
