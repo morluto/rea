@@ -291,6 +291,7 @@ export const decodeObjcDispatchFacets = (input: {
     },
     result,
     failures,
+    unreadOwners,
   });
   // Each list scan has its own slot bound: zero and duplicate pointers do
   // not produce records, but still consume pointer-reading work. The bound
@@ -382,7 +383,6 @@ export const decodeObjcDispatchFacets = (input: {
         // record() admits the slot itself before decoding, so admitting
         // again here would count one protocol twice.
         failures.push(`${hex(field)}: ${errorMessage(cause)}`);
-        unreadOwners.push(`protocol at ${hex(field)}: ${errorMessage(cause)}`);
       }
     }
   }

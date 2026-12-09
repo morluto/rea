@@ -2956,6 +2956,20 @@ describe("Apple dispatch list scan budget", () => {
     expect(coverage?.reason).not.toContain("max_records_reached");
   });
 
+  it("keeps relative-pointer coverage partial when a listed protocol stops decoding", () => {
+    const bytes = unmappedProtocolImage("neither");
+    bytes.writeBigUInt64LE(unmappedProtocolSectionBase + 0x700n, 0x300);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(
+      result.coverage.find(({ facet }) => facet === "binary_relative_pointers"),
+    ).toMatchObject({
+      status: "partial",
+      reason: expect.stringContaining(
+        "relative_pointer_owner_unread: protocol at 0x100000700: Truncated Objective-C protocol declaration",
+      ),
+    });
+  });
+
   it.each([
     ["RetainedProtocol", ["RetainedProtocol"], "complete"],
     ["", [], "partial"],

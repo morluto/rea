@@ -64,8 +64,10 @@ export const createObjcProtocolReader = (input: {
   };
   result: ObjcSwiftMetadata;
   failures: string[];
+  /** Why protocols whose decoding stopped part way were left unread. */
+  unreadOwners: string[];
 }) => {
-  const { readers: read, result, failures } = input;
+  const { readers: read, result, failures, unreadOwners } = input;
   const visited = new Set<bigint>();
   const name = (address: bigint) => read.string(read.pointer(address + 8n));
   /** Own the list pointer field as well as the list's count and entries. */
@@ -280,6 +282,9 @@ export const createObjcProtocolReader = (input: {
       if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
       failures.push(
         `Protocol 0x${address.toString(16)}: ${errorMessage(cause)}`,
+      );
+      unreadOwners.push(
+        `protocol at 0x${address.toString(16)}: ${errorMessage(cause)}`,
       );
     }
   }
