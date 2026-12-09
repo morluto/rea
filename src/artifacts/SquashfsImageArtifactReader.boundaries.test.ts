@@ -325,9 +325,11 @@ describe("SquashFS image expansion budget", () => {
         for await (const entry of reader.entries())
           if (entry.kind === "file") entries.push(entry);
         for (const entry of order(entries))
-          expect(await buffer(await reader.open(entry))).toEqual(
-            Buffer.alloc(1000, Number(entry.path.slice(1))),
-          );
+          expect(
+            (await buffer(await reader.open(entry))).equals(
+              Buffer.alloc(1000, Number(entry.path.slice(1))),
+            ),
+          ).toBe(true);
       } finally {
         await reader.close();
       }
