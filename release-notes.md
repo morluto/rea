@@ -895,6 +895,7 @@
 * **guidance:** share invalid cursor errors ([#15806](https://github.com/morluto/rea/issues/15806)) ([b9e5a53](https://github.com/morluto/rea/commit/b9e5a53ff93da00055a3f4ede85936e54606e1ea))
 * **guidance:** share token envelope decoding ([#15578](https://github.com/morluto/rea/issues/15578)) ([d3544eb](https://github.com/morluto/rea/commit/d3544eb95d542c38b2204b69ca94f95f78685c0e))
 * **harmony:** collect runtime families during classification ([#15958](https://github.com/morluto/rea/issues/15958)) ([109c7c5](https://github.com/morluto/rea/commit/109c7c5ae3190d7e9fab7e5b8a34f708273bd01f))
+* identify XML record lists in one scan ([#18333](https://github.com/morluto/rea/issues/18333)) ([03c7f78](https://github.com/morluto/rea/commit/03c7f7824a255d71f832a21e1476aeac55d23660))
 * **il2cpp:** pair member table widths with their sections ([#16432](https://github.com/morluto/rea/issues/16432)) ([4f4ff76](https://github.com/morluto/rea/commit/4f4ff767e8da2a62578cfbe7ea16e44f8d05e8fd))
 * **il2cpp:** select retained metadata rows directly ([#16081](https://github.com/morluto/rea/issues/16081)) ([a71a4b5](https://github.com/morluto/rea/commit/a71a4b55e9e97762928d08ec5117c8123c7f373c))
 * **il2cpp:** share collection availability for counts ([#17431](https://github.com/morluto/rea/issues/17431)) ([0cb7fef](https://github.com/morluto/rea/commit/0cb7fef560e05f425052722545169910e9ba6902))
