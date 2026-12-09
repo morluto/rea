@@ -2,7 +2,7 @@ import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
 import { runtimeFunctionParameters } from "./javascriptAstValues.js";
 
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import type { JavaScriptSemanticCallAnalysis } from "./javascriptSemanticCalls.js";
 import type {
   JavaScriptSemanticCallable,
@@ -116,9 +116,7 @@ export function* collectJavaScriptSemanticFingerprintsSteps(
             promiseEffects,
           ),
         ),
-        literalSetSha256: digest(
-          [...new Set(syntax.literals)].sort(compareUnicodeCodePoints),
-        ),
+        literalSetSha256: digest(uniqueSorted(syntax.literals)),
         effects: [
           ...(isAsyncCallable(node) ? (["async"] as const) : []),
           ...(childProcessEffects.length > 0
