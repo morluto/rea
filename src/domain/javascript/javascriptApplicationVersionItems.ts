@@ -1,4 +1,5 @@
 import { countValues } from "../valueCounts.js";
+import { sameOrderedStrings } from "../canonicalOrdering.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { absenceClaimable, canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
@@ -350,10 +351,10 @@ const changedDimensions = (
     leftContent !== rightContent
   )
     dimensions.push("content");
-  if (!sameStringList(locationKeys(pair.left), locationKeys(pair.right)))
+  if (!sameOrderedStrings(locationKeys(pair.left), locationKeys(pair.right)))
     dimensions.push("location");
   if (
-    !sameStringList(
+    !sameOrderedStrings(
       propertyKeys(pair.left, sourceAnalysisUncertain),
       propertyKeys(pair.right, sourceAnalysisUncertain),
     )
@@ -374,16 +375,6 @@ const contentIdentity = (node: ApplicationNode): string | null => {
   )
     return node.identity.source_sha256;
   return null;
-};
-
-const sameStringList = (
-  left: readonly string[],
-  right: readonly string[],
-): boolean => {
-  if (left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index += 1)
-    if (left[index] !== right[index]) return false;
-  return true;
 };
 
 const locationKeys = (node: ApplicationNode): string[] =>

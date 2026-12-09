@@ -18,7 +18,6 @@ import {
 } from "../playwrightTrace/playwrightTrace.js";
 import { playwrightTraceViewRequestSchema } from "../playwrightTrace/playwrightTraceQuery.js";
 import { ok } from "../result.js";
-import type { JsonValue } from "../jsonValue.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
@@ -37,7 +36,7 @@ import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { pickFields, selectViewRows, filterSet } from "./selectViewRows.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  itemsPageOwner,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 
@@ -396,15 +395,11 @@ export const projectPlaywrightTraceView = (
     selected.rows,
     { offset: 0, limit: selected.rows.length },
     { matches: undefined, project: (row) => row },
-    {
-      parentEvidenceId: parent.evidenceId,
-      envelope: {
-        ...page,
-        coverage: PLACEHOLDER_COVERAGE,
-        items: [],
-      } as JsonValue,
-      facet: `Playwright trace ${view.collection}`,
-    },
+    itemsPageOwner(
+      parent.evidenceId,
+      `Playwright trace ${view.collection}`,
+      page,
+    ),
   );
   if (!fitted.ok) return fitted;
   selected.rows.length = fitted.value.rows.length;

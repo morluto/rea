@@ -21,7 +21,11 @@ import {
   boundedViewLimitations,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
-import { ownedView, type AdmittedView } from "./analysisViewShape.js";
+import {
+  indexedValueRowSchema,
+  ownedView,
+  type AdmittedView,
+} from "./analysisViewShape.js";
 import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
 
 export const nativeInstructionReferencesRequestSchema = z.strictObject({
@@ -30,10 +34,9 @@ export const nativeInstructionReferencesRequestSchema = z.strictObject({
   offset: z.int().nonnegative().default(0),
   limit: z.int().positive().default(64),
 });
-const rowSchema = z.strictObject({
-  source_index: z.int().nonnegative(),
-  value: nativeInstructionSchema.shape.references.element,
-});
+const rowSchema = indexedValueRowSchema(
+  nativeInstructionSchema.shape.references.element,
+);
 export const nativeInstructionReferenceItemsSchema = z.discriminatedUnion(
   "state",
   [

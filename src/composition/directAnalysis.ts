@@ -30,6 +30,10 @@ export const createDirectAnalysis = (
     selectedEnvironment,
     HOST_PLATFORM.platform,
   );
+  const artifactPathInspection = async () =>
+    (await import("./artifactSession.js")).createArtifactPathInspection(
+      environment,
+    );
   const dependencies: DirectAnalysisDependencies = {
     readConfiguration: () => parseConfig(environment),
     createBinarySession: async (config, logger) => {
@@ -45,21 +49,10 @@ export const createDirectAnalysis = (
       const { createNativeBinarySession } = await import("./binary.js");
       return createNativeBinarySession(environment);
     },
-    createArtifactBinarySession: async () => {
-      const { createArtifactBinarySession } =
-        await import("./artifactSession.js");
-      return createArtifactBinarySession(environment);
-    },
-    inspectArtifactDirectory: async (path, parameters, options, retained) => {
-      const { createArtifactPathInspection } =
-        await import("./artifactSession.js");
-      return createArtifactPathInspection(environment).inspectArtifactDirectory(
-        path,
-        parameters,
-        options,
-        retained,
-      );
-    },
+    createArtifactBinarySession: async () =>
+      (await artifactPathInspection()).createArtifactBinarySession(),
+    inspectArtifactDirectory: async (...args) =>
+      (await artifactPathInspection()).inspectArtifactDirectory(...args),
   };
   return bindDirectAnalysis(dependencies);
 };

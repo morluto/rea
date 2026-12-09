@@ -1,3 +1,4 @@
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
@@ -136,12 +137,8 @@ interface ExtractionIndex {
   bySize?: readonly number[];
   summary?: Summary;
 }
-// The reader returns one frozen snapshot per retained parent, so its identity keys reuse.
-const indexes = new WeakMap<UefiExtractResult, ExtractionIndex>();
-const extractionIndex = (r: UefiExtractResult): ExtractionIndex => {
-  const known = indexes.get(r);
-  if (known !== undefined) return known;
-  const index: ExtractionIndex = {
+const buildExtractionIndex = (r: UefiExtractResult): ExtractionIndex => {
+  return {
     context: {
       parser: r.parser,
       selection: r.selection,
@@ -154,9 +151,9 @@ const extractionIndex = (r: UefiExtractResult): ExtractionIndex => {
       gap_count: r.extraction_gaps.length,
     },
   };
-  indexes.set(r, index);
-  return index;
 };
+
+const cachedExtractionIndex = cachedImmutableJsonIndex(buildExtractionIndex);
 
 const extractionSummary = (
   r: UefiExtractResult,
@@ -242,7 +239,7 @@ export const projectUefiExtractionView = (
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;
-  const index = extractionIndex(r);
+  const index = cachedExtractionIndex(r) ?? buildExtractionIndex(r);
   const subject = evidenceSubjectTarget(parent.subject);
   const shared = {
     ...viewParentIdentity(parent, "extract_uefi_firmware"),
