@@ -1445,6 +1445,7 @@
 * reuse the unaccounted byte report type for Mach-O ([#18076](https://github.com/morluto/rea/issues/18076)) ([5134828](https://github.com/morluto/rea/commit/5134828142473c88ee30adf8da6669bf42c497c1))
 * reuse trailing trim in Debian metadata readers ([#18304](https://github.com/morluto/rea/issues/18304)) ([68253cc](https://github.com/morluto/rea/commit/68253ccc8c34f71af5a4701327c364106dc5c986))
 * reuse traversal coverage assembly in static readers ([#18105](https://github.com/morluto/rea/issues/18105)) ([0c3ba64](https://github.com/morluto/rea/commit/0c3ba6461cc984c8914dc03bb333b5a18d4880c5))
+* reuse typed Mach-O symbol table decoder ([#18433](https://github.com/morluto/rea/issues/18433)) ([e3d56e3](https://github.com/morluto/rea/commit/e3d56e306088b2da9ac49b6ee243295ca5ac46fe))
 * reuse unmatched version node identities ([#17751](https://github.com/morluto/rea/issues/17751)) ([5a9a834](https://github.com/morluto/rea/commit/5a9a834a6d2adae171e783888901e7ccba9dd36b))
 * reuse unsigned little-endian binary reader ([#18118](https://github.com/morluto/rea/issues/18118)) ([8c7a4d7](https://github.com/morluto/rea/commit/8c7a4d7d4948a37161ee81ac203ca9782d6cc3c6))
 * reuse validated Mach-O report families ([#18228](https://github.com/morluto/rea/issues/18228)) ([332d958](https://github.com/morluto/rea/commit/332d958dab7e1ea4d300998f8f322e5f6bfc2ba5))
