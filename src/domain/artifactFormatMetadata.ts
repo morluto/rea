@@ -46,6 +46,8 @@ import {
   tarEntryMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
+  amigaHunkMetadataSchema,
+  amigaHunkEntryMetadataSchema,
   megaDriveRomMetadataSchema,
   megaDriveRomEntryMetadataSchema,
   n64RomEntryMetadataSchema,
@@ -137,6 +139,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   dotnetAssemblyResourceMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
+  amigaHunkMetadataSchema,
+  amigaHunkEntryMetadataSchema,
   pyInstallerMetadataSchema,
   pyInstallerEntryMetadataSchema,
   dotnetBundleEntryMetadataSchema,
@@ -417,6 +421,17 @@ const declarationsByKind: {
   bflt: "Its fields come from the file's own 64-byte header and relocation table, which content comparison covers.",
   "bflt-segment":
     "Its segment name is in its path and its offset and length are layout; content comparison covers its bytes.",
+  "amiga-hunk":
+    "Its fields come from the file's own hunk header and blocks, which content comparison covers.",
+  /**
+   * Memory, extended memory flags and the allocated size are header facts. The hunk index and role
+   * are the entry path, and content comparison covers the stored bytes.
+   */
+  "amiga-hunk-entry": declaredFields(
+    "memory",
+    "extended_flags",
+    "declared_bytes",
+  ),
   "esp-flash-image":
     "Its fields come from the dump's bytes and from the caller's flash_offset and partition_table_offset, which are target identity; each partition's range, compared by content, reflects them.",
   /**

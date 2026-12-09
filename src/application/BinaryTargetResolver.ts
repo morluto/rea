@@ -86,6 +86,7 @@ import {
 import { hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
+import { amigaHunkPrefixGrowth } from "../domain/amigaHunk.js";
 import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
   ISO9660_DESCRIPTOR_OFFSET,
@@ -825,7 +826,7 @@ const detectArtifactFormat = async (
     () => throwIfTargetResolutionCancelled(signal),
   );
   const gzipProbeBytes = Math.min(initial.size, gzipTarProbePrefixBytes(magic));
-  const recognitionPrefix =
+  let recognitionPrefix =
     gzipProbeBytes > magic.length
       ? Buffer.concat([
           magic,
@@ -875,7 +876,28 @@ const detectArtifactFormat = async (
         ISO9660_SIGNATURE_BYTES,
         signal,
       );
-    else if (recognition.format === "kubernetes-audit-log") {
+    else if (recognition.format === "amiga-hunk") {
+      const before = recognitionPrefix.length;
+      const limit = amigaHunkPrefixGrowth(
+        before,
+        recognition.neededPrefixBytes,
+        initial.size,
+      );
+      if (limit > before) {
+        const extra = await readCachedRange(before, limit - before);
+        if (extra.byteLength > 0)
+          recognitionPrefix = Buffer.concat([recognitionPrefix, extra]);
+      }
+      // A prefix that did not grow cannot answer this claim. Skip it instead
+      // of asking the same recognizer again.
+      if (recognitionPrefix.length === before) {
+        recognition = recognizeArtifactFormat(
+          recognitionInput(),
+          recognition.index + 1,
+        );
+        continue;
+      }
+    } else if (recognition.format === "kubernetes-audit-log") {
       const probe = new KubernetesAuditEventProbe();
       probe.write(recognitionPrefix);
       let offset = recognitionPrefix.length;
