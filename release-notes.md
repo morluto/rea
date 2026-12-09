@@ -1702,6 +1702,7 @@
 * **tests:** reuse structured MCP Evidence assertions ([#18330](https://github.com/morluto/rea/issues/18330)) ([f17be1e](https://github.com/morluto/rea/commit/f17be1ef14abd5600362d42b8213fe5703e5b45a))
 * **tests:** reuse the devicetree CLI evidence reader ([#16744](https://github.com/morluto/rea/issues/16744)) ([1dd7550](https://github.com/morluto/rea/commit/1dd7550819f9049dd4b442d813325b31795e001d))
 * **tests:** reuse the JSON-only GLB fixture builder ([#18305](https://github.com/morluto/rea/issues/18305)) ([3926fa8](https://github.com/morluto/rea/commit/3926fa874efee7dec91245c03aa5de2754a174fc))
+* **tests:** reuse the minimal ELF fixture header ([#18336](https://github.com/morluto/rea/issues/18336)) ([d294851](https://github.com/morluto/rea/commit/d294851580b1c29eabc7da0210117b582376139d))
 * **tests:** reuse token-count output capture ([#18321](https://github.com/morluto/rea/issues/18321)) ([4639033](https://github.com/morluto/rea/commit/46390335e1ed124e809fd07333298fa26eacd345))
 * **tests:** share application module graph fixtures ([#18329](https://github.com/morluto/rea/issues/18329)) ([6293fde](https://github.com/morluto/rea/commit/6293fdec5f7a13bd3a407823a4c0be3b0fe1127b))
 * **tests:** share managed fat method body fixtures ([#18326](https://github.com/morluto/rea/issues/18326)) ([a556538](https://github.com/morluto/rea/commit/a5565387f565c06937ab0843ab3754d84f186798))
