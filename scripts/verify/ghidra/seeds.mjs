@@ -203,9 +203,38 @@ await withVerifierFixture(workspaceFixture, async () => {
     refused,
   );
   assert.ok(!refused.includes("REA_ANALYZER_SUB_OPTION_OK"), refused);
+
+  // The refused file's valid entry, resolved before the refused one, keeps
+  // Ghidra's default in the same program.
+  const atomic = await runHeadless(target, "analyzer-sub-option-atomic", [
+    "-postScript",
+    "ReaAnalyzerSubOptionAtomicityProbe.java",
+    join(workspace, "analyzer-options-refused.json"),
+    optionPath,
+    "60",
+  ]);
+  assert.ok(
+    atomic.includes(`REA_ANALYZER_SUB_OPTION_UNCHANGED ${optionPath}=60`),
+    atomic,
+  );
+
+  // A long value is shortened so the refusal stays one classifiable line.
+  const long = await runHeadless(target, "analyzer-sub-option-long-value", [
+    "-preScript",
+    "ReaGhidraAnalyzerOptions.java",
+    await optionsFile("analyzer-options-long.json", [
+      { ...timeout, value: "\\".repeat(1024) },
+    ]),
+  ]);
+  const refusalLine = long
+    .split("\n")
+    .find((line) => line.includes("REA setting rejected: "));
+  assert.ok(refusalLine !== undefined, long);
+  assert.ok(refusalLine.length <= 4096, refusalLine);
+  assert.ok(refusalLine.includes("(2050 characters)"), refusalLine);
 });
 console.log(
-  "Real Ghidra pre-script regression passed: descending function order, out-of-range seed, BSS label, BSS code rejection, analyzer option readback, not-applicable analyzer report, unknown-analyzer abort before post-scripts, analyzer sub-option readback, unregistered sub-option abort, and owned-process cleanup.",
+  "Real Ghidra pre-script regression passed: descending function order, out-of-range seed, BSS label, BSS code rejection, analyzer option readback, not-applicable analyzer report, unknown-analyzer abort before post-scripts, analyzer sub-option readback, unregistered sub-option abort, refused-file atomicity, bounded refusal lines, and owned-process cleanup.",
 );
 
 async function runHeadless(target, project, scriptArguments) {
