@@ -92,11 +92,11 @@ const unestablishedSlice = (program: MachoProgramInput): string =>
 export const machoEncryptionUnknownLimitation = (reason: string): string =>
   `Encryption status of the analyzed Mach-O slice is unknown: ${reason}. Results may be derived from ciphertext.`;
 
-// Range mapping keeps no allowance of its own. Each slice's segment and
-// section records are views into its load-command table, which the reader
-// admits only within MAX_LOAD_COMMAND_BYTES, and the result is one limitation
-// naming the mapped fragments; neither grows past what the admitted header
-// (`ncmds`, `sizeofcmds`) already bounds.
+// Range mapping keeps no allowance of its own. Only the selected slice is
+// mapped; its segment and section records are views into its load-command
+// table, which the reader admits only within MAX_LOAD_COMMAND_BYTES, and the
+// result is one limitation naming the mapped fragments; neither grows past
+// what that slice's admitted header (`ncmds`, `sizeofcmds`) already bounds.
 const MAPPING_RECORDS = Number.POSITIVE_INFINITY;
 
 /**
@@ -111,7 +111,14 @@ export const machoTargetEncryptionLimitations = async (
   sliceOffset: number,
   program: MachoProgramInput,
 ): Promise<string[]> => {
-  const facts = await readMachoEncryption(read, size, MAPPING_RECORDS);
+  // Other slices are read for their status alone; only the selected slice
+  // retains segments and maps its range.
+  const facts = await readMachoEncryption(
+    read,
+    size,
+    MAPPING_RECORDS,
+    sliceOffset,
+  );
   if (facts.status === "not-mach-o")
     return [machoEncryptionUnknownLimitation("the input bytes are not Mach-O")];
   if (facts.status === "failed")

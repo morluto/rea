@@ -6,6 +6,7 @@ import {
   encryptedUniversalMacho,
 } from "./machoEncryption.fixture.js";
 import { machoTargetEncryptionLimitations } from "./machoEncryptionLimitations.js";
+import { readMachoEncryption } from "./machoEncryptionReader.js";
 
 const limitations = (
   image: Buffer,
@@ -171,5 +172,34 @@ describe("a universal file whose loaded slice is not established", () => {
         engine: "Fixture",
       }),
     ).toEqual([]);
+  });
+});
+
+it("maps only the selected slice's ciphertext range and reads the others for their status", async () => {
+  const image = plaintextBesideEncryptedSlice();
+  const facts = await readMachoEncryption(
+    async (position, length) => image.subarray(position, position + length),
+    image.byteLength,
+    Number.POSITIVE_INFINITY,
+    0x4000,
+  );
+  if (facts.status !== "parsed") throw new Error("Expected parsed slices");
+  expect(
+    facts.slices.map(({ container_file_offset, status, range }) => ({
+      container_file_offset,
+      status,
+      mapping: range?.mapping.status,
+    })),
+  ).toEqual([
+    {
+      container_file_offset: 0x4000,
+      status: "not-encrypted",
+      mapping: "mapped",
+    },
+    { container_file_offset: 0xc000, status: "encrypted", mapping: "unknown" },
+  ]);
+  expect(facts.slices[1]?.range?.mapping).toEqual({
+    status: "unknown",
+    reason: "range mapping was not requested for this slice",
   });
 });
