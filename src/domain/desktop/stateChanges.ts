@@ -3,7 +3,7 @@ import type { JsonValue } from "../jsonValue.js";
 import type { DesktopStateFormat } from "./stateFormats.js";
 import { holdsTagOnly, pairMembers } from "./memberPairing.js";
 import { memberLookup } from "./viewPointer.js";
-import { zipEntryAt, zipLeavesOut } from "./zipView.js";
+import { zipEntryFormatAt, zipLeavesOut } from "./zipView.js";
 import { textViewLines } from "./desktopTextSyntax.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
@@ -426,11 +426,5 @@ export const diffNamedMembers = (
 
 const archiveFormat =
   (after: JsonValue, before: JsonValue) =>
-  (pointer: string, older: boolean): string | undefined => {
-    const entry = zipEntryAt(older ? before : after, pointer);
-    return typeof entry === "object" &&
-      entry !== null &&
-      typeof entry.format === "string"
-      ? entry.format
-      : undefined;
-  };
+  (pointer: string, older: boolean): string | undefined =>
+    zipEntryFormatAt(older ? before : after, pointer);
