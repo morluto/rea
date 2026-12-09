@@ -1,3 +1,4 @@
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { addElectronIpcBoundaries } from "./ElectronBoundaryGraphIpc.js";
 import { createElectronIpcContext } from "./ElectronBoundaryAnalysis.js";
 import { expect, it } from "vitest";
@@ -238,9 +239,7 @@ it.each([false, true])(
         new Set(["b"]),
       );
     addJavaScriptArtifactFiles(context);
-    const steps = addJavaScriptStaticFindingsSteps(context);
-    let step = steps.next();
-    while (!step.done) step = steps.next();
+    completeSteps(addJavaScriptStaticFindingsSteps(context));
     const role = context.accumulator
       .nodes()
       .find(({ kind }) => kind === "electron-renderer");
@@ -371,8 +370,7 @@ it.each([
     context.applicationRootsBySource.set(main.path, new Set(["a"]));
     context.applicationRootsBySource.set(other.path, new Set(["b"]));
     addJavaScriptArtifactFiles(context);
-    const steps = addJavaScriptStaticFindingsSteps(context);
-    while (!steps.next().done) {}
+    completeSteps(addJavaScriptStaticFindingsSteps(context));
     const roles = context.accumulator
       .nodes()
       .filter(({ kind }) => kind === "electron-renderer");
