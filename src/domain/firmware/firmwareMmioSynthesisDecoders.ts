@@ -41,6 +41,7 @@ interface TrackedHighState {
 const MASK_32 = 0xffff_ffffn;
 const MASK_64 = 0xffff_ffff_ffff_ffffn;
 const MAX_CHAIN_STEPS = 4;
+const STREAM_YIELD_BYTES = 0x4000;
 
 const signExtend = (value: bigint, bits: number): bigint => {
   const shift = BigInt(bits - 1);
@@ -153,9 +154,9 @@ interface StreamDecoderOptions {
   readonly emit: (candidate: RawSynthesizedCandidate) => void;
 }
 
-const decodeRiscvStream = (
+function* decodeRiscvStreamSteps(
   options: StreamDecoderOptions & { readonly is64: boolean },
-): Omit<DisassembledStreamResult, "candidates"> => {
+): Generator<"step", Omit<DisassembledStreamResult, "candidates">, void> {
   const { bytes, scanOffset, scanStartAddress, is64, maxWindow, emit } =
     options;
   const maxAddr = is64 ? MASK_64 : MASK_32;
@@ -164,9 +165,14 @@ const decodeRiscvStream = (
   let decodedInstructions = 0;
   // not-an-allowance: byte cursor over bounded scan slice
   let pos = 0;
+  let nextYield = STREAM_YIELD_BYTES;
   let stoppedByAddressEnd = false;
 
   while (pos + 2 <= bytes.length) {
+    if (pos >= nextYield) {
+      yield "step";
+      nextYield = pos + STREAM_YIELD_BYTES;
+    }
     const pc = scanStartAddress + BigInt(pos);
     if (pc > maxAddr - 1n) {
       stoppedByAddressEnd = true;
@@ -488,7 +494,7 @@ const decodeRiscvStream = (
     consumedBytes: pos,
     stoppedByAddressEnd,
   };
-};
+}
 
 const MIPS_REG_NAMES = [
   "zero",
@@ -527,9 +533,9 @@ const MIPS_REG_NAMES = [
 
 const mipsReg = (r: number): string => `$${MIPS_REG_NAMES[r] ?? String(r)}`;
 
-const decodeMips32Stream = (
+function* decodeMips32StreamSteps(
   options: StreamDecoderOptions & { readonly littleEndian: boolean },
-): Omit<DisassembledStreamResult, "candidates"> => {
+): Generator<"step", Omit<DisassembledStreamResult, "candidates">, void> {
   const { bytes, scanOffset, scanStartAddress, littleEndian, maxWindow, emit } =
     options;
   const states = new Map<number, TrackedHighState>();
@@ -537,10 +543,15 @@ const decodeMips32Stream = (
   let decodedInstructions = 0;
   // not-an-allowance: byte cursor over bounded scan slice
   let pos = 0;
+  let nextYield = STREAM_YIELD_BYTES;
   let stoppedByAddressEnd = false;
   let clearAfterDelaySlot = false;
 
   while (pos + 4 <= bytes.length) {
+    if (pos >= nextYield) {
+      yield "step";
+      nextYield = pos + STREAM_YIELD_BYTES;
+    }
     const pc = scanStartAddress + BigInt(pos);
     if (pc > MASK_32 - 3n) {
       stoppedByAddressEnd = true;
@@ -746,22 +757,27 @@ const decodeMips32Stream = (
     consumedBytes: pos,
     stoppedByAddressEnd,
   };
-};
+}
 
 const ppcReg = (r: number): string => `r${String(r)}`;
 
-const decodePpc32Stream = (
+function* decodePpc32StreamSteps(
   options: StreamDecoderOptions,
-): Omit<DisassembledStreamResult, "candidates"> => {
+): Generator<"step", Omit<DisassembledStreamResult, "candidates">, void> {
   const { bytes, scanOffset, scanStartAddress, maxWindow, emit } = options;
   const states = new Map<number, TrackedHighState>();
   // not-an-allowance: instruction counter over bounded scan slice
   let decodedInstructions = 0;
   // not-an-allowance: byte cursor over bounded scan slice
   let pos = 0;
+  let nextYield = STREAM_YIELD_BYTES;
   let stoppedByAddressEnd = false;
 
   while (pos + 4 <= bytes.length) {
+    if (pos >= nextYield) {
+      yield "step";
+      nextYield = pos + STREAM_YIELD_BYTES;
+    }
     const pc = scanStartAddress + BigInt(pos);
     if (pc > MASK_32 - 3n) {
       stoppedByAddressEnd = true;
@@ -1047,22 +1063,27 @@ const decodePpc32Stream = (
     consumedBytes: pos,
     stoppedByAddressEnd,
   };
-};
+}
 
 const arm64XReg = (r: number): string => (r === 31 ? "xzr" : `x${String(r)}`);
 
-const decodeArm64Stream = (
+function* decodeArm64StreamSteps(
   options: StreamDecoderOptions,
-): Omit<DisassembledStreamResult, "candidates"> => {
+): Generator<"step", Omit<DisassembledStreamResult, "candidates">, void> {
   const { bytes, scanOffset, scanStartAddress, maxWindow, emit } = options;
   const states = new Map<number, TrackedHighState>();
   // not-an-allowance: instruction counter over bounded scan slice
   let decodedInstructions = 0;
   // not-an-allowance: byte cursor over bounded scan slice
   let pos = 0;
+  let nextYield = STREAM_YIELD_BYTES;
   let stoppedByAddressEnd = false;
 
   while (pos + 4 <= bytes.length) {
+    if (pos >= nextYield) {
+      yield "step";
+      nextYield = pos + STREAM_YIELD_BYTES;
+    }
     const pc = scanStartAddress + BigInt(pos);
     if (pc > MASK_64 - 3n) {
       stoppedByAddressEnd = true;
@@ -1286,17 +1307,21 @@ const decodeArm64Stream = (
     consumedBytes: pos,
     stoppedByAddressEnd,
   };
-};
+}
 
-/** Disassemble split-immediate high/low register pairs for the selected `architecture`. */
-export const disassembleSplitImmediateStream = (options: {
+export interface DisassembleSplitImmediateOptions {
   readonly architecture: FirmwareSplitImmediateArchitecture;
   readonly bytes: Buffer;
   readonly scanOffset: number;
   readonly scanStartAddress: bigint;
   readonly maxWindowInstructions: number;
   readonly onCandidate?: (candidate: RawSynthesizedCandidate) => void;
-}): DisassembledStreamResult => {
+}
+
+/** Incrementally disassemble split-immediate high/low register pairs with cooperative step yields. */
+export function* disassembleSplitImmediateStreamSteps(
+  options: DisassembleSplitImmediateOptions,
+): Generator<"step", DisassembledStreamResult, void> {
   const {
     architecture,
     bytes,
@@ -1313,7 +1338,7 @@ export const disassembleSplitImmediateStream = (options: {
     });
   const summary =
     architecture === "riscv32" || architecture === "riscv64"
-      ? decodeRiscvStream({
+      ? yield* decodeRiscvStreamSteps({
           bytes,
           scanOffset,
           scanStartAddress,
@@ -1322,7 +1347,7 @@ export const disassembleSplitImmediateStream = (options: {
           emit,
         })
       : architecture === "mips32le" || architecture === "mips32be"
-        ? decodeMips32Stream({
+        ? yield* decodeMips32StreamSteps({
             bytes,
             scanOffset,
             scanStartAddress,
@@ -1331,14 +1356,14 @@ export const disassembleSplitImmediateStream = (options: {
             emit,
           })
         : architecture === "ppc32be"
-          ? decodePpc32Stream({
+          ? yield* decodePpc32StreamSteps({
               bytes,
               scanOffset,
               scanStartAddress,
               maxWindow: maxWindowInstructions,
               emit,
             })
-          : decodeArm64Stream({
+          : yield* decodeArm64StreamSteps({
               bytes,
               scanOffset,
               scanStartAddress,
@@ -1349,4 +1374,15 @@ export const disassembleSplitImmediateStream = (options: {
     candidates,
     ...summary,
   };
+}
+
+/** Disassemble split-immediate high/low register pairs for the selected `architecture`. */
+export const disassembleSplitImmediateStream = (
+  options: DisassembleSplitImmediateOptions,
+): DisassembledStreamResult => {
+  const steps = disassembleSplitImmediateStreamSteps(options);
+  while (true) {
+    const next = steps.next();
+    if (next.done) return next.value;
+  }
 };

@@ -13,7 +13,7 @@ import {
   type RiscvFootprintState,
 } from "./firmwareHardwareFootprintRiscv.js";
 import { FIRMWARE_MMIO_BUDGETS, isMmioRegionKind } from "./firmwareMmio.js";
-import { disassembleSplitImmediateStream } from "./firmwareMmioSynthesisDecoders.js";
+import { disassembleSplitImmediateStreamSteps } from "./firmwareMmioSynthesisDecoders.js";
 import { classifyAddressRegion } from "./firmwareMmioSynthesisParser.js";
 
 const isPrintableAsciiByte = (b: number): boolean => b >= 0x20 && b <= 0x7e;
@@ -106,16 +106,20 @@ const countRiscvInstructionsInSpan = (
   return insns;
 };
 
-export const probeRiscvMmioFollowupWindow = (options: {
+function* probeRiscvMmioFollowupWindowSteps(options: {
   readonly isRv64: boolean;
   readonly scanBytes: Buffer;
   readonly scanOffset: number;
   readonly baseAddress: bigint;
   readonly artifactSizeBytes: number;
-}): {
-  readonly compatible: boolean;
-  readonly maxWindowInstructions: number;
-} => {
+}): Generator<
+  "step",
+  {
+    readonly compatible: boolean;
+    readonly maxWindowInstructions: number;
+  },
+  void
+> {
   const architecture = options.isRv64 ? "riscv64" : "riscv32";
   const maxSpace = options.isRv64 ? 0x1_0000_0000_0000_0000n : 0x1_0000_0000n;
   if (
@@ -131,7 +135,7 @@ export const probeRiscvMmioFollowupWindow = (options: {
   const imageEnd = options.baseAddress + BigInt(options.artifactSizeBytes);
   let compatible = false;
   let maxWindowInstructions = 0;
-  disassembleSplitImmediateStream({
+  yield* disassembleSplitImmediateStreamSteps({
     architecture,
     bytes: options.scanBytes,
     scanOffset: options.scanOffset,
@@ -159,7 +163,7 @@ export const probeRiscvMmioFollowupWindow = (options: {
     },
   });
   return { compatible, maxWindowInstructions };
-};
+}
 
 export function* collectRiscvFootprintAperturesSteps(options: {
   readonly scanBytes: Buffer;
@@ -199,7 +203,7 @@ export function* collectRiscvFootprintAperturesSteps(options: {
     };
   }
   yield "step";
-  const follow = probeRiscvMmioFollowupWindow({
+  const follow = yield* probeRiscvMmioFollowupWindowSteps({
     isRv64: options.isRv64,
     scanBytes: options.scanBytes,
     scanOffset: options.scanOffset,

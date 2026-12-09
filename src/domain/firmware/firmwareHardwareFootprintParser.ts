@@ -138,14 +138,13 @@ const collectFootprintCoverageAndLimitations = (spec: {
     limitations.push(msg);
   }
   limitations.push(...scanDiag.extraLimitations);
-  const omittedOffsetTotal = spec.apertures.reduce(
-    (sum, a) => sum + a.omitted_offset_count,
-    0,
-  );
+  let omittedOffsetTotal = 0;
+  let omittedPageCount = 0;
+  for (const aperture of spec.apertures) {
+    omittedOffsetTotal += aperture.omitted_offset_count;
+    if (aperture.omitted_offset_count > 0) omittedPageCount += 1;
+  }
   if (omittedOffsetTotal > 0) {
-    const omittedPageCount = spec.apertures.filter(
-      (a) => a.omitted_offset_count > 0,
-    ).length;
     limitations.push(
       `Sampled the first ${String(MAX_SAMPLED_APERTURE_OFFSETS)} distinct_offsets in ${String(omittedPageCount)} MMIO aperture(s); ${String(omittedOffsetTotal)} additional distinct offset(s) are counted in omitted_offset_count.`,
     );

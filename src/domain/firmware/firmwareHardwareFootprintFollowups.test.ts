@@ -6,7 +6,13 @@ import {
   inspectFootprintSlice,
   writeThumbPoolLoads,
 } from "./firmwareHardwareFootprint.fixture.js";
+import {
+  DEFAULT_FOOTPRINT_MAX_APERTURES,
+  DEFAULT_FOOTPRINT_MAX_REPRESENTATION_BYTES,
+} from "./firmwareHardwareFootprint.js";
+import { inspectFirmwareHardwareFootprintSteps } from "./firmwareHardwareFootprintParser.js";
 import { inspectFirmwareMmioInputSchema } from "./firmwareMmio.js";
+import { disassembleSplitImmediateStreamSteps } from "./firmwareMmioSynthesisDecoders.js";
 
 describe("firmwareHardwareFootprint RISC-V MMIO bounds and mtvec writes", () => {
   it("excludes ESP32-C3 mapped flash while keeping QEMU virt UART at 0x10000000 and ignoring mask-only CSRRS mtvec", () => {
@@ -380,6 +386,67 @@ describe("firmwareHardwareFootprint ARM MOVW register overwrites and M68k extens
           rvMmioRes.value.recommended_probes[0]?.suggested_arguments,
         ).success,
       ).toBe(true);
+    }
+  });
+
+  it("yields cooperative cancellation steps during large RISC-V split-immediate follow-up scans", () => {
+    const bigRv = Buffer.alloc(64 * 1024, 0);
+    // Fill with 32-bit RISC-V NOPs (addi x0, x0, 0 = 0x00000013) plus an MMIO LUI+SW pair at offset 0.
+    for (let off = 0; off < bigRv.length; off += 4) {
+      bigRv.writeUInt32LE(0x0000_0013, off);
+    }
+    bigRv.writeUInt32LE(0x1000_0337, 0); // lui t1, 0x10000
+    bigRv.writeUInt32LE(0x0003_2023, 4); // sw x0, 0(t1)
+
+    const decoderGen = disassembleSplitImmediateStreamSteps({
+      architecture: "riscv32",
+      bytes: bigRv,
+      scanOffset: 0,
+      scanStartAddress: 0x8000_0000n,
+      maxWindowInstructions: 64,
+    });
+    let decoderSteps = 0;
+    let decoded;
+    while (true) {
+      const next = decoderGen.next();
+      if (next.done) {
+        decoded = next.value;
+        break;
+      }
+      decoderSteps += 1;
+    }
+    expect(decoderSteps).toBeGreaterThanOrEqual(3);
+    expect(decoded.candidates.length).toBe(1);
+
+    const footprintGen = inspectFirmwareHardwareFootprintSteps({
+      artifactPath: "/fw/rv_big_followup.bin",
+      artifactSha256: "2".repeat(64),
+      artifactSizeBytes: bigRv.length,
+      architectureHint: "riscv32",
+      baseAddressHint: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: bigRv,
+      truncatedByScanBudget: false,
+      maxApertures: DEFAULT_FOOTPRINT_MAX_APERTURES,
+      maxRepresentationBytes: DEFAULT_FOOTPRINT_MAX_REPRESENTATION_BYTES,
+    });
+    let footprintSteps = 0;
+    let footprintRes;
+    while (true) {
+      const next = footprintGen.next();
+      if (next.done) {
+        footprintRes = next.value;
+        break;
+      }
+      footprintSteps += 1;
+    }
+    // Discovery (3 yields) + aperture walk (3 yields) + follow-up split-immediate probe (>=3 yields) + header/pre-probe yields.
+    expect(footprintSteps).toBeGreaterThanOrEqual(10);
+    expect(footprintRes.ok).toBe(true);
+    if (footprintRes.ok) {
+      expect(footprintRes.value.recommended_probes[0]?.operation).toBe(
+        "inspect_firmware_mmio",
+      );
     }
   });
 });
