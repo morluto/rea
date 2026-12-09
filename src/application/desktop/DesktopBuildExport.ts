@@ -52,6 +52,7 @@ import {
   type DesktopOutputCompletion,
 } from "./DesktopOutputTree.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
+import { artifactReadCancelledBy } from "../../resources/ArtifactFileOperation.js";
 
 const EXPORT = "export_build_environment";
 const exportResultSchema = z.looseObject({
@@ -479,8 +480,9 @@ export const exportBuild = async (
     const failure =
       cause instanceof AnalysisError
         ? cause
-        : signal.aborted && cause === signal.reason
-          ? cancelledBy(EXPORT, carriedReason(cause))
+        : signal.aborted &&
+            (cause === signal.reason || artifactReadCancelledBy(cause, signal))
+          ? cancelledBy(EXPORT, carriedReason(signal.reason))
           : adapterError(
               EXPORT,
               redactSecrets(errorMessage(cause), capture.secrets),

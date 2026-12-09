@@ -3,7 +3,15 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  AnalysisInputError,
+} from "../../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
+import { zipArchive } from "../../domain/desktop/zipArchive.fixture.js";
+import { createEvidence } from "../../domain/evidence.js";
+import { unknownTarget } from "../../domain/targetIdentity.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import type { ControlledComputer } from "../../ports/BuildComputerControl.js";
 import { exportBuild } from "./DesktopBuildExport.js";
@@ -172,4 +180,104 @@ it("refuses an unusable output folder before running anything in the computer", 
     expect.objectContaining({ path: ["directory"], reason: "invalid_value" }),
   );
   expect(executions).toBe(0);
+});
+
+it("reports a caller abort during the seed zip scan as cancellation", async () => {
+  const zip = zipArchive([{ name: "profile.txt", data: "plain" }]);
+  const zipPath = ".rea-build/c/bundle-0/seed/profile.zip";
+  const evidence = Buffer.from(
+    JSON.stringify(
+      createEvidence(
+        unknownTarget("not-observed"),
+        { id: "agentenv", name: "agentenv", version: "0" },
+        {
+          operation: "export_build_environment",
+          parameters: {},
+          result: {
+            environment: "env",
+            seed_files: ["seed/profile.zip"],
+            scrubbed_files: [],
+            unscrubbed_files: [],
+            limitations: [],
+            tasks: [],
+          },
+        },
+      ),
+    ),
+  );
+  const listing = Buffer.from(
+    JSON.stringify({
+      files: [
+        {
+          path: zipPath,
+          size: zip.length,
+          sha256: sha256Hex(zip),
+        },
+      ],
+      skipped: [],
+    }),
+  );
+  const controller = new AbortController();
+  const reason = new Error("caller stopped the export");
+  const computer: ControlledComputer = {
+    exec: async (argv) => ({
+      exit_code: 0,
+      stdout: `${JSON.stringify(
+        argv[4] === "list"
+          ? { listing_bytes: listing.length }
+          : { exit_code: 0, stdout_bytes: evidence.length, stderr: "" },
+      )}\n`,
+      stderr: "",
+      truncated: false,
+      timed_out: false,
+    }),
+    homeFiles: async (paths) => {
+      const path = paths[0] ?? "";
+      if (path.endsWith("/export-0.json")) return new Map([[path, evidence]]);
+      if (path.endsWith(".listing.json")) return new Map([[path, listing]]);
+      controller.abort(reason);
+      return new Map([[path, zip]]);
+    },
+    redacted: (text) => text,
+  };
+  const result = await exportBuild(
+    computer,
+    {
+      folder: ".rea-build/c",
+      attempt: 0,
+      extraPackages: [],
+      secrets: [{ handle: "master", value: "declared-secret" }],
+      keep: async (handle: string) => handle,
+      signIn: false,
+      consents: [],
+    },
+    {
+      directory: join(await createTestTempDirectory("build-export-"), "out"),
+      tasks: [
+        {
+          task: {
+            name: "t",
+            prompt: "Task",
+            checks: [
+              {
+                kind: "lines_present",
+                file: "f0.bin",
+                lines: ["x"],
+              },
+            ],
+          },
+        },
+      ],
+    },
+    controller.signal,
+  );
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+  if (!(result.error instanceof AnalysisCancelledError)) return;
+  expect(result.error.cause).toBe(reason);
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "cancelled",
+    retry_class: "same_call",
+  });
 });
