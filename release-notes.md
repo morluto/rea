@@ -1514,6 +1514,7 @@
 * share audit log file-size diagnostics ([#18208](https://github.com/morluto/rea/issues/18208)) ([3c37ca5](https://github.com/morluto/rea/commit/3c37ca5d3510705afe87fb97825c84b4f5674c99))
 * share authenticated snapshot index caches ([#18143](https://github.com/morluto/rea/issues/18143)) ([b44408e](https://github.com/morluto/rea/commit/b44408e9d1352ce7018abf0dfd856c601c773114))
 * share BAML summary presence counts ([#17631](https://github.com/morluto/rea/issues/17631)) ([fe37ded](https://github.com/morluto/rea/commit/fe37ded961435ceead1142a6e41bba43e6aa0a8a))
+* share binary plist unsigned byte writes ([#18397](https://github.com/morluto/rea/issues/18397)) ([8483ead](https://github.com/morluto/rea/commit/8483ead6e0a4af7734a9a23b05a8c5de921da651))
 * share binary reader byte view construction ([#17959](https://github.com/morluto/rea/issues/17959)) ([469ad32](https://github.com/morluto/rea/commit/469ad3233f1a6c7710ffaabdfdd4b5028d6a2703))
 * share binary report failure messages ([#18167](https://github.com/morluto/rea/issues/18167)) ([d052711](https://github.com/morluto/rea/commit/d052711c3646c771525bca4b62b579b9542b275c))
 * share browser observation admission checks ([#17958](https://github.com/morluto/rea/issues/17958)) ([95c6907](https://github.com/morluto/rea/commit/95c69076ec6482e4ca7cba8d3fefce72fd580e1a))
