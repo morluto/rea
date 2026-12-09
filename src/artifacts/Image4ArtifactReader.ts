@@ -38,11 +38,6 @@ export class Image4ArtifactReader extends PositionalArtifactReader<Image4Metadat
     super(path, "Image4", admitted);
   }
 
-  formatMetadata(): Image4Metadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
-  }
-
   protected override entryEndedEarly(
     entry: PositionalArtifactEntry,
   ): ArtifactReaderFailure {

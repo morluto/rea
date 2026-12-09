@@ -54,6 +54,16 @@ export interface ApplicationWorkflowExecution<
   readonly result: Projection;
 }
 
+const comparisonSource = ({
+  evidence,
+  rootArtifactSha256,
+  graph,
+}: ApplicationGraphEvidenceSource) => ({
+  evidenceId: evidence.evidence_id,
+  rootArtifactSha256,
+  graph,
+});
+
 /** Authenticate the resolved graph pair at the owning domain boundary. */
 const parseApplicationGraphPair = (
   operation: string,
@@ -195,16 +205,8 @@ export const compareApplicationVersionsEvidence = (
       analysisInputErrorFromIssues(operation, identities.error.issues, input),
     );
   const result = compareJavaScriptApplicationVersions({
-    left: {
-      evidenceId: left.evidence.evidence_id,
-      rootArtifactSha256: left.rootArtifactSha256,
-      graph: left.graph,
-    },
-    right: {
-      evidenceId: right.evidence.evidence_id,
-      rootArtifactSha256: right.rootArtifactSha256,
-      graph: right.graph,
-    },
+    left: comparisonSource(left),
+    right: comparisonSource(right),
     leftNativeEvidence: leftNative,
     rightNativeEvidence: rightNative,
   });
@@ -276,11 +278,7 @@ const compareSourceToBundleEvidence = (
   const application = applicationResult.value;
   const result = compareSourceToBundle({
     reference: input.reference,
-    application: {
-      evidenceId: application.evidence.evidence_id,
-      rootArtifactSha256: application.rootArtifactSha256,
-      graph: application.graph,
-    },
+    application: comparisonSource(application),
   });
   const evidence = createSourceToBundleComparisonEvidence(
     {

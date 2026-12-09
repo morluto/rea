@@ -38,13 +38,7 @@ import {
   AnalysisTargetFailureError,
   unrecognizedTarget,
 } from "../../domain/analysisErrorCore.js";
-import {
-  binaryDatePrecisionOverlapLimitation,
-  negativeZeroRealLimitation,
-  nonFiniteRealLimitation,
-  unknownDateLimitation,
-  unknownScalarLimitation,
-} from "../../domain/apple/plistValue.js";
+import { projectedScalarLimitations } from "../../domain/apple/plistValue.js";
 import { createPlistNumberProjection } from "../../domain/apple/plistNumbers.js";
 import {
   scanBinaryPlistScalars,
@@ -164,26 +158,15 @@ export const decodeKeyedArchiveBytes = (
       ...graph.limitations,
       ...numbers.limitations(),
       ...plistDuplicateKeyLimitations(parsed.duplicateKeys),
-      ...(nonFiniteRealCount === 0
-        ? []
-        : [nonFiniteRealLimitation(nonFiniteRealCount)]),
-      ...(negativeZeroRealCount === 0
-        ? []
-        : [negativeZeroRealLimitation(negativeZeroRealCount)]),
-      ...(unknownDateCount === 0
-        ? []
-        : [unknownDateLimitation(unknownDateCount)]),
-      ...(binaryExpansion === undefined ||
-      binaryExpansion.datePrecisionOverlapCount === 0
-        ? []
-        : [
-            binaryDatePrecisionOverlapLimitation(
-              binaryExpansion.datePrecisionOverlapCount,
-            ),
-          ]),
-      ...(unknownScalarCount === 0
-        ? []
-        : [unknownScalarLimitation(unknownScalarCount)]),
+      ...projectedScalarLimitations(
+        {
+          nonFiniteRealCount,
+          negativeZeroRealCount,
+          unknownDateCount,
+          unknownScalarCount,
+        },
+        binaryExpansion?.datePrecisionOverlapCount,
+      ),
     ],
   };
 };

@@ -1,7 +1,6 @@
 import { countValues } from "../valueCounts.js";
 import { boundedList } from "../boundedList.js";
 import { ellipsisExcerpt } from "../excerpt.js";
-import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { isTimestamp, type DesktopTaskCheckInput } from "./appTask.js";
 import {
@@ -9,11 +8,11 @@ import {
   generatedRecordId,
   isLikeDefault,
   jsonCounts,
-  outermost,
   ownNamesUnreadOtherwise,
   positionalNotes,
   recordGuards,
 } from "./appTaskDraftJson.js";
+import { outermostBy } from "./appTaskDraftSteps.js";
 import {
   fileNotes,
   generatedReferenceNotes,
@@ -35,9 +34,14 @@ import {
   type DesktopStatePath,
   type StateEnds,
 } from "./desktopState.js";
-import { diffNamedMembers, diffStateViews } from "./stateChanges.js";
+import {
+  diffNamedMembers,
+  diffStateViews,
+  keyEntryPointer,
+} from "./stateChanges.js";
 import { DRAFT_VIEW_CHARS } from "./valueCuts.js";
 import { resolvePointer } from "./viewPointer.js";
+import { textViewLines } from "./desktopTextSyntax.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
 type Version = DesktopStatePath["versions"][number];
@@ -93,15 +97,12 @@ const draftVersion = (version: Version, withView: boolean) => {
   };
 };
 
-const linesOf = (version: Version): readonly string[] =>
-  isRecord(version.view) && Array.isArray(version.view.lines)
-    ? version.view.lines.filter((line) => typeof line === "string")
-    : [];
+const linesOf = (version: Version) => textViewLines(version.view);
 
 /** Lines found at both ends whose number of occurrences changed. */
-const lineCounts = (baseline: Version, final: Version) => {
-  const before = countValues(linesOf(baseline));
-  return [...countValues(linesOf(final))]
+const lineCounts = (baseline: readonly string[], final: readonly string[]) => {
+  const before = countValues(baseline);
+  return [...countValues(final)]
     .filter(([line, n]) => (before.get(line) ?? n) !== n)
     .map(([line, n]) => ({ line, baseline: before.get(line) ?? 0, final: n }));
 };
@@ -110,9 +111,12 @@ const textSuggestions = (
   file: string,
   baseline: Version,
   final: Version,
-): { suggestions: Suggestion[]; notes: FileNote[] } => {
-  const before = new Set(baseline.present ? linesOf(baseline) : []);
-  const after = new Set(linesOf(final));
+): FileDraft => {
+  const baselineLines = linesOf(baseline);
+  const beforeLines = baseline.present ? baselineLines : [];
+  const afterLines = linesOf(final);
+  const before = new Set(beforeLines);
+  const after = new Set(afterLines);
   const added = [...after].filter((line) => !before.has(line));
   const gone = [...before].filter((line) => !after.has(line));
   const suggestions: Suggestion[] = [];
@@ -124,61 +128,45 @@ const textSuggestions = (
     added.length > 0 && added.length <= MAX_SUGGESTIONS
       ? addedLineChecks(
           file,
-          {
-            before: baseline.present ? linesOf(baseline) : [],
-            after: linesOf(final),
-          },
+          { before: beforeLines, after: afterLines },
           { added, counted: !truncated },
         )
       : { checks: [], notes: [] };
   suggestions.push(...gained.checks);
-  const formatNotes = readAsTextNotes(file, linesOf(final));
+  const formatNotes = readAsTextNotes(file, afterLines);
   const unreadableAttributes = gained.notes.find(
     ({ code }) => code === "read_as_text",
   );
-  const result = {
-    suggestions,
-    notes: [
-      ...gained.notes.filter(({ code }) => code !== "read_as_text"),
-      ...(unreadableAttributes !== undefined && formatNotes.length === 0
-        ? [unreadableAttributes]
-        : formatNotes.map((note) =>
-            unreadableAttributes === undefined
-              ? note
-              : {
-                  ...note,
-                  message: `${note.message} ${unreadableAttributes.message}`,
-                },
-          )),
-    ],
+  const notes = [
+    ...gained.notes.filter(({ code }) => code !== "read_as_text"),
+    ...(unreadableAttributes !== undefined && formatNotes.length === 0
+      ? [unreadableAttributes]
+      : formatNotes.map((note) =>
+          unreadableAttributes === undefined
+            ? note
+            : {
+                ...note,
+                message: `${note.message} ${unreadableAttributes.message}`,
+              },
+        )),
+  ];
+  if (!truncated) {
+    if (gone.length > 0 && gone.length <= MAX_SUGGESTIONS)
+      suggestions.push({ kind: "lines_absent", file, lines: gone });
+    // A line of digits and punctuation is usually a value a rewrite renumbers, not something the user made.
+    for (const { line, final: n } of lineCounts(
+      baselineLines,
+      afterLines,
+    ).filter(({ line }) => /\p{L}/u.test(line)))
+      suggestions.push({ kind: "line_count", file, exact: line, equals: n });
+  }
+  return {
+    ...NO_VALUES,
+    suggested: suggestions,
+    notes,
+    guards: baseline.present ? lineGuards(file, beforeLines, afterLines) : [],
   };
-  if (truncated) return result;
-  if (gone.length > 0 && gone.length <= MAX_SUGGESTIONS)
-    suggestions.push({ kind: "lines_absent", file, lines: gone });
-  // A line of digits and punctuation is usually a value a rewrite renumbers, not something the user made.
-  for (const { line, final: n } of lineCounts(baseline, final).filter(
-    ({ line }) => /\p{L}/u.test(line),
-  ))
-    suggestions.push({ kind: "line_count", file, exact: line, equals: n });
-  return result;
 };
-
-/** `group/key` entries of key file views as JSON pointers into the view. */
-const keyPointers = (
-  views: readonly (JsonValue | null)[],
-): ReadonlyMap<string, string> =>
-  new Map<string, string>(
-    views.flatMap((view) =>
-      Object.entries(
-        isRecord(view) && isRecord(view.groups) ? view.groups : {},
-      ).flatMap(([group, keys]) =>
-        Object.keys(isRecord(keys) ? keys : {}).map((key): [string, string] => [
-          `${group}/${escapeJsonPointerToken(key)}`,
-          `/groups/${escapeJsonPointerToken(group)}/${escapeJsonPointerToken(key)}`,
-        ]),
-      ),
-    ),
-  );
 
 /** A file's draft: its suggested checks, the values its change holds, guards, and the facts its notes rest on. */
 interface FileDraft {
@@ -201,14 +189,11 @@ const plainChange = (
   if (format === "json")
     return diffNamedMembers(baseline.view, final.view, "json");
   const change = diffStateViews(format, baseline.view, final.view);
-  const pointers = keyPointers([baseline.view, final.view]);
-  const at = (entries: readonly string[]) =>
-    entries.flatMap((entry) => pointers.get(entry) ?? []);
   return {
     ...change,
-    added: at(change.added),
-    changed: at(change.changed),
-    removed: at(change.removed),
+    added: change.added.map(keyEntryPointer),
+    changed: change.changed.map(keyEntryPointer),
+    removed: change.removed.map(keyEntryPointer),
   };
 };
 
@@ -275,14 +260,13 @@ const valueSuggestions = (
   const change = diffStateViews(format, baseline.view, final.view, {
     named: true,
   });
-  const pointers = keyPointers([baseline.view, final.view]);
   const pointer = (entry: string) =>
-    format === "keyfile" ? pointers.get(entry) : entry;
+    format === "keyfile" ? keyEntryPointer(entry) : entry;
   // Key file entries are flat; a group may hold `/`, so prefixes mean nothing there.
   const leaves = (entries: readonly string[]) =>
     format === "keyfile" ? entries : innermost(entries);
   const wholes = (entries: readonly string[]) =>
-    format === "keyfile" ? entries : outermost(entries);
+    format === "keyfile" ? entries : outermostBy(entries, (pointer) => pointer);
   const edits: Suggestion[] = [];
   const ends = versions(baseline, final);
   const generatedId =
@@ -293,11 +277,8 @@ const valueSuggestions = (
   const newRecordIds = new Set(
     change.added.flatMap((entry) => {
       const at = pointer(entry);
-      const value =
-        at === undefined ? undefined : resolvePointer(final.view, at, format);
-      return at !== undefined && generatedId(at) && typeof value === "string"
-        ? [value]
-        : [];
+      const value = resolvePointer(final.view, at, format);
+      return generatedId(at) && typeof value === "string" ? [value] : [];
     }),
   );
   // A key file's entries hold no array, so no record of one is added whole.
@@ -305,10 +286,8 @@ const valueSuggestions = (
   const generatedReferences: string[] = [];
   for (const entry of leaves([...change.added, ...change.changed])) {
     const at = pointer(entry);
-    const value =
-      at === undefined ? undefined : resolvePointer(final.view, at, format);
+    const value = resolvePointer(final.view, at, format);
     const generatedReference =
-      at !== undefined &&
       typeof value === "string" &&
       newRecordIds.has(value) &&
       Array.isArray(
@@ -317,7 +296,6 @@ const valueSuggestions = (
     if (generatedReference) generatedReferences.push(at);
     // An id the app generates, as TreeLine's uuid1 `uid`, holds nothing another save repeats.
     if (
-      at !== undefined &&
       at !== "" &&
       value !== undefined &&
       !isTimestamp(value) &&
@@ -330,8 +308,7 @@ const valueSuggestions = (
   const listed = ownNamesUnreadOtherwise(edits);
   for (const entry of wholes(change.removed)) {
     const at = pointer(entry);
-    if (at !== undefined && at !== "")
-      listed.push({ kind: "value_absent", file, pointer: at });
+    if (at !== "") listed.push({ kind: "value_absent", file, pointer: at });
   }
   const suggestions = decisive(listed, ends);
   const { values, cut } = plainValues(
@@ -376,20 +353,9 @@ const suggestedChecks = (
   const created: Suggestion[] = baseline.present
     ? []
     : [{ kind: "file_present", file }];
-  const lines =
+  const content: FileDraft =
     final.format === "text"
       ? textSuggestions(file, baseline, final)
-      : undefined;
-  const content: FileDraft =
-    lines !== undefined
-      ? {
-          ...NO_VALUES,
-          suggested: lines.suggestions,
-          notes: lines.notes,
-          guards: baseline.present
-            ? lineGuards(file, linesOf(baseline), linesOf(final))
-            : [],
-        }
       : !baseline.present
         ? { suggested: [], ...NO_VALUES, ...presenceOnly(baseline, final) }
         : final.format === "sqlite"
@@ -445,7 +411,7 @@ const netChange = (baseline: Version, final: Version) => {
     ...difference,
     added: [...new Set(difference.added)],
     removed: [...new Set(difference.removed)],
-    line_counts: lineCounts(baseline, final).slice(0, 100),
+    line_counts: lineCounts(linesOf(baseline), linesOf(final)).slice(0, 100),
   };
 };
 

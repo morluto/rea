@@ -7,12 +7,21 @@ import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
+
+const runDshJson =
+  (cli: TestCli, cwd: string, environment: () => NodeJS.ProcessEnv) =>
+  (args: readonly string[]) =>
+    cli.run({
+      arguments: [...args, "--json"],
+      cwd,
+      environment: environment(),
+    });
 
 let sharedDshHome = "";
 
@@ -119,17 +128,12 @@ cliTest.for([
     const original =
       "# caller patch\n- insert: [{id: caller, name: caller-plugin}]\n";
     await writeFile(config, original);
-    const run = (args: readonly string[]) =>
-      cli.run({
-        arguments: [...args, "--json"],
-        cwd,
-        environment: {
-          HOME: home,
-          USERPROFILE: home,
-          DSH_HOME: harness,
-          DSH_AGENTS_HOME: agents,
-        },
-      });
+    const run = runDshJson(cli, cwd, () => ({
+      HOME: home,
+      USERPROFILE: home,
+      DSH_HOME: harness,
+      DSH_AGENTS_HOME: agents,
+    }));
     const configured = await run(["setup", "--client", "dsh", "--yes"]);
     expect(configured.exitCode).toBe(0);
     expect(configured.json).toMatchObject({
@@ -202,12 +206,7 @@ cliTest(
 `;
     await writeFile(config, original);
     const environment = { HOME: home, USERPROFILE: home, DSH_HOME: profile };
-    const run = (args: readonly string[]) =>
-      cli.run({
-        arguments: [...args, "--json"],
-        cwd: home,
-        environment,
-      });
+    const run = runDshJson(cli, home, () => environment);
     const plan = await run(["setup", "--client", "dsh", "--dry-run"]);
     expect(plan.exitCode).toBe(0);
     expect(plan.json).toMatchObject({
@@ -368,12 +367,11 @@ cliTest.for(["null", "caller-value", "[caller-value]"])(
       config: ${configValue}
 `;
     await writeFile(config, initial);
-    const run = (args: readonly string[]) =>
-      cli.run({
-        arguments: [...args, "--json"],
-        cwd: home,
-        environment: { HOME: home, USERPROFILE: home, DSH_HOME: profile },
-      });
+    const run = runDshJson(cli, home, () => ({
+      HOME: home,
+      USERPROFILE: home,
+      DSH_HOME: profile,
+    }));
     const configured = await run(["setup", "--client", "dsh", "--yes"]);
     expect(configured.exitCode).not.toBe(0);
     expect(configured.json).toMatchObject({
@@ -430,12 +428,11 @@ cliTest.for([
     const config = join(profile, "cordis.patch.yml");
     await mkdir(profile);
     await writeFile(config, patch);
-    const run = (args: readonly string[]) =>
-      cli.run({
-        arguments: [...args, "--json"],
-        cwd: home,
-        environment: { HOME: home, USERPROFILE: home, DSH_HOME: profile },
-      });
+    const run = runDshJson(cli, home, () => ({
+      HOME: home,
+      USERPROFILE: home,
+      DSH_HOME: profile,
+    }));
     const setup = await run(["setup", "--client", "dsh", "--yes"]);
     expect(setup.exitCode).not.toBe(0);
     expect(setup.json).toMatchObject({

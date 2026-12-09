@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { selectViewRows } from "./selectViewRows.js";
 import type { z } from "zod";
@@ -11,7 +12,6 @@ import { sortedCountEntries } from "./analysisViewCounts.js";
 import { ok } from "../result.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  completeWithinViewCoverage,
   pageViewCoverage,
   unavailableViewCoverage,
   type AnalysisViewCoverage,
@@ -99,21 +99,18 @@ const focusAccessibility = (
   if (focus === undefined) throw new Error("Capture has no steps");
   const kind =
     unsuccessful === -1 ? ("last-step" as const) : "first-unsuccessful-step";
-  for (let index = focusIndex; index >= 0; index -= 1) {
-    const accessibility = steps[index]?.artifacts.accessibility;
-    if (accessibility?.state === "captured")
-      return {
-        focus_step_index: focusIndex,
-        focus: kind,
-        step_index: index,
-        accessibility,
-      };
-  }
+  let index = focusIndex;
+  while (
+    index >= 0 &&
+    steps[index]?.artifacts.accessibility?.state !== "captured"
+  )
+    index -= 1;
+  const source = index < 0 ? undefined : steps[index];
   return {
     focus_step_index: focusIndex,
     focus: kind,
-    step_index: null,
-    accessibility: focus.artifacts.accessibility,
+    step_index: source === undefined ? null : index,
+    accessibility: (source ?? focus).artifacts.accessibility,
   };
 };
 
@@ -315,24 +312,18 @@ export const projectBrowserScenarioView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        browser: capture.browser,
-        scenario: capture.scenario,
-        duration_ms: capture.duration_ms,
-        completeness: capture.completeness,
-        steps: capture.steps.map((step, index) =>
-          summaryStep(step, capture.steps[index - 1]),
-        ),
-        final_accessibility: focusAccessibility(capture.steps),
-        events: eventCounts(capture),
-        network: summarizeBrowserScenarioNetwork(capture),
-        limitation_count: shared.limitations.length,
-      },
-      coverage: completeWithinViewCoverage(1),
+    return completeSummaryView(shared, view, {
+      browser: capture.browser,
+      scenario: capture.scenario,
+      duration_ms: capture.duration_ms,
+      completeness: capture.completeness,
+      steps: capture.steps.map((step, index) =>
+        summaryStep(step, capture.steps[index - 1]),
+      ),
+      final_accessibility: focusAccessibility(capture.steps),
+      events: eventCounts(capture),
+      network: summarizeBrowserScenarioNetwork(capture),
+      limitation_count: shared.limitations.length,
     });
   if (
     view.collection === "text" &&
