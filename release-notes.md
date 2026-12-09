@@ -527,6 +527,7 @@
 * **bun:** share graph suffix reads ([#15975](https://github.com/morluto/rea/issues/15975)) ([4e4b508](https://github.com/morluto/rea/commit/4e4b508509f3788f2faa927d4f7b9176bc6e7f57))
 * **bun:** share standalone graph result types ([#16888](https://github.com/morluto/rea/issues/16888)) ([acab699](https://github.com/morluto/rea/commit/acab699a31aac9b5f0b64776b35d6c10e527b96f))
 * **bun:** share standalone region declarations ([#16799](https://github.com/morluto/rea/issues/16799)) ([f852f9c](https://github.com/morluto/rea/commit/f852f9c7a87d17e3dd86ee528b6a61e2353a54c5))
+* cache LabVIEW sections by immutable Evidence ([#18395](https://github.com/morluto/rea/issues/18395)) ([3d6e129](https://github.com/morluto/rea/commit/3d6e129d43061aa02887fdcfff92fad5947eb7a1))
 * **call-path:** reuse search input fields in enumeration ([#16963](https://github.com/morluto/rea/issues/16963)) ([e7237a1](https://github.com/morluto/rea/commit/e7237a1b2b2a735e7b288bd83f25159edab7ea55))
 * **capabilities:** build published mode rows directly ([#17503](https://github.com/morluto/rea/issues/17503)) ([1b983b4](https://github.com/morluto/rea/commit/1b983b41217cc88ac31ef7190b47dfa6b538239b))
 * **capabilities:** reuse public mode fields ([#16256](https://github.com/morluto/rea/issues/16256)) ([b6ca131](https://github.com/morluto/rea/commit/b6ca1310ad403c968b9744fd7fd4364da6859c56))
