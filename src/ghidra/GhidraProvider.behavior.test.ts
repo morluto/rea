@@ -43,6 +43,7 @@ import {
   type AnalysisCallerLifetime,
 } from "../domain/analysisErrorBase.js";
 import { createDeferred } from "../../tests/fixtures/binarySession.js";
+import { waitFor } from "../../tests/support/testWait.js";
 import { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
 import { ok as javaProbeOk, err, ok } from "../domain/result.js";
 import type { GhidraJavaObservation } from "./GhidraJavaProbe.js";
@@ -2282,6 +2283,180 @@ describe("Ghidra results on an encrypted Mach-O slice", () => {
   it("adds no encryption limitation for an unencrypted slice", async () => {
     const limitations = await machoAddressLimitations(encryptedMacho(0));
     expect(limitations.join("\n")).not.toMatch(/ciphertext|Encryption status/u);
+  });
+});
+
+/** A Mach-O session whose encryption reads follow `reads` in order, then succeed. */
+const encryptionReadSession = async (
+  reads: (() => Promise<GhidraSessionError | undefined>)[],
+) => {
+  const image = encryptedMacho(1);
+  const counts = { reads: 0, readyCalls: 0 };
+  const ghidra = provider(installationHost(), () => ({
+    start: async () => ok(sessionInfo()),
+    callTool: async () => ok("0x100000460"),
+    callToolIfReady: async () => {
+      counts.readyCalls += 1;
+      return ok([]);
+    },
+    readTargetSnapshotRanges: async <T>(
+      read: (
+        range: (position: number, length: number) => Promise<Uint8Array>,
+        size: number,
+      ) => Promise<T>,
+    ) => {
+      const failure = await reads[counts.reads++]?.();
+      if (failure !== undefined) return err(failure);
+      return ok(
+        await read(
+          async (position, length) =>
+            image.subarray(position, position + length),
+          image.byteLength,
+        ),
+      );
+    },
+    close: async () => ok(null),
+  }));
+  onTestFinished(async () => {
+    await ghidra.closeOwnedResources();
+  });
+  const target = executableTarget("mach-o", "arm64");
+  const resolved = await ghidra.resolveAnalysisProfile(target);
+  if (!resolved.ok) throw resolved.error;
+  if (resolved.value.profile === null)
+    throw new Error("Expected a bound Ghidra profile");
+  const client = ghidra.createClient(target, resolved.value.profile);
+  onTestFinished(async () => {
+    await client.close();
+  });
+  return { client, counts };
+};
+
+const ciphertextNotes = (limitations: readonly string[]) =>
+  limitations.filter((line) => line.includes("are ciphertext (cryptid 1)"));
+
+describe("Ghidra encryption reads that do not complete", () => {
+  it("reports a cancelled read with the caller's reason and reads again on the next request", async () => {
+    const reason = new Error("controlled caller cancellation");
+    const { client, counts } = await encryptionReadSession([
+      async () =>
+        new GhidraSessionError(
+          "cancelled",
+          "Ghidra target snapshot read or finalization did not complete",
+          {},
+          { cancellation: { reason } },
+        ),
+    ]);
+    const cancelled = await client.execute("health", {});
+    if (cancelled.ok) throw new Error("Expected the cancelled read to fail");
+    expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(cancelled.error.cause).toBe(reason);
+    const retried = await client.execute("procedure_address", {
+      procedure: "0x100000460",
+    });
+    if (!retried.ok) throw retried.error;
+    expect(counts.reads).toBe(2);
+    expect(ciphertextNotes(retried.value.limitations)).toHaveLength(1);
+  });
+
+  it("keeps the cancellation beside a descriptor whose close failed", async () => {
+    const reason = new Error("controlled caller cancellation");
+    const cleanup = new ProviderCleanupError(
+      "ghidra",
+      ["controlled snapshot descriptor"],
+      { reason: "controlled close failure" },
+    );
+    const lease = new AnalysisCleanupLease(async () => {}, [
+      "controlled snapshot descriptor",
+    ]);
+    lease.bindCleanupError(cleanup);
+    onTestFinished(() => lease.release());
+    const { client, counts } = await encryptionReadSession([
+      async () =>
+        new GhidraSessionError(
+          "cancelled",
+          "Ghidra target snapshot read or finalization did not complete",
+          {},
+          { cancellation: { reason } },
+        ).withCleanupFailure(cleanup),
+    ]);
+    const failed = await client.execute("health", {});
+    if (failed.ok) throw new Error("Expected the cancelled read to fail");
+    expect(failed.error.cleanupIncomplete).toBe(true);
+    expect(failed.error.cleanupResources).toEqual([
+      "controlled snapshot descriptor",
+    ]);
+    const primary = failed.error.cleanupPrimary;
+    expect(primary).toBeInstanceOf(AnalysisCancelledError);
+    expect(primary?.cause).toBe(reason);
+    await lease.release();
+    const retried = await client.execute("health", {});
+    expect(retried.ok).toBe(true);
+    expect(counts.reads).toBe(2);
+  });
+
+  it("keeps an unreadable slice's unknown status without reading it again", async () => {
+    const { client, counts } = await encryptionReadSession([
+      async () =>
+        new GhidraSessionError(
+          "protocol",
+          "Ghidra target snapshot read or finalization did not complete",
+        ),
+    ]);
+    for (let request = 0; request < 2; request += 1) {
+      const result = await client.execute("procedure_address", {
+        procedure: "0x100000460",
+      });
+      if (!result.ok) throw result.error;
+      expect(result.value.limitations).toContain(
+        "Encryption status of the analyzed Mach-O slice is unknown: its bytes could not be read. Results may be derived from ciphertext.",
+      );
+    }
+    expect(counts.reads).toBe(1);
+  });
+
+  it("shares one read between concurrent first requests", async () => {
+    const gate = createDeferred<undefined>();
+    const { client, counts } = await encryptionReadSession([
+      () => gate.promise,
+    ]);
+    const first = client.execute("procedure_address", {
+      procedure: "0x100000460",
+    });
+    const second = client.execute("procedure_address", {
+      procedure: "0x100000460",
+    });
+    gate.resolve(undefined);
+    const results = await Promise.all([first, second]);
+    for (const result of results) {
+      if (!result.ok) throw result.error;
+      expect(ciphertextNotes(result.value.limitations)).toHaveLength(1);
+    }
+    expect(counts.reads).toBe(1);
+  });
+
+  it("answers no ready-only inventory before the read completes", async () => {
+    const gate = createDeferred<undefined>();
+    const { client, counts } = await encryptionReadSession([
+      () => gate.promise,
+    ]);
+    const started = client.execute("procedure_address", {
+      procedure: "0x100000460",
+    });
+    await waitFor(() => {
+      expect(counts.reads).toBe(1);
+    });
+    expect(await client.executeIfReady?.("list_procedures", {})).toBe(
+      undefined,
+    );
+    expect(counts.readyCalls).toBe(0);
+    gate.resolve(undefined);
+    const completed = await started;
+    if (!completed.ok) throw completed.error;
+    const ready = await client.executeIfReady?.("list_procedures", {});
+    if (ready === undefined || !ready.ok)
+      throw new Error("Expected a ready-only inventory after the read");
+    expect(ciphertextNotes(ready.value.limitations)).toHaveLength(1);
   });
 });
 
