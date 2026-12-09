@@ -917,6 +917,7 @@
 * **image4:** share fixed-limit failure projection ([#15484](https://github.com/morluto/rea/issues/15484)) ([16b91f3](https://github.com/morluto/rea/commit/16b91f3e67ac0a1b98e53dea20592d926f40cfb5))
 * **image4:** share header result construction ([#17053](https://github.com/morluto/rea/issues/17053)) ([01f4bf7](https://github.com/morluto/rea/commit/01f4bf79c029a1fccea6089cb43f7253d3cf707f))
 * index application version graph facts in one node pass ([#18328](https://github.com/morluto/rea/issues/18328)) ([dfc85cf](https://github.com/morluto/rea/commit/dfc85cf32dad25ff1dff65152c2b1b1232d5d84f))
+* index retained semantic operation nodes once ([#18388](https://github.com/morluto/rea/issues/18388)) ([66e2cf3](https://github.com/morluto/rea/commit/66e2cf3e5d1d1bf8762809dccc361a94b714ed28))
 * **ines:** construct failures at their factory ([#16970](https://github.com/morluto/rea/issues/16970)) ([89455ae](https://github.com/morluto/rea/commit/89455aecbc3f6c1309a3cfe1a8fba2ea2a26fa47))
 * **ines:** share region offset construction ([#16104](https://github.com/morluto/rea/issues/16104)) ([33790f4](https://github.com/morluto/rea/commit/33790f479f8aa45f189e295f748b9aa8f2b39478))
 * inherit positional artifact metadata snapshots ([#17988](https://github.com/morluto/rea/issues/17988)) ([fd4979d](https://github.com/morluto/rea/commit/fd4979d7f2618df31866ac97cfe5574cebc960c2))
