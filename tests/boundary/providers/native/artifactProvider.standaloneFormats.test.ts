@@ -15,6 +15,7 @@ import {
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
+import { buildPspPbpFixture } from "../../../../src/domain/pspPbp.fixture.js";
 import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
@@ -343,6 +344,48 @@ it("inventories a Nintendo 64 ROM in any byte order as n64-rom", async () => {
     role: "program",
     source_order: "v64",
     decoded: true,
+  });
+});
+
+it("inventories a Sony PSP PBP container and decodes embedded PARAM.SFO", async () => {
+  const directory = await createTestTempDirectory("rea-psp-pbp-");
+  const path = await writeBytes("EBOOT.PBP", () => buildPspPbpFixture())(
+    directory,
+  );
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("psp-pbp");
+  expect(inspection.next_probes).toEqual([]);
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "psp-pbp",
+    version_major: 1,
+    version_minor: 0,
+    data_psp_kind: "elf",
+    data_psp_encrypted: false,
+    param_sfo: {
+      title: "Synthetic Homebrew Demo",
+      disc_id: "UCJS10041",
+      psp_system_ver: "6.61",
+    },
+  });
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === "DATA.PSP")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "psp-pbp-entry",
+    slot: "DATA.PSP",
+    slot_index: 6,
   });
 });
 

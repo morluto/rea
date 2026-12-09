@@ -664,6 +664,16 @@ Image4 property allowance is 256 properties. The Image4 string allowance is
 string counts as one element and is not loaded to measure it. See
 [Image4 containers](../guides/apple/image4-containers.md).
 
+Sony PSP PBP `PARAM.SFO` decoding refuses three representation allowances.
+"The PSP PBP PARAM.SFO byte allowance" (`psp_pbp.param_sfo_bytes`) is 262,144
+bytes (256 KiB). "The PSP PBP PARAM.SFO entry allowance"
+(`psp_pbp.param_sfo_entries`) is 256 entries. "The PSP PBP PARAM.SFO decoded
+byte allowance" (`psp_pbp.param_sfo_decoded_bytes`) is 524,288 bytes (512 KiB)
+of decoded keys, strings, hex (2 bytes per source byte), and uint32 values,
+counted per entry before each value is created, so repeated or overlapping
+ranges count every time. This release has no runtime override for them. See
+[Sony PSP PBP containers](../guides/firmware/psp-pbp-containers.md).
+
 MetaTrader EX4 and EX5 inventory refuses a program declaring more than 65,536
 resources at the MQL program resource record allowance, before the resource
 table is read.

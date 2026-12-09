@@ -50,6 +50,8 @@ import {
   megaDriveRomEntryMetadataSchema,
   n64RomEntryMetadataSchema,
   n64RomMetadataSchema,
+  pspPbpEntryMetadataSchema,
+  pspPbpMetadataSchema,
 } from "./formatMetadata/packageAndGameMetadata.js";
 import {
   bfltMetadataSchema,
@@ -215,6 +217,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   gbaRomEntryMetadataSchema,
   n64RomMetadataSchema,
   n64RomEntryMetadataSchema,
+  pspPbpMetadataSchema,
+  pspPbpEntryMetadataSchema,
   psxExeMetadataSchema,
   psxExeEntryMetadataSchema,
 ]);
@@ -455,6 +459,10 @@ const declarationsByKind: {
     "Its header, CIC and CRC facts come from the ROM's own bytes, which content comparison covers. source_order names the dump, not a change in the served image.",
   "n64-rom-entry":
     "role repeats the member path. source_order and decoded name the dump order; the served bytes are compared by content.",
+  "psp-pbp":
+    "Its header, slot layout, PARAM.SFO table and DATA.PSP magic observation come from the container's own bytes, which content comparison covers.",
+  "psp-pbp-entry":
+    "slot and slot_index restate the member path and offset and length are layout; content comparison covers the stored bytes.",
   "psx-exe":
     "Its header facts come from the executable's own bytes, which content comparison covers.",
   "psx-exe-entry":

@@ -628,3 +628,87 @@ export const n64RomEntryMetadataSchema = z.strictObject({
   decoded: z.boolean(),
 });
 export type N64RomEntryMetadata = z.infer<typeof n64RomEntryMetadataSchema>;
+
+/** Fixed section slots of a Sony PSP PBP container, in header order. */
+export const PSP_PBP_SLOTS = [
+  "PARAM.SFO",
+  "ICON0.PNG",
+  "ICON1.PMF",
+  "PIC0.PNG",
+  "PIC1.PNG",
+  "SND0.AT3",
+  "DATA.PSP",
+  "DATA.PSAR",
+] as const;
+export type PspPbpSlot = (typeof PSP_PBP_SLOTS)[number];
+
+const pspPbpSlotSchema = z.strictObject({
+  slot: z.enum(PSP_PBP_SLOTS),
+  slot_index: uint8,
+  offset: uint32,
+  length: offset,
+});
+
+const pspPbpHexOrEmpty = z.string().regex(/^(?:[0-9a-f]{2})*$/u);
+
+const pspPbpParamSfoEntrySchema = z.strictObject({
+  key: z.string(),
+  data_format: uint16,
+  format_kind: z.enum(["binary", "utf8", "uint32", "unknown"]),
+  data_len: uint32,
+  data_max_len: uint32,
+  string_value: z.string().nullable(),
+  uint32_value: uint32.nullable(),
+  raw_hex: pspPbpHexOrEmpty.nullable(),
+});
+export type PspPbpParamSfoEntry = z.infer<typeof pspPbpParamSfoEntrySchema>;
+
+const pspPbpParamSfoSchema = z.strictObject({
+  version_raw: uint32,
+  version_major: uint8,
+  version_minor: uint8,
+  key_table_start: uint32,
+  data_table_start: uint32,
+  entry_count: uint32,
+  title: z.string().nullable(),
+  disc_id: z.string().nullable(),
+  category: z.string().nullable(),
+  app_ver: z.string().nullable(),
+  psp_system_ver: z.string().nullable(),
+  bootable: uint32.nullable(),
+  parental_level: uint32.nullable(),
+  entries: z.array(pspPbpParamSfoEntrySchema),
+});
+export type PspPbpParamSfo = z.infer<typeof pspPbpParamSfoSchema>;
+
+/**
+ * Sony PSP PBP container header, embedded PARAM.SFO metadata table, and
+ * leading-magic observation of DATA.PSP. Nothing is decrypted or executed.
+ */
+export const pspPbpMetadataSchema = z.strictObject({
+  kind: z.literal("psp-pbp"),
+  version_raw: uint32,
+  version_major: uint16,
+  version_minor: uint16,
+  file_bytes: offset,
+  header_gap_bytes: offset,
+  slots: z.array(pspPbpSlotSchema).length(8),
+  param_sfo: pspPbpParamSfoSchema.nullable(),
+  data_psp_kind: z.enum(["elf", "encrypted-prx", "empty", "unknown"]),
+  data_psp_encrypted: z.boolean(),
+  data_psp_magic_hex: z
+    .string()
+    .regex(/^(?:[0-9a-f]{2}){1,4}$/u)
+    .nullable(),
+});
+export type PspPbpMetadata = z.infer<typeof pspPbpMetadataSchema>;
+
+/** One non-empty stored section of a Sony PSP PBP container. */
+export const pspPbpEntryMetadataSchema = z.strictObject({
+  kind: z.literal("psp-pbp-entry"),
+  slot: z.enum(PSP_PBP_SLOTS),
+  slot_index: uint8,
+  offset: uint32,
+  length: offset,
+});
+export type PspPbpEntryMetadata = z.infer<typeof pspPbpEntryMetadataSchema>;
