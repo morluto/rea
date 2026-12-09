@@ -1922,6 +1922,14 @@ the cursor. The call still matches the input schema, so there is no
 `details.issues[0].observed.differing_component` is `unknown`, and `bound_to`
 lists the bound components.
 
+`search_instructions` continuations reuse `cursor` the same way. Its binding
+covers the target, analysis profile, query (`mnemonic`, `operand`, `scalar`,
+`scalar_mask`, `mode`, `case_sensitive`), scope (`procedure`, `start`, `end`),
+and document; `bound_to` lists `target`, `analysis_profile`, `query`, `scope`
+and `document`. Budget truncation is not an error; see
+[Ghidra instruction search](../providers/ghidra-provider.md#instruction-search).
+An empty query is refused as `invalid_request` before any provider call.
+
 For constructor-populated pointer or resource slots, a static zero is not proof
 of a later null value. Inspect the slot's `xrefs` and the writer's assembly or
 pseudocode, retaining uncertainty about execution order and runtime values.
@@ -2238,7 +2246,8 @@ UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elem
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 (`nds-entry`), FIT images (`fit-image`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
-MetaTrader program resources (`mql-program-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
+MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
+(`lua-bytecode-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
 each format's guide names the compared fields. A changed declaration is a
 metadata change, including when content is unavailable. A declaration that
 only one side records, or that the other side records as another kind, is

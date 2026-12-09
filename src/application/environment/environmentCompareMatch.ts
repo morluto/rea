@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import {
   decodedSegment,
   segmentsOf,
@@ -229,9 +230,7 @@ export const matchProbeRequest = (
       const name = names.query.get(key);
       if (name === undefined) ignoredQuery.push(key);
       else {
-        const values = queryValues.get(name) ?? [];
-        values.push(value);
-        queryValues.set(name, values);
+        appendToMapList(queryValues, name, value);
         if (isPagingParameter(key)) pagingArguments.push(name);
       }
     }

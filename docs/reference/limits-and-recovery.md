@@ -62,6 +62,10 @@ and 12,000 edges. They accept positive Java integer counts and use the respectiv
 control. Completed Evidence remains accessible, but a new function dossier is
 observed with the accepted controls instead of replaying an earlier projection.
 
+`ghidra.instruction_search_max_instructions` bounds the instructions one
+`search_instructions` page examines and truncates instead of refusing; see
+[Ghidra instruction search](../providers/ghidra-provider.md#instruction-search).
+
 The native decompiler payload control is separate from those projections and
 from decompile time. Its launch seed is
 `REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB`. Accepted explicit values are 1..2047 MiB:
@@ -913,6 +917,15 @@ at most 512 blocks of 16 KiB plus the 512-byte copier header (`The Mega Drive
 SMD block ceiling`). Both are fixed format ceilings. This release has no
 runtime override. See
 [Sega Mega Drive ROMs](../guides/firmware/mega-drive-roms.md).
+
+Lua precompiled chunk inventory admits a file of at most 32 MiB
+(`The Lua bytecode chunk byte ceiling`) and refuses a prototype tree beyond
+65,536 prototypes (`The Lua chunk prototype allowance`), 64 levels of nesting
+(`The Lua chunk prototype nesting allowance`) or 8 MiB of generated prototype
+paths (`The Lua chunk prototype path allowance`). All four are fixed format or
+representation ceilings with no runtime override. The aggregate instruction
+bytes also count toward `artifact_limits.expanded_bytes`. See
+[Lua precompiled chunks](../guides/artifacts/lua-bytecode.md).
 
 `artifact.member_count` (launch seed `REA_ARTIFACT_MEMBER_COUNT`, default
 100,000, range 1 to 2,147,483,647) is the session default for the per-call

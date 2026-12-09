@@ -10,6 +10,7 @@ import {
 import {
   endOfContainer,
   endOfTomlValue,
+  finishTomlEdit,
   isBlankOrComment,
   parseAssignment,
   parseClientToml,
@@ -21,7 +22,7 @@ import {
   tomlCommentLines,
   tomlInlineKey,
   tomlInlineValue,
-  tomlLineStarts,
+  tomlSourceLayout,
   tomlStringModeAfter,
   tomlTextHolds,
   withoutTrailingLineFeeds,
@@ -381,45 +382,12 @@ const handleVibeAssignment = (
   return span.endLine + 1;
 };
 
-const finalizeVibeBody = (
-  kept: readonly string[],
-  originalText: string,
-  entry: Record<string, unknown> | undefined,
-  options: { readonly crlf: boolean; readonly inserted: boolean },
-): string => {
-  let body = kept.join("\n");
-  if (body.endsWith("\r")) body += "\n";
-  if (entry !== undefined && !options.inserted) {
-    let fragment = withoutTrailingLineFeeds(
-      stringifyVibeTableArray([entry], "mcp_servers"),
-    );
-    if (options.crlf) fragment = fragment.replaceAll("\n", "\r\n");
-    const nl = options.crlf ? "\r\n" : "\n";
-    const endedWithNewline = body.endsWith("\n");
-    const base = withoutTrailingLineFeeds(body);
-    const trimmed =
-      endedWithNewline && base.endsWith("\r") ? base.slice(0, -1) : base;
-    body =
-      trimmed.length === 0
-        ? `${fragment}${nl}`
-        : `${trimmed}${nl}${nl}${fragment}${nl}`;
-  }
-  if (originalText.endsWith("\n") && !body.endsWith("\n"))
-    body += originalText.endsWith("\r\n") ? "\r\n" : "\n";
-  return body;
-};
-
 const upsertVibeServerSection = (
   originalText: string,
   serverKey: string,
   entry: Record<string, unknown> | undefined,
 ): string => {
-  const bom = originalText.startsWith("\uFEFF");
-  const source = bom ? originalText.slice(1) : originalText;
-  const crlf =
-    source.includes("\r\n") && !source.replaceAll("\r\n", "").includes("\n");
-  const lines = source.split("\n");
-  const lineStarts = tomlLineStarts(lines);
+  const { source, lines, lineStarts, crlf } = tomlSourceLayout(originalText);
   const state: VibeEditState = {
     kept: [],
     pending: [],
@@ -494,11 +462,14 @@ const upsertVibeServerSection = (
     lineIndex += 1;
   }
   flushPending(state);
-  const body = finalizeVibeBody(state.kept, originalText, entry, {
+  return finishTomlEdit(
+    state.kept,
+    originalText,
     crlf,
-    inserted: state.replaced || state.inlineArray,
-  });
-  return bom ? `\uFEFF${body}` : body;
+    entry !== undefined && !state.replaced && !state.inlineArray
+      ? stringifyVibeTableArray([entry], "mcp_servers")
+      : undefined,
+  );
 };
 
 const withoutEmptyVibeServerArray = (

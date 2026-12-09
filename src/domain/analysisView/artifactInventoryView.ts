@@ -1,5 +1,4 @@
-import { pageViewCoverage } from "./analysisViewCoverage.js";
-import { completeSummaryView } from "./analysisViewBase.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
@@ -509,30 +508,27 @@ export const projectArtifactInventoryView = (
       examined,
     );
   }
-  const pageContext = {
-    kind: "inventory" as const,
-    view,
+  const pageDetails = {
     manifest: inventory.manifest,
     inventory_evidence_ids: [...evidenceIds],
     source_complete: inventory.complete,
     ...sourceCoverage,
-    ...shared,
   };
-  const inventoryPage = <Items extends readonly unknown[]>({
-    rows: items,
-    total,
-    byte_limited,
-  }: {
+  const pageContext = { kind: "inventory" as const, view, ...pageDetails, ...shared };
+  const inventoryPage = <Items extends readonly unknown[]>(page: {
     rows: Items;
     total: number;
     byte_limited?: boolean;
   }) =>
-    ok({
-      ...pageContext,
-      items,
-      ...(byte_limited ? { byte_limited: true as const } : {}),
-      coverage: pageViewCoverage(view.offset, items.length, total),
-    });
+    selectedReportView(
+      shared,
+      view,
+      {
+        ...pageDetails,
+        ...(page.byte_limited ? { byte_limited: true as const } : {}),
+      },
+      page,
+    );
   if (view.collection === "format_record_headers") {
     // The application read this page from the unchanged root file; the domain
     // only refuses a request that arrived without one.

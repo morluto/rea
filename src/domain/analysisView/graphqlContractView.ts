@@ -12,7 +12,6 @@ import {
   type GraphqlContract,
 } from "../apiContract/graphqlContract.js";
 import { graphqlContractViewRequestSchema } from "../apiContract/graphqlContractQuery.js";
-import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -26,7 +25,7 @@ import {
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  itemsPageOwner,
   selectByteBoundedViewRows,
   type ByteBoundedPageOwner,
 } from "./byteBoundedViewRows.js";
@@ -228,15 +227,11 @@ export const projectGraphqlContractView = (
   if (view.kind === "summary")
     return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
   const envelope = { ...shared, ...context, view };
-  const selected = selectRows(report, view, {
-    parentEvidenceId: parent.evidenceId,
-    envelope: {
-      ...envelope,
-      items: [],
-      coverage: PLACEHOLDER_COVERAGE,
-    } as JsonValue,
-    facet: `GraphQL ${view.collection}`,
-  });
+  const selected = selectRows(
+    report,
+    view,
+    itemsPageOwner(parent.evidenceId, `GraphQL ${view.collection}`, envelope),
+  );
   if (!selected.ok) return selected;
   return ok({
     ...envelope,

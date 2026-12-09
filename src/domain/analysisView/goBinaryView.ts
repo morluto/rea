@@ -1,5 +1,6 @@
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
+import type { JsonValue } from "../jsonValue.js";
 import { completeSummaryView } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   goBinarySchema,
@@ -18,19 +19,18 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import {
-  boundedViewLimitations,
+  artifactReportContext,
   boundedViewMessages,
-  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  filterSet,
-  matchingViewFields,
-  pickFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+  ANALYSIS_VIEW_PAGE_BYTES,
+  analysisViewPageTooLarge,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
+import { filterSet, matchingViewFields, pickFields } from "./selectViewRows.js";
 
 const indexSchema = z.number().int().nonnegative();
 const count = z.number().int().nonnegative();
@@ -197,8 +197,7 @@ export const projectGoBinaryView = (
   const unknowns = goBinaryUnknowns(report);
   const stringLiterals = report.string_literals;
   const shared = {
-    ...viewParentIdentity(parent, "inspect_go_binary"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
+    ...artifactReportContext(parent, "inspect_go_binary", report),
     source_coverage: {
       build_info_available: info !== null,
       module_parse_complete: info?.module.complete ?? null,
@@ -210,7 +209,6 @@ export const projectGoBinaryView = (
             ? ("truncated" as const)
             : ("complete" as const),
     },
-    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: boundedViewMessages(
       unknowns.values,
       parent.evidenceId,
@@ -279,25 +277,47 @@ export const projectGoBinaryView = (
       fields === undefined
         ? fieldKeys
         : fieldKeys.filter((key) => fields.has(key));
-    const { items, coverage } =
-      rows === null
-        ? { items: [], coverage: unavailableViewCoverage() }
-        : selectedViewPage(
-            request.offset,
-            selectViewRows(
-              rows,
-              request,
-              matches,
-              (row, index) => ({ index, ...pickFields(row, selectedFields) }),
-              indices,
-            ),
-          );
     const collection: Request["collection"] = request.collection;
-    return ok({
+    const envelope = {
       kind: "go" as const,
       view: request,
       ...shared,
-      page: { collection, rows: items },
+    };
+    const pageEnvelope = { ...envelope, page: { collection, rows: [] } };
+    const { items, coverage } =
+      rows === null
+        ? { items: [], coverage: unavailableViewCoverage() }
+        : selectViewPageWithSingleRowFallback(
+            rows,
+            request,
+            {
+              matches,
+              project: (row, index) => ({
+                index,
+                ...pickFields(row, selectedFields),
+              }),
+              candidateIndices: indices,
+            },
+            pageEnvelope,
+            `Go ${collection}`,
+          );
+    // Empty and single-row fallback pages still need room for their metadata.
+    if (
+      items.length <= 1 &&
+      viewPageBytesWithDigest({ ...pageEnvelope, coverage } as JsonValue) >
+        ANALYSIS_VIEW_PAGE_BYTES
+    )
+      return analysisViewPageTooLarge(
+        parent.evidenceId,
+        "The Go view exceeds the page byte allowance before adding any rows.",
+        { collection },
+      );
+    return ok({
+      ...envelope,
+      page: {
+        collection,
+        rows: items as unknown as (Partial<Source> & { index: number })[],
+      },
       coverage,
     });
   };

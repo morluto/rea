@@ -12,7 +12,7 @@ import {
 } from "./analysisViewErrors.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import type { JsonValue } from "../jsonValue.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import {
   il2cppMetadataImageSchema,
   il2cppMetadataMemberSchema,
@@ -294,8 +294,6 @@ interface CheckedReport {
 const readMetadataReport = createAnalysisViewResultReader(
   il2cppMetadataParentSchema,
 );
-// The validated immutable report owns its derived counts for its lifetime.
-const checkedReports = new WeakMap<object, CheckedReport>();
 
 const countStates = (
   rows: readonly { readonly state: string }[] | null | undefined,
@@ -310,20 +308,12 @@ const countStates = (
   return counts;
 };
 
-const parseMetadataReport = (
-  parent: AnalysisViewParent,
-): Result<CheckedReport, AnalysisError> => {
-  const parsed = readMetadataReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const reusable = isImmutableJsonSnapshot(report);
-  const cached = reusable ? checkedReports.get(report) : undefined;
-  if (cached !== undefined) return ok(cached);
+const buildMetadataFacts = (report: Report): CheckedReport => {
   const rowCount = (collection: Request["collection"]) =>
     rowsFor(report, collection)?.length ?? null;
   const methodAddresses =
     report.binary == null ? undefined : report.method_addresses;
-  const checked = {
+  return {
     report,
     counts: {
       sections: report.sections.length,
@@ -352,8 +342,16 @@ const parseMetadataReport = (
       generic_method_issues: rowCount("generic_method_issues"),
     },
   };
-  if (reusable) checkedReports.set(report, checked);
-  return ok(checked);
+};
+const cachedMetadataFacts = cachedImmutableJsonIndex(buildMetadataFacts);
+
+const parseMetadataReport = (
+  parent: AnalysisViewParent,
+): Result<CheckedReport, AnalysisError> => {
+  const parsed = readMetadataReport(parent);
+  if (!parsed.ok) return parsed;
+  const report = parsed.value;
+  return ok(cachedMetadataFacts(report) ?? buildMetadataFacts(report));
 };
 
 /** Compile caller selections once; large batches do not multiply per-row work. */

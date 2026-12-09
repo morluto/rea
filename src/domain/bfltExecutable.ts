@@ -1,3 +1,4 @@
+import { flagNames } from "../kernel/flagNames.js";
 import { readUint32At } from "./binaryContainer.js";
 import type {
   BfltMetadata,
@@ -423,9 +424,7 @@ export const parseBflt = (
       reloc_start: relocStart,
       reloc_count: relocCount,
       flags,
-      flag_names: FLAG_NAMES.filter(([bit]) => (flags & bit) !== 0).map(
-        ([, name]) => name,
-      ),
+      flag_names: flagNames(flags, FLAG_NAMES),
       unknown_flags: unknownFlags,
       // Revision 2 headers end in padding where revision 4 keeps build_date.
       build_date: oldFormat || buildDate === 0 ? null : buildDate,

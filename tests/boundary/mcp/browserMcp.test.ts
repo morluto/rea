@@ -3,7 +3,7 @@ import {
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { pngChunk } from "../../fixtures/pngChunk.js";
+import { pngChunk, pngFromIdat } from "../../fixtures/pngChunk.js";
 import { crc32, deflateSync } from "node:zlib";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { err, ok as resultOk } from "../../../src/domain/result.js";
@@ -671,20 +671,10 @@ const verifyScreenshotTools = async (
   await assertScreenshotPngFailures(client);
 };
 
-const singlePixelScreenshot = (rgb: readonly [number, number, number]) => {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(1, 0);
-  header.writeUInt32BE(1, 4);
-  header.set([8, 2, 0, 0, 0], 8);
-  return createWebScreenshotArtifact(
-    Buffer.concat([
-      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      pngChunk("IHDR", header),
-      pngChunk("IDAT", deflateSync(Buffer.from([0, ...rgb]))),
-      pngChunk("IEND", Buffer.alloc(0)),
-    ]),
+const singlePixelScreenshot = (rgb: readonly [number, number, number]) =>
+  createWebScreenshotArtifact(
+    pngFromIdat(1, 1, 2, deflateSync(Buffer.from([0, ...rgb]))),
   );
-};
 
 const assertScreenshotPngFailures = async (client: Client): Promise<void> => {
   const header = Buffer.alloc(13);
@@ -716,17 +706,9 @@ const assertScreenshotPngFailures = async (client: Client): Promise<void> => {
     },
   });
 
-  const grayscaleHeader = Buffer.alloc(13);
-  grayscaleHeader.writeUInt32BE(1, 0);
-  grayscaleHeader.writeUInt32BE(1, 4);
-  grayscaleHeader.set([8, 0, 0, 0, 0], 8);
-  const unsupportedPng = Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    pngChunk("IHDR", grayscaleHeader),
-    pngChunk("IDAT", deflateSync(Buffer.from([0, 30]))),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
-  const unsupported = createWebScreenshotArtifact(unsupportedPng);
+  const unsupported = createWebScreenshotArtifact(
+    pngFromIdat(1, 1, 0, deflateSync(Buffer.from([0, 30]))),
+  );
   const rejectedFormat = await client.callTool({
     name: "compare_web_screenshots",
     arguments: { before: unsupported, after: unsupported },

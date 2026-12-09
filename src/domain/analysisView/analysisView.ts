@@ -159,16 +159,6 @@ const safeParseJavaScriptParent = (
     };
   }
 };
-const readJavaScriptParent = createAnalysisViewResultReader({
-  safeParse: safeParseJavaScriptParent,
-});
-const readByteEntropyParent = createAnalysisViewResultReader(byteEntropySchema);
-const readBinaryLayoutParent = createAnalysisViewResultReader({
-  safeParse: safeParseOwnedBinaryLayout,
-});
-const readFunctionDossierParent = createAnalysisViewResultReader(
-  functionDossierSchema,
-);
 
 /**
  * Every parent reads as an exact Evidence JSON page, so a parent without a
@@ -201,7 +191,45 @@ const retain = (
   project: RetainedViewProjector,
 ): readonly [string, RetainedViewProjector] => [operation, project];
 
+const retainParsed = <Value>(
+  operation: string,
+  parser: Parameters<typeof createAnalysisViewResultReader<Value>>[0],
+  project: (
+    parent: AnalysisViewParent,
+    value: Value,
+    view: AnalysisViewRequest,
+  ) => ReturnType<RetainedViewProjector>,
+): ReturnType<typeof retain> => {
+  const read = createAnalysisViewResultReader(parser);
+  return retain(operation, (parent, view) => {
+    const result = read(parent);
+    return result.ok ? project(parent, result.value, view) : result;
+  });
+};
+
 const retainedViewProjectors = new Map<string, RetainedViewProjector>([
+  retainParsed(
+    "inspect_byte_entropy",
+    byteEntropySchema,
+    projectByteEntropyView,
+  ),
+  retainParsed(
+    "inspect_binary_layout",
+    { safeParse: safeParseOwnedBinaryLayout },
+    projectBinaryLayoutView,
+  ),
+  retainParsed(
+    "analyze_javascript_application",
+    { safeParse: safeParseJavaScriptParent },
+    projectJavaScriptApplicationView,
+  ),
+  retainParsed(
+    "analyze_function",
+    functionDossierSchema,
+    projectNativeFunctionView,
+  ),
+  retain("inspect_web_network_capture", projectWebNetworkCaptureView),
+  retain("inspect_pcap_capture", projectPcapCaptureView),
   retain("inspect_evtx_archive", projectEvtxArchiveView),
   retain("procedure_pseudo_code", projectProcedurePseudocodeView),
   retain("inspect_native_instruction", projectNativeInstructionReferencesView),
@@ -432,30 +460,6 @@ const projectSelectedAnalysisView = (
   if (view.kind === "web-bundle") return projectWebBundleView(parent, view);
   if (isGroupingView(view))
     return projectGroupingView(parent, view, accumulators);
-  if (parent.operation === "inspect_web_network_capture")
-    return projectWebNetworkCaptureView(parent, view);
-  if (parent.operation === "inspect_pcap_capture")
-    return projectPcapCaptureView(parent, view);
-  if (parent.operation === "inspect_byte_entropy") {
-    const report = readByteEntropyParent(parent);
-    if (!report.ok) return report;
-    return projectByteEntropyView(parent, report.value, view);
-  }
-  if (parent.operation === "inspect_binary_layout") {
-    const layout = readBinaryLayoutParent(parent);
-    if (!layout.ok) return layout;
-    return projectBinaryLayoutView(parent, layout.value, view);
-  }
-  if (parent.operation === "analyze_javascript_application") {
-    const analysis = readJavaScriptParent(parent);
-    if (!analysis.ok) return analysis;
-    return projectJavaScriptApplicationView(parent, analysis.value, view);
-  }
-  if (parent.operation === "analyze_function") {
-    const native = readFunctionDossierParent(parent);
-    if (!native.ok) return native;
-    return projectNativeFunctionView(parent, native.value, view);
-  }
   const project = retainedViewProjectors.get(parent.operation);
   if (project !== undefined) return project(parent, view);
   return err(unsupportedParent(parent, view));
