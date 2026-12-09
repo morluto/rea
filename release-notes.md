@@ -2566,6 +2566,7 @@
 * reuse the ELF temporary fixture writer ([#18363](https://github.com/morluto/rea/issues/18363)) ([c95c928](https://github.com/morluto/rea/commit/c95c928bbeeb5ae5dcbf7dc7966632c01609a604))
 * reuse the IDA leaf graph row fixture ([#17730](https://github.com/morluto/rea/issues/17730)) ([52654a6](https://github.com/morluto/rea/commit/52654a6cedb6a09c39ad431f1475965e52fc555c))
 * reuse the JavaScript application reply parser ([#18287](https://github.com/morluto/rea/issues/18287)) ([8ebec5e](https://github.com/morluto/rea/commit/8ebec5e6adc520e234ca28b0c89d65d327bcbd21))
+* reuse the managed static session fixture ([#18383](https://github.com/morluto/rea/issues/18383)) ([880a3db](https://github.com/morluto/rea/commit/880a3dbc2ab79c8f7a72970bde8881bdc7ee007d))
 * reuse the MCP fixture client handshake ([#18270](https://github.com/morluto/rea/issues/18270)) ([dfd3303](https://github.com/morluto/rea/commit/dfd330329d605324305d6d2a898de1319eb46d7e))
 * reuse the MCP session availability reader ([#17969](https://github.com/morluto/rea/issues/17969)) ([cd5c870](https://github.com/morluto/rea/commit/cd5c870069d37f3846b74ff67bd546416aaf91f5))
 * reuse the OCI fixture index reader ([#18223](https://github.com/morluto/rea/issues/18223)) ([42d4db0](https://github.com/morluto/rea/commit/42d4db0ae7c4bec20ff3c60d5f5c11b0c54e6078))
