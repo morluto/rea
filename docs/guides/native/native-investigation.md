@@ -1213,8 +1213,10 @@ complete observation.
   slots and the non-meta classes found, and it is partial with
   `max_records_reached` when the class objects' `max_records` allowance may
   have skipped a listed class, with `class_objects_unreadable`
-  when a listed class object could not be read, or with both counts when the
-  class list declares more slots than its file bytes back.
+  when a listed class object could not be read, with
+  `class_list_slots_unresolved` when a slot is bound to another image's symbol
+  or its fixups are unknown, or with both counts when the class list declares
+  more slots than its file bytes back.
   Pointers are decoded through the image's fixups:
   - `LC_DYLD_CHAINED_FIXUPS` rebases and binds, including the authenticated
     arm64e formats;
@@ -1336,9 +1338,11 @@ examined, separately from `identity_coverage`: `complete`, `partial` with
 `max_records_reached` when the reader's allowance for class objects stopped the
 scan, naming the effective `max_records` (20000 unless the caller passes one;
 retry with a larger `max_records` for the rest), `class_objects_unreadable` when
-listed class objects could not be read, or the declared and file-backed slot
-counts when the class list declares slots its file bytes do not back;
-`unsupported` when no reader can decode the image, `unknown` when the list was
+listed class objects could not be read, `class_list_slots_unresolved` when a
+slot is bound to another image's symbol or its fixups are unknown, so the slot
+neither names a class nor establishes an empty one, or the declared and
+file-backed slot counts when the class list declares slots its file bytes do
+not back; `unsupported` when no reader can decode the image, `unknown` when the list was
 not read for the analyzed image, and `not_applicable` for other formats.
 `examined` counts class-list slots and `decoded` the non-meta classes found. A
 filtered result with partial or unknown coverage does not establish that a
