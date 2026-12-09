@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import type { nativeValueTraceSchema } from "../../domain/native/nativeValueTrace.js";
 import type { createValueTraceBudget } from "./NativeValueTraceBudget.js";
 
@@ -32,18 +33,13 @@ export const bindNativeValueTraceCalls = ({
   const parametersByProcedure = new Map<string, Trace["nodes"]>();
   const returnsByProcedure = new Map<string, Trace["nodes"]>();
   for (const node of budget.nodes) {
-    if (node.kind === "parameter") {
-      const parameters = parametersByProcedure.get(node.procedure) ?? [];
-      parameters.push(node);
-      parametersByProcedure.set(node.procedure, parameters);
-    } else if (
+    if (node.kind === "parameter")
+      appendToMapList(parametersByProcedure, node.procedure, node);
+    else if (
       node.operation?.opcode === "RETURN" &&
       node.operation.inputs.length > 1
-    ) {
-      const returns = returnsByProcedure.get(node.procedure) ?? [];
-      returns.push(node);
-      returnsByProcedure.set(node.procedure, returns);
-    }
+    )
+      appendToMapList(returnsByProcedure, node.procedure, node);
   }
   for (const binding of calls) {
     const callee = procedureAddresses.get(binding.callee);

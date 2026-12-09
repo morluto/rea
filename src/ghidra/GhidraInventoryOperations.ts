@@ -7,6 +7,7 @@ export const GHIDRA_INVENTORY_OPERATIONS = [
   "inspect_native_load_image",
   "read_bytes",
   "search_bytes",
+  "search_instructions",
   "address_to_file_offset",
   "address_name",
   "list_documents",

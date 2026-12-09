@@ -1,3 +1,5 @@
+import { completeSummaryView } from "./analysisViewBase.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   invalidAnalysisViewSubject,
@@ -19,7 +21,6 @@ import {
 } from "./analysisViewShape.js";
 import {
   completeWithinViewCoverage,
-  pageViewCoverage,
   type AnalysisViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
@@ -120,37 +121,33 @@ export const projectWasmArtifactView = (
         : []),
     ],
   };
-  if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        bytes: report.artifact.bytes,
-        validation: report.validation,
-        debug_name_metadata: report.debug_name_metadata,
-        custom_section_warnings: report.custom_section_warnings,
-        available_counts: {
-          sections: report.sections.length,
-          imports: report.imports.length,
-          exports: report.exports.length,
-          candidates: report.candidates.length,
-          glue: report.glue.length,
-        },
-        wat: {
-          sha256: report.wat.sha256,
-          representation: report.wat.representation,
-          code_units: report.wat.text.length,
-        },
-        tool_profile: report.tool_profile,
-        runtime_execution: report.runtime_execution,
-        network_fetch: report.network_fetch,
-        limitation_count: limitations.length,
+  if (view.kind === "summary") {
+    const summary = {
+      bytes: report.artifact.bytes,
+      validation: report.validation,
+      debug_name_metadata: report.debug_name_metadata,
+      custom_section_warnings: report.custom_section_warnings,
+      available_counts: {
+        sections: report.sections.length,
+        imports: report.imports.length,
+        exports: report.exports.length,
+        candidates: report.candidates.length,
+        glue: report.glue.length,
       },
-      coverage: completeWithinViewCoverage(
-        report.sections.length + report.imports.length + report.exports.length,
-      ),
-    });
+      wat: {
+        sha256: report.wat.sha256,
+        representation: report.wat.representation,
+        code_units: report.wat.text.length,
+      },
+      tool_profile: report.tool_profile,
+      runtime_execution: report.runtime_execution,
+      network_fetch: report.network_fetch,
+      limitation_count: limitations.length,
+    };
+    const examined =
+      report.sections.length + report.imports.length + report.exports.length;
+    return completeSummaryView(shared, view, summary, examined);
+  }
   const result = <Item>(item: Item, coverage: AnalysisViewCoverage) =>
     ok({ kind: "wasm" as const, view, item, coverage, ...shared });
   if (view.facet === "tool_profile") {
@@ -171,6 +168,15 @@ export const projectWasmArtifactView = (
     return page.ok ? result(page.value.item, page.value.coverage) : page;
   }
   const rows = report[view.facet];
-  const item = rows.slice(view.offset, view.offset + view.limit);
-  return result(item, pageViewCoverage(view.offset, item.length, rows.length));
+  type Row = (typeof rows)[number];
+  const context = { kind: "wasm", view, ...shared };
+  const page = selectViewPageWithSingleRowFallback<Row, Row>(
+    rows,
+    view,
+    { matches: undefined, project: (row) => row },
+    context,
+    `WASM ${view.facet}`,
+  );
+  // The selector returns a subset of one homogeneous facet.
+  return result(page.items as typeof rows, page.coverage);
 };

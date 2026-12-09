@@ -97,18 +97,50 @@ it("projects nested workflow-publication recovery for the actual caller lifetime
 });
 
 describe("agent recovery metadata", () => {
+  it("discovers duplicate unknown identity when the error has no stored facts", () => {
+    const duplicate = projectAnalysisError(
+      new UnknownRegistryError("already-exists"),
+    );
+    expect(duplicate.details).not.toHaveProperty("existing_unknown_id");
+    expect(duplicate.remediation.action).toMatch(
+      /^Call list_unknowns.*unknown_id.*expected_revision/u,
+    );
+    expect(duplicate.remediation.action).not.toContain(
+      "details.existing_unknown_id",
+    );
+  });
+
   it("distinguishes deterministic duplicate identities from stale update revisions", () => {
     const unknownId = `unk_${"1".repeat(64)}`;
     const duplicate = projectAnalysisError(
       new UnknownRegistryError("already-exists", {
         existingUnknownId: unknownId,
+        currentRevision: 1,
       }),
     );
     expect(duplicate).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
       retryable: false,
-      details: { reason: "already-exists", existing_unknown_id: unknownId },
+      message: expect.stringMatching(
+        new RegExp(
+          `already exists.*${unknownId}.*revision 1.*update_unknown`,
+          "iu",
+        ),
+      ),
+      remediation: {
+        action: expect.stringMatching(
+          new RegExp(
+            `Reuse unknown_id ${unknownId}.*expected_revision 1.*list_unknowns`,
+            "iu",
+          ),
+        ),
+      },
+      details: {
+        reason: "already-exists",
+        existing_unknown_id: unknownId,
+        current_revision: 1,
+      },
     });
     expect(analysisErrorProjectionSchema.parse(duplicate)).toEqual(duplicate);
     // A stale expected_revision cannot succeed unchanged: the caller re-reads

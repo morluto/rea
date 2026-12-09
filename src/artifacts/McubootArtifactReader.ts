@@ -56,11 +56,6 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     this.#integrity = integrity;
   }
 
-  formatMetadata(): McubootMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
-  }
-
   protected override entryEndedEarly(
     entry: PositionalArtifactEntry,
   ): ArtifactReaderFailure {

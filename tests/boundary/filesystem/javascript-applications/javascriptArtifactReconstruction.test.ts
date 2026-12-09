@@ -55,7 +55,10 @@ import {
   javaScriptSemanticGraphSchema,
   type JavaScriptSemanticGraph,
 } from "../../../../src/domain/javascript/javascriptSemanticGraph.js";
-import { writeJavaScriptArtifactFixture } from "../../../fixtures/javascriptArtifactApplication.js";
+import {
+  fixtureDirectory,
+  writeJavaScriptArtifactFixture,
+} from "../../../fixtures/javascriptArtifactApplication.js";
 import { writeFixtureFiles } from "../../../support/javascriptApplicationFixture.js";
 
 it("does not let a known-absent optional import erase another application's page", async () => {
@@ -93,6 +96,31 @@ it("does not let a known-absent optional import erase another application's page
     ),
   ).toHaveLength(1);
 });
+
+const expectUnavailableRendererMapping = (
+  graph: JavaScriptApplicationGraph,
+): void => {
+  const roles = graph.nodes.filter(({ kind }) => kind === "electron-renderer");
+  expect(roles).toHaveLength(1);
+  const role = roles[0];
+  if (role === undefined) throw new Error("Missing renderer");
+  expect(role.observations).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          resolved_path: null,
+          resolution_status: "unavailable",
+        }),
+      }),
+    ]),
+  );
+  expect(
+    graph.edges.filter(
+      ({ source_node_id, relation }) =>
+        source_node_id === role.node_id && relation === "maps_to",
+    ),
+  ).toEqual([]);
+};
 
 const moduleFactRoles = (graph: JavaScriptApplicationGraph): string[] =>
   graph.nodes.flatMap(({ observations }) =>
@@ -418,28 +446,7 @@ it.each(["unselected", "unavailable"] as const)(
         partial,
         (await analyzeArtifactFiles(partial)).analysis,
       );
-      const roles = graph.nodes.filter(
-        ({ kind }) => kind === "electron-renderer",
-      );
-      expect(roles).toHaveLength(1);
-      const role = roles[0];
-      if (role === undefined) throw new Error("Missing renderer");
-      expect(role.observations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              resolved_path: null,
-              resolution_status: "unavailable",
-            }),
-          }),
-        ]),
-      );
-      expect(
-        graph.edges.filter(
-          ({ source_node_id, relation }) =>
-            source_node_id === role.node_id && relation === "maps_to",
-        ),
-      ).toEqual([]);
+      expectUnavailableRendererMapping(graph);
     } finally {
       await reader.close();
     }
@@ -485,28 +492,7 @@ it("keeps imported loadFile ownership unknown across an application projection o
           : file,
       ),
     });
-    const roles = graph.nodes.filter(
-      ({ kind }) => kind === "electron-renderer",
-    );
-    expect(roles).toHaveLength(1);
-    const role = roles[0];
-    if (role === undefined) throw new Error("Missing renderer");
-    expect(role.observations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          properties: expect.objectContaining({
-            resolved_path: null,
-            resolution_status: "unavailable",
-          }),
-        }),
-      ]),
-    );
-    expect(
-      graph.edges.filter(
-        ({ source_node_id, relation }) =>
-          source_node_id === role.node_id && relation === "maps_to",
-      ),
-    ).toEqual([]);
+    expectUnavailableRendererMapping(graph);
   } finally {
     await reader.close();
   }
@@ -964,28 +950,7 @@ it("keeps a loadFile owner unknown when a sibling manifest is unavailable in the
       partial,
       (await analyzeArtifactFiles(partial)).analysis,
     );
-    const roles = graph.nodes.filter(
-      ({ kind }) => kind === "electron-renderer",
-    );
-    expect(roles).toHaveLength(1);
-    const role = roles[0];
-    if (role === undefined) throw new Error("Missing renderer");
-    expect(role.observations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          properties: expect.objectContaining({
-            resolved_path: null,
-            resolution_status: "unavailable",
-          }),
-        }),
-      ]),
-    );
-    expect(
-      graph.edges.filter(
-        ({ source_node_id, relation }) =>
-          source_node_id === role.node_id && relation === "maps_to",
-      ),
-    ).toEqual([]);
+    expectUnavailableRendererMapping(graph);
   } finally {
     await reader.close();
   }
@@ -1810,12 +1775,6 @@ const reconstructAsarArchive = async (
     expect.arrayContaining([...expectedNodes]),
   );
   return result;
-};
-
-const fixtureDirectory = async (): Promise<string> => {
-  const root = await createTestTempDirectory("rea-javascript-artifact-");
-  await writeJavaScriptArtifactFixture(root);
-  return root;
 };
 
 for (const extension of ["ts", "tsx", "mts", "cts", "js", "mjs", "cjs"]) {

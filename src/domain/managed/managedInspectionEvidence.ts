@@ -1,6 +1,9 @@
 import { evidenceFileTarget, type Evidence } from "../evidence.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
-import { EvidenceIntegrityError } from "../evidenceErrors.js";
+import {
+  integrityError,
+  type EvidenceIntegrityError,
+} from "../evidenceErrors.js";
 import { readEvidence, readEvidenceResult } from "../evidenceValidation.js";
 import { err, ok, type Result } from "../result.js";
 import type { z } from "zod";
@@ -66,7 +69,7 @@ export const readManagedInspectionEvidence = <
   const subjectSha256 = evidenceFileTarget(evidence)?.sha256;
   if (subjectSha256 !== undefined && artifactSha256 !== subjectSha256)
     return err(
-      integrityFailure(
+      integrityError(
         `Managed Evidence ${operation} (${evidence.evidence_id}) subject SHA-256 ${subjectSha256} does not match normalized artifact SHA-256 ${artifactSha256}`,
       ),
     );
@@ -89,7 +92,7 @@ export const validateManagedTokenScope = (
   const scope = result.identity_scope;
   if (scope !== undefined && scope.requires_artifact_sha256 !== artifactSha256)
     return err(
-      integrityFailure(
+      integrityError(
         `Managed Evidence ${operation} (${evidenceId}) token scope SHA-256 ${scope.requires_artifact_sha256} does not match normalized artifact SHA-256 ${artifactSha256}`,
       ),
     );
@@ -101,7 +104,7 @@ export const validateManagedTokenScope = (
       metadata.status !== "partial")
   )
     return err(
-      integrityFailure(
+      integrityError(
         `Managed Evidence ${operation} (${evidenceId}) has conflicting Module identity or coverage for an unresolved name`,
       ),
     );
@@ -112,12 +115,9 @@ export const validateManagedTokenScope = (
     scopedMvid?.toLowerCase() !== moduleMvid?.toLowerCase()
   )
     return err(
-      integrityFailure(
+      integrityError(
         `Managed Evidence ${operation} (${evidenceId}) token scope MVID ${String(scopedMvid)} does not match module MVID ${String(moduleMvid)}`,
       ),
     );
   return ok(undefined);
 };
-
-const integrityFailure = (message: string): EvidenceIntegrityError =>
-  new EvidenceIntegrityError(message, { userMessage: message });

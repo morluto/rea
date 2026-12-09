@@ -80,9 +80,8 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
     }
   }
 
-  formatMetadata(): DenoStandaloneMetadata | undefined {
-    const header = this.preparedFormatMetadata;
-    return header === undefined ? undefined : { ...header };
+  override formatMetadata(): DenoStandaloneMetadata | undefined {
+    return this.snapshotMetadata((header) => ({ ...header }));
   }
 
   override async close(): Promise<void> {

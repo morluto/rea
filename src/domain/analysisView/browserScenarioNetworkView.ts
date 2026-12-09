@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { RetainedBrowserScenarioCapture } from "../browserScenarioCapture.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { incrementCount } from "../valueCounts.js";
 import { sortedCountEntries } from "./analysisViewCounts.js";
 
@@ -64,19 +64,12 @@ interface TransactionFacts {
   failed: boolean;
 }
 
-/** Sealed historical captures own this metadata-only index until their retained lifetime ends. */
-const transactionsByCapture = new WeakMap<
-  object,
-  readonly TransactionGroup[]
->();
+const onlyValue = <T>(values: ReadonlySet<T>): T | undefined =>
+  values.size === 1 ? values.values().next().value : undefined;
 
-/** Keep all observed alternatives; one missing event never erases its transaction. */
-export const browserScenarioTransactionGroups = (
+const buildTransactionGroups = (
   capture: RetainedBrowserScenarioCapture,
 ): readonly TransactionGroup[] => {
-  const reusable = isImmutableJsonSnapshot(capture);
-  const known = reusable ? transactionsByCapture.get(capture) : undefined;
-  if (known !== undefined) return known;
   const groups = new Map<string, TransactionFacts>();
   for (const [index, event] of capture.events.items.entries()) {
     if (!("transaction_id" in event)) continue;
@@ -100,39 +93,38 @@ export const browserScenarioTransactionGroups = (
     if (event.kind === "response") group.statuses.add(event.status);
     if (event.kind === "request-failed") group.failed = true;
   }
-  const result = [...groups].map(
-    ([transaction_id, group]): TransactionGroup => {
-      const status = group.statuses.values().next().value;
-      return Object.freeze({
-        transaction_id,
-        source_item_indices: Object.freeze(group.indices),
-        origin:
-          group.origins.size === 1
-            ? (group.origins.values().next().value ?? null)
-            : null,
-        resource_type:
-          group.resourceTypes.size === 1
-            ? (group.resourceTypes.values().next().value ?? null)
-            : null,
-        status_class:
-          group.statuses.size === 1 && status !== undefined
-            ? statusClass.parse(`${String(Math.floor(status / 100))}xx`)
-            : group.statuses.size === 0 && group.failed
-              ? "failed"
-              : "unknown",
-        has_request: group.requests > 0,
-        failed: group.failed,
-        ambiguous:
-          group.requests > 1 ||
-          group.statuses.size > 1 ||
-          group.origins.size > 1 ||
-          group.resourceTypes.size > 1,
-      });
-    },
-  );
-  if (reusable) transactionsByCapture.set(capture, result);
-  return result;
+  return [...groups].map(([transaction_id, group]): TransactionGroup => {
+    const status = onlyValue(group.statuses);
+    return Object.freeze({
+      transaction_id,
+      source_item_indices: Object.freeze(group.indices),
+      origin: onlyValue(group.origins) ?? null,
+      resource_type: onlyValue(group.resourceTypes) ?? null,
+      status_class:
+        status !== undefined
+          ? statusClass.parse(`${String(Math.floor(status / 100))}xx`)
+          : group.statuses.size === 0 && group.failed
+            ? "failed"
+            : "unknown",
+      has_request: group.requests > 0,
+      failed: group.failed,
+      ambiguous:
+        group.requests > 1 ||
+        group.statuses.size > 1 ||
+        group.origins.size > 1 ||
+        group.resourceTypes.size > 1,
+    });
+  });
 };
+const cachedTransactionGroups = cachedImmutableJsonIndex(
+  buildTransactionGroups,
+);
+
+/** Keep all observed alternatives; one missing event never erases its transaction. */
+export const browserScenarioTransactionGroups = (
+  capture: RetainedBrowserScenarioCapture,
+): readonly TransactionGroup[] =>
+  cachedTransactionGroups(capture) ?? buildTransactionGroups(capture);
 
 /** Null selection/counts preserve legacy unknowns and unrequested network observation. */
 export const summarizeBrowserScenarioNetwork = (

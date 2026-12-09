@@ -2,6 +2,7 @@ import { analysisViewRequestSchema } from "../../src/domain/analysisView/analysi
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { compareEnvironment } from "../../src/application/environment/environmentCompare.js";
 import { inspectAnalysisViewValidated } from "../../src/application/analysisView/AnalysisViewService.js";
 import {
   loadEnvironmentSource,
@@ -18,6 +19,8 @@ import {
   analysisViewCaptureEvidence,
   environmentManifestCaptureFixture,
   environmentStateCaptureFixture,
+  timedCaptureEvidence,
+  type TimedCaptureRow,
 } from "./analysisView.js";
 
 /** Every opt-in rule, so the fixture yields `uid` and `plugin_id` parameters. */
@@ -162,4 +165,21 @@ export const environmentStateServeInputs = (
   const state = loadEnvironmentState(fixture.state, source);
   if (!state.ok) throw state.error;
   return { source, state: state.value };
+};
+
+/** Compare a single probe against authenticated recorded rows. */
+export const compareRows = (
+  recorded: readonly TimedCaptureRow[],
+  probe: readonly TimedCaptureRow[],
+) => {
+  const capture = timedCaptureEvidence(recorded);
+  const fixture = environmentStateServeFixture(capture);
+  const report = compareEnvironment({
+    source: environmentServeSource(fixture),
+    captureValue: capture,
+    probes: [{ label: "probe", value: timedCaptureEvidence(probe) }],
+    operation: "environment-compare",
+  });
+  if (!report.ok) throw report.error;
+  return report.value.probes[0]!;
 };

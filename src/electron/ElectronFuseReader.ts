@@ -14,6 +14,7 @@ import { lstat, type FileHandle } from "node:fs/promises";
 
 import { readMachoImage } from "../domain/apple/machoLoadCommandReader.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import {
   hasMachoMagic,
   readFatHeaderPrefix,
@@ -101,7 +102,7 @@ export const readElectronFuseImage = async (
       assertArtifactReadActive(signal);
       return metadata;
     } catch (cause: unknown) {
-      if (selection !== undefined && isMissingPath(cause))
+      if (selection !== undefined && isMissingPathError(cause))
         throw new RegularFileChangedError(path);
       throw cause;
     }
@@ -513,8 +514,3 @@ const identifyPe = async (
       machine?.nativeOsOverride === false ? machine.architecture : null,
   };
 };
-
-const isMissingPath = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  ["ENOENT", "ENOTDIR"].includes(String(cause.code));

@@ -29,6 +29,7 @@ import {
   stableFileHashCause,
 } from "../../filesystem/StableFileHash.js";
 import type { OwnedLease } from "../../process/OwnedLease.js";
+import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
 import type { RetainedResourceScope } from "../../ports/AnalysisProvider.js";
 
 /** Publication committed before its staging cleanup failed. */
@@ -322,7 +323,7 @@ export class ExportResources {
       const journal = join(this.root, DECOMPILE_DIRECTORY_JOURNAL_NAME);
       const stat = await lstat(journal, { bigint: true }).catch(
         (cause: unknown) => {
-          if (isMissing(cause)) return undefined;
+          if (systemCodeFromError(cause) === "ENOENT") return undefined;
           throw cause;
         },
       );
@@ -342,7 +343,10 @@ export class ExportResources {
       const path = join(this.root, "functions");
       const stat = await lstat(path, { bigint: true }).catch(
         (cause: unknown) => {
-          if (isMissing(cause) && this.#functionsIdentity === undefined)
+          if (
+            systemCodeFromError(cause) === "ENOENT" &&
+            this.#functionsIdentity === undefined
+          )
             return undefined;
           throw cause;
         },
@@ -371,6 +375,3 @@ interface FileIdentity {
 
 const sameIdentity = (left: FileIdentity, right: FileIdentity): boolean =>
   left.dev === right.dev && left.ino === right.ino;
-
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";

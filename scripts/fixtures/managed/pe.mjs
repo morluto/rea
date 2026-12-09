@@ -7,6 +7,7 @@ import { Buffer } from "node:buffer";
  *   readonly implFlags?: number;
  *   readonly name: string;
  *   readonly rva?: number;
+ *   readonly signature?: Buffer;
  * }} ManagedPeFixtureMethod
  */
 /**
@@ -45,9 +46,41 @@ import { Buffer } from "node:buffer";
  *   readonly secondType?: { readonly name: string; readonly firstField: number };
  *   readonly typeName?: string;
  *   readonly typeNamespace?: string;
+ *   readonly typeRefs?: readonly { readonly name: string; readonly namespace: string }[];
+ *   readonly types?: readonly {
+ *     readonly name: string;
+ *     readonly namespace?: string;
+ *     readonly extendsRaw?: number;
+ *     readonly flags?: number;
+ *     readonly fieldList: number;
+ *     readonly methodList: number;
+ *   }[];
+ *   readonly memberRefs?: readonly {
+ *     readonly parentRaw: number;
+ *     readonly name: string;
+ *     readonly signature: Buffer;
+ *   }[];
+ *   readonly userStrings?: readonly string[];
+ *   readonly nestedClasses?: readonly (readonly [number, number])[];
  * }} ManagedPeFixtureOptions
  */
 /** A method whose metadata row has an RVA. @typedef {ManagedPeFixtureMethod & { readonly rva: number }} PlacedFixtureMethod */
+
+/** A 12-byte fat method header followed by the supplied IL bytes.
+ * @param {Buffer} il
+ * @param {{ headerFlags?: number, maxStack?: number, localVarSigToken?: number }} [options]
+ */
+export const fatMethodBody = (
+  il,
+  { headerFlags = 0x3003, maxStack = 8, localVarSigToken = 0 } = {},
+) => {
+  const header = Buffer.alloc(12);
+  header.writeUInt16LE(headerFlags, 0);
+  header.writeUInt16LE(maxStack, 2);
+  header.writeUInt32LE(il.length, 4);
+  header.writeUInt32LE(localVarSigToken, 8);
+  return Buffer.concat([header, il]);
+};
 
 const textEncoder = new TextEncoder();
 
@@ -61,10 +94,14 @@ const align4 = (value) => (value + 3) & ~3;
 /** @param {string} value */
 const cString = (value) => Buffer.from(`${value}\0`, "utf8");
 
-class StringHeap {
+export class StringHeap {
   /** @type {Buffer[]} */
   #chunks = [Buffer.from([0])];
   #size = 1;
+
+  get size() {
+    return this.#size;
+  }
 
   /** @param {string} value */
   add(value) {
@@ -117,7 +154,7 @@ const u32 = (value) => {
 };
 
 /** @param {Buffer} [mvid] */
-const guidHeap = (mvid = DEFAULT_MVID) => {
+export const guidHeap = (mvid = DEFAULT_MVID) => {
   if (mvid.length !== 16)
     throw new RangeError("Managed PE fixture MVID must be 16 bytes");
   return Buffer.from(mvid);
@@ -140,12 +177,19 @@ const typeRefRow = (name, namespace) =>
  * @param {number} fieldList
  * @param {number} methodList
  */
-const typeDefRow = (name, namespace, fieldList, methodList) =>
+const typeDefRow = (
+  name,
+  namespace,
+  fieldList,
+  methodList,
+  extendsRaw = (1 << 2) | 1,
+  flags = 0x0010_0001,
+) =>
   Buffer.concat([
-    u32(0x0010_0001),
+    u32(flags),
     u16(name),
     u16(namespace),
-    u16((1 << 2) | 1),
+    u16(extendsRaw),
     u16(fieldList),
     u16(methodList),
   ]);
@@ -187,8 +231,8 @@ const methodDefRow = ({
  * @param {number} name
  * @param {number} signature
  */
-const memberRefRow = (name, signature) =>
-  Buffer.concat([u16((1 << 3) | 1), u16(name), u16(signature)]);
+const memberRefRow = (name, signature, parentRaw = (1 << 3) | 1) =>
+  Buffer.concat([u16(parentRaw), u16(name), u16(signature)]);
 
 /** @param {number} name */
 const moduleRefRow = (name) => Buffer.concat([u16(name)]);
@@ -259,7 +303,7 @@ const fixedStringAttributeBlob = (value) => {
  * @param {number} size
  * @param {string} name
  */
-const metadataStreamHeader = (relativeOffset, size, name) => {
+export const metadataStreamHeader = (relativeOffset, size, name) => {
   const named = cString(name);
   const paddedName = Buffer.alloc(align4(named.length));
   named.copy(paddedName);
@@ -271,8 +315,9 @@ const metadataStreamHeader = (relativeOffset, size, name) => {
  * @param {Buffer} strings
  * @param {Buffer} guid
  * @param {Buffer} blob
+ * @param {Buffer} [userStrings] A #US heap; omitted, the root has four streams.
  */
-const metadataRoot = (tables, strings, guid, blob) => {
+const metadataRoot = (tables, strings, guid, blob, userStrings) => {
   const version = Buffer.from("v4.0.30319\0\0", "utf8");
   const header = Buffer.concat([
     u32(0x424a_5342),
@@ -282,13 +327,14 @@ const metadataRoot = (tables, strings, guid, blob) => {
     u32(version.length),
     version,
     u16(0),
-    u16(4),
+    u16(userStrings === undefined ? 4 : 5),
   ]);
   const streamHeaderSize =
     metadataStreamHeader(0, 0, "#~").length +
     metadataStreamHeader(0, 0, "#Strings").length +
     metadataStreamHeader(0, 0, "#GUID").length +
-    metadataStreamHeader(0, 0, "#Blob").length;
+    metadataStreamHeader(0, 0, "#Blob").length +
+    (userStrings === undefined ? 0 : metadataStreamHeader(0, 0, "#US").length);
   let offset = align4(header.length + streamHeaderSize);
   const tablesOffset = offset;
   offset = align4(offset + tables.length);
@@ -297,13 +343,23 @@ const metadataRoot = (tables, strings, guid, blob) => {
   const guidOffset = offset;
   offset = align4(offset + guid.length);
   const blobOffset = offset;
+  offset = align4(offset + blob.length);
+  const userStringsOffset = offset;
   const headers = Buffer.concat([
     metadataStreamHeader(tablesOffset, tables.length, "#~"),
     metadataStreamHeader(stringsOffset, strings.length, "#Strings"),
     metadataStreamHeader(guidOffset, guid.length, "#GUID"),
     metadataStreamHeader(blobOffset, blob.length, "#Blob"),
+    ...(userStrings === undefined
+      ? []
+      : [metadataStreamHeader(userStringsOffset, userStrings.length, "#US")]),
   ]);
-  const root = Buffer.alloc(align4(blobOffset + blob.length));
+  const root = Buffer.alloc(
+    userStrings === undefined
+      ? align4(blobOffset + blob.length)
+      : align4(userStringsOffset + userStrings.length),
+  );
+  userStrings?.copy(root, userStringsOffset);
   header.copy(root, 0);
   headers.copy(root, header.length);
   tables.copy(root, tablesOffset);
@@ -425,7 +481,10 @@ const buildManagedMetadata = (options, methods) => {
   const methodRows = namedMethods.map(({ method, name }) =>
     methodDefRow({
       name,
-      signature: methodSignature,
+      signature:
+        method.signature === undefined
+          ? methodSignature
+          : blobs.add(method.signature),
       rva: method.rva,
       flags: method.flags ?? 0x0016,
       implFlags: method.implFlags ?? 0,
@@ -435,32 +494,74 @@ const buildManagedMetadata = (options, methods) => {
   /** @type {Map<number, Buffer[]>} */
   const rows = new Map([
     [0, [moduleRow(moduleName)]],
-    [1, [typeRefRow(attributeName, attributeNamespace)]],
+    [
+      1,
+      [
+        typeRefRow(attributeName, attributeNamespace),
+        ...(options.typeRefs ?? []).map((reference) =>
+          typeRefRow(
+            strings.add(reference.name),
+            strings.add(reference.namespace),
+          ),
+        ),
+      ],
+    ],
     [
       2,
-      [
-        typeDefRow(typeName, typeNamespace, 1, 1),
-        ...(secondType === undefined
-          ? []
-          : [
-              typeDefRow(
-                strings.add(secondType.name),
-                typeNamespace,
-                secondType.firstField,
-                methods.length + 1,
-              ),
-            ]),
-      ],
+      options.types !== undefined
+        ? options.types.map((type) =>
+            typeDefRow(
+              strings.add(type.name),
+              strings.add(type.namespace ?? ""),
+              type.fieldList,
+              type.methodList,
+              type.extendsRaw ?? 0,
+              type.flags ?? 0x0010_0001,
+            ),
+          )
+        : [
+            typeDefRow(typeName, typeNamespace, 1, 1),
+            ...(secondType === undefined
+              ? []
+              : [
+                  typeDefRow(
+                    strings.add(secondType.name),
+                    typeNamespace,
+                    secondType.firstField,
+                    methods.length + 1,
+                  ),
+                ]),
+          ],
     ],
     [4, fieldRows],
     [6, methodRows],
-    [10, [memberRefRow(constructorName, constructorSignature)]],
+    [
+      10,
+      [
+        memberRefRow(constructorName, constructorSignature),
+        ...(options.memberRefs ?? []).map((reference) =>
+          memberRefRow(
+            strings.add(reference.name),
+            blobs.add(reference.signature),
+            reference.parentRaw,
+          ),
+        ),
+      ],
+    ],
     [12, [customAttributeRow(attributeBlob)]],
     [32, [assemblyRow(assemblyName)]],
     [35, referenceStringIndexes.map((name) => assemblyRefRow(name, tokenBlob))],
     [40, [manifestResourceRow(resourceName)]],
   ]);
   if (constantRows.length > 0) rows.set(11, constantRows);
+  // NestedClass rows: [nested TypeDef row, enclosing TypeDef row].
+  if (options.nestedClasses !== undefined)
+    rows.set(
+      41,
+      options.nestedClasses.map(([nested, enclosing]) =>
+        Buffer.concat([u16(nested), u16(enclosing)]),
+      ),
+    );
   if (pinvokeModuleName !== null)
     rows.set(26, [moduleRefRow(pinvokeModuleName)]);
   if (pinvokeImportName !== null)
@@ -477,9 +578,61 @@ const buildManagedMetadata = (options, methods) => {
     strings.toBuffer(),
     guidHeap(options.mvid),
     blobs.toBuffer(),
+    options.userStrings === undefined
+      ? undefined
+      : managedUserStringHeap(options.userStrings).heap,
   );
   if (options.corruptMetadataSignature === true) metadata.writeUInt32LE(0, 0);
   return metadata;
+};
+
+/**
+ * ECMA-335 II.24.2.4: the terminal byte is 1 when a UTF-16 unit has a
+ * non-zero high byte or a low byte in 0x01-0x08, 0x0E-0x1F, 0x27, 0x2D or 0x7F.
+ * @param {string} value
+ */
+const userStringTerminal = (value) => {
+  for (let index = 0; index < value.length; index += 1) {
+    const unit = value.charCodeAt(index);
+    if (
+      unit > 0xff ||
+      (unit >= 0x01 && unit <= 0x08) ||
+      (unit >= 0x0e && unit <= 0x1f) ||
+      unit === 0x27 ||
+      unit === 0x2d ||
+      unit === 0x7f
+    )
+      return 1;
+  }
+  return 0;
+};
+
+/**
+ * A #US heap holding `values` in order, with each literal's heap offset: an
+ * `ldstr` operand is `0x70000000 | offset`.
+ * @param {readonly string[]} values
+ * @param {0x7f | 0x3fff} maximumLength - Largest encoded length, including the terminal byte.
+ */
+export const managedUserStringHeap = (values, maximumLength = 0x7f) => {
+  /** @type {Buffer[]} */
+  const chunks = [Buffer.from([0])];
+  /** @type {number[]} */
+  const offsets = [];
+  let size = 1;
+  for (const value of values) {
+    const text = Buffer.from(value, "utf16le");
+    const length = text.length + 1;
+    if (length > maximumLength)
+      throw new RangeError("Managed PE fixture user string is too long");
+    const prefix =
+      length < 0x80
+        ? Buffer.from([length])
+        : Buffer.from([0x80 | (length >> 8), length & 0xff]);
+    offsets.push(size);
+    chunks.push(prefix, text, Buffer.from([userStringTerminal(value)]));
+    size += prefix.length + length;
+  }
+  return { heap: Buffer.concat(chunks), offsets };
 };
 
 /**

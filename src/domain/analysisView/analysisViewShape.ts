@@ -1,6 +1,20 @@
 import { z } from "zod";
 import { prefixedDigestSchema } from "../digests.js";
 
+/** Keep complete delivery optional at discriminator dispatch, before its default. */
+export const completeDelivery = () => ({
+  detail: z.literal("complete").optional().default("complete"),
+  view: z.never().exactOptional(),
+});
+
+export const summaryDelivery = <View extends z.ZodType>(view: View) => ({
+  detail: z.literal("summary"),
+  view: view.exactOptional(),
+});
+
+export const indexedValueRowSchema = <Value extends z.ZodType>(value: Value) =>
+  z.strictObject({ source_index: z.int().nonnegative(), value });
+
 export const summaryViewSchema = z.strictObject({ kind: z.literal("summary") });
 export const facetViewSchema = z.strictObject({
   kind: z.literal("facet"),
