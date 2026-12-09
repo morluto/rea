@@ -2,8 +2,9 @@ import { writeElfFixturePrefix } from "./ElfHeader.fixture.js";
 import { alignTo } from "../../domain/elfRecords.fixture.js";
 import {
   write16,
-  write64,
+  writeSleb,
   writeWrapped32 as write32,
+  writeWrappedWord as writeWord,
 } from "../BinaryInteger.fixture.js";
 /** Hand-assembled ELF images with .eh_frame CIE/FDE records and .eh_frame_hdr. */
 
@@ -241,33 +242,13 @@ class Writer {
   }
 
   sleb(value: number): void {
-    let rest = value;
-    let more = true;
-    while (more) {
-      let byte = rest & 0x7f;
-      rest >>= 7;
-      const sign = (byte & 0x40) !== 0;
-      if ((rest === 0 && !sign) || (rest === -1 && sign)) more = false;
-      else byte |= 0x80;
-      this.u8(byte);
-    }
+    writeSleb(value, (byte) => this.u8(byte));
   }
 
   finish(): Buffer {
     return Buffer.from(this.#buf.subarray(0, this.#len));
   }
 }
-
-const writeWord = (
-  bytes: Buffer,
-  offset: number,
-  value: number,
-  bits: 32 | 64,
-  little: boolean,
-): void => {
-  if (bits === 64) write64(bytes, offset, value, little);
-  else write32(bytes, offset, value, little);
-};
 
 interface BuiltFrame {
   readonly bytes: Buffer;
