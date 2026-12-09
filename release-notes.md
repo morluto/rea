@@ -1553,6 +1553,7 @@
 * share Ghidra verifier project snapshots ([#18213](https://github.com/morluto/rea/issues/18213)) ([da3d738](https://github.com/morluto/rea/commit/da3d738a94b22990f782f95dac50a205a732ec44))
 * share Go metadata page construction ([#17922](https://github.com/morluto/rea/issues/17922)) ([80c8739](https://github.com/morluto/rea/commit/80c873971fda03b484615b14ff15e52b084293ef))
 * share GPU view field matching ([#17675](https://github.com/morluto/rea/issues/17675)) ([525e8a0](https://github.com/morluto/rea/commit/525e8a09d7334f9b4457411c279df7b409e42067))
+* share graph ordering diagnostics ([#18359](https://github.com/morluto/rea/issues/18359)) ([bf403ab](https://github.com/morluto/rea/commit/bf403abbaf2513afbb81b33762d9eae0a9513e26))
 * share grouping by known comparison keys ([#18155](https://github.com/morluto/rea/issues/18155)) ([e15097e](https://github.com/morluto/rea/commit/e15097e0bf49ad7e105788ba7e0e3177186ca2c3))
 * share handheld ROM hex formatting ([#17935](https://github.com/morluto/rea/issues/17935)) ([8e7ba25](https://github.com/morluto/rea/commit/8e7ba2599e16d7d635f4aa60cac03b2ee83538e8))
 * share Hopper image rejection construction ([#17972](https://github.com/morluto/rea/issues/17972)) ([02ab427](https://github.com/morluto/rea/commit/02ab42739a18cb7da146bee51b2e6b4ee5e127cc))
