@@ -1,5 +1,6 @@
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { appendToMapList } from "../appendToMapList.js";
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import {
   analysisViewInputError,
   invalidAnalysisView,
@@ -217,11 +218,16 @@ export const projectBinaryLayoutView = (
       ...shared,
     });
   }
-  const page = {
-    rows: rows.slice(view.offset, view.offset + view.limit),
-    total: rows.length,
-  };
-  return selectedReportView(shared, view, {}, page);
+  const base = { kind: "page" as const, view, ...shared };
+  type Row = (typeof rows)[number];
+  const page = selectViewPageWithSingleRowFallback<Row, Row>(
+    rows,
+    view,
+    { matches: undefined, project: (row) => row },
+    base,
+    `binary layout ${view.collection}`,
+  );
+  return ok({ ...base, ...page });
 };
 
 const selectLayoutItem = (
