@@ -95,6 +95,7 @@ export type GhidraProjectionLimits = Pick<
   | "ghidraDecompileTimeoutSeconds"
   | "ghidraExistingProject"
   | "ghidraDisabledAnalyzers"
+  | "ghidraAnalyzerOptions"
 >;
 
 /** Projection inputs: live configured limits and the program passed to `-process`. */
@@ -751,6 +752,8 @@ const configuredPreScriptSetting = (
   switch (setting) {
     case "REA_GHIDRA_DISABLED_ANALYZERS":
       return limits.ghidraDisabledAnalyzers !== undefined;
+    case "REA_GHIDRA_ANALYZER_OPTIONS":
+      return limits.ghidraAnalyzerOptions !== undefined;
   }
 };
 
