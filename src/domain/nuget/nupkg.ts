@@ -187,8 +187,9 @@ export const nugetNupkgSchema = z.strictObject({
     })
     .nullable(),
   coverage: z.strictObject({
-    // Unknown when the central directory leaves member-region bytes
-    // unaccounted for: local entries it omits may exist there.
+    // Partial when no .nuspec metadata was decoded. Unknown when the central
+    // directory leaves member-region bytes unaccounted for: local entries it
+    // omits may exist there.
     status: coverageStatusSchema,
     entries: uint,
     examined_nuspec_bytes: uint,

@@ -481,6 +481,7 @@ it("inventories a package with no vsixmanifest and leaves vsix identity unknown"
   expect(report.contents.some((entry) => entry.kind === "package_json")).toBe(
     true,
   );
+  expect(report.coverage.status).toBe("partial");
   expect(report.limitations).toContain(VSIX_LIMITATIONS.noVsixmanifest);
   expect(report.extension_dependencies).toEqual({
     vsixmanifest: null,
@@ -525,6 +526,7 @@ it.each([
           },
     );
     expect(report.identity_disagreements).toEqual([]);
+    expect(report.coverage.status).toBe("complete");
   },
 );
 
@@ -562,6 +564,7 @@ it("inventories a package whose vsixmanifest is not well-formed XML", async () =
   expect(report.vsix_identity).toBeNull();
   expect(report.vsixmanifest?.path).toBe("extension.vsixmanifest");
   expect(report.package_identity?.name).toBe("hello");
+  expect(report.coverage.status).toBe("partial");
   expect(report.limitations).toContain(VSIX_LIMITATIONS.malformedVsixmanifest);
   expect(report.extension_dependencies.vsixmanifest).toBeNull();
   expect(report.extension_dependencies.disagreement).toBe(false);
@@ -575,6 +578,7 @@ it("inventories a package whose package.json is not well-formed JSON", async () 
   expect(report.package_identity).toBeNull();
   expect(report.package_json?.path).toBe("extension/package.json");
   expect(report.vsix_identity?.id).toBe("demo.hello");
+  expect(report.coverage.status).toBe("partial");
   expect(report.limitations).toContain(VSIX_LIMITATIONS.malformedPackageJson);
   expect(report.extension_dependencies.package_json).toBeNull();
   expect(report.extension_dependencies.disagreement).toBe(false);
@@ -596,7 +600,7 @@ it("counts selected manifest bytes even when text decoding fails", async () => {
   ).toMatchObject({
     vsixmanifest: { path: "extension.vsixmanifest", bytes: 1 },
     package_json: { path: "extension/package.json", bytes: 2 },
-    coverage: { examined_manifest_bytes: 3 },
+    coverage: { status: "partial", examined_manifest_bytes: 3 },
   });
 });
 
@@ -623,6 +627,7 @@ it("does not decode duplicate vsixmanifest members as identity", async () => {
   expect(report.vsix_identity).toBeNull();
   expect(report.vsixmanifest).toBeNull();
   expect(report.duplicate_paths).toContain("extension.vsixmanifest");
+  expect(report.coverage.status).toBe("partial");
   expect(report.limitations).toContain(
     VSIX_LIMITATIONS.duplicatePath("extension.vsixmanifest"),
   );
@@ -635,8 +640,22 @@ it("rejects a vsixmanifest document type without decoding identity", async () =>
   });
   const report = await parseFixtureReport(bytes);
   expect(report.vsix_identity).toBeNull();
+  expect(report.coverage.status).toBe("partial");
   expect(report.limitations).toContain(
     "The selected extension.vsixmanifest declares a document type, which is unsupported.",
+  );
+});
+
+it("reports partial coverage when the vsixmanifest root is not PackageManifest", async () => {
+  const bytes = await vsixPackageFixture({
+    vsixmanifest: `<Manifest><Metadata><Identity Id="demo.hello" Version="1.2.3" Publisher="demo" /></Metadata></Manifest>`,
+  });
+  const report = await parseFixtureReport(bytes);
+  expect(report.vsix_identity).toBeNull();
+  expect(report.package_identity?.name).toBe("hello");
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations).toContain(
+    "The selected extension.vsixmanifest root element is not PackageManifest.",
   );
 });
 
@@ -1195,6 +1214,7 @@ it("does not select a package.json whose path differs only in case", async () =>
   expect(report.package_json).toBeNull();
   expect(report.package_identity).toBeNull();
   expect(report.duplicate_paths).toEqual([]);
+  expect(report.coverage.status).toBe("partial");
   expect(report.limitations).toContain(VSIX_LIMITATIONS.noPackageJson);
   expect(report.limitations).toContain(
     VSIX_LIMITATIONS.manifestCaseOnlyMatch(
