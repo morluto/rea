@@ -24,22 +24,9 @@ import {
 } from "../../../src/application/InventoryProjectionEvidence.js";
 import { androidApplicationProjectionResultSchema } from "../../../src/domain/android/androidApplication.js";
 import { appleApplicationProjectionResultSchema } from "../../../src/domain/apple/appleApplication.js";
-import { HERMES_BYTECODE_MAGIC } from "../../../src/domain/javascript/hermesBytecode.js";
+import { hermesBytecodeFixture } from "../../fixtures/hermesBytecode.js";
 
-/** The Hermes magic, a version word, then bytes that are not valid UTF-8. */
-const hermesBytecode = () =>
-  new Uint8ArrayReader(
-    Uint8Array.from([
-      ...HERMES_BYTECODE_MAGIC,
-      0x60,
-      0,
-      0,
-      0,
-      0xff,
-      0xfe,
-      0x80,
-    ]),
-  );
+const hermesBytecode = () => new Uint8ArrayReader(hermesBytecodeFixture());
 
 const writePackage = async (
   name: string,

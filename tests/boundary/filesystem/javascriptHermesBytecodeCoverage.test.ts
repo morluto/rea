@@ -3,19 +3,11 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { scanArtifactInventory } from "../../fixtures/artifactInventory.js";
+import { hermesBytecodeFixture } from "../../fixtures/hermesBytecode.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { hermesBytecodeLimitation } from "../../../src/domain/javascript/javascriptArtifactFiles.js";
-import { HERMES_BYTECODE_MAGIC } from "../../../src/domain/javascript/hermesBytecode.js";
-
-/** The Hermes magic, a version word, then bytes that are not valid UTF-8. */
-const hermesBytecode = (): Buffer =>
-  Buffer.concat([
-    HERMES_BYTECODE_MAGIC,
-    Buffer.from([0x60, 0x00, 0x00, 0x00]),
-    Buffer.from([0xff, 0xfe, 0x80, 0x81, 0x00, 0x9f]),
-  ]);
 
 const analyze = async (root: string) => {
   const analyzed = await analyzeJavaScriptApplication({ input_path: root });
@@ -48,7 +40,7 @@ it.each([
     const root = await createTestTempDirectory("rea-js-hermes-");
     await mkdir(join(root, "assets"));
     await writeFile(join(root, "index.js"), "export const answer = 42;");
-    await writeFile(join(root, path), hermesBytecode());
+    await writeFile(join(root, path), hermesBytecodeFixture());
 
     const inventory = await scanArtifactInventory(root);
     expect(
