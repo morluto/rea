@@ -114,6 +114,10 @@ it("executes reconstruct_procedure_hardware_interactions through the advertised 
       parsed.peripheralBlocks.map((block) => block.socPeripheralName),
     ).toEqual(expect.arrayContaining(["CUSTOM_UART", "RCC"]));
     expect(harness.calls).toEqual(["procedure_references"]);
+    expect(parsed.producingSource?.evidenceId).toMatch(/^ev_[0-9a-f]{64}$/);
+    expect(
+      harness.session.evidenceById(parsed.producingSource!.evidenceId!),
+    ).toBeDefined();
     expect(harness.session.evidenceById(evidence.evidence_id)).toEqual(
       evidence,
     );

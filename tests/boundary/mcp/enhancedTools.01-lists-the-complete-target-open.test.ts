@@ -481,11 +481,14 @@ describe("enhanced MCP tools", () => {
       layout_status: "address",
     });
     expect(JSON.stringify(results[14])).not.toContain("pseudo:");
+    // A fixed adapter has no session to retain source Evidence for the reconstruction.
     expect(results[15]).toMatchObject({
-      procedure: "0x1",
-      architecture: "cortex-m",
-      platform: "stm32f4",
-      mmioAccessCount: 1,
+      error: {
+        code: "capability_unavailable",
+        details: {
+          operation: "reconstruct_procedure_hardware_interactions",
+        },
+      },
     });
   });
 });
