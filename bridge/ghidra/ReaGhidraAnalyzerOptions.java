@@ -42,6 +42,9 @@ public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
     private static final String FORMAT = "rea-ghidra-analyzer-options-v1";
     private static final Pattern DECIMAL = Pattern.compile("-?[0-9]+");
     private static final int ENUM_NAMES_SHOWN = 32;
+    // A refusal is one console line that REA classifies only up to 4096
+    // characters; the value is escaped again inside the marker's JSON.
+    private static final int VALUE_CHARACTERS_SHOWN = 120;
 
     private record Entry(String analyzer, String option, JsonElement value) {
         String path() {
@@ -183,7 +186,7 @@ public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
             // Falls through to the type mismatch below.
         }
         throw rejected("sets " + entry.label() + ", an option of type " + type.name() + ", to " +
-            value + ", which does not fit that type");
+            shown(value) + ", which does not fit that type");
     }
 
     private static Object enumConstant(Entry entry, JsonPrimitive value, Options options) {
@@ -202,7 +205,7 @@ public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
         for (int index = 0; index < constants.length && index < ENUM_NAMES_SHOWN; index++) {
             names.add(((Enum<?>) constants[index]).name());
         }
-        throw rejected("sets " + entry.label() + ", an option of type ENUM_TYPE, to " + value +
+        throw rejected("sets " + entry.label() + ", an option of type ENUM_TYPE, to " + shown(value) +
             "; use one of " + String.join(", ", names) +
             (constants.length > ENUM_NAMES_SHOWN ? ", ..." : ""));
     }
@@ -221,6 +224,14 @@ public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
             case ENUM_TYPE -> options.setEnum(path, (Enum) value);
             default -> throw new IllegalStateException("unreachable option type " + option.type());
         }
+    }
+
+    /** The value as JSON, shortened so the refusal stays one classifiable line. */
+    private static String shown(JsonPrimitive value) {
+        String json = value.toString();
+        return json.length() <= VALUE_CHARACTERS_SHOWN
+            ? json
+            : json.substring(0, VALUE_CHARACTERS_SHOWN) + "... (" + json.length() + " characters)";
     }
 
     /** REA classifies this marker as a configuration error naming the setting. */
