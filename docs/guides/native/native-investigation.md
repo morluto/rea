@@ -832,8 +832,9 @@ sessions resolve relative selections from the bundle root with the same path
 semantics as executable sessions; the reported source path retains those
 selected segments. `source_sha256` identifies the stable bytes used for
 classification, decoding, and any native conversion. In an executable session the
-Evidence subject remains the open program, the same binding as other
-bundle-resource observations. A resource-only session keeps a null subject.
+Evidence subject names the plist that was read: its `source_path`,
+`source_sha256`, and format `plist`, not the open program. A resource-only
+session keeps a null subject.
 For either bundle session, the selected plist must resolve inside the opened
 bundle. Use `rea inspect-plist <path>` or open the plist itself in MCP when
 it resides outside the bundle.
