@@ -171,32 +171,20 @@ const summarizeSvdBindings = (
   activeIrqNumbers: readonly number[],
 ) => {
   const { svdSupplied: supplied, svdMap } = options;
-  if (!supplied) {
-    return {
-      supplied: false,
-      mapped_irq_count: 0,
-      ambiguous_irq_count: 0,
-      unmapped_active_irq_count: activeIrqNumbers.length,
-    };
-  }
-  // not-an-allowance: summary tallies over decoded vector entries
-  let mapped = 0;
-  // not-an-allowance: summary tallies over decoded vector entries
-  let ambiguous = 0;
-  // not-an-allowance: summary tallies over decoded vector entries
-  let unmapped = 0;
+  const summary = {
+    supplied,
+    mapped_irq_count: 0,
+    ambiguous_irq_count: 0,
+    unmapped_active_irq_count: supplied ? 0 : activeIrqNumbers.length,
+  };
+  if (!supplied) return summary;
   for (const irq of activeIrqNumbers) {
     const hit = svdMap.get(irq);
-    if (hit === undefined) unmapped += 1;
-    else if (hit.primaryName !== null) mapped += 1;
-    else ambiguous += 1;
+    if (hit === undefined) summary.unmapped_active_irq_count += 1;
+    else if (hit.primaryName !== null) summary.mapped_irq_count += 1;
+    else summary.ambiguous_irq_count += 1;
   }
-  return {
-    supplied: true,
-    mapped_irq_count: mapped,
-    ambiguous_irq_count: ambiguous,
-    unmapped_active_irq_count: unmapped,
-  };
+  return summary;
 };
 
 export interface ParseFirmwareVectorTableOptions {
