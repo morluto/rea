@@ -54,6 +54,8 @@ import {
 } from "./megaDriveRom.fixture.js";
 import { N64_MAX_ROM_BYTES } from "./n64Rom.js";
 import { n64RomImage } from "./n64Rom.fixture.js";
+import { luaBytecodeChunk } from "./luaBytecode.fixture.js";
+import { LUA_BYTECODE_RECOGNITION_BYTES } from "./luaBytecode.js";
 
 /** A classic iNES header declaring one 16 KiB PRG bank, with no bank bytes. */
 const headerOnlyInes = (): Buffer => {
@@ -131,6 +133,20 @@ it.each([
     reason: row.reason,
     index: expect.any(Number),
   });
+});
+
+it("recognizes a Lua precompiled chunk from its signature", () => {
+  for (const version of ["5.1", "5.2", "5.3", "5.4"] as const)
+    expect(recognize(luaBytecodeChunk({ version }))).toMatchObject(
+      recognizedFormat("lua-bytecode"),
+    );
+  const chunk = luaBytecodeChunk({ version: "5.4" });
+  expect(
+    recognize(chunk.subarray(0, LUA_BYTECODE_RECOGNITION_BYTES)),
+  ).toMatchObject(recognizedFormat("lua-bytecode"));
+  expect(
+    recognize(chunk.subarray(0, LUA_BYTECODE_RECOGNITION_BYTES - 1)),
+  ).not.toMatchObject(recognizedFormat("lua-bytecode"));
 });
 
 it("recognizes a Nintendo 64 ROM in every byte order", () => {

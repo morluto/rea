@@ -393,6 +393,7 @@ export const projectArtifactInventoryView = (
     inventory.manifest.root_format === "game-boy-rom" ||
     inventory.manifest.root_format === "gba-rom" ||
     inventory.manifest.root_format === "nds" ||
+    inventory.manifest.root_format === "lua-bytecode" ||
     inventory.manifest.root_format === "mega-drive-rom" ||
     inventory.manifest.root_format === "n64-rom" ||
     inventory.manifest.root_format === "psx-exe" ||

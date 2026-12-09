@@ -33,7 +33,12 @@ export const importManagedReconstructionExecution = (
     rawInput,
     managedReconstructionImportRequestSchema,
     lookup,
-    options,
+    {
+      ...options,
+      // A detail-summary receipt is inspect_analysis_view Evidence; its
+      // parent_evidence_id is the inspect_managed_members record to lock.
+      completeProducers: ["inspect_managed_members"],
+    },
   );
   if (!request.ok) return request;
   const resolved = resolveManagedReconstructionImport(request.value.input);

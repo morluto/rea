@@ -623,6 +623,17 @@ rea extract-artifact ./game.z64 --json
 See [Nintendo 64 ROMs](../guides/firmware/n64-roms.md) for byte order, the
 cartridge header, the CIC variant, the CRC pair and the fixed 64 MiB ceiling.
 
+Inventory and extract a Lua precompiled chunk (`luac` output for Lua 5.1 to
+5.4). Each function prototype's instruction array is one member:
+
+```sh
+rea inspect-artifact ./game.luac --detail summary --json
+rea extract-artifact ./game.luac --json
+```
+
+See [Lua precompiled chunks](../guides/artifacts/lua-bytecode.md) for header
+facts, member paths, limitations and the fixed ceilings.
+
 Inventory and extract a PlayStation executable (PS-X EXE):
 
 ```sh
