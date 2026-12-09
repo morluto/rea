@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
-import { BINARY_GUID_BYTES, formatBinaryGuid } from "./binaryGuid.js";
+import { formatBinaryGuid } from "./binaryGuid.js";
 
 describe("binaryGuid", () => {
   const sampleBytes = Uint8Array.from([
@@ -22,10 +22,6 @@ describe("binaryGuid", () => {
     0xcd,
     0xef, // node
   ]);
-
-  it("exports the 16-byte GUID size constant", () => {
-    expect(BINARY_GUID_BYTES).toBe(16);
-  });
 
   it("formats little-endian numeric fields while keeping clockSeq and node in source order", () => {
     const reader = BinaryReader.fromView(sampleBytes, true, "test");
@@ -71,12 +67,23 @@ describe("binaryGuid", () => {
     );
   });
 
-  it("throws BinaryFormatFailure when fewer than 16 bytes remain from offset", () => {
-    const truncated = BinaryReader.fromView(
-      sampleBytes.subarray(0, 15),
-      true,
-      "test",
-    );
-    expect(() => formatBinaryGuid(truncated, 0)).toThrow(BinaryFormatFailure);
-  });
+  it.each([0, 4])(
+    "rejects a truncated GUID at offset %i with structured location facts",
+    (offset) => {
+      const truncated = BinaryReader.fromView(
+        Buffer.concat([Buffer.alloc(offset), sampleBytes.subarray(0, 15)]),
+        true,
+        "test",
+      );
+      try {
+        formatBinaryGuid(truncated, offset);
+        throw new Error("Expected a truncated GUID failure");
+      } catch (error) {
+        expect(error).toBeInstanceOf(BinaryFormatFailure);
+        expect(error).toMatchObject({
+          failure: { kind: "truncated", format: "test", field: "GUID", offset },
+        });
+      }
+    },
+  );
 });
