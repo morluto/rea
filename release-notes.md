@@ -1704,6 +1704,7 @@
 * **tests:** share Python marshal scalar fixtures ([#18322](https://github.com/morluto/rea/issues/18322)) ([161963d](https://github.com/morluto/rea/commit/161963d0ebd9e380450c3cc47244b5ef50c870b0))
 * **tests:** share RIFF fixture writers ([#18312](https://github.com/morluto/rea/issues/18312)) ([3c8a1aa](https://github.com/morluto/rea/commit/3c8a1aad432087c41e45e4f0dbfc4d9aa2e69c6a))
 * **tests:** share screenshot PNG fixture framing ([#18315](https://github.com/morluto/rea/issues/18315)) ([3c627a6](https://github.com/morluto/rea/commit/3c627a6ee6dfd09b7f3647bbb565cf92bc251310))
+* **tests:** share the plist decoder invariant mock ([#18331](https://github.com/morluto/rea/issues/18331)) ([e1a3a85](https://github.com/morluto/rea/commit/e1a3a85ce1ea1d611c700ec818b27b032e629449))
 * **tests:** share the SQLite fixture writer ([#18319](https://github.com/morluto/rea/issues/18319)) ([ad6c642](https://github.com/morluto/rea/commit/ad6c6428303b1cac774a404f7b6f4260bdf83ba9))
 * **text:** share unpaired surrogate checks ([#15770](https://github.com/morluto/rea/issues/15770)) ([8f8a853](https://github.com/morluto/rea/commit/8f8a8539fc066a3d7f330ea2658171b455fa303b))
 * **tooling:** collect module boundary facts in one pass ([#16111](https://github.com/morluto/rea/issues/16111)) ([6877531](https://github.com/morluto/rea/commit/6877531eae47a350a6a8548c5ba2071608f6d3a1))
