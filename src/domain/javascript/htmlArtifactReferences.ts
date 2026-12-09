@@ -113,29 +113,28 @@ const scriptAttributes = (node: DefaultTreeAdapterTypes.Element) => {
   };
 };
 
-/**
- * The first base href in source order applies only to scripts after it in
- * the source. An unlocated script keeps the old document-wide reading.
- */
+interface LocatedBaseHref {
+  readonly href: string;
+  readonly startOffset: number;
+}
+
+/** First base in document order that the parser had reached at this offset. */
 const baseHrefForScript = (
-  firstBase:
-    | { readonly href: string; readonly startOffset: number }
-    | undefined,
-  startOffset: number | null,
+  bases: readonly LocatedBaseHref[],
+  scriptOffset: number,
 ): string | null => {
-  if (firstBase === undefined) return null;
-  if (startOffset === null) return firstBase.href;
-  return firstBase.startOffset < startOffset ? firstBase.href : null;
+  // The retained bases have decreasing source offsets in document order.
+  let low = 0;
+  let high = bases.length;
+  while (low < high) {
+    const middle = low + Math.floor((high - low) / 2);
+    if (bases[middle]!.startOffset < scriptOffset) high = middle;
+    else low = middle + 1;
+  }
+  return bases[low]?.href ?? null;
 };
 
-/**
- * Extract inert HTML script references, inline JavaScript bodies, and the
- * base href in effect at each script. A base tag applies only to scripts
- * that follow it in the source: the parser may move a base element into the
- * head, so document order cannot be trusted and source offsets order the
- * elements as the parser saw them. Only the first base href in source order
- * ever takes effect.
- */
+/** Extract script references with the base href in effect when each was parsed. */
 export const htmlArtifactReferences = (
   text: string,
 ): {
@@ -147,13 +146,12 @@ export const htmlArtifactReferences = (
   const pending: DefaultTreeAdapterTypes.Node[] = [
     parse(text, { sourceCodeLocationInfo: true }),
   ];
-  const scripts: (HtmlScriptReference & {
-    /** Start-tag offset in the source, or null when unlocated. */
-    readonly startOffset: number | null;
+  const scripts: (Omit<HtmlScriptReference, "baseHref"> & {
+    readonly startOffset: number;
   })[] = [];
   const inlineScripts: HtmlInlineScript[] = [];
   let inlineScriptCount = 0;
-  const bases: { readonly href: string; readonly startOffset: number }[] = [];
+  const bases: LocatedBaseHref[] = [];
   while (pending.length > 0) {
     const node = pending.pop();
     if (node === undefined) continue;
@@ -168,7 +166,14 @@ export const htmlArtifactReferences = (
       ) {
         const href = node.attrs.find(({ name }) => name === "href");
         const startOffset = node.sourceCodeLocation?.startTag?.startOffset;
-        if (href !== undefined && startOffset !== undefined)
+        // A later base in tree order can only have been active if the parser
+        // encountered it before every earlier base (e.g. table foster parenting).
+        const earliest = bases.at(-1);
+        if (
+          href !== undefined &&
+          startOffset !== undefined &&
+          (earliest === undefined || startOffset < earliest.startOffset)
+        )
           bases.push({ href: href.value, startOffset });
       }
       if (node.tagName === "script") {
@@ -178,13 +183,11 @@ export const htmlArtifactReferences = (
           scripts.push({
             scriptPath: src.value,
             scriptType,
-            // Filled in below, once every base tag has been seen.
-            baseHref: null,
             location: {
               start: sourcePoint(location.startLine, location.startCol),
               end: sourcePoint(location.endLine, location.endCol),
             },
-            startOffset: location.startOffset ?? null,
+            startOffset: location.startOffset,
           });
         }
         const inline = src === undefined ? inlineScriptBody(node) : undefined;
@@ -201,11 +204,10 @@ export const htmlArtifactReferences = (
       for (const child of node.childNodes.toReversed()) pending.push(child);
     }
   }
-  const firstBase = bases.toSorted((a, b) => a.startOffset - b.startOffset)[0];
   return {
     scripts: scripts.map(({ startOffset, ...script }) => ({
       ...script,
-      baseHref: baseHrefForScript(firstBase, startOffset),
+      baseHref: baseHrefForScript(bases, startOffset),
     })),
     inlineScripts,
     inlineScriptCount,

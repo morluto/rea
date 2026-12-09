@@ -101,6 +101,22 @@ it.each([
   },
 );
 
+it("uses the first base in the tree when the parser prepares each script", () => {
+  // Table foster parenting puts the later base before the table in the DOM.
+  const html =
+    '<table><tr><td><base href="a/"><script src="one.js"></script></td></tr>' +
+    '<base href="b/"></table><script src="two.js"></script>';
+  expect(
+    htmlArtifactReferences(html).scripts.map(({ scriptPath, baseHref }) => [
+      scriptPath,
+      baseHref,
+    ]),
+  ).toEqual([
+    ["one.js", "a/"],
+    ["two.js", "b/"],
+  ]);
+});
+
 it.each([
   ['<base data-href="decoy/"><base href=actual/>', "actual/"],
   ['<base href="actual&#47;" href="decoy/"><base href="later/">', "actual/"],
