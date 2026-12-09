@@ -37,7 +37,8 @@ const region = (
   role: MediaAssetRegion["role"],
   offset: number,
   length: number,
-): MediaAssetRegion => ({ path, role, index: 0, offset, length });
+  index = 0,
+): MediaAssetRegion => ({ path, role, index, offset, length });
 
 /**
  * Admit one more listed region against `artifact_limits.media_asset.
@@ -555,7 +556,8 @@ export const riffXma2Layout = async (
   const declaredEnd = 8 + riffDeclaredSize;
   const containerEnd = Math.min(fileSize, declaredEnd);
   const chunks: RiffXma2Metadata["chunks"] = [];
-  const completeChunks: RiffXma2Metadata["chunks"] = [];
+  const regions: MediaAssetRegion[] = [];
+  let laterFmt = 0;
   let at = 12;
   let incompleteFraming = false;
   const limitations: string[] = [];
@@ -571,18 +573,8 @@ export const riffXma2Layout = async (
     const dataAt = at + 8;
     const payloadEnd = dataAt + size;
     const alignedEnd = payloadEnd + (size & 1);
-    const chunk = { id, offset: dataAt, length: size };
-    chunks.push(chunk);
-    if (payloadEnd <= containerEnd && alignedEnd > containerEnd) {
-      // Writers commonly omit the pad byte after an odd-sized final chunk.
-      // The chunk's own bytes are all present, so it stays listed.
-      completeChunks.push(chunk);
-      limitations.push(
-        `RIFF chunk ${chunkLabel(id)} at offset ${String(at)} has an odd size and ends at the RIFF form end ${String(containerEnd)} without its pad byte.`,
-      );
-      at = payloadEnd;
-      break;
-    }
+    if (chunks.length > 0 && id === "fmt ") laterFmt++;
+    chunks.push({ id, offset: dataAt, length: size });
     if (payloadEnd > containerEnd) {
       incompleteFraming = true;
       limitations.push(
@@ -590,7 +582,18 @@ export const riffXma2Layout = async (
       );
       break;
     }
-    completeChunks.push(chunk);
+    const index = regions.length;
+    const path = `chunks/${String(index)}.${chunkFileSuffix(id)}`;
+    regions.push(region(path, "riff-chunk", dataAt, size, index));
+    if (alignedEnd > containerEnd) {
+      // Writers commonly omit the pad byte after an odd-sized final chunk.
+      // The chunk's own bytes are all present, so it stays listed.
+      limitations.push(
+        `RIFF chunk ${chunkLabel(id)} at offset ${String(at)} has an odd size and ends at the RIFF form end ${String(containerEnd)} without its pad byte.`,
+      );
+      at = payloadEnd;
+      break;
+    }
     at = alignedEnd;
   }
   if (at < containerEnd && at + 8 > containerEnd) {
@@ -605,10 +608,9 @@ export const riffXma2Layout = async (
   const fmt = chunks[0];
   if (fmt?.id !== "fmt ")
     throw malformed("riff-xma2", "the first WAVE chunk is not fmt", 12);
-  const laterFmt = chunks.slice(1).filter((chunk) => chunk.id === "fmt ");
-  if (laterFmt.length > 0)
+  if (laterFmt > 0)
     limitations.push(
-      `${String(laterFmt.length)} further fmt chunk(s) follow the first; only the first was interpreted.`,
+      `${String(laterFmt)} further fmt chunk(s) follow the first; only the first was interpreted.`,
     );
   const fmtRead = Math.min(fmt.length, XMA2_FMT_READ_BYTES);
   const fmtCutOff = () =>
@@ -673,13 +675,6 @@ export const riffXma2Layout = async (
       }
     : null;
 
-  const regions: MediaAssetRegion[] = completeChunks.map((chunk, index) => ({
-    path: `chunks/${String(index)}.${chunkFileSuffix(chunk.id)}`,
-    role: "riff-chunk" as const,
-    index,
-    offset: chunk.offset,
-    length: chunk.length,
-  }));
   const fitted = fitRegions("riff-xma2", regions, fileSize, declaredEnd);
   const allLimitations = [...limitations, ...fitted.limitations];
   const extent: AssetExtent = incompleteFraming ? "truncated" : fitted.extent;
