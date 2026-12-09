@@ -108,11 +108,18 @@ export const pushDispatchCoverage = (input: {
       ? [`class_list_slots_unresolved: ${String(classList.unresolved)}`]
       : []),
   ];
-  // Classes read only through unresolved slots are counted as unresolved.
+  // Classes read only through unresolved slots are counted as unresolved,
+  // and a listed object whose role is unknown is not counted as a class.
   let listedClasses = 0;
-  for (const { is_meta_class, list_membership } of result.objc_classes)
+  let listedRolesUnknown = 0;
+  for (const { is_meta_class, list_membership } of result.objc_classes) {
     if (is_meta_class === false && list_membership !== "unresolved")
       listedClasses++;
+    if (is_meta_class === null && list_membership === "established")
+      listedRolesUnknown++;
+  }
+  if (listedRolesUnknown > 0)
+    classListReasons.push(`class_roles_unknown: ${String(listedRolesUnknown)}`);
   result.coverage.push({
     facet: "objc_class_list",
     status: classListReasons.length > 0 ? "partial" : "complete",

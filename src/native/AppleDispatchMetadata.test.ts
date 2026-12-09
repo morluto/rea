@@ -4224,7 +4224,7 @@ describe("Objective-C class-list slots", () => {
       ...objcDispatchSourceReaders,
     };
     const result = emptyObjcDispatchResult();
-    decodeObjcDispatchFacets({
+    const decoded = decodeObjcDispatchFacets({
       sections: [
         {
           name: list,
@@ -4247,6 +4247,45 @@ describe("Objective-C class-list slots", () => {
       relativePointerBudget: createDispatchRecordBudget(10),
       maxListSlots: 10,
       result,
+    });
+    pushDispatchCoverage({
+      result,
+      failures: decoded.failures,
+      categoryIssues: decoded.categoryIssues,
+      examined: decoded.examined,
+      categoriesExamined: decoded.categoriesExamined,
+      categoryProtocolDiscovery: decoded.categoryProtocolDiscovery,
+      maxRecords: 10,
+      families: {
+        objcClassObjects: { truncated: false },
+        objcMembers: { truncated: false },
+        objcCategories: { truncated: false },
+        relativePointers: { truncated: false },
+        swiftConformances: { truncated: false },
+        swiftDeclarations: { truncated: false },
+        swiftVtables: { truncated: false },
+      },
+      objcListScanTruncated: decoded.objcListScanTruncated,
+      objcClassListScanTruncated: decoded.objcClassListScanTruncated,
+      classList: decoded.classList,
+      unreadOwners: decoded.unreadOwners,
+      unbackedOwnerLists: decoded.unbackedOwnerLists,
+      fixups: {
+        kind: "none",
+        formats: [],
+        failures: [],
+        issues: [],
+        decode: (_address, raw) => ({ kind: "rebase", target: raw }),
+        examined: 0,
+        decoded: 0,
+        legacyRebaseStreams: 0,
+        legacyBindStreams: 0,
+        unreadRebaseBytes: 0,
+        hasUnresolvedLegacyBytes: () => false,
+      },
+      declarations: noSwiftFacet("swift_declarations"),
+      swift: noSwiftFacet("swift_conformances_static_witness_slots"),
+      vtables: noSwiftFacet("swift_class_vtable_descriptors"),
     });
     return result;
   };
@@ -4285,8 +4324,9 @@ describe("Objective-C class-list slots", () => {
     );
   });
 
-  it("establishes a listed class object first decoded as a metaclass", () => {
-    // The class at 0x2000 has its metaclass at 0xa000; both share a class_ro_t.
+  it("establishes a listed object first reached as an isa, and leaves its conflicting role unknown", () => {
+    // The class at 0x2000 has its isa at 0xa000, which the list also names;
+    // both share a non-meta class_ro_t, so 0xa000's role is not established.
     const result = listedRaw(
       "__objc_classlist",
       [0x2000n, 0xa000n],
@@ -4306,8 +4346,16 @@ describe("Objective-C class-list slots", () => {
       ]),
     ).toEqual([
       [false, "established"],
-      [true, "established"],
+      [null, "established"],
     ]);
+    expect(
+      result.coverage.find(({ facet }) => facet === "objc_class_list"),
+    ).toMatchObject({
+      status: "partial",
+      reason: "class_roles_unknown: 1",
+      examined: 2,
+      decoded: 1,
+    });
   });
 
   it("reads a rebased zero slot as an empty slot", () => {

@@ -1341,7 +1341,10 @@ examined, separately from `identity_coverage`: `complete`, `partial` with
 scan, naming the effective `max_records` (20000, also its maximum, unless the
 caller passes a smaller one; below 20000, retry with a larger `max_records` for
 the rest), `class_objects_unreadable` when
-listed class objects could not be read, `class_list_slots_unresolved` when a
+listed class objects could not be read, `class_roles_unknown` when a listed
+object's own class_ro_t and the path that first reached it disagree on whether
+it is a metaclass (its row has a null `is_meta_class`),
+`class_list_slots_unresolved` when a
 slot is bound to another image's symbol or its fixups are unknown, so the slot
 neither names a class nor establishes an empty one (a class read only from such
 slots' stored words has `list_membership: "unresolved"` in
