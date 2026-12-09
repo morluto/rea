@@ -258,6 +258,7 @@
 * **paths:** reject dotted console device names for portability ([#15220](https://github.com/morluto/rea/issues/15220)) ([8f3878c](https://github.com/morluto/rea/commit/8f3878cc11413a9091a02e05b1116c0970969908))
 * **paths:** reject Windows console device names ([#14972](https://github.com/morluto/rea/issues/14972)) ([4ca43e2](https://github.com/morluto/rea/commit/4ca43e2cb20f0edd86cdbf315a9c99c7b9b87468))
 * **pe:** deliver inspect_pe_imports and inspect_pe_resources within the agent result budget ([#15687](https://github.com/morluto/rea/issues/15687)) ([925dce1](https://github.com/morluto/rea/commit/925dce1ded628af7770fd5e9e72a747e09c92857))
+* preserve shared UEFI schema references ([#18372](https://github.com/morluto/rea/issues/18372)) ([3aaca15](https://github.com/morluto/rea/commit/3aaca15c0e44f952aba68df35a1ef3c046d22947))
 * **process:** accept legal characters in Windows batch paths ([#15128](https://github.com/morluto/rea/issues/15128)) ([9d5c5f6](https://github.com/morluto/rea/commit/9d5c5f687d66e6da45e9bea552b64bc48c8ec629))
 * **process:** compare Windows server paths by native realpath ([#15044](https://github.com/morluto/rea/issues/15044)) ([60de294](https://github.com/morluto/rea/commit/60de294646b7a2fa2d651a78e092ffbdb82f7175))
 * **process:** report denied inspection as typed cleanup failures ([#9261](https://github.com/morluto/rea/issues/9261)) ([f5055cd](https://github.com/morluto/rea/commit/f5055cd2ed46a6d3bab28e8f90d82fd9381a5dbe))
