@@ -1,6 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { createCli } from "../../../src/cli.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -11,8 +10,27 @@ import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisR
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+const connectVectorTableClient = (
+  name: string,
+  environment: NodeJS.ProcessEnv = {},
+) => {
+  const session = createTestBinarySession(() => {
+    throw new Error("No deep provider should start");
+  });
+  const server = createServer(
+    { kind: "session", session },
+    { environment, logger: silentLogger },
+  );
+  const resources: Array<{ close(): Promise<void> }> = [];
+  onTestFinished(async () => {
+    for (const resource of resources) await resource.close();
+    await session.close();
+  });
+  return connectFixtureClient(server, { name, version: "1" }, resources);
+};
 
 describe("inspect_firmware_vector_table CLI and MCP parity", () => {
   it.each([
@@ -93,26 +111,7 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     const svdXml =
       "<device><peripherals><peripheral><name>WWDG</name><interrupt><name>WWDG_IRQ</name><value>0</value></interrupt></peripheral></peripherals></device>";
 
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider should start");
-    });
-    const server = createServer(
-      { kind: "session", session },
-      { environment: {}, logger: silentLogger },
-    );
-    const client = new Client(
-      { name: "fw-vt-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await connectVectorTableClient("fw-vt-test");
 
     const mcpRes = await client.callTool({
       name: "inspect_firmware_vector_table",
@@ -474,26 +473,10 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     await writeFile(fwPath, img);
 
     const inspectWith = async (environment: NodeJS.ProcessEnv) => {
-      const session = createTestBinarySession(() => {
-        throw new Error("No deep provider should start");
-      });
-      const server = createServer(
-        { kind: "session", session },
-        { environment, logger: silentLogger },
+      const client = await connectVectorTableClient(
+        "fw-vt-budget-test",
+        environment,
       );
-      const client = new Client(
-        { name: "fw-vt-budget-test", version: "1" },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
-      );
-      onTestFinished(async () => {
-        await client.close();
-        await server.close();
-        await session.close();
-      });
-      const [clientTransport, serverTransport] =
-        InMemoryTransport.createLinkedPair();
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       return client.callTool({
         name: "inspect_firmware_vector_table",
         arguments: {
@@ -563,26 +546,7 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     m68kImg.writeUInt32BE(0x0000_0300, 8); // BusError
     await writeFile(m68kPath, m68kImg);
 
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider should start");
-    });
-    const server = createServer(
-      { kind: "session", session },
-      { environment: {}, logger: silentLogger },
-    );
-    const client = new Client(
-      { name: "fw-vt-multi-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await connectVectorTableClient("fw-vt-multi-test");
 
     for (const item of [
       {
