@@ -52,7 +52,7 @@ import {
   type DesktopOutputCompletion,
 } from "./DesktopOutputTree.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
-import { artifactReadCancelledBy } from "../../resources/ArtifactFileOperation.js";
+import { artifactReadCancelledBy } from "../../resources/index.js";
 
 const EXPORT = "export_build_environment";
 const exportResultSchema = z.looseObject({
