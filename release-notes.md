@@ -1272,6 +1272,7 @@
 * reuse canonical JavaScript provenance ordering ([#18165](https://github.com/morluto/rea/issues/18165)) ([26d84ee](https://github.com/morluto/rea/commit/26d84ee4c439751142bc63fb00bac2484497d97e))
 * reuse canonical ordering for ledger unknowns ([#17657](https://github.com/morluto/rea/issues/17657)) ([85e419a](https://github.com/morluto/rea/commit/85e419a68eaf53570cbb22c596ce8b636570720e))
 * reuse canonical web resource ordering ([#18166](https://github.com/morluto/rea/issues/18166)) ([13a76cf](https://github.com/morluto/rea/commit/13a76cfd56fdea5d746def9f7221d6831d6b386b))
+* reuse CLI artifact path and Evidence projections ([#18247](https://github.com/morluto/rea/issues/18247)) ([ee02a40](https://github.com/morluto/rea/commit/ee02a4017176fb098d176975b173537d216d5831))
 * reuse complete report summary construction ([#17866](https://github.com/morluto/rea/issues/17866)) ([87b8402](https://github.com/morluto/rea/commit/87b8402710272d974be8ef072ab1b452b3e340ac))
 * reuse complete summaries in two retained views ([#17867](https://github.com/morluto/rea/issues/17867)) ([902bb1e](https://github.com/morluto/rea/commit/902bb1eb0bc305a229de5917a596d8e2824978d3))
 * reuse count and grouping helpers in trace comparison ([#18157](https://github.com/morluto/rea/issues/18157)) ([9c5b447](https://github.com/morluto/rea/commit/9c5b4473c5dc95110113a081b0e9f45f5bd13a22))
