@@ -714,8 +714,13 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
       new Error("caller cancelled"),
       { holdClose: heldClose.promise.then(() => undefined) },
     );
-    onTestFinished(() => {
+    let closed = false;
+    // A request that never joins must not leave the held close or the client.
+    onTestFinished(async () => {
+      heldClose.resolve(undefined);
+      fault.release();
       vi.restoreAllMocks();
+      if (!closed) await client.close();
     });
     // The second request enters the observer after the only waiter stopped
     // the shared read, while that read's descriptor close is held.
@@ -751,6 +756,7 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
     expect(blocked.error.cleanupIncomplete).toBe(true);
     expect(fault.state.closeAttempts).toBe(2);
     fault.release();
+    closed = true;
     expect(await client.close()).toMatchObject({ ok: true });
   });
 
