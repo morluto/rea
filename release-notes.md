@@ -1460,6 +1460,7 @@
 * **schema:** simplify shallow output composition ([#17491](https://github.com/morluto/rea/issues/17491)) ([85898cc](https://github.com/morluto/rea/commit/85898cc6116d48264fe8d345b9eee1084fdfc508))
 * **schema:** use one ordered guidance set ([#17413](https://github.com/morluto/rea/issues/17413)) ([aa158d4](https://github.com/morluto/rea/commit/aa158d4180ba8e762c5af5145f32c8f9d1a62ac5))
 * **schema:** use serializer result for resolution ([#17407](https://github.com/morluto/rea/issues/17407)) ([baf2afa](https://github.com/morluto/rea/commit/baf2afa75fc8dd873c55c170e3dd72a980b6be93))
+* select desktop task seed views in one pass ([#18358](https://github.com/morluto/rea/issues/18358)) ([293506f](https://github.com/morluto/rea/commit/293506f17f3fc9127f4098a276b234ac36386bfc))
 * **session:** reuse port lifecycle option types ([#17090](https://github.com/morluto/rea/issues/17090)) ([ce6a324](https://github.com/morluto/rea/commit/ce6a324eeee04b8ea1f69d9a59f9e19bdc3f2c38))
 * **settings:** return the unknown-operation refusal as a Result ([9841b45](https://github.com/morluto/rea/commit/9841b45512317cef10a4dff1e77768dbb88d9b14))
 * **settings:** share ASAR setting scope metadata ([#15772](https://github.com/morluto/rea/issues/15772)) ([9cd574c](https://github.com/morluto/rea/commit/9cd574c50718080cf3a1a69866667418f41cfdfa))
