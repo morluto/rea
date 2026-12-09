@@ -39,7 +39,10 @@ import {
   type AnalysisViewRequest,
   type InspectAnalysisViewInput,
 } from "../../domain/analysisView/analysisViewRequest.js";
-import { prepareAnalysisViewProjection } from "../../domain/analysisView/analysisView.js";
+import {
+  prepareAnalysisViewProjection,
+  type AnalysisViewAccumulators,
+} from "../../domain/analysisView/analysisView.js";
 import { formatRecordPageSource } from "../../domain/analysisView/artifactInventoryView.js";
 import type { AnalysisViewParent } from "../../domain/analysisView/analysisViewParent.js";
 import { readFormatRecordHeaderPage } from "../../artifacts/formatRecordHeaderPage.js";
@@ -337,15 +340,22 @@ export const inspectAnalysisViewValidated = (
   input: ReadyAnalysisViewInput,
   lookup?: EvidenceLookup,
   agentBudgetSeed?: string,
+  accumulators?: AnalysisViewAccumulators,
 ): Result<Evidence, AnalysisError> =>
-  projectReadyAnalysisView(input, lookup, viewBudgetBytes(agentBudgetSeed));
+  projectReadyAnalysisView(
+    input,
+    lookup,
+    viewBudgetBytes(agentBudgetSeed),
+    accumulators,
+  );
 
 const projectReadyAnalysisView = (
   input: ReadyAnalysisViewInput,
   lookup: EvidenceLookup | undefined,
   budgetBytes: number,
+  accumulators?: AnalysisViewAccumulators,
 ): Result<Evidence, AnalysisError> => {
-  const projection = prepareAnalysisViewProjection(input.view);
+  const projection = prepareAnalysisViewProjection(input.view, accumulators);
   if (input.source.kind === "inline") {
     const admitted = projection.admitInlineEvidence(input.source.evidence);
     if (!admitted.ok) return admitted;
