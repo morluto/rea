@@ -2592,6 +2592,7 @@
 * share the default parser export comparison fixture ([#17921](https://github.com/morluto/rea/issues/17921)) ([af47900](https://github.com/morluto/rea/commit/af4790005e98cf81dc12536edefdffa694e59ce2))
 * share the ELF note record fixture ([#17771](https://github.com/morluto/rea/issues/17771)) ([3820680](https://github.com/morluto/rea/commit/382068092c78b3bfda13ea916cd05e125896eb96))
 * share the empty EVM worker reply fixture ([#17916](https://github.com/morluto/rea/issues/17916)) ([2b28df4](https://github.com/morluto/rea/commit/2b28df43932c03fd577764f5f60815aad20db7a0))
+* share the firmware inspection MCP fixture ([#18253](https://github.com/morluto/rea/issues/18253)) ([729312d](https://github.com/morluto/rea/commit/729312daab7ffb86b82d8b00a75cadc06a45b2d4))
 * share the Ghidra Darwin Java probe fixture ([#17853](https://github.com/morluto/rea/issues/17853)) ([474544e](https://github.com/morluto/rea/commit/474544e9af12917bb9c024ef770b7f7518dcad7c))
 * share the macOS package empty CPIO member fixture ([#17864](https://github.com/morluto/rea/issues/17864)) ([61dd419](https://github.com/morluto/rea/commit/61dd419340782172e86ddc82a0121ed539cec01a))
 * share the normalized browser report fixture ([#17650](https://github.com/morluto/rea/issues/17650)) ([7cea620](https://github.com/morluto/rea/commit/7cea620168486561bcb262d21b8bf34aff06a85f))
