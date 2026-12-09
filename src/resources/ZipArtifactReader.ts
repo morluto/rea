@@ -10,6 +10,7 @@ import {
   ArtifactReaderFailure,
   copyArtifactEntry,
   malformedArtifact,
+  malformedArtifactFor,
   sameArtifactEntry,
   type ArtifactEntry,
   type ArtifactFixedLimit,
@@ -175,9 +176,8 @@ class NodeFileReader extends Reader<string> {
     // A central-directory offset can point past EOF. Type that malformed ZIP
     // read before a negative size reaches Buffer.alloc and becomes an I/O error.
     if (readBytes < 0)
-      throw malformedArtifact(
-        "zip",
-        `ZIP archive is malformed: read at ${index} extends beyond the ${this.size}-byte archive`,
+      throw malformedArtifactFor("zip", "ZIP archive")(
+        `read at ${index} extends beyond the ${this.size}-byte archive`,
         { offset: index },
       );
     if (
