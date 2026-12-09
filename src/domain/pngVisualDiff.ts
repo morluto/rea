@@ -49,7 +49,9 @@ export const comparePngScreenshots = (
   const afterPlan = parsePng(input.after, "after");
   admitPngPair(beforePlan, afterPlan);
   const before = decodePng(beforePlan, "retained");
-  const after = decodePng(afterPlan, "temporary");
+  const after = beforePlan.bytes.equals(afterPlan.bytes)
+    ? before
+    : decodePng(afterPlan, "temporary");
   if (before.width !== after.width || before.height !== after.height)
     return {
       status: "dimension_mismatch",
@@ -66,7 +68,10 @@ export const comparePngScreenshots = (
   let changedPixels = 0;
   let maximumDelta = 0;
   let totalDelta = 0;
-  for (let offset = 0; offset < before.rgba.length; offset += 4) {
+  const comparisonBytes = before.rgba.equals(after.rgba)
+    ? 0
+    : before.rgba.length;
+  for (let offset = 0; offset < comparisonBytes; offset += 4) {
     let changed = false;
     for (let channel = 0; channel < 4; channel += 1) {
       const delta = Math.abs(
