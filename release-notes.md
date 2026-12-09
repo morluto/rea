@@ -2571,6 +2571,7 @@
 * reuse the OCI fixture index reader ([#18223](https://github.com/morluto/rea/issues/18223)) ([42d4db0](https://github.com/morluto/rea/commit/42d4db0ae7c4bec20ff3c60d5f5c11b0c54e6078))
 * reuse the PyInstaller temporary fixture writer ([#18377](https://github.com/morluto/rea/issues/18377)) ([842e7b9](https://github.com/morluto/rea/commit/842e7b94a00945d0ea0aa5abacea453496d43426))
 * reuse the ROM fixture SHA-256 helper ([#17777](https://github.com/morluto/rea/issues/17777)) ([d06d32b](https://github.com/morluto/rea/commit/d06d32b2a4bbce9e8b810a4ab7fe1f128110b006))
+* reuse the semantic graph step driver ([#18382](https://github.com/morluto/rea/issues/18382)) ([f48b869](https://github.com/morluto/rea/commit/f48b869b91b1100fac19985b721216c659110358))
 * reuse the shared model digest fixture helper ([#18103](https://github.com/morluto/rea/issues/18103)) ([8d90b69](https://github.com/morluto/rea/commit/8d90b690de25a656beb54c54f6a719ebb9ea4927))
 * reuse the shared SHA-256 helper ([#18229](https://github.com/morluto/rea/issues/18229)) ([6e51c2e](https://github.com/morluto/rea/commit/6e51c2ebbbf390b57d9b22de812b069eaee333ee))
 * reuse the single-entry ZIP fixture ([#18354](https://github.com/morluto/rea/issues/18354)) ([129bdaf](https://github.com/morluto/rea/commit/129bdafc1346109eec853e0f7656bc3dd8cb7de2))
