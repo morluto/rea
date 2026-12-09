@@ -2,12 +2,11 @@ import { appendToMapList } from "./appendToMapList.js";
 import { objcClassSymbol, objcSymbolLeaf } from "./objcClassSymbol.js";
 import type { JsonValue } from "./jsonValue.js";
 import type { AddressedName } from "./native/nativeInventory.js";
-import {
-  OBJC_LIST_SLOT_UNRESOLVED,
-  type MachoImportBinding,
-  type ObjcClass,
-  type ObjcClassDiscoveryCoverage,
-  type ObjcClassListCoverage,
+import type {
+  MachoImportBinding,
+  ObjcClass,
+  ObjcClassDiscoveryCoverage,
+  ObjcClassListCoverage,
 } from "./native/objcSwiftMetadata.js";
 import { nativeAddressInputSchema } from "./native/nativeAddress.js";
 import {
@@ -77,9 +76,7 @@ export const selectObjcImageClasses = (
       address === null ||
       record.evidence === undefined ||
       record.evidence.length === 0 ||
-      (record.decode?.reason ?? "")
-        .split("; ")
-        .includes(OBJC_LIST_SLOT_UNRESOLVED) ||
+      record.list_membership === "unresolved" ||
       (pattern.length > 0 && !record.name.includes(pattern))
       ? []
       : [{ address, name: record.name }];

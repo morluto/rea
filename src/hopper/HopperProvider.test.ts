@@ -702,6 +702,49 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
     expect(fault.state.closeAttempts).toBe(2);
     expect(result.error.cleanupIncomplete).toBe(false);
   });
+  it("does not restart a stopped encryption read past the descriptor it failed to close", async () => {
+    const { client, path } = await openEncrypted(encryptedMacho(1));
+    const controller = new AbortController();
+    const fault = await cancelReadWithFailingClose(
+      path,
+      controller,
+      new Error("caller cancelled"),
+    );
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    // The second request joins after the only waiter stopped the shared
+    // read and before that read's descriptor close fails.
+    let closeAttemptsWhenJoined: number | undefined;
+    const joined = new Promise<Awaited<ReturnType<typeof client.execute>>>(
+      (resolve) => {
+        controller.signal.addEventListener("abort", () => {
+          void (async () => {
+            for (let tick = 0; tick < 10; tick++) await Promise.resolve();
+            closeAttemptsWhenJoined = fault.state.closeAttempts;
+            resolve(await client.execute("list_documents", {}));
+          })();
+        });
+      },
+    );
+    expect(
+      (
+        await client.execute(
+          "list_documents",
+          {},
+          { signal: controller.signal },
+        )
+      ).ok,
+    ).toBe(false);
+    const second = await joined;
+    expect(closeAttemptsWhenJoined).toBe(0);
+    if (second.ok) throw new Error("Expected the retained descriptor to block");
+    expect(second.error.cleanupIncomplete).toBe(true);
+    expect(fault.state.closeAttempts).toBe(2);
+    fault.release();
+    expect(await client.close()).toMatchObject({ ok: true });
+  });
+
   it("reports a cancelled encryption read whose descriptor closed with the caller's own reason", async () => {
     const { client, path } = await openEncrypted(encryptedMacho(1));
     const controller = new AbortController();

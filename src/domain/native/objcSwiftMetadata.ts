@@ -84,6 +84,16 @@ export const objcProtocolSchema = z.strictObject({
 });
 
 /** Objective-C class metadata. */
+/**
+ * Whether a record read from an image's own class or protocol list is an
+ * established member: a slot resolves to it in this image. A record read
+ * only from the stored words of slots whose fixups are unknown is
+ * `unresolved`. Records reached otherwise, such as metaclasses and adopted
+ * protocols, carry no membership.
+ */
+export const objcListMembershipSchema = z.enum(["established", "unresolved"]);
+export type ObjcListMembership = z.infer<typeof objcListMembershipSchema>;
+
 export const objcClassSchema = z.strictObject({
   name: z.string().min(1),
   super_class: z.string().nullable(),
@@ -102,6 +112,7 @@ export const objcClassSchema = z.strictObject({
     .optional(),
   superclass_address: z.string().nullable().optional(),
   metaclass_address: z.string().nullable().optional(),
+  list_membership: objcListMembershipSchema.optional(),
   decode: z
     .object({
       status: z.enum(["decoded", "partial", "unsupported", "invalid"]),
@@ -186,6 +197,7 @@ export const objcProtocolRecordSchema = z.strictObject({
   methods: z.array(objcMethodSchema),
   optional_methods: z.array(objcMethodSchema),
   location: nativeMetadataLocationSchema,
+  list_membership: objcListMembershipSchema.optional(),
   decode: nativeMetadataDecodeSchema,
   evidence: z.array(nativeMetadataEvidenceSchema).min(1),
 });
@@ -459,13 +471,6 @@ export const objcSwiftMetadataSchema = z.strictObject({
   db_save_result: dbSaveResultSchema.nullable(),
 });
 export type ObjcSwiftMetadata = z.infer<typeof objcSwiftMetadataSchema>;
-
-/**
- * Decode reason of a class or protocol read through a list slot whose fixups
- * are unknown: its bytes were decoded, but it is not an established member
- * of the list.
- */
-export const OBJC_LIST_SLOT_UNRESOLVED = "list_slot_unresolved";
 
 /** Retained-image budget when the caller selects none. */
 export const DEFAULT_DISPATCH_METADATA_INPUT_BYTES = 64 * 1024 * 1024;
