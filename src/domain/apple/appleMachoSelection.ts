@@ -1,3 +1,4 @@
+import { hexLiteral } from "../hexLiteral.js";
 import {
   malformedInput,
   truncatedInput,
@@ -72,7 +73,7 @@ export interface MachoLayout {
   offset(address: bigint, size?: number): number;
 }
 
-const hex = (value: bigint) => `0x${value.toString(16)}`;
+const hex = hexLiteral;
 
 /**
  * Parse segments/sections of the little-endian 64-bit image `selectMachoSlice`
