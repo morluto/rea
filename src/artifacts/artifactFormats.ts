@@ -704,6 +704,7 @@ const NON_ZIP_FORMATS = {
   "python-pyc": described("python-pyc", plain),
   baml: described("baml", plain),
   devicetree: described("devicetree", plain),
+  "unreal-pak": described("unreal-pak", plain),
   "esp-nvs": described("esp-nvs", plain),
   deb: described("deb", plain),
   "labview-rsrc": described("labview-rsrc", plain),

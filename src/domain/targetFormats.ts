@@ -79,6 +79,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "python-pyc": "artifact",
   baml: "artifact",
   devicetree: "artifact",
+  "unreal-pak": "artifact",
   "esp-nvs": "artifact",
   deb: "artifact",
   "labview-rsrc": "artifact",

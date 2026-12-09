@@ -2,9 +2,11 @@ import {
   createXmlPlistSignatureProbe,
   MAX_XML_PLIST_PROBE_BYTES,
 } from "../../domain/apple/appleArchiveFormat.js";
-import { recognizeBoundedArtifactFormat } from "../../domain/artifactFormatRecognition.js";
+import {
+  ARTIFACT_RECOGNITION_TAIL_BYTES,
+  recognizeBoundedArtifactFormat,
+} from "../../domain/artifactFormatRecognition.js";
 import { ANDROID_SUPER_RECOGNITION_BYTES } from "../../domain/firmware/androidSuperImage.js";
-import { DFUSE_SUFFIX_BYTES } from "../../domain/firmware/dfuse.js";
 import { computeBlockEntropy } from "../../domain/native/byteEntropy.js";
 import {
   computePeOverlay,
@@ -34,7 +36,9 @@ const recognizeLeadingFormat = (bytes: Buffer): PeOverlayLeadingFormat => {
   const format = recognizeBoundedArtifactFormat({
     prefix: bytes.subarray(0, ANDROID_SUPER_RECOGNITION_BYTES),
     fileSize: bytes.length,
-    suffix: bytes.subarray(Math.max(0, bytes.length - DFUSE_SUFFIX_BYTES)),
+    tail: bytes.subarray(
+      Math.max(0, bytes.length - ARTIFACT_RECOGNITION_TAIL_BYTES),
+    ),
     xmlPlistSignature: hasXmlPlistSignature(bytes),
   });
   // ISO 9660 requires a sector 16 probe beyond the recognition prefix.

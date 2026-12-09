@@ -700,6 +700,23 @@ selected fields. The CLI defaults to complete Evidence;
 `--detail summary --evidence_output FILE` exports the full result to a new file
 and returns a compact overview. See [IL2CPP metadata](../il2cpp-metadata.md).
 
+Inspect an Unreal Engine pak index without Unreal or extraction:
+
+```bash
+rea inspect-unreal-pak /absolute/path/Game-Windows.pak --json
+```
+
+The command reads the footer and index of a version 1 to 12 pak and reports
+every entry's path, offset, sizes and compression method. It does not extract,
+decompress or decrypt file data. MCP defaults to counts with retained Evidence;
+select entries by exact indices or paths with selected fields. The CLI returns
+complete Evidence when it fits the agent result budget (32,768 bytes by default)
+and otherwise a summary with the complete Evidence retained in a local file, so
+entries are not always at `normalized_result.entries`. Pass `--detail complete`
+to receive every entry inline; `--detail summary --evidence_output FILE` exports
+the full result to a new file and returns a compact overview. See
+[Unreal pak indexes](../guides/artifacts/unreal-pak.md).
+
 Inspect an embedded cargo-auditable Rust dependency list without installing
 Rust or configuring a disassembler:
 
