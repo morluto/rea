@@ -372,16 +372,11 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       if (this.#linearRecords) return "I32HEX";
       return this.#segmentRecords ? "I16HEX" : "I8HEX";
     }
-    const widths = new Set(
-      [...this.#dataTypes].map((type) => SREC_WIDTH_OF[type]),
-    );
-    if (widths.size > 1) return "mixed";
-    const width =
-      [...widths][0] ??
-      (this.#termination === undefined
-        ? undefined
-        : SREC_WIDTH_OF[this.#termination.value]);
-    return width === "S19" || width === "S28" || width === "S37" ? width : null;
+    // Data record types S1, S2 and S3 each imply a distinct width.
+    if (this.#dataTypes.size > 1) return "mixed";
+    const [dataType] = this.#dataTypes;
+    const type = dataType ?? this.#termination?.value;
+    return type === undefined ? null : (SREC_WIDTH_OF[type] ?? null);
   }
 
   #limitations(): string[] {
