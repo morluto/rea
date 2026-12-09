@@ -21,6 +21,7 @@ import {
 import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { extractArtifact } from "../../../src/artifacts/extraction/ArtifactExtraction.js";
+import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { resolveAsarHeaderAdmission } from "../../../src/resources/index.js";
 
@@ -601,13 +602,7 @@ it("retains uninterpreted integrity declarations through packed and unpacked inv
   await mkdir(`${path}.unpacked`);
   await writeFile(join(`${path}.unpacked`, "companion"), payload);
   const inventory = await inventoryArtifact(path);
-  const occurrence = (name: string) => {
-    const result = inventory.occurrences.find(
-      (row) => row.logical_path === name,
-    );
-    if (result === undefined) throw new Error(`Missing ${name}`);
-    return result;
-  };
+  const occurrence = (name: string) => artifactOccurrenceAt(inventory, name);
   expect(occurrence("absent").declared_integrity).toBeUndefined();
   expect(occurrence("absent").limitations).toEqual([]);
   expect(occurrence("valid").declared_integrity).toEqual({
