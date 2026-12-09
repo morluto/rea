@@ -2625,6 +2625,7 @@
 * share VSIX relation fixture defaults ([#17960](https://github.com/morluto/rea/issues/17960)) ([9167dad](https://github.com/morluto/rea/commit/9167dada2eca84069182a38832bff6111f04c718))
 * share Windows shortcut fixture encoders ([#18077](https://github.com/morluto/rea/issues/18077)) ([caeda0f](https://github.com/morluto/rea/commit/caeda0f316669ca85d04553aac9d8447c405ab97))
 * share XZ decoder abort fixture ([#17749](https://github.com/morluto/rea/issues/17749)) ([08d4e68](https://github.com/morluto/rea/commit/08d4e685eb7a3a02eb5a9eb13092938f0aba4955))
+* simplify fake browser and Inspector HTTP shutdown ([#18269](https://github.com/morluto/rea/issues/18269)) ([6ec3f16](https://github.com/morluto/rea/commit/6ec3f1671f576e65d9d9a398e2185e23c75db403))
 * **skills:** share manifest metadata fixtures ([#17344](https://github.com/morluto/rea/issues/17344)) ([7b8f6a6](https://github.com/morluto/rea/commit/7b8f6a6623ac03c389ec3738e666639bdd0267d4))
 * **snapshot:** reuse cached execution fixtures ([#16031](https://github.com/morluto/rea/issues/16031)) ([372be8c](https://github.com/morluto/rea/commit/372be8c5d0840c5ad1388c4b66679ba6d12d232a))
 * **snapshot:** share procedure cache fixtures ([#17109](https://github.com/morluto/rea/issues/17109)) ([b495bfc](https://github.com/morluto/rea/commit/b495bfcd1d50db25290e65cfd84ecb6a0a9fac43))
