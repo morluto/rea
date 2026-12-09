@@ -1,5 +1,6 @@
 import { jsonControlEscapeLength } from "./jsonStringByteLength.js";
 import { isImmutableJsonSnapshot } from "./immutableJson.js";
+import { splitsSurrogatePair } from "../kernel/hasUnpairedSurrogate.js";
 
 /** Exact UTF-16 code units of a JSON string, including escaping and quotes. */
 export const jsonStringCodeUnits = (value: string): number => {
@@ -9,8 +10,7 @@ export const jsonStringCodeUnits = (value: string): number => {
     if (code === 34 || code === 92) length += 1;
     else if (code < 32) length += jsonControlEscapeLength(code) - 1;
     else if (code >= 0xd800 && code <= 0xdfff) {
-      const next = value.charCodeAt(index + 1);
-      if (code <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) index += 1;
+      if (splitsSurrogatePair(value, index + 1)) index += 1;
       else length += 5;
     }
   }
@@ -172,12 +172,7 @@ export function* bufferedJsonParts(parts: Iterable<string>): Generator<string> {
 /** Keep a surrogate pair in the same JSON.stringify and UTF-8 write. */
 export const jsonStringChunkEnd = (value: string, start: number): number => {
   const end = Math.min(start + 8192, value.length);
-  if (end === value.length) return end;
-  const last = value.charCodeAt(end - 1);
-  const next = value.charCodeAt(end);
-  return last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff
-    ? end - 1
-    : end;
+  return splitsSurrogatePair(value, end) ? end - 1 : end;
 };
 
 function* encodeLongString(value: string): Generator<string> {
