@@ -21,9 +21,11 @@ import {
 import {
   projectAndroidApplicationEvidence,
   projectAppleApplicationEvidence,
+  projectHarmonyApplicationEvidence,
 } from "../../../src/application/InventoryProjectionEvidence.js";
 import { androidApplicationProjectionResultSchema } from "../../../src/domain/android/androidApplication.js";
 import { appleApplicationProjectionResultSchema } from "../../../src/domain/apple/appleApplication.js";
+import { harmonyApplicationProjectionResultSchema } from "../../../src/domain/harmony/harmonyApplication.js";
 import { hermesBytecodeFixture } from "../../fixtures/hermesBytecode.js";
 
 const hermesBytecode = () => new Uint8ArrayReader(hermesBytecodeFixture());
@@ -95,4 +97,30 @@ it("keeps a Hermes bundle as the JavaScript component of an Android application"
     }),
   ]);
   expect(projection.runtime_families).toContain("javascript");
+});
+
+it("keeps a Hermes bundle as the JavaScript component of a HarmonyOS application", async () => {
+  const path = await writePackage("Fixture.hap", {
+    "module.json": new TextReader('{"module":{"name":"entry"}}'),
+    "ets/modules.abc": new TextReader("panda bytecode"),
+    "assets/app.hbc": hermesBytecode(),
+  });
+  const projection = harmonyApplicationProjectionResultSchema.parse(
+    requireSuccessfulProjection(
+      projectHarmonyApplicationEvidence({
+        inventory_evidence: [await inventoryApplicationPackage(path)],
+      }),
+    ).normalized_result,
+  );
+
+  expect(projection.components.javascript).toEqual([
+    expect.objectContaining({
+      path: "assets/app.hbc",
+      format: "hermes-bytecode",
+    }),
+  ]);
+  expect(projection.runtime_families).toContain("javascript");
+  expect(projection.unclassified_components).not.toContainEqual(
+    expect.objectContaining({ path: "assets/app.hbc" }),
+  );
 });
