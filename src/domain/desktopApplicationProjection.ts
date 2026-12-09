@@ -150,6 +150,8 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
         case "unity-assembly-reference":
           hasUnityRef = true;
           break;
+        case "dotnet-deps-manifest":
+          break;
         case "unity-il2cpp-backup-convention":
           hasIl2cppBackup = true;
           break;
