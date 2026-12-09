@@ -1547,6 +1547,7 @@
 * share Evidence file-offset location construction ([#18205](https://github.com/morluto/rea/issues/18205)) ([16fad54](https://github.com/morluto/rea/commit/16fad54525c565e24032c6e61ce1bc9c785eb872))
 * share Evidence ID indexing ([#18216](https://github.com/morluto/rea/issues/18216)) ([238a08e](https://github.com/morluto/rea/commit/238a08e06adbecde4e04d378effd02214a7232ca))
 * share exact native integer conversion ([#17950](https://github.com/morluto/rea/issues/17950)) ([adb4f16](https://github.com/morluto/rea/commit/adb4f16ee02c71b456250d08cebac9c580c6e8ad))
+* share exact ordered string comparison ([#18378](https://github.com/morluto/rea/issues/18378)) ([e0b764c](https://github.com/morluto/rea/commit/e0b764c9cc424a9313bf094ce155d3b4944094f4))
 * share export shape field observations ([#18039](https://github.com/morluto/rea/issues/18039)) ([4942132](https://github.com/morluto/rea/commit/49421320facc4c746df109da44ac110585e74870))
 * share feature seed array search frames ([#17978](https://github.com/morluto/rea/issues/17978)) ([683d255](https://github.com/morluto/rea/commit/683d255e8e600a75e3da5b1595f4bf41f71f2e95))
 * share firmware SVD input diagnostics ([#18200](https://github.com/morluto/rea/issues/18200)) ([fe13017](https://github.com/morluto/rea/commit/fe1301702196054cf21ccb0cb78c68ab4f7a7d58))
