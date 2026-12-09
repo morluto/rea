@@ -21,7 +21,10 @@ import {
 } from "../../domain/analysisErrorCore.js";
 import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
-import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
+import {
+  analysisInputErrorFromIssues,
+  invalidAnalysisInputValue,
+} from "../../domain/inputIssueProjection.js";
 import {
   desktopApplicationCaptureSchema,
   type DesktopApplicationCapture,
@@ -104,9 +107,9 @@ type Version = DesktopStatePath["versions"][number];
 type Change = DesktopStatePath["changes"][number];
 
 const inputError = (userMessage: string, remediationAction: string) =>
-  new AnalysisInputError(OPERATION, { userMessage, remediationAction }, [
-    { path: ["capture"], reason: "invalid_value", message: userMessage },
-  ]);
+  invalidAnalysisInputValue(OPERATION, ["capture"], userMessage, {
+    remediationAction,
+  });
 
 interface AdmittedDesktopCapture {
   readonly folder: string;

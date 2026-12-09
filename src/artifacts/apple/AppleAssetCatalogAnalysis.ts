@@ -79,6 +79,8 @@ export type AssetUtilLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
 
+type ReadAssetCatalog = (path: string, signal?: AbortSignal) => Promise<string>;
+
 /** Inspect compiled asset catalog metadata without extracting rendition bytes. */
 export const analyzeAppleAssetCatalogs = async (input: {
   readonly bundlePath: string;
@@ -89,10 +91,7 @@ export const analyzeAppleAssetCatalogs = async (input: {
   readonly signal?: AbortSignal;
   readonly resources?: ArtifactResourceScope;
   /** Produce one catalog's metadata without a process; tests of parsing only. */
-  readonly runAssetUtil?: (
-    path: string,
-    signal?: AbortSignal,
-  ) => Promise<string>;
+  readonly runAssetUtil?: ReadAssetCatalog;
   readonly assetUtilLauncher?: AssetUtilLauncher;
   readonly analyzeInterfaceBuilder?: typeof analyzeInterfaceBuilderBundle;
   /** The host whose assetutil runs; tests select macOS on another host. */
@@ -264,10 +263,7 @@ const collectAssetCatalogs = async (input: {
   /** The selected producer_limits.output_bytes: per stream and across catalogs. */
   readonly outputBytes: number;
   readonly outputLimit: AnalysisLimit;
-  readonly runAssetUtil?: (
-    path: string,
-    signal?: AbortSignal,
-  ) => Promise<string>;
+  readonly runAssetUtil?: ReadAssetCatalog;
   readonly assetUtilLauncher?: AssetUtilLauncher;
 }) => {
   const { outputBytes } = input;
@@ -366,10 +362,7 @@ const collectAssetCatalogs = async (input: {
 const inspectAssetCatalogEntry = async (input: {
   readonly reader: DirectoryArtifactReader;
   readonly entry: ArtifactEntry;
-  readonly runAssetUtil: (
-    path: string,
-    signal?: AbortSignal,
-  ) => Promise<string>;
+  readonly runAssetUtil: ReadAssetCatalog;
   readonly resources: ArtifactResourceScope;
   readonly outputBytes: number;
   readonly outputLimit: AnalysisLimit;
@@ -410,14 +403,14 @@ const inspectAssetCatalogEntry = async (input: {
       `Asset catalog changed during inspection: ${entry.path}`,
       { integrityCheck: "member-identity" },
     );
-  const capturedOutput: AnalysisCapturedOutput = {
+  const capturedOutput = {
     stdout: output,
     stderr: "",
     truncated: false,
     stdout_bytes: Buffer.byteLength(output),
     exit_code: 0,
     signal: null,
-  };
+  } satisfies AnalysisCapturedOutput;
   const diagnostics = { catalog_path: entry.path };
   const decoded = parseJsonWithDuplicatePolicy(output, "reject");
   if (!decoded.ok) {
@@ -441,7 +434,7 @@ const inspectAssetCatalogEntry = async (input: {
         sha256,
         records: parseAppleAssetCatalogRecords(parsed),
       },
-      metadataBytes: Buffer.byteLength(output, "utf8"),
+      metadataBytes: capturedOutput.stdout_bytes,
     };
   } catch (cause: unknown) {
     if (!(cause instanceof AnalysisOutputError)) throw cause;

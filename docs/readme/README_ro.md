@@ -1,328 +1,213 @@
 <div align="center">
 
-[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md)
-· [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · **Română** · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · [বাংলা](README_bn.md)
+<img src="../assets/rea-logo.png" alt="Logoul REA: Reverse Engineer Anything" width="200">
 
 # REA: Reverse Engineer Anything
 
-<img src="../assets/rea-logo.png" alt="REA: Reverse Engineer Anything" width="240">
+**Ai văzut o funcționalitate care îți place? Înțelege cum funcționează, până la nivel de cod binar.**
 
-### Un singur server MCP pentru inginerie inversă: fișiere binare, aplicații și comportament în timpul execuției.
+Întreabă-ți agentul de programare despre o aplicație, un joc sau un site web. REA îl lasă să privească în interior,<br />
+să explice cum funcționează o funcționalitate, să arate dovezile și să construiască o variantă pentru proiectul tău.
 
-**Ai găsit o funcționalitate care îți place? Înțelege cum funcționează, până la nivel de cod binar.**
-
-[![GitHub stars](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
-[![Monthly npm downloads](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
+[![Stele pe GitHub](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
+[![Descărcări lunare npm](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
 [![Licența MIT](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
 [![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
 
-[Pornire rapidă](#pornire-rapidă) · [Studii de caz](https://rea.tools/ro/showcase/)
+<sub>[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md) · [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · **Română** · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · [বাংলা](README_bn.md)</sub>
 
-<a href="https://rea.tools/ro/"><img alt="Vizitează site-ul REA" src="https://img.shields.io/badge/Visit%20our%20website-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.com/invite/GkcryMnJDM"><img alt="Alătură-te comunității REA pe Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="Urmărește REA pe X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
-
-[Cum funcționează REA](#cum-funcționează-rea) · [Ce poți analiza](#ce-poți-analiza) · [Construiește medii RL](#build-rl-environments) · [Întrebări frecvente](#întrebări-frecvente) · [Documentație](#documentație)
-
-<code>npx rea-agents setup</code>
-
-</div>
-
-> [!IMPORTANT]
-> Descarcă REA din [morluto/rea](https://github.com/morluto/rea),
-> de pe [rea.tools](https://rea.tools/) sau prin [pachetul npm rea-agents](https://www.npmjs.com/package/rea-agents).
-> Urmează linkurile de instalare și către versiunile publicate oferite de aceste surse oficiale.
-> Un nume de repository asemănător sau un README copiat nu dovedește că descărcarea provine dintr-o sursă oficială.
-
-<div align="center">
+<a href="https://rea.tools/ro/get-started/"><img alt="Începe aici" src="https://img.shields.io/badge/Get%20started-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.gg/GkcryMnJDM"><img alt="Alătură-te nouă pe Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="Urmărește REA pe X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 <br />
 
-<img src="../assets/rea-hopper-analysis.png" alt="REA pornește componenta de legătură pentru analiză în Hopper în timp ce inspectează un fișier binar nativ" width="1200" />
+<img src="../assets/readme/hero.jpg" alt="Agentul tău de programare îl întreabă pe REA ce face /usr/bin/true. REA îl deschide în Hopper, găsește punctul de intrare la 0x100000368 și arată cele două instrucțiuni: mov w0, #0x0 și ret. Programul raportează succes și se închide." width="1000" />
 
-<br /><br />
-
-<table aria-label="Comunitatea REA">
-<tr>
-<td align="center" width="360">
-  <a href="https://discord.gg/GkcryMnJDM">
-    <img src="../assets/discord.svg" height="42" alt="Discord" /><br />
-    <strong>Alătură-te comunității de inginerie inversă</strong>
-  </a><br />
-  <sub>Discord · Întrebări și răspunsuri · Prezentări și demonstrații</sub>
-</td>
-<td align="center" width="360">
-  <a href="https://x.com/intent/follow?screen_name=reatools">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
-      <img src="../assets/x.svg" height="42" alt="X" />
-    </picture><br />
-    <strong>Urmărește REA pe X</strong>
-  </a><br />
-  <sub>@reatools · Versiuni · Prezentări</sub>
-</td>
-</tr>
-</table>
-
-<br />
+<sub>REA deschide un program real în Hopper pentru un agent. Răspunsul vine împreună cu instrucțiunile din spatele lui.</sub>
 
 </div>
 
----
+## Ce face REA
 
-Ai văzut într-o aplicație o funcționalitate pe care ai vrea să o incluzi în propriul produs? Cere-i agentului tău să o investigheze cu REA. Poate inspecta aplicația fără codul ei sursă, poate explica modul în care funcționează acea funcționalitate, poate prezenta dovezile și poate construi o variantă pentru proiectul tău.
+Ai văzut într-o aplicație o funcționalitate pe care ai vrea să o ai în propriul
+produs? Cere-i agentului tău să o investigheze cu REA. Poate inspecta aplicația
+fără codul ei sursă, poate explica cum funcționează acea funcționalitate, poate
+arăta dovezile și poate construi o variantă pentru proiectul tău.
 
-REA conectează agentul tău la unelte pentru inspectarea fișierelor binare native, a aplicațiilor JavaScript și Electron, a ansamblurilor .NET și a site-urilor web. Poți folosi aceleași unelte și din terminal. Analiza rulează local, iar rezultatele includ dovezile și limitările care stau la baza fiecărei concluzii.
+REA conectează agentul tău la unelte pentru inspectarea fișierelor binare native,
+a aplicațiilor JavaScript și Electron, a ansamblurilor .NET și a site-urilor web.
+Poți folosi aceleași unelte și din terminal. Analiza rulează pe calculatorul tău,
+iar rezultatele includ dovezile și limitările din spatele fiecărei concluzii.
 
-Programul de configurare înregistrează REA în agentul tău și instalează instrucțiunile corespunzătoare pentru fluxul de lucru. Analiza nativă poate folosi o instalare existentă de Hopper, Ghidra, IDA sau Kuna; programul de configurare poate instala opțional Hopper, cu aprobarea ta. Analiza statică JavaScript nu necesită un motor de analiză nativă.
+## Începe aici
 
-## Pornire rapidă
+**[Urmează ghidul de configurare de pe rea.tools](https://rea.tools/ro/get-started/)**.
+Te poartă prin fiecare pas pentru calculatorul și agentul tău și îți oferă un
+mesaj pe care îl poți lipi, ca agentul să configureze REA în locul tău.
 
-**[Pornire rapidă · rea.tools](https://rea.tools/ro/get-started/)**
+N-ai folosit niciodată un agent AI? Începe cu [ghidul pentru începători](https://rea.tools/ro/guides/new-to-ai-agents/). Termenul e nou pentru tine? Citește [ce este ingineria inversă](https://rea.tools/ro/guides/what-is-reverse-engineering/).
 
-### Configurează agentul (MCP)
-
-După ce instalezi [Node.js și npm](../reference/supported-targets.md), rulează comanda dintr-un director de încredere aflat în afara proiectului de analizat.
+Cu [Node.js](https://rea.tools/ro/get-started/#install-node) instalat, rulează
+comanda de mai jos dintr-un director de încredere, aflat în afara proiectului pe
+care vrei să-l analizezi:
 
 ```bash
 npx rea-agents setup
 ```
 
-Alege agenții, verifică modificările propuse și aprobă-le. Configurarea adaugă
-serverul MCP REA și instrucțiunile corespunzătoare pentru fluxul de lucru,
-creând copii de siguranță ale configurației existente. Repornește apoi agentul.
+Alege agentul, aprobă planul de configurare, apoi repornește agentul. Configurarea
+face mai întâi o copie de siguranță a setărilor existente. Analiza nativă poate
+folosi Hopper, Ghidra, IDA sau Kuna, dacă ai unul dintre ele; configurarea poate
+instala Hopper pentru tine, după ce te întreabă. Apoi încearcă
+[prima ta investigație](https://rea.tools/ro/first-investigation/).
 
-[instalarea și configurarea](../getting-started/installation.md)
+Pentru a actualiza mai târziu, rulează din nou `npx rea-agents@latest setup` sau
+cere-i agentului să actualizeze REA. Descarcă REA doar din acest repository, de pe
+[rea.tools](https://rea.tools/ro/) sau din
+[pachetul npm rea-agents](https://www.npmjs.com/package/rea-agents).
 
-Cere-i agentului:
-
-```text
-Înțelege cum funcționează căutarea în aplicația Notes, arată-mi dovezile și
-construiește o funcționalitate similară pentru proiectul meu.
-```
-
-Înlocuiește Notes cu aplicația vizată și precizează funcționalitatea pe care vrei să o înțelegi.
-
-### Folosește terminalul (CLI)
-
-Inspectează directorul extras al unei aplicații JavaScript/Electron sau o arhivă ASAR:
-
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
-
-Rezultatul include modulele, importurile, delimitările dintre componentele Electron
-și dovezile aferente. Înlocuiește calea cu cea a aplicației vizate, de exemplu
-`"D:/apps/example"` pe Windows.
-
-Pentru a instala comanda `rea` și a o folosi în mod curent:
-
-```bash
-npm install --global rea-agents
-rea --help
-```
-
-Pentru analiza nativă, configurează mai întâi un motor de analiză. Consultă
-[ghidul CLI și Evidence](../getting-started/cli.md) pentru comenzile de analiză nativă,
-selectarea motorului, instantanee și utilizarea în scripturi.
-
-[Cerințe pentru Linux](../getting-started/installation.md#linux-owned-process-prerequisite)
-
-### Actualizează REA
-
-Pentru o interfață CLI instalată cu `npm install --global` sau `bun add --global`:
-
-```bash
-rea update
-```
-
-Dacă folosești `npx`, actualizează configurarea agentului cu:
-
-```bash
-npx rea-agents@latest setup
-```
-
-[Actualizare și dezinstalare](../getting-started/installation.md#diagnose-update-and-remove)
+Configurarea funcționează cu [agenții acceptați](../getting-started/installation.md#supported-agents);
+alți agenți care acceptă servere MCP locale pot folosi
+[înregistrarea manuală](../getting-started/installation.md#mcp-registry).
+[Ghidul de instalare](../getting-started/installation.md) explică și actualizările
+și rezolvarea problemelor.
 
 ## Studii de caz
 
-<a href="https://rea.tools/showcase/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/rea-showcases-dark.svg" />
-    <img alt="Ilustrații pentru studiile de caz despre panoramarea sunetului în DX-Ball, legătura cu clipboardul în Notion și inelele de proiectile din TH04" src="../assets/rea-showcases.svg" />
-  </picture>
-</a>
+Fiecare exemplu pornește de la o singură întrebare adresată unui agent. Citește
+studiul de caz ca să vezi dovezile returnate de REA și cum a fost verificat
+rezultatul.
 
-<table>
-<tbody>
-<tr><td>
-<h3>DX-Ball: reconstruiește calculul panoramării sunetului</h3>
-<p>Urmărește un apel audio până la funcția auxiliară care transformă poziția în
-panoramare stereo, inspectează instrucțiunile și transformă pseudocodul incomplet
-în C. Reconstrucția trece 3.205 cazuri de test comparate cu originalul x86 și
-reproduce toți cei 63 de octeți ai funcției compilate.</p>
-<p><a href="https://rea.tools/showcase/dx-ball/">Citește studiul de caz</a> ·
-<a href="https://github.com/N0zoM1z0/dx-ball">Repository-ul reconstrucției</a></p>
-</td></tr>
-<tr><td>
-<h3>Notion: urmărește legătura Electron cu clipboardul</h3>
-<p>Găsește API-ul pentru clipboard din procesul de randare, urmărește-l prin preload
-și IPC până în procesul principal și inspectează formatul datelor cu formatare din clipboard.</p>
-<p><a href="https://rea.tools/showcase/notion/">Citește studiul de caz</a></p>
-</td></tr>
-<tr><td>
-<h3>TH04: recuperează calculul unui inel de proiectile DOS</h3>
-<p>Inspectează instrucțiunile pe 16 biți ale jocului original pentru PC-98,
-recuperează calculele unghiurilor fixe și ale celor orientate spre țintă și
-compară codul C++ reconstruit cu rezultatul compilatorului folosit la acea vreme.</p>
-<p><a href="https://rea.tools/showcase/th04/">Citește studiul de caz</a> ·
-<a href="https://github.com/N0zoM1z0/th04">Repository-ul reconstrucției</a></p>
-</td></tr>
-</tbody>
-</table>
+### Jocul cu dinozaurul: schimbă cât de repede merge
 
-Dacă ai folosit REA pentru ceva interesant, ne-ar plăcea să vedem rezultatul.
-Prezintă cazul într-un [issue](https://github.com/morluto/rea/issues) sau într-un
-[pull request](https://github.com/morluto/rea/pulls), menționând ținta analizată,
-întrebarea ta, cum te-a ajutat REA și ce ai descoperit.
+<a href="https://rea.tools/ro/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Jocul cu dinozaurul reconstruit, în mijlocul unei sărituri, cu un cursor pentru viteză, lângă răspunsul agentului: viteza pornește de la 6 și crește cu 0,001 la fiecare actualizare, cât timp este sub 13." width="800" /></a>
+
+Găsește regula care face jocul să se accelereze, apoi reconstruiește-l cu un
+cursor pentru viteză. [Joacă jocul reconstruit](https://rea.tools/ro/examples/dino-lab/)
+
+### Notion: urmărește o copiere de pe pagină până în clipboard
+
+<a href="https://rea.tools/ro/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="Drumul acțiunii de copiere din Notion, de la pagină, prin preload și procesul principal, până la clipboardul Electron, legate prin canalul notion:clipboard:write." width="800" /></a>
+
+Urmărește pas cu pas cum copiază aplicația desktop Notion text și HTML, cu codul
+de la fiecare pas. [Citește studiul de caz](https://rea.tools/ro/showcase/notion/)
+
+### Aegis: reconstruiește codurile de autentificare ale unei aplicații Android
+
+<a href="https://rea.tools/ro/showcase/aegis/"><img src="../assets/readme/aegis.jpg" alt="O demonstrație care transformă o oră într-un interval de 30 de secunde și un cod de șase cifre, lângă răspunsul agentului: aplicația combină numărul intervalului cu cheia contului." width="800" /></a>
+
+Află cum creează aplicația de autentificare Aegis codurile de șase cifre, apoi
+reconstruiește calculul cu un ceas pe care îl poți muta.
+[Citește studiul de caz](https://rea.tools/ro/showcase/aegis/)
+
+### DX-Ball: recuperează panoramarea sunetului dintr-un joc
+
+<a href="https://rea.tools/ro/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="Calculul panoramării sunetului din DX-Ball, de la funcția de la 0x00406400 până la codul C întreținut, verificat față de 3.205 cazuri originale." width="800" /></a>
+
+Află cum poziția unei cărămizi decide din ce parte auzi lovitura și verifică
+codul C reconstruit față de original în 3.205 cazuri.
+[Citește studiul de caz](https://rea.tools/ro/showcase/dx-ball/) ·
+[Repository-ul reconstrucției](https://github.com/N0zoM1z0/dx-ball)
+
+### CTF: rezolvă un verificator de flag
+
+<a href="https://rea.tools/ro/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="Una dintre măștile verificatorului de flag, care selectează o singură poziție, lângă răspunsul agentului: 26 de măști dau 26 de ecuații, iar rezolvarea lor dă flagul." width="800" /></a>
+
+Găsește verificările din provocarea cu pătrate mascate de la DownUnderCTF,
+transformă-le în ecuații și confirmă flagul cu programul original.
+[Citește studiul de caz](https://rea.tools/ro/showcase/ctf/)
+
+### TH04: recuperează inelele de proiectile dintr-un joc DOS
+
+<a href="https://rea.tools/ro/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="Două inele de câte 16 proiectile, unul fix și unul îndreptat spre jucător, la distanță de 16 unități de unghi unul de altul." width="800" /></a>
+
+Află cum distanțează jocul pentru PC-98 un inel de proiectile și cum îl îndreaptă
+spre jucător. [Citește studiul de caz](https://rea.tools/ro/showcase/th04/) ·
+[Repository-ul reconstrucției](https://github.com/N0zoM1z0/th04)
+
+[Vezi toate studiile de caz](https://rea.tools/ro/showcase/)
+
+Ai folosit REA pentru ceva interesant? Povestește-ne într-un
+[issue](https://github.com/morluto/rea/issues) sau într-un
+[pull request](https://github.com/morluto/rea/pulls), cu ținta, întrebarea ta și
+ce ai descoperit.
 
 ## Cum funcționează REA
 
-Agentul tău apelează REA prin MCP pentru a inspecta ținta și a urmări codul relevant.
-REA returnează constatările împreună cu dovezile aferente. Agentul le folosește
-pentru a pune întrebări suplimentare, a explica comportamentul sau a scrie și
-testa o implementare. Comenzile CLI folosesc aceleași fluxuri de lucru.
+1. **Tu întrebi** agentul despre o aplicație, un joc sau un site web de pe
+   calculatorul tău.
+2. **REA privește în interior** pentru agentul tău, cu unelte precum Hopper,
+   Ghidra sau IDA, și găsește codul din spatele funcționalității.
+3. **Agentul citește dovezile**: codul, locurile în care este folosit și ce nu se
+   știe încă. Poate pune întrebări suplimentare lui REA.
+4. **Agentul folosește ce a aflat** ca să explice funcționalitatea sau ca să
+   construiască și să testeze o variantă pentru proiectul tău.
 
-![Fluxul unei investigații REA: agentul întreabă despre o țintă locală, REA o inspectează și îi urmărește comportamentul cu ajutorul uneltelor de analiză, iar agentul folosește codul, referințele și necunoscutele returnate pentru a explica, implementa și testa.](../../website/public/assets/figures/rea-investigation-flow.svg)
-
-[Deschide figura la dimensiunea originală](../../website/public/assets/figures/rea-investigation-flow.svg).
+Agenții se conectează la REA prin MCP, iar unealta din linia de comandă parcurge
+aceiași pași.
 
 <a id="current-status"></a>
 
 ## Ce poți analiza
 
-Fișiere binare native · JavaScript / Electron · Site-uri web · Ansambluri .NET · APK-uri Android · Firmware · Comportamentul proceselor
-
-[Formate acceptate și cerințe](../reference/supported-targets.md)
+REA acoperă fișiere binare native, aplicații JavaScript și Electron, site-uri web,
+ansambluri .NET, aplicații Android, firmware, precum și activitatea înregistrată în
+timpul execuției și în rețea. Consultă
+[țintele acceptate și cerințele](../reference/supported-targets.md) și
+[ghidurile](https://rea.tools/ro/guides/).
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-[Alegerea unui furnizor de analiză](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
+Pentru decompilarea nativă, alege un furnizor care acceptă formatul țintei și
+sistemul de operare al calculatorului tău. Consultă
+[alegerea unui furnizor de analiză aprofundată](../reference/supported-targets.md#choosing-a-deep-analysis-provider). Folosești deja Ghidra sau IDA? Vezi [Ghidra sau IDA cu un agent AI](https://rea.tools/ro/guides/ghidra-ida-ai-agent/).
 
-<a id="build-rl-environments"></a>
+## Mai primești și
 
-## Construiește medii RL
+- **O unealtă pentru linia de comandă.** Rulează aceeași analiză din terminal, de
+  exemplu `npx -y rea-agents@latest analyze-javascript-application /path/to/app --json`.
+  Consultă [ghidul CLI și Evidence](../getting-started/cli.md).
+- **Medii de exersare pentru agenți.** Construiește o copie locală a unei sesiuni
+  web înregistrate sau a unei aplicații desktop Linux, în care un agent poate
+  exersa o sarcină și își poate verifica rezultatul. Consultă
+  [Construiește un mediu RL](https://rea.tools/ro/guides/rl-environments/).
 
-Creează un mediu local dintr-o sesiune web înregistrată sau dintr-o aplicație desktop Linux, în care un agent poate exersa o sarcină și verifica rezultatul.
+## Întrebări
 
-[Construiește medii RL](https://rea.tools/guides/rl-environments/)
-
-## Întrebări frecvente
-
-<details>
-<summary><strong>Ce agenți pot folosi REA?</strong></summary>
-
-Orice agent care acceptă servere MCP locale. Programul de configurare pregătește
-[agenții acceptați](../getting-started/installation.md#supported-agents); pentru ceilalți clienți
-poți folosi [înregistrarea manuală MCP](../getting-started/installation.md#mcp-registry).
-
-</details>
-
-<details>
-<summary><strong>Am nevoie de Hopper, Ghidra, IDA sau Kuna?</strong></summary>
-
-Analiza nativă aprofundată folosește unul dintre aceste instrumente. Inspectarea
-statică JavaScript și .NET funcționează fără un motor de analiză nativă.
-Programul de configurare poate instala Hopper după aprobare; pentru Ghidra, IDA și Kuna
-folosește instalările existente. Consultă [configurarea motoarelor de analiză](../getting-started/installation.md#hopper).
-
-</details>
-
-<details>
-<summary><strong>Trebuie să pornesc mai întâi Hopper?</strong></summary>
-
-REA pornește Hopper când o operație are nevoie de el. Pe macOS, un dialog afișat
-la prima pornire îți poate cere să alegi modul demonstrativ sau să activezi licența.
-Finalizează acel pas în aceeași sesiune de utilizator înainte de prima operație
-CLI/MCP sau de prima sarcină nesupravegheată. Deschide Hopper manual dacă este nevoie.
-Consultă [pornirea Hopper și depanarea](../getting-started/installation.md#launcher-paths-and-troubleshooting).
-
-</details>
-
-<details>
-<summary><strong>Ce face instalarea skill-ului de pe skills.sh?</strong></summary>
-
-Skill-ul oferă agentului instrucțiuni de investigare. Folosește `npx rea-agents setup`
-pentru a înregistra serverul MCP REA și a instala instrucțiunile corespunzătoare,
-apoi repornește agentul. Consultă [instalarea doar a skill-ului](../getting-started/installation.md#skill-only-installation).
-
-</details>
-
-<details>
-<summary><strong>Ce cod returnează REA?</strong></summary>
-
-Analiza nativă returnează pseudocod și cod de asamblare. Analiza JavaScript/Electron
-recuperează modulele și relațiile dintre ele. Agentul tău folosește aceste
-constatări pentru a scrie și testa o implementare;
-[studiile de caz](#studii-de-caz) oferă exemple detaliate.
-
-</details>
-
-<details>
-<summary><strong>REA îmi încarcă aplicația pe un server?</strong></summary>
-
-REA analizează țintele local. Agentul tău primește rezultatele uneltelor, iar
-furnizorul modelului său are propria politică privind datele.
-
-</details>
-
-<details>
-<summary><strong>Ce fac dacă întâlnesc o eroare?</strong></summary>
-
-Actualizează mai întâi; o versiune recentă ar putea să o fi remediat deja.
-
-Pentru o interfață CLI instalată cu `npm install --global` sau `bun add --global`:
-
-```bash
-rea update
-```
-
-Pentru configurarea agentului prin `npx`:
-
-```bash
-npx rea-agents@latest setup
-```
-
-Dacă folosești un agent, finalizează [actualizarea configurării](#actualizează-rea)
-și repornește-l. Reîncearcă aceeași sarcină. Dacă problema persistă,
-[deschide un issue](https://github.com/morluto/rea/issues) și include versiunea REA,
-tipul țintei analizate, pașii de reproducere și mesajele de eroare.
-
-</details>
+Te întrebi dacă ai nevoie de Hopper, dacă aplicația ta este încărcată undeva sau ce
+să faci când ceva nu merge? [Întrebările frecvente](https://rea.tools/ro/faq/) au
+răspunsurile, iar pe [Discord](https://discord.gg/GkcryMnJDM) ești oricând binevenit
+să întrebi.
 
 ## Documentație
 
-Începe cu [ghidurile practice](https://rea.tools/guides/) de pe site.
+Începe cu [ghidurile practice](https://rea.tools/ro/guides/) de pe site.
 Pentru opțiunile exacte, cerințele preliminare și contractele rezultatelor:
 
-- [Instalare și configurare](../getting-started/installation.md): înregistrarea agenților, configurarea motoarelor de analiză, actualizări și dezinstalare.
-- [Verificarea pregătirii și depanare](../getting-started/installation.md#check-readiness-for-your-task): diagnosticarea unui agent sau motor de analiză.
-- [CLI și Evidence](../getting-started/cli.md): comenzi, selectarea motorului, instantanee, import/export și coduri de ieșire.
+- [Instalare și configurare](../getting-started/installation.md): înregistrarea agenților, configurarea furnizorilor, actualizări și dezinstalare.
+- [Verificarea pregătirii și depanare](../getting-started/installation.md#check-readiness-for-your-task): diagnosticarea unui agent sau a unui motor de analiză.
+- [CLI și Evidence](../getting-started/cli.md): comenzi, selectarea furnizorului, instantanee, import/export și coduri de ieșire.
 - [Contracte MCP](../reference/mcp-contracts.md) și [prompturi pentru agenți](../getting-started/mcp-prompts.md): rezultatele uneltelor, sesiuni și investigații ghidate.
-- [Catalogul uneltelor](../reference/mcp-contracts.md#generated-catalog): inventarul generat al uneltelor, motoarelor de analiză și comenzilor CLI.
+- [Catalogul uneltelor](../reference/mcp-contracts.md#generated-catalog): inventarul generat al uneltelor, furnizorilor și comenzilor CLI.
 
 Raportează vulnerabilitățile conform [SECURITY.md](../../SECURITY.md).
 
-## Comunitate și asistență
+## Comunitate
 
-- **Discord** — Pune întrebări și discută ce investighezi cu peste 50.000 de oameni pasionați de inginerie inversă și de construirea de proiecte! [![Discord](https://img.shields.io/badge/Join%20Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/GkcryMnJDM)
-- **Twitter / X** — Urmărește [@reatools](https://x.com/reatools) pentru noutăți.
-- **Sugestii și idei** — Îți dorești o funcție sau suport pentru un format de fișier? Scrie-ne pe [GitHub](https://github.com/morluto/rea/issues) sau [Discord](https://discord.gg/GkcryMnJDM).
+- **[Discord](https://discord.gg/GkcryMnJDM)**: pune întrebări și arată ce investighezi.
+- **[X (@reatools)](https://x.com/reatools)**: versiuni noi și studii de caz noi.
+- **[Issues pe GitHub](https://github.com/morluto/rea/issues)**: raportează o eroare sau cere o funcționalitate ori un format de fișier.
 
-## Istoricul stelelor
+## Contribuții
 
-🎉 **400.000 de stele pe GitHub — vă mulțumim!**
+Ne-ar bucura ajutorul tău la REA! [Deschide un issue](https://github.com/morluto/rea/issues)
+ca să raportezi o eroare sau să propui o funcționalitate, ori
+[trimite un pull request](https://github.com/morluto/rea/pulls) ca să îmbunătățești
+codul sau documentația. Consultă [CONTRIBUTING.md](../../CONTRIBUTING.md) pentru
+pregătirea mediului de dezvoltare și verificări, și
+[ghidul de testare](../development/testing.md) pentru categoriile de verificări.
 
-Mulțumim tuturor celor care folosesc REA, raportează erori, propun funcționalități,
-testează versiuni și contribuie cu remedieri.
+Mulțumim tuturor celor care folosesc REA, raportează erori, testează versiuni și
+contribuie cu remedieri.
 
 <a href="https://rea.tools/ro/contributors/">
   <img src="../../website/public/contributors/avatars.png" alt="Colaboratorii REA" />
@@ -335,16 +220,6 @@ testează versiuni și contribuie cu remedieri.
     <img alt="Istoricul stelelor REA pe GitHub" src="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
   </picture>
 </a>
-
-## Contribuții
-
-Ne-ar bucura să contribui la REA! [Deschide un issue](https://github.com/morluto/rea/issues)
-pentru a raporta o eroare sau a propune o funcționalitate ori
-[trimite un pull request](https://github.com/morluto/rea/pulls) pentru a îmbunătăți
-codul sau documentația.
-
-Consultă [CONTRIBUTING.md](../../CONTRIBUTING.md) pentru pregătirea mediului de dezvoltare
-și verificări, [ghidul de testare](../development/testing.md) pentru categoriile de verificări.
 
 ## Precizări privind utilizarea
 

@@ -13,6 +13,9 @@ const readVcs = (root: string, signal?: AbortSignal) =>
     return result.value;
   });
 
+const expectedGitHead = (head: string) => ({ kind: "git", head, dirty: null });
+const expectedUnknownVcs = () => ({ kind: "unknown", head: null, dirty: null });
+
 it("reads a linked worktree's own branch and detached HEAD through shared Git refs", async () => {
   const root = await createTestTempDirectory("rea-reference-worktree-");
   const repository = join(root, "repository");
@@ -40,54 +43,28 @@ it("reads a linked worktree's own branch and detached HEAD through shared Git re
   await commit(linked, "linked fixture");
   const linkedHead = (await git(linked, "rev-parse", "HEAD")).stdout.trim();
   expect(linkedHead).not.toBe(mainHead);
-  expect(await readVcs(repository)).toEqual({
-    kind: "git",
-    head: mainHead,
-    dirty: null,
-  });
-  expect(await readVcs(linked)).toEqual({
-    kind: "git",
-    head: linkedHead,
-    dirty: null,
-  });
+  expect(await readVcs(repository)).toEqual(expectedGitHead(mainHead));
+  expect(await readVcs(linked)).toEqual(expectedGitHead(linkedHead));
   await git(repository, "pack-refs", "--all", "--prune");
-  expect(await readVcs(linked)).toEqual({
-    kind: "git",
-    head: linkedHead,
-    dirty: null,
-  });
+  expect(await readVcs(linked)).toEqual(expectedGitHead(linkedHead));
   await git(linked, "checkout", "--detach", mainHead);
-  expect(await readVcs(linked)).toEqual({
-    kind: "git",
-    head: mainHead,
-    dirty: null,
-  });
+  expect(await readVcs(linked)).toEqual(expectedGitHead(mainHead));
   const relativePointer = join(root, "relative");
   await mkdir(relativePointer);
   await writeFile(
     join(relativePointer, ".git"),
     "gitdir: ../repository/.git\r\n",
   );
-  expect(await readVcs(relativePointer)).toEqual({
-    kind: "git",
-    head: mainHead,
-    dirty: null,
-  });
+  expect(await readVcs(relativePointer)).toEqual(expectedGitHead(mainHead));
   // A non-regular loose ref must remain unknown even when packed-refs has
   // a readable value. The library's promise-API probe is not a source failure.
   await mkdir(join(repository, ".git", "refs", "heads", "main"));
-  expect(await readVcs(repository)).toEqual({
-    kind: "unknown",
-    head: null,
-    dirty: null,
-  });
+  expect(await readVcs(repository)).toEqual(expectedUnknownVcs());
   const controller = new AbortController();
   controller.abort();
-  expect(await readVcs(linked, controller.signal)).toEqual({
-    kind: "unknown",
-    head: null,
-    dirty: null,
-  });
+  expect(await readVcs(linked, controller.signal)).toEqual(
+    expectedUnknownVcs(),
+  );
 });
 
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
@@ -103,11 +80,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     await writeFile(looseRef, `${head}\n`);
     await chmod(looseRef, 0);
     try {
-      expect(await readVcs(root)).toEqual({
-        kind: "unknown",
-        head: null,
-        dirty: null,
-      });
+      expect(await readVcs(root)).toEqual(expectedUnknownVcs());
     } finally {
       await chmod(looseRef, 0o600);
     }

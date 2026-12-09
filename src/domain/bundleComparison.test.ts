@@ -7,7 +7,7 @@ import {
   compareBundles,
 } from "./bundleComparison.js";
 import { AnalysisInputError } from "./analysisErrorCore.js";
-import { createEvidence } from "./evidence.js";
+import { createEvidence, type Evidence } from "./evidence.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
 import {
   createResidualUnknown,
@@ -26,6 +26,11 @@ const evidence = (label: string) =>
     authority: "analyst-inference",
   });
 
+const evidencePair = (left: Evidence, right: Evidence) => ({
+  left_evidence_id: left.evidence_id,
+  right_evidence_id: right.evidence_id,
+});
+
 describe("bundle comparison explicit cross-pairs", () => {
   it("accounts for every unpaired occurrence after cross-pairing shared records", () => {
     const first = evidence("first-cross-pair");
@@ -33,10 +38,7 @@ describe("bundle comparison explicit cross-pairs", () => {
     const unchanged = evidence("unchanged-cross-pair");
     const bundle = createEvidenceBundle([first, second, unchanged]);
     const result = compareBundles(bundle, bundle, [
-      {
-        left_evidence_id: first.evidence_id,
-        right_evidence_id: second.evidence_id,
-      },
+      evidencePair(first, second),
     ]);
     expect(result.summary).toMatchObject({
       records_unchanged: 1,
@@ -114,12 +116,7 @@ describe("bundle comparison", () => {
     const added = evidence("added");
     const left = createEvidenceBundle([oldRecord, removed]);
     const right = createEvidenceBundle([newRecord, added]);
-    const pairs = [
-      {
-        left_evidence_id: oldRecord.evidence_id,
-        right_evidence_id: newRecord.evidence_id,
-      },
-    ];
+    const pairs = [evidencePair(oldRecord, newRecord)];
     const first = compareBundles(left, right, pairs);
     const repeated = compareBundles(left, right, pairs);
     expect(first).toEqual(repeated);
@@ -168,22 +165,13 @@ describe("bundle comparison", () => {
     const right = createEvidenceBundle([rightRecord]);
     expect(() =>
       compareBundles(left, right, [
-        {
-          left_evidence_id: evidence("missing").evidence_id,
-          right_evidence_id: rightRecord.evidence_id,
-        },
+        evidencePair(evidence("missing"), rightRecord),
       ]),
     ).toThrow(AnalysisInputError);
     expect(() =>
       compareBundles(left, right, [
-        {
-          left_evidence_id: leftRecord.evidence_id,
-          right_evidence_id: rightRecord.evidence_id,
-        },
-        {
-          left_evidence_id: leftRecord.evidence_id,
-          right_evidence_id: rightRecord.evidence_id,
-        },
+        evidencePair(leftRecord, rightRecord),
+        evidencePair(leftRecord, rightRecord),
       ]),
     ).toThrow(AnalysisInputError);
     expect(() =>

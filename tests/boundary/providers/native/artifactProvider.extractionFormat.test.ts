@@ -1,3 +1,4 @@
+import { admittedTarget } from "../../../fixtures/binaryTargetAdmission.js";
 import { createPackage } from "@electron/asar";
 import { inesFixture } from "../../../fixtures/ines.js";
 import { nativeAotPeFixture } from "../../../fixtures/nativeaotPe.js";
@@ -24,7 +25,6 @@ import {
 import { cArchiveExecutable } from "../../../../src/artifacts/pyinstaller/CArchive.fixture.js";
 import { artifactExtractionExecutionSchema } from "../../../../src/contracts/artifactToolContracts.js";
 import { artifactExtractionResultSchema } from "../../../../src/domain/artifactGraph.js";
-import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 
 it.each(["plist", "pe"] as const)(
   "refuses iNES bytes after a non-extractable %s target is replaced",
@@ -286,9 +286,3 @@ describe("artifact extraction reader selection", () => {
     },
   );
 });
-
-const admittedTarget = async (path: string): Promise<BinaryTarget> => {
-  const parsed = await parseBinaryTarget(path);
-  if (!parsed.ok) throw parsed.error;
-  return parsed.value;
-};

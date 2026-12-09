@@ -2696,7 +2696,8 @@ const scanUnexpandedContainer = async (
   format: PackageFormat,
   containers: Map<string, OpenContainer>,
   state: ScanState,
-  expectedSha256?: string,
+  /** The occurrence's inventory digest, which every caller resolves through `shaOf`. */
+  expectedSha256: string | undefined,
 ): Promise<void> => {
   let listing: ContainerListing;
   try {
@@ -2705,10 +2706,7 @@ const scanUnexpandedContainer = async (
       occurrence.occurrence_id,
       filePath,
       format,
-      expectedSha256 ??
-        input.inventory?.nodes.find(
-          (node) => node.artifact_id === occurrence.artifact_id,
-        )?.sha256,
+      expectedSha256,
       state,
       input.signal,
     );

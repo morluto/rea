@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { MAX_NODE_TIMER_DELAY_MS } from "../analysisResourceLimits.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 
@@ -123,11 +123,7 @@ export type InspectYaraMatchesInput = z.output<
 >;
 
 const nonnegativeSafeInteger = z.int().nonnegative();
-const fileIdentity = z.strictObject({
-  path: z.string().min(1),
-  sha256: digestSchema,
-  bytes: nonnegativeSafeInteger,
-});
+const fileIdentity = artifactReportSourceSchema(nonnegativeSafeInteger);
 
 /** One metadata entry as declared in the rule, in declaration order. */
 export const yaraMetaSchema = z.discriminatedUnion("type", [

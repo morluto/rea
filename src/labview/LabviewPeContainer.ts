@@ -23,6 +23,34 @@ const MAX_ENTRIES_PER_DIRECTORY = 4096;
 const MAX_RESOURCE_ENTRIES = 4096;
 const MAX_CONTAINERS = 64;
 
+const countLimit =
+  (name: string, maximum: number, detail: string) =>
+  (required: number): void => {
+    if (required > maximum)
+      throw decodeLimit(FORMAT, detail, { name, maximum, required });
+  };
+
+const checkDirectoryVisits = countLimit(
+  "pe_resource_directory_visits",
+  MAX_DIRECTORY_VISITS,
+  "The PE resource-directory walk exceeded its visit allowance",
+);
+const checkDirectoryEntries = countLimit(
+  "pe_resource_directory_entries",
+  MAX_ENTRIES_PER_DIRECTORY,
+  "A PE resource directory exceeds its entry allowance",
+);
+const checkResourceEntries = countLimit(
+  "pe_resource_entries",
+  MAX_RESOURCE_ENTRIES,
+  "The PE resource walk exceeded its total entry allowance",
+);
+const checkContainers = countLimit(
+  "pe_embedded_rsrc_containers",
+  MAX_CONTAINERS,
+  "The file carries more embedded RSRC containers than the inspection allowance admits",
+);
+
 export interface EmbeddedRsrc {
   /** File offset of the embedded RSRC container. */
   readonly offset: number;
@@ -72,7 +100,6 @@ export const findEmbeddedRsrcContainers = (bytes: Buffer): EmbeddedRsrcScan => {
   const visited = new Set<number>();
   /** Payload ranges already recorded; language aliases can share one. */
   const seenPayloads = new Set<string>();
-  let visits = 0;
   let examinedEntries = 0;
   let complete = true;
 
@@ -108,17 +135,7 @@ export const findEmbeddedRsrcContainers = (bytes: Buffer): EmbeddedRsrcScan => {
     // already examined, so it adds neither work nor a visit.
     if (visited.has(relativeOffset)) return;
     visited.add(relativeOffset);
-    visits += 1;
-    if (visits > MAX_DIRECTORY_VISITS)
-      throw decodeLimit(
-        FORMAT,
-        "The PE resource-directory walk exceeded its visit allowance",
-        {
-          name: "pe_resource_directory_visits",
-          maximum: MAX_DIRECTORY_VISITS,
-          required: visits,
-        },
-      );
+    checkDirectoryVisits(visited.size);
     const directory = metadataOffset(
       relativeOffset,
       PE_RESOURCE_DIRECTORY_BYTES,
@@ -144,27 +161,9 @@ export const findEmbeddedRsrcContainers = (bytes: Buffer): EmbeddedRsrcScan => {
       complete = false;
       return;
     }
-    if (entryCount > MAX_ENTRIES_PER_DIRECTORY)
-      throw decodeLimit(
-        FORMAT,
-        "A PE resource directory exceeds its entry allowance",
-        {
-          name: "pe_resource_directory_entries",
-          maximum: MAX_ENTRIES_PER_DIRECTORY,
-          required: entryCount,
-        },
-      );
+    checkDirectoryEntries(entryCount);
     examinedEntries += entryCount;
-    if (examinedEntries > MAX_RESOURCE_ENTRIES)
-      throw decodeLimit(
-        FORMAT,
-        "The PE resource walk exceeded its total entry allowance",
-        {
-          name: "pe_resource_entries",
-          maximum: MAX_RESOURCE_ENTRIES,
-          required: examinedEntries,
-        },
-      );
+    checkResourceEntries(examinedEntries);
     for (let index = 0; index < entryCount; index += 1) {
       const at = rows + index * PE_RESOURCE_ENTRY_BYTES;
       const { identity, target } = readPeResourceEntryFacts(
@@ -216,16 +215,7 @@ export const findEmbeddedRsrcContainers = (bytes: Buffer): EmbeddedRsrcScan => {
         offset: dataOffset,
         bytes: bytes.subarray(dataOffset, dataOffset + size),
       });
-      if (found.length > MAX_CONTAINERS)
-        throw decodeLimit(
-          FORMAT,
-          "The file carries more embedded RSRC containers than the inspection allowance admits",
-          {
-            name: "pe_embedded_rsrc_containers",
-            maximum: MAX_CONTAINERS,
-            required: found.length,
-          },
-        );
+      checkContainers(found.length);
     }
   };
 

@@ -189,7 +189,10 @@ export type DoctorProviderProbeHost = Pick<
 /** Effective settings of the path-based checks. */
 export type StaticDoctorProviderSettings = Readonly<
   Partial<
-    Record<"HOPPER_LAUNCHER_PATH" | "REA_ILSPY_CMD_PATH", DoctorProviderSetting>
+    Record<
+      "HOPPER_LAUNCHER_PATH" | "REA_ILSPY_CMD_PATH" | "REA_WABT_BIN_DIRECTORY",
+      DoctorProviderSetting
+    >
   >
 >;
 
@@ -1095,11 +1098,7 @@ export const systemDoctorHost = (
   const host: DoctorHost = {
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...terminalProbeHost,
-    architecture,
     runtime: javaScriptRuntime(process.versions),
-    macosVersion: () =>
-      readMacosVersion(hostExecFileOutput, commandEnvironment),
-    linuxDistribution: () => readLinuxDistribution(architecture),
     async inspectTarget(path) {
       const { parseBinaryTarget } = await import("./BinaryTargetResolver.js");
       const result = await parseBinaryTarget(path, {

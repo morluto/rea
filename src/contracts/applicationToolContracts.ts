@@ -99,6 +99,18 @@ const withRetainedExample = <
   ] as const;
 
 /** Provider-neutral graph workflow contracts shared by MCP and CLI adapters. */
+const emptyEvidenceBundleExample = () =>
+  ({
+    evidence_format: EVIDENCE_FORMAT_REVISION,
+    artifacts: [],
+    providers: [],
+    environments: [],
+    scenarios: [],
+    captures: [],
+    unknowns: [],
+    records: [],
+  }) as const satisfies ToolExample["input"];
+
 export const APPLICATION_TOOL_CONTRACTS = [
   ...API_CONTRACT_TOOL_CONTRACTS,
   ...EVTX_ARCHIVE_TOOL_CONTRACTS,
@@ -229,16 +241,7 @@ export const APPLICATION_TOOL_CONTRACTS = [
       {
         title: "Generate the complete obligation ledger",
         input: {
-          evidence_bundle: {
-            evidence_format: EVIDENCE_FORMAT_REVISION,
-            artifacts: [],
-            providers: [],
-            environments: [],
-            scenarios: [],
-            captures: [],
-            unknowns: [],
-            records: [],
-          },
+          evidence_bundle: emptyEvidenceBundleExample(),
           reviewed_obligations: [],
           manifest: {
             bindings: [],
@@ -262,16 +265,7 @@ export const APPLICATION_TOOL_CONTRACTS = [
         title: "Evaluate one replacement boundary",
         input: {
           coverage: {
-            evidence_bundle: {
-              evidence_format: EVIDENCE_FORMAT_REVISION,
-              artifacts: [],
-              providers: [],
-              environments: [],
-              scenarios: [],
-              captures: [],
-              unknowns: [],
-              records: [],
-            },
+            evidence_bundle: emptyEvidenceBundleExample(),
             artifacts: [],
             surfaces: [],
             owners: [],

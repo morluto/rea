@@ -13,7 +13,10 @@ import {
   FIXTURE_DEBUG_NAME,
 } from "../../../src/native/elf/ElfDebugLink.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 const debugLinkContract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
@@ -23,13 +26,7 @@ const debugLinkContract = contractNamed(
 fileInspectionTest(
   "advertises inspect_elf_debug_link and reads an ELF32 big-endian image",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_elf_debug_link",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_elf_debug_link");
     const root = await createTestTempDirectory("rea-elf-debug-link-mcp-");
     const path = join(root, "prog");
     await writeFile(

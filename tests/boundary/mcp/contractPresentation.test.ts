@@ -125,7 +125,11 @@ it("preserves advertised schemas and handler meaning when presentation order cha
   for (const { name, response } of result.responses) {
     if (!isCallToolResult(response))
       throw new Error(`Invalid tools/call fixture result for ${name}`);
-    if (name === "reconcile_javascript_runtime") {
+    if (
+      name === "reconcile_javascript_runtime" ||
+      name === "compare_web_captures" ||
+      name === "compare_web_screenshots"
+    ) {
       expect(response.isError).not.toBe(true);
       expect(response.structuredContent).toMatchObject({
         operation: name,

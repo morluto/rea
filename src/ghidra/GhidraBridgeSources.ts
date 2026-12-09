@@ -15,6 +15,7 @@ export const GHIDRA_BRIDGE_SOURCES = Object.freeze({
   prepareElfLoad: "ReaGhidraPrepareElfLoad.java",
   applySeeds: "ReaGhidraApplySeeds.java",
   analysisOptions: "ReaGhidraAnalysisOptions.java",
+  analyzerOptions: "ReaGhidraAnalyzerOptions.java",
   noReturnFix: "ReaGhidraNoReturnFix.java",
   mipsSoftFloat: "ReaGhidraMipsSoftFloat.java",
   riscvCallingConvention: "ReaGhidraRiscvCallingConvention.java",
