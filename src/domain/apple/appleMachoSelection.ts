@@ -236,30 +236,47 @@ export const parseMachoLayout = (
     return backed;
   };
   /**
-   * A section's header offset must name the bytes its segment maps there.
-   * Offset 0 is the Mach-O header itself, which no section starts at; zero-fill
-   * and stripped (dSYM) headers use it to name no file bytes, so it makes no
-   * competing claim.
+   * A section's bytes are those its declaring segment maps for its address,
+   * and the image-wide map and the section's own header offset must name the
+   * same bytes. Offset 0 is the Mach-O header itself, which no section starts
+   * at; zero-fill and stripped (dSYM) headers use it to name no file bytes, so
+   * it makes no competing claim.
    */
   const fileBackingConflict = (
     section: DeclaredSection,
     backedSize: number,
   ): string | null => {
-    if (section.zeroFill || section.fileOffset === 0 || backedSize === 0)
-      return null;
+    if (section.zeroFill || backedSize === 0) return null;
+    const name = `${section.name} at ${hex(section.address)}`;
+    const { segment } = section;
+    const relative = section.address - segment.address;
+    if (!segment.mapped || relative < 0n || relative >= segment.fileSize)
+      return `${name} lies outside the file bytes of the segment that declares it`;
+    const declared = Number(segment.fileOffset + relative);
     const mapped = mappings.offset(section.address, 1) - state.slice;
-    return mapped === section.fileOffset
+    if (mapped !== declared)
+      return `${name} is at file offset ${String(declared)} in the segment that declares it, but the image maps that address to file offset ${String(mapped)}`;
+    return section.fileOffset === 0 || section.fileOffset === declared
       ? null
-      : `${section.name} at ${hex(section.address)} declares file offset ${String(section.fileOffset)}, but its segment maps that address to file offset ${String(mapped)}`;
+      : `${name} declares file offset ${String(section.fileOffset)}, but its segment maps that address to file offset ${String(declared)}`;
   };
   const sections = state.sections.map((declared): Section => {
-    const backedSize = fileBackedSize(declared);
-    const conflict = fileBackingConflict(declared, backedSize);
+    const imageBacked = fileBackedSize(declared);
+    const conflict = fileBackingConflict(declared, imageBacked);
+    // Bytes past the declaring segment's file range belong to another segment.
+    const segmentBacked = Math.max(
+      0,
+      Number(
+        declared.segment.fileSize -
+          (declared.address - declared.segment.address),
+      ),
+    );
     return {
       name: declared.name,
       address: declared.address,
       size: declared.size,
-      fileBackedSize: conflict === null ? backedSize : 0,
+      fileBackedSize:
+        conflict === null ? Math.min(imageBacked, segmentBacked) : 0,
       fileBackingConflict: conflict,
     };
   });
@@ -303,6 +320,15 @@ type DeclaredSection = Omit<
   /** Slice-relative file offset from the section header. */
   readonly fileOffset: number;
   readonly zeroFill: boolean;
+  /** File mapping of the segment command that declares the section. */
+  readonly segment: {
+    readonly address: bigint;
+    readonly fileSize: bigint;
+    /** Slice-relative. */
+    readonly fileOffset: bigint;
+    /** Whether the segment maps file bytes into the image. */
+    readonly mapped: boolean;
+  };
 };
 
 /** Load commands and fixup ranges collected while walking one slice. */
@@ -400,6 +426,12 @@ const collectSegment = (
       size: Number(sectionSize),
       fileOffset: sectionOffset,
       zeroFill: isMachoZeroFillSection(flags),
+      segment: {
+        address: fileAddress,
+        fileSize,
+        fileOffset,
+        mapped: !unmapped && name !== "__PAGEZERO",
+      },
     });
   }
 };

@@ -464,6 +464,32 @@ describe("Mach-O metadata span mapping", () => {
     );
   });
 
+  it("establishes no class-list bytes that only another segment maps", () => {
+    const declaring = Buffer.concat([
+      mappingSegment(0x1000n, 0, 256),
+      Buffer.alloc(80),
+    ]);
+    declaring.writeUInt32LE(declaring.length, 4);
+    declaring.writeUInt32LE(1, 64);
+    declaring.write("__objc_classlist", 72, "ascii");
+    declaring.writeBigUInt64LE(0x1100n, 72 + 32);
+    declaring.writeBigUInt64LE(8n, 72 + 40);
+    const result = decodeAppleDispatchMetadata(
+      mappingImage([declaring, mappingSegment(0x1100n, 384, 128)]),
+      10,
+      { path: "/other-segment", sha256: "fixture" },
+    );
+    expect(
+      result.coverage.find(({ facet }) => facet === "objc_class_list"),
+    ).toMatchObject({
+      status: "partial",
+      examined: 0,
+      reason: expect.stringContaining(
+        "__objc_classlist at 0x1100 lies outside the file bytes of the segment that declares it",
+      ),
+    });
+  });
+
   it("establishes no class-list bytes when the section's file offset and its segment disagree", () => {
     const main = Buffer.concat([
       mappingSegment(0x1000n, 0, 512),
