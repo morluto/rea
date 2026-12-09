@@ -428,17 +428,22 @@ export class HopperProvider implements AnalysisProviderCandidate {
         : preparedImage !== undefined || target.format === "mach-o"
           ? { kind: "rea-thin-image-unverified-base", engine: "Hopper" }
           : { kind: "rea-universal-container", engine: "Hopper" };
-    // Each read runs inside the admitting request's `sourceReads.run`, which
-    // stays active until the read it waits on settles.
+    // Each shared read, including one restarted after a stopped read, is
+    // admitted by its own scope: a descriptor an earlier read failed to close
+    // is retried first, and blocks the read while it stays open. Requests
+    // already hold `sourceReads` admission, so the reads cannot nest in it.
+    const encryptionReads = new ArtifactResourceScope();
     const encryption =
       machoTargetSliceOffset(target) === undefined
         ? undefined
         : new MachoEncryptionObservation((signal) =>
-            readMachoTargetEncryptionLimitations(
-              target,
-              machoProgram,
-              sourceReads,
-              signal,
+            encryptionReads.run(() =>
+              readMachoTargetEncryptionLimitations(
+                target,
+                machoProgram,
+                encryptionReads,
+                signal,
+              ),
             ),
           );
     const projectExecution = (
@@ -710,16 +715,25 @@ export class HopperProvider implements AnalysisProviderCandidate {
       close: async (options) => {
         await regexSearch.close();
         let descriptors: AnalysisError | undefined;
-        try {
-          await sourceReads.retryCleanup();
-        } catch (cause: unknown) {
-          if (!(cause instanceof ArtifactReaderFailure)) throw cause;
-          descriptors = providerSourceCleanupError(
-            HOPPER_PROVIDER_IDENTITY.id,
-            cause,
-            "close_binary",
-          );
-        }
+        for (const scope of [sourceReads, encryptionReads])
+          try {
+            await scope.retryCleanup();
+          } catch (cause: unknown) {
+            if (!(cause instanceof ArtifactReaderFailure)) throw cause;
+            const failure = providerSourceCleanupError(
+              HOPPER_PROVIDER_IDENTITY.id,
+              cause,
+              "close_binary",
+            );
+            descriptors =
+              descriptors === undefined
+                ? failure
+                : analysisErrorWithCleanupDependencies(
+                    descriptors,
+                    failure,
+                    "close_binary",
+                  );
+          }
         const closed = await client.close(options);
         if (descriptors === undefined) return closed;
         return closed.ok
