@@ -34,6 +34,8 @@ it.each([
     label: "a name without a JavaScript suffix",
     path: "assets/index.android.bundle",
   },
+  // Inventory format, not the suffix, decides whether a file is an archive.
+  { label: "a misleading .asar name", path: "assets/main.asar" },
 ])(
   "reports Hermes bytecode under $label as present but unanalyzed",
   async ({ path }) => {

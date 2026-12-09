@@ -241,19 +241,24 @@ const visitReader = async (
       const path = normalizeArtifactPath(
         frame.prefix === "" ? entry.path : `${frame.prefix}/${entry.path}`,
       );
-      const nestedAsar = isFilesystemAsar(entry, path);
+      const container = isFilesystemAsar(entry, path)
+        ? context.expectedContainers.get(path)
+        : null;
+      if (container === undefined)
+        throw new ArtifactReaderFailure(
+          "integrity",
+          `Nested ASAR was not present in inventory: ${path}`,
+          { integrityCheck: "inventory-node" },
+        );
+      // Inventory expands an ASAR-named file only when its bytes are an ASAR.
+      // Bytes it recorded as another format, such as a Hermes bundle, are an
+      // ordinary file whatever their suffix.
+      const nestedAsar = container !== null && container.format === "asar";
       context.registry.add(path, nestedAsar ? "directory" : entry.kind);
       if (nestedAsar) {
-        const container = context.expectedContainers.get(path);
         // Inventory deliberately does not expand unverified or unavailable
         // nested archives. Keep the same boundary here when reconstruction
         // reads the active entries again.
-        if (container === undefined)
-          throw new ArtifactReaderFailure(
-            "integrity",
-            `Nested ASAR was not present in inventory: ${path}`,
-            { integrityCheck: "inventory-node" },
-          );
         if (container.hash_status === "mismatched") continue;
         if (container.hash_status === "unavailable") continue;
         if (container.hash_status !== "verified")
@@ -262,9 +267,6 @@ const visitReader = async (
             `Nested ASAR was not integrity-verified: ${path}`,
             { integrityCheck: "inventory-node" },
           );
-        // Inventory expands an ASAR-named file only when its bytes are an
-        // ASAR. One it recorded as ordinary bytes has no members to read.
-        if (container.format !== "asar") continue;
         const inventory = container.inventory;
         if (inventory === null)
           throw new ArtifactReaderFailure(
