@@ -68,6 +68,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Electron file-page observation](guides/javascript/electron-observation.md)
 - [V8 code cache inspection](guides/javascript/v8-code-cache.md)
 - [Electron fuse state](electron-fuses.md)
+- [Chromium resource packs](guides/javascript/chromium-pak.md)
 - [Static JavaScript route inventory](javascript-route-inventory.md)
 - [Bun standalone executables](bun-standalone.md)
 - [Deno compile executables](deno-standalone.md)

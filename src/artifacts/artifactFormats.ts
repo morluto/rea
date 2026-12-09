@@ -53,6 +53,7 @@ import {
 import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
+import { ChromiumPakArtifactReader } from "./ChromiumPakArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
@@ -565,6 +566,17 @@ const NON_ZIP_FORMATS = {
       "PS-X EXE inventory reports the 2048-byte header: initial PC and GP, text, data and BSS ranges, stack base and offset, the region marker, and whether the file length agrees with the declared text size. header.bin and text.bin are stored ranges. Nothing is executed or patched; a size disagreement is a limitation.",
     createReader: (path, options) =>
       new PsxExeArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  "chromium-pak": container("chromium-pak", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Chromium resource pack inventory reports the version 4 or 5 header and lists each resource and alias as a stored range named by its ID, with the gzip, brotli or zstd codec its leading bytes name. Nothing is decompressed or decoded.",
+    createReader: (path, options) =>
+      new ChromiumPakArtifactReader(
         path,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,

@@ -23,6 +23,10 @@ import {
   psxExeMetadataSchema,
 } from "./formatMetadata/psxExeMetadata.js";
 import {
+  chromiumPakEntryMetadataSchema,
+  chromiumPakMetadataSchema,
+} from "./formatMetadata/chromiumPakMetadata.js";
+import {
   macosPkgEntryMetadataSchema,
   macosPkgMetadataSchema,
 } from "./formatMetadata/macosPkgMetadata.js";
@@ -217,6 +221,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   n64RomEntryMetadataSchema,
   psxExeMetadataSchema,
   psxExeEntryMetadataSchema,
+  chromiumPakMetadataSchema,
+  chromiumPakEntryMetadataSchema,
 ]);
 export type ArtifactFormatMetadata = z.infer<
   typeof artifactFormatMetadataSchema
@@ -459,6 +465,10 @@ const declarationsByKind: {
     "Its header facts come from the executable's own bytes, which content comparison covers.",
   "psx-exe-entry":
     "role repeats the member path and load_address is in the header bytes; content comparison covers its bytes.",
+  "chromium-pak":
+    "Its header and table facts come from the pack's own bytes, which content comparison covers.",
+  "chromium-pak-entry":
+    "resource_id repeats the member path; resource_index and alias_of are table layout, and the codec facts come from the resource bytes that content comparison covers.",
   /**
    * CPU load and entry addresses and overlay RAM and initialization facts.
    * The role restates the path, and the file and overlay IDs describe layout.

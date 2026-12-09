@@ -216,6 +216,11 @@ export const documentationSections = [
         route: "/v8-code-cache",
       },
       guideAtRoute("Electron fuse state", "/electron-fuses"),
+      {
+        text: "Chromium resource packs",
+        source: "guides/javascript/chromium-pak.md",
+        route: "/chromium-pak",
+      },
       guideAtRoute(
         "Static JavaScript route inventory",
         "/javascript-route-inventory",

@@ -633,6 +633,16 @@ rea extract-artifact ./SLUS_000.01 --json
 See [PlayStation executables](../guides/firmware/psx-exe.md) for the header
 fields, the region marker, and the size check against the declared text.
 
+Inventory and extract a Chromium resource pack (`resources.pak`, `locales/*.pak`):
+
+```sh
+rea inspect-artifact ./resources.pak --detail summary --json
+rea extract-artifact ./resources.pak --json
+```
+
+See [Chromium resource packs](../guides/javascript/chromium-pak.md) for how
+packs are recognized, the alias table and the codec names.
+
 Inventory and extract a Qualcomm MBN boot image or an ELF image with a hash segment:
 
 ```sh
