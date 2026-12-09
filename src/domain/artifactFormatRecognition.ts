@@ -76,63 +76,6 @@ import { hasWxapkgEncryptedMagic, hasWxapkgHeader } from "./wxapkgFormat.js";
 import { swfSignature } from "./swfSignature.js";
 import { hasZipSignature } from "./zipPackageFormat.js";
 
-/** Formats recognized from leading bytes before native executable headers. */
-export type RecognizedArtifactFormat = Extract<
-  ArtifactFormatId,
-  | "ines"
-  | "game-boy-rom"
-  | "gba-rom"
-  | "nds"
-  | "mega-drive-rom"
-  | "n64-rom"
-  | "psx-exe"
-  | "zip"
-  | "godot-pck"
-  | "unityfs"
-  | "wxapkg"
-  | "tar"
-  | "ar"
-  | "dotnet-resources"
-  | "dds"
-  | "glb"
-  | "ktx"
-  | "ktx2"
-  | "ogg-opus"
-  | "riff-xma2"
-  | "bink2"
-  | "vulkan-pipeline-cache"
-  | "uimage"
-  | "nso"
-  | "nro"
-  | "android-boot-image"
-  | "android-dtbo"
-  | "android-ota-payload"
-  | "android-vbmeta"
-  | "android-sparse-image"
-  | "android-super-image"
-  | "ubi-image"
-  | "iso9660"
-  | "intel-hex"
-  | "srec"
-  | "uf2"
-  | "dfuse"
-  | "bflt"
-  | "esp-flash-image"
-  | "esp-image"
-  | "fit"
-  | "swf"
-  | "mcuboot"
-  | "qualcomm-mbn"
-  | "apple-img4"
-  | "mql-program"
-  | "ntfs-mft"
-  | "systemd-journal"
-  | "auditd-log"
-  | "kubernetes-audit-log"
-  | "plist"
-  | StandaloneArtifactFormat
->;
-
 /**
  * Single-file formats that a dedicated execution-free tool reads. Inventory
  * records only the file itself; the inspection routes it to that tool.
@@ -186,34 +129,38 @@ export interface ArtifactRecognitionInput {
  * `index` is the recognizer's position, so a route can supply the missing
  * input or skip a refusal and resume from there.
  */
-type Recognition =
+type Recognition<Format extends ArtifactFormatId> =
   | {
       readonly state: "recognized" | "needs-input";
-      readonly format: RecognizedArtifactFormat;
+      readonly format: Format;
     }
   | {
       readonly state: "refused";
-      readonly format: RecognizedArtifactFormat;
+      readonly format: Format;
       readonly reason: string;
     };
 
-export type ArtifactFormatRecognition = Recognition & {
-  readonly index: number;
-};
+export type ArtifactFormatRecognition =
+  Recognition<RecognizedArtifactFormat> & {
+    readonly index: number;
+  };
 
 /** `undefined` when the bytes do not claim this recognizer's format. */
-type ArtifactFormatRecognizer = (
+type ArtifactFormatRecognizer<Format extends ArtifactFormatId> = (
   input: ArtifactRecognitionInput,
-) => Recognition | undefined;
+) => Recognition<Format> | undefined;
 
 const when =
-  (format: RecognizedArtifactFormat, claims: (prefix: Buffer) => boolean) =>
-  ({ prefix }: ArtifactRecognitionInput): Recognition | undefined =>
+  <Format extends ArtifactFormatId>(
+    format: Format,
+    claims: (prefix: Buffer) => boolean,
+  ): ArtifactFormatRecognizer<Format> =>
+  ({ prefix }) =>
     claims(prefix) ? { state: "recognized", format } : undefined;
 
 const whenClaimed =
-  (
-    format: RecognizedArtifactFormat,
+  <Format extends ArtifactFormatId>(
+    format: Format,
     recognize: (
       prefix: Buffer,
       fileSize: number,
@@ -221,7 +168,7 @@ const whenClaimed =
       | { state: "recognized" }
       | { state: "refused"; reason: string }
       | undefined,
-  ): ArtifactFormatRecognizer =>
+  ): ArtifactFormatRecognizer<Format> =>
   ({ prefix, fileSize }) => {
     const claim = recognize(prefix, fileSize);
     if (claim === undefined) return undefined;
@@ -241,215 +188,217 @@ const megaDriveLayout = (
   claimsExecutableHeader(prefix, fileSize)
     ? undefined
     : recognizeMegaDriveRom(prefix, fileSize);
-/**
- * The one ordered recognizer table. Inventory classification and binary
- * target resolution both walk it, so the same bytes reach the same verdict;
- * each route decides only what a refusal or a missing input means for it.
- */
 /** A LabVIEW RSRC container starts with its own six-byte magic. */
 const hasLabviewRsrcHeader = (prefix: Buffer): boolean =>
   prefix.length >= LABVIEW_RSRC_MAGIC.length &&
   prefix.subarray(0, LABVIEW_RSRC_MAGIC.length).toString("latin1") ===
     LABVIEW_RSRC_MAGIC;
 
-export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
-  [
-    ({ prefix, fileSize }) => {
-      if (nesContainerFormat(prefix) === undefined) return undefined;
-      const layout = parseInesLayout(prefix, fileSize);
-      return layout.ok
-        ? { state: "recognized", format: "ines" }
-        : { state: "refused", format: "ines", reason: layout.error.detail };
-    },
-    whenClaimed("n64-rom", n64RomRecognition),
-    whenClaimed("psx-exe", psxExeRecognition),
-    when("zip", hasZipSignature),
-    // A valid ustar or GNU header, or a gzip member whose first block is one.
-    // Its magic and checksum outrank the printable magics below, which a tar's
-    // first member name can spell, such as `GDPC`, `UnityFS` or `EX-`.
-    ({ prefix }) =>
-      recognizeTarPrefix(prefix) === undefined
-        ? undefined
-        : { state: "recognized", format: "tar" },
-    when("godot-pck", hasGodotPckHeader),
-    when("unityfs", hasUnityFsHeader),
-    when(
-      "wxapkg",
-      (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
-    ),
-    when("apple-img4", hasImage4Prefix),
-    when("mql-program", hasMqlProgramMagic),
-    // An invalid tar header is refused only after those magics: their own
-    // content can hold `ustar` at 257 without a valid tar checksum.
-    ({ prefix }) => {
-      const reason = tarHeaderRefusal(prefix);
-      return reason === undefined
-        ? undefined
-        : { state: "refused", format: "tar", reason };
-    },
-    when("dds", hasDdsHeader),
-    when("glb", hasGlbHeader),
-    when("ktx", hasKtx1Identifier),
-    when("ktx2", hasKtx2Identifier),
-    when("ogg-opus", hasOggOpusHeader),
-    when("riff-xma2", hasRiffXma2Header),
-    when("bink2", hasBink2Header),
-    when("vulkan-pipeline-cache", hasVulkanPipelineCacheHeader),
-    when("uimage", hasUImageMagic),
-    ({ prefix }) => {
-      const mcuboot = recognizeMcubootPrefix(prefix);
-      if (mcuboot === undefined) return undefined;
-      return mcuboot === "mcuboot"
-        ? { state: "recognized", format: "mcuboot" }
-        : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
-    },
-    when("nso", hasNsoMagic),
-    when("nro", hasNroMagic),
-    when("android-boot-image", hasAndroidBootImageMagic),
-    when("android-dtbo", hasAndroidDtboMagic),
-    when("android-vbmeta", hasAndroidVbmetaMagic),
-    whenClaimed("android-ota-payload", recognizeAndroidOtaPayload),
-    whenClaimed("ubi-image", recognizeUbiImage),
-    whenClaimed("android-sparse-image", recognizeAndroidSparseImage),
-    ({ prefix }) => {
-      const format = detectHexRecordEncoding(prefix);
-      return format === undefined ? undefined : { state: "recognized", format };
-    },
-    when("uf2", hasUf2Block),
-    when("bflt", hasBfltMagic),
-    ({ prefix, suffix, fileSize }) => {
-      if (!hasDfuSePrefix(prefix)) return undefined;
-      if (suffix === undefined)
-        return { state: "needs-input", format: "dfuse" };
-      return isDfuSeFile(prefix, suffix, fileSize)
-        ? { state: "recognized", format: "dfuse" }
-        : undefined;
-    },
-    // The descriptor set starts at 32 KiB, past most routes' prefixes; the
-    // system area before it may hold any boot code, so it claims nothing.
-    ({ prefix, fileSize, iso9660Descriptor }) => {
-      if (fileSize < ISO9660_RECOGNITION_BYTES) return undefined;
-      const end = ISO9660_RECOGNITION_BYTES;
-      const descriptor =
-        iso9660Descriptor ??
-        (prefix.length >= end
-          ? prefix.subarray(ISO9660_DESCRIPTOR_OFFSET, end)
-          : undefined);
-      if (descriptor === undefined)
-        return { state: "needs-input", format: "iso9660" };
-      return hasIso9660Signature(descriptor)
-        ? { state: "recognized", format: "iso9660" }
-        : undefined;
-    },
-    // An SMD copier dump stores its 16 KiB block count in byte 0, so 233 or
-    // 489 blocks put 0xE9 there, the ESP image magic. The ESP image has only
-    // that one-byte magic and plausibility checks; an SMD dump must also carry
-    // the AA BB copier mark at byte 8, the SEGA bytes its interleaving puts at
-    // 640 and 641, and a size of exactly 512 bytes plus whole blocks. The
-    // stronger SMD signature is therefore decided first. A plain image has
-    // only SEGA at 0x100 and is decided after the leading-magic formats below.
-    ({ prefix, fileSize }) =>
-      megaDriveLayout(prefix, fileSize) === "smd"
-        ? { state: "recognized", format: "mega-drive-rom" }
+/**
+ * The one ordered recognizer table. Inventory classification and binary
+ * target resolution both walk it, so the same bytes reach the same verdict;
+ * each route decides only what a refusal or a missing input means for it.
+ */
+export const ARTIFACT_FORMAT_RECOGNIZERS = [
+  ({ prefix, fileSize }) => {
+    if (nesContainerFormat(prefix) === undefined) return undefined;
+    const layout = parseInesLayout(prefix, fileSize);
+    return layout.ok
+      ? { state: "recognized", format: "ines" }
+      : { state: "refused", format: "ines", reason: layout.error.detail };
+  },
+  whenClaimed("n64-rom", n64RomRecognition),
+  whenClaimed("psx-exe", psxExeRecognition),
+  when("zip", hasZipSignature),
+  // A valid ustar or GNU header, or a gzip member whose first block is one.
+  // Its magic and checksum outrank the printable magics below, which a tar's
+  // first member name can spell, such as `GDPC`, `UnityFS` or `EX-`.
+  ({ prefix }) =>
+    recognizeTarPrefix(prefix) === undefined
+      ? undefined
+      : { state: "recognized", format: "tar" },
+  when("godot-pck", hasGodotPckHeader),
+  when("unityfs", hasUnityFsHeader),
+  when(
+    "wxapkg",
+    (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
+  ),
+  when("apple-img4", hasImage4Prefix),
+  when("mql-program", hasMqlProgramMagic),
+  // An invalid tar header is refused only after those magics: their own
+  // content can hold `ustar` at 257 without a valid tar checksum.
+  ({ prefix }) => {
+    const reason = tarHeaderRefusal(prefix);
+    return reason === undefined
+      ? undefined
+      : { state: "refused", format: "tar", reason };
+  },
+  when("dds", hasDdsHeader),
+  when("glb", hasGlbHeader),
+  when("ktx", hasKtx1Identifier),
+  when("ktx2", hasKtx2Identifier),
+  when("ogg-opus", hasOggOpusHeader),
+  when("riff-xma2", hasRiffXma2Header),
+  when("bink2", hasBink2Header),
+  when("vulkan-pipeline-cache", hasVulkanPipelineCacheHeader),
+  when("uimage", hasUImageMagic),
+  ({ prefix }) => {
+    const mcuboot = recognizeMcubootPrefix(prefix);
+    if (mcuboot === undefined) return undefined;
+    return mcuboot === "mcuboot"
+      ? { state: "recognized", format: "mcuboot" }
+      : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
+  },
+  when("nso", hasNsoMagic),
+  when("nro", hasNroMagic),
+  when("android-boot-image", hasAndroidBootImageMagic),
+  when("android-dtbo", hasAndroidDtboMagic),
+  when("android-vbmeta", hasAndroidVbmetaMagic),
+  whenClaimed("android-ota-payload", recognizeAndroidOtaPayload),
+  whenClaimed("ubi-image", recognizeUbiImage),
+  whenClaimed("android-sparse-image", recognizeAndroidSparseImage),
+  ({ prefix }) => {
+    const format = detectHexRecordEncoding(prefix);
+    return format === undefined ? undefined : { state: "recognized", format };
+  },
+  when("uf2", hasUf2Block),
+  when("bflt", hasBfltMagic),
+  ({ prefix, suffix, fileSize }) => {
+    if (!hasDfuSePrefix(prefix)) return undefined;
+    if (suffix === undefined) return { state: "needs-input", format: "dfuse" };
+    return isDfuSeFile(prefix, suffix, fileSize)
+      ? { state: "recognized", format: "dfuse" }
+      : undefined;
+  },
+  // The descriptor set starts at 32 KiB, past most routes' prefixes; the
+  // system area before it may hold any boot code, so it claims nothing.
+  ({ prefix, fileSize, iso9660Descriptor }) => {
+    if (fileSize < ISO9660_RECOGNITION_BYTES) return undefined;
+    const end = ISO9660_RECOGNITION_BYTES;
+    const descriptor =
+      iso9660Descriptor ??
+      (prefix.length >= end
+        ? prefix.subarray(ISO9660_DESCRIPTOR_OFFSET, end)
+        : undefined);
+    if (descriptor === undefined)
+      return { state: "needs-input", format: "iso9660" };
+    return hasIso9660Signature(descriptor)
+      ? { state: "recognized", format: "iso9660" }
+      : undefined;
+  },
+  // An SMD copier dump stores its 16 KiB block count in byte 0, so 233 or
+  // 489 blocks put 0xE9 there, the ESP image magic. The ESP image has only
+  // that one-byte magic and plausibility checks; an SMD dump must also carry
+  // the AA BB copier mark at byte 8, the SEGA bytes its interleaving puts at
+  // 640 and 641, and a size of exactly 512 bytes plus whole blocks. The
+  // stronger SMD signature is therefore decided first. A plain image has
+  // only SEGA at 0x100 and is decided after the leading-magic formats below.
+  ({ prefix, fileSize }) =>
+    megaDriveLayout(prefix, fileSize) === "smd"
+      ? { state: "recognized", format: "mega-drive-rom" }
+      : undefined,
+  // A C3 or S3 flash dump begins with its bootloader image, so the flash
+  // layout is decided before the image header.
+  ({ espFlashLayout }) =>
+    espFlashLayout === undefined
+      ? { state: "needs-input", format: "esp-flash-image" }
+      : espFlashLayout
+        ? { state: "recognized", format: "esp-flash-image" }
         : undefined,
-    // A C3 or S3 flash dump begins with its bootloader image, so the flash
-    // layout is decided before the image header.
-    ({ espFlashLayout }) =>
-      espFlashLayout === undefined
-        ? { state: "needs-input", format: "esp-flash-image" }
-        : espFlashLayout
-          ? { state: "recognized", format: "esp-flash-image" }
-          : undefined,
-    ({ prefix, fileSize }) => {
-      const esp = recognizeEspImage(prefix, fileSize);
-      if (esp === undefined) return undefined;
-      return esp === "esp-image"
-        ? { state: "recognized", format: "esp-image" }
-        : { state: "refused", format: "esp-image", reason: ESP8266_REFUSAL };
-    },
-    when("fit", hasFitImagesNode),
-    when("swf", (prefix) => swfSignature(prefix) !== undefined),
-    when("ntfs-mft", hasMftFileRecordHeader),
-    when("systemd-journal", hasSystemdJournalHeader),
-    when("auditd-log", hasAuditdLogRecord),
-    ({ prefix, fileSize, kubernetesAuditEvent }) => {
-      if (
-        kubernetesAuditEvent === undefined &&
-        kubernetesAuditNeedsMore(prefix, fileSize)
-      )
-        return { state: "needs-input", format: "kubernetes-audit-log" };
-      return (kubernetesAuditEvent ?? hasKubernetesAuditEvent(prefix, fileSize))
-        ? { state: "recognized", format: "kubernetes-audit-log" }
-        : undefined;
-    },
-    when("evtx", hasEvtxHeader),
-    when("sqlite", hasSqliteHeader),
-    when("windows-shortcut", hasWindowsShortcutHeader),
-    when("deb", hasDebPackageHeader),
-    when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
-    when("dotnet-resources", hasDotnetResourcesHeader),
-    ({ prefix, fileSize }) =>
-      hasEspNvsHeader(prefix, fileSize)
-        ? { state: "recognized", format: "esp-nvs" }
-        : undefined,
-    // Only a pinned CPython magic claims the format; a CR LF trailer alone
-    // is too weak a signature for arbitrary bytes.
-    when("baml", hasBamlHeader),
-    when("python-pyc", (prefix) => {
-      const observed = observePythonBytecodePrefix(prefix);
-      return observed.state === "framed" && observed.identity !== null;
-    }),
-    // A FIT image is a devicetree too, so FIT claims it first. The header
-    // owner decides whether the remaining blob is one REA reads.
-    ({ prefix }) => {
-      if (!hasDevicetreeMagic(prefix)) return undefined;
-      try {
-        readDevicetreeHeader(prefix);
-      } catch (cause: unknown) {
-        if (!(cause instanceof BinaryFormatFailure)) throw cause;
-        return {
-          state: "refused",
-          format: "devicetree",
-          reason: cause.message,
-        };
-      }
-      return { state: "recognized", format: "devicetree" };
-    },
-    // Binary plists, including keyed archives, often use other extensions.
-    when("labview-rsrc", hasLabviewRsrcHeader),
-    when("plist", hasBinaryPlistSignature),
-    // A plain image: SEGA at 0x100. The SMD layout was decided before the
-    // ESP image above.
-    ({ prefix, fileSize }) =>
-      megaDriveLayout(prefix, fileSize) === "plain"
-        ? { state: "recognized", format: "mega-drive-rom" }
-        : undefined,
-    // The leading area of a raw super image is reserved, and interior
-    // geometry signatures are weaker than established native headers.
-    ({ prefix, fileSize }) =>
-      hasAndroidSuperGeometry(prefix) &&
-      !claimsExecutableHeader(prefix, fileSize)
-        ? { state: "recognized", format: "android-super-image" }
-        : undefined,
-    // No magic: the boot logo at 0x104 claims a Game Boy image. Its first 24
-    // bytes, the half every boot ROM compares, must match.
-    whenClaimed("game-boy-rom", gameBoyRomRecognition),
-    // No magic: an ARM branch at 0, the fixed 0x96 at 0xB2, and the boot logo
-    // or a matching complement check claim a GBA image.
-    whenClaimed("gba-rom", gbaRomRecognition),
-    // No magic: the stored logo CRC and a matching checksum claim it, after
-    // every format with a leading signature.
-    when("nds", hasNdsHeader),
-    // A legacy MBN header has no magic; the version word, sizes and pointer
-    // arithmetic must agree, so it runs after every signature format and yields
-    // to native executable headers (ELF, PE/DOS MZ, Mach-O, FAT). An ELF MBN is
-    // ELF here; root inventory reads it as MBN for its hash segment.
-    ({ prefix, fileSize }) =>
-      !claimsExecutableHeader(prefix, fileSize) &&
-      hasQualcommMbnHeader(prefix, fileSize)
-        ? { state: "recognized", format: "qualcomm-mbn" }
-        : undefined,
-  ];
+  ({ prefix, fileSize }) => {
+    const esp = recognizeEspImage(prefix, fileSize);
+    if (esp === undefined) return undefined;
+    return esp === "esp-image"
+      ? { state: "recognized", format: "esp-image" }
+      : { state: "refused", format: "esp-image", reason: ESP8266_REFUSAL };
+  },
+  when("fit", hasFitImagesNode),
+  when("swf", (prefix) => swfSignature(prefix) !== undefined),
+  when("ntfs-mft", hasMftFileRecordHeader),
+  when("systemd-journal", hasSystemdJournalHeader),
+  when("auditd-log", hasAuditdLogRecord),
+  ({ prefix, fileSize, kubernetesAuditEvent }) => {
+    if (
+      kubernetesAuditEvent === undefined &&
+      kubernetesAuditNeedsMore(prefix, fileSize)
+    )
+      return { state: "needs-input", format: "kubernetes-audit-log" };
+    return (kubernetesAuditEvent ?? hasKubernetesAuditEvent(prefix, fileSize))
+      ? { state: "recognized", format: "kubernetes-audit-log" }
+      : undefined;
+  },
+  when("evtx", hasEvtxHeader),
+  when("sqlite", hasSqliteHeader),
+  when("windows-shortcut", hasWindowsShortcutHeader),
+  when("deb", hasDebPackageHeader),
+  when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
+  when("dotnet-resources", hasDotnetResourcesHeader),
+  ({ prefix, fileSize }) =>
+    hasEspNvsHeader(prefix, fileSize)
+      ? { state: "recognized", format: "esp-nvs" }
+      : undefined,
+  // Only a pinned CPython magic claims the format; a CR LF trailer alone
+  // is too weak a signature for arbitrary bytes.
+  when("baml", hasBamlHeader),
+  when("python-pyc", (prefix) => {
+    const observed = observePythonBytecodePrefix(prefix);
+    return observed.state === "framed" && observed.identity !== null;
+  }),
+  // A FIT image is a devicetree too, so FIT claims it first. The header
+  // owner decides whether the remaining blob is one REA reads.
+  ({ prefix }) => {
+    if (!hasDevicetreeMagic(prefix)) return undefined;
+    try {
+      readDevicetreeHeader(prefix);
+    } catch (cause: unknown) {
+      if (!(cause instanceof BinaryFormatFailure)) throw cause;
+      return {
+        state: "refused",
+        format: "devicetree",
+        reason: cause.message,
+      };
+    }
+    return { state: "recognized", format: "devicetree" };
+  },
+  // Binary plists, including keyed archives, often use other extensions.
+  when("labview-rsrc", hasLabviewRsrcHeader),
+  when("plist", hasBinaryPlistSignature),
+  // A plain image: SEGA at 0x100. The SMD layout was decided before the
+  // ESP image above.
+  ({ prefix, fileSize }) =>
+    megaDriveLayout(prefix, fileSize) === "plain"
+      ? { state: "recognized", format: "mega-drive-rom" }
+      : undefined,
+  // The leading area of a raw super image is reserved, and interior
+  // geometry signatures are weaker than established native headers.
+  ({ prefix, fileSize }) =>
+    hasAndroidSuperGeometry(prefix) && !claimsExecutableHeader(prefix, fileSize)
+      ? { state: "recognized", format: "android-super-image" }
+      : undefined,
+  // No magic: the boot logo at 0x104 claims a Game Boy image. Its first 24
+  // bytes, the half every boot ROM compares, must match.
+  whenClaimed("game-boy-rom", gameBoyRomRecognition),
+  // No magic: an ARM branch at 0, the fixed 0x96 at 0xB2, and the boot logo
+  // or a matching complement check claim a GBA image.
+  whenClaimed("gba-rom", gbaRomRecognition),
+  // No magic: the stored logo CRC and a matching checksum claim it, after
+  // every format with a leading signature.
+  when("nds", hasNdsHeader),
+  // A legacy MBN header has no magic; the version word, sizes and pointer
+  // arithmetic must agree, so it runs after every signature format and yields
+  // to native executable headers (ELF, PE/DOS MZ, Mach-O, FAT). An ELF MBN is
+  // ELF here; root inventory reads it as MBN for its hash segment.
+  ({ prefix, fileSize }) =>
+    !claimsExecutableHeader(prefix, fileSize) &&
+    hasQualcommMbnHeader(prefix, fileSize)
+      ? { state: "recognized", format: "qualcomm-mbn" }
+      : undefined,
+] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];
+
+/** Formats that the ordered table can recognize, refuse or request more bytes for. */
+export type RecognizedArtifactFormat = NonNullable<
+  ReturnType<(typeof ARTIFACT_FORMAT_RECOGNIZERS)[number]>
+>["format"];
 
 /**
  * The first recognizer at or after `from` whose format the bytes claim, or

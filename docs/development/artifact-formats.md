@@ -44,7 +44,6 @@ Enforced by `tsc`:
 - `src/resources/ArtifactReader.ts`: the reader `format` union.
 - `src/artifacts/artifactFormats.ts`: the `container(...)` descriptor, with a
   `readerLimitation` that says what is and is not read.
-- `src/domain/artifactFormatRecognition.ts`: the recognized-format union.
 - `src/domain/targetFormats.ts`: the target format kind, usually `archive`.
 - `src/domain/artifactFormatMetadata.ts`: both metadata schemas in the union,
   and a `declarationsByKind` entry deciding what artifact comparison compares.
@@ -52,7 +51,8 @@ Enforced by `tsc`:
 Not enforced:
 
 - `src/domain/artifactFormatRecognition.ts`: a recognizer in
-  `ARTIFACT_FORMAT_RECOGNIZERS`. Without it the format is never recognized.
+  `ARTIFACT_FORMAT_RECOGNIZERS`. Its return type adds the format to the
+  recognized-format union. Without a recognizer the format is never recognized.
 - `src/domain/analysisView/artifactInventoryView.ts`: the formats whose summary
   includes hash status counts.
 - `src/domain/native/peOverlay.ts`: `PE_OVERLAY_LEADING_FORMATS`, so PE overlay
