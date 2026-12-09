@@ -1,3 +1,5 @@
+import { bufferView } from "./binaryContainer.js";
+
 /**
  * Random-access bytes of one admitted artifact. Streaming parsers read only
  * the ranges they need; `prefix`, when present, holds the file's leading bytes
@@ -37,10 +39,7 @@ export const bufferByteSource = (
   data: Uint8Array,
   prefixBytes = data.length,
 ): PrefixedByteSource => {
-  // A Buffer view over the same memory; no bytes are copied.
-  const bytes = Buffer.isBuffer(data)
-    ? data
-    : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  const bytes = bufferView(data);
   return {
     size: bytes.length,
     prefix: bytes.subarray(0, prefixBytes),

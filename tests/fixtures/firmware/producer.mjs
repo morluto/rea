@@ -101,6 +101,24 @@ if (args.includes("--version")) {
       is_multi_file: false,
     });
     const hash = (value) => ({ __typename__: "HashReport", sha256: value });
+    const rootGzipTask = (subtask) => ({
+      task: task(input, 0, ""),
+      reports: [
+        stat(input, bytes.length),
+        hash(sha256),
+        {
+          __typename__: "ChunkReport",
+          id: "gzip-id",
+          start_offset: 0,
+          end_offset: bytes.length,
+          size: bytes.length,
+          handler_name: "gzip",
+          is_encrypted: false,
+          extraction_reports: [],
+        },
+      ],
+      subtasks: [subtask],
+    });
     const childTask = task(child, depth, "gzip-id");
     const nestedUnknownRecords = (childSize, digest) => [
       {
@@ -118,24 +136,7 @@ if (args.includes("--version")) {
         ],
         subtasks: [],
       },
-      {
-        task: task(input, 0, ""),
-        reports: [
-          stat(input, bytes.length),
-          hash(sha256),
-          {
-            __typename__: "ChunkReport",
-            id: "gzip-id",
-            start_offset: 0,
-            end_offset: bytes.length,
-            size: bytes.length,
-            handler_name: "gzip",
-            is_encrypted: false,
-            extraction_reports: [],
-          },
-        ],
-        subtasks: [childTask],
-      },
+      rootGzipTask(childTask),
     ];
     if (mode === "nested-unknown") {
       await writeFile(
@@ -185,24 +186,7 @@ if (args.includes("--version")) {
           reports: [stat(mid, 0, true)],
           subtasks: [],
         },
-        {
-          task: task(input, 0, ""),
-          reports: [
-            stat(input, bytes.length),
-            hash(sha256),
-            {
-              __typename__: "ChunkReport",
-              id: "gzip-id",
-              start_offset: 0,
-              end_offset: bytes.length,
-              size: bytes.length,
-              handler_name: "gzip",
-              is_encrypted: false,
-              extraction_reports: [],
-            },
-          ],
-          subtasks: [midTask],
-        },
+        rootGzipTask(midTask),
       ];
       await writeFile(reportPath, JSON.stringify(orphanRecords));
     }
@@ -247,24 +231,7 @@ if (args.includes("--version")) {
           ],
           subtasks: [innerTask, secondTask],
         },
-        {
-          task: task(input, 0, ""),
-          reports: [
-            stat(input, bytes.length),
-            hash(sha256),
-            {
-              __typename__: "ChunkReport",
-              id: "gzip-id",
-              start_offset: 0,
-              end_offset: bytes.length,
-              size: bytes.length,
-              handler_name: "gzip",
-              is_encrypted: false,
-              extraction_reports: [],
-            },
-          ],
-          subtasks: [midTask],
-        },
+        rootGzipTask(midTask),
       ];
       await writeFile(reportPath, JSON.stringify(depthReentryRecords));
       process.exitCode = 0;

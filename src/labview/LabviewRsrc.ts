@@ -111,6 +111,14 @@ const zlibHeader = (
     ? { presetDictionary: (flg & ZLIB_FDICT) !== 0 }
     : undefined;
 
+/**
+ * Blocks LabVIEW stores uncompressed whose leading bytes can still pass the
+ * zlib header rule: LIBN's name count and first Pascal name (`18 57` for a
+ * 24-character name starting with "W"), RTSG's GUID, and PICC, which is
+ * stored uncompressed in LabVIEW 2026's vi.lib.
+ */
+const PLAIN_BLOCKS: ReadonlySet<string> = new Set(["LIBN", "RTSG", "PICC"]);
+
 /** Why a recognized zlib section was not decoded. */
 export type LabviewDecodeOmission =
   | "preset_dictionary"
@@ -157,7 +165,7 @@ const decodeSection = (
     // reader inventories it without materializing its payload.
     if (blockIdentifier === "LVzp")
       return { coding: "xor", decodedBytes: null, decoded: undefined };
-    if (stored.length < 6)
+    if (stored.length < 6 || PLAIN_BLOCKS.has(blockIdentifier))
       return { coding: "none", decodedBytes: null, decoded: undefined };
     const head = new BinaryReader(stored, false, FORMAT);
     const declared = head.u32(0);
@@ -388,7 +396,8 @@ export const parseLabviewRsrc = (
           "RSRC section-start table overlaps the block headers",
           { offset: headerAt + 8, field: identifier },
         );
-      if (!inside(startsAt, sectionCount * SECTION_START_BYTES, listEnd))
+      const tableBytes = sectionCount * SECTION_START_BYTES;
+      if (!inside(startsAt, tableBytes, listEnd))
         throw truncatedInput(FORMAT, "truncated RSRC section starts", {
           offset: startsAt,
           field: identifier,
@@ -416,17 +425,8 @@ export const parseLabviewRsrc = (
           ),
           { offset: headerAt + 4, field: identifier },
         );
-      namesBase = Math.max(
-        namesBase,
-        startsAt + sectionCount * SECTION_START_BYTES,
-      );
+      namesBase = Math.max(namesBase, startsAt + tableBytes);
     }
-    if (namesBase > listEnd)
-      throw truncatedInput(
-        FORMAT,
-        "RSRC section-name list exceeds the declared list",
-        { offset: namesBase },
-      );
 
     for (let blockIndex = 0; blockIndex < blockCount; blockIndex += 1) {
       const headerAt = blockHeadersAt + blockIndex * BLOCK_HEADER_BYTES;

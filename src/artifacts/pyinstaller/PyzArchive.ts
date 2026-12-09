@@ -51,6 +51,9 @@ export type PyzArchive =
 /** Bound the transient marshal table allocation independently of image expansion. */
 const MAX_PYZ_TABLE_BYTES = 16 * 1024 * 1024;
 
+const malformedPyz = (message: string) =>
+  err(pyInstallerFailure("malformed", message));
+
 interface PyzHeaderFacts {
   readonly pythonMagic: Buffer;
   readonly pythonVersion: string | undefined;
@@ -65,9 +68,7 @@ const readPyzHeaderFacts = (
   size: number,
 ): Result<PyzHeaderFacts, PyInstallerFailure> => {
   if (!header.subarray(0, 4).equals(PYZ_MAGIC))
-    return err(
-      pyInstallerFailure("malformed", "PYZ archive magic does not match"),
-    );
+    return malformedPyz("PYZ archive magic does not match");
   const pythonMagic = Buffer.from(header.subarray(4, 8));
   const tocOffset = new BinaryReader(header, false, "pyz").u32(8);
   return ok({
@@ -90,9 +91,7 @@ export const readPyzArchive = async (
   measuredEnd?: number,
 ): Promise<Result<PyzArchive, PyInstallerFailure>> => {
   if (size < PYZ_HEADER_BYTES)
-    return err(
-      pyInstallerFailure("malformed", "PYZ archive magic does not match"),
-    );
+    return malformedPyz("PYZ archive magic does not match");
   const headerRead = await readPyInstallerBytes(handle, {
     ...(measuredEnd === undefined ? {} : { measuredEnd }),
     position: start,
@@ -137,9 +136,7 @@ export const readPyzArchive = async (
         "PYZ image ended before the measured file size",
         { integrityCheck: "read-coverage" },
       );
-    return err(
-      pyInstallerFailure("malformed", "PYZ image extends outside the file"),
-    );
+    return malformedPyz("PYZ image extends outside the file");
   }
   return parsePyzParts(header, table, digest.sha256);
 };
@@ -163,12 +160,7 @@ const parsePyzParts = (
       `PYZ Python magic ${pythonMagic.toString("hex")} is not in the supported set; the member was left opaque.`,
     );
   if (header.tableBytes === null)
-    return err(
-      pyInstallerFailure(
-        "malformed",
-        "PYZ table of contents is outside the archive",
-      ),
-    );
+    return malformedPyz("PYZ table of contents is outside the archive");
   const marshalled = readMarshalSubset(table);
   if (!marshalled.ok) {
     if (marshalled.error.reason !== "malformed") return marshalled;
@@ -202,9 +194,7 @@ const pyzEntries = (
   tableBytes: number,
 ): Result<readonly PyzEntry[], PyInstallerFailure> => {
   if (!Array.isArray(value))
-    return err(
-      pyInstallerFailure("malformed", "PYZ table of contents is not a list"),
-    );
+    return malformedPyz("PYZ table of contents is not a list");
   const entries: PyzEntry[] = [];
   const nameByteBudget = tableBytes * 2;
   let nameBytes = 0;
@@ -230,23 +220,15 @@ const onePyzEntry = (
   index: number,
 ): Result<PyzEntry, PyInstallerFailure> => {
   if (!Array.isArray(item) || item.length !== 2)
-    return err(
-      pyInstallerFailure(
-        "malformed",
-        "PYZ table entry is not a name and position pair",
-      ),
-    );
+    return malformedPyz("PYZ table entry is not a name and position pair");
   const [name, position] = item;
   if (
     typeof name !== "string" ||
     !Array.isArray(position) ||
     position.length !== 3
   )
-    return err(
-      pyInstallerFailure(
-        "malformed",
-        "PYZ table entry is not a name, type, offset, and length",
-      ),
+    return malformedPyz(
+      "PYZ table entry is not a name, type, offset, and length",
     );
   const [typeCode, offset, length] = position;
   if (
@@ -254,26 +236,15 @@ const onePyzEntry = (
     !Number.isSafeInteger(offset) ||
     !Number.isSafeInteger(length)
   )
-    return err(
-      pyInstallerFailure(
-        "malformed",
-        "PYZ table entry positions are not integers",
-      ),
-    );
+    return malformedPyz("PYZ table entry positions are not integers");
   const role = PYZ_ENTRY_ROLES[typeCode];
   if (role === undefined)
-    return err(
-      pyInstallerFailure(
-        "malformed",
-        `PYZ table entry type ${String(typeCode)} is not a known module, package, data, or namespace code`,
-      ),
+    return malformedPyz(
+      `PYZ table entry type ${String(typeCode)} is not a known module, package, data, or namespace code`,
     );
   if (role !== "namespace" && length === 0)
-    return err(
-      pyInstallerFailure(
-        "malformed",
-        `PYZ entry at table index ${String(index)} has no compressed bytes`,
-      ),
+    return malformedPyz(
+      `PYZ entry at table index ${String(index)} has no compressed bytes`,
     );
   if (
     length < 0 ||

@@ -1,8 +1,7 @@
 export function unmarkedMatchCount(
   raw: string,
-  pattern: RegExp,
+  matches: Iterable<RegExpMatchArray>,
   names: readonly string[],
-  counts?: (match: RegExpMatchArray) => boolean,
 ): number;
 export function markedLineNumbers(
   raw: string,

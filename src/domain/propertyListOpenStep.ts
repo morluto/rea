@@ -93,15 +93,6 @@ export const decodeOpenStepQuotedString = (token: string): string => {
       case "v":
         result += "\v";
         break;
-      case '"':
-        result += '"';
-        break;
-      case "\\":
-        result += "\\";
-        break;
-      case "\n":
-        result += "\n";
-        break;
       case "U": {
         const { value: num, end } = readUnicodeEscape(content, i);
         i = end;

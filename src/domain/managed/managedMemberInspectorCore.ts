@@ -961,49 +961,52 @@ export const specSignatureFacts = (
   readonly nominalGenericType: NominalGenericType | null;
 } => {
   const budget = managedDecodeBudget(layout);
-  // Rendering is transient, so charge it as member signatures are charged.
-  budget.admitTransient(blob.length * 256, owner.offset);
-  try {
-    let cursor = 0;
-    let count = 1;
-    if (owner.form === "instantiation") {
-      if (blob[0] !== 0x0a)
-        malformedSignature("MethodSpec instantiation is not GENERICINST", 0);
-      const header = readCompressed(blob, 1);
-      if (header.value === 0)
-        malformedSignature("MethodSpec instantiation has no type arguments", 1);
-      count = header.value;
-      cursor = header.next;
+  return budget.withTransientScope(() => {
+    // Rendering is transient, so charge it as member signatures are charged.
+    budget.admitTransient(blob.length * 256, owner.offset);
+    try {
+      let cursor = 0;
+      let count = 1;
+      if (owner.form === "instantiation") {
+        if (blob[0] !== 0x0a)
+          malformedSignature("MethodSpec instantiation is not GENERICINST", 0);
+        const header = readCompressed(blob, 1);
+        if (header.value === 0)
+          malformedSignature(
+            "MethodSpec instantiation has no type arguments",
+            1,
+          );
+        count = header.value;
+        cursor = header.next;
+      }
+      const types: string[] = [];
+      const operands: TypeOperand[] = [];
+      let nominalGenericType: NominalGenericType | null = null;
+      // Each Type consumes at least one byte, so a false count fails on truncation.
+      for (let index = 0; index < count; index += 1) {
+        const type = readTypeSignature(blob, cursor, "type", {
+          layout,
+          operands,
+        });
+        types.push(type.value);
+        if (owner.form === "type") nominalGenericType = type.nominalGenericType;
+        cursor = type.next;
+      }
+      if (cursor !== blob.length)
+        malformedSignature("Trailing signature data", cursor);
+      return {
+        types,
+        resolvedSha256:
+          typeName === undefined
+            ? null
+            : resolvedSha256(blob, operands, typeName),
+        nominalGenericType,
+      };
+    } catch (cause: unknown) {
+      const issue = signatureDecodeIssue(cause);
+      throw managedFailure(issue.code, owner.scope, issue.detail, owner.offset);
     }
-    const types: string[] = [];
-    const operands: TypeOperand[] = [];
-    let nominalGenericType: NominalGenericType | null = null;
-    // Each Type consumes at least one byte, so a false count fails on truncation.
-    for (let index = 0; index < count; index += 1) {
-      const type = readTypeSignature(blob, cursor, "type", {
-        layout,
-        operands,
-      });
-      types.push(type.value);
-      if (owner.form === "type") nominalGenericType = type.nominalGenericType;
-      cursor = type.next;
-    }
-    if (cursor !== blob.length)
-      malformedSignature("Trailing signature data", cursor);
-    return {
-      types,
-      resolvedSha256:
-        typeName === undefined
-          ? null
-          : resolvedSha256(blob, operands, typeName),
-      nominalGenericType,
-    };
-  } catch (cause: unknown) {
-    const issue = signatureDecodeIssue(cause);
-    throw managedFailure(issue.code, owner.scope, issue.detail, owner.offset);
-  } finally {
-    budget.releaseTransient();
-  }
+  });
 };
 
 type DecodedSignature = Omit<
@@ -1023,6 +1026,12 @@ const decodeSignature = (
   scope = "signature",
   displayTypeName?: SignatureDisplayTypeName,
 ): DecodedSignature => {
+  const readType = (offset: number, position: SignaturePosition) =>
+    readTypeSignature(blob, offset, position, {
+      operands,
+      displayTypeName,
+      ...(layout === undefined ? {} : { layout }),
+    });
   let kind: DecodedSignature["kind"] = "unknown";
   try {
     if (blob.length === 0)
@@ -1032,11 +1041,7 @@ const decodeSignature = (
     // method header either, so it is malformed below.
     if (first === 0x06) {
       kind = "field";
-      const fieldType = readTypeSignature(blob, 1, "field", {
-        operands,
-        displayTypeName,
-        ...(layout === undefined ? {} : { layout }),
-      });
+      const fieldType = readType(1, "field");
       return {
         kind: "field",
         parse_status: fieldType.next === blob.length ? "decoded" : "partial",
@@ -1052,11 +1057,7 @@ const decodeSignature = (
     }
     const header = readMethodSignatureHeader(blob, 0, "member");
     kind = "method";
-    const returnType = readTypeSignature(blob, header.next, "return", {
-      operands,
-      displayTypeName,
-      ...(layout === undefined ? {} : { layout }),
-    });
+    const returnType = readType(header.next, "return");
     let offset = returnType.next;
     const parameters: string[] = [];
     let sentinelSeen = false;
@@ -1072,11 +1073,7 @@ const decodeSignature = (
         if (blob[offset] === undefined || blob[offset] === 0x41)
           malformedSignature("VARARG signature has adjacent sentinels", offset);
       }
-      const parameter = readTypeSignature(blob, offset, "parameter", {
-        operands,
-        displayTypeName,
-        ...(layout === undefined ? {} : { layout }),
-      });
+      const parameter = readType(offset, "parameter");
       parameters.push(parameter.value);
       offset = parameter.next;
     }
@@ -1109,6 +1106,63 @@ const decodeSignature = (
   }
 };
 
+/** A value-type parameter's TypeDef or TypeRef operand. */
+export type ValueTypeParameter = Pick<TypeOperand, "value" | "coordinate">;
+
+/**
+ * Each parameter of a method signature: its type operand when the parameter
+ * is exactly a value type, custom modifiers aside, otherwise null. Returns
+ * the parse issue when the blob is not a complete decodable method signature.
+ */
+export const methodValueTypeParameters = (
+  blob: Buffer,
+  layout: ManagedMetadataLayout,
+): Result<readonly (ValueTypeParameter | null)[], ManagedParseIssue> => {
+  try {
+    const header = readMethodSignatureHeader(blob, 0, "member");
+    let offset = readTypeSignature(blob, header.next, "return", {
+      layout,
+    }).next;
+    const parameters: (ValueTypeParameter | null)[] = [];
+    let sentinelSeen = false;
+    for (let index = 0; index < header.parameterCount; index += 1) {
+      // A VARARG sentinel separates the fixed parameters from the rest.
+      if (blob[offset] === 0x41 && (header.first & 0x0f) === 5) {
+        if (sentinelSeen)
+          malformedSignature(
+            "VARARG signature has an invalid sentinel position",
+            offset,
+          );
+        sentinelSeen = true;
+        offset += 1;
+        if (blob[offset] === undefined || blob[offset] === 0x41)
+          malformedSignature("VARARG signature has adjacent sentinels", offset);
+      }
+      const operands: TypeOperand[] = [];
+      const kinds: number[] = [];
+      const parameter = readTypeSignature(blob, offset, "parameter", {
+        layout,
+        operands,
+        onElement: (kind) => kinds.push(kind),
+      });
+      // Custom modifiers precede the type, so its operand is the last one.
+      const type = kinds.filter((kind) => kind !== 0x1f && kind !== 0x20);
+      const operand = operands.at(-1);
+      parameters.push(
+        type.length === 1 && type[0] === 0x11 && operand !== undefined
+          ? { value: operand.value, coordinate: operand.coordinate }
+          : null,
+      );
+      offset = parameter.next;
+    }
+    if (offset !== blob.length)
+      malformedSignature("Trailing signature data", offset);
+    return ok(parameters);
+  } catch (cause: unknown) {
+    return err(signatureDecodeIssue(cause));
+  }
+};
+
 /**
  * Generic parameter count of a method signature that decodes completely, 0
  * when it is not generic, or null when the blob is not a decodable method
@@ -1119,12 +1173,10 @@ export const methodGenericArity = (
   blob: Buffer,
 ): number | null => {
   const budget = managedDecodeBudget(layout);
-  budget.admitTransient(blob.length * 256, metadataBlobOffset(layout));
-  try {
+  return budget.withTransientScope(() => {
+    budget.admitTransient(blob.length * 256, metadataBlobOffset(layout));
     return signatureGenericArity(decodeSignature(blob));
-  } finally {
-    budget.releaseTransient();
-  }
+  });
 };
 
 /**

@@ -145,14 +145,17 @@ const RISCV_ABI_NAMES = [
 
 const riscvReg = (r: number): string => RISCV_ABI_NAMES[r] ?? `x${String(r)}`;
 
-const decodeRiscvStream = (options: {
+interface StreamDecoderOptions {
   readonly bytes: Buffer;
   readonly scanOffset: number;
   readonly scanStartAddress: bigint;
-  readonly is64: boolean;
   readonly maxWindow: number;
   readonly emit: (candidate: RawSynthesizedCandidate) => void;
-}): Omit<DisassembledStreamResult, "candidates"> => {
+}
+
+const decodeRiscvStream = (
+  options: StreamDecoderOptions & { readonly is64: boolean },
+): Omit<DisassembledStreamResult, "candidates"> => {
   const { bytes, scanOffset, scanStartAddress, is64, maxWindow, emit } =
     options;
   const maxAddr = is64 ? MASK_64 : MASK_32;
@@ -333,17 +336,29 @@ const decodeRiscvStream = (options: {
       if (funct3 === 0x0) {
         // C.ADDI4SPN overwrites rd'
         states.delete(rdPrime);
-      } else if (funct3 === 0x2 || funct3 === 0x6) {
-        // C.LW / C.SW
-        const uimm =
-          (((half >>> 5) & 0x1) << 6) |
-          (((half >>> 10) & 0x7) << 3) |
-          (((half >>> 6) & 0x1) << 2);
+      } else if (
+        funct3 === 0x2 ||
+        funct3 === 0x6 ||
+        (is64 && (funct3 === 0x3 || funct3 === 0x7))
+      ) {
+        // C.LW / C.SW and RV64 C.LD / C.SD use different immediate layouts.
+        const isDoubleword = (funct3 & 1) !== 0;
+        const uimm = isDoubleword
+          ? (((half >>> 5) & 0x3) << 6) | (((half >>> 10) & 0x7) << 3)
+          : (((half >>> 5) & 0x1) << 6) |
+            (((half >>> 10) & 0x7) << 3) |
+            (((half >>> 6) & 0x1) << 2);
         const tracked = states.get(rs1Prime);
-        const isLoad = funct3 === 0x2;
+        const isLoad = funct3 < 0x4;
         if (tracked !== undefined) {
           const addr = wrapArch(tracked.baseValue + BigInt(uimm), is64);
-          const mnem = isLoad ? "c.lw" : "c.sw";
+          const mnem = isDoubleword
+            ? isLoad
+              ? "c.ld"
+              : "c.sd"
+            : isLoad
+              ? "c.lw"
+              : "c.sw";
           emit({
             highFileOffset: tracked.highFileOffset,
             highAddress: tracked.highAddress,
@@ -354,30 +369,7 @@ const decodeRiscvStream = (options: {
             baseRegister: riscvReg(rs1Prime),
             pattern: `${tracked.highOpLabel}+${mnem}`,
             accessKind: isLoad ? "load" : "store",
-            accessWidthBytes: 4,
-            synthesizedAddress: addr,
-          });
-        }
-        if (isLoad) states.delete(rdPrime);
-      } else if (is64 && (funct3 === 0x3 || funct3 === 0x7)) {
-        // RV64 C.LD / C.SD
-        const uimm = (((half >>> 5) & 0x3) << 6) | (((half >>> 10) & 0x7) << 3);
-        const tracked = states.get(rs1Prime);
-        const isLoad = funct3 === 0x3;
-        if (tracked !== undefined) {
-          const addr = wrapArch(tracked.baseValue + BigInt(uimm), is64);
-          const mnem = isLoad ? "c.ld" : "c.sd";
-          emit({
-            highFileOffset: tracked.highFileOffset,
-            highAddress: tracked.highAddress,
-            highMnemonic: tracked.highMnemonic,
-            lowFileOffset: scanOffset + pos,
-            lowAddress: pc,
-            lowMnemonic: `${mnem} ${riscvReg(rdPrime)}, ${String(uimm)}(${riscvReg(rs1Prime)})`,
-            baseRegister: riscvReg(rs1Prime),
-            pattern: `${tracked.highOpLabel}+${mnem}`,
-            accessKind: isLoad ? "load" : "store",
-            accessWidthBytes: 8,
+            accessWidthBytes: isDoubleword ? 8 : 4,
             synthesizedAddress: addr,
           });
         }
@@ -535,14 +527,9 @@ const MIPS_REG_NAMES = [
 
 const mipsReg = (r: number): string => `$${MIPS_REG_NAMES[r] ?? String(r)}`;
 
-const decodeMips32Stream = (options: {
-  readonly bytes: Buffer;
-  readonly scanOffset: number;
-  readonly scanStartAddress: bigint;
-  readonly littleEndian: boolean;
-  readonly maxWindow: number;
-  readonly emit: (candidate: RawSynthesizedCandidate) => void;
-}): Omit<DisassembledStreamResult, "candidates"> => {
+const decodeMips32Stream = (
+  options: StreamDecoderOptions & { readonly littleEndian: boolean },
+): Omit<DisassembledStreamResult, "candidates"> => {
   const { bytes, scanOffset, scanStartAddress, littleEndian, maxWindow, emit } =
     options;
   const states = new Map<number, TrackedHighState>();
@@ -763,13 +750,9 @@ const decodeMips32Stream = (options: {
 
 const ppcReg = (r: number): string => `r${String(r)}`;
 
-const decodePpc32Stream = (options: {
-  readonly bytes: Buffer;
-  readonly scanOffset: number;
-  readonly scanStartAddress: bigint;
-  readonly maxWindow: number;
-  readonly emit: (candidate: RawSynthesizedCandidate) => void;
-}): Omit<DisassembledStreamResult, "candidates"> => {
+const decodePpc32Stream = (
+  options: StreamDecoderOptions,
+): Omit<DisassembledStreamResult, "candidates"> => {
   const { bytes, scanOffset, scanStartAddress, maxWindow, emit } = options;
   const states = new Map<number, TrackedHighState>();
   // not-an-allowance: instruction counter over bounded scan slice
@@ -1068,13 +1051,9 @@ const decodePpc32Stream = (options: {
 
 const arm64XReg = (r: number): string => (r === 31 ? "xzr" : `x${String(r)}`);
 
-const decodeArm64Stream = (options: {
-  readonly bytes: Buffer;
-  readonly scanOffset: number;
-  readonly scanStartAddress: bigint;
-  readonly maxWindow: number;
-  readonly emit: (candidate: RawSynthesizedCandidate) => void;
-}): Omit<DisassembledStreamResult, "candidates"> => {
+const decodeArm64Stream = (
+  options: StreamDecoderOptions,
+): Omit<DisassembledStreamResult, "candidates"> => {
   const { bytes, scanOffset, scanStartAddress, maxWindow, emit } = options;
   const states = new Map<number, TrackedHighState>();
   // not-an-allowance: instruction counter over bounded scan slice
