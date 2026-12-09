@@ -1851,6 +1851,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
   ),
+  "rea-roku-package": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/rokuPackageMcp.test.ts",
+        "advertises inspect_roku_package and reads the channel manifest",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/roku/RokuPackageService.test.ts",
+        "retains completed Evidence and caller selections on late cancellation",
+      ),
+    ),
+  ),
   "rea-vsix-package": inProcess(
     covered(
       test(

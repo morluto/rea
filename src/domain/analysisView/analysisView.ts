@@ -35,6 +35,7 @@ import { projectBamlDocumentView } from "./bamlDocumentView.js";
 import { projectUniffiLibraryView } from "./uniffiLibraryView.js";
 import { projectProtobufDescriptorsView } from "./protobufDescriptorsView.js";
 import { projectManagedFeatureInventoryView } from "./managedFeatureInventoryView.js";
+import { projectRokuPackageView } from "./rokuPackageView.js";
 import { projectOciImageLayoutView } from "./ociImageLayoutView.js";
 import { projectNativeExportsView } from "./nativeExportsView.js";
 import { projectPeImportsView } from "./peImportsView.js";
@@ -232,6 +233,7 @@ const retainedViewProjectors = new Map<string, RetainedViewProjector>([
   retain("inspect_uniffi_library", projectUniffiLibraryView),
   retain("recover_protobuf_descriptors", projectProtobufDescriptorsView),
   retain("inventory_managed_features", projectManagedFeatureInventoryView),
+  retain("inspect_roku_package", projectRokuPackageView),
   retain("inspect_oci_image_layout", projectOciImageLayoutView),
   retain("frida_session_status", projectFridaSessionStatusView),
   retain("gdb_console", projectCommandObservationView),

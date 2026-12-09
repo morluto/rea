@@ -962,6 +962,17 @@ summary, hashed native/wasm/executable members, and a ZIP contents inventory.
 Missing or malformed manifests still return the inventory with limitations.
 See [VS Code extension packages](../guides/managed/vsix-package.md).
 
+Inspect a Roku developer package without sideloading it:
+
+```bash
+rea inspect-roku-package /absolute/path/to/channel.zip --json
+```
+
+The workflow reports the channel manifest, SceneGraph components with their
+`extends` and script includes, and a line index of BrightScript functions,
+`observeField` registrations and network objects. See
+[Roku developer packages](../guides/artifacts/roku-package.md).
+
 Inspect an OCI image-layout directory without unpacking a tar, decompressing
 layers, or contacting a registry:
 

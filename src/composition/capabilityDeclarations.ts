@@ -113,6 +113,7 @@ import { OBJDUMP_PROVIDER_IDENTITY } from "../objdump/ObjdumpProviderIdentity.js
 import { PCAP_PROVIDER_IDENTITY } from "../pcap/PcapProviderIdentity.js";
 import { NUGET_NUPKG_PROVIDER_IDENTITY } from "../nuget/NugetNupkgProviderIdentity.js";
 import { VSIX_PACKAGE_PROVIDER_IDENTITY } from "../vsix/VsixPackageProviderIdentity.js";
+import { ROKU_PACKAGE_PROVIDER_IDENTITY } from "../roku/RokuPackageProviderIdentity.js";
 import { OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY } from "../oci/OciImageLayoutProviderIdentity.js";
 import { YARA_PROVIDER_IDENTITY } from "../yara/YaraProviderIdentity.js";
 import { PYTHON_PYC_PROVIDER_IDENTITY } from "../python/PythonPycProviderIdentity.js";
@@ -566,6 +567,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(VSIX_PACKAGE_PROVIDER_IDENTITY, {
         group: "VSIX_PACKAGE_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  rokuPackage: {
+    providers: [
+      providerBinding(ROKU_PACKAGE_PROVIDER_IDENTITY, {
+        group: "ROKU_PACKAGE_TOOL_CONTRACTS",
       }),
     ],
   },

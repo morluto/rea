@@ -332,6 +332,7 @@ import { bamlDocumentSummaryViewResultSchema } from "./summarySchemas/bamlDocume
 import { uniffiLibrarySummaryViewResultSchema } from "./summarySchemas/uniffiLibrarySummarySchema.js";
 import { protobufDescriptorsSummaryViewResultSchema } from "./summarySchemas/protobufDescriptorsSummarySchema.js";
 import { managedFeatureInventorySummaryViewResultSchema } from "./summarySchemas/managedFeatureInventorySummarySchema.js";
+import { rokuPackageSummaryViewResultSchema } from "./summarySchemas/rokuPackageSummarySchema.js";
 import { wasmArtifactSummaryViewResultSchema } from "./summarySchemas/wasmArtifactSummarySchema.js";
 import {
   webBundlePageViewResultSchema,
@@ -449,6 +450,7 @@ export {
   protobufDescriptorsSummaryViewResultSchema,
   managedFeatureInventorySummaryViewResultSchema,
   wasmArtifactSummaryViewResultSchema,
+  rokuPackageSummaryViewResultSchema,
   webBundlePageViewResultSchema,
   webBundleSummaryViewResultSchema,
   webPagePageViewResultSchema,
@@ -478,6 +480,7 @@ const viewResultBase = {
     "recover_protobuf_descriptors",
     "inventory_managed_features",
     "inspect_oci_image_layout",
+    "inspect_roku_package",
     "inspect_erlang_beam",
     "inspect_devicetree",
     "inspect_esp_nvs",
@@ -913,6 +916,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     protobufDescriptorsSummaryViewResultSchema,
     managedFeatureInventorySummaryViewResultSchema,
     ociImageLayoutSummaryViewResultSchema,
+    rokuPackageSummaryViewResultSchema,
   ]),
   z.strictObject({
     ...viewResultBase,
