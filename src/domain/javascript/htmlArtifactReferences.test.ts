@@ -78,6 +78,17 @@ it("records the active base href per script in document order", () => {
   ]);
 });
 
+it("resolves base href by source position even when HTML parser reorders table content", () => {
+  const text =
+    '<table><tr><td><base href="./assets/"></td></tr><div><script src="after.js"></script></div></table>';
+  expect(
+    htmlArtifactReferences(text).scripts.map(({ scriptPath, baseHref }) => ({
+      scriptPath,
+      baseHref,
+    })),
+  ).toEqual([{ scriptPath: "after.js", baseHref: "./assets/" }]);
+});
+
 it("traverses deep valid document content without recursive stack growth", () => {
   const depth = 12_000;
   const text = `${"<div>".repeat(depth)}<script src=actual.js></script>${"</div>".repeat(depth)}`;

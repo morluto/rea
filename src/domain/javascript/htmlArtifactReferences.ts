@@ -128,6 +128,7 @@ export const htmlArtifactReferences = (
   const inlineScripts: HtmlInlineScript[] = [];
   let inlineScriptCount = 0;
   let baseHref: string | null = null;
+  let baseHrefPoint: JavaScriptSourcePoint | null = null;
   while (pending.length > 0) {
     const node = pending.pop();
     if (node === undefined) continue;
@@ -142,7 +143,16 @@ export const htmlArtifactReferences = (
         baseHref === null
       ) {
         const href = node.attrs.find(({ name }) => name === "href");
-        if (href !== undefined) baseHref = href.value;
+        if (href !== undefined) {
+          baseHref = href.value;
+          const baseLocation = node.sourceCodeLocation?.startTag;
+          if (baseLocation !== undefined) {
+            baseHrefPoint = sourcePoint(
+              baseLocation.startLine,
+              baseLocation.startCol,
+            );
+          }
+        }
       }
       if (node.tagName === "script") {
         const { scriptType, source: src } = scriptAttributes(node);
@@ -151,7 +161,7 @@ export const htmlArtifactReferences = (
           scripts.push({
             scriptPath: src.value,
             scriptType,
-            baseHref,
+            baseHref: null,
             location: {
               start: sourcePoint(location.startLine, location.startCol),
               end: sourcePoint(location.endLine, location.endCol),
@@ -172,7 +182,25 @@ export const htmlArtifactReferences = (
       for (const child of node.childNodes.toReversed()) pending.push(child);
     }
   }
-  return { baseHref, scripts, inlineScripts, inlineScriptCount };
+  const resolvedScripts =
+    baseHref === null
+      ? scripts
+      : scripts.map((script) => ({
+          ...script,
+          baseHref:
+            baseHrefPoint === null ||
+            baseHrefPoint.line < script.location.start.line ||
+            (baseHrefPoint.line === script.location.start.line &&
+              baseHrefPoint.column <= script.location.start.column)
+              ? baseHref
+              : null,
+        }));
+  return {
+    baseHref,
+    scripts: resolvedScripts,
+    inlineScripts,
+    inlineScriptCount,
+  };
 };
 
 /** Locate a script element's non-blank body; browsers ignore it when src is set. */
