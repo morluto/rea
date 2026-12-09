@@ -1615,6 +1615,7 @@
 * share the Debian report array snapshot rule ([#17795](https://github.com/morluto/rea/issues/17795)) ([e308a9b](https://github.com/morluto/rea/commit/e308a9b319e049b9ad80a1333b0acaa45dc1a9ca))
 * share the empty desktop draft note guard ([#17794](https://github.com/morluto/rea/issues/17794)) ([9c63eec](https://github.com/morluto/rea/commit/9c63eeccdb327aac2f2dd595688afe1538234de0))
 * share the environment empty container check ([#17647](https://github.com/morluto/rea/issues/17647)) ([1de91a4](https://github.com/morluto/rea/commit/1de91a40c913f0d6e554a38ae00688b58347df8f))
+* share the inferred graph authority rule ([#18265](https://github.com/morluto/rea/issues/18265)) ([b19868f](https://github.com/morluto/rea/commit/b19868faa224f0628eb6b78e39f9e5b5210e0d9e))
 * share the managed signature limitation predicate ([#17778](https://github.com/morluto/rea/issues/17778)) ([f458167](https://github.com/morluto/rea/commit/f458167332e4fb3b531b2a6081c2efd7f1eee7bb))
 * share the plist scalar limitation check ([#17625](https://github.com/morluto/rea/issues/17625)) ([5a54121](https://github.com/morluto/rea/commit/5a54121ff5d491d45f77c8cad86fc3e3903da520))
 * share three-step CDP capture progress ([#17971](https://github.com/morluto/rea/issues/17971)) ([2366d82](https://github.com/morluto/rea/commit/2366d8236aca1fe3584309e6f51df72b53a56e69))
