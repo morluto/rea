@@ -202,6 +202,7 @@ const GHIDRA_SETTING_REJECTED = "REA setting rejected: ";
 /** Settings a pre-analysis script can refuse after Ghidra registers its analyzers. */
 export const GHIDRA_PRE_SCRIPT_SETTINGS = [
   "REA_GHIDRA_DISABLED_ANALYZERS",
+  "REA_GHIDRA_ANALYZER_OPTIONS",
 ] as const;
 
 const ghidraRejectedSettingSchema = z.strictObject({

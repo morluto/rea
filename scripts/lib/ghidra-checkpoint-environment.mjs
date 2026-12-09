@@ -26,6 +26,7 @@ export function ghidraCheckpointEnvironment(environment, root) {
     "REA_GHIDRA_LANGUAGE_ID",
     "REA_GHIDRA_COMPILER_SPEC_ID",
     "REA_GHIDRA_DISABLED_ANALYZERS",
+    "REA_GHIDRA_ANALYZER_OPTIONS",
   ])
     delete env[name];
   return env;

@@ -48,6 +48,8 @@ import { ok as javaProbeOk, err, ok } from "../domain/result.js";
 import type { GhidraJavaObservation } from "./GhidraJavaProbe.js";
 import type { GhidraSeedReport } from "./GhidraAnalysisSeeds.js";
 import type { GhidraDisabledAnalyzerReport } from "./GhidraDisabledAnalyzers.js";
+import type { GhidraAnalyzerOptionReport } from "./GhidraAnalyzerOptions.js";
+import type { GhidraAnalyzerOption } from "../config/ghidraAnalyzerOptions.js";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 // Fake-backed provider coverage; real Ghidra verification lives in
@@ -5977,6 +5979,33 @@ describe("Ghidra pre-script setting refusal", () => {
     expect(JSON.stringify(projected.details)).toContain("REA setting rejected");
   });
 
+  it("reports a refused analyzer option against REA_GHIDRA_ANALYZER_OPTIONS", async () => {
+    const constraint =
+      'names option "No Such Option" of Decompiler Switch Analysis, which Ghidra did not register for this program';
+    const projected = await startFailure(
+      `ERROR REPORT SCRIPT ERROR:  (HeadlessAnalyzer) java.lang.IllegalArgumentException: REA setting rejected: ${JSON.stringify(
+        { setting: "REA_GHIDRA_ANALYZER_OPTIONS", constraint },
+      )}`,
+      { REA_GHIDRA_ANALYZER_OPTIONS: ANALYZER_OPTIONS_SETTING },
+      "",
+      false,
+    );
+    expect(projected).toMatchObject({
+      code: "configuration_invalid",
+      details: {
+        settings: [
+          {
+            setting: "REA_GHIDRA_ANALYZER_OPTIONS",
+            constraint: ghidraRejectedSettingGuidance(
+              "REA_GHIDRA_ANALYZER_OPTIONS",
+              constraint,
+            ).constraint,
+          },
+        ],
+      },
+    });
+  });
+
   it("keeps the generic start failure for a setting the session did not pass", async () => {
     const projected = await startFailure(refusal, {}, "", false);
     expect(projected.code).toBe("execution_failure");
@@ -6397,6 +6426,206 @@ describe("Ghidra disabled analyzer options", () => {
   });
 });
 
+const REPAIR_FLOW = {
+  analyzer: "Non-Returning Functions - Discovered",
+  option: "Repair Flow Damage",
+  value: false,
+} as const;
+const SWITCH_TIMEOUT = {
+  analyzer: "Decompiler Switch Analysis",
+  option: "Analysis Decompiler Timeout (sec)",
+  value: 30,
+} as const;
+// Keys out of order: the profile commits them sorted by analyzer, then option.
+const ANALYZER_OPTIONS_SETTING = JSON.stringify({
+  [REPAIR_FLOW.analyzer]: { [REPAIR_FLOW.option]: REPAIR_FLOW.value },
+  [SWITCH_TIMEOUT.analyzer]: { [SWITCH_TIMEOUT.option]: SWITCH_TIMEOUT.value },
+});
+
+const appliedOption = (
+  option: GhidraAnalyzerOption,
+  type: "BOOLEAN_TYPE" | "INT_TYPE",
+): GhidraAnalyzerOptionReport["options"][number] => ({
+  ...option,
+  status: "applied",
+  type,
+  effective: String(option.value),
+});
+
+const analyzerOptionReport = (
+  ...options: GhidraAnalyzerOptionReport["options"]
+): GhidraAnalyzerOptionReport => ({
+  format: "rea-ghidra-analyzer-options-v1",
+  options,
+});
+
+describe("Ghidra analyzer option overrides", () => {
+  const optionSession = async (
+    setting: string | undefined,
+    report: GhidraAnalyzerOptionReport | undefined,
+  ) => {
+    const counts = { starts: 0, calls: 0 };
+    const launches: GhidraHeadlessLauncher[] = [];
+    const ghidra = configuredProvider(
+      setting === undefined ? {} : { REA_GHIDRA_ANALYZER_OPTIONS: setting },
+      ({ launcher }) => {
+        if (!(launcher instanceof GhidraHeadlessLauncher))
+          throw new Error("Expected the Ghidra launcher");
+        launches.push(launcher);
+        return {
+          start: () => {
+            counts.starts++;
+            return Promise.resolve(
+              ok({
+                ...sessionInfo(),
+                ...(report === undefined ? {} : { analyzer_options: report }),
+              }),
+            );
+          },
+          callTool: () => {
+            counts.calls++;
+            return Promise.resolve(ok(null));
+          },
+          close: () => Promise.resolve(ok(null)),
+        };
+      },
+    );
+    const target = executableTarget("elf", "x86_64");
+    const resolved = await ghidra.resolveAnalysisProfile(target);
+    if (!resolved.ok || resolved.value.profile === null)
+      throw new Error("expected a bound Ghidra profile");
+    const client = ghidra.createClient(target, resolved.value.profile);
+    onTestFinished(async () => {
+      await client.close();
+    });
+    return { counts, launches, profile: resolved.value.profile, client };
+  };
+
+  it("commits sorted options in the profile and hands them to the launcher", async () => {
+    const { launches, profile, client } = await optionSession(
+      ANALYZER_OPTIONS_SETTING,
+      analyzerOptionReport(
+        appliedOption(SWITCH_TIMEOUT, "INT_TYPE"),
+        appliedOption(REPAIR_FLOW, "BOOLEAN_TYPE"),
+      ),
+    );
+    expect(profile.parameters).toMatchObject({
+      analyzer_preset: "ghidra-default+analyzer-options",
+      analysis_options: { analyzer_options: [SWITCH_TIMEOUT, REPAIR_FLOW] },
+    });
+    const health = await client.execute("health", {});
+    if (!health.ok) throw health.error;
+    expect(launches.map(({ options }) => options.analyzerOptions)).toEqual([
+      [SWITCH_TIMEOUT, REPAIR_FLOW],
+    ]);
+    expect(health.value.limitations).not.toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("REA_GHIDRA_ANALYZER_OPTIONS"),
+      ]),
+    );
+  });
+
+  it("states options whose analyzer Ghidra did not register for the program", async () => {
+    const swift = {
+      analyzer: "Demangler Swift",
+      option: "Use Swift demangler",
+      value: true,
+    };
+    const { client } = await optionSession(
+      JSON.stringify({ [swift.analyzer]: { [swift.option]: swift.value } }),
+      analyzerOptionReport({ ...swift, status: "not_applicable" }),
+    );
+    const health = await client.execute("health", {});
+    if (!health.ok) throw health.error;
+    expect(health.value.limitations).toContain(
+      "Ghidra did not register Demangler Swift for this program, so REA_GHIDRA_ANALYZER_OPTIONS set nothing for Demangler Swift.Use Swift demangler; the analysis profile still commits every configured option.",
+    );
+  });
+
+  it.each([
+    ["no option report", undefined],
+    [
+      "a report with another value",
+      analyzerOptionReport(
+        appliedOption({ ...SWITCH_TIMEOUT, value: 60 }, "INT_TYPE"),
+        appliedOption(REPAIR_FLOW, "BOOLEAN_TYPE"),
+      ),
+    ],
+    [
+      "a report missing a committed option",
+      analyzerOptionReport(appliedOption(SWITCH_TIMEOUT, "INT_TYPE")),
+    ],
+    [
+      "a reordered report",
+      analyzerOptionReport(
+        appliedOption(REPAIR_FLOW, "BOOLEAN_TYPE"),
+        appliedOption(SWITCH_TIMEOUT, "INT_TYPE"),
+      ),
+    ],
+  ])("fails closed on %s before any analysis call", async (_label, report) => {
+    const { counts, client } = await optionSession(
+      ANALYZER_OPTIONS_SETTING,
+      report,
+    );
+    const failed = await client.execute("list_procedures", {});
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.error._tag).toBe("ProviderAdapterError");
+      expect(failed.error.diagnostics?.reason).toEqual(
+        expect.stringContaining("REA_GHIDRA_ANALYZER_OPTIONS"),
+      );
+    }
+    expect(counts).toEqual({ starts: 1, calls: 0 });
+  });
+
+  it("refuses a profile resolved without or with other analyzer options", async () => {
+    const target = executableTarget("elf", "x86_64");
+    const plain = await configuredProvider({}).resolveAnalysisProfile(target);
+    const configured = await configuredProvider({
+      REA_GHIDRA_ANALYZER_OPTIONS: ANALYZER_OPTIONS_SETTING,
+    }).resolveAnalysisProfile(target);
+    if (
+      !plain.ok ||
+      plain.value.profile === null ||
+      !configured.ok ||
+      configured.value.profile === null
+    )
+      throw new Error("expected profiles");
+    expect(configured.value.profile.digest).not.toBe(
+      plain.value.profile.digest,
+    );
+    for (const [profile, environment] of [
+      [
+        plain.value.profile,
+        { REA_GHIDRA_ANALYZER_OPTIONS: ANALYZER_OPTIONS_SETTING },
+      ],
+      [configured.value.profile, {}],
+      [
+        configured.value.profile,
+        {
+          REA_GHIDRA_ANALYZER_OPTIONS: JSON.stringify({
+            [REPAIR_FLOW.analyzer]: { [REPAIR_FLOW.option]: true },
+          }),
+        },
+      ],
+    ] as const) {
+      let starts = 0;
+      const client = configuredProvider(environment, () => ({
+        start: () => {
+          starts++;
+          return Promise.resolve(ok(sessionInfo()));
+        },
+        callTool: () => Promise.resolve(ok(null)),
+        close: () => Promise.resolve(ok(null)),
+      })).createClient(target, profile);
+      const failed = await client.execute("health", {});
+      expect(failed.ok).toBe(false);
+      if (!failed.ok) expect(failed.error._tag).toBe("ProviderAdapterError");
+      expect(starts).toBe(0);
+    }
+  });
+});
+
 describe("Ghidra raw-binary launch", () => {
   it("hands the committed label policy to the launcher", async () => {
     const launchers: GhidraHeadlessLauncher[] = [];
@@ -6616,6 +6845,15 @@ const uncommittedReports: readonly (readonly [
       ]),
     },
     "reported REA_GHIDRA_DISABLED_ANALYZERS outcomes that the profile did not commit",
+  ],
+  [
+    "analyzer options",
+    {
+      analyzer_options: analyzerOptionReport(
+        appliedOption(REPAIR_FLOW, "BOOLEAN_TYPE"),
+      ),
+    },
+    "reported REA_GHIDRA_ANALYZER_OPTIONS outcomes that the profile did not commit",
   ],
   [
     "extension results",
