@@ -26,6 +26,7 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   boundedViewLimitations,
   boundedViewMessages,
@@ -191,9 +192,7 @@ export const projectAndroidJniView = (
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const shared = {
-    parent_operation: "inspect_android_jni_bindings" as const,
-    parent_evidence_id: parent.evidenceId,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, parent.operation),
     artifact: report.apk,
     limitations: boundedViewLimitations(parent),
     unknowns: boundedViewMessages(
