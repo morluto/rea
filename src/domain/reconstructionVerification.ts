@@ -1,7 +1,11 @@
 import { appendToMapList } from "./appendToMapList.js";
 import { isDeepStrictEqual } from "node:util";
 
-import { evidenceFileTarget, evidenceLocalTarget } from "./evidence.js";
+import {
+  evidenceFileTarget,
+  evidenceLocalTarget,
+  indexEvidenceById,
+} from "./evidence.js";
 import { z } from "zod";
 import {
   ArtifactInventoryCarrierError,
@@ -21,7 +25,7 @@ import {
   targetFailureOfKind,
   AnalysisTargetFailureError,
 } from "./analysisErrorCore.js";
-import { EvidenceIntegrityError } from "./evidenceErrors.js";
+import { EvidenceIntegrityError, integrityError } from "./evidenceErrors.js";
 import { analysisInputErrorFromIssues } from "./inputIssueProjection.js";
 import {
   readEvidencePayload,
@@ -107,9 +111,7 @@ export const verifyReconstruction = (
   });
   if (!bundleResult.ok) throw bundleResult.error;
   const bundle = bundleResult.value;
-  const records = new Map(
-    bundle.records.map((item) => [item.evidence_id, item]),
-  );
+  const records = indexEvidenceById(bundle.records);
   const heads = reconstructionUnknownHeads(bundle.unknowns);
   const artifactReplays = new Map<string, ArtifactReplay>();
   const screenshots: ScreenshotAssessment = {
@@ -353,11 +355,11 @@ const assessScreenshotComparison = (
       const selected = matches?.find((item) => item.evidenceId === evidenceId);
       if (selected !== undefined) return selected;
       const message = `Screenshot comparison ${side} capture Evidence does not match its artifact digest or is missing from the bundle (${evidenceId}).`;
-      throw new EvidenceIntegrityError(message, { userMessage: message });
+      throw integrityError(message);
     }
     if (matches?.length !== 1) {
       const message = `Screenshot comparison ${side} artifact does not identify exactly one captured Evidence record. Supply both capture IDs in source_evidence when the digest is ambiguous.`;
-      throw new EvidenceIntegrityError(message, { userMessage: message });
+      throw integrityError(message);
     }
     return matches[0]!;
   };
@@ -594,7 +596,7 @@ const validateComparisonIdentity = (
     );
   if (!hasComparisonEvidenceIdentity(evidence)) {
     const message = "Comparison Evidence identity or authority disagrees";
-    throw new EvidenceIntegrityError(message, { userMessage: message });
+    throw integrityError(message);
   }
 };
 
@@ -659,7 +661,7 @@ const comparisonObservation = (
     );
     if (dimension === undefined) {
       const message = "Function comparison dimension missing";
-      throw new EvidenceIntegrityError(message, { userMessage: message });
+      throw integrityError(message);
     }
     return { status: dimension.status, limitations: dimension.limitations };
   }

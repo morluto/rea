@@ -1,6 +1,8 @@
+import { consumeCount, countValues } from "../../domain/valueCounts.js";
 import { ellipsisExcerpt } from "../../domain/excerpt.js";
 import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
 import type { JsonObject } from "../../domain/analysisView/environmentStateRules.js";
+import { identifierCharacterClasses } from "../../domain/analysisView/environmentManifestSpelling.js";
 import type { FieldRule } from "../../domain/analysisView/environmentStateWriteRules.js";
 import { matchesClockFormat } from "../../domain/analysisView/environmentStateWriteClockFormats.js";
 import {
@@ -93,16 +95,7 @@ const clockReading = (
 };
 
 const characterClasses = (text: string): string =>
-  [
-    ...new Set(
-      text
-        .replaceAll(/\d/gu, "0")
-        .replaceAll(/[a-z]/gu, "a")
-        .replaceAll(/[A-Z]/gu, "A"),
-    ),
-  ]
-    .sort()
-    .join("");
+  [...identifierCharacterClasses(text)].sort().join("");
 
 /** A confirmed response field's rule, and the pointer within that field (`*` marks actual array traversal). */
 interface Generation {
@@ -142,6 +135,12 @@ const generatedPair = (
     characterClasses(live) === characterClasses(env)
   );
 };
+
+interface ComparisonPosition {
+  readonly key?: string;
+  readonly own?: boolean;
+  readonly clockKey?: string | undefined;
+}
 
 class Differ {
   readonly #rules: ReadonlyMap<string, FieldRule>;
@@ -220,7 +219,7 @@ class Differ {
   /** Whether a value compares within the call's collection, as an entity's own identity or a create's bare id does; other ids compare by the probe's mapping. */
   #inCollection(
     pointer: string,
-    at: { readonly key?: string; readonly own?: boolean },
+    at: Pick<ComparisonPosition, "key" | "own">,
   ): boolean {
     return (
       (this.entity.identity && pointer === this.entity.at) ||
@@ -232,7 +231,7 @@ class Differ {
   #reassigned(
     value: JsonValue,
     pointer: string,
-    at: { readonly key?: string; readonly own?: boolean },
+    at: Pick<ComparisonPosition, "key" | "own">,
   ): boolean {
     if (typeof value !== "string" && typeof value !== "number") return false;
     if (!this.#inCollection(pointer, at)) return false;
@@ -244,11 +243,7 @@ class Differ {
     live: JsonValue,
     env: JsonValue,
     pointer: string,
-    at: {
-      readonly key?: string;
-      readonly own?: boolean;
-      readonly clockKey?: string | undefined;
-    } = {},
+    at: ComparisonPosition = {},
     generation?: Generation,
   ): void {
     const key = at.clockKey ?? at.key;
@@ -318,11 +313,7 @@ class Differ {
     live: JsonValue[],
     env: JsonValue[],
     pointer: string,
-    at: {
-      readonly key?: string;
-      readonly own?: boolean;
-      readonly clockKey?: string | undefined;
-    },
+    at: ComparisonPosition,
     generation: Generation | undefined,
   ): void {
     const own = pointer === this.entity.at;
@@ -411,17 +402,8 @@ class Differ {
       if (a !== b) sameOrder = false;
     }
     if (sameOrder) return true;
-    const counts = new Map<JsonValue, number>();
-    for (let i = 0; i < live.length; i += 1) {
-      const item = live[i]!;
-      counts.set(item, (counts.get(item) ?? 0) + 1);
-    }
-    for (let i = 0; i < env.length; i += 1) {
-      const item = env[i]!;
-      const remaining = counts.get(item);
-      if (remaining === undefined || remaining === 0) return false;
-      counts.set(item, remaining - 1);
-    }
+    const counts = countValues(live);
+    for (const item of env) if (!consumeCount(counts, item)) return false;
     this.add({ category: "order", pointer });
     return true;
   }
@@ -531,12 +513,7 @@ class Differ {
     live: JsonValue,
     env: JsonValue,
     pointer: string,
-    at: {
-      readonly key?: string;
-      readonly own?: boolean;
-      readonly keyed?: boolean;
-      readonly clockKey?: string | undefined;
-    } = {},
+    at: ComparisonPosition & { readonly keyed?: boolean } = {},
     generation?: Generation,
   ): void {
     if (Array.isArray(live) && Array.isArray(env))

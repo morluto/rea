@@ -43,16 +43,3 @@ export const artifactParentPaths = (
     ]),
   );
 };
-
-/** Require an explicitly observed occurrence in a real inventory. */
-export const artifactOccurrenceAt = (
-  inventory: ArtifactInventoryResult,
-  path: string,
-) => {
-  const occurrence = inventory.occurrences.find(
-    (item) => item.logical_path === path,
-  );
-  if (occurrence === undefined)
-    throw new Error(`Missing inventory path: ${path}`);
-  return occurrence;
-};

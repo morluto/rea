@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 from urllib.request import build_opener, ProxyHandler, urlopen
 import xml.etree.ElementTree as ET
 
@@ -39,6 +39,15 @@ PREPARE = load_script("prepare-website")
 VERIFY = load_script("verify-website")
 WEBSITE = load_script("website")
 AUDIT = load_script("audit-website-links")
+
+
+@contextlib.contextmanager
+def website_project(*directories):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for name in directories:
+            shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        yield root
 
 
 class WebsiteLinkAuditChecks(unittest.TestCase):
@@ -409,10 +418,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertEqual(displayed, (public / "examples/notes-electron/renderer.js").read_text(encoding="utf-8"))
 
     def test_contributors_render_from_snapshot_and_reject_drift_without_rewriting(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates") as root:
             page = root / "website/public/contributors/index.html"
             snapshot = root / "website/public/contributors/people.json"
             data = json.loads(snapshot.read_text())
@@ -433,6 +439,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual([node.attrs["data-contributor"] for node in cards], ["Amber", "beta", "Zulu"])
             links = [node.attrs["href"] for node in doc.nodes if node.attrs.get("class") == "contributor-card"]
             self.assertCountEqual(links, [person["html_url"] for person in people])
+            avatars = [node.attrs["src"] for node in doc.nodes if node.tag == "img"]
+            self.assertTrue(avatars)
+            self.assertTrue(all(dict(parse_qsl(urlsplit(src).query)).get("s") == "112" for src in avatars))
             self.assertEqual(WEBSITE.sync_pages(root), [])
             translated_units = [unit[1] for unit in prose_units(source, "contributors/index.html")]
             for person in people:
@@ -498,10 +507,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     WEBSITE.checked_contributors(data)
 
     def test_shared_edits_preserve_body_and_catch_drift_before_rewriting(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates") as root:
             page = root / "website/public/blog/touhou-reconstruction/index.html"
             original = page.read_text()
             body = original.split('<main id="main"', 1)[1].split("</main>", 1)[0]
@@ -520,10 +526,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 WEBSITE.sync_pages(root)
 
     def test_new_page_escapes_metadata_stays_a_draft_and_joins_sitemap_when_ready(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates") as root:
             site = root / "website/public"
             WEBSITE.sync_pages(root)
             shutil.copyfile(ROOT / "website/_site/assets/rea-social-card.png", site / "assets/rea-social-card.png")
@@ -866,10 +869,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
 
     @contextlib.contextmanager
     def translated_project(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates", "locales"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates", "locales") as root:
             inventory = [item for item in languages(ROOT) if item["code"] in {"en", "zh-CN", "ar"}]
             (root / "website/locales/languages.json").write_text(json.dumps(inventory))
             for item in inventory:
@@ -1057,7 +1057,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         doc = Document(path.read_text())
                         colors = [node for node in doc.nodes if node.tag == "meta" and node.attrs.get("name") == "theme-color"]
                         self.assertEqual(len(colors), 1)
-                        self.assertEqual(colors[0].attrs.get("content"), "#ffffff")
+                        self.assertEqual(colors[0].attrs.get("content"), "#0b0e11")
                         self.assertNotIn("media", colors[0].attrs)
                         scripts = [node for node in doc.nodes if node.tag == "script"]
                         for node in scripts:
@@ -1068,7 +1068,8 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         toggle = [node for node in doc.nodes if "data-theme-toggle" in node.attrs]
                         self.assertEqual(len(toggle), 1)
                         self.assertEqual(toggle[0].tag, "button")
-                        self.assertIn("hidden", toggle[0].attrs)
+                        # Shown from the first paint; the stylesheet hides it without scripts.
+                        self.assertNotIn("hidden", toggle[0].attrs)
 
 
 if __name__ == "__main__":

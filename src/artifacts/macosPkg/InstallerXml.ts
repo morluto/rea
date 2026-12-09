@@ -118,22 +118,23 @@ const uint32Attribute = (element: Element, name: string): number | null => {
   return Number.isSafeInteger(value) && value <= UINT32_MAX ? value : null;
 };
 
-const metadataRecordLimitError = (
+const metadataRecordLimit = (
   rootName: "Distribution" | "PackageInfo",
-  maxRecords: number,
-  remainingRecords: number,
+  { maxRecords, remainingRecords }: InstallerXmlLimits,
   requiredInDoc: number,
-): MacosPkgParseError =>
-  macosPkgLimitFailure(
-    remainingRecords < maxRecords
-      ? `${rootName} XML exceeds the ${String(maxRecords)}-record package installer metadata allowance; raise artifact_limits.expanded_bytes to admit more installer metadata`
-      : `${rootName} XML declares more than ${String(maxRecords)} metadata records; raise artifact_limits.expanded_bytes to admit more installer metadata`,
-    {
-      name: "macos_pkg_metadata_records",
-      maximum: maxRecords,
-      required: maxRecords - remainingRecords + requiredInDoc,
-    },
-    rootName,
+) =>
+  err(
+    macosPkgLimitFailure(
+      remainingRecords < maxRecords
+        ? `${rootName} XML exceeds the ${String(maxRecords)}-record package installer metadata allowance; raise artifact_limits.expanded_bytes to admit more installer metadata`
+        : `${rootName} XML declares more than ${String(maxRecords)} metadata records; raise artifact_limits.expanded_bytes to admit more installer metadata`,
+      {
+        name: "macos_pkg_metadata_records",
+        maximum: maxRecords,
+        required: maxRecords - remainingRecords + requiredInDoc,
+      },
+      rootName,
+    ),
   );
 
 const collectChoices = (
@@ -166,8 +167,8 @@ export const parseDistributionXml = (
   NonNullable<MacosPkgMetadata["distribution"]>,
   MacosPkgParseError
 > => {
-  const { remainingRecords, maxRecords, maxXmlNodes } =
-    resolveXmlLimits(limits);
+  const budget = resolveXmlLimits(limits);
+  const { remainingRecords, maxXmlNodes } = budget;
   const root = parseUtf8Xml(
     bytes,
     "Distribution",
@@ -179,14 +180,7 @@ export const parseDistributionXml = (
   const title = childElement(installer, "title")?.textContent ?? null;
   const pkgRefElements = childElements(installer, "pkg-ref");
   if (pkgRefElements.length > remainingRecords)
-    return err(
-      metadataRecordLimitError(
-        "Distribution",
-        maxRecords,
-        remainingRecords,
-        pkgRefElements.length,
-      ),
-    );
+    return metadataRecordLimit("Distribution", budget, pkgRefElements.length);
   let retained = pkgRefElements.length;
   const choices: string[] = [];
   const outline = childElement(installer, "choices-outline");
@@ -194,13 +188,10 @@ export const parseDistributionXml = (
     outline !== undefined &&
     !collectChoices(outline, choices, remainingRecords - retained)
   )
-    return err(
-      metadataRecordLimitError(
-        "Distribution",
-        maxRecords,
-        remainingRecords,
-        retained + choices.length + 1,
-      ),
+    return metadataRecordLimit(
+      "Distribution",
+      budget,
+      retained + choices.length + 1,
     );
   retained += choices.length;
   const osVersionElements = childElements(
@@ -208,13 +199,10 @@ export const parseDistributionXml = (
     "os-version",
   );
   if (retained + osVersionElements.length > remainingRecords)
-    return err(
-      metadataRecordLimitError(
-        "Distribution",
-        maxRecords,
-        remainingRecords,
-        retained + osVersionElements.length,
-      ),
+    return metadataRecordLimit(
+      "Distribution",
+      budget,
+      retained + osVersionElements.length,
     );
   const pkgRefs = pkgRefElements.map((element) => ({
     id: attributeOf(element, "id"),
@@ -247,26 +235,17 @@ export const parsePackageInfoXml = (
   Omit<MacosPkgMetadata["packages"][number], "path">,
   MacosPkgParseError
 > => {
-  const { remainingRecords, maxRecords, maxXmlNodes } =
-    resolveXmlLimits(limits);
+  const budget = resolveXmlLimits(limits);
+  const { remainingRecords, maxXmlNodes } = budget;
   if (remainingRecords < 1)
-    return err(
-      metadataRecordLimitError("PackageInfo", maxRecords, remainingRecords, 1),
-    );
+    return metadataRecordLimit("PackageInfo", budget, 1);
   const root = parseUtf8Xml(bytes, "PackageInfo", "pkg-info", maxXmlNodes);
   if (!root.ok) return root;
   const info = root.value;
   const bundleElements = childElements(info, "bundle");
   const totalRecords = 1 + bundleElements.length;
   if (totalRecords > remainingRecords)
-    return err(
-      metadataRecordLimitError(
-        "PackageInfo",
-        maxRecords,
-        remainingRecords,
-        totalRecords,
-      ),
-    );
+    return metadataRecordLimit("PackageInfo", budget, totalRecords);
   const scripts = childElement(info, "scripts");
   const scriptFile = (tag: "preinstall" | "postinstall"): string | null => {
     const holder = scripts ?? info;

@@ -66,11 +66,6 @@ export class GpuAssetArtifactReader extends PositionalArtifactReader<GpuAssetMet
     this.format = format;
   }
 
-  formatMetadata(): GpuAssetMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<GpuAssetMetadata>> {

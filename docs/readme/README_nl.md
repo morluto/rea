@@ -1,303 +1,180 @@
 <div align="center">
 
-[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md)
-· [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · **Nederlands** · [বাংলা](README_bn.md)
+<img src="../assets/rea-logo.png" alt="Logo van REA: Reverse Engineer Anything" width="200">
 
 # REA: Reverse Engineer Anything
 
-<img src="../assets/rea-logo.png" alt="REA: Reverse Engineer Anything" width="240">
-
-### Eén MCP voor reverse engineering van binaries, applicaties en runtimegedrag.
-
 **Zie je een functie die je goed vindt? Begrijp hoe die werkt, tot op binair niveau.**
 
-[![GitHub stars](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
-[![Monthly npm downloads](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
+Vraag je codeeragent naar een app, een game of een website. Met REA kan hij erin kijken,<br />
+uitleggen hoe een functie werkt, het bewijs laten zien en een versie voor jouw project bouwen.
+
+[![GitHub-sterren](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
+[![Maandelijkse npm-downloads](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
 [![MIT-licentie](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
 [![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
 
-[Snel aan de slag](#snel-aan-de-slag) · [Casestudy's](https://rea.tools/nl/showcase/)
+<sub>[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md) · [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · **Nederlands** · [বাংলা](README_bn.md)</sub>
 
-<a href="https://rea.tools/nl/"><img alt="Bezoek de website van REA" src="https://img.shields.io/badge/Visit%20our%20website-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.com/invite/GkcryMnJDM"><img alt="Doe mee met de REA-community op Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="Volg REA op X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
-
-[Hoe REA werkt](#hoe-rea-werkt) · [Wat je kunt analyseren](#wat-je-kunt-analyseren) · [RL-omgevingen bouwen](#build-rl-environments) · [Veelgestelde vragen](#veelgestelde-vragen) · [Documentatie](#documentatie)
-
-<code>npx rea-agents setup</code>
-
-</div>
-
-> [!IMPORTANT]
-> Download REA via [morluto/rea](https://github.com/morluto/rea),
-> [rea.tools](https://rea.tools/) of het [npm-pakket rea-agents](https://www.npmjs.com/package/rea-agents).
-> Volg de installatie- en releaselinks van deze officiële bronnen.
-> Een vergelijkbare repositorynaam of een gekopieerde README bewijst niet dat een download officieel is.
-
-<div align="center">
+<a href="https://rea.tools/nl/get-started/"><img alt="Aan de slag" src="https://img.shields.io/badge/Get%20started-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.gg/GkcryMnJDM"><img alt="Doe mee op Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="Volg REA op X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 <br />
 
-<img src="../assets/rea-hopper-analysis.png" alt="REA start zijn analysebrug in Hopper terwijl het een native binary onderzoekt" width="1200" />
+<img src="../assets/readme/hero.jpg" alt="Je codeeragent vraagt REA wat /usr/bin/true doet. REA opent het in Hopper, vindt het startpunt op 0x100000368 en laat de twee instructies zien: mov w0, #0x0 en ret. Het programma meldt succes en stopt." width="1000" />
 
-<br /><br />
-
-<table aria-label="REA-community">
-<tr>
-<td align="center" width="360">
-  <a href="https://discord.gg/GkcryMnJDM">
-    <img src="../assets/discord.svg" height="42" alt="Discord" /><br />
-    <strong>Doe mee met de reverse-engineeringcommunity</strong>
-  </a><br />
-  <sub>Discord · Vragen en antwoorden · Laat zien wat je maakt</sub>
-</td>
-<td align="center" width="360">
-  <a href="https://x.com/intent/follow?screen_name=reatools">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
-      <img src="../assets/x.svg" height="42" alt="X" />
-    </picture><br />
-    <strong>Volg REA op X</strong>
-  </a><br />
-  <sub>@reatools · Releases · Casestudy's</sub>
-</td>
-</tr>
-</table>
-
-<br />
+<sub>REA opent een echt programma in Hopper voor een agent. Bij het antwoord horen de instructies waarop het gebaseerd is.</sub>
 
 </div>
 
----
+## Wat REA doet
 
-Zie je in een app een functie die je in je eigen product wilt hebben? Vraag je agent om die met REA te onderzoeken. Hij kan de app bekijken zonder de broncode, uitleggen hoe de functie werkt, het bewijs laten zien en een versie voor jouw project bouwen.
+Zie je in een app een functie die je in je eigen product wilt hebben? Vraag je
+agent om die met REA te onderzoeken. Hij kan de app bekijken zonder de
+broncode, uitleggen hoe de functie werkt, het bewijs laten zien en een versie
+voor jouw project bouwen.
 
-REA verbindt je agent met tools om native binaries, JavaScript- en Electron-apps, .NET-assemblies en websites te onderzoeken. Je kunt dezelfde tools ook vanuit je terminal gebruiken. De analyse draait lokaal, en de resultaten bevatten het bewijs en de beperkingen achter elke conclusie.
+REA verbindt je agent met tools om native binaries, JavaScript- en
+Electron-apps, .NET-assemblies en websites te onderzoeken. Je kunt dezelfde
+tools ook vanuit je terminal gebruiken. De analyse draait op je eigen computer,
+en de resultaten bevatten het bewijs en de beperkingen achter elke conclusie.
 
-De setup registreert REA bij je agent en installeert de bijbehorende werkinstructies. Native analyse kan een bestaande installatie van Hopper, Ghidra, IDA of Kuna gebruiken; de setup kan na jouw goedkeuring optioneel Hopper installeren. Statische JavaScript-analyse heeft geen native analyse-engine nodig.
+## Aan de slag
 
-## Snel aan de slag
+**[Volg de installatiehandleiding op rea.tools](https://rea.tools/nl/get-started/)**.
+Die neemt je stap voor stap mee voor jouw computer en agent, en geeft je een
+prompt die je kunt plakken zodat je agent REA voor je installeert.
 
-**[Aan de slag op rea.tools](https://rea.tools/nl/get-started/)**
+Nog nooit een AI-agent gebruikt? Begin met de [beginnersgids](https://rea.tools/nl/guides/new-to-ai-agents/). Is de term nieuw voor je? Lees [wat reverse engineering is](https://rea.tools/nl/guides/what-is-reverse-engineering/).
 
-### Koppel je agent (MCP)
-
-Heb je [Node.js en npm](../reference/supported-targets.md) geïnstalleerd, voer dit dan uit vanuit een vertrouwde map buiten het project dat je wilt analyseren.
+Heb je [Node.js](https://rea.tools/nl/get-started/#install-node) geïnstalleerd,
+voer dit dan uit vanuit een vertrouwde map buiten het project dat je wilt
+analyseren:
 
 ```bash
 npx rea-agents setup
 ```
 
-Kies je agent, bekijk het installatieplan en keur het goed. De setup maakt een
-back-up van je bestaande configuratie en voegt de MCP-verbinding en de
-onderzoeksskill van REA toe. Start daarna je agent opnieuw.
+Kies je agent, keur het installatieplan goed en start daarna je agent opnieuw.
+De setup maakt eerst een back-up van je bestaande configuratie. Native analyse
+kan Hopper, Ghidra, IDA of Kuna gebruiken als je er een hebt; de setup kan na
+jouw toestemming Hopper voor je installeren. Probeer daarna
+[je eerste onderzoek](https://rea.tools/nl/first-investigation/).
 
-[Installatiehandleiding](../getting-started/installation.md)
+Om later bij te werken voer je `npx rea-agents@latest setup` opnieuw uit, of
+vraag je je agent om REA bij te werken. Download REA alleen via deze
+repository, [rea.tools](https://rea.tools/nl/) of het
+[npm-pakket rea-agents](https://www.npmjs.com/package/rea-agents).
 
-Vraag je agent bijvoorbeeld:
-
-```text
-Begrijp hoe zoeken werkt in de app Notes, laat me het bewijs zien en bouw een
-vergelijkbare functie voor mijn project.
-```
-
-Vervang Notes door je doel-app en de functie die je wilt begrijpen.
-
-### Gebruik REA vanuit de terminal (CLI)
-
-Onderzoek de uitgepakte map van een JavaScript/Electron-app of een ASAR-archief:
-
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
-
-Het resultaat bevat modules, imports, Electron-grenzen en het bijbehorende bewijs.
-Vervang het pad door je doel, bijvoorbeeld `"D:/apps/example"` op Windows.
-
-Om het commando `rea` te installeren voor regelmatig gebruik:
-
-```bash
-npm install --global rea-agents
-rea --help
-```
-
-Stel voor native analyse eerst een analysetool in. De
-[handleiding CLI en Evidence](../getting-started/cli.md) behandelt de keuze van een analysetool,
-native commando's, snapshots en scripting.
-
-[Vereisten voor Linux](../getting-started/installation.md#linux-owned-process-prerequisite)
-
-### REA bijwerken
-
-Voor een CLI die is geïnstalleerd met `npm install --global` of `bun add --global`:
-
-```bash
-rea update
-```
-
-Gebruik je `npx`, vernieuw dan de setup van je agent met:
-
-```bash
-npx rea-agents@latest setup
-```
-
-[Bijwerken en verwijderen](../getting-started/installation.md#diagnose-update-and-remove)
+De setup werkt met de [ondersteunde agents](../getting-started/installation.md#supported-agents);
+andere agents die lokale MCP-servers ondersteunen, kunnen
+[handmatige registratie](../getting-started/installation.md#mcp-registry) gebruiken.
+De [installatiehandleiding](../getting-started/installation.md) behandelt ook
+bijwerken en het oplossen van problemen.
 
 ## Casestudy's
 
-<a href="https://rea.tools/showcase/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/rea-showcases-dark.svg" />
-    <img alt="Illustraties van de casestudy's over de stereopanning van DX-Ball, de klembordbrug van Notion en de kogelring van TH04" src="../assets/rea-showcases.svg" />
-  </picture>
-</a>
+Elk voorbeeld begint met één vraag aan een agent. Lees de casestudy om te zien
+welk bewijs REA teruggaf en hoe het resultaat is gecontroleerd.
 
-<table>
-<tbody>
-<tr><td>
-<h3>DX-Ball: reconstrueer een berekening van stereopanning</h3>
-<p>Achterhaal uit x86-instructies de hulpfunctie die een positie omzet in
-stereopanning, en verifieer de C-reconstructie tegen 3.205 gevallen op de
-originele x86 en alle 63 gecompileerde bytes van de functie.</p>
-<p><a href="https://rea.tools/showcase/dx-ball/">Lees de casestudy</a> ·
-<a href="https://github.com/N0zoM1z0/dx-ball">Repository van de reconstructie</a></p>
-</td></tr>
-<tr><td>
-<h3>Notion: volg de klembordbrug in Electron</h3>
-<p>Volg de klembord-API van de renderer via preload en IPC naar het hoofdproces
-en zie hoe Notion rijke klembordgegevens verwerkt.</p>
-<p><a href="https://rea.tools/showcase/notion/">Lees de casestudy</a></p>
-</td></tr>
-<tr><td>
-<h3>TH04: achterhaal de berekening van een kogelring onder DOS</h3>
-<p>Achterhaal de berekeningen van vaste en gerichte hoeken uit de 16-bit
-instructies van de PC-98-game en vergelijk de gereconstrueerde C++ met de
-uitvoer van de historische compiler.</p>
-<p><a href="https://rea.tools/showcase/th04/">Lees de casestudy</a> ·
-<a href="https://github.com/N0zoM1z0/th04">Repository van de reconstructie</a></p>
-</td></tr>
-</tbody>
-</table>
+### Dinosaurusgame: verander hoe snel hij loopt
 
-Heb je REA voor iets interessants gebruikt? Dan zien we dat graag. Deel je
-casus in een [issue](https://github.com/morluto/rea/issues) of een
-[pull request](https://github.com/morluto/rea/pulls), met het doel, je vraag,
-hoe REA je hielp en wat je hebt gevonden.
+<a href="https://rea.tools/nl/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="De nagebouwde dinosaurusgame midden in een sprong met een snelheidsschuif, naast het antwoord van de agent: de snelheid begint bij 6 en groeit elke update met 0,001, zolang die onder 13 ligt." width="800" /></a>
+
+Vind de regel die de game sneller maakt en bouw hem daarna na met een
+snelheidsschuif. [Speel de nagebouwde game](https://rea.tools/nl/examples/dino-lab/)
+
+### Notion: volg kopiëren van de pagina tot het klembord
+
+<a href="https://rea.tools/nl/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="Het pad van de kopieeractie van Notion, van de pagina via de preload en het hoofdproces naar het klembord van Electron, verbonden door het kanaal notion:clipboard:write." width="800" /></a>
+
+Volg stap voor stap hoe de desktopapp van Notion tekst en HTML kopieert, met de
+code bij elke stap. [Lees de casestudy](https://rea.tools/nl/showcase/notion/)
+
+### Aegis: bouw de inlogcodes van een Android-app na
+
+<a href="https://rea.tools/nl/showcase/aegis/"><img src="../assets/readme/aegis.jpg" alt="Een demo die een kloktijd omzet in een blok van 30 seconden en een code van zes cijfers, naast het antwoord van de agent: de app combineert het bloknummer met de sleutel van het account." width="800" /></a>
+
+Ontdek hoe de authenticator Aegis zijn inlogcodes van zes cijfers maakt en bouw
+de berekening daarna na met een klok die je kunt verzetten.
+[Lees de casestudy](https://rea.tools/nl/showcase/aegis/)
+
+### DX-Ball: achterhaal de geluidspanning van een game
+
+<a href="https://rea.tools/nl/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="De berekening van de geluidspanning in DX-Ball, van de functie op 0x00406400 tot onderhouden C-code die is gecontroleerd tegen 3.205 originele gevallen." width="800" /></a>
+
+Achterhaal hoe de positie van een steen bepaalt waar je de klap hoort, en
+controleer de nagebouwde C tegen het origineel in 3.205 gevallen.
+[Lees de casestudy](https://rea.tools/nl/showcase/dx-ball/) ·
+[Repository van de reconstructie](https://github.com/N0zoM1z0/dx-ball)
+
+### CTF: los een flag-checker op
+
+<a href="https://rea.tools/nl/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="Een van de maskers van de flag-checker die één positie selecteert, naast het antwoord van de agent: 26 maskers geven 26 vergelijkingen, en die oplossen geeft de flag." width="800" /></a>
+
+Vind de controles in de masked squares-uitdaging van DownUnderCTF, zet ze om in
+vergelijkingen en bevestig de flag met het originele programma.
+[Lees de casestudy](https://rea.tools/nl/showcase/ctf/)
+
+### TH04: achterhaal de kogelringen van een DOS-game
+
+<a href="https://rea.tools/nl/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="Twee ringen van 16 kogels, een vaste en een die op de speler is gericht, met 16 hoekeenheden tussen elke kogel." width="800" /></a>
+
+Ontdek hoe de PC-98-game een ring van kogels verdeelt en op de speler richt.
+[Lees de casestudy](https://rea.tools/nl/showcase/th04/) ·
+[Repository van de reconstructie](https://github.com/N0zoM1z0/th04)
+
+[Bekijk alle casestudy's](https://rea.tools/nl/showcase/)
+
+Heb je REA voor iets interessants gebruikt? Deel het in een
+[issue](https://github.com/morluto/rea/issues) of een
+[pull request](https://github.com/morluto/rea/pulls), met het doel, je vraag
+en wat je hebt gevonden.
 
 ## Hoe REA werkt
 
-Je agent gebruikt REA via MCP om een doel te onderzoeken en de relevante code te volgen.
-Met het bewijs dat REA teruggeeft, kan hij vervolgvragen stellen, gedrag uitleggen
-of een implementatie bouwen en testen. De CLI gebruikt dezelfde workflows.
+1. **Jij stelt een vraag** aan je agent over een app, een game of een website op je computer.
+2. **REA kijkt erin** voor je agent, met tools zoals Hopper, Ghidra of IDA, en
+   vindt de code achter de functie.
+3. **Je agent leest het bewijs**: de code, waar die wordt gebruikt en wat nog
+   onbekend is. Hij kan REA vervolgvragen stellen.
+4. **Je agent gebruikt wat hij heeft geleerd** om de functie uit te leggen, of
+   om een versie voor jouw project te bouwen en te testen.
 
-![Onderzoeksverloop met REA: je agent stelt een vraag over een lokaal doel, REA onderzoekt en volgt het met analysetools, en de agent gebruikt de teruggegeven code, verwijzingen en onbekenden om uit te leggen, te implementeren en te testen.](../../website/public/assets/figures/rea-investigation-flow.svg)
-
-[Open de afbeelding op ware grootte](../../website/public/assets/figures/rea-investigation-flow.svg).
+Agents maken verbinding met REA via MCP, en het commandoregelprogramma voert dezelfde stappen uit.
 
 <a id="current-status"></a>
 
 ## Wat je kunt analyseren
 
-Native binaries · JavaScript / Electron · Websites · .NET-assemblies · Android-apps · Firmware · Runtime- en netwerkactiviteit
-
-[Ondersteunde doelen en vereisten](../reference/supported-targets.md)
+REA dekt native binaries, JavaScript- en Electron-apps, websites,
+.NET-assemblies, Android-apps, firmware en opgenomen runtime- en
+netwerkactiviteit. Zie [ondersteunde doelen en vereisten](../reference/supported-targets.md)
+en de [handleidingen](https://rea.tools/nl/guides/).
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-[Een analysetool voor diepgaande analyse kiezen](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
+Kies voor native decompilatie een analysetool die het formaat van je doel en je
+besturingssysteem ondersteunt. Zie [een analysetool voor diepgaande analyse kiezen](../reference/supported-targets.md#choosing-a-deep-analysis-provider). Gebruik je al Ghidra of IDA? Zie [Ghidra of IDA gebruiken met een AI-agent](https://rea.tools/nl/guides/ghidra-ida-ai-agent/).
 
-<a id="build-rl-environments"></a>
+## Ook inbegrepen
 
-## RL-omgevingen bouwen
+- **Een commandoregelprogramma.** Voer dezelfde analyse uit vanuit je terminal,
+  bijvoorbeeld `npx -y rea-agents@latest analyze-javascript-application /path/to/app --json`.
+  Zie de [handleiding CLI en Evidence](../getting-started/cli.md).
+- **Oefenomgevingen voor agents.** Bouw een lokale kopie van een opgenomen
+  websessie of een Linux-desktopapp, zodat een agent een taak kan oefenen en
+  het resultaat kan controleren. Zie [Een RL-omgeving bouwen](https://rea.tools/nl/guides/rl-environments/).
 
-Bouw een lokale omgeving uit een opgenomen websessie of een Linux-desktopapp, zodat een agent een taak kan oefenen en het resultaat kan controleren.
+## Vragen
 
-[Een RL-omgeving bouwen met REA](https://rea.tools/guides/rl-environments/)
-
-## Veelgestelde vragen
-
-<details>
-<summary><strong>Welke agents kunnen REA gebruiken?</strong></summary>
-
-Elke agent die lokale MCP-servers ondersteunt. De setup configureert de
-[ondersteunde agents](../getting-started/installation.md#supported-agents); andere clients kunnen
-[handmatige MCP-registratie](../getting-started/installation.md#mcp-registry) gebruiken.
-
-</details>
-
-<details>
-<summary><strong>Heb ik Hopper, Ghidra, IDA of Kuna nodig?</strong></summary>
-
-Diepgaande native analyse gebruikt een van deze tools, afhankelijk van het doel
-en de bewerking. Statische inspectie van JavaScript en .NET werkt zonder native
-analyse-engine. De setup kan Hopper na goedkeuring installeren; voor Ghidra, IDA en Kuna
-gebruik je je bestaande installaties. Zie [analysetools instellen](../getting-started/installation.md#hopper).
-
-</details>
-
-<details>
-<summary><strong>Moet ik Hopper eerst starten?</strong></summary>
-
-REA start Hopper zodra een bewerking het nodig heeft. Op macOS kan bij de eerste start
-een venster vragen om de demomodus te kiezen of je licentie te activeren. Rond die
-stap af in dezelfde gebruikerssessie vóór je eerste CLI/MCP-bewerking of onbewaakte
-taak. Open Hopper zo nodig handmatig.
-Zie [Hopper starten en problemen oplossen](../getting-started/installation.md#launcher-paths-and-troubleshooting).
-
-</details>
-
-<details>
-<summary><strong>Wat doet het installeren van de skill via skills.sh?</strong></summary>
-
-De skill geeft je agent instructies voor onderzoek. Gebruik `npx rea-agents setup`
-om de MCP-server van REA te registreren en de bijbehorende instructies te installeren,
-en start daarna je agent opnieuw. Zie [alleen de skill installeren](../getting-started/installation.md#skill-only-installation).
-
-</details>
-
-<details>
-<summary><strong>Welke code geeft REA terug?</strong></summary>
-
-Native analyse geeft pseudocode en assembly terug. JavaScript/Electron-analyse
-achterhaalt modules en hun onderlinge relaties. Je agent gebruikt deze
-bevindingen om een implementatie te schrijven en te testen;
-de [casestudy's](#casestudys) geven uitgewerkte voorbeelden.
-
-</details>
-
-<details>
-<summary><strong>Uploadt REA mijn app?</strong></summary>
-
-REA analyseert doelen lokaal. Je agent ontvangt de resultaten van de tools, en de
-aanbieder van zijn model heeft een eigen gegevensbeleid.
-
-</details>
-
-<details>
-<summary><strong>Wat moet ik doen als ik een bug tegenkom?</strong></summary>
-
-Werk eerst bij; een recente release lost het misschien al op.
-
-Voor een CLI die is geïnstalleerd met `npm install --global` of `bun add --global`:
-
-```bash
-rea update
-```
-
-Voor de setup van een agent via `npx`:
-
-```bash
-npx rea-agents@latest setup
-```
-
-Gebruik je een agent, voer dan de [setup opnieuw uit](#rea-bijwerken)
-en start hem opnieuw. Probeer dezelfde taak nog eens. Blijft het probleem bestaan,
-[open dan een issue](https://github.com/morluto/rea/issues) met je REA-versie,
-het type doel, stappen om het te reproduceren en de foutmelding.
-
-</details>
+Vraag je je af of je Hopper nodig hebt, of je app wordt geüpload, of wat je
+moet doen als er iets misgaat? De [veelgestelde vragen](https://rea.tools/nl/faq/)
+geven antwoord, en je bent altijd welkom om het te vragen op
+[Discord](https://discord.gg/GkcryMnJDM).
 
 ## Documentatie
 
-Begin met de [uitgewerkte handleidingen](https://rea.tools/guides/) op de website.
+Begin met de [uitgewerkte handleidingen](https://rea.tools/nl/guides/) op de website.
 Voor exacte opties, vereisten en resultaatcontracten:
 
 - [Installatie en setup](../getting-started/installation.md): agents registreren, analysetools configureren, bijwerken en verwijderen.
@@ -308,18 +185,22 @@ Voor exacte opties, vereisten en resultaatcontracten:
 
 Meld kwetsbaarheden via [SECURITY.md](../../SECURITY.md).
 
-## Community en ondersteuning
+## Community
 
-- **Discord** — Stel vragen en deel wat je onderzoekt met onze enthousiaste community van meer dan 50.000 reverse engineers en makers! [![Discord](https://img.shields.io/badge/Join%20Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/GkcryMnJDM)
-- **Twitter / X** — Volg [@reatools](https://x.com/reatools) voor updates en aankondigingen.
-- **Feedback en ideeën** — Wil je een nieuwe functie of ondersteuning voor een bestandsformaat? Laat het ons weten via [GitHub](https://github.com/morluto/rea/issues) of [Discord](https://discord.gg/GkcryMnJDM).
+- **[Discord](https://discord.gg/GkcryMnJDM)**: stel vragen en deel wat je onderzoekt.
+- **[X (@reatools)](https://x.com/reatools)**: releases en nieuwe casestudy's.
+- **[GitHub-issues](https://github.com/morluto/rea/issues)**: meld een bug of vraag om een functie of bestandsformaat.
 
-## Sterrengeschiedenis
+## Bijdragen
 
-🎉 **400.000 sterren op GitHub — bedankt!**
+We stellen je hulp bij REA erg op prijs! [Open een issue](https://github.com/morluto/rea/issues)
+om een bug te melden of een functie voor te stellen, of
+[stuur een pull request](https://github.com/morluto/rea/pulls) om de code of
+documentatie te verbeteren. Zie [CONTRIBUTING.md](../../CONTRIBUTING.md) voor
+het opzetten van je ontwikkelomgeving en de controles, en de
+[testhandleiding](../development/testing.md) voor de soorten verificatie.
 
-Dank aan iedereen die REA gebruikt, bugs meldt, functies voorstelt, builds test
-en fixes bijdraagt.
+Dank aan iedereen die REA gebruikt, bugs meldt, builds test en fixes bijdraagt.
 
 <a href="https://rea.tools/nl/contributors/">
   <img src="../../website/public/contributors/avatars.png" alt="Bijdragers aan REA" />
@@ -332,16 +213,6 @@ en fixes bijdraagt.
     <img alt="Sterrengeschiedenis van REA op GitHub" src="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
   </picture>
 </a>
-
-## Bijdragen
-
-We stellen je hulp bij REA erg op prijs! [Open een issue](https://github.com/morluto/rea/issues)
-om een bug te melden of een functie voor te stellen, of
-[stuur een pull request](https://github.com/morluto/rea/pulls) om
-de code of documentatie te verbeteren.
-
-Zie [CONTRIBUTING.md](../../CONTRIBUTING.md) voor het opzetten van je ontwikkelomgeving
-en de controles, en de [testhandleiding](../development/testing.md) voor de soorten verificatie.
 
 ## Disclaimer
 

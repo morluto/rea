@@ -13,6 +13,10 @@ import type {
   TruncatedExtent,
 } from "./targetFailure.js";
 
+export const matchesMagic = (prefix: Uint8Array, magic: Uint8Array): boolean =>
+  prefix.length >= magic.length &&
+  magic.every((byte, index) => prefix[index] === byte);
+
 /** Return whether the leading bytes begin with the 4-byte ELF magic (`\x7fELF`). */
 export const hasElfMagic = (bytes: Uint8Array): boolean =>
   bytes.length >= 4 &&
@@ -69,6 +73,18 @@ export class BinaryFormatFailure extends ParseFailureError<FormatTargetFailureKi
     return this.failure.kind === "unsupported" && this.failure.undecodedContent;
   }
 }
+
+/** Reject a malformed native structure without more specific source facts. */
+export function rejectMalformedBinary(message: string): never {
+  throw new BinaryFormatFailure("malformed", message);
+}
+
+/** Convert a native field only when the host can represent it exactly. */
+export const exactBinaryNumber = (value: bigint, label: string): number => {
+  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
+    rejectMalformedBinary(`${label} exceeds exact host precision`);
+  return Number(value);
+};
 
 /** A missing file span is a candidate miss; conflicting owners are malformed. */
 export class BinaryMappingFailure extends BinaryFormatFailure {
@@ -189,6 +205,12 @@ export const isBinaryFormatOrStringLimitFailure = (
   cause: unknown,
 ): cause is BinaryFormatFailure | BinaryStringReadLimit =>
   cause instanceof BinaryFormatFailure || isBinaryStringReadLimit(cause);
+
+/** Report recognized format and string-read failures, rethrowing all other causes. */
+export const binaryReadFailureMessage = (cause: unknown): string => {
+  if (isBinaryFormatOrStringLimitFailure(cause)) return cause.message;
+  throw cause;
+};
 
 /** Native loader region facts; language-specific fallback selection belongs to consumers. */
 export interface LoadRegion {
@@ -400,8 +422,27 @@ export const readInt64At = (
   little: boolean,
 ): bigint => BigInt.asIntN(64, readUint64At(bytes, offset, little));
 
+/** Keep an existing Buffer or share exactly the selected byte span without copying. */
+export const bufferView = (bytes: Uint8Array): Buffer =>
+  Buffer.isBuffer(bytes)
+    ? bytes
+    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
 /** Reader that checks every structural range before decoding numeric fields. */
 export class BinaryReader {
+  /** Wrap exactly this byte span without copying. */
+  static fromView(
+    bytes: Uint8Array,
+    little: boolean,
+    format: string,
+  ): BinaryReader {
+    return new BinaryReader(
+      Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      little,
+      format,
+    );
+  }
+
   constructor(
     readonly bytes: Buffer,
     readonly little: boolean,
@@ -552,10 +593,7 @@ export const createBinaryReaderCache = (little: boolean, format: string) => {
   return (bytes: Uint8Array): BinaryReader => {
     let reader = readers.get(bytes);
     if (reader === undefined) {
-      const buffer = Buffer.isBuffer(bytes)
-        ? bytes
-        : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      reader = new BinaryReader(buffer, little, format);
+      reader = new BinaryReader(bufferView(bytes), little, format);
       readers.set(bytes, reader);
     }
     return reader;

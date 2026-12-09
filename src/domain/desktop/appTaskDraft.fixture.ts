@@ -16,6 +16,7 @@ export const statePath = (
   format: Format,
   before: JsonValue | null,
   after: JsonValue | null,
+  checkpoints: readonly [string, string] = ["seed", "end"],
 ): DesktopStatePath => ({
   path: "/home/ada/x",
   home_path: "x",
@@ -24,7 +25,7 @@ export const statePath = (
   format,
   versions: [before, after].map((view, index) => ({
     checkpoint_index: index,
-    checkpoint: index === 0 ? "seed" : "end",
+    checkpoint: index === 0 ? checkpoints[0] : checkpoints[1],
     present: view !== null,
     sha256: view === null ? null : String(index).repeat(64),
     format: view === null ? null : format,

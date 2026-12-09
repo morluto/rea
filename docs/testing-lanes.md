@@ -13,7 +13,9 @@ protocol, and checks that the target survives debugger close and writes to the
 selected TTY. The suite is included in the reverse-tools Vitest and mutation
 typecheck selections; its real-provider assertions skip when Rizin 0.7.4 is
 unavailable. Run the focused command above on a host with that provider for the
-explicit real-provider verification gate.
+explicit real-provider verification gate. With `REA_REQUIRE_RIZIN=0.7.4`, the
+suite fails instead of skipping when the host is not Linux or the Rizin on
+`PATH` is missing or is not 0.7.4.
 
 The decoder and map inputs of `execute_rizin_command` have their own
 real-provider gate. Run
@@ -25,10 +27,42 @@ decodes. It also reads bytes below the base address, at it, at the end of the
 image and past it, and checks a call with only `base_address`. Two of the images are ones that Rizin's AVR and
 BIOS loaders claim without `-n`. It also selects an arch that no host uses by
 default, an arch plugin that Rizin does not have, and a bits value that the
-arch lacks. The test names the Rizin version it ran. It skips when no Rizin is
-on `PATH`; to check another build, put its directory first on `PATH`. It has
-passed with Rizin 0.9.1 (Homebrew, macOS arm64) and Rizin 0.7.4 (official static
-build, Linux x86_64).
+arch lacks. It checks that REA rejects a width that no plugin declares, such
+as 17, which Rizin would apply, and that Rizin applies the declared ARM widths
+as given. The test names the Rizin version it ran. It skips when no Rizin is
+on `PATH`; to check another build, put its directory first on `PATH`. Set
+`REA_REQUIRE_RIZIN` to a version, such as `0.9.1`, to make a missing Rizin, or a
+Rizin on `PATH` that reports another version, fail the suite instead of
+skipping it. It has passed with Rizin 0.9.1 (Homebrew, macOS arm64) and Rizin
+0.7.4 (official static build, Linux x86_64).
+
+`.github/workflows/real-rizin.yml` runs both gates on `ubuntu-24.04`
+(x86_64). It runs on manual dispatch, and CI calls it when the change plan
+selects the `rizin_provider` scope in `scripts/ci/scopes.mjs`: `src/rizin/**`,
+the Rizin contracts and CLI command, the workflow, these tests and every file
+they import directly, and `ownedDebuggerSession.ts`, which their helpers
+import. `tests/boundary/filesystem/ciChangeScope.test.ts` reads the gates that
+the workflow runs and fails when one of their imports does not select the
+scope. Its matrix installs the official static
+Linux x86_64 release of each version the docs make claims about, and sets
+`REA_REQUIRE_RIZIN` to that version. The decoder and map input gate runs on
+both legs; the inferior TTY gate runs on the 0.7.4 leg only. The job summary
+records the Rizin binary, its version banner and the archive hash. Each leg
+downloads its archive (more than 100 MB) on every run.
+
+| Rizin | Asset (format: `tar.xz`)            | Size (bytes) | Pinned SHA-256 source                          | Checked    |
+| ----- | ----------------------------------- | ------------ | ---------------------------------------------- | ---------- |
+| 0.9.1 | `rizin-v0.9.1-static-x86_64.tar.xz` | 137,626,404  | GitHub release asset digest                    | 2026-11-11 |
+| 0.7.4 | `rizin-v0.7.4-static-x86_64.tar.xz` | 109,416,864  | Contributor download (the asset has no digest) | 2026-11-11 |
+
+The assets come from
+`https://github.com/rizinorg/rizin/releases/download/v<version>/`. Rizin
+publishes no signature or checksum file for them, so the pinned hash shows only
+that the archive has not changed since it was checked; it does not prove that
+Rizin built it. The lane checks the hash before it extracts the archive. To add
+or update a version, record the asset size and GitHub digest from
+`gh api repos/rizinorg/rizin/releases/tags/v<version>`. If the asset has no
+digest, download it once, hash it, and record that here.
 
 Each real-toolchain command must require only the host tools needed to prove
 its stated claim. Use a host-native fixture for host/provider acceptance, and
@@ -43,15 +77,22 @@ Ghidra lanes use the [supported Ghidra and JDK installation](getting-started/ins
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `npm run verify:ghidra`                    | Linux x64/arm64 ELF or macOS x64/arm64 Mach-O                                                                                                               | Host C compiler, supported Ghidra and JDK                             |
 | `npm run verify:ghidra:project-coverage`   | POSIX host; selected-project call coverage, real MCP, retained Evidence and an unexecuted host fixture                                                      | Host C compiler, supported Ghidra and JDK                             |
-| `npm run verify:ghidra:seeds`              | POSIX; raw x86 fixture; seed ordering, BSS labels, analyzer readback, not-applicable and unknown analyzer names                                             | supported Ghidra and JDK                                              |
+| `npm run verify:ghidra:seeds`              | POSIX; raw x86 fixture; seed ordering, BSS labels, analyzer readback, not-applicable and unknown analyzer names, analyzer sub-option readback and refusal   | supported Ghidra and JDK                                              |
 | `npm run verify:ghidra:swift`              | macOS x64/arm64 Mach-O                                                                                                                                      | Host Swift compiler, supported Ghidra and JDK                         |
 | `npm run verify:ghidra:riscv`              | Linux/macOS x64/arm64 host; source-owned RV32/RV64 double-float and RV32 ilp32 and ilp32f ELF through CLI and MCP                                           | RISC-V Clang, LLD, LLVM readelf and objdump, supported Ghidra and JDK |
+| `npm run verify:ghidra:xtensa`             | Linux/macOS host; source-owned windowed Xtensa ELF written from annotated bytes; optional C fixture                                                         | GNU or LLVM readelf, supported Ghidra and JDK; optional Espressif GCC |
 | `npm run verify:ghidra:switch`             | Linux x64 ELF; GCC/Clang `-O2` and stripped switch fixtures; does not cover the Clang `-O0` non-zero-base defect                                            | GCC, Clang, GNU nm/objdump/strip, supported Ghidra and JDK            |
 | `npm run verify:ghidra:aarch64-jump-table` | Any supported Ghidra host; AArch64 ELF; signed/unsigned byte/halfword tables; `and #0xff` byte-offset table expected unrecovered on 12.2; host ARM64 Mach-O | Clang with AArch64 target support, supported Ghidra and JDK           |
 | `npm run verify:ghidra:cross-format`       | Any supported Ghidra host; also analyzes AArch64 ELF, x86-64 PE, and x86-64 Mach-O                                                                          | `clang`, LLD, and `lld-link` in addition to host-lane prerequisites   |
 | `npm run verify:ghidra:windows`            | Controlled Windows x64 with native x86-64 PE; `-- --x86` selects native x86 PE                                                                              | supported Ghidra and JDK, and the matching native artifact            |
 | `npm run verify:ghidra:dol`                | Any supported Ghidra host; source-owned PowerPC GameCube DOL fixture built from a linker script (never executed)                                            | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
 | `npm run verify:ghidra:ppc64`              | Linux/macOS Ghidra host; source-owned ELFv2 PPC64 executables in both byte orders through CLI and MCP (never executed)                                      | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
+
+The Xtensa lane writes its base fixture from annotated instruction bytes, so it
+needs no Xtensa compiler. It also opens copies with changed `.xtensa.info`
+declarations: a call0 copy opens with its limitation, and copies that declare
+absolute literals or unrecognized values, or have no section, are refused.
+`REA_XTENSA_CC` adds a C fixture built with Espressif's GCC.
 
 The optional Swift lane compiles a source-owned fixture and checks modern and
 provider-demangled procedure names through real stdio MCP, with and without the
@@ -1104,8 +1145,11 @@ elf2image`, including `--secure-pad-v2`, `--ram-only-header` and
 `--pad-to-size`, signs one with RSA, ECDSA P-256 and P-384 keys, and compares
 REA's facts with `esptool image-info` and `espsecure signature-info-v2`. It
 compares extracted segments and signature blocks with the producer's bytes,
-and derives malformed images and ESP8266 v1 and v3 images. It checks each
-tool before building and warns when esptool is not the pinned v5.6.0.
+and derives malformed images. It builds ESP8266 v1 and v3 images, checks that
+REA refuses them without the chip, and compares their
+`--target-format esp8266-image` reads with `esptool image-info --chip
+esp8266`. It checks each tool before building and warns when esptool is not
+the pinned v5.6.0.
 `REA_XTENSA_ESP32_GCC` adds an ESP32 Xtensa build. See
 [ESP images](esp-image.md).
 

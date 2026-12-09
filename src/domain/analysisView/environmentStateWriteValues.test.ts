@@ -386,6 +386,9 @@ it("respells a clock at another offset with its own fraction digits, across a da
   ).toBe("2026-10-20T21:00:00.500-03:00");
   // An epoch value's milliseconds are its fraction digits.
   const epochMs = Date.UTC(2026, 9, 21, 17, 6, 13, 250);
+  expect(
+    respellClock("1969-12-31T23:59:59.000010000Z", iso(" ", 0, "+00:01")),
+  ).toBe("1970-01-01 00:00:59.000010000+00:01");
   expect(respellClock(epochMs, iso("T", 0, "Z"))).toBe(
     "2026-10-21T17:06:13.25Z",
   );
