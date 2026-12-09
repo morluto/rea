@@ -2458,6 +2458,7 @@
 * reuse JavaScript view fixture provider metadata ([#17745](https://github.com/morluto/rea/issues/17745)) ([3c0316d](https://github.com/morluto/rea/commit/3c0316d5a15fefc36335bbcf63851d90c89cc5c0))
 * reuse kernel config framing fixture ([#17841](https://github.com/morluto/rea/issues/17841)) ([bd30a60](https://github.com/morluto/rea/commit/bd30a602d4d8cf745dec4a421f9dd1516ce54566))
 * reuse little-endian integer encoders in three fixtures ([#17868](https://github.com/morluto/rea/issues/17868)) ([05b0f16](https://github.com/morluto/rea/commit/05b0f1633d2c1eae0558c9fff97e11748865ea0e))
+* reuse MCP Evidence reply checks in container suites ([#18273](https://github.com/morluto/rea/issues/18273)) ([70b66bb](https://github.com/morluto/rea/commit/70b66bbb30465d55d8ae01c977ca293bafec68f6))
 * reuse native matching inventory Evidence ([#17739](https://github.com/morluto/rea/issues/17739)) ([e547f2a](https://github.com/morluto/rea/commit/e547f2ae60bf0a1ae9752f1a1c4cb30c2e324576))
 * reuse native toolchain buffer byte source ([#17997](https://github.com/morluto/rea/issues/17997)) ([4e40f3f](https://github.com/morluto/rea/commit/4e40f3fcdedd494ddd51be5067faac68e375e219))
 * reuse package fixture digest expectations ([#18106](https://github.com/morluto/rea/issues/18106)) ([837dadd](https://github.com/morluto/rea/commit/837dadd4b7ed12d3de2ad6a162a9e26f690c541e))
