@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { minimalElfImage } from "../../../tests/fixtures/nativeHeaders.js";
+import { recordedByteSource } from "../../../tests/fixtures/recordedByteSource.js";
 import { inspectElfNotesInputSchema } from "../../domain/native/elfNotes.js";
 import {
   decodeElfSectionNameRequest,
@@ -857,14 +858,7 @@ it("reads aliased note tables once and retains each program header's evidence", 
     sha256: createHash("sha256").update(bytes).digest("hex"),
   };
   const report = await parseElfNotesFromHandle(
-    {
-      size: bytes.length,
-      prefix: bytes.subarray(0, 64),
-      readRange: async (offset, length) => {
-        reads.push({ offset, length });
-        return bytes.subarray(offset, offset + length);
-      },
-    },
+    recordedByteSource(bytes, bytes.subarray(0, 64), reads),
     artifact,
     defaults,
     async () => {},
