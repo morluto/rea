@@ -903,6 +903,28 @@ describe("release exposure gate and undecided checks", () => {
     ).toBe(true);
   });
 
+  it("rejects a report that claims absence of exposure without an assessed check", () => {
+    const report = reportFor();
+    const checks = report.checks.map((check) => ({
+      ...check,
+      status: "unknown" as const,
+      severity: null,
+    }));
+    const summary = summarizeReleaseExposureChecks(checks);
+    expect(
+      releaseExposureReportSchema.safeParse({ ...report, checks, summary })
+        .success,
+    ).toBe(true);
+    // Earlier versions wrote true here; the breaking change refuses it.
+    expect(
+      releaseExposureReportSchema.safeParse({
+        ...report,
+        checks,
+        summary: { ...summary, no_exposure_observed_in_assessed_checks: true },
+      }).success,
+    ).toBe(false);
+  });
+
   it("does not treat an unscanned text member as an absent credential", () => {
     const report = reportFor(
       scan({ text_members: { scanned: 0, skipped: 0 } }),
