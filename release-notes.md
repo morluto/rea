@@ -1703,6 +1703,7 @@
 * **tests:** reuse token-count output capture ([#18321](https://github.com/morluto/rea/issues/18321)) ([4639033](https://github.com/morluto/rea/commit/46390335e1ed124e809fd07333298fa26eacd345))
 * **tests:** share application module graph fixtures ([#18329](https://github.com/morluto/rea/issues/18329)) ([6293fde](https://github.com/morluto/rea/commit/6293fdec5f7a13bd3a407823a4c0be3b0fe1127b))
 * **tests:** share managed fat method body fixtures ([#18326](https://github.com/morluto/rea/issues/18326)) ([a556538](https://github.com/morluto/rea/commit/a5565387f565c06937ab0843ab3754d84f186798))
+* **tests:** share managed user-string heap fixtures ([#18334](https://github.com/morluto/rea/issues/18334)) ([9d8f04c](https://github.com/morluto/rea/commit/9d8f04ca327f699e3c84ede627a03ba427388c36))
 * **tests:** share Python marshal scalar fixtures ([#18322](https://github.com/morluto/rea/issues/18322)) ([161963d](https://github.com/morluto/rea/commit/161963d0ebd9e380450c3cc47244b5ef50c870b0))
 * **tests:** share RIFF fixture writers ([#18312](https://github.com/morluto/rea/issues/18312)) ([3c8a1aa](https://github.com/morluto/rea/commit/3c8a1aad432087c41e45e4f0dbfc4d9aa2e69c6a))
 * **tests:** share screenshot PNG fixture framing ([#18315](https://github.com/morluto/rea/issues/18315)) ([3c627a6](https://github.com/morluto/rea/commit/3c627a6ee6dfd09b7f3647bbb565cf92bc251310))
