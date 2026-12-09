@@ -800,6 +800,13 @@ for an entire table, and loader fixups can make analysis bytes differ from sourc
 bytes. Keep source ranges and analysis-memory observations separate.
 For files not loaded as an analyzed program (such as game data archives, containers, or raw binary assets), use `inspect_raw_bytes` to read file slices (up to 4096 bytes with an xxd dump) and `search_raw_bytes` to find masked byte patterns by file offset without an open analysis target.
 
+To find code that uses a known constant or instruction idiom, call Ghidra
+`search_instructions` with `scalar`, `mnemonic` and/or `operand` instead of
+decompiling every function. It searches only disassembled instructions and does
+not combine constants split across instructions, so no match is not proof of
+absence. `truncated: true` means the instruction budget stopped the page;
+continue with `next_cursor`.
+
 A pointer table can refer to writable slots populated by a constructor rather
 than directly to immutable resources. An uninitialized block or an observed zero
 does not establish the slot's later runtime value. Follow `xrefs` and the relevant
@@ -894,8 +901,26 @@ types, `x:Name`, dictionary keys and code-behind connection IDs, property
 values with converters and markup extensions, `Binding` paths and
 `StaticResource`/`DynamicResource` keys. WPF's own type names come from a
 pinned table; geometry and system resource keys are named, not decoded. See
-[WPF BAML documents](https://github.com/morluto/rea/blob/main/docs/guides/managed/baml.md) and
+[WPF BAML documents](https://github.com/morluto/rea/blob/main/docs/guides/managed/baml.md).
+`recover_protobuf_descriptors` reads the base64 literals that Google.Protobuf's
+generated `<File>Reflection` static constructors pass to
+`Convert.FromBase64String` and returns each `.proto` file's package, messages
+and services, plus a FileDescriptorSet (dependencies first, well-known imports
+added) to save and pass as a capture's `descriptor_set_path`. Encrypted or
+run-time strings are out of reach; an empty result is not proof that no
+protobuf is used. See
+[protobuf descriptors](https://github.com/morluto/rea/blob/main/docs/guides/managed/protobuf-descriptors.md) and
 [.NET resource sets](https://github.com/morluto/rea/blob/main/docs/guides/managed/dotnet-resources.md).
+`inventory_managed_features` maps an application's feature surface: the enums
+it defines (names ending in Type, Kind, Mode or Category are marked), each
+constant pushed directly before a call for an enum parameter, with the member
+it names when the enum is defined in the same assembly, and GUID string
+literals, each with its method token and IL offset. Obfuscation renames types
+and methods but keeps enum values and literals, so these sites lead to the
+code behind a feature. Run it on a separate localization or contracts
+assembly to name the values of enums defined there. It identifies and lists
+only. See
+[feature inventory](https://github.com/morluto/rea/blob/main/docs/guides/managed/feature-inventory.md).
 
 ### .NET NativeAOT
 

@@ -894,10 +894,9 @@ describe("Swift partial conformance reference retention", () => {
     ]);
   });
 
-  it("retains protocol and type targets when the protocol name is unmapped", () => {
-    const bytes = swiftConformanceTypeReferenceImage(2);
-    bytes.writeInt32LE(0x5000 - 0xd08, 0xd08);
-    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+  const expectUnnamedProtocolConformance = (
+    result: ReturnType<typeof decodeAppleDispatchMetadata>,
+  ): void => {
     expect(result.swift_conformances).toMatchObject([
       {
         type_name: "NSObject",
@@ -907,6 +906,13 @@ describe("Swift partial conformance reference retention", () => {
         decode: { status: "partial" },
       },
     ]);
+  };
+
+  it("retains protocol and type targets when the protocol name is unmapped", () => {
+    const bytes = swiftConformanceTypeReferenceImage(2);
+    bytes.writeInt32LE(0x5000 - 0xd08, 0xd08);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expectUnnamedProtocolConformance(result);
     expect(result.swift_dispatch_slots).toEqual([]);
   });
 
@@ -915,15 +921,7 @@ describe("Swift partial conformance reference retention", () => {
     bytes.writeUInt32LE(4, 0xd00);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
 
-    expect(result.swift_conformances).toMatchObject([
-      {
-        type_name: "NSObject",
-        protocol_name: null,
-        protocol_target: { address: "0x100000d00", file_offset: 3328 },
-        witness_table: { address: "0x100000e00", file_offset: 3584 },
-        decode: { status: "partial" },
-      },
-    ]);
+    expectUnnamedProtocolConformance(result);
   });
 
   it("retains other facts when a protocol name is invalid UTF-8", () => {
@@ -931,15 +929,7 @@ describe("Swift partial conformance reference retention", () => {
     bytes.writeUInt8(0xff, 0xe50);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
 
-    expect(result.swift_conformances).toMatchObject([
-      {
-        type_name: "NSObject",
-        protocol_name: null,
-        protocol_target: { address: "0x100000d00", file_offset: 3328 },
-        witness_table: { address: "0x100000e00", file_offset: 3584 },
-        decode: { status: "partial" },
-      },
-    ]);
+    expectUnnamedProtocolConformance(result);
   });
 
   it("retains mixed readable witness slots when a later slot is unmapped", () => {

@@ -44,6 +44,7 @@ export interface AppConfig {
   readonly ghidraValueFlowMaxOperations?: number;
   readonly ghidraValueFlowMaxInputsPerOperation?: number;
   readonly ghidraValueFlowMaxEdges?: number;
+  readonly ghidraInstructionSearchMaxInstructions?: number;
   readonly ghidraLanguageOverride?: GhidraLanguageOverride;
   readonly ghidraDisabledAnalyzers?: readonly string[];
   readonly ghidraSeedFile?: string;

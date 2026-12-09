@@ -6,10 +6,15 @@ import {
   inspectErlangBeamInputSchema,
   erlangBeamSchema,
   type ErlangBeam,
+  type InspectErlangBeamInput,
 } from "../../domain/erlang/beam.js";
 import type { Result } from "../../domain/result.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
+import {
+  artifactRangeLocation,
+  insideArtifact,
+} from "../binaryDiagnostics/artifactRange.js";
 
 const OPERATION = "inspect_erlang_beam";
 
@@ -25,7 +30,7 @@ export class BeamService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectErlangBeamInputSchema,
@@ -34,22 +39,10 @@ export class BeamService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "BEAM provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(
-            report,
-            parameters.max_chunks,
-            parameters.max_atoms,
-            parameters.max_file_bytes,
-          ),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(value, identity, OPERATION, parameters, [
-            {
-              kind: "file-offset-range",
-              start: value.form.location.offset,
-              end: value.form.location.offset + value.form.location.bytes,
-            },
+            artifactRangeLocation(value.form.location),
           ]),
       },
       rawInput,
@@ -60,18 +53,15 @@ export class BeamService {
 
 const validReport = (
   report: ErlangBeam,
-  maxChunks: number,
-  maxAtoms: number,
-  maxBytes: number,
+  { max_chunks, max_atoms, max_file_bytes }: InspectErlangBeamInput,
 ): boolean => {
-  const inside = ({ offset, bytes }: { offset: number; bytes: number }) =>
-    offset <= report.artifact.bytes - bytes;
+  const inside = insideArtifact(report.artifact.bytes);
   if (
-    report.artifact.bytes > maxBytes ||
-    report.coverage.examined_chunks > maxChunks ||
-    report.chunks.length > maxChunks ||
-    report.coverage.atoms > maxAtoms ||
-    (report.atoms !== null && report.atoms.length > maxAtoms)
+    report.artifact.bytes > max_file_bytes ||
+    report.coverage.examined_chunks > max_chunks ||
+    report.chunks.length > max_chunks ||
+    report.coverage.atoms > max_atoms ||
+    (report.atoms !== null && report.atoms.length > max_atoms)
   )
     return false;
   if (!inside(report.form.location)) return false;

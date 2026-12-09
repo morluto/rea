@@ -12,3 +12,25 @@ export const pngChunk = (type: string, data: Buffer): Buffer => {
   );
   return chunk;
 };
+
+/** Frame compressed scanlines as an 8-bit PNG with a single IDAT chunk. */
+export const pngFromIdat = (
+  width: number,
+  height: number,
+  colorType: number,
+  compressed: Buffer,
+  transparency?: Buffer,
+): Buffer => {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = colorType;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", header),
+    ...(transparency === undefined ? [] : [pngChunk("tRNS", transparency)]),
+    pngChunk("IDAT", compressed),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+};

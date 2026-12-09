@@ -2,6 +2,7 @@ import type { BigIntStats } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import type { FileHandle } from "node:fs/promises";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
 
@@ -120,7 +121,7 @@ export const isAbsent = async (path: string): Promise<boolean> =>
   lstat(path).then(
     () => false,
     (cause: unknown) => {
-      if (isNotFound(cause)) return true;
+      if (systemCodeFromError(cause) === "ENOENT") return true;
       throw cause;
     },
   );
@@ -130,6 +131,3 @@ export const replacedDirectory = (path: string): ArtifactReaderFailure =>
     "path",
     `Extraction directory identity changed: ${path}`,
   );
-
-const isNotFound = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";

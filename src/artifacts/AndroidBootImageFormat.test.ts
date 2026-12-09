@@ -521,19 +521,20 @@ it("applies the vendor ramdisk row-width allowance only to file-backed tables", 
   });
 });
 
+const entry = (name: string, size: number, offset: number): Buffer => {
+  const row = Buffer.alloc(108);
+  row.writeUInt32LE(size, 0);
+  row.writeUInt32LE(offset, 4);
+  Buffer.from(name, "utf8").copy(row, 12);
+  return row;
+};
+
 it("names unsafe vendor ramdisk paths and reports an uncovered section", () => {
-  const entry = (name: string, offset: number): Buffer => {
-    const row = Buffer.alloc(108);
-    row.writeUInt32LE(4, 0);
-    row.writeUInt32LE(offset, 4);
-    Buffer.from(name, "utf8").copy(row, 12);
-    return row;
-  };
   const table = Buffer.concat([
-    entry("a/b", 0),
-    entry(".", 4),
-    entry("same", 8),
-    entry("same", 12),
+    entry("a/b", 4, 0),
+    entry(".", 4, 4),
+    entry("same", 4, 8),
+    entry("same", 4, 12),
   ]);
   const result = parseVendorRamdiskTable(table, {
     entryCount: 4,
@@ -577,13 +578,6 @@ it("names unsafe vendor ramdisk paths and reports an uncovered section", () => {
 });
 
 it("omits empty vendor ramdisk fragments instead of rejecting the table", () => {
-  const entry = (name: string, size: number, offset: number): Buffer => {
-    const row = Buffer.alloc(108);
-    row.writeUInt32LE(size, 0);
-    row.writeUInt32LE(offset, 4);
-    Buffer.from(name, "utf8").copy(row, 12);
-    return row;
-  };
   const input = {
     entryCount: 3,
     entrySize: 108,
@@ -613,16 +607,9 @@ it("omits empty vendor ramdisk fragments instead of rejecting the table", () => 
 });
 
 it("keeps colliding vendor ramdisk names unique", () => {
-  const entry = (name: string, offset: number): Buffer => {
-    const row = Buffer.alloc(108);
-    row.writeUInt32LE(4, 0);
-    row.writeUInt32LE(offset, 4);
-    Buffer.from(name, "utf8").copy(row, 12);
-    return row;
-  };
   const paths = (names: readonly string[]) => {
     const table = Buffer.concat(
-      names.map((name, index) => entry(name, index * 4)),
+      names.map((name, index) => entry(name, 4, index * 4)),
     );
     const result = parseVendorRamdiskTable(table, {
       entryCount: names.length,

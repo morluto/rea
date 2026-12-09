@@ -1,10 +1,9 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { z } from "zod";
 
-import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { parseApplicationResult } from "../../support/cli/javascriptApplication.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 // Hand-written tokenizers dispatch through long short-circuit chains; the
@@ -38,9 +37,7 @@ cliTest(
       ],
     });
     expect(output.exitCode).toBe(0);
-    const result = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json).normalized_result;
+    const result = parseApplicationResult(output.json);
     expect(result.statistics).toMatchObject({
       parsed_javascript_files: 1,
       parse_failures: 0,

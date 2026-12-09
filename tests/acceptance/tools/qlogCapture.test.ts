@@ -24,28 +24,14 @@ import {
 } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createCliCommandSession } from "../../support/cli/cliCommandSession.js";
-import {
-  cliProcessEnvironment,
-  definedCliEnvironment,
-} from "../../support/cli/cliFixture.js";
+import { createSharedCliRunner } from "../../support/cli/cliFixture.js";
 import { issuesByContractField } from "../../support/cli/cliIssueFields.js";
 
 const execute = promisify(execFile);
 const it = runtimeTest.skipIf(!hasMemoryBound || !runtimeSupported);
 const cli = fileURLToPath(new URL("../../../scripts/rea.mjs", import.meta.url));
 const sharedMcp = lazyLocalToolsMcp();
-const cliSession = createCliCommandSession();
-afterAll(() => cliSession.close());
-const cliSessionEnvironment = definedCliEnvironment(
-  cliProcessEnvironment(undefined),
-);
-const runSharedCli = (arguments_: readonly string[]) =>
-  cliSession.run({
-    arguments: arguments_,
-    cwd: process.cwd(),
-    environment: cliSessionEnvironment,
-  });
+const runSharedCli = createSharedCliRunner(afterAll);
 it("preserves aioquic recovery packet-number spaces and their source records", async () => {
   const source = await readFile(
     new URL("../../fixtures/qlog-packet-spaces/recovery.qlog", import.meta.url),

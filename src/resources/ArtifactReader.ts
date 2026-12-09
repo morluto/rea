@@ -654,6 +654,12 @@ export const malformedArtifact = (
     options,
   );
 
+/** Bind the diagnostic used when bytes break a named format's rules. */
+export const malformedArtifactFor =
+  (format: string, label: string) =>
+  (detail: string, site?: ArtifactFormatSite): ArtifactReaderFailure =>
+    malformedArtifact(format, `${label} is malformed: ${detail}`, site);
+
 /**
  * The throwable for a failure a reader established. Bytes that came up short
  * after the file's size was measured mean the file changed during the read,

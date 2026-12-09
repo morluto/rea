@@ -2,7 +2,7 @@ import type { Logger } from "pino";
 
 import { createBamlService } from "../composition/baml.js";
 import { BAML_TOOL_CONTRACTS } from "../contracts/managed/bamlToolContracts.js";
-import { contractNamed } from "./contractCliDescription.js";
+import { contractNamed, pathWithEvidence } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
@@ -19,9 +19,7 @@ export const registerBamlCommands = (
     {
       description:
         "Inspect a WPF BAML document's element tree, bindings and resource references without loading WPF",
-      positionals: ["path"],
-      callerPaths: ["path"],
-      evidenceDelivery: true,
+      ...pathWithEvidence,
       fields: { path: { description: "Local .baml file" } },
     },
     deliverWithService(createBamlService, "rea-baml"),

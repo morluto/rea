@@ -691,15 +691,11 @@ export const createCliResultOutput = (
       // Token counting materializes JSON. Measure its UTF-16 expansion before
       // allowing that allocation, independently of UTF-8 bytes. Other formats
       // require a complete formatted string.
-      const tokenValue = document;
+      const tokenParts = () =>
+        jsonOutputParts(document, "json", isTerminalOutput(destination));
       let characters = 0;
       if (format === "json") {
-        for (const part of jsonOutputParts(
-          tokenValue,
-          format,
-          isTerminalOutput(destination),
-        ))
-          characters += part.length;
+        for (const part of tokenParts()) characters += part.length;
       }
       if (characters <= constants.MAX_STRING_LENGTH) {
         let formatted: string;
@@ -707,13 +703,8 @@ export const createCliResultOutput = (
           // Reuse the writer's exact representation after its capacity admission.
           // tokenx requires one string; retain only this bounded formatted value.
           formatted = "";
-          for (const part of jsonOutputParts(
-            tokenValue,
-            format,
-            isTerminalOutput(destination),
-          ))
-            formatted += part;
-        } else formatted = `${formatCliOutput(tokenValue, format)}\n`;
+          for (const part of tokenParts()) formatted += part;
+        } else formatted = `${formatCliOutput(document, format)}\n`;
         const count = estimateTokenCount(formatted);
         return writeOwnedOutput(() =>
           writeOutputText(destination, `${count}\n`),

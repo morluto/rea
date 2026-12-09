@@ -323,6 +323,7 @@ it("links the complete record only when one read can fit the frame, and refuses 
               evidence_id: evidence.evidence_id,
             },
             view: { kind: "evidence-json", offset: 0 },
+            retain_page: false,
           },
         },
       }),
@@ -380,7 +381,51 @@ it("summarizes a failure with an oversized observation and still links its parti
   ).toBe(true);
 });
 
-it("keeps complete delivery when the summary cannot be retained or its contract rejects it", async () => {
+it("bounds delivery when the complete record fits the ledger but its summary does not", async () => {
+  const evidence = await largeEntropyEvidence();
+  const measuring = new EvidenceLedger();
+  expect(measuring.record(evidence).ok).toBe(true);
+  const ledger = new EvidenceLedger({
+    maximumRepresentationBytes:
+      measuring.statistics().retainedRepresentationBytes,
+  });
+  const result = deliver(
+    new ToolResultDelivery(64 * 1024 * 1024),
+    evidence,
+    ledger,
+  );
+  expect(result.isError).toBe(true);
+  expect(frameBytes(result)).toBeLessThanOrEqual(
+    DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+  );
+  expect(result.structuredContent).toMatchObject({
+    error: {
+      code: "resource_constraint",
+      details: {
+        reported_limits: {
+          agent_budget: {
+            retained: "session",
+            note: expect.stringContaining("its summary could not be retained"),
+            evidence_id: evidence.evidence_id,
+            next: {
+              operation: "inspect_analysis_view",
+              arguments: {
+                source: {
+                  kind: "retained-evidence",
+                  evidence_id: evidence.evidence_id,
+                },
+                view: { kind: "evidence-json", offset: 0 },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  expect(ledger.statistics().evidenceRecords).toBe(1);
+});
+
+it("keeps complete delivery when the contract rejects the summary", async () => {
   const evidence = await largeEntropyEvidence();
   const deliverWith = (
     budgeted: typeof contract,
@@ -409,19 +454,6 @@ it("keeps complete delivery when the summary cannot be retained or its contract 
       evidence_id: evidence.evidence_id,
     });
   };
-  // A summary that cannot be retained would name an ID nothing resolves.
-  expectComplete(
-    deliverWith(contract, () =>
-      err(
-        new AnalysisResourceConstraintError(
-          contract.name,
-          "capacity",
-          "full",
-          null,
-        ),
-      ),
-    ),
-  );
   // Only the complete record satisfies this output schema.
   const completeOnly = {
     ...contract,

@@ -37,8 +37,7 @@ import {
   isErasedJavaScriptDeclaration,
   isTypeOnlyExportDeclaration,
   isTypeOnlyExportSpecifier,
-  isTypeOnlyImportDeclaration,
-  isTypeOnlyImportSpecifier,
+  isTypeOnlyImport,
   semanticImportEqualsSpecifier,
 } from "./javascriptModuleDeclaration.js";
 import {
@@ -366,7 +365,7 @@ const collectImports = (
     addModuleLink(
       state,
       {
-        kind: isTypeOnlyImportDeclaration(node) ? "type-import" : "import",
+        kind: isTypeOnlyImport(node) ? "type-import" : "import",
         specifier: node.source.value,
         importedName: null,
         localName: null,
@@ -380,9 +379,8 @@ const collectImports = (
       state,
       {
         kind:
-          isTypeOnlyImportDeclaration(node) ||
-          (t.isImportSpecifier(specifier) &&
-            isTypeOnlyImportSpecifier(specifier))
+          isTypeOnlyImport(node) ||
+          (t.isImportSpecifier(specifier) && isTypeOnlyImport(specifier))
             ? "type-import"
             : "import",
         specifier: node.source.value,

@@ -22,10 +22,8 @@ import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.j
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { buildFv } from "../../../fixtures/uefiImage.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
-import {
-  arArchive,
-  debPackageFixture,
-} from "../../../../src/deb/DebPackage.fixture.js";
+import { debPackageFixture } from "../../../../src/deb/DebPackage.fixture.js";
+import { arArchive } from "../../../../src/domain/arFormat.fixture.js";
 import { artifactInspectionResultSchema } from "../../../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import {
