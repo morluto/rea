@@ -17,6 +17,8 @@ const registry = () => {
       dryRun: z.boolean().optional(),
       noDryRun: z.string().optional(),
       procedure: z.string().optional(),
+      inputPath: z.array(z.string()).optional(),
+      provider: z.array(z.enum(["ghidra", "hopper"])).default([]),
       targetFormat: z.enum(["dos-com", "raw-binary"]).optional(),
     }),
     alias: { targetFormat: "f" },
@@ -159,6 +161,16 @@ it("completes whole-word inline values with their option spelling", () => {
       ]),
     ),
   ).toEqual([]);
+});
+
+it("completes each value of a repeatable enum option", () => {
+  expect(completeInstructions("--provider", "")).toEqual(["ghidra", "hopper"]);
+  expect(
+    completeInstructions("--provider", "ghidra", "--provider", "h"),
+  ).toEqual(["hopper"]);
+  expect(completeInstructions("--provider=g")).toEqual(["--provider=ghidra"]);
+  expect(completeInstructions("--provider", "not-a-provider")).toEqual([]);
+  expect(completeInstructions("--input-path", "")).toEqual([]);
 });
 
 it("preserves command scope and the replacement fragment in Bash inline words", () => {
@@ -436,6 +448,12 @@ COMP_WORDS=(rea mcp doctor --)
 COMP_CWORD=3
 _incur_complete_rea || exit
 printf 'doctor=%s\\n' "\${COMPREPLY[*]}"
+COMP_LINE='rea doctor --provider=g'
+COMP_POINT=\${#COMP_LINE}
+COMP_WORDS=(rea doctor --provider = g)
+COMP_CWORD=4
+_incur_complete_rea rea g = || exit
+printf 'provider=%s\\n' "\${COMPREPLY[*]}"
 `,
       ],
       {
@@ -456,6 +474,7 @@ printf 'doctor=%s\\n' "\${COMPREPLY[*]}"
     expect(result.stdout).toContain(
       "empty-inline=toon json yaml md jsonl csv tsv\n",
     );
+    expect(result.stdout).toContain("provider=ghidra\n");
     expect(result.stdout).toContain("separate-equals=\n");
     expect(result.stdout).toContain(
       "doctor=--format --json --full-output --help --timings\n",
