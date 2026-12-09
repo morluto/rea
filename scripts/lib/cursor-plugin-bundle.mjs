@@ -85,6 +85,7 @@ export const cursorPluginBundleIssues = ({
   logoExists,
   skillNames,
   skillFrontmatter: frontmatter,
+  skillContent,
 }) => {
   const issues = [];
   const add = (field) => issues.push({ field });
@@ -119,13 +120,49 @@ export const cursorPluginBundleIssues = ({
     add("skills.entries");
   if (frontmatter?.name !== CURSOR_PLUGIN_SKILL) add("skill.name");
   if (!isNonemptyString(frontmatter?.description)) add("skill.description");
+  // A shipped analysis command must run the version it ships with, not whatever
+  // `@latest` resolves to, while the documented `setup` update path stays on
+  // `@latest`. A mirror that keeps `@latest` on any other line means the two
+  // generators disagreed.
+  if (typeof skillContent === "string")
+    for (const line of skillContent.split("\n"))
+      if (line.includes("@latest") && !UPDATE_COMMAND.test(line)) {
+        add("skill.specifier");
+        break;
+      }
   return issues;
+};
+
+/**
+ * The Marketplace checkout has no `dist/`, so the pin is derived from
+ * `package.json` instead of the built product identity: the same
+ * `name@version` the plugin's own `mcp.json` launches.
+ *
+ * Only the commands that run an analysis are pinned. `npx rea-agents@latest
+ * setup` is the documented onboarding and update path and must keep resolving
+ * to the newest release, so an instruction that runs setup or repairs a
+ * registration stays on `@latest` while every analysis command names the
+ * version the plugin ships with.
+ */
+const UPDATE_COMMAND = /\bsetup\b/;
+const pinnedSkillText = (content, packageName, packageVersion) => {
+  const latest = `${packageName}@latest`;
+  const pinned = `${packageName}@${packageVersion}`;
+  return content
+    .split("\n")
+    .map((line) =>
+      UPDATE_COMMAND.test(line) ? line : line.replaceAll(latest, pinned),
+    )
+    .join("\n");
 };
 
 /** Copy the authored skill into the Marketplace plugin tree, or fail when it drifted. */
 export const syncCursorPluginSkill = async ({ root, check }) => {
   const sourceRoot = join(root, AUTHORED_SKILL_DIRECTORY);
   const outputRoot = join(root, CURSOR_PLUGIN_SKILLS, CURSOR_PLUGIN_SKILL);
+  const packageJson = JSON.parse(
+    await readFile(join(root, "package.json"), "utf8"),
+  );
   const sourcePaths = await cursorPluginSkillPaths(sourceRoot);
   if (sourcePaths === null)
     throw failure(
@@ -134,7 +171,12 @@ export const syncCursorPluginSkill = async ({ root, check }) => {
     );
   if (!check) await rm(outputRoot, { recursive: true, force: true });
   for (const relativePath of sourcePaths) {
-    const source = await readNormalizedText(join(sourceRoot, relativePath));
+    const authored = await readNormalizedText(join(sourceRoot, relativePath));
+    // The shipped SKILL.md must name the version this plugin launches.
+    const source =
+      relativePath === "SKILL.md"
+        ? pinnedSkillText(authored, packageJson.name, packageJson.version)
+        : authored;
     if (!check)
       await mkdir(dirname(join(outputRoot, relativePath)), { recursive: true });
     try {
@@ -191,6 +233,7 @@ export const inspectCursorPluginBundle = async (root) => {
       logoExists,
       skillNames,
       skillFrontmatter: skillFrontmatter(skillContent),
+      skillContent,
     }),
   };
 };
