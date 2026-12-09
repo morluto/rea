@@ -8,6 +8,7 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import { machoTargetSliceOffset } from "../domain/apple/machoEncryptionLimitations.js";
 import { cancelledBy, unsupportedTarget } from "../domain/analysisErrorCore.js";
 import { resolveGhidraComImport } from "./GhidraComImport.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
@@ -464,6 +465,17 @@ export const sameGhidraDisabledAnalyzers = (
     : left.length === right.length &&
       left.every((name, index) => name === right[index]);
 
+/**
+ * Results from a Mach-O slice state its ciphertext ranges. A snapshot bound
+ * to a profile without this commitment holds results that do not.
+ */
+const machoEncryptionSemantics = (
+  target: BinaryTarget,
+): Readonly<Record<string, JsonValue>> =>
+  machoTargetSliceOffset(target) === undefined
+    ? {}
+    : { macho_encryption_limitations: "selected-slice-ciphertext-v1" };
+
 /** Keep coordinate-affecting import facts with the provider that interprets them. */
 const createGhidraProfile = (
   provider: Parameters<typeof createAnalysisProfile>[0],
@@ -472,6 +484,7 @@ const createGhidraProfile = (
 ) =>
   createAnalysisProfile(provider, {
     ...parameters,
+    ...machoEncryptionSemantics(target),
     // Ghidra does not currently commit an exact universal-container slice selection.
     ...(target.kind === "executable" && target.format !== "mach-o-universal"
       ? {
@@ -511,6 +524,7 @@ export const existingGhidraAnalysisProfile = (
     ...(mipsElf === undefined ? {} : { mips_elf: mipsElf }),
     import_mode: "existing-project-private-copy",
     ...sharedAnalysisSemantics(),
+    ...machoEncryptionSemantics(target),
     selected_project_relationship_coverage: "prior-analysis-unknown",
     annotation_policy: "read-only-existing-project",
     loader_relocation_semantics: readOnlyLoaderRelocationSemantics,

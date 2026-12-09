@@ -3884,6 +3884,83 @@ describe("Objective-C protocol class properties", () => {
   });
 });
 
+describe("Objective-C class-list slots", () => {
+  const scan = (slot: ObjcDispatchFixture["readers"]["resolvePointer"]) => {
+    const readers: ObjcDispatchFixture["readers"] = {
+      pointer: () => 0n,
+      u32: () => 0,
+      u64: () => 0n,
+      i32: () => 0,
+      resolvePointer: slot,
+      bound: () => undefined,
+      string: () => "",
+      ...objcDispatchSourceReaders,
+    };
+    return decodeObjcDispatchFacets({
+      sections: [
+        {
+          name: "__objc_classlist",
+          address: 0x1000n,
+          size: 8,
+          fileBackedSize: 8,
+        },
+      ],
+      segments: [],
+      readers,
+      budget: {
+        truncated: false,
+        admit: () => true,
+        isFull: () => false,
+        markTruncated: () => {},
+      },
+      classObjectBudget: createDispatchRecordBudget(10),
+      categoryBudget: createDispatchRecordBudget(10),
+      relativePointerBudget: createDispatchRecordBudget(10),
+      maxListSlots: 10,
+      result: emptyObjcDispatchResult(),
+    });
+  };
+
+  it("keeps a bound slot unresolved rather than empty", () => {
+    const decoded = scan(() => ({
+      kind: "bind",
+      symbol: "_OBJC_CLASS_$_Document",
+      binding_source: "bind",
+      library_ordinal: 1,
+      library: "/System/Library/Frameworks/AppKit.framework/AppKit",
+      weak: false,
+      addend: 0n,
+    }));
+    expect(decoded.classList).toMatchObject({
+      examined: 1,
+      unread: 0,
+      unresolved: 1,
+    });
+    expect(decoded.failures).toEqual([
+      "0x1000: list slot is bound to _OBJC_CLASS_$_Document, not an object in this image",
+    ]);
+  });
+
+  it("keeps a zero slot whose fixups are unknown unresolved", () => {
+    const decoded = scan(() => ({
+      kind: "unknown",
+      raw: 0n,
+      reason: "fixups were not decoded",
+    }));
+    expect(decoded.classList).toMatchObject({ examined: 1, unresolved: 1 });
+  });
+
+  it("reads a rebased zero slot as an empty slot", () => {
+    const decoded = scan(() => ({ kind: "rebase", target: 0n }));
+    expect(decoded.classList).toMatchObject({
+      examined: 1,
+      unread: 0,
+      unresolved: 0,
+      truncated: false,
+    });
+  });
+});
+
 describe("Objective-C class method owner index parity", () => {
   it("projects instance and class methods accurately across multiple classes without cross-class leakage", () => {
     const result = emptyObjcDispatchResult();
@@ -3904,10 +3981,14 @@ describe("Objective-C class method owner index parity", () => {
         fileBackedSize: classNames.length * 8,
       },
     ];
+    const classListSlot = (addr: bigint) =>
+      addr >= 0x20000n && addr < 0x20000n + BigInt(classNames.length * 8)
+        ? 0x100000n + BigInt(Number((addr - 0x20000n) / 8n) * 256)
+        : undefined;
     const readers: ObjcDispatchFixture["readers"] = {
       pointer: (addr) => {
-        if (addr >= 0x20000n && addr < 0x20000n + BigInt(classNames.length * 8))
-          return 0x100000n + BigInt(Number((addr - 0x20000n) / 8n) * 256);
+        const slot = classListSlot(addr);
+        if (slot !== undefined) return slot;
         if (addr >= 0x100000n && addr < 0x101000n) {
           const off = Number(addr - 0x100000n) % 256;
           const baseAddr = addr - BigInt(off);
@@ -3945,7 +4026,10 @@ describe("Objective-C class method owner index parity", () => {
       },
       u64: () => 0n,
       i32: () => 0,
-      resolvePointer: () => ({ kind: "raw", target: 0n }),
+      resolvePointer: (addr) => ({
+        kind: "raw",
+        target: classListSlot(addr) ?? 0n,
+      }),
       bound: () => undefined,
       string: (addr) => {
         if (addr >= 0x200000n && addr < 0x201000n) {

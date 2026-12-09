@@ -101,6 +101,8 @@ export interface ObjcClassListScan {
   readonly examined: number;
   /** Examined slots whose class object could not be read. */
   readonly unread: number;
+  /** Examined slots whose pointer does not resolve to an object in this image. */
+  readonly unresolved: number;
   /**
    * The scan stopped before the list's end, or the class-object allowance
    * refused a listed class object. A refused metaclass or nested record is
@@ -309,22 +311,44 @@ export const decodeObjcDispatchFacets = (input: {
   // Record decoders retain their existing admission ownership.
   let objcListScanTruncated = false;
   let objcClassListScanTruncated = false;
+  // A list slot names an object in this image only through a raw or rebased
+  // pointer. A bind names another image's symbol, and a zero whose fixups are
+  // unknown may be either, so neither establishes an empty slot.
   const createListSlotReader = (slotBudget: DispatchRecordBudget) => {
     let listSlotsExamined = 0;
-    return (field: bigint): Result<bigint, "unmapped" | "exhausted"> => {
+    const refuse = (
+      field: bigint,
+      reason: string,
+      kind: "unmapped" | "unresolved",
+    ) => {
+      const admitted = slotBudget.admit();
+      failures.push(`${hex(field)}: ${reason}`);
+      return err(admitted ? kind : ("exhausted" as const));
+    };
+    return (
+      field: bigint,
+    ): Result<bigint, "unmapped" | "unresolved" | "exhausted"> => {
       if (listSlotsExamined >= maxListSlots) {
         objcListScanTruncated = true;
         return err("exhausted");
       }
       listSlotsExamined++;
+      let slot: PointerResolution;
       try {
-        return ok(read.pointer(field));
+        slot = read.resolvePointer(field);
       } catch (cause: unknown) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-        const admitted = slotBudget.admit();
-        failures.push(`${hex(field)}: ${errorMessage(cause)}`);
-        return err(admitted ? "unmapped" : "exhausted");
+        return refuse(field, errorMessage(cause), "unmapped");
       }
+      if (slot.kind === "raw" || slot.kind === "rebase") return ok(slot.target);
+      if (slot.kind === "unknown" && slot.raw !== 0n) return ok(slot.raw);
+      return refuse(
+        field,
+        slot.kind === "bind"
+          ? `list slot is bound to ${slot.symbol}, not an object in this image`
+          : slot.reason,
+        "unresolved",
+      );
     };
   };
   const readProtocolListSlot = createListSlotReader(budget);
@@ -519,6 +543,7 @@ export const decodeObjcDispatchFacets = (input: {
   let classListSlotsExamined = 0;
   let classListEntriesUnread = 0;
   let classListEntriesRefused = 0;
+  let classListEntriesUnresolved = 0;
   for (const section of sections.filter(
     ({ name }) => name === "__objc_classlist",
   )) {
@@ -546,7 +571,8 @@ export const decodeObjcDispatchFacets = (input: {
           break;
         }
         classListSlotsExamined++;
-        classListEntriesUnread++;
+        if (pointer.error === "unresolved") classListEntriesUnresolved++;
+        else classListEntriesUnread++;
         continue;
       }
       classListSlotsExamined++;
@@ -570,6 +596,7 @@ export const decodeObjcDispatchFacets = (input: {
     examined: classListSlotsExamined,
     unread: classListEntriesUnread,
     unbacked: classListUnbacked,
+    unresolved: classListEntriesUnresolved,
     truncated:
       objcClassListScanTruncated ||
       classListSlotsExamined < classListSlots ||

@@ -2414,6 +2414,30 @@ describe("IDA results on an encrypted Mach-O slice", () => {
     expect(result.error.cleanupIncomplete).toBe(false);
   });
 
+  it("answers no ready-only request until an encryption read completes", async () => {
+    const { client, path } = await openEncrypted("attached");
+    const controller = new AbortController();
+    const fault = await cancelReadWithFailingClose(
+      path,
+      controller,
+      new Error("caller cancelled"),
+    );
+    fault.release();
+    expect(
+      (await client.execute("health", {}, { signal: controller.signal })).ok,
+    ).toBe(false);
+    expect(await client.executeIfReady("health", {})).toBeUndefined();
+    const admitted = await client.execute("health", {});
+    if (!admitted.ok) throw admitted.error;
+    const ready = await client.executeIfReady("health", {});
+    if (ready === undefined || !ready.ok)
+      throw new Error("Expected a ready-only answer after the read");
+    expect(ready.value.limitations.join("\n")).toContain(
+      "are ciphertext (cryptid 1);",
+    );
+    expect(await client.close()).toMatchObject({ ok: true });
+  });
+
   it("retries a retained descriptor before the next read and refuses the read while it stays open", async () => {
     const { client, path } = await openEncrypted("attached");
     const controller = new AbortController();

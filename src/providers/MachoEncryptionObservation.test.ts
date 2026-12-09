@@ -73,6 +73,33 @@ describe("MachoEncryptionObservation", () => {
     expect(await next).toEqual([]);
   });
 
+  it("returns the last caller's cancellation when the read it stopped completes anyway, and keeps that result", async () => {
+    let finish: ((limitations: readonly string[]) => void) | undefined;
+    const starts: AbortSignal[] = [];
+    const observation = new MachoEncryptionObservation(
+      (signal) =>
+        new Promise<readonly string[]>((resolve) => {
+          starts.push(signal);
+          finish = resolve;
+        }),
+    );
+    const caller = new AbortController();
+    const reason = new Error("only caller cancelled");
+    const first = observation.observe(caller.signal);
+    await Promise.resolve();
+    caller.abort(reason);
+    await waitFor(() => {
+      expect(starts[0]?.aborted).toBe(true);
+    });
+    finish?.(["ciphertext"]);
+    const left = await first;
+    expect(left).toBeInstanceOf(AbortedWait);
+    expect((left as AbortedWait).carried).toBe(reason);
+    expect(observation.limitations).toEqual(["ciphertext"]);
+    expect(await observation.observe()).toEqual(["ciphertext"]);
+    expect(starts).toHaveLength(1);
+  });
+
   it("does not keep a failed read", async () => {
     const { observation, starts, pending } = controlledReads();
     const failure = new Error("descriptor close failed");

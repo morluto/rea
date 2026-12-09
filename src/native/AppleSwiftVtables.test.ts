@@ -312,7 +312,13 @@ it("counts examined slots and reports an unresolved async slot", () => {
     },
     objcListScanTruncated: false,
     objcClassListScanTruncated: false,
-    classList: { examined: 0, unread: 0, truncated: false, unbacked: [] },
+    classList: {
+      examined: 0,
+      unread: 0,
+      unresolved: 0,
+      truncated: false,
+      unbacked: [],
+    },
     fixups: {
       kind: "none",
       formats: [],
@@ -579,7 +585,13 @@ describe("Swift vtable coverage facts: unsupported pointer fixup coverage", () =
       },
       objcListScanTruncated: false,
       objcClassListScanTruncated: false,
-      classList: { examined: 0, unread: 0, truncated: false, unbacked: [] },
+      classList: {
+        examined: 0,
+        unread: 0,
+        unresolved: 0,
+        truncated: false,
+        unbacked: [],
+      },
       fixups: {
         kind: "chained",
         formats: ["format-99"],

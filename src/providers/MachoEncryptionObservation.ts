@@ -25,9 +25,10 @@ export class MachoEncryptionObservation {
   }
 
   /**
-   * Wait for the observation. The read's own failure is thrown; a wait that
-   * the caller's signal ended while other callers keep the read resolves to
-   * that signal's AbortedWait.
+   * Wait for the observation. The read's own failure is thrown. A wait that
+   * the caller's signal ended resolves to that signal's AbortedWait, also when
+   * the read it stopped completed anyway; that result stays kept for later
+   * callers.
    */
   async observe(
     signal?: AbortSignal,
@@ -48,8 +49,10 @@ export class MachoEncryptionObservation {
         continue;
       }
       const waited = await current.wait(signal);
-      if (waited.status === "cancelled") return new AbortedWait(waited.reason);
-      return waited.value;
+      if (waited.status === "completed") return waited.value;
+      return new AbortedWait(
+        waited.status === "cancelled" ? waited.reason : signal?.reason,
+      );
     }
     return this.#limitations;
   }
