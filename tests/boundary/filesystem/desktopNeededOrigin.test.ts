@@ -670,13 +670,11 @@ it
         middle = target;
         break;
       } catch (cause) {
-        if (
-          !(
-            cause instanceof Error &&
-            "code" in cause &&
-            ["ENOENT", "ENOTDIR", "EACCES"].includes(String(cause.code))
-          )
-        )
+        if (!(
+          cause instanceof Error &&
+          "code" in cause &&
+          ["ENOENT", "ENOTDIR", "EACCES"].includes(String(cause.code))
+        ))
           throw cause;
       }
     }

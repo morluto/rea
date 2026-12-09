@@ -573,16 +573,14 @@ export const snapshotEvidenceForQuery = (
   let expectedWorkflowKey: string | undefined;
   let evidence: Evidence | undefined;
   for (const record of snapshot.evidence_bundle.records) {
-    if (
-      !(
-        evidenceFileTarget(record)?.sha256 === target.sha256 &&
-        record.operation === operation &&
-        committedProvidersEqual(record.provider, provider) &&
-        record.analysis_profile !== null &&
-        analysisProfilesEqual(record.analysis_profile, evidenceProfile) &&
-        canonicalJson(record.parameters) === encodedParameters
-      )
-    )
+    if (!(
+      evidenceFileTarget(record)?.sha256 === target.sha256 &&
+      record.operation === operation &&
+      committedProvidersEqual(record.provider, provider) &&
+      record.analysis_profile !== null &&
+      analysisProfilesEqual(record.analysis_profile, evidenceProfile) &&
+      canonicalJson(record.parameters) === encodedParameters
+    ))
       continue;
     let recordKey: string | undefined;
     const getRecordKey = (): string => (recordKey ??= evidenceMatchKey(record));

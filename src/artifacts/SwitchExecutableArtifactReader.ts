@@ -169,12 +169,10 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       onStateChange("failed");
       if (artifactReadCancelledBy(cause, signal))
         throw cancellationFailure(signal.reason);
-      if (
-        !(
-          cause instanceof BinaryFormatFailure ||
-          cause instanceof BinaryResourceFailure
-        )
-      )
+      if (!(
+        cause instanceof BinaryFormatFailure ||
+        cause instanceof BinaryResourceFailure
+      ))
         throw cause;
       // Preparation decoded these bytes, so a changed carrier reports that
       // change before the stored data is blamed.

@@ -661,13 +661,11 @@ describe("provider process spawning primitives", () => {
         try {
           process.kill(detachedChildPid, "SIGKILL");
         } catch (cause: unknown) {
-          if (
-            !(
-              cause instanceof Error &&
-              "code" in cause &&
-              cause.code === "ESRCH"
-            )
-          )
+          if (!(
+            cause instanceof Error &&
+            "code" in cause &&
+            cause.code === "ESRCH"
+          ))
             throw cause;
         }
       };
