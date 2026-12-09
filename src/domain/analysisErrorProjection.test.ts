@@ -97,6 +97,19 @@ it("projects nested workflow-publication recovery for the actual caller lifetime
 });
 
 describe("agent recovery metadata", () => {
+  it("discovers duplicate unknown identity when the error has no stored facts", () => {
+    const duplicate = projectAnalysisError(
+      new UnknownRegistryError("already-exists"),
+    );
+    expect(duplicate.details).not.toHaveProperty("existing_unknown_id");
+    expect(duplicate.remediation.action).toMatch(
+      /^Call list_unknowns.*unknown_id.*expected_revision/u,
+    );
+    expect(duplicate.remediation.action).not.toContain(
+      "details.existing_unknown_id",
+    );
+  });
+
   it("distinguishes deterministic duplicate identities from stale update revisions", () => {
     const unknownId = `unk_${"1".repeat(64)}`;
     const duplicate = projectAnalysisError(

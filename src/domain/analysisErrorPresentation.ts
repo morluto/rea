@@ -126,7 +126,7 @@ const alreadyExistsUnknownRemediation = (
   const id = facts.existingUnknownId;
   const revision = facts.currentRevision;
   if (id === undefined)
-    return "Reuse the existing unknown_id from details.existing_unknown_id, or call update_unknown with its current expected_revision after reviewing it with list_unknowns; do not repeat record_unknown.";
+    return "Call list_unknowns to find the existing unknown_id and its current revision, then reuse it or call update_unknown with that expected_revision; do not repeat record_unknown.";
   return revision === undefined
     ? `Reuse unknown_id ${id}, or call update_unknown with its current expected_revision after reviewing it with list_unknowns; do not repeat record_unknown.`
     : `Reuse unknown_id ${id}, or call update_unknown with expected_revision ${String(revision)} after reviewing it with list_unknowns; do not repeat record_unknown.`;
