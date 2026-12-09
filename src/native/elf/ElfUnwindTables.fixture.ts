@@ -1,3 +1,4 @@
+import { writeElfFixturePrefix } from "./ElfHeader.fixture.js";
 import { alignTo } from "../../domain/elfRecords.fixture.js";
 import {
   write16,
@@ -981,13 +982,7 @@ const writeSectionedElf = (
   const phoff = shoff + shnum * shentsize;
   const phentsize = bits === 64 ? 56 : 32;
   const bytes = Buffer.alloc(phoff + dynamicPrograms * phentsize);
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = bits === 64 ? 2 : 1;
-  bytes[5] = little ? 1 : 2;
-  bytes[6] = 1;
-  write16(bytes, 16, type, little);
-  write16(bytes, 18, machine, little);
-  write32(bytes, 20, 1, little);
+  writeElfFixturePrefix(bytes, bits, little, type, machine);
   write16(bytes, bits === 64 ? 52 : 40, headerSize, little);
   write16(bytes, bits === 64 ? 54 : 42, bits === 64 ? 56 : 32, little);
   writeWord(bytes, bits === 64 ? 40 : 32, shoff, bits, little);
@@ -1159,13 +1154,7 @@ export const elfUnwindSectionlessFixture = (
   const bytes = Buffer.alloc(
     options.sections === undefined ? fileSize : shoff + shnum * 64,
   );
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = 2;
-  bytes[5] = 1;
-  bytes[6] = 1;
-  write16(bytes, 16, 3, little);
-  write16(bytes, 18, 62, little);
-  write32(bytes, 20, 1, little);
+  writeElfFixturePrefix(bytes, bits, little, 3, 62);
   writeWord(bytes, 32, 64, bits, little);
   write16(bytes, 52, 64, little);
   write16(bytes, 54, 56, little);
