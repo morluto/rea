@@ -8,7 +8,7 @@ import {
 } from "../../fixtures/artifactInventoryMcp.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 
 it("retains and extracts a high-address S28 region and projects a reserved-record error through MCP", async () => {
@@ -31,10 +31,7 @@ it("retains and extracts a high-address S28 region and projects a reserved-recor
   });
   const region = "0x00fedcba-0x00fedcbd.bin";
   const extracted = await call("extract_artifact", {});
-  expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-  const result = artifactExtractionResultSchema.parse(
-    parseEvidence(extracted.structuredContent).normalized_result,
-  );
+  const result = evidenceResult(extracted, artifactExtractionResultSchema);
   try {
     expect(result.containment_verified).toBe(true);
     expect(
@@ -70,8 +67,13 @@ it("retains and extracts a high-address S28 region and projects a reserved-recor
     expect(invalidTarget.isError, JSON.stringify(invalidTarget)).not.toBe(true);
     const invalid = parseMcpToolError(await call("inspect_artifact", {}));
     expect(invalid.error).toMatchObject({
-      code: "artifact_operation_failed",
-      details: { operation: "inspect_artifact", reason: "format" },
+      code: "unsupported_target",
+      details: {
+        operation: "inspect_artifact",
+        path: invalidPath,
+        reason: expect.stringContaining("line 2: reserved record type S4"),
+        failure_kind: "malformed",
+      },
     });
     expect(JSON.stringify(invalid)).toContain(
       "line 2: reserved record type S4",

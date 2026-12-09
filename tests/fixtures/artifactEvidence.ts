@@ -1,3 +1,4 @@
+import { sha256 } from "../support/sha256.js";
 import {
   artifactInventoryResultSchema,
   type ArtifactInventoryResult,
@@ -11,6 +12,25 @@ import {
   evidenceSubjectInput,
   type Evidence,
 } from "../../src/domain/evidence.js";
+
+/** Require an explicitly observed occurrence in a real inventory. */
+export const artifactOccurrenceAt = (
+  inventory: ArtifactInventoryResult,
+  path: string,
+) => {
+  const occurrence = inventory.occurrences.find(
+    (item) => item.logical_path === path,
+  );
+  if (occurrence === undefined)
+    throw new Error(`Missing inventory path: ${path}`);
+  return occurrence;
+};
+
+export const occurrenceAt = (evidence: Evidence, path: string) =>
+  artifactOccurrenceAt(
+    artifactInventoryResultSchema.parse(evidence.normalized_result),
+    path,
+  );
 
 /** Recommit altered inventory occurrences as a historically recorded observation. */
 export const historicalInventoryEvidence = (
@@ -80,3 +100,10 @@ export const fragmentInventoryEvidence = (
     }),
   );
 };
+
+/** Metadata for a parser fixture's caller-selected path and exact bytes. */
+export const fixtureArtifact = (path: string, bytes: Uint8Array) => ({
+  path,
+  sha256: sha256(bytes),
+  bytes: bytes.length,
+});

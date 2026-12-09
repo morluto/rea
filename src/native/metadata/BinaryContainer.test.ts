@@ -9,6 +9,7 @@ import {
   machoImage,
 } from "../../artifacts/apple/MachoImage.fixture.js";
 import { expect, it } from "vitest";
+import { writeMinimalElfHeader } from "../../../tests/fixtures/nativeHeaders.js";
 import {
   BinaryFormatFailure,
   BinaryMappingFailure,
@@ -16,7 +17,6 @@ import {
   isBinaryStringReadLimit,
   createFileMappingIndex,
   mappedFileOffset,
-  readMappedCString,
 } from "../../domain/binaryContainer.js";
 
 it("preserves representable offsets for invalid file ranges", () => {
@@ -285,18 +285,20 @@ it("maps a span crossing adjacent ranges with one consistent file translation", 
   expect(mappedFileOffset(mappings, 102n, 4)).toBe(2);
   expect(mappedFileOffset(mappings, 108n, 0)).toBe(8);
 });
-it.each(
-  [
-    [{ address: 105n, offset: 5, size: 3 }],
-    [{ address: 104n, offset: 7, size: 4 }],
-    [...mappings, { address: 103n, offset: 7, size: 2 }],
-  ].map((ranges) => [ranges] as const),
-)(
+it.each([
+  [[{ address: 105n, offset: 5, size: 3 }], "unmapped"],
+  [[{ address: 104n, offset: 7, size: 4 }], "ambiguous"],
+  [[...mappings, { address: 103n, offset: 7, size: 2 }], "ambiguous"],
+] as const)(
   "refuses gaps or inconsistent translations across the selected span",
-  (ranges) => {
-    expect(() =>
-      mappedFileOffset([mappings[0]!, ...ranges], 102n, 4),
-    ).toThrow();
+  (ranges, reason) => {
+    expect(() => mappedFileOffset([mappings[0]!, ...ranges], 102n, 4)).toThrow(
+      expect.objectContaining({
+        _tag: "ParseFailureError",
+        kind: "malformed",
+        reason,
+      }),
+    );
   },
 );
 it("refuses a zero-fill alias inside a span spanning multiple mappings", () => {
@@ -308,20 +310,19 @@ it("refuses a zero-fill alias inside a span spanning multiple mappings", () => {
   expect(prefix(105n, 4)).toEqual({ address: 105n, offset: 5, size: 3 });
 });
 
-it.each(["scan", "index"] as const)(
-  "reads strings across discontiguous source ranges without examining bytes after NUL (%s)",
-  (mode) => {
-    const ranges = [mappings[0]!, { address: 104n, offset: 8, size: 4 }];
-    const zeroFills = [{ address: 106n, size: 2n }];
-    const bytes = Buffer.from("ABCDxxxxE\0xx");
-    const result =
-      mode === "scan"
-        ? readMappedCString(bytes, ranges, 102n, 8, zeroFills)
-        : createFileMappingIndex(ranges, zeroFills).readCString(bytes, 102n, 8);
-    expect(result.toString()).toBe("CDE");
-    expect(() => mappedFileOffset(ranges, 102n, 4)).toThrow(/ambiguous/);
-  },
-);
+it("reads strings across discontiguous file ranges up to the NUL before a zero-fill alias", async () => {
+  const ranges = [mappings[0]!, { address: 104n, offset: 8, size: 4 }];
+  const index = createFileMappingIndex(ranges, [{ address: 106n, size: 2n }]);
+  const bytes = Buffer.from("ABCDxxxxE\0xx");
+  expect(index.readCString(bytes, 102n, 8).toString()).toBe("CDE");
+  const fromReader = await index.readCStringFromReader(
+    async (offset) => bytes.subarray(offset, offset + 1),
+    102n,
+    8,
+  );
+  expect(fromReader.toString()).toBe("CDE");
+  expect(() => mappedFileOffset(ranges, 102n, 4)).toThrow(/ambiguous/);
+});
 
 it.each([0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY])(
   "preserves zero-span and invalid-size semantics for %s",
@@ -376,15 +377,17 @@ it("keeps a JVM-sized FAT count unconfirmed while rejecting malformed zero-count
   bytes.writeUInt32BE(0x0000003d, 4); // JVM major version 61; no FAT table follows.
   expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
     new BinaryFormatFailure(
-      "unsupported",
+      "unrecognized",
       "Only ELF, PE, and thin Mach-O native images are supported",
     ),
   );
   bytes.writeUInt32BE(0, 4);
   expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
+    // The universal container's owner names its own format.
     new BinaryFormatFailure(
       "malformed",
       "FAT header declares no architectures",
+      { format: "macho" },
     ),
   );
 });
@@ -406,7 +409,7 @@ it("requires an observed thin slice before identifying a FAT image", () => {
   );
   expect(() => read(Buffer.alloc(thin.length))).toThrow(
     new BinaryFormatFailure(
-      "unsupported",
+      "unrecognized",
       "Only ELF, PE, and thin Mach-O native images are supported",
     ),
   );
@@ -415,12 +418,8 @@ it("requires an observed thin slice before identifying a FAT image", () => {
 /** An x86-64 ELF executable with one PT_LOAD declaring `fileSize` bytes. */
 const elfWithLoadSegment = (fileSize: bigint): Buffer => {
   const bytes = Buffer.alloc(64 + 56);
-  bytes.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
-  bytes.writeUInt16LE(2, 16); // ET_EXEC
-  bytes.writeUInt16LE(0x3e, 18); // EM_X86_64
-  bytes.writeUInt32LE(1, 20);
+  writeMinimalElfHeader(bytes);
   bytes.writeBigUInt64LE(64n, 32); // e_phoff
-  bytes.writeUInt16LE(64, 52);
   bytes.writeUInt16LE(56, 54);
   bytes.writeUInt16LE(1, 56); // e_phnum
   bytes.writeUInt16LE(64, 58);

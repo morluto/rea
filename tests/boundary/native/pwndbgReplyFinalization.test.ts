@@ -195,6 +195,7 @@ it.each([
         expect(result.error.partialObservation).toEqual(completed);
       }
     }
+    expect(replyClose.handles.length).toBeGreaterThan(0);
     expect(replyClose.handles.every((handle) => handle.fd === -1)).toBe(true);
   },
 );
@@ -250,6 +251,7 @@ it.each(["malformed JSON", "malformed UTF-8", "producer refusal"])(
     await selected.resources.close();
     expect(error.cleanupIncomplete).toBe(false);
     expect(error.cleanupResources).toEqual([]);
+    expect(replyClose.handles.length).toBeGreaterThan(0);
     expect(replyClose.handles.every((handle) => handle.fd === -1)).toBe(true);
   },
 );

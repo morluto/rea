@@ -41,3 +41,58 @@ it("refuses a candidate list that cannot describe an ambiguity", () => {
     ).ok,
   ).toBe(false);
 });
+
+it("keeps the measured value a bounded refusal requires", () => {
+  expect(
+    failure({
+      code: "parenthesis_depth_limit",
+      message: "signature nests parentheses 10 levels deep",
+      required_value: 10,
+    }),
+  ).toMatchObject({ code: "parenthesis_depth_limit", requiredValue: 10 });
+  expect(
+    failure({ code: "procedure_not_found", message: "Unknown" })?.requiredValue,
+  ).toBeUndefined();
+  expect(
+    ghidraReplyEnvelope.parse(
+      JSON.stringify({
+        id: 3,
+        ok: false,
+        error: {
+          code: "signature_length_limit",
+          message: "x",
+          required_value: 0,
+        },
+      }),
+    ).ok,
+  ).toBe(false);
+});
+
+it("keeps the failing parameter field when the bridge reports one", () => {
+  expect(
+    failure({
+      code: "invalid_regex_pattern",
+      message: "Invalid regex pattern [: Unclosed character class at index 0",
+      field: "mnemonic",
+    }),
+  ).toMatchObject({
+    code: "invalid_regex_pattern",
+    field: "mnemonic",
+  });
+  expect(
+    failure({ code: "invalid_regex_pattern", message: "bad" })?.field,
+  ).toBeUndefined();
+  expect(
+    ghidraReplyEnvelope.parse(
+      JSON.stringify({
+        id: 3,
+        ok: false,
+        error: {
+          code: "invalid_regex_pattern",
+          message: "bad",
+          field: "",
+        },
+      }),
+    ).ok,
+  ).toBe(false);
+});

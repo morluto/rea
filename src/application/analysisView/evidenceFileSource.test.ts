@@ -154,6 +154,20 @@ describe("evidence-file source reads", () => {
       },
     });
 
+    // An empty bundle has nothing to select, even when an id is named.
+    const empty = join(root, "empty.json");
+    await writeFile(empty, JSON.stringify(createEvidenceBundle([])));
+    for (const named of [undefined, absent])
+      expect(await readEvidenceFileSource(empty, {}, named)).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisInputError",
+          userMessage: expect.stringContaining("holds no records"),
+          remediationAction:
+            "Select an Evidence file or bundle that holds a record.",
+        },
+      });
+
     // Bundle authentication uses the same integrity classification as bundle import.
     const invalid = join(root, "invalid.json");
     await writeFile(invalid, JSON.stringify({ records: [{ hello: 1 }] }));

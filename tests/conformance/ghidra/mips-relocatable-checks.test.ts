@@ -124,14 +124,24 @@ describe("MIPS relocatable real-verifier expectations", () => {
   });
 
   it.each([
-    ["a HI16 without the signed-low carry", 0x10000n, 0x3c010001],
-    ["a jump to the wrong target", 0x10008n, 0x0c004001],
-    ["a rewritten opcode", 0x10004n, 0x8c238010],
-    ["an unrelocated external word", 0x10014n, 0],
-  ])("rejects %s", (_label, address, value) => {
+    [
+      "a HI16 without the signed-low carry",
+      0x10000n,
+      0x3c010001,
+      "HI16 at 0x10000 with LO16 at 0x10004",
+    ],
+    [
+      "a jump to the wrong target",
+      0x10008n,
+      0x0c004001,
+      "R_MIPS_26 at 0x10008",
+    ],
+    ["a rewritten opcode", 0x10004n, 0x8c238010, "LO16 opcode 0x10004"],
+    ["an unrelocated external word", 0x10014n, 0, "R_MIPS_32 at 0x10014"],
+  ])("rejects %s", (_label, address, value, failure) => {
     const changed = words();
     changed.set(address, value);
-    expect(() => check({ words: changed })).toThrow();
+    expect(() => check({ words: changed })).toThrow(failure);
   });
 
   it("rejects a failed or missing Ghidra relocation", () => {

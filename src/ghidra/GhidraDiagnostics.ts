@@ -175,6 +175,18 @@ const GHIDRA_MISSING_PROGRAM = "Requested project program file(s) not found: ";
 const JAVA_HOME_SAVE_DENIED =
   /FileNotFoundException:\s*(.*?java_home\.save)\s*\(Access is denied\)/iu;
 
+/**
+ * Ghidra's refusal to open a project whose recorded OWNER is a different user
+ * (`DefaultProjectData`), for example a project copied from another account.
+ */
+const GHIDRA_PROJECT_NOT_OWNED = "NotOwnerException: Project is owned by ";
+
+/**
+ * Ghidra's console log ends a message with the logging class and padding,
+ * for example `... Project is owned by windowsuser (HeadlessAnalyzer)  `.
+ */
+const GHIDRA_LOG_SOURCE_SUFFIX = /\s+\([A-Za-z_$][\w$]*\)\s*$/u;
+
 /** A launcher failure recognized in one output line, with that line as evidence. */
 export type GhidraLauncherFailure =
   | {
@@ -183,6 +195,13 @@ export type GhidraLauncherFailure =
       readonly line: string;
       /** The text after Ghidra's refusal marker: the requested program list. */
       readonly requested: string;
+    }
+  | {
+      readonly kind: "project_not_owned";
+      readonly stream: "stdout" | "stderr";
+      readonly line: string;
+      /** The OWNER the project records, as Ghidra reported it. */
+      readonly owner: string;
     }
   | {
       readonly kind: "java_home_save_denied";
@@ -207,6 +226,14 @@ export const ghidraLauncherFailure = (
       line,
       requested: line.slice(marker + GHIDRA_MISSING_PROGRAM.length),
     };
+  const notOwned = line.indexOf(GHIDRA_PROJECT_NOT_OWNED);
+  if (notOwned !== -1) {
+    const owner = line
+      .slice(notOwned + GHIDRA_PROJECT_NOT_OWNED.length)
+      .replace(GHIDRA_LOG_SOURCE_SUFFIX, "")
+      .trimEnd();
+    if (owner !== "") return { kind: "project_not_owned", stream, line, owner };
+  }
   const path = JAVA_HOME_SAVE_DENIED.exec(line)?.[1]?.trim();
   return path === undefined || path === ""
     ? undefined

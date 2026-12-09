@@ -1,3 +1,4 @@
+import { javascriptDirectoryCliArguments } from "../../support/cli/javascriptApplication.js";
 import { writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -6,7 +7,6 @@ import { expect } from "vitest";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -354,7 +354,8 @@ cliTest(
   "retains guarded factory fallthrough through CLI and real stdio MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-factory-completion-");
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const contract = toolContract("analyze_javascript_application");
     for (const scenario of scenarios) {
       const source = factorySource(scenario);
@@ -402,13 +403,7 @@ cliTest(
       );
       if (["control", "false", "unknown"].includes(scenario.name)) {
         const analyzed = await cli.run({
-          arguments: [
-            "analyze-javascript-application",
-            directory,
-            "--artifact-format",
-            "directory",
-            "--json",
-          ],
+          arguments: javascriptDirectoryCliArguments(directory),
         });
         expect(analyzed.exitCode, analyzed.stderr).toBe(0);
         expect(contract.outputSchema.parse(analyzed.json).evidence_id).toBe(
@@ -423,7 +418,8 @@ cliTest(
   "does not execute unadvanced generator calls through public CLI/MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-generator-call-");
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const contract = toolContract("analyze_javascript_application");
     for (const [name, kind, expected, advance] of [
       ["regular", "", 1, false],
@@ -485,13 +481,7 @@ cliTest(
         );
       expect(paths.length, name).toBe(advance ? 0 : expected);
       const analyzed = await cli.run({
-        arguments: [
-          "analyze-javascript-application",
-          directory,
-          "--artifact-format",
-          "directory",
-          "--json",
-        ],
+        arguments: javascriptDirectoryCliArguments(directory),
       });
       expect(analyzed.exitCode, analyzed.stderr).toBe(0);
       expect(contract.outputSchema.parse(analyzed.json).evidence_id).toBe(

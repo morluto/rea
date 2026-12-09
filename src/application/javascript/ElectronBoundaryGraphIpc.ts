@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import {
   compareJavaScriptSourcePoints,
   javascriptSourceRangeKey,
@@ -79,8 +80,7 @@ const addIpcRecord = (
   const source = electronFindingSourceNode(
     context,
     record.file,
-    record.finding.module_key,
-    record.finding.module_runtime,
+    record.finding,
   );
   if (source === undefined) return;
   state.sources.set(record.key, source);
@@ -376,9 +376,7 @@ const addValidationObservations = (state: IpcGraphState): void => {
   const handlersByPath = new Map<string, ElectronIpcRecord[]>();
   for (const record of state.records) {
     if (record.finding.handler_location === null) continue;
-    const list = handlersByPath.get(record.file.path);
-    if (list === undefined) handlersByPath.set(record.file.path, [record]);
-    else list.push(record);
+    appendToMapList(handlersByPath, record.file.path, record);
   }
   for (const analyzed of state.context.analysis.files) {
     const { file, javascript } = analyzed;
@@ -392,12 +390,7 @@ const addValidationObservations = (state: IpcGraphState): void => {
           : containingHandler(fileHandlers, validation);
       const target =
         handlerRecord === undefined
-          ? electronFindingSourceNode(
-              state.context,
-              file,
-              validation.module_key,
-              validation.module_runtime,
-            )
+          ? electronFindingSourceNode(state.context, file, validation)
           : state.handlers.get(handlerRecord.key);
       if (target !== undefined)
         addValidationObservation({

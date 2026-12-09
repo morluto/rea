@@ -30,6 +30,15 @@ export const matchesClockFormat = (
   );
 };
 
+const widenedTrimmedFormat = (
+  format: Extract<ClockFormat, { kind: "iso" }>,
+  fraction: number,
+): ClockFormat => ({
+  ...format,
+  fraction: Math.max(format.fraction, fraction),
+  trimmed: true,
+});
+
 /**
  * The format that spells both a format's values and another clock value: the format itself, or a trimmed one when the
  * two differ only in how many fraction digits they show and neither ends a fraction in a zero. `exemplar` is the value
@@ -52,17 +61,10 @@ export const fittedClockFormat = (
     reading.fixedWidth
   )
     return undefined;
-  if (format.trimmed !== true) {
-    const learned = readClock(exemplar);
-    return learned === undefined || learned.fixedWidth
-      ? undefined
-      : {
-          ...format,
-          fraction: Math.max(format.fraction, spelled.fraction),
-          trimmed: true,
-        };
-  }
-  return { ...format, fraction: spelled.fraction };
+  if (format.trimmed === true) return { ...format, fraction: spelled.fraction };
+  return readClock(exemplar)?.fixedWidth === false
+    ? widenedTrimmedFormat(format, spelled.fraction)
+    : undefined;
 };
 
 /** Whether a value spells a clock as an ISO format does with a fraction ending in a zero, which no trimmed spelling shows. */
@@ -112,11 +114,7 @@ export const trimmedLike = (
     format.zone === trimmed.zone &&
     reading !== undefined &&
     !reading.fixedWidth
-    ? {
-        ...format,
-        fraction: Math.max(format.fraction, trimmed.fraction),
-        trimmed: true,
-      }
+    ? widenedTrimmedFormat(format, trimmed.fraction)
     : format;
 };
 

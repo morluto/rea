@@ -9,7 +9,7 @@ import type { Evidence } from "../../domain/evidence.js";
 import { createGpuCodeObjectsEvidence } from "../../domain/gpu/gpuCodeObjectsEvidence.js";
 import type { Result } from "../../domain/result.js";
 import type { AnalysisViewRetention } from "../analysisView/AnalysisViewRetention.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 /** Shared input, Evidence and retained delivery boundary for CLI, MCP and SDK callers. */
 export class GpuCodeObjectsService {
@@ -24,7 +24,7 @@ export class GpuCodeObjectsService {
     options?: ExecutionOptions,
     retention?: AnalysisViewRetention,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return executeMappedArtifactInspection(
       {
         operation: "inspect_gpu_code_objects",
         inputSchema: inspectGpuCodeObjectsInputSchema,

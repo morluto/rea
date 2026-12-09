@@ -1,3 +1,5 @@
+import { evidenceResult } from "../support/mcp/toolResult.js";
+import { parseMetadata } from "../fixtures/il2cpp/report.js";
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { desktopSummarySchema } from "../../src/domain/analysisView/desktopApplicationView.js";
 import { createHash } from "node:crypto";
@@ -52,11 +54,11 @@ import { cliTest } from "../support/cli/cliFixture.js";
 
 const sharedMcp = lazyLocalToolsMcp();
 
-const parseCliMetadata = (value: unknown) =>
-  il2cppMetadataSchema.parse(
-    toolContract("inspect_il2cpp_metadata").outputSchema.parse(value)
-      .normalized_result,
-  );
+const inspectMetadataWithBinaryArguments = (
+  path: string,
+  binaryPath: string,
+) => ["inspect-il2cpp-metadata", path, "--binary", binaryPath, "--json"];
+
 const parseMetadataSummary = (value: unknown) =>
   il2cppMetadataSummaryViewResultSchema.parse(
     parseEvidence(value).normalized_result,
@@ -140,7 +142,7 @@ cliTest(
       ],
     });
     expect(produced.exitCode, produced.stderr).toBe(0);
-    const original = parseCliMetadata(produced.json);
+    const original = parseMetadata(produced.json);
     expect(original.binary!.code_gen_modules.length).toBeGreaterThan(0);
     const { call } = await sharedMcp();
     for (const image of [
@@ -298,14 +300,14 @@ cliTest(
         arguments: ["inspect-il2cpp-metadata", path, "--json"],
       });
       expect(output.exitCode, output.stderr).toBe(0);
-      const report = parseCliMetadata(output.json);
+      const report = parseMetadata(output.json);
       expect(report.index_widths.generic_container).toBe(count > 255 ? 2 : 1);
       const response = await call("inspect_il2cpp_metadata", {
         path,
         detail: "complete",
       });
       expect(response.isError).not.toBe(true);
-      expect(parseCliMetadata(response.structuredContent)).toEqual(report);
+      expect(parseMetadata(response.structuredContent)).toEqual(report);
       expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
     }
     for (const [records, declaredCount, declaredBytes] of [
@@ -336,7 +338,7 @@ cliTest(
         details: {
           operation: "inspect_il2cpp_metadata",
           path,
-          format_failure: "malformed",
+          failure_kind: "malformed",
           format: "il2cpp-metadata",
           reason: expect.stringContaining("record-size-mismatch"),
         },
@@ -453,10 +455,7 @@ cliTest(
           },
           view: { kind: "il2cpp-metadata", collection, offset, limit: 2 },
         });
-        expect(page.isError, JSON.stringify(page)).not.toBe(true);
-        const projected = analysisViewResultSchema.parse(
-          parseEvidence(page.structuredContent).normalized_result,
-        );
+        const projected = evidenceResult(page, analysisViewResultSchema);
         if (projected.kind !== "il2cpp-metadata")
           throw new Error("Wrong IL2CPP page kind");
         expect(projected.counts).toEqual(view.summary.counts);
@@ -501,7 +500,7 @@ cliTest(
           code: "unsupported_target",
           details: {
             operation: "inspect_il2cpp_metadata",
-            format_failure: "malformed",
+            failure_kind: "malformed",
             format: "il2cpp-metadata",
             reason: expect.stringContaining("section-overlap"),
           },
@@ -537,7 +536,7 @@ cliTest(
       details: {
         operation: "inspect_il2cpp_metadata",
         path,
-        format_failure: "truncated",
+        failure_kind: "truncated",
         format: "il2cpp-metadata",
         reason: expect.stringContaining("truncated-header"),
         partial_observation: {
@@ -1009,7 +1008,7 @@ cliTest(
       ],
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const report = parseCliMetadata(result.json);
+    const report = parseMetadata(result.json);
     expect(report.method_addresses).toEqual(expected);
     expect(report.return_types.map((row) => row.name)).toEqual(
       Array.from({ length: 5 }, () => FIXTURE_RETURN_TYPE_NAME),
@@ -1103,24 +1102,24 @@ cliTest(
     tokenBeyondModule.writeUInt32LE(0x06000004, tokenAt(0));
     const pairConflict =
       (reason: string) =>
-      (path: string, binaryPath: string, binaryField: string) => ({
-        code: "invalid_request",
+      (
+        path: string,
+        binaryPath: string,
+        binaryField: string,
+        binaryRecoveryField: string,
+      ) => ({
+        code: "input_conflict",
+        remediation: {
+          action: expect.stringContaining(`(path, ${binaryRecoveryField})`),
+        },
         details: {
-          issues: [
-            {
-              path: ["path"],
-              reason: "invalid_value",
-              message: expect.stringContaining(
-                `Selected metadata ${path} does not link to the selected binary: ${reason}:`,
-              ),
-            },
-            {
-              path: [binaryField],
-              reason: "invalid_value",
-              message: expect.stringContaining(
-                `Selected binary ${binaryPath} does not link to the metadata: ${reason}:`,
-              ),
-            },
+          failure_kind: "conflict",
+          path,
+          reason: expect.stringContaining(`${reason}:`),
+          // Both inputs, each by this adapter's spelling of its field.
+          inputs: [
+            { field: "path", path },
+            { field: binaryField, path: binaryPath },
           ],
         },
       });
@@ -1133,7 +1132,7 @@ cliTest(
           code: "unsupported_target",
           details: {
             path,
-            format_failure: "malformed",
+            failure_kind: "malformed",
             format: "il2cpp-metadata",
             reason: expect.stringContaining("section-overlap"),
           },
@@ -1147,7 +1146,7 @@ cliTest(
           code: "unsupported_target",
           details: {
             path: binaryPath,
-            format_failure: "truncated",
+            failure_kind: "truncated",
             format: "macho",
           },
         }),
@@ -1169,7 +1168,7 @@ cliTest(
           code: "unsupported_target",
           details: {
             path,
-            format_failure: "malformed",
+            failure_kind: "malformed",
             format: "il2cpp-metadata",
             reason: expect.stringMatching(/^invalid-method-definition-token:/u),
           },
@@ -1201,7 +1200,7 @@ cliTest(
       });
       expect(result.exitCode, name).toBe(1);
       expect(result.json, name).toMatchObject(
-        expected(path, binaryPath, "binary"),
+        expected(path, binaryPath, "binary", "--binary"),
       );
       const response = await call("inspect_il2cpp_metadata", {
         path,
@@ -1209,7 +1208,7 @@ cliTest(
         ...(universal ? { binary_architecture: "arm64" } : {}),
       });
       expect(parseMcpToolError(response).error, name).toMatchObject(
-        expected(path, binaryPath, "binary_path"),
+        expected(path, binaryPath, "binary_path", "binary_path"),
       );
     }
     await client.ping();
@@ -1226,16 +1225,10 @@ cliTest(
     await writeFile(binaryPath, createIl2cppDyldBindFixture(0n));
 
     const result = await cli.run({
-      arguments: [
-        "inspect-il2cpp-metadata",
-        path,
-        "--binary",
-        binaryPath,
-        "--json",
-      ],
+      arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const report = parseCliMetadata(result.json);
+    const report = parseMetadata(result.json);
     expect(report.method_addresses[1]).toEqual({
       state: "unknown",
       address: null,
@@ -1254,9 +1247,9 @@ cliTest(
       detail: "complete",
     });
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    expect(
-      parseCliMetadata(response.structuredContent).method_addresses,
-    ).toEqual(report.method_addresses);
+    expect(parseMetadata(response.structuredContent).method_addresses).toEqual(
+      report.method_addresses,
+    );
     await client.ping();
   },
 );
@@ -1271,16 +1264,10 @@ cliTest(
     const inspect = async (bytes: Buffer) => {
       await writeFile(binaryPath, bytes);
       const output = await cli.run({
-        arguments: [
-          "inspect-il2cpp-metadata",
-          path,
-          "--binary",
-          binaryPath,
-          "--json",
-        ],
+        arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
       });
       expect(output.exitCode, output.stderr).toBe(0);
-      const report = parseCliMetadata(output.json);
+      const report = parseMetadata(output.json);
       expect(report.binary?.artifact).toEqual({
         path: binaryPath,
         sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -1322,7 +1309,7 @@ cliTest(
           detail: "complete",
         });
         expect(response.isError, JSON.stringify(response)).not.toBe(true);
-        expect(parseCliMetadata(response.structuredContent)).toEqual(report);
+        expect(parseMetadata(response.structuredContent)).toEqual(report);
       }
     }
     await client.ping();
@@ -1344,16 +1331,10 @@ cliTest(
       const binaryPath = join(root, `registration-${tailBytes}.dylib`);
       await writeFile(binaryPath, bytes);
       const output = await cli.run({
-        arguments: [
-          "inspect-il2cpp-metadata",
-          path,
-          "--binary",
-          binaryPath,
-          "--json",
-        ],
+        arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
       });
       expect(output.exitCode, output.stderr).toBe(0);
-      const report = parseCliMetadata(output.json);
+      const report = parseMetadata(output.json);
       expect(report.binary).toMatchObject({
         code_gen_modules_field: "0x100000600",
         types_field: "0x100000fb0",
@@ -1381,7 +1362,7 @@ cliTest(
           detail: "complete",
         });
         expect(response.isError, JSON.stringify(response)).not.toBe(true);
-        expect(parseCliMetadata(response.structuredContent)).toEqual(report);
+        expect(parseMetadata(response.structuredContent)).toEqual(report);
       }
       expect(Buffer.compare(await readFile(binaryPath), bytes)).toBe(0);
     }
@@ -1434,16 +1415,10 @@ cliTest(
       await writeFile(path, entry.metadata.bytes);
       await writeFile(binaryPath, entry.binary);
       const cliResult = await cli.run({
-        arguments: [
-          "inspect-il2cpp-metadata",
-          path,
-          "--binary",
-          binaryPath,
-          "--json",
-        ],
+        arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
       });
       expect(cliResult.exitCode, cliResult.stderr).toBe(0);
-      const cliReport = parseCliMetadata(cliResult.json);
+      const cliReport = parseMetadata(cliResult.json);
       expect(cliReport.return_types[0]?.name).toBe(entry.expected);
       expect(
         cliReport.field_types.some((row) => row.name === entry.expected),
@@ -1458,7 +1433,7 @@ cliTest(
         detail: "complete",
       });
       expect(response.isError, JSON.stringify(response)).not.toBe(true);
-      const mcpReport = parseCliMetadata(response.structuredContent);
+      const mcpReport = parseMetadata(response.structuredContent);
       expect(mcpReport.return_types[0]?.name).toBe(entry.expected);
       expect(
         mcpReport.field_types.some((row) => row.name === entry.expected),
@@ -1489,16 +1464,10 @@ cliTest(
       ),
     );
     const result = await cli.run({
-      arguments: [
-        "inspect-il2cpp-metadata",
-        path,
-        "--binary",
-        binaryPath,
-        "--json",
-      ],
+      arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const report = parseCliMetadata(result.json);
+    const report = parseMetadata(result.json);
     expect(report.binary?.code_gen_modules_field).toBeNull();
     expect(
       report.limitations.some((line) =>
@@ -1691,31 +1660,25 @@ cliTest(
     const inspect = async (binary: Buffer) => {
       await writeFile(binaryPath, binary);
       const result = await cli.run({
-        arguments: [
-          "inspect-il2cpp-metadata",
-          path,
-          "--binary",
-          binaryPath,
-          "--json",
-        ],
+        arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
       });
       return result;
     };
 
     const vector = await inspect(makeBinary("vector"));
     expect(vector.exitCode, vector.stderr).toBe(0);
-    const vectorType = parseCliMetadata(vector.json).return_types[0];
+    const vectorType = parseMetadata(vector.json).return_types[0];
     expect(vectorType?.name).toBe("int[]");
 
     const rankOne = await inspect(makeBinary("array", 1));
     expect(rankOne.exitCode, rankOne.stderr).toBe(0);
-    const rankOneType = parseCliMetadata(rankOne.json).return_types[0];
+    const rankOneType = parseMetadata(rankOne.json).return_types[0];
     expect(rankOneType?.name).toBe("int[*]");
     expect(rankOneType?.type).toBe(vectorType?.type);
 
     const rankTwo = await inspect(makeBinary("array", 2));
     expect(rankTwo.exitCode, rankTwo.stderr).toBe(0);
-    expect(parseCliMetadata(rankTwo.json).return_types[0]?.name).toBe("int[,]");
+    expect(parseMetadata(rankTwo.json).return_types[0]?.name).toBe("int[,]");
 
     const malformed = await inspect(makeBinary("array", 0));
     expect(malformed.exitCode).not.toBe(0);
@@ -1802,7 +1765,7 @@ cliTest(
       });
       expect(result.exitCode, result.stderr).toBe(0);
       expect(
-        parseCliMetadata(result.json).generic_method_instances?.map(
+        parseMetadata(result.json).generic_method_instances?.map(
           (row) => row.method,
         ),
       ).toEqual(entry.methods);
@@ -1814,9 +1777,9 @@ cliTest(
       });
       expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
       expect(
-        parseCliMetadata(
-          response.structuredContent,
-        ).generic_method_instances?.map((row) => row.method),
+        parseMetadata(response.structuredContent).generic_method_instances?.map(
+          (row) => row.method,
+        ),
       ).toEqual(entry.methods);
     }
   },
