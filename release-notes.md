@@ -2484,6 +2484,7 @@
 * reuse the conformance fixture digest helper ([#17620](https://github.com/morluto/rea/issues/17620)) ([826dcc5](https://github.com/morluto/rea/commit/826dcc549410ce5231fe7d0bc23f00ff21d753f0))
 * reuse the ELF note fixture for AMDGPU metadata ([#18085](https://github.com/morluto/rea/issues/18085)) ([c02fd2c](https://github.com/morluto/rea/commit/c02fd2c47adf01d3c4198b68bda2cff7b7756d89))
 * reuse the IDA leaf graph row fixture ([#17730](https://github.com/morluto/rea/issues/17730)) ([52654a6](https://github.com/morluto/rea/commit/52654a6cedb6a09c39ad431f1475965e52fc555c))
+* reuse the JavaScript application reply parser ([#18287](https://github.com/morluto/rea/issues/18287)) ([8ebec5e](https://github.com/morluto/rea/commit/8ebec5e6adc520e234ca28b0c89d65d327bcbd21))
 * reuse the MCP fixture client handshake ([#18270](https://github.com/morluto/rea/issues/18270)) ([dfd3303](https://github.com/morluto/rea/commit/dfd330329d605324305d6d2a898de1319eb46d7e))
 * reuse the MCP session availability reader ([#17969](https://github.com/morluto/rea/issues/17969)) ([cd5c870](https://github.com/morluto/rea/commit/cd5c870069d37f3846b74ff67bd546416aaf91f5))
 * reuse the OCI fixture index reader ([#18223](https://github.com/morluto/rea/issues/18223)) ([42d4db0](https://github.com/morluto/rea/commit/42d4db0ae7c4bec20ff3c60d5f5c11b0c54e6078))
