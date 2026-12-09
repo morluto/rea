@@ -14,7 +14,7 @@ import {
   zipEndOfCentralDirectoryCandidates,
   zipEndUsesSingleVolume,
 } from "../zipEndOfCentralDirectory.js";
-import { strictUtf8Decoder } from "../strictUtf8.js";
+import { decodeStrictUtf8 } from "../strictUtf8.js";
 import { readZipCentralExtent } from "../zip/zipCentralHeader.js";
 import { ZIP_EXTRA_FIELD, lastZipExtraField } from "../zip/zipExtraFields.js";
 
@@ -22,8 +22,6 @@ const UTF8_NAME = 0x800;
 const UNIX_TYPE = 0o170000;
 const UNIX_DIRECTORY = 0o040000;
 const MSDOS_DIRECTORY = 0x10;
-const STRICT_UTF8 = strictUtf8Decoder("preserve");
-
 /** An archive's central directory read a record at a time, bounded to the records it keeps. */
 export interface ZipDirectory {
   /** Where the directory begins; the bytes before it hold the entries. */
@@ -136,7 +134,7 @@ const endsInSlash = (
   if (utf8 === undefined)
     return record.extra > record.name && bytes[record.extra - 1] === 0x2f;
   try {
-    return STRICT_UTF8.decode(utf8).endsWith("/");
+    return decodeStrictUtf8(utf8, "preserve").endsWith("/");
   } catch {
     return undefined;
   }

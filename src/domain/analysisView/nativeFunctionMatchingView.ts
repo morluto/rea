@@ -1,3 +1,4 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
@@ -21,9 +22,7 @@ import {
 import { VIEW_PROJECTION_BYTES } from "./analysisViewPageBudget.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   pageViewCoverage,
-  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { err, ok, type Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
@@ -316,13 +315,7 @@ export const projectNativeFunctionMatchingView = (
   } = entry.report;
   const shared = sharedContext(parent, entry.report);
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: context,
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, view, context);
   if (view.collection === "byte-sources") {
     if (entry.report.byte_sources === undefined)
       return invalidAnalysisView(
@@ -418,11 +411,5 @@ export const projectNativeFunctionMatchingView = (
     view,
     isUnfilteredMatchRequest(view) ? undefined : filterRows(entry, view),
   );
-  return ok({
-    kind: "function-matches" as const,
-    view,
-    ...shared,
-    ...context,
-    ...selectedViewPage(view.offset, selected),
-  });
+  return selectedReportView(shared, view, context, selected);
 };

@@ -1,4 +1,4 @@
-import { insideArtifact } from "./artifactRange.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { NativeInitializersPort } from "../../ports/binaryDiagnostics/NativeInitializersPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -46,16 +46,11 @@ export class NativeInitializersService {
             identity,
             OPERATION,
             parameters,
-            value.entries.flatMap((entry) =>
-              entry.slot_file_offset === null
-                ? []
-                : [
-                    {
-                      kind: "file-offset-range" as const,
-                      start: entry.slot_file_offset,
-                      end: entry.slot_file_offset + entry.slot_bytes,
-                    },
-                  ],
+            value.entries.flatMap(
+              ({ slot_file_offset: offset, slot_bytes: bytes }) =>
+                offset === null
+                  ? []
+                  : [artifactRangeLocation({ offset, bytes })],
             ),
             {
               format: value.slice === null ? value.format : "mach-o-universal",

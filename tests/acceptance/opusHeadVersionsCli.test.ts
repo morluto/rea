@@ -2,12 +2,10 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { oggOpusFixture } from "../../src/artifacts/mediaAsset/mediaAsset.fixture.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 
 cliTest.for([0, 1, 2, 15, 16])(
   "checks OpusHead version %i through the compiled CLI",
@@ -26,13 +24,7 @@ cliTest.for([0, 1, 2, 15, 16])(
       });
       return;
     }
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("ogg-opus");
     expect(graph.coverage.status).toBe("complete");
     expect(

@@ -50,6 +50,90 @@ export function assertReferenceMetadata(observed) {
     );
 }
 
+export function assertProcedureInstructionSearchNoMatch(observed, label) {
+  if (
+    !observed.complete ||
+    observed.truncated ||
+    observed.searched.scope !== "procedure" ||
+    observed.searched.instructions < 1 ||
+    observed.matches.length !== 0
+  )
+    throw new Error(
+      `Ghidra ${label} instruction search control drifted: ${JSON.stringify(observed)}`,
+    );
+}
+
+export function assertProcedureScalarSearch(
+  observed,
+  {
+    procedureAddress,
+    expectedUnsigned = null,
+    expectedSigned = null,
+    requireSignedOnly = false,
+    label = "scalar",
+  },
+) {
+  const invalidMatch = (match) =>
+    match.procedure?.address !== procedureAddress ||
+    match.matched_operand === null ||
+    match.matched_scalar === null ||
+    (expectedUnsigned !== null &&
+      match.matched_scalar.unsigned !== expectedUnsigned) ||
+    (expectedSigned !== null && match.matched_scalar.signed !== expectedSigned);
+  const signedAsUint64 =
+    requireSignedOnly && expectedSigned !== null
+      ? BigInt.asUintN(64, BigInt(expectedSigned))
+      : null;
+  if (
+    !observed.complete ||
+    observed.truncated ||
+    observed.searched.scope !== "procedure" ||
+    observed.matches.length === 0 ||
+    observed.matches.some(invalidMatch) ||
+    (requireSignedOnly &&
+      (signedAsUint64 === null ||
+        !observed.matches.some(
+          ({ matched_scalar: scalar }) =>
+            scalar.bit_width < 64 && BigInt(scalar.unsigned) !== signedAsUint64,
+        )))
+  )
+    throw new Error(
+      `Ghidra ${label} instruction search drifted: ${JSON.stringify(observed)}`,
+    );
+}
+
+export function assertProcedureMaskedScalarSearch(
+  observed,
+  { procedureAddress, mask, expectedMasked, expectedUnsigned, expectedAddress },
+) {
+  const maskBits = BigInt(mask);
+  const targetBits = BigInt(expectedMasked) & maskBits;
+  const matchesMasked = (scalar) =>
+    (BigInt(scalar.unsigned) & maskBits) === targetBits ||
+    (BigInt.asUintN(64, BigInt(scalar.signed)) & maskBits) === targetBits;
+  if (
+    !observed.complete ||
+    observed.truncated ||
+    observed.searched.scope !== "procedure" ||
+    observed.matches.length === 0 ||
+    observed.matches.some(
+      (match) =>
+        match.procedure?.address !== procedureAddress ||
+        match.matched_operand === null ||
+        match.matched_scalar === null ||
+        !matchesMasked(match.matched_scalar),
+    ) ||
+    !observed.matches.some(
+      (match) =>
+        match.address === expectedAddress &&
+        match.matched_scalar.unsigned === expectedUnsigned,
+    )
+  )
+    throw new Error(
+      `Ghidra masked scalar instruction search drifted: ${JSON.stringify(observed)}`,
+    );
+}
+
 export function assertDossier(
   dossier,
   {

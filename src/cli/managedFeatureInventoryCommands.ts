@@ -2,7 +2,7 @@ import type { Logger } from "pino";
 
 import { createManagedFeatureInventoryService } from "../composition/managedFeatureInventory.js";
 import { MANAGED_FEATURE_INVENTORY_TOOL_CONTRACTS } from "../contracts/managed/managedFeatureInventoryToolContracts.js";
-import { contractNamed } from "./contractCliDescription.js";
+import { contractNamed, pathWithEvidence } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
@@ -22,9 +22,7 @@ export const registerManagedFeatureInventoryCommands = (
     {
       description:
         "List a managed assembly's enums, enum arguments and GUID literals without loading it",
-      positionals: ["path"],
-      callerPaths: ["path"],
-      evidenceDelivery: true,
+      ...pathWithEvidence,
       fields: { path: { description: "Local managed PE assembly" } },
     },
     deliverWithService(

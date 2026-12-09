@@ -320,3 +320,62 @@ describe("official Hopper proxy tools", () => {
     ).not.toHaveProperty("properties.offset");
   });
 });
+
+it("returns typed Hopper instruction-search unavailability without launching the provider", async () => {
+  const [target] = await createBinarySessionTargets();
+  const config = parseConfig({ HOPPER_LAUNCHER_PATH: process.execPath });
+  if (!config.ok) throw config.error;
+  const provider = new HopperProvider(config.value, silentLogger, {}, "linux");
+  const session = composeBinarySession(
+    new AnalysisProviderRegistry([provider]),
+  );
+  const { client } = await createApplicationMcpHarness({
+    session,
+    serverOptions: { logger: silentLogger },
+    clientIdentity: {
+      name: "hopper-instruction-search-unavailable",
+      version: "1",
+    },
+  });
+  const opened = await client.callTool({
+    name: "open_binary",
+    arguments: { path: target },
+  });
+  expect(opened.isError).not.toBe(true);
+  const result = await client.callTool({
+    name: "search_instructions",
+    arguments: { mnemonic: "cpuid" },
+  });
+  expect(result.isError).toBe(true);
+  expect(parseMcpToolError(result)).toMatchObject({
+    error: {
+      code: "capability_unavailable",
+      details: { provider_id: "hopper", operation: "search_instructions" },
+    },
+  });
+});
+
+it("advertises a strict instruction query that requires a criterion", () => {
+  const contract = OFFICIAL_TOOL_CONTRACTS.find(
+    ({ name }) => name === "search_instructions",
+  );
+  expect(contract?.inputSchema.parse({ scalar: "0x5a827999" })).toEqual({
+    scalar: "0x5a827999",
+    mode: "literal",
+    case_sensitive: false,
+    limit: 100,
+  });
+  expect(contract?.inputSchema.safeParse({ limit: 5 }).success).toBe(false);
+  expect(
+    contract?.inputSchema.safeParse({ mnemonic: "cpuid", ignored: true })
+      .success,
+  ).toBe(false);
+  expect(
+    contract?.inputSchema.safeParse({
+      mnemonic: "^svc$",
+      mode: "regex",
+      procedure: "main",
+      limit: 1000,
+    }).success,
+  ).toBe(true);
+});
