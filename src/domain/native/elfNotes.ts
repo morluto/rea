@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parameterBudgetSchema } from "../parameterBudget.js";
 
 import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
@@ -28,11 +29,13 @@ export const DEFAULT_INSPECT_ELF_NOTE_ENTRIES = 128;
 /** The per-call budgets `inspect_elf_notes` accepts, shared by its schema and refusals. */
 export const ELF_NOTES_READ_BUDGETS: ElfReadBudgets = {
   max_file_bytes: {
+    unit: "bytes",
     minimum: MINIMUM_ELF_READ_FILE_BYTES,
     maximum: MAX_INSPECT_ELF_NOTE_FILE_BYTES,
     default_value: DEFAULT_ELF_READ_FILE_BYTES,
   },
   max_entries: {
+    unit: "count",
     minimum: 1,
     maximum: MAX_INSPECT_ELF_NOTE_ENTRIES,
     default_value: DEFAULT_INSPECT_ELF_NOTE_ENTRIES,
@@ -130,22 +133,14 @@ export const inspectElfNotesInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to an ELF image",
   ),
-  max_file_bytes: z
-    .number()
-    .int()
-    .min(ELF_NOTES_READ_BUDGETS.max_file_bytes.minimum)
-    .max(ELF_NOTES_READ_BUDGETS.max_file_bytes.maximum)
-    .default(ELF_NOTES_READ_BUDGETS.max_file_bytes.default_value)
-    .describe("Maximum stable artifact bytes to read (default 64 MiB)"),
-  max_entries: z
-    .number()
-    .int()
-    .min(ELF_NOTES_READ_BUDGETS.max_entries.minimum)
-    .max(ELF_NOTES_READ_BUDGETS.max_entries.maximum)
-    .default(ELF_NOTES_READ_BUDGETS.max_entries.default_value)
-    .describe(
-      "Maximum note entries to examine across every table; exceeding the budget fails without partial success",
-    ),
+  max_file_bytes: parameterBudgetSchema(
+    ELF_NOTES_READ_BUDGETS.max_file_bytes,
+  ).describe("Maximum stable artifact bytes to read (default 64 MiB)"),
+  max_entries: parameterBudgetSchema(
+    ELF_NOTES_READ_BUDGETS.max_entries,
+  ).describe(
+    "Maximum note entries to examine across every table; exceeding the budget fails without partial success",
+  ),
 });
 
 const gnuAbiTagSchema = z.strictObject({
