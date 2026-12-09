@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { jsonObjectSchema } from "../jsonValue.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
@@ -253,11 +254,7 @@ const noteEntrySchema = z.strictObject({
 
 /** Observed ELF note tables; absence is an empty list, not proof notes never existed. */
 export const elfNotesSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf32", "elf64"]),
   byte_order: z.enum(["little", "big"]),
   machine: uint,

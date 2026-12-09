@@ -1,3 +1,4 @@
+import { fileOffsetRangeLocation } from "./artifactRange.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { FirmwareMmioPort } from "../../ports/binaryDiagnostics/FirmwareMmioPort.js";
@@ -63,11 +64,7 @@ const buildEvidenceObservation = (
       : value.limitations,
     locations: [
       { kind: "artifact-path" as const, path: value.artifact.path },
-      {
-        kind: "file-offset-range" as const,
-        start: value.scan_range.start,
-        end: value.scan_range.end,
-      },
+      fileOffsetRangeLocation(value.scan_range.start, value.scan_range.end),
     ],
   };
 };

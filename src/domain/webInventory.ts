@@ -1,8 +1,6 @@
 import { appendToMapList } from "./appendToMapList.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
-
-import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
-
+import { uniqueSortedBy } from "./canonicalOrdering.js";
 export interface WebInventoryResourceInput {
   readonly url: string;
   readonly origin: string | null;
@@ -57,12 +55,7 @@ export const stableWebResources = (
     ...resource,
     resource_key: resourceKey(resource),
   }));
-  const byKey = new Map(keyed.map((row) => [row.resource_key, row]));
-  return [...byKey.values()].sort(
-    (left, right) =>
-      compareUnicodeCodePoints(left.resource_key, right.resource_key) ||
-      compareUnicodeCodePoints(left.url, right.url),
-  );
+  return uniqueSortedBy(keyed, ({ resource_key }) => resource_key);
 };
 
 /** Index one capture's observations without merging duplicate raw URLs. */

@@ -26,7 +26,7 @@ import {
 } from "../../domain/parseFailureAnalysisError.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
 import {
-  artifactFileSizeConstraint,
+  artifactFileSizeConstraintFor,
   offlineArtifactFailureDialect,
 } from "../../providers/offlineArtifactFailure.js";
 import { inventoryManagedFeatures } from "./ManagedFeatureInventory.js";
@@ -69,13 +69,11 @@ const failureFor = (
             limit,
           });
         },
-        fileSize: (failure) =>
-          artifactFileSizeConstraint(
-            OPERATION,
-            MANAGED_FEATURE_INVENTORY_FORMAT,
-            failure,
-            managedSnapshotLimit(snapshotBytes),
-          ),
+        fileSize: artifactFileSizeConstraintFor(
+          OPERATION,
+          MANAGED_FEATURE_INVENTORY_FORMAT,
+          () => managedSnapshotLimit(snapshotBytes),
+        ),
       }),
     ),
     input.path,

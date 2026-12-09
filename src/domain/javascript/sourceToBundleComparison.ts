@@ -4,6 +4,7 @@ import { absenceClaimable } from "../comparisonSemantics.js";
 import { joinCoverageStatus } from "../coverage.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 
+import { applicationCoverageKnowledge } from "./javascriptApplicationEvidenceSchemas.js";
 import type { ApplicationGraphComparisonSource } from "./javascriptApplicationGraph.js";
 import type { HistoricalSourceGraph } from "../referenceSourceGraph.js";
 import {
@@ -41,7 +42,6 @@ interface ComparisonProjection {
   readonly currentNodes: ReturnType<typeof sourceBearingNodes>;
   readonly index: SourceToBundleCandidateIndex;
   readonly absenceComplete: boolean;
-  readonly factors: CoverageFactors;
 }
 
 interface MappingProjection {
@@ -55,9 +55,6 @@ export const compareSourceToBundle = (
 ): SourceToBundleComparisonResult => {
   const projection = projectComparison(input);
   const mappings = compareMappings(input, projection);
-  const factors = {
-    ...projection.factors,
-  };
   const mappedCurrentIds = new Set(
     mappings.items.flatMap(({ current_node_ids: nodeIds, candidates }) => [
       ...nodeIds,
@@ -84,9 +81,9 @@ export const compareSourceToBundle = (
     summary: comparisonSummary(mappings.items),
     items: mappings.items,
     unmapped_current_node_ids: unmappedCurrentNodeIds,
-    coverage: comparisonCoverage(projection, mappings, factors),
+    coverage: comparisonCoverage(projection, mappings, input),
     evidence_links: [input.application.evidenceId],
-    limitations: comparisonLimitations(factors),
+    limitations: comparisonLimitations(input),
   };
   return sourceToBundleComparisonResultSchema.parse({
     ...semanticResult,
@@ -97,10 +94,8 @@ export const compareSourceToBundle = (
 const projectComparison = (
   input: SourceToBundleComparisonInput,
 ): ComparisonProjection => {
-  const allSources = historicalSourceFiles(input.reference);
-  const allCurrentNodes = sourceBearingNodes(input.application.graph.nodes);
-  const sources = allSources;
-  const currentNodes = allCurrentNodes;
+  const sources = historicalSourceFiles(input.reference);
+  const currentNodes = sourceBearingNodes(input.application.graph.nodes);
   const index = buildSourceToBundleCandidateIndex(currentNodes);
   return {
     sources,
@@ -109,9 +104,6 @@ const projectComparison = (
     absenceComplete:
       input.reference.inventory_state === "complete" &&
       absenceClaimable(input.application.graph.coverage),
-    factors: {
-      input,
-    },
   };
 };
 
@@ -166,11 +158,11 @@ const compareMappings = (
 const comparisonCoverage = (
   projection: ComparisonProjection,
   mappings: MappingProjection,
-  factors: CoverageFactors,
+  input: SourceToBundleComparisonInput,
 ): SourceToBundleComparisonResult["coverage"] => ({
-  status: coverageStatus(factors),
-  reference_inventory_state: factors.input.reference.inventory_state,
-  application_graph_status: factors.input.application.graph.coverage.status,
+  status: coverageStatus(input),
+  reference_inventory_state: input.reference.inventory_state,
+  application_graph_status: input.application.graph.coverage.status,
   retained_source_files: projection.sources.length,
   retained_application_nodes: projection.currentNodes.length,
   candidate_evaluations: mappings.candidateEvaluations,
@@ -349,36 +341,33 @@ const comparisonSummary = (
   return summary;
 };
 
-interface CoverageFactors {
-  readonly input: SourceToBundleComparisonInput;
-}
-
 /** Unknown or unavailable input coverage keeps the comparison unknown. */
 const coverageStatus = (
-  factors: CoverageFactors,
+  input: SourceToBundleComparisonInput,
 ): SourceToBundleComparisonResult["coverage"]["status"] => {
-  const graph = factors.input.application.graph.coverage.status;
-  const status = joinCoverageStatus([
-    factors.input.reference.inventory_state,
-    graph === "unavailable" ? "unknown" : graph,
-  ]);
+  const graph = applicationCoverageKnowledge(
+    input.application.graph.coverage.status,
+  );
+  const status = joinCoverageStatus([input.reference.inventory_state, graph]);
   return status === "complete" ? "complete-within-inputs" : status;
 };
 
-const comparisonLimitations = (factors: CoverageFactors): string[] =>
+const comparisonLimitations = (
+  input: SourceToBundleComparisonInput,
+): string[] =>
   uniqueSorted([
     "Static digest and location signals do not establish runtime behavior, semantic equivalence, or absence of dynamically generated modules.",
-    ...factors.input.reference.limitations,
-    ...factors.input.application.graph.limitations,
-    ...(factors.input.reference.inventory_state === "complete"
+    ...input.reference.limitations,
+    ...input.application.graph.limitations,
+    ...(input.reference.inventory_state === "complete"
       ? []
       : [
-          `Historical source inventory is ${factors.input.reference.inventory_state}; unmatched files remain unknown.`,
+          `Historical source inventory is ${input.reference.inventory_state}; unmatched files remain unknown.`,
         ]),
-    ...(factors.input.application.graph.coverage.status === "complete"
+    ...(input.application.graph.coverage.status === "complete"
       ? []
       : [
-          `Application graph coverage is ${factors.input.application.graph.coverage.status}; unmatched files remain unknown.`,
+          `Application graph coverage is ${input.application.graph.coverage.status}; unmatched files remain unknown.`,
         ]),
   ]);
 

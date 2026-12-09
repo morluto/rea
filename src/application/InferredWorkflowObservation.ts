@@ -1,5 +1,5 @@
-/** Observation fields shared by the managed inference workflows. */
-export const managedInferenceObservation = (result: {
+/** Observation fields shared by inferred workflows that link supporting Evidence. */
+export const inferredWorkflowObservation = (result: {
   readonly limitations: readonly string[];
   readonly evidence_links: readonly string[];
 }) => ({

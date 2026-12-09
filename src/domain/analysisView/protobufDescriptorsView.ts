@@ -1,9 +1,7 @@
 import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { protobufDescriptorsSchema } from "../managed/protobufDescriptors.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import type { AdmittedView } from "./analysisViewShape.js";
-import { createSummaryReportReader } from "./analysisViewParent.js";
+import { createSummaryReportProjector } from "./analysisViewParent.js";
 import { boundedList } from "../boundedList.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
 
@@ -42,68 +40,61 @@ export const protobufDescriptorsSummarySchema = protobufDescriptorsSchema
     limitation_count: count,
   });
 
-const readReport = createSummaryReportReader(
+/** Summarize retained descriptor recovery without reading the assembly again. */
+export const projectProtobufDescriptorsView = createSummaryReportProjector(
   protobufDescriptorsSchema,
   "Protobuf descriptor Evidence supports the summary view.",
+  (parent, view, report) => {
+    const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
+    const listed = boundedList(report.descriptors, SUMMARY_FILES);
+    const missing = boundedList(report.missing_dependencies, SUMMARY_MISSING);
+    const summary = {
+      artifact: report.artifact,
+      coverage: report.coverage,
+      missing_dependencies: missing.items.map((name) => text.clip(name)),
+      missing_dependency_count: report.missing_dependencies.length,
+      files: listed.items.map((descriptor) => ({
+        file: text.clip(descriptor.file),
+        package: text.clip(descriptor.package),
+        source: descriptor.source,
+        message_count: descriptor.message_types.length,
+        service_count: descriptor.services.length,
+        method_count: descriptor.services.reduce(
+          (total, { methods }) => total + methods.length,
+          0,
+        ),
+      })),
+      file_count: report.descriptors.length,
+      descriptor_set:
+        report.descriptor_set === null
+          ? null
+          : {
+              bytes: report.descriptor_set.bytes,
+              sha256: report.descriptor_set.sha256,
+            },
+      rejected_count: report.rejected.length,
+      text_truncated: text.truncated,
+      limitation_count: report.limitations.length,
+    };
+    const required = [
+      ...(listed.omitted > 0
+        ? [
+            `The summary omits ${String(listed.omitted)} of ${String(report.descriptors.length)} files; inspect parent Evidence ${parent.evidenceId} for the rest.`,
+          ]
+        : []),
+      ...(missing.omitted > 0
+        ? [
+            `The summary lists ${String(SUMMARY_MISSING)} of ${String(report.missing_dependencies.length)} missing imports; inspect parent Evidence ${parent.evidenceId} for the rest.`,
+          ]
+        : []),
+      ...text.truncationNotice(parent.evidenceId),
+    ];
+    return artifactSummaryView(parent, view, {
+      operation: "recover_protobuf_descriptors",
+      summary,
+      examined: summary.file_count,
+      reportLimitations: report.limitations,
+      requiredLimitations: required,
+    });
+  },
 );
-
-/** Summarize retained descriptor recovery without reading the assembly again. */
-export const projectProtobufDescriptorsView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const parsed = readReport(parent, admitted);
-  if (!parsed.ok) return parsed;
-  const { view, report } = parsed.value;
-  const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
-  const listed = boundedList(report.descriptors, SUMMARY_FILES);
-  const missing = boundedList(report.missing_dependencies, SUMMARY_MISSING);
-  const summary = {
-    artifact: report.artifact,
-    coverage: report.coverage,
-    missing_dependencies: missing.items.map((name) => text.clip(name)),
-    missing_dependency_count: report.missing_dependencies.length,
-    files: listed.items.map((descriptor) => ({
-      file: text.clip(descriptor.file),
-      package: text.clip(descriptor.package),
-      source: descriptor.source,
-      message_count: descriptor.message_types.length,
-      service_count: descriptor.services.length,
-      method_count: descriptor.services.reduce(
-        (total, { methods }) => total + methods.length,
-        0,
-      ),
-    })),
-    file_count: report.descriptors.length,
-    descriptor_set:
-      report.descriptor_set === null
-        ? null
-        : {
-            bytes: report.descriptor_set.bytes,
-            sha256: report.descriptor_set.sha256,
-          },
-    rejected_count: report.rejected.length,
-    text_truncated: text.truncated,
-    limitation_count: report.limitations.length,
-  };
-  const required = [
-    ...(listed.omitted > 0
-      ? [
-          `The summary omits ${String(listed.omitted)} of ${String(report.descriptors.length)} files; inspect parent Evidence ${parent.evidenceId} for the rest.`,
-        ]
-      : []),
-    ...(missing.omitted > 0
-      ? [
-          `The summary lists ${String(SUMMARY_MISSING)} of ${String(report.missing_dependencies.length)} missing imports; inspect parent Evidence ${parent.evidenceId} for the rest.`,
-        ]
-      : []),
-    ...text.truncationNotice(parent.evidenceId),
-  ];
-  return artifactSummaryView(parent, view, {
-    operation: "recover_protobuf_descriptors",
-    summary,
-    examined: summary.file_count,
-    reportLimitations: report.limitations,
-    requiredLimitations: required,
-  });
-};

@@ -2,11 +2,7 @@ import { z } from "zod";
 import { providerSchema } from "../evidence.js";
 import { fridaSessionStatusSchema } from "../fridaSessionStatus.js";
 import { err, ok } from "../result.js";
-import {
-  createSummaryReportReader,
-  type AnalysisViewParent,
-} from "./analysisViewParent.js";
-import type { AdmittedView } from "./analysisViewShape.js";
+import { createSummaryReportProjector } from "./analysisViewParent.js";
 import {
   boundedViewMessages,
   completeWithinViewCoverage,
@@ -22,56 +18,50 @@ export const fridaSessionStatusViewContext = {
   source_parameters: z.strictObject({ session_id: z.string().uuid() }),
 };
 
-const readFridaSessionStatus = createSummaryReportReader(
+/** Summarize captured facts without interpreting caller-authored message payloads. */
+export const projectFridaSessionStatusView = createSummaryReportProjector(
   fridaSessionStatusSchema,
   "Frida session status supports summary views.",
-);
-
-/** Summarize captured facts without interpreting caller-authored message payloads. */
-export const projectFridaSessionStatusView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const parsed = readFridaSessionStatus(parent, admitted);
-  if (!parsed.ok) return parsed;
-  const { view, report } = parsed.value;
-  const parameters = fridaSessionStatusViewContext.source_parameters.safeParse(
-    parent.parameters,
-  );
-  if (!parameters.success || parameters.data.session_id !== report.session_id)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "parameters", "session_id"],
-          reason: "invalid_value",
-          message:
-            "The Frida status must identify the session selected by its source parameters.",
-        },
-      ]),
-    );
-  const { messages, ...status } = report;
-  return ok({
-    kind: "summary" as const,
-    view,
-    parent_evidence_id: parent.evidenceId,
-    parent_digest: parent.evidenceId.slice(3),
-    parent_operation: "frida_session_status" as const,
-    artifact: null,
-    source_provider: parent.provider ?? null,
-    source_parameters: parameters.data,
-    summary: { ...status, messages_retained: messages.length },
-    coverage: completeWithinViewCoverage(1),
-    limitations: boundedViewMessages(
-      [
-        ...parent.limitations,
-        `Message payloads remain in complete parent Evidence ${parent.evidenceId}; export_evidence_bundle preserves them.`,
+  (parent, view, report) => {
+    const parameters =
+      fridaSessionStatusViewContext.source_parameters.safeParse(
+        parent.parameters,
+      );
+    if (!parameters.success || parameters.data.session_id !== report.session_id)
+      return err(
+        analysisViewInputError([
+          {
+            path: ["source", "parameters", "session_id"],
+            reason: "invalid_value",
+            message:
+              "The Frida status must identify the session selected by its source parameters.",
+          },
+        ]),
+      );
+    const { messages, ...status } = report;
+    return ok({
+      kind: "summary" as const,
+      view,
+      parent_evidence_id: parent.evidenceId,
+      parent_digest: parent.evidenceId.slice(3),
+      parent_operation: "frida_session_status" as const,
+      artifact: null,
+      source_provider: parent.provider ?? null,
+      source_parameters: parameters.data,
+      summary: { ...status, messages_retained: messages.length },
+      coverage: completeWithinViewCoverage(1),
+      limitations: boundedViewMessages(
+        [
+          ...parent.limitations,
+          `Message payloads remain in complete parent Evidence ${parent.evidenceId}; export_evidence_bundle preserves them.`,
+        ],
+        parent.evidenceId,
+        "limitations",
+      ),
+      unknowns: [
+        "This is a captured session observation; querying retained Evidence does not refresh live state or establish target process identity after exit or reuse.",
+        "messages_retained counts queued messages, not all target events. messages_truncated preserves the provider's capture limitation; payload meanings and global event coverage are unknown.",
       ],
-      parent.evidenceId,
-      "limitations",
-    ),
-    unknowns: [
-      "This is a captured session observation; querying retained Evidence does not refresh live state or establish target process identity after exit or reuse.",
-      "messages_retained counts queued messages, not all target events. messages_truncated preserves the provider's capture limitation; payload meanings and global event coverage are unknown.",
-    ],
-  });
-};
+    });
+  },
+);
