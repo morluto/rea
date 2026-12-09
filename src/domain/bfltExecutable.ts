@@ -1,3 +1,4 @@
+import { hexLiteral } from "./hexLiteral.js";
 import { readUint32At } from "./binaryContainer.js";
 import type {
   BfltMetadata,
@@ -77,7 +78,7 @@ export interface BfltExecutable {
 export const hasBfltMagic = (prefix: Uint8Array): boolean =>
   BFLT_MAGIC.every((byte, index) => prefix[index] === byte);
 
-const hex = (value: number): string => `0x${value.toString(16)}`;
+const hex = hexLiteral;
 
 /**
  * Start a decoder that retains the admitted file and parses it on finish.
