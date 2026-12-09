@@ -82,6 +82,12 @@ const unestablishedMapping = (program: MachoProgramInput): string | undefined =>
         ? `${program.engine} loaded the universal container and selected this slice itself`
         : program.reason;
 
+/** Why the slice a program holds is unknown, for a file with several slices. */
+const unestablishedSlice = (program: MachoProgramInput): string =>
+  program.kind === "rea-universal-container"
+    ? `${program.engine} loaded the universal container and selected a slice itself, and REA has not established which slice its program holds`
+    : `${unestablishedMapping(program) ?? "REA did not create this program"}, and REA has not established which slice its program holds`;
+
 /** The encryption state of the analyzed slice could not be established. */
 export const machoEncryptionUnknownLimitation = (reason: string): string =>
   `Encryption status of the analyzed Mach-O slice is unknown: ${reason}. Results may be derived from ciphertext.`;
@@ -129,32 +135,30 @@ export const machoTargetEncryptionLimitations = async (
   const limitations = machoSliceEncryptionLimitations(slice, {
     vmAddresses: false,
   });
-  const selected =
-    slice.status === "encrypted"
-      ? [
-          ...limitations,
-          `${unestablished}; whether its program memory still holds this ciphertext, and at which addresses, is unknown.`,
-        ]
-      : limitations;
   // Only REA's thin image of the selected slice, or a file with one slice,
   // establishes which slice the program holds.
   if (
     facts.slices.length === 1 ||
     program.kind === "rea-thin-image-unverified-base"
   )
-    return selected;
-  const others = facts.slices.filter(
+    return slice.status === "encrypted"
+      ? [
+          ...limitations,
+          `${unestablished}; whether its program memory still holds this ciphertext, and at which addresses, is unknown.`,
+        ]
+      : limitations;
+  // The ranges stay facts about the input file; which slice the engine's
+  // program holds is unknown.
+  const unplain = facts.slices.filter(
     (candidate) =>
-      candidate !== slice &&
-      candidate.status !== "not-encrypted" &&
-      candidate.status !== "absent",
+      candidate.status !== "not-encrypted" && candidate.status !== "absent",
   );
-  return others.length === 0
-    ? selected
+  return unplain.length === 0
+    ? limitations
     : [
-        ...selected,
+        ...limitations,
         machoEncryptionUnknownLimitation(
-          `${unestablished}, and REA has not established which slice its program holds; ${others.map((other) => `the ${sliceName(other)} is ${other.status}`).join(", ")}`,
+          `${unestablishedSlice(program)}; ${unplain.map((candidate) => `the ${sliceName(candidate)} is ${candidate.status}`).join(", ")}`,
         ),
       ];
 };
