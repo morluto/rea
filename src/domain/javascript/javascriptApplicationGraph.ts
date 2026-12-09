@@ -43,9 +43,15 @@ const EDGE_IDENTIFIER_STRATEGY = {
   stability: "relationship-exact" as const,
 };
 
+const canonicalApplicationJson = (value: unknown): string =>
+  canonicalJson(value, "JavaScript Application Graph");
+
+const digestApplicationValue = (value: unknown): string =>
+  digestCanonicalValue(value, "JavaScript Application Graph");
+
 const limitKey = (
   limit: ApplicationGraphEvidence["coverage"]["limits"][number],
-) => canonicalJson(limit, "JavaScript Application Graph");
+) => canonicalApplicationJson(limit);
 
 const normalizeEvidence = (
   evidence: ApplicationGraphEvidence,
@@ -67,10 +73,7 @@ const normalizeIdentity = (
     : identity;
 
 const nodeId = (node: Pick<ApplicationNode, "kind" | "identity">): string =>
-  `jag_node_${digestCanonicalValue(
-    { kind: node.kind, identity: node.identity },
-    "JavaScript Application Graph",
-  )}`;
+  `jag_node_${digestApplicationValue({ kind: node.kind, identity: node.identity })}`;
 
 const observationId = (
   nodeIdentifier: string,
@@ -81,7 +84,7 @@ const observationId = (
 type EdgeSemantic = Omit<ApplicationEdge, "edge_id">;
 
 const edgeId = (edge: EdgeSemantic): string =>
-  `jag_edge_${digestCanonicalValue(edge, "JavaScript Application Graph")}`;
+  `jag_edge_${digestApplicationValue(edge)}`;
 
 /** The issue sink shared by schema refinement and stepwise checking. */
 type GraphIssueContext = Pick<z.RefinementCtx, "addIssue">;
@@ -247,11 +250,8 @@ const checkNode = (
     });
   if (
     node.identity.strategy === "structural-fingerprint" &&
-    canonicalJson(node.identity.basis, "JavaScript Application Graph") !==
-      canonicalJson(
-        uniqueSorted(node.identity.basis),
-        "JavaScript Application Graph",
-      )
+    canonicalApplicationJson(node.identity.basis) !==
+      canonicalApplicationJson(uniqueSorted(node.identity.basis))
   )
     context.addIssue({
       code: "custom",
@@ -424,10 +424,7 @@ const checkGraphInvariants = (
 ): void => {
   checkGraphContent(graph, context);
   const { graph_id: identifier, ...semantic } = graph;
-  if (
-    identifier !==
-    `jag_${digestCanonicalValue(semantic, "JavaScript Application Graph")}`
-  )
+  if (identifier !== `jag_${digestApplicationValue(semantic)}`)
     context.addIssue({
       code: "custom",
       message: "Graph identifier does not match its semantic content",
@@ -561,7 +558,7 @@ export const createJavaScriptApplicationGraph = (
   const content = javascriptApplicationGraphContentSchema.parse(semantic);
   return {
     ...content,
-    graph_id: `jag_${digestCanonicalValue(content, "JavaScript Application Graph")}`,
+    graph_id: `jag_${digestApplicationValue(content)}`,
   };
 };
 
@@ -674,15 +671,8 @@ export const parseJavaScriptApplicationGraph = (
 /** Compute the byte-stable SHA-256 commitment of a verified graph. */
 export const computeJavaScriptApplicationGraphSha256 = (
   input: unknown,
-): string =>
-  digestCanonicalValue(
-    parseJavaScriptApplicationGraph(input),
-    "JavaScript Application Graph",
-  );
+): string => digestApplicationValue(parseJavaScriptApplicationGraph(input));
 
 /** Serialize a verified graph as RFC 8785 canonical JSON. */
 export const serializeJavaScriptApplicationGraph = (input: unknown): string =>
-  canonicalJson(
-    parseJavaScriptApplicationGraph(input),
-    "JavaScript Application Graph",
-  );
+  canonicalApplicationJson(parseJavaScriptApplicationGraph(input));
