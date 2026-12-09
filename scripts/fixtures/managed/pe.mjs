@@ -66,6 +66,22 @@ import { Buffer } from "node:buffer";
  */
 /** A method whose metadata row has an RVA. @typedef {ManagedPeFixtureMethod & { readonly rva: number }} PlacedFixtureMethod */
 
+/** A 12-byte fat method header followed by the supplied IL bytes.
+ * @param {Buffer} il
+ * @param {{ headerFlags?: number, maxStack?: number, localVarSigToken?: number }} [options]
+ */
+export const fatMethodBody = (
+  il,
+  { headerFlags = 0x3003, maxStack = 8, localVarSigToken = 0 } = {},
+) => {
+  const header = Buffer.alloc(12);
+  header.writeUInt16LE(headerFlags, 0);
+  header.writeUInt16LE(maxStack, 2);
+  header.writeUInt32LE(il.length, 4);
+  header.writeUInt32LE(localVarSigToken, 8);
+  return Buffer.concat([header, il]);
+};
+
 const textEncoder = new TextEncoder();
 
 const DEFAULT_MVID = Buffer.from([
