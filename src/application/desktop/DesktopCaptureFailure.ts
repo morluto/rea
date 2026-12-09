@@ -1,4 +1,5 @@
 import type { ProviderProcessInspectionCleanup } from "../../process/ProviderProcess.js";
+import { toolSetupRemediation } from "../../domain/toolSetupRemediation.js";
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
@@ -242,7 +243,10 @@ export const projectFailure = (
       ? unavailable(
           "executable_missing",
           cause.message,
-          "Install x11-utils, or set REA_XPROP_COMMAND to an xprop executable.",
+          toolSetupRemediation(
+            "xprop",
+            "Install x11-utils, or set REA_XPROP_COMMAND to an xprop executable.",
+          ),
         )
       : cause,
     signal,

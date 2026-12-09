@@ -10,8 +10,8 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
 import { runProviderAnalysis } from "../../../src/application/DirectAnalysis.js";
+import { createArtifactBinarySession } from "../../../src/composition/artifactSession.js";
 import {
-  createArtifactBinarySession,
   createBinarySession,
   createManagedBinarySession,
   createNativeBinarySession,

@@ -8,11 +8,6 @@ import type { JsonValue } from "../domain/jsonValue.js";
 // that the schema and descriptions do not already state; agents pass Evidence
 // they received rather than composing it.
 
-interface RetainedProjection {
-  readonly value: JsonValue;
-  readonly embedsEvidence: boolean;
-}
-
 /** The Evidence identifier of a complete Evidence record, or undefined. */
 const evidenceRecordId = (value: {
   readonly [key: string]: JsonValue;
@@ -24,31 +19,22 @@ const evidenceRecordId = (value: {
     : undefined;
 
 /** Replace each embedded complete Evidence record with its exact retained reference. */
-const referenceEmbeddedEvidence = (value: JsonValue): RetainedProjection => {
-  if (Array.isArray(value)) {
-    const items = value.map(referenceEmbeddedEvidence);
-    return {
-      value: items.map((item) => item.value),
-      embedsEvidence: items.some((item) => item.embedsEvidence),
-    };
-  }
-  if (value === null || typeof value !== "object")
-    return { value, embedsEvidence: false };
-  const evidenceId = evidenceRecordId(value);
-  if (evidenceId !== undefined)
-    return {
-      value: { kind: "retained-evidence", evidence_id: evidenceId },
-      embedsEvidence: true,
-    };
-  const entries = Object.entries(value).map(
-    ([key, child]) => [key, referenceEmbeddedEvidence(child)] as const,
-  );
-  return {
-    value: Object.fromEntries(
-      entries.map(([key, child]) => [key, child.value]),
-    ),
-    embedsEvidence: entries.some(([, child]) => child.embedsEvidence),
+const referenceEmbeddedEvidence = (value: JsonValue) => {
+  let embedsEvidence = false;
+  const visit = (child: JsonValue): JsonValue => {
+    if (Array.isArray(child)) return child.map(visit);
+    if (child === null || typeof child !== "object") return child;
+    const evidenceId = evidenceRecordId(child);
+    if (evidenceId !== undefined) {
+      embedsEvidence = true;
+      return { kind: "retained-evidence", evidence_id: evidenceId };
+    }
+    return Object.fromEntries(
+      Object.entries(child).map(([key, entry]) => [key, visit(entry)]),
+    );
   };
+  const projected = visit(value);
+  return { value: projected, embedsEvidence };
 };
 
 /**

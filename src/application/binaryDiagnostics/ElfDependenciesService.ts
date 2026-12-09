@@ -1,12 +1,10 @@
-import { isAbsolute } from "node:path";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfDependenciesPort } from "../../ports/binaryDiagnostics/ElfDependenciesPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import {
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
+import type { Evidence } from "../../domain/evidence.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 import {
   elfDependenciesSchema,
   inspectElfDependenciesInputSchema,
@@ -46,16 +44,6 @@ export class ElfDependenciesService {
       options?.signal,
     );
     if (!input.ok) return input;
-    if (!isAbsolute(input.value.path))
-      return err(
-        new AnalysisInputError(OPERATION, undefined, [
-          {
-            path: ["path"],
-            reason: "invalid_format",
-            message: "Expected an absolute filesystem path on this host.",
-          },
-        ]),
-      );
     const parameters = callerAnalysisParameters(rawInput)(input.value);
     const result = await this.provider.inspect(input.value, options);
     const source = result.ok ? result.value : result.error.partialObservation;
@@ -79,28 +67,15 @@ export class ElfDependenciesService {
     const architecture = BINARY_ARCHITECTURES.find(
       (supported) => supported === mapped,
     );
-    const evidence = createEvidence(
-      {
-        path: value.artifact.path,
-        format: "elf",
-        sha256: value.artifact.sha256,
-        ...(architecture === undefined ? {} : { architecture }),
-      },
+    const evidence = observedFileEvidence(
+      value,
       this.provider.identity,
+      OPERATION,
+      parameters,
+      rangesOf(value).map(artifactRangeLocation),
       {
-        operation: OPERATION,
-        parameters,
-        result: value,
-        confidence: "observed",
-        limitations: value.limitations,
-        locations: [
-          { kind: "artifact-path", path: value.artifact.path },
-          ...rangesOf(value).map((range) => ({
-            kind: "file-offset-range" as const,
-            start: range.offset,
-            end: range.offset + range.bytes,
-          })),
-        ],
+        format: "elf",
+        ...(architecture === undefined ? {} : { architecture }),
       },
     );
     if (!result.ok) {
@@ -111,21 +86,13 @@ export class ElfDependenciesService {
   }
 }
 
-const rangesOf = (
-  report: ElfDependencies,
-): { offset: number; bytes: number }[] => {
-  const found: { offset: number; bytes: number }[] = [];
-  const add = (
-    range: { offset: number; bytes: number } | null | undefined,
-  ): void => {
-    if (range !== null && range !== undefined) found.push(range);
-  };
-  add(report.interpreter.location);
-  add(report.dynamic.location);
-  add(report.version_requirements.location);
-  add(report.version_definitions.location);
-  return found;
-};
+const rangesOf = (report: ElfDependencies) =>
+  [
+    report.interpreter.location,
+    report.dynamic.location,
+    report.version_requirements.location,
+    report.version_definitions.location,
+  ].filter((range) => range !== null && range !== undefined);
 
 const validReport = (
   report: ElfDependencies,
@@ -138,9 +105,5 @@ const validReport = (
     report.coverage.examined_versions > input.max_versions
   )
     return false;
-  const fileBytes = report.artifact.bytes;
-  return rangesOf(report).every(
-    (range) =>
-      range.bytes <= fileBytes && range.offset <= fileBytes - range.bytes,
-  );
+  return rangesOf(report).every(insideArtifact(report.artifact.bytes));
 };

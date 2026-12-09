@@ -18,7 +18,9 @@ import {
 /**
  * ISO 9660 (ECMA-119) directory records and the bounds shared with the
  * volume descriptor parser. Both-endian fields are decoded from both halves
- * and must agree. Rock Ridge (SUSP) system-use fields are not decoded.
+ * and must agree, except a directory record's data length, whose
+ * little-endian half is used and whose disagreeing big-endian copy is kept.
+ * Rock Ridge (SUSP) system-use fields are not decoded.
  */
 export const ISO9660_FORMAT = "iso9660";
 export const ISO9660_SECTOR_BYTES = 2048;
@@ -48,50 +50,41 @@ type Iso9660LimitSpec = LimitRef & {
   readonly unit: "bytes" | "count";
 };
 
-/** Descriptors read before the set terminator; real images use a handful. */
-const DESCRIPTOR_LIMIT: Iso9660LimitSpec = {
-  name: "ISO 9660 volume descriptor count",
-  parameter: "artifact_limits.iso9660.descriptor_count",
-  maximum: DEFAULT_ISO9660_READER_LIMITS.descriptor_count,
-  unit: "count",
-};
-const DEPTH_LIMIT: Iso9660LimitSpec = {
-  name: "ISO 9660 directory depth",
-  parameter: "artifact_limits.iso9660.directory_depth",
-  maximum: DEFAULT_ISO9660_READER_LIMITS.directory_depth,
-  unit: "count",
-};
-const RECORD_LIMIT: Iso9660LimitSpec = {
-  name: "ISO 9660 directory record count",
-  parameter: "artifact_limits.iso9660.record_count",
-  maximum: DEFAULT_ISO9660_READER_LIMITS.record_count,
-  unit: "count",
-};
-/** Directory extents are read whole; their sum bounds retained record bytes. */
-const DIRECTORY_BYTES_LIMIT: Iso9660LimitSpec = {
-  name: "ISO 9660 directory extent bytes",
-  parameter: "artifact_limits.iso9660.directory_bytes",
-  maximum: DEFAULT_ISO9660_READER_LIMITS.directory_bytes,
-  unit: "bytes",
-};
-
-/**
- * Every entry retains its full path and source path, so a deep tree of short
- * records expands far past its directory bytes; the UTF-8 sum is bounded.
- */
-const PATH_BYTES_LIMIT: Iso9660LimitSpec = {
-  name: "ISO 9660 expanded path bytes",
-  parameter: "artifact_limits.iso9660.path_bytes",
-  maximum: DEFAULT_ISO9660_READER_LIMITS.path_bytes,
-  unit: "bytes",
-};
+const limitSpec = (
+  field: keyof typeof DEFAULT_ISO9660_READER_LIMITS,
+  name: string,
+  unit: Iso9660LimitSpec["unit"],
+): Iso9660LimitSpec => ({
+  name,
+  parameter: `artifact_limits.iso9660.${field}`,
+  maximum: DEFAULT_ISO9660_READER_LIMITS[field],
+  unit,
+});
 
 export const ISO9660_LIMITS = {
-  descriptors: DESCRIPTOR_LIMIT,
-  depth: DEPTH_LIMIT,
-  records: RECORD_LIMIT,
-  directoryBytes: DIRECTORY_BYTES_LIMIT,
-  pathBytes: PATH_BYTES_LIMIT,
+  /** Descriptors read before the set terminator; real images use a handful. */
+  descriptors: limitSpec(
+    "descriptor_count",
+    "ISO 9660 volume descriptor count",
+    "count",
+  ),
+  depth: limitSpec("directory_depth", "ISO 9660 directory depth", "count"),
+  records: limitSpec(
+    "record_count",
+    "ISO 9660 directory record count",
+    "count",
+  ),
+  /** Directory extents are read whole; their sum bounds retained record bytes. */
+  directoryBytes: limitSpec(
+    "directory_bytes",
+    "ISO 9660 directory extent bytes",
+    "bytes",
+  ),
+  /**
+   * Every entry retains its full path and source path, so a deep tree of short
+   * records expands far past its directory bytes; the UTF-8 sum is bounded.
+   */
+  pathBytes: limitSpec("path_bytes", "ISO 9660 expanded path bytes", "bytes"),
 } as const;
 
 /**
@@ -109,7 +102,15 @@ export interface Iso9660DirectoryRecord {
   readonly offset: number;
   readonly extendedAttributeLength: number;
   readonly extentLocation: number;
+  /** The little-endian half of the both-endian data length. */
   readonly dataLength: number;
+  /**
+   * The big-endian copy of the data length when it disagrees with
+   * `dataLength`, otherwise null. Linux isofs, libarchive and pycdlib read
+   * only the little-endian half, because mastering programs have written
+   * images whose big-endian copy is wrong.
+   */
+  readonly dataLengthBigEndian: number | null;
   readonly recordingDate: string | null;
   readonly flags: number;
   readonly fileUnitSize: number;
@@ -159,7 +160,27 @@ export const iso9660LimitFailure = (
     { name: limit.name, maximum, required },
   );
 
-/** Read a both-endian field: a little-endian half, then a big-endian copy. */
+/** A both-endian field: its little-endian half, then its big-endian copy. */
+const bothEndianHalves = (
+  bytes: Buffer,
+  at: number,
+  width: 2 | 4,
+): { readonly value: number; readonly copy: number } => {
+  const little = new BinaryReader(bytes, true, ISO9660_FORMAT);
+  const big = new BinaryReader(bytes, false, ISO9660_FORMAT);
+  return width === 4
+    ? { value: little.u32(at), copy: big.u32(at + width) }
+    : { value: little.u16(at), copy: big.u16(at + width) };
+};
+
+/** The failure for a both-endian field at `offset` whose halves must agree. */
+export const iso9660HalvesDisagree = (
+  offset: number,
+  field: string,
+): ParseFailureError<"malformed"> =>
+  iso9660Malformed(`both-endian ${field} halves disagree`, offset, field);
+
+/** Read a both-endian field whose halves must agree. */
 const readBothEndian = (
   bytes: Buffer,
   at: number,
@@ -167,16 +188,8 @@ const readBothEndian = (
   base: number,
   field: string,
 ): number => {
-  const little = new BinaryReader(bytes, true, ISO9660_FORMAT);
-  const big = new BinaryReader(bytes, false, ISO9660_FORMAT);
-  const value = width === 4 ? little.u32(at) : little.u16(at);
-  const copy = width === 4 ? big.u32(at + width) : big.u16(at + width);
-  if (value !== copy)
-    throw iso9660Malformed(
-      `both-endian ${field} halves disagree`,
-      base + at,
-      field,
-    );
+  const { value, copy } = bothEndianHalves(bytes, at, width);
+  if (value !== copy) throw iso9660HalvesDisagree(base + at, field);
   return value;
 };
 
@@ -227,7 +240,9 @@ export const iso9660DirectoryRecordAt = (
       "length",
     );
   const identifierLength = fixedExtent?.identifierLength ?? bytes[at + 32] ?? 0;
-  // An even-length identifier is followed by one zero padding byte.
+  // An even-length identifier is followed by one padding byte. Its value is
+  // not checked: some discs store a nonzero byte there, and Linux isofs,
+  // libarchive, pycdlib and 7-Zip step over it.
   const padded = identifierLength % 2 === 0;
   const identifierEnd =
     at + ISO9660_DIRECTORY_RECORD_HEADER_BYTES + identifierLength;
@@ -236,12 +251,6 @@ export const iso9660DirectoryRecordAt = (
       `directory record identifier length ${String(identifierLength)} does not fit its record`,
       base + at + 32,
       "identifier_length",
-    );
-  if (padded && bytes[identifierEnd] !== 0)
-    throw iso9660Malformed(
-      "directory record padding byte after an even-length identifier is not zero",
-      base + identifierEnd,
-      "padding_field",
     );
   if (length % 2 !== 0)
     throw iso9660Malformed(
@@ -296,11 +305,14 @@ export const iso9660DirectoryRecordAt = (
       base + at + 1,
       "extended_attribute_length",
     );
+  const dataLength = bothEndianHalves(bytes, at + 10, 4);
   return {
     offset: base + at,
     extendedAttributeLength,
     extentLocation: readBothEndian32(bytes, at + 2, base, "extent_location"),
-    dataLength: readBothEndian32(bytes, at + 10, base, "data_length"),
+    dataLength: dataLength.value,
+    dataLengthBigEndian:
+      dataLength.copy === dataLength.value ? null : dataLength.copy,
     recordingDate: decodeIso9660RecordDate(bytes, at + 18),
     flags,
     fileUnitSize,

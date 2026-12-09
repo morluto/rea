@@ -1,3 +1,6 @@
+import type { kubernetesAuditLogMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
+import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
+import { AuditLogLines, auditLogFileSizeLimit } from "./auditLogLines.js";
 import { ok, err, type Result } from "../result.js";
 import { z } from "zod";
 import { Budget } from "../budget.js";
@@ -7,6 +10,7 @@ import {
 } from "../artifactReaderLimits.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { isRecord } from "../../kernel/isRecord.js";
+import { detachText } from "../../kernel/detachText.js";
 import { ellipsisExcerpt } from "../excerpt.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import {
@@ -41,85 +45,15 @@ const AUDIT_VERSIONS: readonly string[] = [
   "audit.k8s.io/v1beta1",
 ];
 
-export interface KubernetesAuditDiagnostic {
-  /** 1-based source line, as counted by the reader. */
-  readonly line: number;
-  readonly reason: string;
-  /** Bounded excerpt of the offending text, never the whole line. */
-  readonly excerpt: string;
-}
-
-export interface KubernetesAuditStageRecord {
-  readonly stage: KubernetesAuditStage;
-  readonly line: number;
-  /**
-   * `requestReceivedTimestamp` as epoch milliseconds, or null when the event
-   * omitted it or it did not parse. A stage line carries the same instant.
-   */
-  readonly request_received_timestamp: number | null;
-  readonly response_code: number | null;
-}
-
-export interface KubernetesAuditEventSummary {
-  /** `auditID`, the identifier the stages of one request share. */
-  readonly audit_id: string;
-  readonly request_uri: string | null;
-  readonly verb: string | null;
-  readonly username: string | null;
-  readonly user_groups: readonly string[] | null;
-  readonly source_ips: readonly string[] | null;
-  readonly user_agent: string | null;
-  /** `objectRef.resource`, `namespace` and `name`; each null when unstated. */
-  readonly resource: string | null;
-  readonly namespace: string | null;
-  readonly object_name: string | null;
-  /** First understood `responseStatus.code`; individual values are on stages. */
-  readonly response_code: number | null;
-  /** Source line of `response_code`, even if that stage record was omitted. */
-  readonly response_code_line: number | null;
-  readonly stages: readonly KubernetesAuditStageRecord[];
-  readonly omitted_stage_lines: number;
-  /** One or more optional request fields did not fit the sample budget. */
-  readonly request_fields_omitted: boolean;
-  /** The tokenizer stopped inside this request, so later fields were not read. */
-  readonly depth_limited: boolean;
-  /**
-   * True when the event names an API version this reader does not model. Its
-   * `auditID` and stage are still joined, but no field of it is interpreted.
-   */
-  readonly unsupported_version: boolean;
-}
-
-export interface KubernetesAuditEventCount {
-  readonly label: string;
-  readonly count: number;
-}
-
-interface KubernetesAuditLines {
-  readonly kind: "kubernetes-audit-log";
-  readonly line_count: number;
-  readonly event_count: number;
-  readonly oversized_line_count: number;
-  readonly line_bytes_limit: number;
-  readonly malformed_line_count: number;
-  readonly malformed_lines: readonly KubernetesAuditDiagnostic[];
-  readonly omitted_malformed_lines: number;
-  /** Sampled requests with no recorded ResponseComplete or Panic. */
-  readonly sample_missing_terminal_stage_count: number;
-  /** Extra lines that repeat a stage for a sampled auditID. */
-  readonly sample_duplicate_stage_line_count: number;
-  readonly stage_counts: readonly KubernetesAuditEventCount[];
-  readonly verb_counts: readonly KubernetesAuditEventCount[];
-  /** Lines whose understood verbs were outside the retained labels. */
-  readonly unlisted_verb_line_count: number;
-  readonly events: readonly KubernetesAuditEventSummary[];
-  /** Valid event lines whose auditID was outside the request sample. */
-  readonly unsampled_event_line_count: number;
-  /** Lines whose ignored body exceeded the tokenizer's container depth. */
-  readonly depth_limited_line_count: number;
-  /** Bytes after the last newline, which no line boundary ended. */
-  readonly trailing_bytes: number;
-}
+type KubernetesAuditLines = ReadonlySchemaOutput<
+  typeof kubernetesAuditLogMetadataSchema
+>;
+export type KubernetesAuditDiagnostic =
+  KubernetesAuditLines["malformed_lines"][number];
+export type KubernetesAuditEventSummary =
+  KubernetesAuditLines["events"][number];
+export type KubernetesAuditStageRecord =
+  KubernetesAuditEventSummary["stages"][number];
 
 export interface KubernetesAuditInventory {
   readonly metadata: KubernetesAuditLines;
@@ -139,10 +73,6 @@ const stringArrayOrNull = (value: unknown): readonly string[] | null =>
   value.every((entry): entry is string => typeof entry === "string")
     ? value
     : null;
-
-/** Detach text from the potentially much larger JSON source string. */
-const detachedText = (value: string): string =>
-  Buffer.from(value, "utf16le").toString("utf16le");
 
 /** Charge UTF-16 storage plus an allowance for a string and its reference. */
 const retainedTextBytes = (value: string): number => 2 * value.length + 32;
@@ -210,9 +140,7 @@ const summarizeEvent = (
   };
   const text = (value: unknown): string | null => {
     const valid = stringOrNull(value);
-    return valid !== null && reserve(retainedTextBytes(valid))
-      ? detachedText(valid)
-      : null;
+    return valid !== null && reserve(retainedTextBytes(valid)) ? valid : null;
   };
   const list = (value: unknown): readonly string[] | null => {
     const valid = stringArrayOrNull(value);
@@ -221,7 +149,7 @@ const summarizeEvent = (
       (total, item) => total + retainedTextBytes(item),
       0,
     );
-    return reserve(bytes) ? valid.map(detachedText) : null;
+    return reserve(bytes) ? valid.slice() : null;
   };
   return {
     audit_id: auditId,
@@ -273,13 +201,8 @@ const retainStage = (
  * `auditID`. Each line remains an event in its own right, so a request whose
  * stages were written out of order is reported rather than reordered.
  */
-class KubernetesAuditScanner {
-  #pending: Buffer[] = [];
-  // not-an-allowance: bytes of the line being assembled, bounded by a fixed line ceiling rather than charged from a resource budget.
-  #pendingBytes = 0;
-  #lineNumber = 0;
+class KubernetesAuditScanner extends AuditLogLines {
   #recordCount = 0;
-  #trailingBytes = 0;
   #malformedCount = 0;
   #oversizedLineCount = 0;
   #largestSkippedLineBytes = 0;
@@ -295,32 +218,14 @@ class KubernetesAuditScanner {
   #unsupportedVersionLineCount = 0;
   #depthLimitedLines = 0;
 
-  constructor(private readonly maxLineBytes: number) {}
-
-  write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
-    const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-    let start = 0;
-    for (let index = 0; index < chunk.length; index += 1) {
-      if (chunk[index] !== 0x0a) continue;
-      this.#acceptSegment(bytes.subarray(start, index));
-      this.#finishLine();
-      start = index + 1;
-    }
-    if (start < bytes.length) this.#acceptSegment(bytes.subarray(start));
-    return ok(undefined);
-  }
-
   finish(): Result<KubernetesAuditInventory, RegionDecodeFailure> {
-    if (this.#pendingBytes > 0) {
-      this.#trailingBytes = this.#pendingBytes;
-      this.#finishLine();
-    }
-    if (this.#lineNumber === 0)
+    this.finishPendingLine();
+    if (this.lineNumber === 0)
       return err(failure("file holds no Kubernetes audit records"));
     if (this.#recordCount === 0 && this.#oversizedLineCount === 0)
       return err(
         failure(
-          `${String(this.#lineNumber)} line(s) were read but none is a Kubernetes audit event`,
+          `${String(this.lineNumber)} line(s) were read but none is a Kubernetes audit event`,
         ),
       );
     const sampleWithoutTerminalStage = [...this.#sample.values()].filter(
@@ -331,7 +236,7 @@ class KubernetesAuditScanner {
     return ok({
       metadata: {
         kind: "kubernetes-audit-log",
-        line_count: this.#lineNumber,
+        line_count: this.lineNumber,
         event_count: this.#recordCount,
         oversized_line_count: this.#oversizedLineCount,
         line_bytes_limit: this.maxLineBytes,
@@ -353,7 +258,7 @@ class KubernetesAuditScanner {
         events,
         unsampled_event_line_count: this.#unsampledEventLines,
         depth_limited_line_count: this.#depthLimitedLines,
-        trailing_bytes: this.#trailingBytes,
+        trailing_bytes: this.trailingBytes,
       },
       limitations: this.#limitations(events, sampleWithoutTerminalStage),
     });
@@ -412,33 +317,15 @@ class KubernetesAuditScanner {
     return limitations;
   }
 
-  #acceptSegment(segment: Buffer): void {
-    this.#pendingBytes += segment.length;
-    if (this.#pendingBytes > this.maxLineBytes) {
-      this.#pending.length = 0;
-      return;
-    }
-    if (segment.length > 0) this.#pending.push(Buffer.from(segment));
+  protected override skipOversizedLine(length: number): void {
+    this.#oversizedLineCount += 1;
+    this.#largestSkippedLineBytes = Math.max(
+      this.#largestSkippedLineBytes,
+      length,
+    );
   }
 
-  #finishLine(): void {
-    this.#lineNumber += 1;
-    const lineLength = this.#pendingBytes;
-    this.#pendingBytes = 0;
-    if (lineLength > this.maxLineBytes) {
-      this.#oversizedLineCount += 1;
-      this.#largestSkippedLineBytes = Math.max(
-        this.#largestSkippedLineBytes,
-        lineLength,
-      );
-      return;
-    }
-    const lineBytes = Buffer.concat(this.#pending, lineLength);
-    this.#pending.length = 0;
-    this.#acceptLine(lineBytes);
-  }
-
-  #acceptLine(lineBytes: Buffer): void {
+  protected override acceptLine(lineBytes: Buffer): void {
     const decoded = decodeUtf8PreservingBomOrNull(lineBytes);
     if (decoded === null) {
       this.#diagnose(
@@ -495,7 +382,7 @@ class KubernetesAuditScanner {
       this.#unlistedVerbLines += 1;
       return;
     }
-    this.#verbCounts.set(detachedText(verb), 1);
+    this.#verbCounts.set(verb, 1);
   }
 
   #record(
@@ -530,18 +417,17 @@ class KubernetesAuditScanner {
     }
     const stageRecord: KubernetesAuditStageRecord = {
       stage,
-      line: this.#lineNumber,
+      line: this.lineNumber,
       request_received_timestamp: suppressFields
         ? null
         : parseTimestamp(event.requestReceivedTimestamp),
       response_code: suppressFields ? null : responseCode(event),
     };
     if (sampled === undefined) {
-      const key = detachedText(auditId);
-      this.#sample.set(key, {
+      this.#sample.set(auditId, {
         summary: summarizeEvent(
           suppressFields ? undefined : event,
-          key,
+          auditId,
           stageRecord,
           unsupported,
           this.#sampleFields,
@@ -549,7 +435,7 @@ class KubernetesAuditScanner {
         seenStages: new Set([stage]),
         fieldsRecorded: !suppressFields,
       });
-      const created = this.#sample.get(key);
+      const created = this.#sample.get(auditId);
       if (created !== undefined && (depthLimited || budgetOmitted))
         created.summary = {
           ...created.summary,
@@ -610,9 +496,9 @@ class KubernetesAuditScanner {
     this.#malformedCount += 1;
     if (this.#malformed.length < KUBERNETES_AUDIT_INLINE_DIAGNOSTIC_LIMIT)
       this.#malformed.push({
-        line: this.#lineNumber,
+        line: this.lineNumber,
         reason,
-        excerpt: detachedText(excerptOf(text)),
+        excerpt: detachText(excerptOf(text)),
       });
   }
 }
@@ -621,12 +507,5 @@ export const createKubernetesAuditLogDecoder = (
   fileBytes: number,
   maxLineBytes = DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS.line_bytes,
 ): Result<RegionDecoder<KubernetesAuditInventory>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= KUBERNETES_AUDIT_LOG_MAX_FILE_BYTES
-    ? ok(new KubernetesAuditScanner(maxLineBytes))
-    : err({
-        kind: "limit",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(KUBERNETES_AUDIT_LOG_MAX_FILE_BYTES)}-byte (4 GiB) ceiling`,
-        boundary: "file-size",
-      });
+  auditLogFileSizeLimit(fileBytes, KUBERNETES_AUDIT_LOG_MAX_FILE_BYTES) ??
+  ok(new KubernetesAuditScanner(maxLineBytes));

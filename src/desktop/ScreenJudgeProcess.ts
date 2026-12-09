@@ -16,6 +16,7 @@ import {
   OwnedCommandFailure,
   runOwnedCommand,
 } from "../process/OwnedCommand.js";
+import { readCompletedCommandAnswer } from "../process/readCompletedCommandAnswer.js";
 import { agentEnvInterpreter } from "./AgentEnvComputerHelper.js";
 import { AGENTENV_PROVIDER } from "./AgentEnvProviderIdentity.js";
 import type { ComputerRelease } from "../domain/desktop/computerRelease.js";
@@ -27,6 +28,17 @@ const answerSchema = z.object({
   result: z.boolean(),
   description: z.string(),
 });
+
+const readJudgeAnswer = (stdout: string): Awaited<ReturnType<ScreenJudge>> => {
+  const answer = answerSchema.parse(
+    JSON.parse(stdout.trim().split("\n").at(-1) ?? ""),
+  );
+  return {
+    id: answer.id,
+    passed: answer.result,
+    description: answer.description,
+  };
+};
 
 /** A failure whose cleanup completes when its owner's lease is released. */
 interface Retained {
@@ -42,36 +54,6 @@ const retained = (
   const lease = AnalysisCleanupLease.forCloseOwner(owner, "screen-judge");
   lease.bindCleanupError(failure);
   return { lease, failure };
-};
-
-/** A complete answer remains evidence even when subsequent process cleanup fails. */
-const completedAnswer = (
-  cause: unknown,
-): Awaited<ReturnType<ScreenJudge>> | undefined => {
-  if (
-    !(cause instanceof OwnedCommandFailure) ||
-    cause.collectionFailure ||
-    cause.snapshot?.exitCode !== 0 ||
-    cause.snapshot.outputIncomplete === true
-  )
-    return undefined;
-  const stdout = cause.snapshot.stdout;
-  if (stdout.invalidUtf8 || stdout.bytes !== stdout.observedBytes)
-    return undefined;
-  try {
-    const answer = answerSchema.safeParse(
-      JSON.parse(stdout.text.trim().split("\n").at(-1) ?? ""),
-    );
-    return answer.success
-      ? {
-          id: answer.data.id,
-          passed: answer.data.result,
-          description: answer.data.description,
-        }
-      : undefined;
-  } catch {
-    return undefined;
-  }
 };
 
 /** Own the judge, its descendants and the screenshot until cleanup is confirmed. */
@@ -120,14 +102,7 @@ export class ScreenJudgeProcess {
         { timeoutMs: JUDGE_TIMEOUT_MS, diagnosticBytes: 1024 * 1024 },
         { signal },
       );
-      const answer = answerSchema.parse(
-        JSON.parse(snapshot.stdout.text.trim().split("\n").at(-1) ?? ""),
-      );
-      outcome = {
-        id: answer.id,
-        passed: answer.result,
-        description: answer.description,
-      };
+      outcome = readJudgeAnswer(snapshot.stdout.text);
     } catch (cause: unknown) {
       primary = { cause };
       const cleanup = this.#retainProcessFailure(folder, cause);
@@ -151,7 +126,7 @@ export class ScreenJudgeProcess {
                   },
                 ),
         };
-        const completed = completedAnswer(cause);
+        const completed = readCompletedCommandAnswer(cause, readJudgeAnswer);
         if (completed !== undefined && primary.cause instanceof AnalysisError)
           primary.cause.retainDiagnostics({
             completed_judge_result: completed,
@@ -202,7 +177,7 @@ export class ScreenJudgeProcess {
   ): ProviderCleanupError | undefined {
     const owner = new RetainedCommandCleanup(folder, cause);
     if (!owner.hasPendingCommandResources) return undefined;
-    const completed = completedAnswer(cause);
+    const completed = readCompletedCommandAnswer(cause, readJudgeAnswer);
     const original =
       cause instanceof OwnedCommandFailure && cause.reason === "cancelled"
         ? cancelledBy(
