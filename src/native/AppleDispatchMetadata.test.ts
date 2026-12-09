@@ -3528,6 +3528,21 @@ describe("Objective-C category class property applicability", () => {
     });
   });
 
+  it("leaves the field's presence unknown when the image info's header and segment name different bytes", () => {
+    const bytes = categoryImage(0, 0x600);
+    // The header names flags that declare the field; the segment maps zero.
+    bytes.writeUInt32LE(0xd00, 312);
+    bytes.writeUInt32LE(0x40, 0xd04);
+    const { decode, coverage } = categoryFacts(bytes);
+    expect(decode).not.toEqual([{ status: "decoded", reason: null }]);
+    expect(coverage).toMatchObject({
+      status: "partial",
+      reason: expect.stringContaining(
+        "__objc_imageinfo at 0x100000c00 declares file offset 3328, but its segment maps that address to file offset 3072",
+      ),
+    });
+  });
+
   it("reads the field when one image info declares it beside one too short to hold flags", () => {
     const bytes = categoryImage(0x40, 0x600);
     freeLoadCommandSpace(bytes);

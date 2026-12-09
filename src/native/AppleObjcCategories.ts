@@ -100,7 +100,13 @@ const readClassPropertyDeclaration = (
 ): ClassPropertyDeclaration => {
   let unknown: ClassPropertyDeclaration | undefined;
   for (const imageInfo of imageInfos) {
-    if (imageInfo.size < IMAGE_INFO_SIZE) {
+    if (imageInfo.fileBackingConflict !== null) {
+      unknown ??= {
+        kind: "unknown",
+        location: imageInfo.address,
+        reason: imageInfo.fileBackingConflict,
+      };
+    } else if (imageInfo.size < IMAGE_INFO_SIZE) {
       unknown ??= {
         kind: "unknown",
         location: imageInfo.address,
