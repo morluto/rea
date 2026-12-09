@@ -65,6 +65,7 @@ const artifactKindSchema = z.enum([
 /** Recognized storage or application formats; unknown bytes remain explicit. */
 export const ARTIFACT_FORMAT_IDS = [
   "dotnet-bundle",
+  "dotnet-assembly",
   "bun-standalone",
   "deno-standalone",
   "dmg",
@@ -145,6 +146,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "baml",
   "devicetree",
   "esp-nvs",
   "deb",
@@ -219,6 +221,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "baml",
   "devicetree",
   "esp-nvs",
   "deb",

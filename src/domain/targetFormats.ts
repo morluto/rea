@@ -77,6 +77,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   sqlite: "artifact",
   "windows-shortcut": "artifact",
   "python-pyc": "artifact",
+  baml: "artifact",
   devicetree: "artifact",
   "esp-nvs": "artifact",
   deb: "artifact",

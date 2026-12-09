@@ -2,6 +2,7 @@ import { AnalysisCleanupLeaseGroup } from "../resources/index.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { NativeUiObservationResult } from "../domain/native/nativeUiObservation.js";
 import type { NativeUiHelperRuntime } from "./NativeUiHelperRuntime.js";
+import { NATIVE_UI_PROVIDER_IDENTITY } from "./NativeUiProviderIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 /** Exact runtime owners remain reachable for standalone callers' cleanup retry. */
@@ -22,7 +23,7 @@ export class NativeUiCleanupError extends ProviderCleanupError {
         .filter((runtime) => !runtime.cleanupLease.released)
         .flatMap((runtime) => runtime.resources());
     super(
-      "native-macos",
+      NATIVE_UI_PROVIDER_IDENTITY.id,
       resources(),
       {
         reason: "Native UI runtime cleanup remains incomplete",

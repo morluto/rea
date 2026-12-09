@@ -5,6 +5,7 @@ import { decimalTokenPattern } from "./decimalTokenPattern.js";
 
 /** Decimal integer argv text. Leading zeros stay decimal; `0x` and exponent spellings do not. */
 const DECIMAL_INTEGER_TOKEN = /^[0-9]+$/u;
+const DECIMAL_INTEGER_MESSAGE = "Expected a decimal integer";
 
 type DecimalWrapper =
   | { readonly kind: "default"; readonly value: number | null }
@@ -15,7 +16,7 @@ type DecimalWrapper =
 
 const decimalToken = (domain: z.ZodNumber) =>
   declaredCheckedPattern(
-    z.string().regex(DECIMAL_INTEGER_TOKEN, "Expected a decimal integer"),
+    z.string().regex(DECIMAL_INTEGER_TOKEN, DECIMAL_INTEGER_MESSAGE),
     new RegExp(decimalTokenPattern(domain), "u"),
   )
     .pipe(z.coerce.number<string>())
@@ -104,8 +105,12 @@ export const cliDecimalField = <Field extends z.ZodType>(
     throw new Error(
       `cliDecimalField expected a numeric domain field, received ${field.constructor.name}`,
     );
+  // The union fails as a whole only when neither a number nor a decimal token
+  // was given; a decimal outside the domain reports the domain's own issue.
   const admitted = applyDecimalWrappers(
-    z.union([numeric.core, decimalToken(numeric.core)]),
+    z.union([numeric.core, decimalToken(numeric.core)], {
+      error: DECIMAL_INTEGER_MESSAGE,
+    }),
     numeric.wrappers,
   );
   const described =

@@ -54,8 +54,16 @@ inspection and extraction with `reason: "integrity"`. Under
 recorded in `limitations`, and inventory coverage becomes `unknown`.
 
 Signature TLVs (`rsa2048-pss`, `ecdsa224`, `ecdsa-sig`, `rsa3072-pss`,
-`ed25519`, `sig-pure`) pair with an immediately preceding `keyhash` (`0x01`)
-record when present and always report `status: "unverified"`.
+`ed25519`) pair with an immediately preceding `keyhash` (`0x01`) record when
+present and always report `status: "unverified"`. A `sig-pure` (`0x25`) record
+is a one-byte flag marking a signature computed over the image instead of its
+digest; it is listed in `tlv_records`, not in `signatures`.
+
+Each signature's `keyhash` field holds the paired record's public key digest
+in hex, or `null` without one. `imgtool` computes that digest with the image
+digest algorithm, so the record holds 32, 48 or 64 bytes: SHA-384 for an ECDSA
+P-384 key and SHA-512 under `--sha 512`. A `keyhash` record of any other length
+is malformed.
 
 When `ih_flags` sets `encrypted-aes128` or `encrypted-aes256`, or when either
 TLV area carries an `enc-rsa2048`, `enc-kw`, `enc-ec256`, or `enc-x25519`

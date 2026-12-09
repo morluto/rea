@@ -3,6 +3,7 @@ import type { FileHandle } from "node:fs/promises";
 import {
   ArtifactReaderFailure,
   malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
   assertArtifactReadActive,
 } from "../resources/index.js";
@@ -29,7 +30,7 @@ import {
   UNITYFS_HEADER_PREFIX_BYTES,
   unityFsLayoutFlags,
 } from "../domain/unityfsFormat.js";
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 
 /** Per-decode resource limits, not format limits. Plain blocks are streamed. */
 const MAX_BLOCK_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
@@ -46,8 +47,6 @@ const directoryLimit = (): ArtifactReaderFailure =>
     "UnityFS directory exceeds its 16 MiB buffer or 64 MiB representation budget",
     { boundary: "memory" },
   );
-
-const UTF8 = strictUtf8Decoder("preserve");
 
 export interface UnityFsHeader {
   readonly formatVersion: number;
@@ -110,8 +109,7 @@ export interface UnityFsBlocksInfo {
   readonly dataStart: number;
 }
 
-export const unityFsFormatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact("unityfs", `UnityFS is malformed: ${detail}`);
+export const unityFsFormatFailure = malformedArtifactFor("unityfs", "UnityFS");
 
 const unityFsTruncatedFailure = (detail: string): ArtifactReaderFailure =>
   truncatedArtifact("unityfs", `UnityFS is malformed: ${detail}`);
@@ -311,7 +309,7 @@ const parseBlocks = async (
   dataBytes: number,
   budget: Budget,
   signal?: AbortSignal,
-): Promise<UnityFsBlock[]> => {
+) => {
   if (table.bytes.length < 24)
     throw unityFsTruncatedFailure("blocks-info table is truncated");
   const blockCount = table.u32(16);
@@ -364,16 +362,16 @@ const parseBlocks = async (
     compressedStart += compressedSize;
     streamStart += uncompressedSize;
   }
-  return blocks;
+  return { blocks, nodeOffset: cursor, streamSize: streamStart };
 };
 
 const parseNodes = async (
   table: BinaryReader,
-  blocks: readonly UnityFsBlock[],
+  blockTable: { readonly nodeOffset: number; readonly streamSize: number },
   budget: Budget,
   signal?: AbortSignal,
 ): Promise<UnityFsNode[]> => {
-  let cursor = 20 + blocks.length * 10;
+  let cursor = blockTable.nodeOffset;
   if (cursor + 4 > table.bytes.length)
     throw unityFsFormatFailure("node count is missing from the table");
   const nodeCount = table.u32(cursor);
@@ -382,11 +380,7 @@ const parseNodes = async (
     throw unityFsFormatFailure("declared node count exceeds the table");
   // Covers parsed rows plus the reader's owned entries/map; paths are charged separately.
   budget.charge(nodeCount * 512, directoryLimit);
-  const streamSize =
-    blocks.length === 0
-      ? 0
-      : (blocks[blocks.length - 1]?.streamStart ?? 0) +
-        (blocks[blocks.length - 1]?.uncompressedSize ?? 0);
+  const { streamSize } = blockTable;
   const nodes: UnityFsNode[] = [];
   for (let index = 0; index < nodeCount; index++) {
     if (index % 256 === 0) await setImmediate();
@@ -404,7 +398,7 @@ const parseNodes = async (
     const name = table.range(cursor, nameEnd - cursor, "UnityFS node path");
     let path: string;
     try {
-      path = UTF8.decode(name);
+      path = decodeStrictUtf8(name, "preserve");
     } catch (cause: unknown) {
       throw malformedArtifact(
         "unityfs",
@@ -478,11 +472,11 @@ export const readUnityFsBlocksInfo = async (
     false,
     "unityfs",
   );
-  const blocks = await parseBlocks(table, dataEnd - dataStart, budget, signal);
-  const nodes = await parseNodes(table, blocks, budget, signal);
+  const parsed = await parseBlocks(table, dataEnd - dataStart, budget, signal);
+  const nodes = await parseNodes(table, parsed, budget, signal);
   return {
     dataHash: table.range(0, 16, "UnityFS data hash").toString("hex"),
-    blocks,
+    blocks: parsed.blocks,
     nodes,
     dataStart,
   };

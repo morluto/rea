@@ -1,7 +1,7 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { byteEntropySchema, type ByteEntropy } from "../native/byteEntropy.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -9,10 +9,6 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import {
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
 
 /** Runs the summary lists in offset order before the byte-entropy view pages the rest. */
 export const SUMMARY_RUN_LIMIT = 64;
@@ -118,27 +114,25 @@ export const projectByteEntropyView = (
     unknowns: [] as string[],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: {
+      {
         ...context,
         // sample-cap: run_count reports the full total and the retained view pages the rest.
         runs: report.runs.slice(0, SUMMARY_RUN_LIMIT),
         top_runs: topRuns(report.runs),
       },
-      coverage: completeWithinViewCoverage(report.blocks.length),
-    });
+      report.blocks.length,
+    );
   const rows = report[view.collection];
-  return ok({
-    ...shared,
-    kind: "byte-entropy" as const,
+  return selectedReportView(
+    shared,
     view,
-    entropy: context,
-    ...selectedViewPage(view.offset, {
+    { entropy: context },
+    {
       rows: rows.slice(view.offset, view.offset + view.limit),
       total: rows.length,
-    }),
-  });
+    },
+  );
 };

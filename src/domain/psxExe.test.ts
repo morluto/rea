@@ -1,18 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { recognizeArtifactFormat } from "./artifactFormatRecognition.js";
+import { recognizeFullBuffer as recognize } from "../../tests/fixtures/artifactFormatRecognition.js";
 import { psxExeMetadataSchema } from "./formatMetadata/psxExeMetadata.js";
 import { parsePsxExe } from "./psxExe.js";
 import { psxExe } from "./psxExe.fixture.js";
 
 const parse = (exe: Buffer) => parsePsxExe(exe, exe.length);
-
-const recognize = (bytes: Buffer) =>
-  recognizeArtifactFormat({
-    prefix: bytes,
-    fileSize: bytes.length,
-    espFlashLayout: false,
-  });
 
 describe("PS-X EXE header", () => {
   it("reports every header field with complete coverage", () => {

@@ -1,6 +1,3 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-
 import { expect, it } from "vitest";
 
 import { KubernetesAuditLogArtifactReader } from "./KubernetesAuditLogArtifactReader.js";
@@ -10,7 +7,8 @@ import {
   KUBERNETES_AUDIT_INLINE_VERB_LIMIT,
 } from "../domain/linux/kubernetesAuditLog.js";
 import { KUBERNETES_AUDIT_JSON_DEPTH } from "../domain/linux/kubernetesAuditRecord.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 
 interface EventOverrides {
   readonly auditID?: string;
@@ -61,12 +59,8 @@ const auditEvent = (overrides: EventOverrides = {}): string =>
       overrides.requestReceivedTimestamp ?? "2026-11-20T10:00:00.000000Z",
   });
 
-const writeLog = async (name: string, text: string): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-kubernetes-audit-");
-  const path = join(directory, name);
-  await writeFile(path, text);
-  return path;
-};
+const writeLog = (name: string, text: string): Promise<string> =>
+  createTestTempFile("rea-kubernetes-audit-", name, text);
 
 const metadataOf = async (text: string) => {
   const reader = new KubernetesAuditLogArtifactReader(
@@ -74,13 +68,9 @@ const metadataOf = async (text: string) => {
   );
   // The log declares no members, so the traversal only builds the inventory
   // and reports what it could not establish through the coverage callback.
-  const limitations: string[] = [];
   try {
-    for await (const _entry of reader.entries(undefined, {
-      onCoverage: (coverage) => limitations.push(...coverage.limitations),
-    })) {
-      // No members.
-    }
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    const limitations = coverage.flatMap((traversal) => traversal.limitations);
     const metadata = reader.formatMetadata();
     if (metadata?.kind !== "kubernetes-audit-log")
       throw new Error("Expected kubernetes-audit-log metadata");

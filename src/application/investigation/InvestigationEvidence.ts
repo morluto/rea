@@ -2,7 +2,7 @@ import { resolveEvidenceInput } from "../EvidenceInputResolver.js";
 import type { EvidenceReader } from "./InvestigationRecordPort.js";
 import { uniqueSorted } from "../../domain/canonicalOrdering.js";
 import type { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
-import type { Evidence } from "../../domain/evidence.js";
+import { indexEvidenceById, type Evidence } from "../../domain/evidence.js";
 import { err, ok, type Result } from "../../domain/result.js";
 
 type Lookup = (id: string) => Evidence | undefined;
@@ -80,9 +80,7 @@ export const resolveInvestigationEvidenceClosure = (
 ): Result<string[], EvidenceIntegrityError> => {
   // Supplied authenticated records are part of this investigation too. A
   // portable inline source need not already have been inserted in the ledger.
-  const supplied = new Map(
-    sources.map((source) => [source.evidence_id, source]),
-  );
+  const supplied = indexEvidenceById(sources);
   const visited = visitClosure(
     (id) => supplied.get(id) ?? reader.evidenceForAnalysis(id),
     seedIds,
