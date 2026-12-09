@@ -1,5 +1,6 @@
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
+import type { BoundedList } from "../boundedList.js";
 import { excerptEnd } from "../excerpt.js";
 import { ok, type Result } from "../result.js";
 import { z } from "zod";
@@ -31,6 +32,20 @@ export const createSummaryTextBound = (maximum: number) => {
       return truncated;
     },
   };
+};
+
+/** Point to parent Evidence when a summary only includes part of a collection. */
+export const omissionNotice = (
+  { items, omitted }: BoundedList<unknown>,
+  subject: string,
+  evidenceId: string,
+  verb: "lists" | "omits" = "lists",
+): string[] => {
+  if (omitted <= 0) return [];
+  const count = verb === "lists" ? items.length : omitted;
+  return [
+    `The summary ${verb} ${String(count)} of ${String(items.length + omitted)} ${subject}; inspect parent Evidence ${evidenceId} for the rest.`,
+  ];
 };
 
 /** Exact text pages use UTF-16 code-unit offsets without splitting surrogate pairs. */
