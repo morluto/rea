@@ -1330,6 +1330,7 @@
 * reuse GUID formatting for PE CodeView records ([#18101](https://github.com/morluto/rea/issues/18101)) ([1421069](https://github.com/morluto/rea/commit/142106911e6fd1529a93054ce4f185c801c78a1e))
 * reuse historical source manifest counts ([#17659](https://github.com/morluto/rea/issues/17659)) ([ef806d6](https://github.com/morluto/rea/commit/ef806d62bc2c88e6787fabb2ff98be61848249ff))
 * reuse IL2CPP metadata field selection ([#17891](https://github.com/morluto/rea/issues/17891)) ([86ed08f](https://github.com/morluto/rea/commit/86ed08fe13f5342951e0aec872ce31158679f05c))
+* reuse immutable caches for retained view indexes ([#18402](https://github.com/morluto/rea/issues/18402)) ([e23e249](https://github.com/morluto/rea/commit/e23e2495cf95a460638e41490d065e2775e4d51d))
 * reuse immutable Evidence view indexes ([#18226](https://github.com/morluto/rea/issues/18226)) ([1dec02a](https://github.com/morluto/rea/commit/1dec02ae5ff4b6e6b4a4171d4493179b2063d37b))
 * reuse incomplete observation fallbacks ([#17965](https://github.com/morluto/rea/issues/17965)) ([2b29f9c](https://github.com/morluto/rea/commit/2b29f9c7c17512045d85b0eeb13daec8a630578a))
 * reuse inventory view input errors ([#18353](https://github.com/morluto/rea/issues/18353)) ([5317d60](https://github.com/morluto/rea/commit/5317d601872dbbbed13f84dbddf6a26efca99726))
