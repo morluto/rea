@@ -1368,6 +1368,7 @@
 * reuse ordered appends in recorded data indexes ([#18154](https://github.com/morluto/rea/issues/18154)) ([cb37530](https://github.com/morluto/rea/commit/cb375303b28ee2e93c5f63a910ae72b75e393425))
 * reuse ordered environment query grouping ([#18413](https://github.com/morluto/rea/issues/18413)) ([75d9ec3](https://github.com/morluto/rea/commit/75d9ec35549a7af838845f244302e85b4960c3da))
 * reuse ordered map appends in artifact reports ([#18148](https://github.com/morluto/rea/issues/18148)) ([4978cd5](https://github.com/morluto/rea/commit/4978cd5beeb21527ae6de6698f32581fb51ac679))
+* reuse ordered process child grouping ([#18415](https://github.com/morluto/rea/issues/18415)) ([79d4540](https://github.com/morluto/rea/commit/79d4540a57ea7ee8ae729cc18a2e67a9e57728f3))
 * reuse ordered UEFI extraction pagination ([#17743](https://github.com/morluto/rea/issues/17743)) ([f9ece4e](https://github.com/morluto/rea/commit/f9ece4e5777b625ccd3c9c49bc67a8b860598d3a))
 * reuse package manifest own-field reads ([#17961](https://github.com/morluto/rea/issues/17961)) ([a2d870e](https://github.com/morluto/rea/commit/a2d870ee8cf99795acd8e198c3d58c55b4bafa5f))
 * reuse paging in retained native observations ([#18158](https://github.com/morluto/rea/issues/18158)) ([6347eb2](https://github.com/morluto/rea/commit/6347eb24982b2c4f3a758b991620e87f2a6a4329))
