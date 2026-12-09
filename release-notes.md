@@ -1688,6 +1688,7 @@
 * share UTF-16 surrogate boundary checks ([#18369](https://github.com/morluto/rea/issues/18369)) ([a2cfaad](https://github.com/morluto/rea/commit/a2cfaad79992d5875754ba31eba70c1a5bea50d7))
 * share VSIX identity disagreement projection ([#17820](https://github.com/morluto/rea/issues/17820)) ([5370b35](https://github.com/morluto/rea/commit/5370b3506cdddcce7e35270d7b86b108b8f0c53b))
 * share web inference source locations ([#17673](https://github.com/morluto/rea/issues/17673)) ([c8cc947](https://github.com/morluto/rea/commit/c8cc94734cb7c8e15eb0d4437ce5b7bbcc0f32b9))
+* share whole-file Evidence for package metadata ([#18391](https://github.com/morluto/rea/issues/18391)) ([be9d7ec](https://github.com/morluto/rea/commit/be9d7ecd87f5bcc8416839c6025c526a50fbb5c2))
 * share ZIP truncation checks ([#17679](https://github.com/morluto/rea/issues/17679)) ([b1be162](https://github.com/morluto/rea/commit/b1be16240477730f9a31d9d22612b4d03beae7f0))
 * share zsh and fish completion rendering ([#18084](https://github.com/morluto/rea/issues/18084)) ([5e879fe](https://github.com/morluto/rea/commit/5e879feff8b222afde665ba5e73f558aef3a0724))
 * **shortcut:** share evidence range selection ([#15681](https://github.com/morluto/rea/issues/15681)) ([1ff9d32](https://github.com/morluto/rea/commit/1ff9d32b355891ad8da30e190d1668cf68dc76b5))
