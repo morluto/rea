@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { readUint32At } from "../binaryContainer.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import type { ArchitectureVariant } from "../architectureVariant.js";
@@ -149,11 +150,8 @@ const collectSharedHandlers = (
   targets: readonly { readonly slotIndex: number; readonly address: string }[],
 ): SharedHandlerGroup[] => {
   const byAddr = new Map<string, number[]>();
-  for (const item of targets) {
-    const list = byAddr.get(item.address);
-    if (list === undefined) byAddr.set(item.address, [item.slotIndex]);
-    else list.push(item.slotIndex);
-  }
+  for (const item of targets)
+    appendToMapList(byAddr, item.address, item.slotIndex);
   const groups: SharedHandlerGroup[] = [];
   for (const [target_code_address, slot_indices] of byAddr) {
     if (slot_indices.length >= 2) {
