@@ -1520,7 +1520,11 @@ describe("Apple dispatch coverage ownership", () => {
       reason: expect.stringContaining("method Fixture instance performAction:"),
     });
     const truncated = decodeAppleDispatchMetadata(fixture(), 1, provenance);
-    expect(truncated.coverage[0]?.reason).toContain("max_records_reached");
+    expect(
+      truncated.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      )?.reason,
+    ).toContain("max_records_reached");
     expect(
       truncated.coverage.find(
         ({ facet }) => facet === "objc_properties_categories",

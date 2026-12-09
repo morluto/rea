@@ -228,6 +228,25 @@ describe("Objective-C class-list discovery coverage", () => {
     });
   });
 
+  it("is complete when the budget refuses only a listed class's metaclass", () => {
+    const result = decodeAppleDispatchMetadata(
+      classWithMetaclass(),
+      2,
+      provenance,
+    );
+
+    expect(result.objc_classes).toMatchObject([
+      { name: "FixtureClass", is_meta_class: false },
+    ]);
+    expect(classList(result)).toEqual({
+      facet: "objc_class_list",
+      status: "complete",
+      reason: null,
+      examined: 1,
+      decoded: 1,
+    });
+  });
+
   it("is partial when the record budget stops before the list ends", () => {
     const result = decodeAppleDispatchMetadata(
       classWithMetaclass({ duplicateRoot: true }),

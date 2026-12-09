@@ -93,7 +93,11 @@ export interface ObjcClassListScan {
   readonly examined: number;
   /** Examined slots whose class object could not be read. */
   readonly unread: number;
-  /** The record budget may have skipped a listed class. */
+  /**
+   * The scan stopped before the list's end, or the record budget refused a
+   * listed class object. A refused metaclass or nested record is not a
+   * skipped listed class; its own row and facet state that.
+   */
   readonly truncated: boolean;
 }
 
@@ -329,8 +333,10 @@ export const decodeObjcDispatchFacets = (input: {
     }
   }
   const visited = new Set<bigint>();
-  const readClass = (address: bigint, meta = false) => {
-    if (address === 0n || visited.has(address) || !budget.admit()) return;
+  /** False only when the record budget refused this class object. */
+  const readClass = (address: bigint, meta = false): boolean => {
+    if (address === 0n || visited.has(address)) return true;
+    if (!budget.admit()) return false;
     // Coverage counts admitted class objects, including recursively visited
     // metaclasses, in the same units as the decoded objc_classes rows.
     classObjectsExamined++;
@@ -477,10 +483,12 @@ export const decodeObjcDispatchFacets = (input: {
         failures.push(`Metaclass of ${name}: ${errorMessage(cause)}`);
       }
     }
+    return true;
   };
   let classListSlots = 0;
   let classListSlotsExamined = 0;
   let classListEntriesUnread = 0;
+  let classListEntriesRefused = 0;
   for (const section of sections.filter(
     ({ name }) => name === "__objc_classlist",
   )) {
@@ -508,7 +516,7 @@ export const decodeObjcDispatchFacets = (input: {
       }
       classListSlotsExamined++;
       try {
-        readClass(pointer.value);
+        if (!readClass(pointer.value)) classListEntriesRefused++;
       } catch (cause) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         // The slot was already admitted inside readClass before anything
@@ -521,15 +529,15 @@ export const decodeObjcDispatchFacets = (input: {
       }
     }
   }
-  // A class the budget refused inside readClass leaves no record, so any
-  // truncation by the end of the class list may have skipped a class.
+  // Only listed class objects decide this coverage: a slot left unexamined
+  // or a listed class the budget refused may hide a class.
   const classList: ObjcClassListScan = {
     examined: classListSlotsExamined,
     unread: classListEntriesUnread,
     truncated:
       objcClassListScanTruncated ||
       classListSlotsExamined < classListSlots ||
-      budget.truncated,
+      classListEntriesRefused > 0,
   };
   const categoriesExamined = decodeObjcCategories({
     sections,
