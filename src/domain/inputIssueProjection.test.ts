@@ -587,6 +587,16 @@ describe("discriminated union input issue projection", () => {
     expect(
       project({ left: "c", right: "d", rules: "e", before: "a", after: "b" }),
     ).toEqual([conflict]);
+    // The argument sets are charged against a bounded response allowance.
+    const input = { pair: { before: "a", after: "b", left: "c", right: "d" } };
+    const parsed = schema.safeParse(input);
+    if (parsed.success) throw new Error("expected invalid input");
+    expect(
+      projectFlattenedIssueGroups(parsed.error.issues, input, 32_768),
+    ).toEqual(projectInputIssues(parsed.error.issues, input));
+    expect(
+      projectFlattenedIssueGroups(parsed.error.issues, input, 700),
+    ).toBeUndefined();
     // An argument no alternative declares stays an unknown argument.
     expect(project({ before: "a", after: "b", extra: "c" })).toEqual([
       { path: ["pair", "extra"], reason: "unknown_argument" },

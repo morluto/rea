@@ -657,15 +657,21 @@ const conflictingAlternativeArguments = (
     }
     refused.push(keys);
   }
-  const supplied = Object.keys(targetValue);
-  chargeProjectionBytes(budget, 4 * supplied.length * refused.length);
-  if (supplied.some((key) => refused.every((keys) => keys.has(key))))
-    return undefined;
-  const alternatives = refused.map((keys) =>
-    supplied.filter((key) => !keys.has(key)),
-  );
+  const alternatives: string[][] = refused.map(() => []);
+  for (const key in targetValue) {
+    if (!Object.hasOwn(targetValue, key)) continue;
+    let admitted = false;
+    for (const [index, keys] of refused.entries()) {
+      if (keys.has(key)) continue;
+      // Charged before the key joins this alternative's expected set.
+      chargeProjectionBytes(budget, 6 * key.length + 32);
+      alternatives[index]!.push(key);
+      admitted = true;
+    }
+    if (!admitted) return undefined;
+  }
   if (alternatives.some((keys) => keys.length === 0)) return undefined;
-  chargeExpectedValuesBudget(path, alternatives.flat(), budget);
+  chargeProjectionBytes(budget, 32 + 8 * (path.length + 1));
   return [
     {
       path,
