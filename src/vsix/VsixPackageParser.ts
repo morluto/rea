@@ -22,6 +22,7 @@ import {
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
+  ZIP_ZSTANDARD_WINDOW_CEILING,
   zipEntryPath,
   zipListingCoverage,
   zipLocalRecord,
@@ -37,6 +38,7 @@ import {
   xmlTrimmedAttribute,
   xmlTrimmedDirectText,
 } from "../domain/xmlDocument.js";
+import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
 import { countJsonValues } from "../domain/jsonValue.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
@@ -167,6 +169,60 @@ const readMemberBytes = async (
   } catch (cause: unknown) {
     return wrapZipFailure(cause, signal, entry.compressionMethod);
   }
+};
+
+const DEFAULT_COMMAND_TITLES_PATH = "extension/package.nls.json";
+const commandTitleKey = (title: string | null): string | undefined =>
+  title !== null &&
+  title.length > 2 &&
+  title.startsWith("%") &&
+  title.endsWith("%")
+    ? title.slice(1, -1)
+    : undefined;
+
+const addDefaultCommandTitles = (
+  contributes: VsixPackage["contributes"],
+  text: string,
+  maximum: number,
+  limitations: string[],
+): VsixPackage["contributes"] => {
+  let messages: unknown;
+  if (
+    countJsonValues(text, MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES) <=
+    MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
+  ) {
+    try {
+      messages = JSON.parse(text) as unknown;
+    } catch {
+      // Preserve the declared command rows if the optional defaults are malformed.
+    }
+  }
+  if (!isRecord(messages)) {
+    limitations.push(
+      `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH} within the manifest JSON allowance.`,
+    );
+    return contributes;
+  }
+  const budget = new Budget(maximum);
+  let omitted = false;
+  const commands = contributes.commands.map((row) => {
+    const key = commandTitleKey(row.title);
+    if (key === undefined || !Object.hasOwn(messages, key)) return row;
+    const translated = messages[key];
+    const value = isRecord(translated) ? translated.message : translated;
+    if (typeof value !== "string" || value.trim() === "") return row;
+    // Repeated references can expand one manifest string into many output rows.
+    if (!budget.tryCharge(jsonStringByteLength(value, budget.remaining))) {
+      omitted = true;
+      return row;
+    }
+    return { ...row, default_title: value };
+  });
+  if (omitted)
+    limitations.push(
+      `Some default command titles exceed the ${String(maximum)}-byte manifest budget for delivered title text.`,
+    );
+  return { ...contributes, commands };
 };
 
 const parseExtensionList = (value: unknown): string[] => {
@@ -846,11 +902,11 @@ export const parseVsixPackage = async (
     let examined = 0;
     const readManifest = async (
       member: InventoriedMember | undefined,
-      missing: string,
+      missing: string | undefined,
       textKind: "XML" | "JSON",
     ) => {
       if (member === undefined) {
-        limitations.push(missing);
+        if (missing !== undefined) limitations.push(missing);
         return undefined;
       }
       let bytes: number | null = null;
@@ -915,6 +971,39 @@ export const parseVsixPackage = async (
           },
         );
       packageParsed = parsePackageJsonDocument(packageText, limitations);
+    }
+    let contributes = packageParsed?.contributes;
+    if (
+      contributes?.commands.some(
+        ({ title }) => commandTitleKey(title) !== undefined,
+      )
+    ) {
+      const member = uniqueByPath(DEFAULT_COMMAND_TITLES_PATH);
+      if (member !== undefined) {
+        try {
+          const localized = await readManifest(member, undefined, "JSON");
+          if (localized?.text !== undefined)
+            contributes = addDefaultCommandTitles(
+              contributes,
+              localized.text,
+              input.max_manifest_bytes,
+              limitations,
+            );
+        } catch (cause: unknown) {
+          const windowRefused =
+            cause instanceof ArtifactReaderFailure &&
+            cause.reason === "limit" &&
+            cause.fixedAllowance === ZIP_ZSTANDARD_WINDOW_CEILING;
+          if (
+            signal?.aborted ||
+            (!(cause instanceof ParseFailureError) && !windowRefused)
+          )
+            throw cause;
+          limitations.push(
+            `Could not read default command titles from ${DEFAULT_COMMAND_TITLES_PATH}: ${cause.message}`,
+          );
+        }
+      }
     }
     const interestingMembers: VsixPackage["interesting_members"] = [];
     const kindCounts = emptyKindCounts();
@@ -1224,7 +1313,7 @@ export const parseVsixPackage = async (
           eager: vsixActivationIsEager(event),
         }),
       ),
-      contributes: packageParsed?.contributes ?? {
+      contributes: contributes ?? {
         keys: [],
         commands: [],
         commands_total: 0,
