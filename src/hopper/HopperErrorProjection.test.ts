@@ -173,6 +173,24 @@ describe("analysis error projection: Hopper provider failures", () => {
     });
   });
 
+  it("does not treat other document-bearing Hopper errors as document selection", () => {
+    for (const message of [
+      "Hopper document belongs to another target; use open_binary to select that target",
+      "Cannot rename symbol document: name already exists",
+    ]) {
+      const projected = projectAnalysisError(
+        new HopperRemoteError(7, message, {
+          diagnosticType: "invalid_request",
+          operation: "rename",
+        }),
+      );
+      expect(projected.details).not.toHaveProperty("field");
+      expect(projected.details).not.toMatchObject({
+        related_operations: ["list_documents"],
+      });
+    }
+  });
+
   it("still names list_documents for a generic Hopper invalid_request", () => {
     expect(
       projectAnalysisError(
