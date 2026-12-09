@@ -7,6 +7,7 @@ import {
 import {
   BinaryFormatFailure,
   BinaryResourceFailure,
+  rejectMalformedBinary as rejectLzma,
 } from "../domain/binaryContainer.js";
 import {
   checkLzma1RangeCoderLeadIn,
@@ -26,10 +27,6 @@ type WorkerReply =
       readonly kind: Lzma1Refusal["kind"];
       readonly message: string;
     };
-
-const rejectLzma = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
 
 /**
  * Decode off-thread so AbortSignal timers remain observable. The worker only

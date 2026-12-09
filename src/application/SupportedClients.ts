@@ -1625,16 +1625,22 @@ export const supportedClients = (
       ? definitions
       : definitions.filter(({ name }) => name === only);
   return selected.map((definition) => {
+    const pathErrorRow = (
+      configPath: string,
+      configPathError: string,
+    ): SetupClient => ({
+      name: definition.name,
+      registrationProfile: definition.registrationProfile,
+      displayName: definition.displayName,
+      format: definition.format,
+      configPath,
+      configPathError,
+    });
     try {
       const location = resolveLocation(definition, context);
       if (!location.ok)
         return {
-          name: definition.name,
-          registrationProfile: definition.registrationProfile,
-          displayName: definition.displayName,
-          format: definition.format,
-          configPath: location.error.path,
-          configPathError: location.error.message,
+          ...pathErrorRow(location.error.path, location.error.message),
           ...(location.error.msixPackage === undefined
             ? {}
             : { msixPackage: location.error.msixPackage }),
@@ -1648,14 +1654,7 @@ export const supportedClients = (
             )
           : undefined;
       if (kiroAgents !== undefined && !kiroAgents.ok)
-        return {
-          name: definition.name,
-          registrationProfile: definition.registrationProfile,
-          displayName: definition.displayName,
-          format: definition.format,
-          configPath: kiroAgents.error.path,
-          configPathError: kiroAgents.error.detail,
-        };
+        return pathErrorRow(kiroAgents.error.path, kiroAgents.error.detail);
       const userOverridePaths =
         definition.format === "opencode"
           ? openCodeUserOverridePaths(context)
@@ -1728,23 +1727,12 @@ export const supportedClients = (
       };
     } catch (cause: unknown) {
       if (cause instanceof HermesClientPathError)
-        return {
-          name: definition.name,
-          registrationProfile: definition.registrationProfile,
-          displayName: definition.displayName,
-          format: definition.format,
-          configPath: cause.path,
-          configPathError: cause.message,
-        };
+        return pathErrorRow(cause.path, cause.message);
       if (definition.name !== "pi") throw cause;
-      return {
-        name: definition.name,
-        registrationProfile: definition.registrationProfile,
-        displayName: definition.displayName,
-        format: definition.format,
-        configPath: env.PI_CODING_AGENT_DIR ?? "",
-        configPathError: `Invalid PI_CODING_AGENT_DIR: ${errorMessage(cause)}. Repair the override before configuring Pi.`,
-      };
+      return pathErrorRow(
+        env.PI_CODING_AGENT_DIR ?? "",
+        `Invalid PI_CODING_AGENT_DIR: ${errorMessage(cause)}. Repair the override before configuring Pi.`,
+      );
     }
   });
 };

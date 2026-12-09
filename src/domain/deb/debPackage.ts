@@ -11,7 +11,7 @@ import {
   parameterBudgetSchema,
   type ParameterBudget,
 } from "../parameterBudget.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { coverageStatusSchema } from "../coverage.js";
 
@@ -536,11 +536,7 @@ const md5CrossCheckSchema = z
 
 /** Observed .deb identity, relationships, scripts, and tar inventory; unknowns stay null. */
 export const debPackageSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   ar: z.strictObject({
     magic: z.literal("!<arch>\n"),
     format_version: nullableText,

@@ -1,4 +1,4 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { completeOrUnknownCoverageSchema } from "../coverage.js";
 import { z } from "zod";
 import { createMetadataReportReader } from "./metadataReportSubject.js";
@@ -18,9 +18,8 @@ import {
 } from "./analysisViewShape.js";
 import { rustBinaryViewRequestSchema } from "../rust/rustBinaryQuery.js";
 import {
-  boundedViewLimitations,
+  artifactReportContext,
   boundedViewMessages,
-  completeWithinViewCoverage,
   selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -159,15 +158,13 @@ export const projectRustBinaryView = (
   const metadata = report.auditable_metadata;
   const unknowns = rustBinaryUnknowns(report);
   const shared = {
-    ...viewParentIdentity(parent, "inspect_rust_binary"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
+    ...artifactReportContext(parent, "inspect_rust_binary", report),
     source_coverage: {
       auditable_metadata_available: metadata !== null,
       embedded_records:
         metadata === null ? ("unknown" as const) : ("complete" as const),
       runtime_dependencies: "unknown" as const,
     },
-    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: boundedViewMessages(
       unknowns.values,
       parent.evidenceId,
@@ -177,13 +174,7 @@ export const projectRustBinaryView = (
   };
   const summary = summarize(report);
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary,
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, view, summary);
   const rustPage = <Collection extends "packages" | "edges", Row, Coverage>(
     collection: Collection,
     { items, coverage }: { items: Row[]; coverage: Coverage },

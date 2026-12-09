@@ -7,7 +7,8 @@ import type {
 } from "./boardPeripheralProfile.js";
 import type { Devicetree } from "./devicetree.js";
 import { err, ok, type Result } from "../result.js";
-import { MAX_SVD_XML_CHARS, MAX_SVD_XML_NODES } from "./firmwareMmio.js";
+import { MAX_SVD_XML_CHARS } from "./firmwareMmio.js";
+import { SVD_PARAMETER_BUDGETS } from "./firmwareSvdBudgets.js";
 import {
   parseSvdPeripheralMap,
   type SvdPeripheralBlock,
@@ -1282,7 +1283,7 @@ export const parseCmsisSvd = (
     return err("CMSIS-SVD input exceeds maximum 16 MiB text size");
   }
   const parsed = parseSvdPeripheralMap(xml, {
-    maxXmlNodes: MAX_SVD_XML_NODES,
+    maxXmlNodes: SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.maximum,
     maxExpandedChars: MAX_SVD_XML_CHARS,
     maxExpandedRegisters: MAX_CUSTOM_SVD_EXPANDED_REGISTERS,
     maxExpansionSteps: MAX_CUSTOM_SVD_EXPANSION_STEPS,

@@ -31,6 +31,7 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   read_function_instructions: { procedure: "main" },
   read_bytes: { address: "0x1000", length: 16 },
   search_bytes: { pattern: "48 8B ?? ?? 89" },
+  search_instructions: { scalar: "0x5a827999" },
   address_to_file_offset: { address: "0x1000" },
   procedure_references: { procedure: "main" },
   procedure_pseudo_code: { procedure: "main" },

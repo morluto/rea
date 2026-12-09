@@ -12,10 +12,6 @@ import {
   xmlFirstChildTrimmedText,
 } from "../xmlDocument.js";
 import {
-  DEFAULT_SVD_EXPANDED_CHARS,
-  DEFAULT_SVD_XML_NODES,
-} from "./firmwareMmio.js";
-import {
   CHAR_COST_PER_WORK_ITEM,
   countSvdDimPlaceholders,
   createSvdTreeCaches,
@@ -36,7 +32,8 @@ import {
 import { expandSvdRegisterTree } from "./firmwareSvdRegisterTree.js";
 import {
   createSvdExpansionCharge,
-  readSvdDeviceElement,
+  readSvdPeripherals,
+  type SvdParseOptions,
 } from "./firmwareSvdXml.js";
 
 export interface SvdRegisterDescriptor {
@@ -335,9 +332,7 @@ const parsePeripheralAddressBlocks = (spec: {
   });
 };
 
-export interface ParseSvdPeripheralMapOptions {
-  readonly maxXmlNodes?: number;
-  readonly maxExpandedChars?: number;
+export interface ParseSvdPeripheralMapOptions extends SvdParseOptions {
   readonly maxExpandedRegisters?: number;
   readonly maxExpansionSteps?: number;
   readonly includeDetails?: boolean;
@@ -349,20 +344,17 @@ export const parseSvdPeripheralMap = (
   svdXml: string,
   options?: ParseSvdPeripheralMapOptions,
 ): Result<ParsedSvdPeripheralMap, SvdPeripheralParseError> => {
-  const maxXmlNodes = options?.maxXmlNodes ?? DEFAULT_SVD_XML_NODES;
-  const maxExpandedChars =
-    options?.maxExpandedChars ?? DEFAULT_SVD_EXPANDED_CHARS;
+  const parsed = readSvdPeripherals(svdXml, options);
+  if (!parsed.ok) return parsed;
+  const { deviceEl, peripheralsEl, maxExpandedChars } = parsed.value;
   const maxExpandedRegisters = options?.maxExpandedRegisters;
   const maxExpansionSteps = options?.maxExpansionSteps;
   const includeDetails = options?.includeDetails ?? false;
   const strictAddressBlocks = options?.strictAddressBlocks ?? false;
 
-  const root = readSvdDeviceElement(svdXml, maxXmlNodes);
-  if (!root.ok) return root;
-  const deviceName = xmlFirstChildTrimmedText(root.value, "name");
+  const deviceName = xmlFirstChildTrimmedText(deviceEl, "name");
   const deviceDefaultBits =
-    parseSvdBitWidth(xmlFirstChildTrimmedText(root.value, "size")) ?? 32;
-  const peripheralsEl = xmlFirstChildNamed(root.value, "peripherals");
+    parseSvdBitWidth(xmlFirstChildTrimmedText(deviceEl, "size")) ?? 32;
   const skipped: string[] = [];
   if (peripheralsEl === undefined) {
     const empty: readonly SvdPeripheralBlock[] = [];

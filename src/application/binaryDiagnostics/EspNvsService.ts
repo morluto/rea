@@ -1,3 +1,4 @@
+import { fileOffsetRangeLocation } from "./artifactRange.js";
 import type {
   ExecutionOptions,
   ProviderIdentity,
@@ -62,11 +63,10 @@ const createNvsEvidence = (
       ...(evidenceLinks === undefined ? {} : { evidenceLinks }),
       locations: [
         { kind: "artifact-path", path: value.artifact.path },
-        {
-          kind: "file-offset-range",
-          start: value.partition_range.start,
-          end: value.partition_range.end,
-        },
+        fileOffsetRangeLocation(
+          value.partition_range.start,
+          value.partition_range.end,
+        ),
       ],
     },
   );

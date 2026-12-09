@@ -17,7 +17,7 @@ import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { MANAGED_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
-import { managedInferenceObservation } from "./ManagedWorkflowEvidence.js";
+import { inferredWorkflowObservation } from "../InferredWorkflowObservation.js";
 import type { InvestigationWorkflowExecution } from "../investigation/InvestigationWorkflows.js";
 import { workflowUnknownInput } from "../investigation/WorkflowUnknown.js";
 
@@ -150,7 +150,7 @@ const createManagedMemberComparisonEvidence = (
               ...selection.inspection,
             }),
       },
-      ...managedInferenceObservation(result),
+      ...inferredWorkflowObservation(result),
       locations:
         selection === undefined
           ? []

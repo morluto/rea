@@ -45,6 +45,7 @@ import {
   BinaryFormatFailure,
   rejectMalformedBinary as malformed,
   BinaryReader,
+  bufferView,
 } from "../../domain/binaryContainer.js";
 import { readMachoEncryption } from "../../domain/apple/machoEncryptionReader.js";
 import {
@@ -600,11 +601,6 @@ const arm64Row = (
   );
 };
 
-const asBuffer = (bytes: Uint8Array): Buffer =>
-  Buffer.isBuffer(bytes)
-    ? bytes
-    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-
 const stackRow = async (
   readAt: ReadAt,
   fileSize: number,
@@ -648,7 +644,9 @@ const stackRow = async (
   for (let index = 0; index < nsyms; index += 1) {
     if (index < symChunkFirst || index >= symChunkFirst + symChunkCount) {
       const batch = Math.min(entriesPerChunk, nsyms - index);
-      symChunk = asBuffer(await readAt(symBase + index * width, batch * width));
+      symChunk = bufferView(
+        await readAt(symBase + index * width, batch * width),
+      );
       symReader = new BinaryReader(symChunk, true, "macho");
       symChunkFirst = index;
       symChunkCount = batch;
@@ -703,7 +701,7 @@ const stackRow = async (
         Math.max(STREAM_WINDOW_BYTES, maximum),
         remaining,
       );
-      strWinBuf = asBuffer(await readAt(absPos, readLen));
+      strWinBuf = bufferView(await readAt(absPos, readLen));
       strWinStart = absPos;
       observed = observe();
     }

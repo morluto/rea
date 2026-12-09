@@ -1,5 +1,3 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { describe, expect, it } from "vitest";
 import {
@@ -17,18 +15,11 @@ import {
   sampleAndroidDtboV0,
   sampleAndroidDtboV1Mixed,
 } from "../../tests/fixtures/androidDtbo.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { AndroidDtboArtifactReader } from "./AndroidDtboArtifactReader.js";
 
-async function writeTempImage(
-  bytes: Buffer,
-  name = "dtbo.img",
-): Promise<string> {
-  const dir = await createTestTempDirectory("rea-android-dtbo-reader-");
-  const target = join(dir, name);
-  await writeFile(target, bytes);
-  return target;
-}
+const writeTempImage = (bytes: Buffer, name = "dtbo.img"): Promise<string> =>
+  createTestTempFile("rea-android-dtbo-reader-", name, bytes);
 
 async function readWithCoverage(reader: AndroidDtboArtifactReader): Promise<{
   entries: ArtifactEntry[];

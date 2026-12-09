@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { digestSchema } from "./digests.js";
+import { artifactReportSourceSchema } from "./artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
 import { webScriptExportManifestSchema } from "./webScriptExport.js";
 
@@ -15,11 +15,7 @@ export type SelectedWebScriptInput = z.output<
 >;
 
 /** Exact identity of one local file, independently read as bytes. */
-export const webArtifactFileSchema = z.strictObject({
-  path: z.string().min(1),
-  sha256: digestSchema,
-  bytes: z.int().min(0),
-});
+export const webArtifactFileSchema = artifactReportSourceSchema(z.int().min(0));
 
 /** Artifact-port report shared by capture-derived analyses. */
 export const selectedWebScriptArtifactsSchema = z.strictObject({

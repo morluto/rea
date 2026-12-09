@@ -14,6 +14,7 @@ import {
 } from "../config/regexWorkerHeapRequest.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
+  invalidRegexPatternError,
   matchRegexValues,
   execArgvFromCommandLine,
   readLaunchExecArgv,
@@ -661,4 +662,31 @@ it("matches across mixed ASCII, Unicode, and oversized single-item chunk boundar
     ok: true,
     value: Array.from({ length: 4_200 }, (_, i) => i),
   });
+});
+
+it("defaults invalidRegexPatternError issue path to pattern and accepts a custom path", () => {
+  const defaultIssue = invalidRegexPatternError(
+    "search_strings",
+    "Unterminated character class",
+  );
+  expect(defaultIssue.issues).toEqual([
+    {
+      path: ["pattern"],
+      reason: "invalid_format",
+      message: "Unterminated character class",
+    },
+  ]);
+
+  const customIssue = invalidRegexPatternError(
+    "search_instructions",
+    "Unclosed character class at index 0",
+    { path: ["mnemonic"] },
+  );
+  expect(customIssue.issues).toEqual([
+    {
+      path: ["mnemonic"],
+      reason: "invalid_format",
+      message: "Unclosed character class at index 0",
+    },
+  ]);
 });

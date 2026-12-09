@@ -1,3 +1,4 @@
+import { fileOffsetRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { DebPackagePort } from "../../ports/deb/DebPackagePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -45,13 +46,7 @@ export class DebPackageService {
             identity,
             OPERATION,
             callerAnalysisParameters(rawInput)(parameters),
-            [
-              {
-                kind: "file-offset-range",
-                start: 0,
-                end: value.artifact.bytes,
-              },
-            ],
+            [fileOffsetRangeLocation(0, value.artifact.bytes)],
           ),
       },
       rawInput,
