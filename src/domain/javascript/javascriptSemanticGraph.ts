@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { firstNonIncreasingIndex, uniqueSorted } from "../canonicalOrdering.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { canonicalJsonDigestSteps } from "../canonicalJsonDigestSteps.js";
 import {
@@ -10,6 +10,7 @@ import {
   freezeOwnedJsonTreeSnapshot,
 } from "../immutableJson.js";
 import {
+  addSortedUniqueIssue,
   arrayContainerSchema,
   parseElementSteps,
 } from "../zodCollectionSteps.js";
@@ -743,15 +744,7 @@ const sortedUniqueIssue = (
   path: PropertyKey[],
   label: string,
   context: GraphIssueReporter,
-): void => {
-  const index = firstNonIncreasingIndex(values);
-  if (index !== undefined)
-    context.addIssue({
-      code: "custom",
-      path: [...path, index],
-      message: `${label} must be sorted and unique`,
-    });
-};
+): void => addSortedUniqueIssue(values, path, label, context, "");
 
 function* checkCoverageSteps(
   graph: GraphRecord,
