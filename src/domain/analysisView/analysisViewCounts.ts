@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { countValues } from "../valueCounts.js";
 import { compareAsciiStrings } from "../canonicalOrdering.js";
 
@@ -18,3 +19,6 @@ export const sortedCountEntries = <Key extends string | null>(
 /** Named counts in first-observed order. */
 export const namedCounts = <Name>(names: Iterable<Name>) =>
   Array.from(countValues(names), ([name, count]) => ({ name, count }));
+
+export const namedCountRowsSchema = <Name extends z.ZodType>(name: Name) =>
+  z.array(z.strictObject({ name, count: z.int().nonnegative() }));

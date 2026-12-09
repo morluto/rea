@@ -1,7 +1,7 @@
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
-import { namedCounts } from "./analysisViewCounts.js";
+import { namedCountRowsSchema, namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
 import { evidenceSubjectTarget } from "../evidence.js";
 import {
@@ -130,8 +130,6 @@ export const uefiFirmwareViewItemsSchema = z.union([
   z.array(inspection.shape.psp_candidates.element.extend(sourceIndex)),
 ]);
 
-const tally = <Name extends z.ZodType>(name: Name) =>
-  z.array(z.strictObject({ name, count }));
 /** Fixed-size counts shared by summaries and pages; rows stay in pages. */
 export const uefiFirmwarePageContextSchema = inspection
   .pick({ parser: true, input_size: true, flash_image: true, coverage: true })
@@ -147,8 +145,8 @@ export const uefiFirmwarePageContextSchema = inspection
     psp_candidate_count: count,
   });
 export const uefiFirmwareSummarySchema = uefiFirmwarePageContextSchema.extend({
-  file_types: tally(ffsTypeNameSchema),
-  section_types: tally(uefiSectionTypeNameSchema),
+  file_types: namedCountRowsSchema(ffsTypeNameSchema),
+  section_types: namedCountRowsSchema(uefiSectionTypeNameSchema),
   volume_depths: z.array(z.strictObject({ depth: count, count })),
 });
 type PageContext = z.output<typeof uefiFirmwarePageContextSchema>;
