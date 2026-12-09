@@ -3962,7 +3962,7 @@ describe("Objective-C class-list slots", () => {
 });
 
 describe("Objective-C class method owner index parity", () => {
-  it("projects instance and class methods accurately across multiple classes without cross-class leakage", () => {
+  it("attaches methods to the class object that lists them, also when two classes share a name", () => {
     const result = emptyObjcDispatchResult();
     const classNames = ["Alpha", "Beta", "Alpha"]; // includes duplicate class name edge case
     const segments = [
@@ -4072,10 +4072,12 @@ describe("Objective-C class method owner index parity", () => {
     expect(result.objc_classes[3]!.methods.map((m) => m.selector)).toEqual([
       "Beta_cls_1",
     ]);
-    // Duplicate class name sees prior entries for same (class_name, method_type), matching filter parity.
+    // A second class object named Alpha lists only its own methods.
     expect(result.objc_classes[4]!.methods.map((m) => m.selector)).toEqual([
-      "Alpha_inst_0",
       "Alpha_inst_2",
+    ]);
+    expect(result.objc_classes[5]!.methods.map((m) => m.selector)).toEqual([
+      "Alpha_cls_2",
     ]);
   });
 });

@@ -156,27 +156,17 @@ export const decodeObjcDispatchFacets = (input: {
   const failures: string[] = [];
   const categoryIssues: DecodeIssue[] = [];
   let classObjectsExamined = 0;
-  const instanceImplementationsByClass = new Map<
-    string,
-    ObjcSwiftMetadata["objc_dispatch_implementations"][number][]
-  >();
-  const classImplementationsByClass = new Map<
-    string,
-    ObjcSwiftMetadata["objc_dispatch_implementations"][number][]
-  >();
-  const ownerIndex = (methodType: "instance" | "class") =>
-    methodType === "class"
-      ? classImplementationsByClass
-      : instanceImplementationsByClass;
+  /** Decode one method list; its records belong to the object that owns the list. */
   const methods = (
     list: bigint,
     className: string,
     methodType: "instance" | "class",
     category?: string,
     onTruncated?: () => void,
-  ): string[] => {
-    const selectors: string[] = [];
-    if (list === 0n) return selectors;
+  ): ObjcSwiftMetadata["objc_dispatch_implementations"] => {
+    const implementations: ObjcSwiftMetadata["objc_dispatch_implementations"] =
+      [];
+    if (list === 0n) return implementations;
     const owner = category === undefined ? budget : categoryBudget;
     const flags = read.u32(list),
       count = read.u32(list + 4n),
@@ -257,7 +247,6 @@ export const decodeObjcDispatchFacets = (input: {
           "macho",
           "Objective-C method has an empty selector",
         );
-      selectors.push(selector);
       const implementationRecord = {
         class_name: className,
         selector,
@@ -280,15 +269,9 @@ export const decodeObjcDispatchFacets = (input: {
         ),
       };
       result.objc_dispatch_implementations.push(implementationRecord);
-      const byClass = ownerIndex(methodType);
-      let bucket = byClass.get(className);
-      if (bucket === undefined) {
-        bucket = [];
-        byClass.set(className, bucket);
-      }
-      bucket.push(implementationRecord);
+      implementations.push(implementationRecord);
     }
-    return selectors;
+    return implementations;
   };
   const protocolReader = createObjcProtocolReader({
     readers: {
@@ -475,7 +458,7 @@ export const decodeObjcDispatchFacets = (input: {
         });
       }
     }
-    methods(
+    const classMethods = methods(
       read.pointer(ro + 32n),
       name,
       meta ? "class" : "instance",
@@ -508,9 +491,7 @@ export const decodeObjcDispatchFacets = (input: {
       super_class: superclass.name,
       is_meta_class: meta,
       is_root_class: root,
-      methods: projectObjcClassMethods(
-        ownerIndex(meta ? "class" : "instance").get(name) ?? [],
-      ),
+      methods: projectObjcClassMethods(classMethods),
       properties,
       protocols,
       ivar_count: ivarCount,
@@ -608,7 +589,7 @@ export const decodeObjcDispatchFacets = (input: {
     result,
     issues: categoryIssues,
     admit: () => categoryBudget.admit(),
-    methods,
+    methods: (...list) => methods(...list).map(({ selector }) => selector),
     protocolList: (field, onTruncated) =>
       protocolReader.readList(field, onTruncated, () => categoryBudget.admit()),
     localClassName: (address) => readLocalClass(read, address).name,
