@@ -1555,7 +1555,7 @@ describe("Apple dispatch coverage ownership", () => {
     ).toMatchObject({
       status: "partial",
       reason:
-        "max_records_reached: this family stopped at max_records 1; retry with a larger max_records for the rest",
+        "max_records_reached: this family stopped at max_records 1; retry with a larger max_records, at most 20000, for the rest",
     });
   });
   it("keeps partial category methods in category coverage only", () => {
@@ -2000,7 +2000,7 @@ describe("Apple dispatch per-family record budgets", () => {
     expect(facet("objc_class_method_ivar_metadata")).toMatchObject({
       status: "partial",
       reason: expect.stringContaining(
-        "max_records_reached: this family stopped at max_records 1; retry with a larger max_records for the rest",
+        "max_records_reached: this family stopped at max_records 1; retry with a larger max_records, at most 20000, for the rest",
       ),
     });
     // Member records do not spend the class objects' allowance, so the
@@ -2155,7 +2155,7 @@ describe("Objective-C protocol discovery through categories", () => {
     expect(facet(stopped)).toMatchObject({
       status: "partial",
       reason:
-        "max_records_reached: category protocol discovery stopped at max_records 12; retry with a larger max_records for the rest",
+        "max_records_reached: category protocol discovery stopped at max_records 12; retry with a larger max_records, at most 20000, for the rest",
     });
 
     const control = decodeAppleDispatchMetadata(

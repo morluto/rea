@@ -585,20 +585,20 @@ describe("Objective-C classes when the class-list read is refused", () => {
     );
     await new EnhancedTools({ execute }).executeValidated({
       name: "get_objc_classes",
-      input: { pattern: "", max_input_bytes: 70_000_000, max_records: 50_000 },
+      input: { pattern: "", max_input_bytes: 70_000_000, max_records: 20_000 },
     });
-    // The allowance has no cap of its own; the input budget bounds the read.
+    // Each family's allowance is at most 20000, as the reader's input is.
     expect(
-      enhancedInputSchemas.get_objc_classes.safeParse({ max_records: 50_000 })
+      enhancedInputSchemas.get_objc_classes.safeParse({ max_records: 20_001 })
         .success,
-    ).toBe(true);
+    ).toBe(false);
     expect(
       execute.mock.calls.flatMap(([operation, input]) =>
         operation === "inspect_native_dispatch_metadata" ? [input] : [],
       ),
     ).toEqual([
       {
-        max_records: 50_000,
+        max_records: 20_000,
         objc_class_import_addresses: [],
         objc_class_import_addresses_complete: true,
         max_input_bytes: 70_000_000,

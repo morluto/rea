@@ -1149,14 +1149,15 @@ complete observation.
   (`default` or `caller`) and the bytes retained. A refusal names the observed
   file size, the effective budget and its source, and either the budget to
   select or, above 1 GiB, a deep analysis provider.
-  `max_records` (CLI `--max-records`, default 5000) applies to each metadata
-  family separately: Objective-C class and metaclass objects; Objective-C
+  `max_records` (CLI `--max-records`, default 5000, at most 20000) applies to
+  each metadata family separately: Objective-C class and metaclass objects; Objective-C
   protocols with the methods, ivars and properties of classes and protocols;
   categories; relative pointers; Swift conformances; Swift declarations; and
   Swift vtables. A large family cannot leave a later one empty, and member
   records cannot leave listed classes undiscovered. A family that reaches the allowance keeps its decoded prefix and
   reports `partial` coverage with `max_records_reached`, naming the effective
-  value; retry with a larger `max_records` for the rest. Families that depend
+  value; retry with a larger `max_records` for the rest, up to 20000. At
+  20000 the rest of the family is not decoded here. Families that depend
   on it, such as relative pointers recorded by its records, are also partial.
   Protocols adopted only by categories are found through the category lists,
   so when the category allowance stops an adopted list or leaves categories
@@ -1336,8 +1337,9 @@ unknown.
 `class_list_coverage` reports how much of the class list the metadata reader
 examined, separately from `identity_coverage`: `complete`, `partial` with
 `max_records_reached` when the reader's allowance for class objects stopped the
-scan, naming the effective `max_records` (20000 unless the caller passes one;
-retry with a larger `max_records` for the rest), `class_objects_unreadable` when
+scan, naming the effective `max_records` (20000, also its maximum, unless the
+caller passes a smaller one; below 20000, retry with a larger `max_records` for
+the rest), `class_objects_unreadable` when
 listed class objects could not be read, `class_list_slots_unresolved` when a
 slot is bound to another image's symbol or its fixups are unknown, so the slot
 neither names a class nor establishes an empty one (a class read from such a

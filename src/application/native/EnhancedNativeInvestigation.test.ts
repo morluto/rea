@@ -547,17 +547,20 @@ describe("bounded native UI tracing", () => {
     ).toContain("native:function:0x2000");
   });
 
-  it("returns a typed input error for malformed direct metadata requests", async () => {
-    const result = await new EnhancedTools(testAnalysis()).execute(
-      "inspect_native_dispatch_metadata",
-      { max_records: 0 },
-    );
+  it.each([0, 20_001])(
+    "returns a typed input error for max_records %i",
+    async (maxRecords) => {
+      const result = await new EnhancedTools(testAnalysis()).execute(
+        "inspect_native_dispatch_metadata",
+        { max_records: maxRecords },
+      );
 
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisInputError" },
-    });
-  });
+      expect(result).toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisInputError" },
+      });
+    },
+  );
 });
 
 describe("native dispatch inventory", () => {

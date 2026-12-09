@@ -71,7 +71,7 @@ describe.skipIf(process.platform !== "darwin")(
       },
     );
 
-    cliTest.for([["1"], ["20001"]] as const)(
+    cliTest.for([["1"], ["20000"]] as const)(
       "decodes Swift declarations beside Objective-C classes with --max-records %s",
       async ([maxRecords], { cli }) => {
         const directory = await createTestTempDirectory("rea-dispatch-family-");
@@ -111,5 +111,32 @@ describe.skipIf(process.platform !== "darwin")(
         );
       },
     );
+
+    cliTest("refuses --max-records above 20000", async ({ cli }) => {
+      const directory = await createTestTempDirectory("rea-dispatch-maximum-");
+      const path = join(directory, "fixture.macho");
+      await writeFile(path, objcAndSwiftRecordBudgetMacho());
+      const output = await cli.run({
+        arguments: [
+          "inspect-native-dispatch-metadata",
+          path,
+          "--max-records",
+          "20001",
+          "--json",
+        ],
+        environment: { REA_LOG_LEVEL: "silent" },
+      });
+      expect(output.exitCode).not.toBe(0);
+      expect(output.json).toMatchObject({
+        code: "VALIDATION_ERROR",
+        fieldErrors: [
+          {
+            code: "too_big",
+            path: "maxRecords",
+            message: "Too big: expected number to be <=20000",
+          },
+        ],
+      });
+    });
   },
 );

@@ -1,4 +1,7 @@
-import type { ObjcSwiftMetadata } from "../domain/native/objcSwiftMetadata.js";
+import {
+  MAX_DISPATCH_METADATA_RECORDS,
+  type ObjcSwiftMetadata,
+} from "../domain/native/objcSwiftMetadata.js";
 import type { PointerFixups } from "../domain/apple/appleMachoFixups.js";
 import type {
   DecodeIssue,
@@ -38,9 +41,15 @@ export type DispatchFamily =
   | "swiftDeclarations"
   | "swiftVtables";
 
+/** How to recover the rest of a family the allowance stopped. */
+const recordLimitRecovery = (maxRecords: number): string =>
+  maxRecords < MAX_DISPATCH_METADATA_RECORDS
+    ? `retry with a larger max_records, at most ${String(MAX_DISPATCH_METADATA_RECORDS)}, for the rest`
+    : `${String(MAX_DISPATCH_METADATA_RECORDS)} is the largest max_records, so the rest is not decoded`;
+
 /** Coverage reason for a family stopped by its allowance, naming the control. */
 const recordLimitReason = (maxRecords: number): string =>
-  `max_records_reached: this family stopped at max_records ${String(maxRecords)}; retry with a larger max_records for the rest`;
+  `max_records_reached: this family stopped at max_records ${String(maxRecords)}; ${recordLimitRecovery(maxRecords)}`;
 
 /** Append the per-facet coverage of one Apple dispatch metadata decode. */
 export const pushDispatchCoverage = (input: {
@@ -167,7 +176,7 @@ export const pushDispatchCoverage = (input: {
     // A protocol adopted only by an unread category list was never visited.
     ...(categoryProtocolDiscovery.allowanceStopped
       ? [
-          `max_records_reached: category protocol discovery stopped at max_records ${String(maxRecords)}; retry with a larger max_records for the rest`,
+          `max_records_reached: category protocol discovery stopped at max_records ${String(maxRecords)}; ${recordLimitRecovery(maxRecords)}`,
         ]
       : []),
     ...categoryProtocolDiscovery.unread.map(

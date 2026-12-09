@@ -27,7 +27,45 @@ const classWithMetaclass = (options: { duplicateRoot?: boolean } = {}) => {
   return bytes;
 };
 
+/** A protocol chain of `count` declarations, each adopting the next. */
+const protocolChain = (count: number) => {
+  const bytes = Buffer.alloc(0x1000 + count * 128);
+  objcRecordBudgetMacho("protocol").copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeBigUInt64LE(base + 0x1000n, 0x6c0);
+  for (let index = 0; index < count; index++) {
+    const at = 0x1000 + index * 128;
+    bytes.writeBigUInt64LE(base + 0x980n, at + 8);
+    bytes.writeUInt32LE(72, at + 64);
+    if (index + 1 < count) {
+      bytes.writeBigUInt64LE(base + BigInt(at + 96), at + 16);
+      bytes.writeBigUInt64LE(1n, at + 96);
+      bytes.writeBigUInt64LE(base + BigInt(at + 128), at + 104);
+    }
+  }
+  return bytes;
+};
+
 describe("Objective-C class-object coverage units", () => {
+  it("names no larger allowance when a family stops at the largest max_records", () => {
+    const result = decodeAppleDispatchMetadata(
+      protocolChain(10_001),
+      20_000,
+      provenance,
+    );
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason: expect.stringContaining(
+        "max_records_reached: this family stopped at max_records 20000; 20000 is the largest max_records, so the rest is not decoded",
+      ),
+    });
+  });
+
   it("decodes deep protocol adoption in child-first order", () => {
     const count = 5_000;
     const bytes = Buffer.alloc(0x1000 + count * 128);
@@ -258,7 +296,7 @@ describe("Objective-C class-list discovery coverage", () => {
       facet: "objc_class_list",
       status: "partial",
       reason:
-        "max_records_reached: this family stopped at max_records 1; retry with a larger max_records for the rest",
+        "max_records_reached: this family stopped at max_records 1; retry with a larger max_records, at most 20000, for the rest",
       examined: 1,
       decoded: 1,
     });
