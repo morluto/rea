@@ -457,11 +457,39 @@ describe("Mach-O metadata span mapping", () => {
         expect.objectContaining({
           status: "partial",
           reason: expect.stringContaining(
-            "Unmapped or ambiguous metadata pointer",
+            "__objc_classlist at 0x1100 declares 1 records, but file bytes back only 0",
           ),
         }),
       ]),
     );
+  });
+
+  it("establishes no class-list bytes when the section's file offset and its segment disagree", () => {
+    const main = Buffer.concat([
+      mappingSegment(0x1000n, 0, 512),
+      Buffer.alloc(80),
+    ]);
+    main.writeUInt32LE(main.length, 4);
+    main.writeUInt32LE(1, 64);
+    main.write("__objc_classlist", 72, "ascii");
+    main.writeBigUInt64LE(0x1100n, 72 + 32);
+    main.writeBigUInt64LE(8n, 72 + 40);
+    // The segment maps 0x1100 to file offset 0x100; the header names 0x180.
+    main.writeUInt32LE(0x180, 72 + 48);
+    const result = decodeAppleDispatchMetadata(mappingImage([main]), 10, {
+      path: "/moved",
+      sha256: "fixture",
+    });
+    expect(result.objc_classes).toEqual([]);
+    expect(
+      result.coverage.find(({ facet }) => facet === "objc_class_list"),
+    ).toMatchObject({
+      status: "partial",
+      examined: 0,
+      reason: expect.stringContaining(
+        "__objc_classlist at 0x1100 declares file offset 384, but its segment maps that address to file offset 256",
+      ),
+    });
   });
 });
 

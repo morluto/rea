@@ -10,6 +10,7 @@ import {
   readMachoDylibCommandFacts,
 } from "./machoDylibCommand.js";
 import {
+  isMachoZeroFillSection,
   machoSectionHeaderSize,
   readMachoSectionHeader,
 } from "./machoSectionHeader.js";
@@ -55,6 +56,11 @@ export interface Section {
    * scans read only this prefix, so their work follows the admitted input.
    */
   fileBackedSize: number;
+  /**
+   * Why the section's own file offset and its segment's mapping disagree
+   * about its bytes; such a section has no established backing.
+   */
+  fileBackingConflict: string | null;
 }
 
 /**
@@ -70,6 +76,8 @@ export const sectionRecordSpan = (
   readonly unbacked: string | null;
 } => {
   const declared = Math.floor(section.size / stride);
+  if (section.fileBackingConflict !== null)
+    return { declared, backed: 0, unbacked: section.fileBackingConflict };
   const backed = Math.floor(section.fileBackedSize / stride);
   return {
     declared,
@@ -227,10 +235,34 @@ export const parseMachoLayout = (
     }
     return backed;
   };
-  const sections = state.sections.map((section): Section => ({
-    ...section,
-    fileBackedSize: fileBackedSize(section),
-  }));
+  /**
+   * A section's header offset must name the bytes its segment maps there.
+   * Offset 0 is the Mach-O header itself, which no section starts at; zero-fill
+   * and stripped (dSYM) headers use it to name no file bytes, so it makes no
+   * competing claim.
+   */
+  const fileBackingConflict = (
+    section: DeclaredSection,
+    backedSize: number,
+  ): string | null => {
+    if (section.zeroFill || section.fileOffset === 0 || backedSize === 0)
+      return null;
+    const mapped = mappings.offset(section.address, 1) - state.slice;
+    return mapped === section.fileOffset
+      ? null
+      : `${section.name} at ${hex(section.address)} declares file offset ${String(section.fileOffset)}, but its segment maps that address to file offset ${String(mapped)}`;
+  };
+  const sections = state.sections.map((declared): Section => {
+    const backedSize = fileBackedSize(declared);
+    const conflict = fileBackingConflict(declared, backedSize);
+    return {
+      name: declared.name,
+      address: declared.address,
+      size: declared.size,
+      fileBackedSize: conflict === null ? backedSize : 0,
+      fileBackingConflict: conflict,
+    };
+  });
   const offset = (address: bigint, size = 1): number => {
     try {
       return mappings.offset(address, size);
@@ -264,7 +296,14 @@ export const parseMachoLayout = (
 };
 
 /** A section as its header declares it, before file backing is known. */
-type DeclaredSection = Omit<Section, "fileBackedSize">;
+type DeclaredSection = Omit<
+  Section,
+  "fileBackedSize" | "fileBackingConflict"
+> & {
+  /** Slice-relative file offset from the section header. */
+  readonly fileOffset: number;
+  readonly zeroFill: boolean;
+};
 
 /** Load commands and fixup ranges collected while walking one slice. */
 interface LayoutState {
@@ -346,13 +385,21 @@ const collectSegment = (
     );
     if (!parsedSection.ok)
       throw truncatedInput("macho", "Truncated section table");
-    const { nameBytes, address, size: sectionSize } = parsedSection.value;
+    const {
+      nameBytes,
+      address,
+      size: sectionSize,
+      offset: sectionOffset,
+      flags,
+    } = parsedSection.value;
     if (sectionSize > BigInt(Number.MAX_SAFE_INTEGER))
       throw malformedInput("macho", "Section size exceeds exact numeric range");
     state.sections.push({
       name: decodeMachoFixedName(nameBytes),
       address,
       size: Number(sectionSize),
+      fileOffset: sectionOffset,
+      zeroFill: isMachoZeroFillSection(flags),
     });
   }
 };
