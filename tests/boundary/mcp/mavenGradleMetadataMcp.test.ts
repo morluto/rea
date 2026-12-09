@@ -12,7 +12,10 @@ import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 const completeEvidenceSchema = contractNamed(
   MAVEN_GRADLE_METADATA_TOOL_CONTRACTS,
@@ -22,13 +25,7 @@ const completeEvidenceSchema = contractNamed(
 fileInspectionTest(
   "advertises inspect_maven_gradle_metadata and reports a real POM",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_maven_gradle_metadata",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_maven_gradle_metadata");
     const root = await createTestTempDirectory("rea-maven-mcp-");
     const path = join(root, "pom.xml");
     await writeFile(path, mavenPomFixture);
