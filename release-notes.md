@@ -1292,6 +1292,7 @@
 * reuse description sample byte bound ([#17698](https://github.com/morluto/rea/issues/17698)) ([fe675dd](https://github.com/morluto/rea/commit/fe675dd3a2931a9e32334b4b11fbcb363e08d755))
 * reuse desktop draft field exclusions ([#18335](https://github.com/morluto/rea/issues/18335)) ([a6c829f](https://github.com/morluto/rea/commit/a6c829f4bb41d28dcf750ced44babf3df3e16d83))
 * reuse desktop selected path membership ([#17890](https://github.com/morluto/rea/issues/17890)) ([ae6d3c0](https://github.com/morluto/rea/commit/ae6d3c00e6e4201359a92e141520dd379e42b40a))
+* reuse disjoint Rust dependency component members ([#18337](https://github.com/morluto/rea/issues/18337)) ([59ff594](https://github.com/morluto/rea/commit/59ff5948e680b99cd2db7625bd193fd7a36e9e4f))
 * reuse doctor host platform probes ([#17974](https://github.com/morluto/rea/issues/17974)) ([f6afa36](https://github.com/morluto/rea/commit/f6afa366329da7b0b3a59af8f0c467ace6cb3238))
 * reuse ELF dependency path validation ([#17954](https://github.com/morluto/rea/issues/17954)) ([1deedbf](https://github.com/morluto/rea/commit/1deedbf4dddaf87be0d262f83610e3719f3940cc))
 * reuse ELF dynamic table walker for initializers ([#18035](https://github.com/morluto/rea/issues/18035)) ([4747ed5](https://github.com/morluto/rea/commit/4747ed5eb7ec271cf6e33b0782f9df7c7dc1adce))
