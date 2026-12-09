@@ -4,6 +4,7 @@ import {
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 import { isRecord } from "../../kernel/isRecord.js";
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import {
   projectProtobufCapturePage,
   protobufViewRequestSchema,
@@ -243,17 +244,6 @@ const headlineShape = (field: string, value: JsonValue): boolean => {
       return false;
   }
 };
-/** Strict ancestors of a JSON pointer, from the root down. */
-const ancestorsOf = (pointer: string): string[] => {
-  const ancestors: string[] = [];
-  for (
-    let at = pointer.indexOf("/");
-    at !== -1;
-    at = pointer.indexOf("/", at + 1)
-  )
-    ancestors.push(pointer.slice(0, at));
-  return ancestors;
-};
 /** The only coordinates a mitmproxy headline check asks about. */
 const HEADLINE_POINTERS: ReadonlySet<string> = new Set([
   "/type",
@@ -268,7 +258,7 @@ const HEADLINE_CHILD_PREFIXES = [...HEADLINE_POINTERS].map(
 const INDEXED_POINTERS: ReadonlySet<string> = new Set(
   [...HEADLINE_POINTERS].flatMap((pointer) => [
     pointer,
-    ...ancestorsOf(pointer),
+    ...slashPrefixes(pointer),
   ]),
 );
 /** Mark the headline coordinates a facet lies beneath, without deriving strings from its pointer. */
@@ -341,7 +331,7 @@ const indexFacets = (record: WebNetworkCaptureRecord): FacetIndex => {
  * facet sits beneath it (the producer held a container at it).
  */
 const usableScalar = (index: FacetIndex, pointer: string): boolean => {
-  const ancestors = ancestorsOf(pointer);
+  const ancestors = slashPrefixes(pointer);
   return (
     !index.omittedNames.has(pointer) &&
     !index.containers.has(pointer) &&
