@@ -438,12 +438,8 @@ const inspectSearch = ({
   };
 };
 
-interface EnumerationInput {
-  readonly graph: CallGraph;
-  readonly start: string;
-  readonly goal: string;
+interface EnumerationInput extends SearchInput {
   readonly goalDistances: ReadonlyMap<string, number>;
-  readonly snapshots: ReadonlyMap<string, FunctionSnapshot>;
   readonly byteBudget: number;
   /** Caller-selected count preference, subordinate to the representation bound. */
   readonly maxPaths: number;

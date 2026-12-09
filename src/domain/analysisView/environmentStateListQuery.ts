@@ -215,6 +215,13 @@ const readCall = (
     : call;
 };
 
+type QueryPage = {
+  readonly page: StateEntity[];
+  readonly total: number;
+  /** The matches whose place in the answer state order decides: all without a sort, else those the sort leaves tied. */
+  readonly positional: readonly StateEntity[] | "all";
+};
+
 /** Entities in the order a sort value names, ties in state order, and those whose place state order decides: all without a sort, else those tied with a neighbour; undefined when it names no field. */
 const sorted = (
   matched: StateEntity[],
@@ -223,7 +230,7 @@ const sorted = (
 ):
   | {
       readonly entities: StateEntity[];
-      readonly positional: readonly StateEntity[] | "all";
+      readonly positional: QueryPage["positional"];
     }
   | undefined => {
   // Nothing to order: an emptied collection answers no entities rather than a recording.
@@ -272,14 +279,7 @@ export const evaluateQuery = (
   parameters: Readonly<Record<string, QueryParameter>>,
   values: ReadonlyMap<string, string>,
   entities: readonly StateEntity[],
-):
-  | {
-      readonly page: StateEntity[];
-      readonly total: number;
-      /** The matches whose place in the answer state order decides: all without a sort, else those the sort leaves tied. */
-      readonly positional: readonly StateEntity[] | "all";
-    }
-  | undefined => {
+): QueryPage | undefined => {
   const call = readCall(parameters, values);
   if (call === undefined) return undefined;
   const selection = sorted(
@@ -312,14 +312,7 @@ export const answerQuery = (
   query: Pick<ListQuery, "parameters">,
   values: ReadonlyMap<string, string>,
   entities: readonly StateEntity[],
-):
-  | {
-      readonly page: StateEntity[];
-      readonly total: number;
-      readonly positional: readonly StateEntity[] | "all";
-      readonly whole: boolean;
-    }
-  | undefined => {
+): (QueryPage & { readonly whole: boolean }) | undefined => {
   const result = evaluateQuery(query.parameters, values, entities);
   return result === undefined
     ? undefined
@@ -589,8 +582,6 @@ export const queryTotalCount = (
 ): number | undefined => {
   const count = recordedItemCount(value);
   return count !== undefined &&
-    Number.isSafeInteger(count) &&
-    count >= 0 &&
     (typeof value !== "string" || String(count) === value)
     ? count
     : undefined;

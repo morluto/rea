@@ -8,6 +8,19 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
+type Graph = Awaited<ReturnType<typeof analyzeJavaScriptDirectory>>["graph"];
+
+const mappingEdges = (graph: Graph, sourceId: string | undefined) =>
+  graph.edges.filter(
+    ({ source_node_id, relation }) =>
+      source_node_id === sourceId && relation === "maps_to",
+  );
+
+const resolvedMappingPaths = (graph: Graph, sourceId: string | undefined) =>
+  mappingEdges(graph, sourceId).map(
+    ({ properties }) => properties.resolved_path,
+  );
+
 cliTest.for(
   (["CLI", "stdio MCP"] as const).flatMap((surface) =>
     [
@@ -65,14 +78,9 @@ cliTest.for(
         }),
       ]),
     );
-    expect(
-      graph.edges
-        .filter(
-          ({ source_node_id, relation }) =>
-            source_node_id === role?.node_id && relation === "maps_to",
-        )
-        .map(({ properties }) => properties.resolved_path),
-    ).toEqual(target === null ? [] : [target]);
+    expect(resolvedMappingPaths(graph, role?.node_id)).toEqual(
+      target === null ? [] : [target],
+    );
   },
 );
 
@@ -125,14 +133,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         }),
       ]),
     );
-    expect(
-      graph.edges
-        .filter(
-          ({ source_node_id, relation }) =>
-            source_node_id === role?.node_id && relation === "maps_to",
-        )
-        .map(({ properties }) => properties.resolved_path),
-    ).toEqual(["a/index.html"]);
+    expect(resolvedMappingPaths(graph, role?.node_id)).toEqual([
+      "a/index.html",
+    ]);
   },
 );
 
@@ -192,12 +195,7 @@ cliTest.for(
         }),
       ]),
     );
-    expect(
-      graph.edges.filter(
-        ({ source_node_id, relation }) =>
-          source_node_id === role?.node_id && relation === "maps_to",
-      ),
-    ).toEqual([]);
+    expect(mappingEdges(graph, role?.node_id)).toEqual([]);
   },
 );
 
@@ -236,14 +234,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         }),
       ]),
     );
-    expect(
-      graph.edges
-        .filter(
-          ({ source_node_id, relation }) =>
-            source_node_id === role?.node_id && relation === "maps_to",
-        )
-        .map(({ properties }) => properties.resolved_path),
-    ).toEqual(["resources/page.html"]);
+    expect(resolvedMappingPaths(graph, role?.node_id)).toEqual([
+      "resources/page.html",
+    ]);
   },
 );
 
@@ -413,14 +406,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
           }),
         ]),
       );
-      expect(
-        graph.edges
-          .filter(
-            ({ source_node_id, relation }) =>
-              source_node_id === role.node_id && relation === "maps_to",
-          )
-          .map(({ properties }) => properties.resolved_path),
-      ).toEqual(["index.html"]);
+      expect(resolvedMappingPaths(graph, role.node_id)).toEqual(["index.html"]);
     }
   },
 );
@@ -481,14 +467,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
           }),
         ]),
       );
-      expect(
-        graph.edges
-          .filter(
-            ({ source_node_id, relation }) =>
-              source_node_id === role.node_id && relation === "maps_to",
-          )
-          .map(({ properties }) => properties.resolved_path),
-      ).toEqual([target]);
+      expect(resolvedMappingPaths(graph, role.node_id)).toEqual([target]);
     }
   },
 );
@@ -538,12 +517,7 @@ cliTest.for(
           }),
         ]),
       );
-      expect(
-        graph.edges.filter(
-          ({ source_node_id, relation }) =>
-            source_node_id === role.node_id && relation === "maps_to",
-        ),
-      ).toEqual([]);
+      expect(mappingEdges(graph, role.node_id)).toEqual([]);
     }
   },
 );
@@ -591,14 +565,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
           }),
         ]),
       );
-      expect(
-        graph.edges
-          .filter(
-            ({ source_node_id, relation }) =>
-              source_node_id === role.node_id && relation === "maps_to",
-          )
-          .map(({ properties }) => properties.resolved_path),
-      ).toEqual([]);
+      expect(resolvedMappingPaths(graph, role.node_id)).toEqual([]);
     }
   },
 );
@@ -645,14 +612,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
           }),
         ]),
       );
-      expect(
-        graph.edges
-          .filter(
-            ({ source_node_id, relation }) =>
-              source_node_id === role?.node_id && relation === "maps_to",
-          )
-          .map(({ properties }) => properties.resolved_path),
-      ).toEqual(target === null ? [] : [target]);
+      expect(resolvedMappingPaths(graph, role?.node_id)).toEqual(
+        target === null ? [] : [target],
+      );
     }
   },
 );
@@ -686,12 +648,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         }),
       ]),
     );
-    expect(
-      graph.edges.filter(
-        ({ source_node_id, relation }) =>
-          source_node_id === role.node_id && relation === "maps_to",
-      ),
-    ).toEqual([]);
+    expect(mappingEdges(graph, role.node_id)).toEqual([]);
   },
 );
 
@@ -755,14 +712,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
           }),
         ]),
       );
-      expect(
-        graph.edges
-          .filter(
-            ({ relation, source_node_id }) =>
-              relation === "maps_to" && source_node_id === role.node_id,
-          )
-          .map(({ properties }) => properties.resolved_path),
-      ).toEqual(expected === null ? [] : [expected]);
+      expect(resolvedMappingPaths(graph, role.node_id)).toEqual(
+        expected === null ? [] : [expected],
+      );
     }
     for (const { directory, target, status } of cases) {
       for (const kind of ["electron-preload", "electron-utility"] as const) {
@@ -789,12 +741,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
             resolution_status: status,
           });
         }
-        const mappedPaths = graph.edges
-          .filter(
-            ({ relation, source_node_id }) =>
-              relation === "maps_to" && source_node_id === node.node_id,
-          )
-          .map(({ properties }) => properties.resolved_path);
+        const mappedPaths = resolvedMappingPaths(graph, node.node_id);
         expect([...new Set(mappedPaths)]).toEqual(
           target === null ? [] : [`${directory}/${target}`],
         );
@@ -870,14 +817,9 @@ cliTest.for(
         }),
       ]),
     );
-    expect(
-      graph.edges
-        .filter(
-          ({ relation, source_node_id }) =>
-            relation === "maps_to" && source_node_id === role?.node_id,
-        )
-        .map(({ properties }) => properties.resolved_path),
-    ).toEqual(target === null ? [] : [target]);
+    expect(resolvedMappingPaths(graph, role?.node_id)).toEqual(
+      target === null ? [] : [target],
+    );
     expect(graph.edges).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -931,12 +873,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
           }),
         ]),
       );
-      expect(
-        graph.edges.filter(
-          ({ relation, source_node_id }) =>
-            relation === "maps_to" && source_node_id === role.node_id,
-        ),
-      ).toEqual([]);
+      expect(mappingEdges(graph, role.node_id)).toEqual([]);
     }
   },
 );
@@ -1007,11 +944,6 @@ cliTest.for(
         }),
       ]),
     );
-    expect(
-      graph.edges.filter(
-        ({ relation, source_node_id }) =>
-          relation === "maps_to" && source_node_id === roles[0]?.node_id,
-      ),
-    ).toEqual([]);
+    expect(mappingEdges(graph, roles[0]?.node_id)).toEqual([]);
   },
 );

@@ -301,12 +301,8 @@ export const createJavaScriptSemanticGraphProjection = (
       const family = JAVASCRIPT_SEMANTIC_RELATION_FAMILY[relation.relation];
       retainedByFamily.set(family, (retainedByFamily.get(family) ?? 0) + 1);
     }
-    for (const unknown of unknowns) {
-      const identifiers = unknownIdsByFamily.get(unknown.family);
-      if (identifiers === undefined)
-        unknownIdsByFamily.set(unknown.family, [unknown.unknown_id]);
-      else identifiers.push(unknown.unknown_id);
-    }
+    for (const unknown of unknowns)
+      appendToMapList(unknownIdsByFamily, unknown.family, unknown.unknown_id);
     const unknownCeilingCoverage = unknownsDropped
       ? javaScriptSemanticCeilingCoverage(
           "unknowns",
@@ -704,6 +700,8 @@ function* projectFileWithEvidenceSteps(
     moduleNode,
     bindingNodes,
     callableNodes,
+    callableNodeId: (id) =>
+      id === null ? null : (callableNodes.get(id)?.node_id ?? null),
     callSiteNodes,
     returnSiteNodes,
     argumentNodes: new Map(),

@@ -4,10 +4,9 @@ import type {
   NamedManagedModule,
   UnresolvedManagedModuleName,
 } from "./managedArtifact.js";
-import {
-  METADATA_TABLE_NAMES,
-  type ManagedMetadataLayout,
-  type MetadataTableLayout,
+import type {
+  ManagedMetadataLayout,
+  MetadataTableLayout,
 } from "./managedMetadataLayout.js";
 import {
   readAssembly,
@@ -206,10 +205,7 @@ export const readManagedMetadataInventory = (
   layout: ManagedMetadataLayout,
   resourceDirectory: ManagedResourceDirectory | null,
   memberLists: TypeMemberListFacts,
-  identity: Pick<
-    ManagedMetadataInventory,
-    "module" | "unresolvedModuleName" | "issues"
-  > = readManagedModuleIdentity(bytes, layout),
+  identity = readManagedModuleIdentity(bytes, layout),
   typeNames?: ManagedMetadataTypeNameLookup,
 ): ManagedMetadataInventory => {
   const issues: ManagedParseIssue[] = [...memberLists.issues];
@@ -257,8 +253,8 @@ export const managedTableRowCounts = (
   layout: ManagedMetadataLayout,
 ): Readonly<Record<string, number>> =>
   Object.fromEntries(
-    [...layout.tables.values()].map(({ index, rowCount }) => [
-      METADATA_TABLE_NAMES[index] ?? `Table${String(index)}`,
+    Array.from(layout.tables.values(), ({ name, rowCount }) => [
+      name,
       rowCount,
     ]),
   );

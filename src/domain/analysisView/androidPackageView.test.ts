@@ -1,3 +1,4 @@
+import { projectView as project } from "../../../tests/fixtures/projectAnalysisView.js";
 import {
   androidPackageComponent as component,
   androidPackageReport as report,
@@ -33,15 +34,6 @@ const parent = (value = report()): AnalysisViewParent => {
     limitations: evidence.limitations,
   };
 };
-const project = (source: AnalysisViewParent, view: unknown) => {
-  const result = projectAnalysisView(
-    source,
-    analysisViewRequestSchema.parse(view),
-  );
-  if (!result.ok) throw result.error;
-  return result.value;
-};
-
 it("keeps parent ordinals, duplicate declarations and coverage after filtering, paging and field selection", () => {
   const source = parent();
   const before = JSON.stringify(source);

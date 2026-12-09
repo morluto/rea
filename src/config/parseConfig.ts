@@ -118,6 +118,9 @@ export const parseConfig = (
     "ghidra.value_flow_max_inputs_per_operation",
   );
   const valueFlowEdges = admitted("ghidra.value_flow_max_edges");
+  const instructionSearchBudget = admitted(
+    "ghidra.instruction_search_max_instructions",
+  );
   const callerScan = admitted("hopper.caller_scan_budget_ms");
   const bridgeBytes = admitted("bridge.max_request_bytes");
   const bridgeReplyBytes = admitted("bridge.max_reply_bytes");
@@ -186,6 +189,10 @@ export const parseConfig = (
     ...(valueFlowEdges === undefined || valueFlowEdges === null
       ? {}
       : { ghidraValueFlowMaxEdges: valueFlowEdges }),
+    ...(instructionSearchBudget === undefined ||
+    instructionSearchBudget === null
+      ? {}
+      : { ghidraInstructionSearchMaxInstructions: instructionSearchBudget }),
     ...(decompileTimeout === undefined || decompileTimeout === null
       ? {}
       : { ghidraDecompileTimeoutSeconds: decompileTimeout }),

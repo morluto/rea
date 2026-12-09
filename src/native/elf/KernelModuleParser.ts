@@ -253,32 +253,29 @@ const parseVersionsStored = (
   maxEntries: number,
 ): NonNullable<Report["versions"]> => {
   const { layout, entry_bytes: entryBytes } = versionsRecordLayout(bits);
-  if (compressed)
-    return {
-      status: "unsupported",
-      layout,
-      entry_bytes: entryBytes,
-      location,
-      sha256: sha256Hex(stored),
-      entries: [],
-      reason: "versions_section_compressed",
-    };
+  type Versions = NonNullable<Report["versions"]>;
+  const finish = (
+    status: Versions["status"],
+    reason: Versions["reason"],
+    entries: Versions["entries"] = [],
+  ): Versions => ({
+    status,
+    layout,
+    entry_bytes: entryBytes,
+    location,
+    sha256: sha256Hex(stored),
+    entries,
+    reason,
+  });
+  if (compressed) return finish("unsupported", "versions_section_compressed");
   if (stored.length % entryBytes !== 0)
-    return {
-      status: "malformed",
-      layout,
-      entry_bytes: entryBytes,
-      location,
-      sha256: sha256Hex(stored),
-      entries: [],
-      reason: "versions_size_not_multiple",
-    };
+    return finish("malformed", "versions_size_not_multiple");
   const nameBytes = bits === 64 ? 56 : 60;
   const crcBytes = bits === 64 ? 8 : 4;
   const reader = new BinaryReader(stored, little, "elf");
   const count = stored.length / entryBytes;
   exceeds(examined.count + count, maxEntries);
-  const entries: NonNullable<Report["versions"]>["entries"] = [];
+  const entries: Versions["entries"] = [];
   for (let index = 0; index < count; index += 1) {
     const start = index * entryBytes;
     const record = stored.subarray(start, start + entryBytes);
@@ -295,15 +292,7 @@ const parseVersionsStored = (
     });
   }
   examined.count += count;
-  return {
-    status: "present",
-    layout,
-    entry_bytes: entryBytes,
-    location,
-    sha256: sha256Hex(stored),
-    entries,
-    reason: null,
-  };
+  return finish("present", null, entries);
 };
 
 const presence = (

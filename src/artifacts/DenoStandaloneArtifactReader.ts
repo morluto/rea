@@ -80,9 +80,8 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
     }
   }
 
-  formatMetadata(): DenoStandaloneMetadata | undefined {
-    const header = this.preparedFormatMetadata;
-    return header === undefined ? undefined : { ...header };
+  override formatMetadata(): DenoStandaloneMetadata | undefined {
+    return this.snapshotMetadata((header) => ({ ...header }));
   }
 
   override async close(): Promise<void> {
@@ -292,42 +291,38 @@ const vfsEntry = (
   );
 };
 
+const REMOTE_CHILD_REGIONS = [
+  ["transpiled", "remote-transpiled"],
+  ["sourceMap", "remote-source-map"],
+  ["cjsExportAnalysis", "remote-cjs-export-analysis"],
+] as const;
+
+/** Keep the stored regions and their reserved paths in the same order. */
+const projectRemoteRegions = <T>(
+  module: DenoRemoteModule,
+  path: string,
+  project: (
+    role: DenoStandaloneEntryMetadata["role"],
+    range: DenoByteRange,
+    path: string,
+  ) => T,
+): T[] => {
+  const rows = [project("remote-module", module.data, path)];
+  for (const [field, role] of REMOTE_CHILD_REGIONS) {
+    const range = module[field];
+    if (range !== null)
+      rows.push(project(role, range, `${path}${DENO_CHILD_SUFFIXES[field]}`));
+  }
+  return rows;
+};
+
 const remoteEntries = (
   sectionOffset: number,
   section: DenoParsedSection,
   module: DenoRemoteModule,
   destination: RemoteDestination,
 ): ArtifactEntry[] => {
-  const regions: readonly {
-    readonly role: DenoStandaloneEntryMetadata["role"];
-    readonly range: DenoByteRange;
-  }[] = [
-    { role: "remote-module", range: module.data },
-    ...(module.transpiled === null
-      ? []
-      : [{ role: "remote-transpiled" as const, range: module.transpiled }]),
-    ...(module.sourceMap === null
-      ? []
-      : [{ role: "remote-source-map" as const, range: module.sourceMap }]),
-    ...(module.cjsExportAnalysis === null
-      ? []
-      : [
-          {
-            role: "remote-cjs-export-analysis" as const,
-            range: module.cjsExportAnalysis,
-          },
-        ]),
-  ];
-  return regions.map(({ role, range }) => {
-    const suffix =
-      role === "remote-module"
-        ? ""
-        : role === "remote-transpiled"
-          ? DENO_CHILD_SUFFIXES.transpiled
-          : role === "remote-source-map"
-            ? DENO_CHILD_SUFFIXES.sourceMap
-            : DENO_CHILD_SUFFIXES.cjsExportAnalysis;
-    const path = `${destination.path}${suffix}`;
+  return projectRemoteRegions(module, destination.path, (role, range, path) => {
     const metadata: DenoStandaloneEntryMetadata = {
       kind: "deno-standalone-entry",
       role,
@@ -468,18 +463,8 @@ const SHARED_REMOTE_PATH_LIMITATION =
 const remoteConcretePaths = (
   path: string,
   module: DenoRemoteModule,
-): readonly string[] => [
-  path,
-  ...(module.transpiled === null
-    ? []
-    : [`${path}${DENO_CHILD_SUFFIXES.transpiled}`]),
-  ...(module.sourceMap === null
-    ? []
-    : [`${path}${DENO_CHILD_SUFFIXES.sourceMap}`]),
-  ...(module.cjsExportAnalysis === null
-    ? []
-    : [`${path}${DENO_CHILD_SUFFIXES.cjsExportAnalysis}`]),
-];
+): readonly string[] =>
+  projectRemoteRegions(module, path, (_role, _range, concrete) => concrete);
 
 /**
  * Query strings stay in the logical path. A remote path that is equal to, or

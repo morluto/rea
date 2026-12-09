@@ -10,6 +10,7 @@ import {
   type ArtifactReaderLimitsInput,
 } from "../domain/artifactReaderLimits.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
+import { callerSelectedRootFormat } from "../domain/targetFormats.js";
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import { runtimeAsarHeaderAdmission } from "../config/runtimeAnalysisSettings.js";
@@ -643,6 +644,7 @@ class ArtifactClient implements AnalysisClient {
       selectedPath: this.target.artifactSelectedPath,
       resourceScope: this.#resourceScope,
       espFlashSelection: espFlashSelection(this.target),
+      selectedRootFormat: callerSelectedRootFormat(this.target.format),
       ...inventoryRuntimeOptions(
         this.environment,
         this.settings,

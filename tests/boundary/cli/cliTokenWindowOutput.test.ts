@@ -1,4 +1,4 @@
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { Writable } from "node:stream";
@@ -18,7 +18,6 @@ const renderWindow = async (
   terminal = false,
   formatExplicit = true,
 ): Promise<{ readonly handled: boolean; readonly text: string }> => {
-  const { destination, text: readText } = captureOutput(terminal);
   const argv = [
     "fixture",
     ...(formatExplicit ? ["--format", "toon"] : []),
@@ -28,10 +27,7 @@ const renderWindow = async (
     "--token-offset",
     String(offset),
   ];
-  const output = createCliResultOutput(
-    parseCliOutputArguments(argv),
-    destination,
-  );
+  const { output, text: readText } = captureResultOutput(argv, terminal);
   if (output === undefined) throw new Error("Missing TOON output surface");
   const handled = await output.write(value, {
     command: "fixture",
@@ -40,22 +36,25 @@ const renderWindow = async (
   return { handled, text: readText() };
 };
 
+const expectedWindowText = (value: unknown, fullOutput: boolean) =>
+  `${formatCliOutput(
+    fullOutput
+      ? {
+          ok: true,
+          data: value,
+          meta: { command: "fixture", duration: "0ms" },
+        }
+      : value,
+    "toon",
+  )}\n`;
+
 describe("successful CLI token windows", () => {
   it.each([undefined, null, ""])(
     "preserves the full-output data field for a fitting empty value (%j)",
     async (value) => {
       const page = await renderWindow(value, 0, 1000, true);
       expect(page.handled).toBe(true);
-      expect(page.text).toBe(
-        `${formatCliOutput(
-          {
-            ok: true,
-            data: value,
-            meta: { command: "fixture", duration: "0ms" },
-          },
-          "toon",
-        )}\n`,
-      );
+      expect(page.text).toBe(expectedWindowText(value, true));
     },
   );
 
@@ -71,18 +70,7 @@ describe("successful CLI token windows", () => {
       const value = { text: "😀é", nested: { value: 42 } };
       const page = await renderWindow(value, 0, 1000, fullOutput);
       expect(page.handled).toBe(true);
-      expect(page.text).toBe(
-        `${formatCliOutput(
-          fullOutput
-            ? {
-                ok: true,
-                data: value,
-                meta: { command: "fixture", duration: "0ms" },
-              }
-            : value,
-          "toon",
-        )}\n`,
-      );
+      expect(page.text).toBe(expectedWindowText(value, fullOutput));
       expect(page.text).not.toContain("nextOffset");
       expect(page.text).not.toContain("[truncated:");
     },

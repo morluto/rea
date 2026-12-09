@@ -359,18 +359,15 @@ export const formatCompletions = (
         .map(({ value, noSpace }) => (noSpace ? `${value}\x01` : value))
         .join("\v");
     case "zsh":
+    case "fish": {
+      const separator = shell === "zsh" ? ":" : "\t";
       return candidates
         .map(({ value, description }) => {
-          const escaped = value.replaceAll(":", "\\:");
-          return description ? `${escaped}:${description}` : escaped;
+          const text = shell === "zsh" ? value.replaceAll(":", "\\:") : value;
+          return description ? `${text}${separator}${description}` : text;
         })
         .join("\n");
-    case "fish":
-      return candidates
-        .map(({ value, description }) =>
-          description ? `${value}\t${description}` : value,
-        )
-        .join("\n");
+    }
     case "nushell":
       return JSON.stringify(
         candidates.map(({ value, description }) =>
