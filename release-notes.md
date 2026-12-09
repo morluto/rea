@@ -1330,6 +1330,7 @@
 * reuse PE import Evidence range projection ([#17943](https://github.com/morluto/rea/issues/17943)) ([f789279](https://github.com/morluto/rea/commit/f78927979161151c69979ad66fe010c5c08d1c7c))
 * reuse positional metadata snapshots for scalar reports ([#18132](https://github.com/morluto/rea/issues/18132)) ([ba66a59](https://github.com/morluto/rea/commit/ba66a59760860339a6a533108efb96cffa7b67e1))
 * reuse positional reader metadata snapshots ([#18078](https://github.com/morluto/rea/issues/18078)) ([6e3e8ee](https://github.com/morluto/rea/commit/6e3e8eef7fe52ea509628e38b3ae419567fcb93b))
+* reuse process scenario control schemas ([#18261](https://github.com/morluto/rea/issues/18261)) ([38029d5](https://github.com/morluto/rea/commit/38029d51f60876ed01d37bc9ee790347a3bbabb4))
 * reuse producer summary schemas ([#17621](https://github.com/morluto/rea/issues/17621)) ([b054392](https://github.com/morluto/rea/commit/b0543929fda8c5ea677ff35e72a62aea19c274c1))
 * reuse read-only row grouping ([#18176](https://github.com/morluto/rea/issues/18176)) ([14b6f41](https://github.com/morluto/rea/commit/14b6f4175f2010c72dc801925ba89c36138016d0))
 * reuse reconciliation input coverage facts ([#17722](https://github.com/morluto/rea/issues/17722)) ([ce315f0](https://github.com/morluto/rea/commit/ce315f04843ed3d70ba7659013dfffb68fc1e144))
