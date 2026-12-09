@@ -50,10 +50,7 @@ import {
 } from "../domain/jsonValue.js";
 import {
   projectPlistValue,
-  nonFiniteRealLimitation,
-  negativeZeroRealLimitation,
-  unknownDateLimitation,
-  unknownScalarLimitation,
+  projectedScalarLimitations,
 } from "../domain/apple/plistValue.js";
 import { createPlistNumberProjection } from "../domain/apple/plistNumbers.js";
 import { parseXmlPropertyList } from "../domain/propertyListKeys.js";
@@ -608,18 +605,7 @@ export const parseEntitlements = (
     limitations: [
       ...numbers.limitations(),
       ...plistDuplicateKeyLimitations(decoded.duplicateKeys),
-      ...(projected.nonFiniteRealCount === 0
-        ? []
-        : [nonFiniteRealLimitation(projected.nonFiniteRealCount)]),
-      ...(projected.negativeZeroRealCount === 0
-        ? []
-        : [negativeZeroRealLimitation(projected.negativeZeroRealCount)]),
-      ...(projected.unknownDateCount === 0
-        ? []
-        : [unknownDateLimitation(projected.unknownDateCount)]),
-      ...(projected.unknownScalarCount === 0
-        ? []
-        : [unknownScalarLimitation(projected.unknownScalarCount)]),
+      ...projectedScalarLimitations(projected),
     ],
   };
 };

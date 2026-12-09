@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { coverageStatusSchema } from "../coverage.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import {
   parameterBudgetLimit,
@@ -118,11 +118,7 @@ const namespaceSchema = z.strictObject({
 });
 
 export const uniffiLibrarySchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: count,
-  }),
+  artifact: artifactReportSourceSchema(count),
   format: z.enum(["pe", "elf"]),
   architecture: z.string(),
   namespaces: z.array(namespaceSchema),

@@ -65,10 +65,6 @@ export class ArArtifactReader extends PositionalArtifactReader<
     super(path, "Unix ar archive", admitted);
   }
 
-  override formatMetadata(): ArMetadata | undefined {
-    return this.snapshotMetadata((metadata) => ({ ...metadata }));
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<ArMetadata, ArtifactEntry>> {

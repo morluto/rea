@@ -51,8 +51,8 @@ REA never installs tools or relaxes version admission to recover.
 
 ```bash
 REA_WABT_BIN_DIRECTORY=/absolute/wabt/bin rea inspect-wasm-artifact \
-  /artifacts/module.wasm --glue_paths /artifacts/glue.js \
-  --candidate_paths /artifacts/other/module.wasm --format json
+  /artifacts/module.wasm --glue-paths /artifacts/glue.js \
+  --candidate-paths /artifacts/other/module.wasm --format json
 ```
 
 Equivalent MCP input:

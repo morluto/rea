@@ -28,6 +28,7 @@ import {
   createEvidence,
   evidenceSubjectTarget,
   evidenceTargetIdentity,
+  indexEvidenceById,
   rebindEvidenceToTargetPath,
   type Evidence,
 } from "../../domain/evidence.js";
@@ -201,9 +202,7 @@ const collectLinkedSources = (
       links: record.evidence_links.values(),
       embeddedById:
         embedded !== undefined && embedded.ok
-          ? new Map(
-              embedded.value.map((source) => [source.evidence_id, source]),
-            )
+          ? indexEvidenceById(embedded.value)
           : undefined,
     };
   };
@@ -225,7 +224,7 @@ const collectLinkedSources = (
 };
 
 const deduplicateEvidence = (records: readonly Evidence[]): Evidence[] => [
-  ...new Map(records.map((record) => [record.evidence_id, record])).values(),
+  ...indexEvidenceById(records).values(),
 ];
 
 /** Compare resolved inventories and derive Evidence citing both complete owners. */

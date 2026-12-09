@@ -507,7 +507,7 @@ which rules match one explicit local file. It runs the installed `yara` command
 (`REA_YARA_COMMAND` or `yara` on `PATH`) with an argument list, never a shell,
 and needs no `open_binary`. REA ships no rules and downloads nothing; do not
 write or fetch rules unless asked. The CLI equivalent is
-`inspect-yara-matches PATH --rule_paths RULE`. Cite the file SHA-256 and each
+`inspect-yara-matches PATH --rule-paths RULE`. Cite the file SHA-256 and each
 rule file SHA-256 with the matched rules, tags, meta, and string offsets.
 `data` is yara's display text; read `length` bytes at `file_offset` for exact
 bytes. `coverage.status: "partial"` means string matches beyond `max_matches`
@@ -798,6 +798,13 @@ Use `address_to_file_offset` to anchor one observed address to original file
 bytes. A mapping for the first address does not establish a contiguous mapping
 for an entire table, and loader fixups can make analysis bytes differ from source
 bytes. Keep source ranges and analysis-memory observations separate.
+
+To find code that uses a known constant or instruction idiom, call Ghidra
+`search_instructions` with `scalar`, `mnemonic` and/or `operand` instead of
+decompiling every function. It searches only disassembled instructions and does
+not combine constants split across instructions, so no match is not proof of
+absence. `truncated: true` means the instruction budget stopped the page;
+continue with `next_cursor`.
 
 A pointer table can refer to writable slots populated by a constructor rather
 than directly to immutable resources. An uninitialized block or an observed zero

@@ -1,4 +1,4 @@
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { Writable } from "node:stream";
@@ -18,7 +18,6 @@ const renderWindow = async (
   terminal = false,
   formatExplicit = true,
 ): Promise<{ readonly handled: boolean; readonly text: string }> => {
-  const { destination, text: readText } = captureOutput(terminal);
   const argv = [
     "fixture",
     ...(formatExplicit ? ["--format", "toon"] : []),
@@ -28,10 +27,7 @@ const renderWindow = async (
     "--token-offset",
     String(offset),
   ];
-  const output = createCliResultOutput(
-    parseCliOutputArguments(argv),
-    destination,
-  );
+  const { output, text: readText } = captureResultOutput(argv, terminal);
   if (output === undefined) throw new Error("Missing TOON output surface");
   const handled = await output.write(value, {
     command: "fixture",

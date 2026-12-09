@@ -426,10 +426,7 @@ const noteStructure = (node: Asn1BerNode, notes: Notes, base: number): void => {
     notes.add(`Image4 value at offset ${offset} uses indefinite length.`);
   else if (nonMinimalLength(node))
     notes.add(`Image4 value at offset ${offset} uses a non-minimal length.`);
-  if (isConstructedString(node.tagClass, node.tagNumber, node.constructed))
-    notes.add(
-      `Image4 value at offset ${offset} is a constructed string or octet.`,
-    );
+  noteConstructedString(node, notes, offset);
   const universal = node.tagClass === "universal";
   if (universal && node.tagNumber === UNIVERSAL.boolean && !node.constructed) {
     const byte = node.content[0];
@@ -516,12 +513,7 @@ class Walk {
         depth,
       );
     this.charge(1);
-    if (
-      isConstructedString(header.tagClass, header.tagNumber, header.constructed)
-    )
-      this.notes.add(
-        `Image4 value at offset ${offset} is a constructed string or octet.`,
-      );
+    noteConstructedString(header, this.notes, offset);
     const span: DerValue = { kind: "span", header };
     // Walk every constructed value once, even when no consumer decodes its
     // meaning, so its structure, depth and element count are always checked.
@@ -647,15 +639,21 @@ const isSet = (value: DerValue | undefined): value is DerValue =>
   universalTag(value) === UNIVERSAL.set &&
   isConstructed(value);
 
-/** A universal string or OCTET STRING sent in constructed (segmented) form. */
-const isConstructedString = (
-  tagClass: Asn1TagClass,
-  tagNumber: number,
-  constructed: boolean,
-): boolean =>
-  constructed &&
-  tagClass === "universal" &&
-  (STRING_TAGS.has(tagNumber) || tagNumber === UNIVERSAL.octetString);
+/** Note a universal string or OCTET STRING sent in constructed (segmented) form. */
+const noteConstructedString = (
+  { tagClass, tagNumber, constructed }: Asn1BerNode | TlvHeader,
+  notes: Notes,
+  offset: number,
+): void => {
+  if (
+    constructed &&
+    tagClass === "universal" &&
+    (STRING_TAGS.has(tagNumber) || tagNumber === UNIVERSAL.octetString)
+  )
+    notes.add(
+      `Image4 value at offset ${offset} is a constructed string or octet.`,
+    );
+};
 
 const tagNumberOf = (value: DerValue): number => {
   if (value.kind === "node") return value.node.tagNumber;

@@ -16,6 +16,7 @@ import { z } from "zod";
 
 import {
   artifactInventoryResultSchema,
+  artifactRootOccurrence,
   type ArtifactInventoryResult,
 } from "./artifactGraph.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
@@ -413,10 +414,6 @@ const uniqueOperations = (
       index,
   );
 
-const rootFormatMetadata = (inventory: ArtifactInventoryResult) =>
-  inventory.occurrences.find(({ logical_path }) => logical_path === ".")
-    ?.format_metadata;
-
 const formatProbes = (
   inventory: ArtifactInventoryResult,
   rootImage: ArtifactInspectionRootImage | undefined,
@@ -483,7 +480,7 @@ const formatProbes = (
       },
     ];
   if (format === "mcuboot") {
-    const rootMeta = rootFormatMetadata(inventory);
+    const rootMeta = artifactRootOccurrence(inventory)?.format_metadata;
     const uncompressed = rootMeta?.kind === "mcuboot" && !rootMeta.compressed;
     return uncompressed &&
       inventory.occurrences.some(
@@ -543,7 +540,7 @@ const dotnetResourcesProbes = (
 const bfltProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
-  const root = rootFormatMetadata(inventory);
+  const root = artifactRootOccurrence(inventory)?.format_metadata;
   const text = inventory.occurrences.some(
     (row) =>
       row.format_metadata?.kind === "bflt-segment" &&
@@ -584,7 +581,7 @@ const zipPackageProbes = (
 const espFlashDumpProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
-  const root = rootFormatMetadata(inventory);
+  const root = artifactRootOccurrence(inventory)?.format_metadata;
   if (root?.kind !== "esp-image") return [];
   const dump = root.flash_dump;
   if (dump === null) return [];

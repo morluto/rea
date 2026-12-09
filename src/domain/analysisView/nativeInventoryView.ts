@@ -31,6 +31,7 @@ import {
   analysisViewPageTooLarge,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
 import { pickFields } from "./selectViewRows.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
@@ -207,10 +208,7 @@ export const projectNativeInventoryView = (
       );
     // Charge the result header, including the future digest and empty alias
     // array, before adding any alias entries.
-    const headerBytes = jsonValueByteLength(
-      { ...result, view_digest: "0".repeat(64) } as JsonValue,
-      budget.remaining,
-    );
+    const headerBytes = viewPageBytesWithDigest(result);
     if (!budget.tryCharge(headerBytes)) return tooLarge();
     if (names !== undefined && items.state === "recorded") {
       for (let index = 0; index < count; index++) {

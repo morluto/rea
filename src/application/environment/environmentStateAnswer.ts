@@ -320,12 +320,11 @@ const deletedEntity = (
 export const missingAnswer = (
   serving: StateServing,
   tool: EnvironmentManifestTool,
-  missing: {
-    readonly type: string;
-    readonly collection: string;
-    readonly id: string;
-  },
+  type: string,
+  call: ItemCall,
 ): Result<StateAnswer, AnalysisError> => {
+  const { id, segments } = call;
+  const collection = `/${segments.map(({ text }) => text).join("/")}`;
   // A read also answers with a 2xx JSON null, the absence the write gate accepts; a write never does, as a 2xx would
   // report success for an entity that is not there.
   const nullAbsence = tool.method === "GET";
@@ -344,7 +343,7 @@ export const missingAnswer = (
   // The tool's own recorded absence first, else that of an item view of the type.
   const itemTools = new Set(
     [...serving.store.state.views.values()].flatMap((view) =>
-      view.shape === "item" && view.type === missing.type ? [view.tool] : [],
+      view.shape === "item" && view.type === type ? [view.tool] : [],
     ),
   );
   const recorded =
@@ -358,12 +357,12 @@ export const missingAnswer = (
     return err(
       refused(
         tool,
-        `The state holds no ${missing.type} entity ${missing.id} in ${missing.collection}.`,
+        `The state holds no ${type} entity ${id} in ${collection}.`,
       ),
     );
   return ok({
     ...replayAnswer(serving.source, recorded, false),
-    state: { source: "state", view: "missing", ...missing },
+    state: { source: "state", view: "missing", type, collection, id },
   });
 };
 
@@ -398,11 +397,7 @@ const answerItem = (
         ?.exact === true
     )
       return fromRecording(source, tool, args, replayed, observedQuery);
-    return missingAnswer(serving, tool, {
-      type: view.type,
-      collection: `/${call.segments.map(({ text }) => text).join("/")}`,
-      id: call.id,
-    });
+    return missingAnswer(serving, tool, view.type, call);
   }
   if (replayed !== undefined)
     return fromRecording(source, tool, args, replayed, observedQuery);

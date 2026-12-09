@@ -1,3 +1,4 @@
+import { writeDatabaseFixture } from "../../fixtures/sqlite/writeDatabase.js";
 import { DatabaseSync } from "node:sqlite";
 import { readFile, writeFile } from "node:fs/promises";
 import { describe, expect, it as nativeTest, onTestFinished, vi } from "vitest";
@@ -21,12 +22,7 @@ const createDatabase = async (sql: string): Promise<string> => {
   const workspace = await createTestWorkspace("rea-sqlite-expansion-");
   onTestFinished(() => removeTestWorkspace(workspace.root));
   const path = workspace.path("private.db");
-  const producer = new DatabaseSync(path);
-  try {
-    producer.exec(sql);
-  } finally {
-    producer.close();
-  }
+  writeDatabaseFixture(path, sql);
   return path;
 };
 

@@ -142,6 +142,28 @@ describe("parseCliArgv", () => {
     });
   });
 
+  it.each(["0x10", "1e3", "-1", "4.0", "abc"])(
+    "names the decimal rule when a decimal option is given %j",
+    (value) => {
+      const decimal = {
+        options: z.object({
+          limit: cliDecimalField(z.number().int().nonnegative().optional()),
+        }),
+      };
+      expect(failure([`--limit=${value}`], decimal)).toMatchObject({
+        kind: "validation",
+        message: "Expected a decimal integer",
+        fieldErrors: [
+          {
+            code: "invalid_union",
+            path: "limit",
+            message: "Expected a decimal integer",
+          },
+        ],
+      });
+    },
+  );
+
   it.each([
     [["file", "--blockSize", "512"], "--blockSize", "--block-size"],
     [["file", "--blockSize=512"], "--blockSize", "--block-size"],
@@ -157,6 +179,49 @@ describe("parseCliArgv", () => {
       });
     },
   );
+
+  it("binds canonical and legacy flags to the same option", () => {
+    const selected = {
+      options: z.object({
+        rule_paths: z.array(z.string()),
+        all_matches: z.boolean(),
+        evidence_output: z.string(),
+      }),
+    };
+    expect(
+      bound(
+        [
+          "--rule-paths",
+          "first",
+          "--rule_paths=second",
+          "--all_matches",
+          "--no-all-matches",
+          "--evidence_output",
+          "bundle.json",
+        ],
+        selected,
+      ).options,
+    ).toEqual({
+      rule_paths: ["first", "second"],
+      all_matches: false,
+      evidence_output: "bundle.json",
+    });
+  });
+
+  it("suggests the declared flag when a caller swaps separators", () => {
+    expect(failure(["file", "--block_size=256"])).toMatchObject({
+      kind: "flag_spelling",
+      documented: "--block-size",
+    });
+    expect(
+      failure(["--evidence-output", "bundle.json"], {
+        options: z.object({ evidence_output: z.string() }),
+      }),
+    ).toMatchObject({
+      kind: "flag_spelling",
+      documented: "--evidence_output",
+    });
+  });
 
   it("stacks short aliases when all but the last are booleans", () => {
     expect(bound(["file", "-ym", "a"]).options).toMatchObject({

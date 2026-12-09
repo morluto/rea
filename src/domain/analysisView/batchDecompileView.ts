@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
@@ -20,7 +21,6 @@ import { ok } from "../result.js";
 import {
   boundedViewLimitations,
   boundedViewMessages,
-  completeWithinViewCoverage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
@@ -326,16 +326,10 @@ export const projectBatchDecompileView = (
   };
   const context = batchContext(parent, batch);
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...context,
-        ...summarizeBatch(batch.items),
-        limitation_count: new Set(parent.limitations).size,
-      },
-      coverage: completeWithinViewCoverage(1),
+    return completeSummaryView(shared, view, {
+      ...context,
+      ...summarizeBatch(batch.items),
+      limitation_count: new Set(parent.limitations).size,
     });
   if (view.collection === "items") {
     const indices = filterSet(view.where.indices);

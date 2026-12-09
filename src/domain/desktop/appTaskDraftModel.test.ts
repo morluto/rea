@@ -99,11 +99,12 @@ describe("draftTaskFiles for a UML model, as Umbrello saves one", () => {
 const zippedModel = (
   text: string,
   others: readonly JsonValue[] = [],
+  reportedSize = text.length,
 ): JsonValue => ({
   entries: [
     {
       name: "library.xmi",
-      size: text.length,
+      size: reportedSize,
       sha256: "a".repeat(64),
       format: "xml",
       view: xml(text),
@@ -157,28 +158,21 @@ describe("draftTaskFiles for a zipped UML model", () => {
   });
   it("does not treat XML-shaped JSON in another entry as an XML type reference", () => {
     const declaration = `<packagedElement xmi:type="uml:DataType" xmi:id="${STRING}" name="string"/>`;
-    const zipped = (text: string): JsonValue => ({
-      entries: [
-        {
-          name: "library.xmi",
-          size: text.length,
-          sha256: "a".repeat(64),
-          format: "xml",
-          view: xml(text.replace(declaration, "")),
-          view_error: null,
-        },
-        {
-          name: "other.json",
-          size: 1,
-          sha256: "b".repeat(64),
-          format: "json",
-          view: { name: "type", attributes: { id: STRING }, children: [] },
-          view_error: null,
-        },
-      ],
-      entry_count: 2,
-      truncated: false,
-    });
+    const zipped = (text: string): JsonValue =>
+      zippedModel(
+        text.replace(declaration, ""),
+        [
+          {
+            name: "other.json",
+            size: 1,
+            sha256: "b".repeat(64),
+            format: "json",
+            view: { name: "type", attributes: { id: STRING }, children: [] },
+            view_error: null,
+          },
+        ],
+        text.length,
+      );
     const [file] = draftOf({
       "Documents/library.zip": statePath(
         "document",
