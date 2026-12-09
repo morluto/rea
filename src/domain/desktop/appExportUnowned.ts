@@ -12,7 +12,7 @@ import {
   runtimeFile,
   type RuntimeFileKind,
 } from "./runtimeFiles.js";
-import { stateDirectoryOf } from "./stateRoles.js";
+import { relativeHomePath, stateDirectoryOf } from "./stateRoles.js";
 
 /** The most paths a limitation or README line names before counting the rest. */
 const MAX_LISTED = 8;
@@ -164,22 +164,10 @@ export const counted = (names: readonly string[]): string =>
 const listed = (paths: readonly string[], markdown: boolean): string =>
   counted(paths.map((path) => (markdown ? `\`~/${path}\`` : `~/${path}`)));
 
-/** An absolute path relative to the home: empty for the home itself, undefined outside it. */
-const underHome = (path: string, home: string): string | undefined =>
-  path === home
-    ? ""
-    : path.startsWith(`${home}/`)
-      ? path.slice(home.length + 1)
-      : undefined;
-
 /** An absolute path as a limitation spells it: `~` and `~/<path>` in the home, else as it is. */
 const fromHome = (path: string, home: string): string => {
-  const relative = underHome(path, home);
-  return relative === undefined
-    ? path
-    : relative === ""
-      ? "~"
-      : `~/${relative}`;
+  const relative = path === home ? "" : relativeHomePath(path, home);
+  return relative === null ? path : relative === "" ? "~" : `~/${relative}`;
 };
 
 /**
@@ -200,14 +188,12 @@ export const unretainedOpenedDirectories = (
     readonly stateDirectories: readonly string[];
   },
 ): readonly string[] => {
-  const homeRelative = (path: string) =>
-    path.startsWith(`${home}/`) ? path.slice(home.length + 1) : undefined;
   const relativeStates = stateDirectories
-    .map(homeRelative)
-    .filter((path): path is string => path !== undefined);
+    .map((path) => relativeHomePath(path, home))
+    .filter((path): path is string => path !== null);
   const isLock = (path: string) => {
-    const relative = homeRelative(path);
-    return relative !== undefined && isLockFile(relative, relativeStates);
+    const relative = relativeHomePath(path, home);
+    return relative !== null && isLockFile(relative, relativeStates);
   };
   return [
     ...new Set(
