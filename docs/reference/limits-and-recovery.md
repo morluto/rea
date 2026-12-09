@@ -510,7 +510,10 @@ summary exceeds the budget or cannot be retained:
   `-32602`. A record whose escaped read is too large for one response on
   the connection (`REA_MCP_MAX_RESPONSE_BYTES`, or REA's single-string
   limit) gets no link, and a read of it is refused with `-32600` and
-  `data.next`, the cursor. The link and the read use the same check. Claude Code 2.1 shows the link
+  `data.next`, the cursor. `data.constraint` names the limit it crossed:
+  `receive-buffer` for the response budget, or `string-length` for REA's
+  single-string limit, which no response budget raises. The link and the
+  read use the same check. Claude Code 2.1 shows the link
   to the model as one line, about 70 tokens, and never reads it by itself;
   when the model reads it, Claude Code saves a large read to a file and
   shows a preview.

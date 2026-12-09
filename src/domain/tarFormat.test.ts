@@ -130,7 +130,11 @@ describe("walkPaxRecords and parsePaxRecords", () => {
       reason: "pax record value is not UTF-8",
     });
 
-    const malformed = Buffer.concat([valid, Buffer.from("99 path=abc\n")]);
+    const invalidLength = Buffer.from("99 path=abc\n");
+    expect(parsePaxRecords(Buffer.concat([comment, invalidLength]))).toEqual({
+      reason: "pax record length exceeds its extended header",
+    });
+    const malformed = Buffer.concat([valid, invalidLength]);
     expect(walkPaxRecords(malformed, () => undefined)).toEqual({
       offset: valid.length,
       reason: "pax record length exceeds its extended header",
