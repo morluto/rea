@@ -1689,6 +1689,7 @@
 * **tests:** reuse binary plist UID fixtures ([#18308](https://github.com/morluto/rea/issues/18308)) ([a5dc78a](https://github.com/morluto/rea/commit/a5dc78ac4ae175dfd7d16ba86982d2d4b0c873c8))
 * **tests:** reuse the devicetree CLI evidence reader ([#16744](https://github.com/morluto/rea/issues/16744)) ([1dd7550](https://github.com/morluto/rea/commit/1dd7550819f9049dd4b442d813325b31795e001d))
 * **tests:** reuse the JSON-only GLB fixture builder ([#18305](https://github.com/morluto/rea/issues/18305)) ([3926fa8](https://github.com/morluto/rea/commit/3926fa874efee7dec91245c03aa5de2754a174fc))
+* **tests:** share RIFF fixture writers ([#18312](https://github.com/morluto/rea/issues/18312)) ([3c8a1aa](https://github.com/morluto/rea/commit/3c8a1aad432087c41e45e4f0dbfc4d9aa2e69c6a))
 * **text:** share unpaired surrogate checks ([#15770](https://github.com/morluto/rea/issues/15770)) ([8f8a853](https://github.com/morluto/rea/commit/8f8a8539fc066a3d7f330ea2658171b455fa303b))
 * **tooling:** collect module boundary facts in one pass ([#16111](https://github.com/morluto/rea/issues/16111)) ([6877531](https://github.com/morluto/rea/commit/6877531eae47a350a6a8548c5ba2071608f6d3a1))
 * **tooling:** share generated artifact check mode ([#16063](https://github.com/morluto/rea/issues/16063)) ([fe64c85](https://github.com/morluto/rea/commit/fe64c8571b38e03c10a00063baed43e75b228a50))
