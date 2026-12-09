@@ -64,6 +64,18 @@ import {
   withoutDefault,
 } from "./contractCliSchemaProjection.js";
 
+/** Take the target path positionally and resolve it against the caller's cwd. */
+export const singleCallerPath = {
+  positionals: ["path"],
+  callerPaths: ["path"],
+} as const;
+
+/** Take one caller path and offer the standard Evidence delivery options. */
+export const pathWithEvidence = {
+  ...singleCallerPath,
+  evidenceDelivery: true,
+} as const;
+
 /** One contract from a contract group, keeping its exact schema types. */
 export const contractNamed = <
   Contracts extends readonly { readonly name: string }[],
