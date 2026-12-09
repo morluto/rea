@@ -12,8 +12,8 @@ names the format; the dedicated reader reports malformed or incomplete structure
 
 Records are reported in file order. For each record the inventory keeps the
 chunk it was found in, its byte offset inside that 64 KiB chunk, the
-`EventRecordID` its header states as a lossless decimal string, the `SystemTime`
-with all seven fractional digits, and the
+`EventRecordID` its header states as a lossless decimal string, the record-header
+timestamp (`header_timestamp`) with all seven fractional digits, and the
 byte extent the record declares. Each chunk reports its position in the file
 as `chunk_number`, the event numbers and timestamps of its first and last
 record, and whether its header checksum matched. When a damaged record ends
