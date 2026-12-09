@@ -1,3 +1,4 @@
+import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import { expect } from "vitest";
 import { BAML_TOOL_CONTRACTS } from "../../../src/contracts/managed/bamlToolContracts.js";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
@@ -65,13 +66,7 @@ mcpTest(
   async ({ mcp }) => {
     const { client, session } = await connect(mcp, "budgeted");
     try {
-      const advertised = (await client.listTools()).tools.find(
-        (tool) => tool.name === "inspect_baml",
-      );
-      expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
-        idempotentHint: true,
-      });
+      await expectInspectionHints(client, "inspect_baml");
       const path = await write("main.baml", gridDocument(2));
       const response = await client.callTool({
         name: "inspect_baml",
