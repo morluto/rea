@@ -1,4 +1,5 @@
 import { boundedList, describeBoundedList } from "../boundedList.js";
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import {
   STATE_PATH_INPUTS,
   STATE_PATH_INPUTS_MARKDOWN,
@@ -26,14 +27,6 @@ const SHARED_PARENTS = [
 ];
 
 const folderOf = (path: string) => path.split("/").slice(0, -1).join("/");
-
-/** The folders a home path lies in, outermost first: `a` and `a/b` for `a/b/c`. */
-const ancestorsOf = (path: string): readonly string[] => {
-  const ancestors: string[] = [];
-  for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1))
-    ancestors.push(path.slice(0, at));
-  return ancestors;
-};
 
 /**
  * A home file's top state folder: its folder in a shared folder, such as
@@ -67,11 +60,11 @@ export const unownedChangedFolders = (
   const ownedPaths = new Set(owned);
   // The owned paths and every folder holding one.
   const holdingOwned = new Set(
-    owned.flatMap((path) => [path, ...ancestorsOf(path)]),
+    owned.flatMap((path) => [path, ...slashPrefixes(path)]),
   );
   const isOwned = (home: string) =>
     ownedPaths.has(home) ||
-    ancestorsOf(home).some((folder) => ownedPaths.has(folder));
+    slashPrefixes(home).some((folder) => ownedPaths.has(folder));
   const folders = new Set<string>();
   for (const [home, path] of files) {
     if (
@@ -89,7 +82,7 @@ export const unownedChangedFolders = (
   }
   return [...folders]
     .filter(
-      (folder) => !ancestorsOf(folder).some((other) => folders.has(other)),
+      (folder) => !slashPrefixes(folder).some((other) => folders.has(other)),
     )
     .sort();
 };
