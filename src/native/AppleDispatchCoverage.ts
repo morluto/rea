@@ -108,16 +108,17 @@ export const pushDispatchCoverage = (input: {
       ? [`class_list_slots_unresolved: ${String(classList.unresolved)}`]
       : []),
   ];
+  // Classes read only through unresolved slots are counted as unresolved.
+  let listedClasses = 0;
+  for (const { is_meta_class, list_membership } of result.objc_classes)
+    if (is_meta_class === false && list_membership !== "unresolved")
+      listedClasses++;
   result.coverage.push({
     facet: "objc_class_list",
     status: classListReasons.length > 0 ? "partial" : "complete",
     reason: classListReasons.join("; ") || null,
     examined: classList.examined,
-    // Classes read only through unresolved slots are counted as unresolved.
-    decoded: result.objc_classes.filter(
-      ({ is_meta_class, list_membership }) =>
-        is_meta_class === false && list_membership !== "unresolved",
-    ).length,
+    decoded: listedClasses,
   });
   // Class properties are read with their classes, so a class list that
   // stopped early also leaves property coverage incomplete.

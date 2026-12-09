@@ -10,11 +10,14 @@ type FileHandleRead = (
  * On the next read of `path`'s file, abort `controller` with `reason`. Every
  * close of that exact descriptor then fails until `release` is called, so the
  * read's owner must retain it; `closeAttempts` counts closes of it.
+ * `closeStarted` settles when its first close begins; with `holdClose`, that
+ * close waits for it before it fails.
  */
 export const cancelReadWithFailingClose = async (
   path: string,
   controller: AbortController,
   reason: unknown,
+  options: { readonly holdClose?: Promise<void> } = {},
 ) => {
   const probe = await open(path, "r");
   const identity = await probe.stat();
@@ -24,6 +27,10 @@ export const cancelReadWithFailingClose = async (
   let descriptor: FileHandle | undefined;
   let failing = true;
   const state = { closeAttempts: 0 };
+  let started: (() => void) | undefined;
+  const closeStarted = new Promise<void>((resolve) => {
+    started = resolve;
+  });
   vi.spyOn(prototype, "read").mockImplementation(async function (
     this: FileHandle,
     ...args: unknown[]
@@ -36,6 +43,8 @@ export const cancelReadWithFailingClose = async (
         const close = this.close.bind(this);
         this.close = async () => {
           state.closeAttempts += 1;
+          started?.();
+          if (state.closeAttempts === 1) await options.holdClose;
           if (failing) throw new Error("controlled descriptor close failure");
           await close();
         };
@@ -46,6 +55,7 @@ export const cancelReadWithFailingClose = async (
   });
   return {
     state,
+    closeStarted,
     release: () => {
       failing = false;
     },

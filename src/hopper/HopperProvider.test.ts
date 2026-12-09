@@ -27,6 +27,8 @@ import {
   encryptedUniversalMacho,
 } from "../domain/apple/machoEncryption.fixture.js";
 import { cancelReadWithFailingClose } from "../../tests/support/cancelReadWithFailingClose.js";
+import { MachoEncryptionObservation } from "../providers/MachoEncryptionObservation.js";
+import { createDeferred } from "../../tests/fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { isSnapshotCacheable } from "../application/binary/AnalysisSnapshotCache.js";
@@ -705,41 +707,48 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
   it("does not restart a stopped encryption read past the descriptor it failed to close", async () => {
     const { client, path } = await openEncrypted(encryptedMacho(1));
     const controller = new AbortController();
+    const heldClose = createDeferred<undefined>();
     const fault = await cancelReadWithFailingClose(
       path,
       controller,
       new Error("caller cancelled"),
+      { holdClose: heldClose.promise.then(() => undefined) },
     );
     onTestFinished(() => {
       vi.restoreAllMocks();
     });
-    // The second request joins after the only waiter stopped the shared
-    // read and before that read's descriptor close fails.
-    let closeAttemptsWhenJoined: number | undefined;
-    const joined = new Promise<Awaited<ReturnType<typeof client.execute>>>(
-      (resolve) => {
-        controller.signal.addEventListener("abort", () => {
-          void (async () => {
-            for (let tick = 0; tick < 10; tick++) await Promise.resolve();
-            closeAttemptsWhenJoined = fault.state.closeAttempts;
-            resolve(await client.execute("list_documents", {}));
-          })();
-        });
-      },
+    // The second request enters the observer after the only waiter stopped
+    // the shared read, while that read's descriptor close is held.
+    const joined = createDeferred<undefined>();
+    const observe = MachoEncryptionObservation.prototype.observe;
+    let observers = 0;
+    vi.spyOn(
+      MachoEncryptionObservation.prototype,
+      "observe",
+    ).mockImplementation(function (
+      this: MachoEncryptionObservation,
+      signal?: AbortSignal,
+    ) {
+      const waited = observe.call(this, signal);
+      observers += 1;
+      if (observers === 2) joined.resolve(undefined);
+      return waited;
+    });
+    const first = client.execute(
+      "list_documents",
+      {},
+      { signal: controller.signal },
     );
-    expect(
-      (
-        await client.execute(
-          "list_documents",
-          {},
-          { signal: controller.signal },
-        )
-      ).ok,
-    ).toBe(false);
-    const second = await joined;
-    expect(closeAttemptsWhenJoined).toBe(0);
-    if (second.ok) throw new Error("Expected the retained descriptor to block");
-    expect(second.error.cleanupIncomplete).toBe(true);
+    await fault.closeStarted;
+    const second = client.execute("list_documents", {});
+    await joined.promise;
+    expect(fault.state.closeAttempts).toBe(1);
+    heldClose.resolve(undefined);
+    expect((await first).ok).toBe(false);
+    const blocked = await second;
+    if (blocked.ok)
+      throw new Error("Expected the retained descriptor to block");
+    expect(blocked.error.cleanupIncomplete).toBe(true);
     expect(fault.state.closeAttempts).toBe(2);
     fault.release();
     expect(await client.close()).toMatchObject({ ok: true });
