@@ -1,7 +1,7 @@
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
-import { namedCounts } from "./analysisViewCounts.js";
+import { namedCountRowsSchema, namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
 import { boundedList } from "../boundedList.js";
 import { evidenceSubjectTarget } from "../evidence.js";
@@ -95,8 +95,6 @@ export const uefiExtractionViewItemsSchema = z.union([
   z.array(gapRecord.extend(sourceIndex)),
 ]);
 
-const tally = <Name extends z.ZodType>(name: Name) =>
-  z.array(z.strictObject({ name, count }));
 /** Fixed-size extraction facts shared by summaries and pages. */
 export const uefiExtractionPageContextSchema = extraction
   .pick({
@@ -114,9 +112,9 @@ export const uefiExtractionPageContextSchema = extraction
   });
 export const uefiExtractionSummarySchema =
   uefiExtractionPageContextSchema.extend({
-    sources: tally(fileRecord.shape.source),
-    media_types: tally(z.string().nullable()),
-    gap_kinds: tally(gapRecord.shape.kind),
+    sources: namedCountRowsSchema(fileRecord.shape.source),
+    media_types: namedCountRowsSchema(z.string().nullable()),
+    gap_kinds: namedCountRowsSchema(gapRecord.shape.kind),
     files_preview: z
       .strictObject({
         items: z.array(fileRow).max(UEFI_EXTRACTION_PREVIEW_FILES),
