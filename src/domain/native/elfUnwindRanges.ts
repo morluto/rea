@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { knownCoverageStatusSchema } from "../coverage.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { ELF_OBJECT_TYPE_NAMES } from "./elfNotes.js";
 import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
@@ -136,10 +136,12 @@ export const ELF_UNWIND_BUDGETS = {
     default_value: 8192,
     unit: "count",
   },
+  // Matches inspect_pe_unwind_ranges: 64 rows of a C++ library's unwind
+  // ranges are about 20 KB, within the default agent result budget.
   limit: {
     minimum: 1,
     maximum: MAX_INSPECT_ELF_UNWIND_PAGE,
-    default_value: 256,
+    default_value: 64,
     unit: "count",
   },
 } as const satisfies Record<string, ParameterBudget>;
@@ -226,11 +228,7 @@ const functionRangeSchema = z.strictObject({
 
 /** Observed .eh_frame function ranges. Truncation is incomplete, not absence. */
 export const elfUnwindRangesSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf32", "elf64"]),
   byte_order: z.enum(["little", "big"]),
   machine: uint,

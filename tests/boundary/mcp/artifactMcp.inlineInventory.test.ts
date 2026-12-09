@@ -29,6 +29,11 @@ import {
 } from "../../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
+import {
+  artifactGraphDigest,
+  artifactManifestId,
+} from "../../../src/domain/artifactIdentity.js";
+import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 
 import {
   analysisViewResultSchema,
@@ -37,6 +42,186 @@ import {
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
+
+for (const rowBytes of [1_100_000, 6_000_000]) {
+  mcpTest(
+    `pages past an intact oversized inventory row (${rowBytes} bytes)`,
+    async ({ mcp, onTestFinished }) => {
+      const directory = await createTestTempDirectory(
+        "rea-inventory-large-row-",
+      );
+      const archive = join(directory, "rows.zip");
+      const paths = ["a-before.txt", "m-oversized.txt", "z-after.txt"];
+      const writer = new ZipWriter(new Uint8ArrayWriter());
+      for (const path of paths) await writer.add(path, new TextReader(path));
+      await writeFile(archive, await writer.close());
+      const session = createTestBinarySession(
+        new ArtifactProvider(process.env),
+      );
+      ownArtifactSession(session, onTestFinished);
+      const client = await mcp.connect(
+        createServer(
+          { kind: "session", session },
+          {
+            environment: {
+              ...process.env,
+              ...INLINE_EVIDENCE_MCP_ENVIRONMENT,
+              REA_MCP_MAX_RESPONSE_BYTES: "10485760",
+            },
+          },
+        ),
+        { name: "inventory-large-row", version: "1" },
+        schemaValidation,
+      );
+      expect(
+        (
+          await client.callTool({
+            name: "open_binary",
+            arguments: { path: archive },
+          })
+        ).isError,
+      ).not.toBe(true);
+      const inspected = await client.callTool({
+        name: "inspect_artifact",
+        arguments: { detail: "complete" },
+      });
+      expect(inspected.isError).not.toBe(true);
+      const inventoryEvidence = artifactInspectionResultSchema.parse(
+        parseEvidence(inspected.structuredContent).normalized_result,
+      ).substeps[0]?.evidence;
+      if (inventoryEvidence === undefined) throw new Error("Missing inventory");
+      const graph = artifactInventoryResultSchema.parse(
+        inventoryEvidence.normalized_result,
+      );
+      const middle = graph.occurrences.find(
+        (row) => row.logical_path === paths[1],
+      );
+      if (middle === undefined) throw new Error("Missing middle occurrence");
+      // Synthetic retained metadata exercises delivery independently of filesystem path limits.
+      middle.source_path = "/" + "x".repeat(rowBytes);
+      const digest = artifactGraphDigest({
+        nodes: graph.nodes,
+        occurrences: graph.occurrences,
+        edges: graph.edges,
+        contradictions: graph.integrity_contradictions,
+      });
+      graph.manifest.graph_sha256 = digest;
+      graph.manifest.manifest_id = artifactManifestId(
+        graph.manifest.root_artifact_id,
+        digest,
+      );
+      const parent = createEvidence(
+        { path: archive, sha256: graph.manifest.root_sha256, format: "zip" },
+        inventoryEvidence.provider,
+        { operation: "inventory_artifact", parameters: {}, result: graph },
+      );
+      expect(session.recordEvidence(parent).ok).toBe(true);
+      expect(
+        (await client.callTool({ name: "close_binary", arguments: {} }))
+          .isError,
+      ).not.toBe(true);
+      await unlink(archive);
+      const view = {
+        kind: "inventory",
+        collection: "occurrences",
+        logical_paths: paths,
+        fields: ["logical_path", "source_path"],
+        limit: 3,
+      };
+      const readView = await createInventoryViewReader(client, parent);
+      const first = await readView({ ...view, offset: 0 });
+      expect(first.result).toMatchObject({
+        byte_limited: true,
+        coverage: { total: 3, examined: 1, next_offset: 1 },
+      });
+      const response = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: parent.evidence_id,
+          },
+          view: { ...view, offset: 1 },
+        },
+      });
+      let second: AnalysisViewResult;
+      if (rowBytes === 1_100_000) {
+        expect(response.isError).not.toBe(true);
+        second = analysisViewResultSchema.parse(
+          parseEvidence(response.structuredContent).normalized_result,
+        );
+      } else {
+        expect(response.isError).toBe(true);
+        const reference = z
+          .object({
+            error: z.object({
+              details: z.object({
+                reported_limits: z.object({
+                  evidence_reference: z.object({ evidence_id: z.string() }),
+                }),
+              }),
+            }),
+          })
+          .parse(parseMcpToolError(response)).error.details
+          .reported_limits.evidence_reference;
+        const bundlePath = join(directory, "retained.json");
+        expect(
+          (
+            await client.callTool({
+              name: "export_evidence_bundle",
+              arguments: { path: bundlePath },
+            })
+          ).isError,
+        ).not.toBe(true);
+        const bundle = evidenceBundleSchema.parse(
+          JSON.parse(await readFile(bundlePath, "utf8")),
+        );
+        const retained = bundle.records.find(
+          (record) => record.evidence_id === reference.evidence_id,
+        );
+        expect(
+          bundle.records.some(
+            (record) => record.evidence_id === parent.evidence_id,
+          ),
+        ).toBe(true);
+        if (retained === undefined) throw new Error("Missing retained page");
+        second = analysisViewResultSchema.parse(retained.normalized_result);
+      }
+      expect(second).toMatchObject({
+        parent_evidence_id: parent.evidence_id,
+        coverage: { total: 3, examined: 1, next_offset: 2 },
+      });
+      const last = await readView({ ...view, offset: 2 });
+      expect(last.result).toMatchObject({
+        coverage: { total: 3, examined: 1, next_offset: null, exhausted: true },
+      });
+      const expected = graph.occurrences
+        .filter((row) => paths.includes(row.logical_path))
+        .map(
+          ({
+            occurrence_id,
+            artifact_id,
+            parent_occurrence_id,
+            logical_path,
+            source_path,
+          }) => ({
+            occurrence_id,
+            artifact_id,
+            parent_occurrence_id,
+            logical_path,
+            source_path,
+          }),
+        );
+      const items: unknown[] = [];
+      for (const page of [first.result, second, last.result]) {
+        if (page.kind !== "inventory")
+          throw new Error("Expected inventory page");
+        items.push(...page.items);
+      }
+      expect(items).toEqual(expected);
+    },
+  );
+}
 
 const assertInventorySubjectValidation = async (
   client: Client,

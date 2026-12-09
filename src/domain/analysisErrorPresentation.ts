@@ -33,7 +33,10 @@ import {
 import { ProviderSelectionError } from "./providerSelectionError.js";
 import { ProviderAdapterError } from "./providerAdapterError.js";
 import { isDoctorProviderId } from "./doctorProviderIds.js";
-import { UnknownRegistryError } from "./unknownRegistryError.js";
+import {
+  UnknownRegistryError,
+  type UnknownRegistryFacts,
+} from "./unknownRegistryError.js";
 import { analysisErrorRefusal } from "./analysisErrorRefusal.js";
 import { classifyAnalysisError } from "./analysisErrorClassification.js";
 import {
@@ -87,7 +90,7 @@ export const UNRETAINED_EVIDENCE_EXPORT_GUIDANCE =
 
 /** File export when one MCP frame cannot carry the retained session bundle. */
 export const MCP_TRANSPORT_EVIDENCE_EXPORT =
-  "Export complete retained session evidence through export_evidence_bundle to a caller-selected path, or use complete CLI JSON output. The connection remains usable.";
+  "Export complete retained session evidence through export_evidence_bundle to a caller-selected path. The connection remains usable.";
 
 /** Next step when one MCP frame cannot carry a complete retained session bundle. */
 export const MCP_TRANSPORT_EVIDENCE_DISCOVERY = `Discover retained records with get_evidence_bundle and detail: summary, selecting a limit and following page.next_offset; then read selected complete records with detail: records and an exact evidence_id, or inspect compatible records through inspect_analysis_view using an exact Evidence reference. ${MCP_TRANSPORT_EVIDENCE_EXPORT}`;
@@ -101,6 +104,33 @@ export const MCP_TRANSPORT_EVIDENCE_RECORDS = `Request fewer records with get_ev
 /** Next step when one MCP frame cannot carry a selected page of link rows. */
 export const MCP_TRANSPORT_EVIDENCE_LINKS =
   "Request fewer rows with get_evidence_bundle detail: links, a smaller limit or an exact evidence_id filter, then follow next_offset.";
+
+/**
+ * A duplicate record_unknown already holds the id and revision the caller
+ * needs next; name them rather than only saying "reuse it".
+ */
+const alreadyExistsUnknownMessage = (facts: UnknownRegistryFacts): string => {
+  const id = facts.existingUnknownId;
+  const revision = facts.currentRevision;
+  if (id === undefined)
+    return "This residual unknown already exists in the session. Reuse it or call update_unknown with its current expected_revision; do not repeat record_unknown.";
+  return revision === undefined
+    ? `This residual unknown already exists in the session as ${id}. Reuse that unknown_id or call update_unknown with its current expected_revision; do not repeat record_unknown.`
+    : `This residual unknown already exists in the session as ${id} at revision ${String(revision)}. Reuse that unknown_id or call update_unknown with expected_revision ${String(revision)}; do not repeat record_unknown.`;
+};
+
+/** Point the caller at the stored unknown_id instead of inventing another. */
+const alreadyExistsUnknownRemediation = (
+  facts: UnknownRegistryFacts,
+): string => {
+  const id = facts.existingUnknownId;
+  const revision = facts.currentRevision;
+  if (id === undefined)
+    return "Call list_unknowns to find the existing unknown_id and its current revision, then reuse it or call update_unknown with that expected_revision; do not repeat record_unknown.";
+  return revision === undefined
+    ? `Reuse unknown_id ${id}, or call update_unknown with its current expected_revision after reviewing it with list_unknowns; do not repeat record_unknown.`
+    : `Reuse unknown_id ${id}, or call update_unknown with expected_revision ${String(revision)} after reviewing it with list_unknowns; do not repeat record_unknown.`;
+};
 
 /** Name the next step that is true for how long the caller keeps REA's runtime and session. */
 export const analysisErrorRemediationAction = (
@@ -129,6 +159,11 @@ export const analysisErrorRemediationAction = (
     error.remediationAction !== undefined
   )
     return error.remediationAction;
+  if (error instanceof BrowserObservationError) {
+    const refusal = analysisErrorRefusal(error);
+    if (refusal !== undefined)
+      return analysisRefusalRemediation(refusal, callerLifetime);
+  }
   if (
     error instanceof BrowserObservationError &&
     error.reason === "service_worker_blocked"
@@ -269,6 +304,10 @@ export const analysisErrorRemediationAction = (
     const refusal = analysisErrorRefusal(error);
     if (error.remediationAction === undefined && refusal !== undefined)
       return analysisRefusalRemediation(refusal, callerLifetime);
+    // A conforming refusal's producer always names its next step; the schema
+    // guidance below is only for arguments that violate the contract.
+    if (error.conformsToInputContract && error.remediationAction !== undefined)
+      return error.remediationAction;
     const mistakeRemediation = knownArgumentMistakeRemediation(
       error.operation,
       error.issues,
@@ -324,8 +363,41 @@ export const analysisErrorRemediationAction = (
   }
   if (error instanceof UnknownRegistryError && error.reason === "not-found")
     return "Check that the unknown_id belongs to this session, then retry.";
+  if (
+    error instanceof UnknownRegistryError &&
+    error.reason === "already-exists"
+  )
+    return alreadyExistsUnknownRemediation(error.facts);
+  if (
+    error instanceof UnknownRegistryError &&
+    error.reason === "revision-conflict"
+  )
+    return error.facts.currentRevision === undefined
+      ? "Read the unknown's current revision with list_unknowns, then retry update_unknown with that expected_revision."
+      : `Retry update_unknown with expected_revision ${String(error.facts.currentRevision)} after reviewing the current state with list_unknowns.`;
+  if (
+    error instanceof NoBinaryOpenError &&
+    error.remediationAction !== undefined
+  )
+    return error.remediationAction;
+  // A provider's own message names its repair (an unset REA_* command, an
+  // unsupported host); only a bare declared reason needs the inventory.
+  if (
+    error instanceof AnalysisCapabilityUnavailableError &&
+    error.userMessage === undefined
+  )
+    return UNAVAILABLE_OPERATION_REMEDIATION;
   return analysisErrorUserMessage(error);
 };
+
+/**
+ * Recovery for an operation a provider declared unavailable without naming
+ * its own. The declared reason is in details. Only a binary-analysis
+ * session's inventory lists what its provider supports; a standalone
+ * provider such as a debugger bridge repairs the condition its reason names.
+ */
+const UNAVAILABLE_OPERATION_REMEDIATION =
+  "Review details.reason, which names why the provider cannot run this operation. In a binary-analysis session, binary_session lists the operations available for the open target and provider; select one of those, or open a target that supports this analysis. Otherwise resolve the condition the reason names.";
 
 /**
  * Recovery for a measured exhaustion or occupied admission. A typed refusal
@@ -483,11 +555,18 @@ const outcomeUserMessage = (error: AnalysisError): string => {
     error instanceof UnknownRegistryError &&
     error.reason === "already-exists"
   )
-    return "This residual unknown already exists in the session. Reuse it or call update_unknown with its current expected_revision; do not repeat record_unknown.";
+    return alreadyExistsUnknownMessage(error.facts);
   if (error instanceof UnknownRegistryError && error.reason === "not-found")
     return "The requested residual unknown does not exist in this session. Check the unknown_id and try again.";
   if (error instanceof UnknownRegistryError && error.constraint !== undefined)
     return describeResidualUnknownGraphConstraint(error.constraint);
+  if (
+    error instanceof UnknownRegistryError &&
+    error.reason === "revision-conflict"
+  )
+    return error.facts.currentRevision === undefined
+      ? "The unknown's stored revision does not match expected_revision."
+      : `The unknown's stored revision is ${String(error.facts.currentRevision)}, which does not match expected_revision.`;
   if (error instanceof UnknownRegistryError)
     return "Evidence state changed before the update completed. Refresh the current state and try again.";
   if (error instanceof ConfigurationError)
@@ -539,7 +618,7 @@ const standardErrorMessage = (error: AnalysisError): string | undefined => {
   if (UNREADABLE_OUTPUT_TAGS.has(tag) || code === "unreadable_output")
     return "Analysis returned a result REA could not read. Review the reported details; repeating the unchanged request is not expected to succeed.";
   if (UNSUPPORTED_PROVIDER_TAGS.has(tag))
-    return "This analysis is unavailable for the current target. Choose another analysis or target.";
+    return "This analysis is unavailable for the current target.";
   if (CANCELLED_TAGS.has(tag) || code === "cancelled")
     return "Analysis was cancelled. Start it again when ready.";
   return undefined;
@@ -600,11 +679,14 @@ const artifactMessage = ({
     INTEGRITY_POLICY_OPERATIONS.has(operation)
   )
     return `${
-      details?.unpacked === true &&
-      "calculatedSha256" in details &&
-      details.calculatedSha256 !== null
-        ? `Declared ASAR integrity for unpacked entry ${details.logicalPath} contradicts its companion file; packaging tools commonly sign or strip unpacked native binaries after writing the archive.`
-        : "Artifact bytes contradict declared integrity."
+      "signingExplanation" in details &&
+      details.signingExplanation?.kind === "signed-after-packing"
+        ? `Declared ASAR integrity for unpacked entry ${details.logicalPath} contradicts its companion file because Authenticode appears to have been applied after packing (stripping IMAGE_DIRECTORY_ENTRY_SECURITY restores the declared SHA-256).`
+        : details.unpacked === true &&
+            "calculatedSha256" in details &&
+            details.calculatedSha256 !== null
+          ? `Declared ASAR integrity for unpacked entry ${details.logicalPath} contradicts its companion file; packaging tools commonly sign or strip unpacked native binaries after writing the archive.`
+          : "Artifact bytes contradict declared integrity."
     } If expected, rerun ${operation === "inventory_artifact" ? "inspect_artifact" : operation} with integrity_policy=record-and-continue to retain observed bytes as untrusted; otherwise get a fresh copy.`;
   if (reason === "integrity")
     return "Artifact is invalid or has changed. Get a fresh copy and try again.";

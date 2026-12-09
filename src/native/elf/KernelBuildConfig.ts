@@ -1,3 +1,4 @@
+import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
 import { createHash } from "node:crypto";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { crc32, inflateRaw } from "node:zlib";
@@ -16,8 +17,12 @@ import {
 } from "../../domain/native/kernelBuildConfig.js";
 import { kernelCompressionCodecAt } from "./KernelCompressionCodec.js";
 import { hasElfMagic, BinaryReader } from "../../domain/binaryContainer.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
-import { bufferByteSource, type ByteSource } from "../../domain/byteSource.js";
+import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import {
+  bufferByteSource,
+  readByteSourceSlice,
+  type ByteSource,
+} from "../../domain/byteSource.js";
 
 interface ByteSpan {
   readonly size: number;
@@ -30,9 +35,7 @@ const sourceSpan = (source: ByteSource): ByteSpan => ({
     if (offset < 0 || length <= 0 || offset >= source.size)
       return Buffer.alloc(0);
     const clamped = Math.min(length, source.size - offset);
-    if (source.prefix !== undefined && offset + clamped <= source.prefix.length)
-      return source.prefix.subarray(offset, offset + clamped);
-    const bytes = await source.readRange(offset, clamped);
+    const bytes = await readByteSourceSlice(source, offset, clamped);
     if (bytes.length !== clamped)
       throw new ArtifactReaderFailure(
         "integrity",
@@ -65,11 +68,6 @@ const CONFIG_SEARCH_BUDGET_FACTOR = 4;
 /** Bytes scanned between event-loop turns, so a live abort can be delivered. */
 const TURN_STRIDE = 0x100000;
 const UNTRUSTED = "target-derived-untrusted" as const;
-
-const codeOf = (error: unknown): string | null =>
-  error instanceof Error && "code" in error && typeof error.code === "string"
-    ? error.code
-    : null;
 
 /**
  * Let pending signals and requests run, then honor an abort they raised. The
@@ -256,7 +254,7 @@ const inflateGzipMember = async (
     consumed = inflated.engine.bytesWritten;
   } catch (error) {
     assertArtifactReadActive(signal);
-    const code = codeOf(error);
+    const code = systemCodeFromError(error);
     if (code === "ERR_BUFFER_TOO_LARGE") return { kind: "limit" };
     return code === "Z_BUF_ERROR"
       ? { kind: "truncated", spent: maxOutput }
@@ -274,7 +272,6 @@ const inflateGzipMember = async (
   return { kind: "member", output, end: trailer + 8 };
 };
 
-const decoder = strictUtf8Decoder("strip-signature");
 /** C0 controls other than tab, LF and CR, plus DEL. */
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
 
@@ -289,7 +286,7 @@ const decodeText = async (
 ): Promise<string | null> => {
   let text: string;
   try {
-    text = decoder.decode(bytes);
+    text = decodeStrictUtf8(bytes, "strip-signature");
   } catch {
     return null;
   }

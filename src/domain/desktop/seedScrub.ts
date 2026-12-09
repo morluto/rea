@@ -17,7 +17,7 @@ import {
   textSyntaxFormat,
 } from "./stateFormats.js";
 import { decodeStateUtf16 } from "./stateTextEncoding.js";
-import { strictUtf8Decoder } from "../strictUtf8.js";
+import { decodeStrictUtf8 } from "../strictUtf8.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
 /** What the export ships for one seed. */
@@ -358,7 +358,7 @@ const seedText = (bytes: Buffer, { home, format }: Seed) => {
   }
   if (!isTextualFormat(format)) return undefined;
   try {
-    const text = strictUtf8Decoder("preserve").decode(bytes);
+    const text = decodeStrictUtf8(bytes, "preserve");
     return {
       // The byte-order mark is kept, as Python's utf-8 codec keeps it.
       text,

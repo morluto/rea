@@ -46,6 +46,8 @@ it.each([
   ["win32", "x64", "typescript"],
   ["win32", "arm64", "typescript"],
   ["android", "arm64", "typescript"],
+  ["freebsd", "x64", "typescript"],
+  ["freebsd", "arm64", "typescript"],
   ["linux", "riscv64", "typescript"],
 ])(
   "selects %s/%s compiler %s from the pinned inventory",

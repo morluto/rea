@@ -110,3 +110,18 @@ export const linkedMftFixture = (): Buffer =>
       baseReference: 2n << 48n,
     }),
   ]);
+
+/** Minimal FILE slot used to pair source-only journal acquisitions. */
+export const emptyJournalMftRecord = (sequence: number): Buffer => {
+  const record = Buffer.alloc(1024);
+  record.write("FILE");
+  record.writeUInt16LE(48, 4);
+  record.writeUInt16LE(3, 6);
+  record.writeUInt16LE(sequence, 16);
+  record.writeUInt16LE(56, 20);
+  record.writeUInt32LE(64, 24);
+  record.writeUInt32LE(1024, 28);
+  record.writeUInt32LE(0xffff_ffff, 56);
+  for (const offset of [48, 510, 1022]) record.writeUInt16LE(1, offset);
+  return record;
+};

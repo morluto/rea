@@ -64,6 +64,8 @@ export interface RegularFileCleanupFacts<Value = unknown> {
     | undefined;
   readonly completionCancellation?: { readonly reason: unknown } | undefined;
   readonly operationFailure?: OwnedRegularFileOperationFailure | undefined;
+  /** Lease returned by the close hook, when the hook retained one. */
+  readonly retainedClose?: unknown;
 }
 
 export class RegularFileCleanupFailure<Value = unknown> extends Error {
@@ -74,6 +76,8 @@ export class RegularFileCleanupFailure<Value = unknown> extends Error {
   readonly retention: NonNullable<RegularFileCleanupFacts["retention"]>;
   readonly completionCancellation: { readonly reason: unknown } | undefined;
   readonly operationFailure: OwnedRegularFileOperationFailure | undefined;
+  /** Lease returned by the close hook, when the hook retained one. */
+  readonly retainedClose: unknown;
 
   constructor(facts: RegularFileCleanupFacts<Value>) {
     const {
@@ -103,12 +107,14 @@ export class RegularFileCleanupFailure<Value = unknown> extends Error {
     this.retention = retention;
     this.completionCancellation = completionCancellation;
     this.operationFailure = operationFailure;
+    this.retainedClose = facts.retainedClose;
   }
 }
 
 export interface OwnedFileOperationOptions {
   readonly signal?: AbortSignal;
-  readonly retainFailedClose?: (owner: OwnedFileHandle) => void;
+  /** Return the lease this owner retains so the failure can clear with it. */
+  readonly retainFailedClose?: (owner: OwnedFileHandle) => unknown;
 }
 
 /** Read only cancellation facts recorded by the operation or its final close. */
@@ -159,7 +165,8 @@ export const withOwnedRegularFile = async <Value>(
       owner: cause.owner,
       outcome: { kind: "failed", cause: cause.cause },
       cleanupCause: cause.cleanupCause,
-      retention,
+      retention: retention.retention,
+      retainedClose: retention.retainedClose,
     });
   });
   return withOwnedFileHandle(
@@ -206,12 +213,14 @@ export const withOwnedFileHandle = async <Value>(
         : undefined;
     // Retain the physical read outcome even if the caller cancelled during
     // close: consumers may need completed observations such as a file digest.
+    const retention = retainOwner(options.retainFailedClose, owner);
     throw new RegularFileCleanupFailure({
       path,
       owner,
       outcome: retainedOutcome,
       cleanupCause,
-      retention: retainOwner(options.retainFailedClose, owner),
+      retention: retention.retention,
+      retainedClose: retention.retainedClose,
       completionCancellation,
       operationFailure,
     });
@@ -228,12 +237,21 @@ export const withOwnedFileHandle = async <Value>(
 const retainOwner = (
   retain: OwnedRegularFileOptions["retainFailedClose"],
   owner: OwnedFileHandle,
-): RegularFileCleanupFailure["retention"] => {
-  if (retain === undefined) return { kind: "not_requested" };
+): {
+  readonly retention: RegularFileCleanupFailure["retention"];
+  readonly retainedClose: unknown;
+} => {
+  if (retain === undefined)
+    return { retention: { kind: "not_requested" }, retainedClose: undefined };
   try {
-    retain(owner);
-    return { kind: "callback_returned" };
+    return {
+      retention: { kind: "callback_returned" },
+      retainedClose: retain(owner),
+    };
   } catch (cause: unknown) {
-    return { kind: "callback_threw", cause };
+    return {
+      retention: { kind: "callback_threw", cause },
+      retainedClose: undefined,
+    };
   }
 };

@@ -29,6 +29,7 @@ import type { OwnedProviderProcessSpawnOptions } from "../process/ProviderProces
 import { analyzeJadxRequest, type JadxToolPort } from "./JadxAnalysis.js";
 import { readAndroidNativeInventory } from "./AndroidNativeInventory.js";
 import type { AndroidNativeDeclarations } from "../domain/android/androidNativeDeclarations.js";
+import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import {
   readAndroidJniLibraries,
   type AndroidJniLibraries,
@@ -50,6 +51,7 @@ import {
   JADX_PROVIDER_IDENTITY,
   JADX_LIMITATIONS,
   JADX_HEAP_REMEDIATION,
+  JADX_JAR_CONFIGURATION_REMEDIATION,
 } from "./JadxRelease.js";
 
 const JADX_REPORTED_FAILURE_REMEDIATION =
@@ -98,6 +100,10 @@ export class JadxSession {
   constructor(
     options: Omit<OwnedProviderProcessSpawnOptions, "runId" | "stdin">,
     launcher?: JadxLauncher,
+    readonly zipEnvironment: Readonly<
+      Record<string, string | undefined>
+    > = process.env,
+    readonly zipSettings?: AnalysisSettingsReader,
   ) {
     this.transport = new JadxMcpTransport(options, launcher);
   }
@@ -188,6 +194,11 @@ export class JadxSession {
           "jadx",
           request.operation,
           `Expected engine ${JADX_RELEASE.version}; JAR reported ${runtime.engine_reported_version}.`,
+          // The partial observation already carries the JAR hash and engine version.
+          {
+            remediationAction: JADX_JAR_CONFIGURATION_REMEDIATION,
+            retry: "change_first",
+          },
         );
       this.#runtime = runtime;
       const loaded =
@@ -256,6 +267,10 @@ export class JadxSession {
                     selection: request.input,
                     resources: context.resources,
                     signal,
+                    environment: this.zipEnvironment,
+                    ...(this.zipSettings === undefined
+                      ? {}
+                      : { settings: this.zipSettings }),
                     onObservation: (checkpoint) => {
                       if (this.#jniObservation !== undefined)
                         this.#jniObservation.libraries = checkpoint;

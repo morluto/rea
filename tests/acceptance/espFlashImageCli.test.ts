@@ -1,7 +1,10 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
+import type { CliResult } from "../support/cli/cliResult.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   ESP32C3_APP_SEGMENTS,
@@ -12,23 +15,16 @@ import {
   espFlashDump,
   otaData,
   otaRecord,
+  partitionTable,
 } from "../../src/domain/firmware/espFlash.fixture.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
 
-const rootMetadata = (json: unknown) => {
-  const graph = artifactInventoryResultSchema.parse(
-    artifactInspectionResultSchema.parse(parseEvidence(json).normalized_result)
-      .substeps[0]?.evidence.normalized_result,
-  );
+const rootMetadata = (response: CliResult) => {
+  const parsed = readArtifactInspection(response);
   return {
-    graph,
-    root: graph.occurrences.find(({ logical_path }) => logical_path === ".")
-      ?.format_metadata,
+    ...parsed,
+    root: parsed.graph.occurrences.find(
+      ({ logical_path }) => logical_path === ".",
+    )?.format_metadata,
   };
 };
 
@@ -53,8 +49,7 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const { graph, root } = rootMetadata(inspected.json);
+    const { graph, root } = rootMetadata(inspected);
     expect(graph.manifest.root_format).toBe("esp-flash-image");
     expect(root).toMatchObject({
       kind: "esp-flash-image",
@@ -71,13 +66,7 @@ cliTest(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    onTestFinished(() =>
-      rm(result.output_root, { recursive: true, force: true }),
-    );
+    const result = readTemporaryArtifactExtraction(extracted);
     expect(
       Buffer.compare(
         await readFile(join(result.output_root, "partitions/ota_1.bin")),
@@ -122,15 +111,12 @@ cliTest(
     const automatic = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(automatic.exitCode, automatic.stdout + automatic.stderr).toBe(0);
-    const guessed = rootMetadata(automatic.json);
+    const guessed = rootMetadata(automatic);
     expect(guessed.graph.manifest.root_format).toBe("esp-image");
     expect(guessed.root).toMatchObject({
       flash_dump: { flash_offset: 0x1000, table_file_offset: 0x7000 },
     });
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(automatic.json).normalized_result,
-    );
+    const { inspection } = guessed;
     expect(inspection.next_probes).toEqual([
       expect.objectContaining({
         operation: "open_binary",
@@ -156,11 +142,66 @@ cliTest(
         "--json",
       ],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    expect(rootMetadata(inspected.json).root).toMatchObject({
+    expect(rootMetadata(inspected).root).toMatchObject({
       flash_offset: { value: 0x1000, source: "caller" },
       chip: { target: "esp32" },
       bootloader: { flash_address: 0x1000 },
     });
+  },
+);
+
+cliTest(
+  "reports unknown coverage through the CLI when the partition table precedes the located bootloader",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory(
+      "rea-esp-flash-cli-omitted-boot-",
+    );
+    const source = join(directory, "table-before-boot.bin");
+    const esp32 = espImage({
+      segments: ESP32C3_BOOTLOADER_SEGMENTS,
+      chipId: 0x0000,
+    });
+    await writeFile(
+      source,
+      espFlashDump({
+        size: 0x1_0000,
+        bootloader: { at: 0x1000, bytes: esp32 },
+        tableAt: 0x0,
+        table: partitionTable([
+          {
+            label: "data",
+            type: 0x01,
+            subtype: 0x82,
+            offset: 0x1000,
+            size: 0x3000,
+          },
+        ]),
+      }),
+    );
+    const inspected = await cli.run({
+      arguments: [
+        "inspect-artifact",
+        source,
+        "--target-format",
+        "esp-flash-image",
+        "--partition-table-offset",
+        "0x0",
+        "--json",
+      ],
+    });
+    const { graph, root } = rootMetadata(inspected);
+    expect(graph.coverage).toEqual({
+      scope: "container-entries",
+      status: "unknown",
+    });
+    expect(root).toMatchObject({
+      chip: { target: "esp32" },
+      bootloader: null,
+      partition_table: { flash_address: 0x0, method: "caller" },
+      undescribed: [],
+    });
+    expect(graph.limitations).toContain(
+      "The partition table at 0x0 does not follow the bootloader at 0x1000; the bootloader region is not described.",
+    );
   },
 );

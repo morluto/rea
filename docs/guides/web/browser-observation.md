@@ -155,9 +155,10 @@ The conservative estimate includes the two decoder-owned decoded input
 buffers, the current image's concatenated IDAT buffer, Node zlib's default
 16 KiB output chunk backing rounded up for retained chunks, the concatenated
 inflate result while its output chunks are retained, one possible extra output
-chunk before zlib checks `maxOutputLength`, unfiltered scanline storage,
-RGB-to-RGBA expansion, and the first retained RGBA image while the second is
-decoded. RGBA output aliases its unfiltered buffer and is counted once.
+chunk before zlib checks `maxOutputLength`, and the separate RGBA buffers.
+RGB expands into a separate RGBA frame. The first RGBA frame uses exactly
+four bytes per pixel while the second image is decoded. Temporary scanlines
+are reconstructed in the inflated buffer, including the second RGBA frame.
 Admission uses checked integer arithmetic before image-sized allocation.
 Caller-owned JSON/base64 strings, input parsing and validation, transport
 buffers, garbage-collector behavior, and other runtime memory are outside this
@@ -467,7 +468,20 @@ Cancellation and clock-request failures retain their own outcomes. Session
 subresources, child-frame requests and failures without admitted request ownership
 are excluded. Redirects reuse their request identity, and completed/failed requests
 release it. Active request identity metadata uses the existing 8 MiB retained-event
-allowance; exhaustion fails the observation explicitly instead of guessing scope.
+allowance as its own counter; exhaustion fails the observation explicitly
+instead of guessing scope. Armed timeline rows keep a separate counter.
+Each row counts its retained strings plus a fixed overhead for its numbers.
+That counter defaults to the same 8 MiB (`browser.timeline_retained_bytes`).
+One call can pass `timeline_retained_bytes` (CLI `--timeline-retained-bytes`).
+A running REA changes the default for later calls with
+`update_analysis_settings`. The range is 1 to `Number.MAX_SAFE_INTEGER`.
+A row that does not fit fails the observation with `payload_limit` and
+`details.limit`, and does not return a shorter timeline.
+`details.reported_limits.measured_timeline_bytes` counts the retained rows
+and the refused row. Later rows in the window are not counted, so the limit
+has no `required_value`. Raising the
+timeline allowance does not raise the request-identity counter, and the
+reverse is also true. Event count has no separate ceiling.
 
 ## Data minimization
 

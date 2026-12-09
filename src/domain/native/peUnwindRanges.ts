@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { knownCoverageStatusSchema } from "../coverage.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import {
@@ -38,6 +38,8 @@ export const PE_UNWIND_LIMITATIONS = {
   absent: "The image declares no exception directory (data directory 3).",
   machine:
     "Only the x64 RUNTIME_FUNCTION layout is decoded; this machine's exception directory uses another entry format.",
+  trailing:
+    "Trailing bytes shorter than one 12-byte RUNTIME_FUNCTION entry at the end of the exception directory were not decoded.",
 } as const;
 
 /** `max_entries` of `inspect_pe_unwind_ranges`: RUNTIME_FUNCTION entries decoded into typed arrays. */
@@ -151,11 +153,7 @@ export type PeUnwindEntry = z.infer<typeof peUnwindEntrySchema>;
 
 /** Static x64 exception-directory function ranges of one PE image. */
 export const peUnwindRangesSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["pe32", "pe32-plus"]),
   machine: uint,
   image_base: hexVa,

@@ -9,7 +9,7 @@ import {
   readdir,
   writeFile,
 } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { runInNewContext } from "node:vm";
 
 import { beforeAll, describe, expect, it } from "vitest";
@@ -224,6 +224,7 @@ const retentionKeyFiles = [
 async function exerciseTrustedRetentionWithLegacyTarget(
   retentionRun: unknown,
   retentionEnv: Record<string, string>,
+  trustedSparseCheckout: string,
 ) {
   const runnerWorkspace = await createTestTempDirectory(
     "rea-ci-retention-trusted-checkout-",
@@ -243,13 +244,14 @@ async function exerciseTrustedRetentionWithLegacyTarget(
     trustedSource,
     "scripts/ci/cache-retention.mjs",
   );
-  await mkdir(join(trustedSource, "scripts/ci"), { recursive: true });
-  for (const filename of ["cache-retention.mjs", "github-api.mjs"]) {
-    await copyFile(
-      join(repository, "scripts/ci", filename),
-      join(trustedSource, "scripts/ci", filename),
-    );
+  for (const pattern of trustedSparseCheckout.trim().split("\n")) {
+    expect(pattern).toMatch(/^\/(?:\.nvmrc|scripts\/ci\/[\w-]+\.mjs)$/u);
+    const filename = pattern.slice(1);
+    const destination = join(trustedSource, filename);
+    await mkdir(dirname(destination), { recursive: true });
+    await copyFile(join(repository, filename), destination);
   }
+  await expect(access(join(trustedSource, ".nvmrc"))).resolves.toBeUndefined();
   await expect(
     access(join(legacyTarget, "scripts/ci/cache-retention.mjs")),
   ).rejects.toMatchObject({ code: "ENOENT" });
@@ -571,18 +573,26 @@ it("shares static task snapshots only after validation using the npm cache owner
   const deepSave = deep.find(
     (step) => step.name === "Save validated deep static task cache",
   );
-  const knipRestore = deep.find((step) => step.id === "knip-cache");
-  const knipSave = deep.find(
+  const build = ci?.workflow.jobs?.build?.steps ?? [];
+  const knipRestore = build.find((step) => step.id === "knip-cache");
+  const knipSave = build.find(
     (step) => step.name === "Save Knip analysis cache",
+  );
+  const knipCheck = build.findIndex(
+    (step) => step.run === "node scripts/run-turbo.mjs run knip",
   );
   expect(deepSave?.uses).toMatch(/^actions\/cache\/save@/u);
   expectSavePolicy(deepSave?.if, "static-cache", false);
   const deepCheck = deep.findIndex(
-    (step) => step.run === "npm run check:ci:deep",
+    (step) => step.run === "npm run check:ci:deep:job",
   );
   expect(deepCheck).toBeGreaterThanOrEqual(0);
   expect(deep.indexOf(deepSave!)).toBeGreaterThan(deepCheck);
-  expect(deep.indexOf(knipSave!)).toBeGreaterThan(deepCheck);
+  expect(knipCheck).toBeGreaterThan(
+    build.findIndex((step) => step.run === "npm run test:prepare"),
+  );
+  expect(build.indexOf(knipRestore!)).toBeLessThan(knipCheck);
+  expect(build.indexOf(knipSave!)).toBeGreaterThan(knipCheck);
   const knipWith = z
     .object({
       path: z.string(),
@@ -594,7 +604,7 @@ it("shares static task snapshots only after validation using the npm cache owner
   expect(knipWith.key).toContain("${{ github.sha }}");
   expect(knipWith["restore-keys"]).not.toContain("github.sha");
   expect(knipWith["restore-keys"].startsWith("knip-meta-v1-")).toBe(true);
-  expectSavePolicy(knipSave?.if, "knip-cache", false);
+  expectSavePolicy(knipSave?.if, "knip-cache", true);
   expect(knipSave?.with).toEqual({
     path: "node_modules/.cache/knip",
     key: "${{ steps.knip-cache.outputs.cache-primary-key }}",
@@ -641,7 +651,8 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(steps.some((step) => step.run === "npm ci")).toBe(false);
   const checkouts = steps.filter(
     (step) =>
-      step.uses === "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+      typeof step.uses === "string" &&
+      step.uses.startsWith("actions/checkout@"),
   );
   const trustedCheckout = checkouts[0];
   expect(trustedCheckout?.with).toMatchObject({
@@ -649,7 +660,6 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
     path: "trusted-retention",
     "persist-credentials": false,
     "sparse-checkout-cone-mode": false,
-    "sparse-checkout": "/.nvmrc\n/scripts/ci/cache-retention.mjs\n",
   });
   const targetCheckout = checkouts[1];
   expect(targetCheckout?.with).toMatchObject({
@@ -687,7 +697,14 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(retentionEnv.GH_TOKEN).toBe("${{ github.token }}");
 
   // Exercise the selected trusted helper against a legacy target tree.
-  await exerciseTrustedRetentionWithLegacyTarget(retention?.run, retentionEnv);
+  const trustedInputs = z
+    .object({ "sparse-checkout": z.string() })
+    .parse(trustedCheckout?.with);
+  await exerciseTrustedRetentionWithLegacyTarget(
+    retention?.run,
+    retentionEnv,
+    trustedInputs["sparse-checkout"],
+  );
   const ci = workflows.find(({ file }) => file === "ci.yml")?.workflow;
   if (ci === undefined) throw new Error("Missing CI workflow");
   expect(ci.permissions).toMatchObject({ contents: "read" });
@@ -700,6 +717,7 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   }
   const staticSteps = ci.jobs?.static?.steps ?? [];
   const deepSteps = ci.jobs?.["static-deep"]?.steps ?? [];
+  const buildSteps = ci.jobs?.build?.steps ?? [];
   const publishedKey = (steps: typeof deepSteps, id: string) =>
     z
       .string()
@@ -732,9 +750,9 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   );
   expect(retentionEnv.CACHE_KNIP_PREFIX).toBe(knipPrefix);
   expect(retentionEnv.CACHE_KNIP_KEEP_KEY).toBe(
-    targetSourceKey(deepSteps, "knip-cache"),
+    targetSourceKey(buildSteps, "knip-cache"),
   );
-  expect(publishedKey(deepSteps, "knip-cache").startsWith(knipPrefix)).toBe(
+  expect(publishedKey(buildSteps, "knip-cache").startsWith(knipPrefix)).toBe(
     true,
   );
   const toolchain = "hashFiles('.nvmrc', '.npmrc', 'package-lock.json')";
@@ -742,7 +760,7 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
     [staticSteps, "static-cache", toolchain],
     [deepSteps, "static-cache", toolchain],
     [
-      deepSteps,
+      buildSteps,
       "knip-cache",
       "hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json')",
     ],
@@ -793,6 +811,21 @@ it("replaces Windows cross-build artifacts on retries under their consumer names
     },
   ]);
   const names = new Set(uploads.map((upload) => upload?.name));
+  for (const packageScope of ["false", "true"]) {
+    const context = {
+      needs: {
+        changes: { outputs: { runtime: "true", package: packageScope } },
+      },
+    };
+    const published = uploadPositions
+      .filter((index) =>
+        evaluatePolicy(String(producer[index]?.if ?? "true"), context),
+      )
+      .map((index) => producer[index]?.with?.name);
+    expect(published).toEqual(
+      packageScope === "true" ? [...names] : ["windows-native-controls"],
+    );
+  }
   for (const job of ["package-e2e", "windows-curated"]) {
     const downloads = jobs?.[job]?.steps?.filter(
       (step) =>

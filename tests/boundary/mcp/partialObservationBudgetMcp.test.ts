@@ -193,12 +193,26 @@ it("delivers an over-budget partial observation as its summary with a cursor on 
   expect(fitting.details).not.toHaveProperty(PARTIAL_OBSERVATION_DELIVERY);
 
   // The failure's own facts are delivered whole, whatever the budget did.
-  expect(failureFacts(budgeted)).toEqual(failureFacts(fitting));
-  expect(budgeted).toMatchObject({
+  const facts = {
     code: "resource_constraint",
-    retryable: expect.any(Boolean),
-    remediation: { action: expect.any(String) },
-  });
+    category: "resource_constraint",
+    message: "The fixture stopped after completing its observation.",
+    retryable: true,
+    // Occupied capacity admits the same request later.
+    retry_class: "same_call",
+    // Guidance is delivered as its owning projection words it.
+    remediation: projectAnalysisError(
+      stoppedWith(undefined, "inspect_binary_layout"),
+    ).remediation,
+    details: {
+      operation: "inspect_binary_layout",
+      resource: "capacity",
+      reason: "The fixture stopped after completing its observation.",
+      reported_limits: { fixture_rows: 1 },
+    },
+  };
+  expect(failureFacts(budgeted)).toEqual(facts);
+  expect(failureFacts(fitting)).toEqual(facts);
 });
 
 /** Complete entropy Evidence far over the default agent budget, and a small one. */

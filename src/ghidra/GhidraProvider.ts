@@ -82,10 +82,8 @@ import {
   readGhidraLanguageCatalog,
 } from "./GhidraLanguageCatalog.js";
 import { ghidraFileDialect } from "./GhidraFileArtifacts.js";
-import {
-  ghidraProcessorUnsupportedReason,
-  isGhidraPspTarget,
-} from "./GhidraPspProfile.js";
+import { ghidraProcessorUnsupportedReason } from "./GhidraProcessorAdmission.js";
+import { isGhidraPspTarget } from "./GhidraPspProfile.js";
 import { resolveGhidraExtensions } from "./extensions/GhidraExtensions.js";
 import { GHIDRA_PROVIDER_IDENTITY } from "./GhidraProviderMetadata.js";
 import {
@@ -113,6 +111,7 @@ const GHIDRA_ARCHITECTURES = {
   m68k: true,
   hexagon: true,
   xtensa: true,
+  "8051": true,
 } as const satisfies Record<BinaryArchitecture, boolean>;
 
 /** Names every admitted family, so the refusal cannot drift from the set. */
@@ -293,18 +292,18 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       };
     if (hostPlatform === "win32")
       return inspectWindowsP0TargetSupport(target, diagnostics);
-    const mipsReason =
+    const processorReason =
       isGhidraPspTarget(target) &&
       (hostPlatform !== "linux" ||
         (this.installationHost?.architecture ?? HOST_PLATFORM.architecture) !==
           "x64")
         ? "The initial PSP Allegrex profile is verified on Linux x64 only."
         : ghidraProcessorUnsupportedReason(target);
-    if (mipsReason !== null)
+    if (processorReason !== null)
       return {
         status: "unsupported",
         code: "architecture_unsupported",
-        reason: mipsReason,
+        reason: processorReason,
         diagnostics,
       };
     if (
@@ -472,7 +471,14 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       this.#inspectionResources,
       options?.signal,
       this.config.ghidraLanguageOverride,
-      this.config.ghidraDisabledAnalyzers,
+      {
+        ...(this.config.ghidraDisabledAnalyzers === undefined
+          ? {}
+          : { disabledAnalyzers: this.config.ghidraDisabledAnalyzers }),
+        ...(this.config.ghidraAnalyzerOptions === undefined
+          ? {}
+          : { analyzerOptions: this.config.ghidraAnalyzerOptions }),
+      },
     );
     if (!resolved.ok || resolved.value.profile === null) return resolved;
     const override = this.config.ghidraLanguageOverride;

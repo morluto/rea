@@ -9,7 +9,7 @@ import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import {
   analyzeWithService,
-  type EvidenceInspectionService,
+  bindProviderInspection,
 } from "./contractCommandRunners.js";
 import { finishCliEvidenceCommand } from "./cliEvidenceCallerPath.js";
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
@@ -22,11 +22,7 @@ export const registerJebCommands = (
   provider: JebAnalysisPort = createJebAnalysisProvider(environment),
 ): void => {
   const service = createJebAnalysisService(provider);
-  const run = (operation: JebOperation) => (): EvidenceInspectionService => ({
-    inspect: (input, { signal }) =>
-      service.execute(operation, input, { signal }),
-    close: () => provider.close(),
-  });
+  const run = bindProviderInspection(service, provider);
   const contract = <Name extends JebOperation>(name: Name) =>
     contractNamed(JEB_TOOL_CONTRACTS, name);
 

@@ -75,6 +75,35 @@ it("keeps direct field writes through an escaped growing getter result", () => {
   expectRetainedFacts(ir);
 });
 
+it.each([
+  ["a call argument", "consume({ slot: shared, GETTER });"],
+  ["an array element", "consume([{ slot: shared, GETTER }]);"],
+  [
+    "a member assignment",
+    "function Body() {} Body.prototype = { slot: shared, GETTER }; Body.prototype.read();",
+  ],
+  ["a write through its result", "({ slot: shared, GETTER }).grow.x = 2;"],
+] as const)(
+  "widens a growing getter on an object literal that is %s",
+  (_holder, statement) => {
+    for (const getter of [
+      "get grow() { return this.grow.more; }",
+      "get grow() { return this[key].more; }",
+    ]) {
+      const ir = analyzeJavaScriptSemantics(`
+        import imported from "dep";
+        const shared = { x: 1 };
+        ${statement.replace("GETTER", getter)}
+        const result = shared.x;
+        const unrelated = 42;
+      `);
+      expect(onlyBinding(ir, "result").value.status).toBe("unknown");
+      expect(ir.coverage.resourceLimits).toEqual(["getter-expansion"]);
+      expectRetainedFacts(ir);
+    }
+  },
+);
+
 it("escapes constructed fields when a getter query widens its suffix", () => {
   const ir = analyzeJavaScriptSemantics(`
     import imported from "dep";

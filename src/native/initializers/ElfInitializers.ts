@@ -11,7 +11,7 @@ import {
 } from "../../domain/coverage.js";
 import {
   admitElfDynamicDirectory,
-  readElfDynamicEntry,
+  walkElfDynamicTable,
 } from "../../domain/elfDynamicEntry.js";
 import { elfArchitecture } from "../../domain/elfFixedHeader.js";
 import {
@@ -130,7 +130,7 @@ interface Source {
 }
 
 interface ElfScan {
-  /** `max_structure_bytes` for the dynamic directory. */
+  /** `max_structure_bytes` for the dynamic directory and Android packed relocation tables. */
   readonly structureBytes: number;
   readonly reader: BinaryReader;
   readonly bytes: Buffer;
@@ -187,37 +187,30 @@ const readDynamicTags = (
       table.error.maximum,
     );
   }
-  const { offset: start, size, width } = table.value;
-  let terminated = false;
-  for (let at = start; at + width <= start + size; at += width) {
-    const parsed = readElfDynamicEntry(
-      scan.bytes.subarray(at, at + width),
-      scan.bits,
-      scan.little,
-    );
-    if (!parsed.ok)
-      throw new BinaryFormatFailure("malformed", parsed.error.message);
-    if (parsed.value.tag === 0n) {
-      terminated = true;
-      break;
-    }
-    if (!CONSUMED_DYNAMIC_TAGS.has(parsed.value.tag)) continue;
-    if (tags.has(parsed.value.tag)) {
-      note(
-        scan,
-        `Duplicate dynamic tag ${parsed.value.tag} was ignored after the first value.`,
-        "unknown",
-      );
-      continue;
-    }
-    const valueOffset = at + wordOf(scan.bits);
-    tags.set(parsed.value.tag, {
-      value: parsed.value.value,
-      valueOffset,
-      valueAddress: segment.virtual_address + BigInt(valueOffset - start),
-    });
-  }
-  if (!terminated)
+  const { offset: start, size } = table.value;
+  const walked = walkElfDynamicTable<never>(
+    scan.bytes.subarray(start, start + size),
+    { bits: scan.bits, littleEndian: scan.little },
+    new Set(),
+    ({ tag, value, offset }) => {
+      if (!CONSUMED_DYNAMIC_TAGS.has(tag)) return;
+      if (tags.has(tag)) {
+        note(
+          scan,
+          `Duplicate dynamic tag ${tag} was ignored after the first value.`,
+          "unknown",
+        );
+        return;
+      }
+      const valueOffset = start + offset + wordOf(scan.bits);
+      tags.set(tag, {
+        value,
+        valueOffset,
+        valueAddress: segment.virtual_address + BigInt(valueOffset - start),
+      });
+    },
+  );
+  if (!walked.ok || walked.value.terminatorOffset === null)
     note(
       scan,
       "PT_DYNAMIC has no DT_NULL terminator. Tags seen before the end were used.",
@@ -676,8 +669,9 @@ const loadWrites = async (
     }
     return { writes, clobbered, trustRaw: true };
   } catch (cause) {
-    // A budget stop is not a malformed table; the provider reports it with
-    // the maximum the failing index declared.
+    // A budget stop (`BinaryResourceFailure` for `max_structure_bytes`, or a
+    // limit `ElfPointerRelocationFailure`) is not a malformed table; rethrow it
+    // for the provider to project as a resource constraint.
     if (
       !(cause instanceof ElfPointerRelocationFailure) ||
       cause.kind === "limit"

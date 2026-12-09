@@ -1,3 +1,5 @@
+import { completeSummaryView } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { digestSchema } from "../digests.js";
 import { z } from "zod";
 import {
@@ -11,13 +13,14 @@ import {
   apkSignatureViewItemsSchema,
   apkSignatureViewRequestSchema,
 } from "../apkSignature/apkSignatureQuery.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import type { JsonValue } from "../jsonValue.js";
 import { ok, type Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
+import { filterSet } from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -27,8 +30,8 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
-  completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { evidenceSubjectTarget } from "../evidence.js";
@@ -94,24 +97,7 @@ interface Checked {
   readonly summary: z.infer<typeof apkSignatureSummarySchema>;
   readonly unknowns: readonly string[];
 }
-const checked = new WeakMap<object, Checked>();
-const readReport = createAnalysisViewResultReader(apkSignatureResultSchema);
-const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const reusable = isImmutableJsonSnapshot(report);
-  const cached = reusable ? checked.get(report) : undefined;
-  // Parent identity is checked on every read, independently of reusable facts.
-  const subject = evidenceSubjectTarget(parent.subject);
-  if (
-    subject !== undefined &&
-    !apkSignatureMatchesSubject(report.artifact, subject)
-  )
-    return invalidAnalysisViewSubject(
-      "APK subject does not match its recorded artifact",
-    );
-  if (cached !== undefined) return ok(cached);
+const buildChecked = (report: ApkSignatureResult): Checked => {
   const unknowns = [
     "Declared signer and rotation identities are unverified; authenticity and v1 entry coverage remain unknown.",
   ];
@@ -181,9 +167,24 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
       authenticity: "unknown",
     },
   });
-  const value = { report, summary, unknowns };
-  if (reusable) checked.set(report, value);
-  return ok(value);
+  return { report, summary, unknowns };
+};
+const checked = cachedImmutableJsonIndex(buildChecked);
+const readReport = createAnalysisViewResultReader(apkSignatureResultSchema);
+const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
+  const parsed = readReport(parent);
+  if (!parsed.ok) return parsed;
+  const report = parsed.value;
+  // Parent identity is checked on every read, independently of reusable facts.
+  const subject = evidenceSubjectTarget(parent.subject);
+  if (
+    subject !== undefined &&
+    !apkSignatureMatchesSubject(report.artifact, subject)
+  )
+    return invalidAnalysisViewSubject(
+      "APK subject does not match its recorded artifact",
+    );
+  return ok(checked(report) ?? buildChecked(report));
 };
 
 /** Borrow canonical parsed facts; allocate rows only as this selected collection is visited. */
@@ -191,8 +192,7 @@ function* records(
   report: ApkSignatureResult,
   selection: Selection,
 ): Generator<Record<string, JsonValue> & { id: string; signer_id?: string }> {
-  const wanted =
-    selection.schemes === undefined ? undefined : new Set(selection.schemes);
+  const wanted = filterSet(selection.schemes);
   for (const scheme of schemes) {
     if (wanted !== undefined && !wanted.has(scheme)) continue;
     for (const [signerIndex, signer] of report.schemes[
@@ -200,30 +200,26 @@ function* records(
     ].signers.entries()) {
       const id = signerId(report, scheme, signerIndex);
       if (selection.collection === "signers") {
+        const jarSigner = "signature_file" in signer ? signer : undefined;
+        const blockSigner = "digests" in signer ? signer : undefined;
         yield {
           id,
           scheme,
           index: signerIndex,
           certificate: signer.certificate,
           uninterpreted_signed_data_bytes:
-            "uninterpreted_signed_data_bytes" in signer
-              ? signer.uninterpreted_signed_data_bytes
-              : null,
+            blockSigner?.uninterpreted_signed_data_bytes ?? null,
           uninterpreted_signer_bytes:
-            "uninterpreted_signer_bytes" in signer
-              ? signer.uninterpreted_signer_bytes
-              : null,
+            blockSigner?.uninterpreted_signer_bytes ?? null,
           certificate_sha256: signer.certificate?.sha256_fingerprint ?? null,
-          signatures: "signatures" in signer ? signer.signatures : [],
-          public_key_bytes:
-            "public_key_bytes" in signer ? signer.public_key_bytes : null,
-          min_sdk: "min_sdk" in signer ? signer.min_sdk : null,
-          max_sdk: "max_sdk" in signer ? signer.max_sdk : null,
-          signature_file:
-            "signature_file" in signer ? signer.signature_file : null,
-          block_file: "block_file" in signer ? signer.block_file : null,
-          signer_infos: "signer_infos" in signer ? signer.signer_infos : [],
-          decode_error: "decode_error" in signer ? signer.decode_error : null,
+          signatures: blockSigner?.signatures ?? [],
+          public_key_bytes: blockSigner?.public_key_bytes ?? null,
+          min_sdk: blockSigner?.min_sdk ?? null,
+          max_sdk: blockSigner?.max_sdk ?? null,
+          signature_file: jarSigner?.signature_file ?? null,
+          block_file: jarSigner?.block_file ?? null,
+          signer_infos: jarSigner?.signer_infos ?? [],
+          decode_error: jarSigner?.decode_error ?? null,
         };
       } else if (selection.collection === "digests" && "digests" in signer) {
         for (const [index, digest] of signer.digests.entries())
@@ -260,28 +256,22 @@ function* records(
 
 export const projectApkSignatureView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "apk-signature")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof apkSignatureViewRequestSchema>
+  >(admitted, "summary", "apk-signature");
+  if (view === undefined)
     return invalidAnalysisView(
       "APK Evidence supports summary and apk-signature signer/digest/lineage pages",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof apkSignatureViewRequestSchema>
-  >(view, "summary", "apk-signature");
   const parsed = read(parent);
   if (!parsed.ok) return parsed;
   const { report, summary } = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_apk_signature" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_apk_signature"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: boundedViewMessages(
-      parent.limitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent),
     unknowns: boundedViewMessages(
       parsed.value.unknowns,
       parent.evidenceId,
@@ -289,18 +279,10 @@ export const projectApkSignatureView = (
     ),
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary,
-      coverage: completeWithinViewCoverage(1),
-    });
-  const ids = view.ids === undefined ? undefined : new Set(view.ids);
-  const signers =
-    view.signer_ids === undefined ? undefined : new Set(view.signer_ids);
-  const fields =
-    view.fields === undefined ? undefined : new Set<string>(view.fields);
+    return completeSummaryView(shared, view, summary);
+  const ids = filterSet(view.ids);
+  const signers = filterSet(view.signer_ids);
+  const fields = filterSet<string>(view.fields);
   const items: Record<string, JsonValue>[] = [];
   let total = 0;
   const rows =

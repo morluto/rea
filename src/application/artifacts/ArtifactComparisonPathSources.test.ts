@@ -8,6 +8,7 @@ import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { artifactInventorySubject } from "../../domain/artifactInventoryEvidence.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import { ARTIFACT_GRAPH_PROVIDER } from "../../domain/investigationProviders.js";
+import { unknownTarget } from "../../domain/targetIdentity.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
 import { verifyReconstruction } from "../../domain/reconstructionVerification.js";
 import { err, ok } from "../../domain/result.js";
@@ -29,6 +30,7 @@ import { createAnalysisExecution } from "../../ports/AnalysisProvider.js";
 const inventoryEvidence = async (
   path: string,
   acquisitionLimits?: { maximumEntries: number; maximumBytes: number },
+  evidenceLinks: readonly string[] = [],
 ): Promise<Evidence> => {
   const resourceScope = new ArtifactResourceScope();
   try {
@@ -45,6 +47,7 @@ const inventoryEvidence = async (
         parameters: {},
         result: inventory,
         rawResult: null,
+        evidenceLinks,
         limitations: inventory.limitations,
       },
     );
@@ -57,6 +60,38 @@ const build = async (root: string, files: readonly string[]) => {
   await mkdir(root, { recursive: true });
   for (const file of files) await writeFile(join(root, file), file);
 };
+
+it("collects a deep retained source chain in dependency order", async () => {
+  const root = await createTestTempDirectory("rea-compare-depth-");
+  await build(root, ["a.txt"]);
+  const records = new Map<string, Evidence>();
+  let links: readonly string[] = [];
+  for (let index = 0; index < 10_000; index += 1) {
+    const evidence = createEvidence(
+      unknownTarget("not-observed"),
+      ARTIFACT_GRAPH_PROVIDER,
+      {
+        operation: "fixture_observation",
+        parameters: { index },
+        result: true,
+        evidenceLinks: links,
+      },
+    );
+    records.set(evidence.evidence_id, evidence);
+    links = [evidence.evidence_id];
+  }
+  const linkedInventory = await inventoryEvidence(root, undefined, links);
+  const side = { kind: "path", path: root } as const;
+  const resolved = await resolveArtifactComparisonSources(
+    { left: side, right: side },
+    (id) => records.get(id),
+    { inventoryPath: async () => ok(linkedInventory) },
+  );
+  if (!resolved.ok) throw resolved.error;
+  expect(
+    resolved.value.sourceEvidence?.map(({ evidence_id }) => evidence_id),
+  ).toEqual([...records.keys(), linkedInventory.evidence_id]);
+});
 
 it("keeps the completed left inventory when the right path fails", async () => {
   const base = await createTestTempDirectory("rea-compare-path-failure-");
@@ -125,11 +160,23 @@ it("compares a partial directory's summary as partial instead of refusing it", a
   expect(sources.value.left.evidence_id).toBe(partial.evidence_id);
   const compared = compareArtifactEvidence(sources.value);
   if (!compared.ok) throw compared.error;
-  expect(compared.value.comparison.status).not.toBe("unchanged");
+  expect(compared.value.comparison.status).toBe("unknown");
+  // Each side reports unknown traversal coverage, then carries its source
+  // Evidence's own limitations under its side label.
+  const { left, right } = sources.value;
+  expect(left.limitations.length).toBeGreaterThan(0);
+  expect(right.limitations.length).toBeGreaterThan(0);
   expect(compared.value.comparison.limitations).toEqual(
-    expect.arrayContaining([
-      "Left artifact inventory traversal coverage is unknown.",
-      "Right artifact inventory traversal coverage is unknown.",
+    (
+      [
+        ["Left", left],
+        ["Right", right],
+      ] as const
+    ).flatMap(([side, source]) => [
+      expect.stringMatching(
+        new RegExp(`^${side}\\b.*traversal coverage is unknown`, "u"),
+      ),
+      ...source.limitations.map((limitation) => `${side}: ${limitation}`),
     ]),
   );
 });

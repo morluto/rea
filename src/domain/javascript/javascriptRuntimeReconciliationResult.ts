@@ -1,10 +1,7 @@
-import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
-import {
-  reconciliationInputCoverage,
-  type ReconciliationInputStatus,
-} from "./javascriptRuntimeReconciliationGraph.js";
+import { countValues } from "../valueCounts.js";
+import type { ReconciledApplicationGraphProjection } from "./javascriptRuntimeReconciliationGraph.js";
 import type { StaticLoadStateProjection } from "./javascriptRuntimeLoadState.js";
 import type { RuntimeMatchingProjection } from "./javascriptRuntimeReconciliationMatching.js";
 import type { ParsedStaticLayer } from "./javascriptRuntimeReconciliationParsing.js";
@@ -15,20 +12,17 @@ import {
 } from "./javascriptRuntimeReconciliationSchemas.js";
 import type { RuntimeProjection } from "./javascriptRuntimeReconciliationRuntime.js";
 
-interface ReconciliationProjection {
+interface ReconciliationProjection extends ReconciledApplicationGraphProjection {
   readonly layers: readonly ParsedStaticLayer[];
   readonly captures: readonly ParsedRuntimeCapture[];
   readonly runtime: RuntimeProjection;
   readonly matching: RuntimeMatchingProjection;
   readonly loadStates: StaticLoadStateProjection;
-  readonly graph: JavaScriptApplicationGraph;
-  readonly omittedGraphItems: number;
 }
 
 interface CompletionFlags {
   readonly outputTruncated: boolean;
-  readonly inputStatus: ReconciliationInputStatus;
-  readonly inputTruncated: boolean;
+  readonly inputCoverage: ReconciledApplicationGraphProjection["inputCoverage"];
 }
 
 /** Build and verify the deterministic caller-visible reconciliation result. */
@@ -102,28 +96,29 @@ const captureSummaries = (
 
 const reconciliationSummary = (
   input: ReconciliationProjection,
-): JavaScriptRuntimeReconciliationResult["summary"] => ({
-  runtime_targets: countBy(input.runtime.entities, "kind", "target"),
-  runtime_frames: countBy(input.runtime.entities, "kind", "frame"),
-  runtime_scripts: countBy(input.runtime.entities, "kind", "script"),
-  runtime_workers: countBy(input.runtime.entities, "kind", "worker"),
-  matched: countBy(input.matching.items, "status", "matched"),
-  ambiguous: countBy(input.matching.items, "status", "ambiguous"),
-  unmatched: countBy(input.matching.items, "status", "unmatched"),
-  unknown: countBy(input.matching.items, "status", "unknown"),
-  static_loaded: countBy(input.loadStates.states, "status", "loaded"),
-  static_resident: countBy(
-    input.loadStates.states,
-    "status",
-    "resident-in-loaded-asset",
-  ),
-  static_not_observed: countBy(
-    input.loadStates.states,
-    "status",
-    "not-observed-in-capture",
-  ),
-  static_unknown: countBy(input.loadStates.states, "status", "unknown"),
-});
+): JavaScriptRuntimeReconciliationResult["summary"] => {
+  const runtime = countValues(input.runtime.entities.map(({ kind }) => kind));
+  const matching = countValues(
+    input.matching.items.map(({ status }) => status),
+  );
+  const loads = countValues(
+    input.loadStates.states.map(({ status }) => status),
+  );
+  return {
+    runtime_targets: runtime.get("target") ?? 0,
+    runtime_frames: runtime.get("frame") ?? 0,
+    runtime_scripts: runtime.get("script") ?? 0,
+    runtime_workers: runtime.get("worker") ?? 0,
+    matched: matching.get("matched") ?? 0,
+    ambiguous: matching.get("ambiguous") ?? 0,
+    unmatched: matching.get("unmatched") ?? 0,
+    unknown: matching.get("unknown") ?? 0,
+    static_loaded: loads.get("loaded") ?? 0,
+    static_resident: loads.get("resident-in-loaded-asset") ?? 0,
+    static_not_observed: loads.get("not-observed-in-capture") ?? 0,
+    static_unknown: loads.get("unknown") ?? 0,
+  };
+};
 
 const sourceMapAuthority = (
   input: ReconciliationProjection,
@@ -149,25 +144,21 @@ const reconciliationCoverage = (
   completion: CompletionFlags,
 ): JavaScriptRuntimeReconciliationResult["coverage"] => ({
   status:
-    completion.inputStatus === "unknown"
+    completion.inputCoverage.status === "unknown"
       ? "unknown"
-      : completion.outputTruncated || completion.inputStatus === "truncated"
+      : completion.outputTruncated ||
+          completion.inputCoverage.status === "truncated"
         ? "truncated"
-        : completion.inputStatus === "partial"
+        : completion.inputCoverage.status === "partial"
           ? "partial"
           : "complete-within-inputs",
   // A known input truncation stays visible even when the status is unknown.
-  truncated: completion.outputTruncated || completion.inputTruncated,
+  truncated: completion.outputTruncated || completion.inputCoverage.truncated,
   omitted_runtime_entities: input.runtime.omittedEntities,
   omitted_reconciliation_items: input.matching.omittedItems,
   omitted_static_load_states: input.loadStates.omittedStates,
   omitted_graph_items: input.omittedGraphItems,
 });
-
-const inputCompletion = (input: ReconciliationProjection) => {
-  const { status, truncated } = reconciliationInputCoverage(input);
-  return { inputStatus: status, inputTruncated: truncated };
-};
 
 const completionFlags = (input: ReconciliationProjection): CompletionFlags => ({
   outputTruncated:
@@ -175,7 +166,7 @@ const completionFlags = (input: ReconciliationProjection): CompletionFlags => ({
     input.matching.omittedItems > 0 ||
     input.loadStates.omittedStates > 0 ||
     input.omittedGraphItems > 0,
-  ...inputCompletion(input),
+  inputCoverage: input.inputCoverage,
 });
 
 const reconciliationLimitations = (completion: CompletionFlags): string[] =>
@@ -186,11 +177,11 @@ const reconciliationLimitations = (completion: CompletionFlags): string[] =>
     "Not-observed means absent from the bounded captures in scope, never globally unloaded.",
     "Caller-declared file and URL mappings are inference inputs and do not expand CDP origin or filesystem-root authority.",
     "Source-map authority remains separate from passive runtime authority.",
-    ...(completion.inputStatus === "unknown"
+    ...(completion.inputCoverage.status === "unknown"
       ? [
           "One or more static graphs could not establish their coverage, so reconciliation coverage is unknown.",
         ]
-      : completion.inputStatus !== "complete"
+      : completion.inputCoverage.status !== "complete"
         ? ["One or more static graphs or passive captures were incomplete."]
         : []),
     ...(completion.outputTruncated
@@ -199,9 +190,3 @@ const reconciliationLimitations = (completion: CompletionFlags): string[] =>
         ]
       : []),
   ]);
-
-const countBy = <Item extends Record<Key, string>, Key extends keyof Item>(
-  items: readonly Item[],
-  key: Key,
-  value: Item[Key],
-): number => items.filter((item) => item[key] === value).length;

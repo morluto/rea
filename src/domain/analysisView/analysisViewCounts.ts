@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { countValues } from "../valueCounts.js";
 import { compareAsciiStrings } from "../canonicalOrdering.js";
 
 /** Counts in canonical key order; a null origin sorts first. */
@@ -14,19 +16,12 @@ export const sortedCountEntries = <Key extends string | null>(
           : compareAsciiStrings(left, right),
   );
 
-export const incrementCount = <Key>(
-  counts: Map<Key, number>,
-  key: Key,
-): void => {
-  counts.set(key, (counts.get(key) ?? 0) + 1);
-};
-
-export const countValues = <Key>(values: Iterable<Key>): Map<Key, number> => {
-  const counts = new Map<Key, number>();
-  for (const value of values) incrementCount(counts, value);
-  return counts;
-};
-
 /** Named counts in first-observed order. */
 export const namedCounts = <Name>(names: Iterable<Name>) =>
   Array.from(countValues(names), ([name, count]) => ({ name, count }));
+
+/** Reuse the report's count schema so published references stay shared. */
+export const namedCountRowsSchema = <Name extends z.ZodType>(
+  name: Name,
+  count: z.ZodNumber,
+) => z.array(z.strictObject({ name, count }));

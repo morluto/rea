@@ -326,7 +326,7 @@ const checkMalformedEvidenceBeforeIdentities = async ({
       });
       expect(rejected.exitCode).toBe(1);
       expect(rejected.json).toMatchObject({
-        code: "evidence_integrity_mismatch",
+        code: "invalid_request",
         details: { evidence_id: evidenceId, reason: "missing" },
       });
     }
