@@ -1696,6 +1696,7 @@
 * **tests:** reuse AR and retained view fixtures ([#18303](https://github.com/morluto/rea/issues/18303)) ([681d628](https://github.com/morluto/rea/commit/681d62841ea4215b34bb0d6d00ab226fdcc6326f))
 * **tests:** reuse artifact traversal collection ([#18316](https://github.com/morluto/rea/issues/18316)) ([6c03d61](https://github.com/morluto/rea/commit/6c03d61f7b4a9ffb11a164e88a60841be088d19d))
 * **tests:** reuse binary plist UID fixtures ([#18308](https://github.com/morluto/rea/issues/18308)) ([a5dc78a](https://github.com/morluto/rea/commit/a5dc78ac4ae175dfd7d16ba86982d2d4b0c873c8))
+* **tests:** reuse structured MCP Evidence assertions ([#18330](https://github.com/morluto/rea/issues/18330)) ([f17be1e](https://github.com/morluto/rea/commit/f17be1ef14abd5600362d42b8213fe5703e5b45a))
 * **tests:** reuse the devicetree CLI evidence reader ([#16744](https://github.com/morluto/rea/issues/16744)) ([1dd7550](https://github.com/morluto/rea/commit/1dd7550819f9049dd4b442d813325b31795e001d))
 * **tests:** reuse the JSON-only GLB fixture builder ([#18305](https://github.com/morluto/rea/issues/18305)) ([3926fa8](https://github.com/morluto/rea/commit/3926fa874efee7dec91245c03aa5de2754a174fc))
 * **tests:** reuse token-count output capture ([#18321](https://github.com/morluto/rea/issues/18321)) ([4639033](https://github.com/morluto/rea/commit/46390335e1ed124e809fd07333298fa26eacd345))
