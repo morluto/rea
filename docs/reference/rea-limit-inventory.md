@@ -65,6 +65,9 @@ override is `source: "runtime"`. The structured field is `update_mode: "runtime"
 | `yara.command_timeout_ms`                    | `REA_YARA_COMMAND_TIMEOUT_MS`                    | `src/domain/yara/yaraMatches.ts`                              | 60000                                     |     1 |                             2147483647 | per operation         |
 | `yara.max_output_bytes`                      | `REA_YARA_MAX_OUTPUT_BYTES`                      | `src/domain/yara/yaraMatches.ts`                              | 67108864                                  |  4096 |                             1073741824 | per operation         |
 | `yara.max_matches`                           | `REA_YARA_MAX_MATCHES`                           | `src/domain/yara/yaraMatches.ts`                              | 256                                       |     1 |                                 100000 | per operation         |
+| `capa.command_timeout_ms`                    | `REA_CAPA_COMMAND_TIMEOUT_MS`                    | `src/domain/capa/capaMatches.ts`                              | 600000                                    |     1 |                             2147483647 | per operation         |
+| `capa.max_output_bytes`                      | `REA_CAPA_MAX_OUTPUT_BYTES`                      | `src/domain/capa/capaMatches.ts`                              | 67108864                                  |  4096 |                              536870888 | per operation         |
+| `capa.max_matches_per_rule`                  | `REA_CAPA_MAX_MATCHES_PER_RULE`                  | `src/domain/capa/capaMatches.ts`                              | 16                                        |     1 |                                 100000 | per operation         |
 | `native.matching_representation_bytes`       | `REA_NATIVE_MATCHING_REPRESENTATION_BYTES`       | `src/domain/analysisResourceLimits.ts`                        | 100663296                                 |     1 |                             1073741824 | per operation         |
 | `delivery.agent_result_budget_bytes`         | `REA_AGENT_RESULT_BUDGET_BYTES`                  | `src/domain/analysisResourceLimits.ts`                        | 32768                                     |  4096 |                               10485760 | per operation         |
 | `delivery.cli_retained_evidence_bytes`       | `REA_CLI_RETAINED_EVIDENCE_BYTES`                | `src/domain/analysisResourceLimits.ts`                        | 268435456                                 |     0 |                            68719476736 | per CLI invocation    |
@@ -147,6 +150,7 @@ or logger.
 | `REA_BINWALK_COMMAND`                | `src/application/SetupRegistrationEnvironment.ts`  | Caller-selected command.                    |
 | `REA_BROWSER_EXECUTABLE`             | `src/application/CapabilityInventory.ts`           | Caller-selected browser binary.             |
 | `REA_BROWSER_NO_SANDBOX`             | `src/application/SetupRegistrationEnvironment.ts`  | Browser sandbox policy.                     |
+| `REA_CAPA_COMMAND`                   | `src/application/SetupRegistrationEnvironment.ts`  | Caller-selected command.                    |
 | `REA_CAPINFOS_COMMAND`               | `src/pcap/PcapConfiguration.ts`                    | Caller-selected command.                    |
 | `REA_CUTTER_BRIDGE_DIR`              | `src/application/SetupRegistrationEnvironment.ts`  | Filesystem root for the Cutter bridge.      |
 | `REA_DARWIN_MODULE_CACHE_PATH`       | `src/application/SetupRegistrationEnvironment.ts`  | Filesystem path for the Swift module cache. |
@@ -237,6 +241,8 @@ These parameters report that limit:
 | `define_native_data_types`                    | `declarations_max_utf16`          | 4096       |    16 |                                 8192 | `src/domain/analysisResourceLimits.ts`    |
 | `annotate_native_function`                    | `parenthesis_max_depth`           | 8          |     1 |                                   12 | `src/domain/analysisResourceLimits.ts`    |
 | `inspect_il2cpp_metadata`                     | `max_native_index_bytes`          | 1073741824 |     1 |            `Number.MAX_SAFE_INTEGER` | `src/domain/il2cpp/il2cppMetadata.ts`     |
+| `inspect_capa_matches`                        | `max_rule_files`                  | 20000      |     1 |                              1000000 | `src/domain/capa/capaMatches.ts`          |
+| `inspect_capa_matches`                        | `max_rule_bytes`                  | 67108864   |     1 |                           4294967296 | `src/domain/capa/capaMatches.ts`          |
 | `inspect_elf_notes`, `inspect_elf_debug_link` | `max_file_bytes`                  | 67108864   |    64 |                            536870912 | `src/domain/native/elfReadBudgets.ts`     |
 | `inspect_elf_notes`, `inspect_elf_debug_link` | `max_entries`                     | 128        |     1 |                                  256 | `src/domain/native/elfReadBudgets.ts`     |
 | `inspect_kernel_module`                       | `max_file_bytes`                  | 67108864   |    64 |                            536870912 | `src/domain/native/kernelModule.ts`       |

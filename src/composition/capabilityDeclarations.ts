@@ -115,6 +115,7 @@ import { NUGET_NUPKG_PROVIDER_IDENTITY } from "../nuget/NugetNupkgProviderIdenti
 import { VSIX_PACKAGE_PROVIDER_IDENTITY } from "../vsix/VsixPackageProviderIdentity.js";
 import { OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY } from "../oci/OciImageLayoutProviderIdentity.js";
 import { YARA_PROVIDER_IDENTITY } from "../yara/YaraProviderIdentity.js";
+import { CAPA_PROVIDER_IDENTITY } from "../capa/CapaProviderIdentity.js";
 import { PYTHON_PYC_PROVIDER_IDENTITY } from "../python/PythonPycProviderIdentity.js";
 import { BAML_PROVIDER_IDENTITY } from "../dotnet/baml/BamlProviderIdentity.js";
 import { PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY } from "../dotnet/protobuf/ProtobufDescriptorsProviderIdentity.js";
@@ -580,6 +581,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(YARA_PROVIDER_IDENTITY, {
         group: "YARA_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  capaMatches: {
+    providers: [
+      providerBinding(CAPA_PROVIDER_IDENTITY, {
+        group: "CAPA_TOOL_CONTRACTS",
       }),
     ],
   },
