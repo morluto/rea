@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { z } from "zod";
 
 import { readPngHeaderDimensions } from "./pngHeader.js";
-import { pngChunk } from "../../tests/fixtures/pngChunk.js";
+import { pngChunk, pngFromIdat } from "../../tests/fixtures/pngChunk.js";
 import { comparePngScreenshots, isOneColourPng } from "./pngVisualDiff.js";
 import {
   AnalysisResourceConstraintError,
@@ -352,14 +352,12 @@ describe("PNG chunk integrity", () => {
       }),
     ).toThrow("Invalid PNG end chunk");
 
-    const grayscaleHeader = Buffer.from(bytes.subarray(16, 29));
-    grayscaleHeader[9] = 0;
-    const grayscaleBytes = Buffer.concat([
-      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-      pngChunk("IHDR", grayscaleHeader),
-      pngChunk("IDAT", deflateSync(Buffer.from([0, 30]))),
-      pngChunk("IEND", Buffer.alloc(0)),
-    ]);
+    const grayscaleBytes = pngFromIdat(
+      1,
+      1,
+      0,
+      deflateSync(Buffer.from([0, 30])),
+    );
     expect(readPngHeaderDimensions(grayscaleBytes)).toEqual({
       width: 1,
       height: 1,
