@@ -39,7 +39,10 @@ const failedOperation = async (
     launch: async (session: GhidraLaunchSession) => {
       const launched = await fixture.launch(session);
       if (!launched.ok) return launched;
-      return ok({ ...launched.value, configuredMaxHeap: "4G" });
+      return ok({
+        ...launched.value,
+        configuredMaxHeap: { value: "4G", source: "GHIDRA_HEADLESS_MAXMEM" },
+      });
     },
   };
   const directory = await createTestTempDirectory("rea-ghidra-oome-");

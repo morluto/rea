@@ -69,6 +69,7 @@ import {
 import { ghidraJavaEnvironment } from "./GhidraJavaSelection.js";
 import {
   ghidraJavaLaunch,
+  type GhidraConfiguredMaxHeap,
   GhidraLaunchSupportError,
 } from "./GhidraJavaLaunch.js";
 import type { GhidraTransportKind } from "./GhidraTransport.js";
@@ -102,7 +103,7 @@ export type GhidraLaunch = ProviderProcessLaunch & {
   readonly ghidraLogPath: string;
   readonly scriptLogPath: string;
   /** Value supplied to the JVM as -Xmx, not a measurement of effective memory. */
-  readonly configuredMaxHeap?: string;
+  readonly configuredMaxHeap?: GhidraConfiguredMaxHeap;
   readonly launchSupport?: readonly GhidraLaunchSupportDiagnostic[];
 };
 
@@ -330,7 +331,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
     // Set only while the private checkpoint restore runs, so a caller can
     // tell a failed restore from any other launch failure.
     let restoringCheckpoint = false;
-    let configuredMaxHeap: string | undefined;
+    let configuredMaxHeap: GhidraConfiguredMaxHeap | undefined;
     const launchSupport: GhidraLaunchSupportDiagnostic[] = [];
     try {
       if (this.options.configurationDirectoryName === null)
@@ -748,7 +749,7 @@ const ownedGhidraLaunch = (
   paths: ReturnType<typeof ghidraRuntimePaths>,
   platform: NodeJS.Platform,
   launchSupport: readonly GhidraLaunchSupportDiagnostic[],
-  configuredMaxHeap?: string,
+  configuredMaxHeap?: GhidraConfiguredMaxHeap,
 ): GhidraLaunch => ({
   ...ownedGhidraProcess(spawned, platform),
   projectRoot: paths.projectRoot,
