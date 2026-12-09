@@ -2482,6 +2482,7 @@
 * reuse reference source file fixtures ([#17676](https://github.com/morluto/rea/issues/17676)) ([0f0abcb](https://github.com/morluto/rea/commit/0f0abcb15b89cf22ca67a493e1d72e89e4bddaf2))
 * reuse single-node JavaScript graph fixtures ([#18219](https://github.com/morluto/rea/issues/18219)) ([104c736](https://github.com/morluto/rea/commit/104c736c8548ea4a1e8e8802ac29da81dc074ca5))
 * reuse small viewport metrics in screenshot tests ([#18242](https://github.com/morluto/rea/issues/18242)) ([2d2bb5c](https://github.com/morluto/rea/commit/2d2bb5cd38776aca368a9fb09c6facbeafcde104))
+* reuse source-to-bundle graph node fixtures ([#18301](https://github.com/morluto/rea/issues/18301)) ([4e51904](https://github.com/morluto/rea/commit/4e5190461862fbca02526abe889f476f7e463b61))
 * reuse static JavaScript artifact graph fixtures ([#18298](https://github.com/morluto/rea/issues/18298)) ([906ea08](https://github.com/morluto/rea/commit/906ea08a69e2b3e07e84089585f7f18def9748d9))
 * reuse static JavaScript comparison analysis setup ([#18297](https://github.com/morluto/rea/issues/18297)) ([15cdfa7](https://github.com/morluto/rea/commit/15cdfa7209eca1fca77f3ef7594c94187fc10b12))
 * reuse temporary artifact fixture writers ([#18236](https://github.com/morluto/rea/issues/18236)) ([ccf47bb](https://github.com/morluto/rea/commit/ccf47bbc16935117e1671c1001f902f32c456a1b))
