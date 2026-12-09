@@ -41,28 +41,34 @@ const xcrunSelection = async (
   return stdout.slice(0, -1);
 };
 
+const commandLineToolsDirectory = "/Library/Developer/CommandLineTools";
+
 /**
- * Probe whether the active developer directory honors external toolchains.
  * Command Line Tools ignore TOOLCHAINS, so xcrun would select the installed
- * tool and these cases would run the host's real nm or LLDB instead.
+ * tool and these cases would run the host's real nm or LLDB instead. The skip
+ * depends on that host fact rather than on the probe's outcome, so a broken
+ * fixture or an Xcode that stops honoring external toolchains fails before
+ * any case launches the installed tool.
  */
 const requireExternalToolchainSelection = async (
   context: Pick<TestContext, "skip">,
   bin: string,
   environment: NodeJS.ProcessEnv,
 ): Promise<void> => {
+  const { stdout } = await exec("/usr/bin/xcode-select", ["--print-path"], {
+    env: environment,
+  });
+  if ((await realpath(stdout.trim())) === commandLineToolsDirectory)
+    context.skip(
+      "xcrun ignores external toolchains when Command Line Tools is the active developer directory; xcrun-selected tool coverage is unverified until Xcode is selected",
+    );
   const probe = "rea-external-toolchain-probe";
   await writeFile(join(bin, probe), "#!/bin/sh\n", { mode: 0o755 });
-  const selected = await xcrunSelection(probe, environment).catch(
-    () => undefined,
-  );
-  if (
-    selected === undefined ||
-    (await realpath(dirname(selected))) !== (await realpath(bin))
-  )
-    context.skip(
-      "xcrun ignores external toolchains in the active developer directory (for example Command Line Tools); xcrun-selected tool coverage is unverified until Xcode is selected",
-    );
+  const selected = await xcrunSelection(probe, environment);
+  expect(
+    await realpath(dirname(selected)),
+    "xcrun must select the synthetic external toolchain",
+  ).toBe(await realpath(bin));
 };
 
 const externalToolchain = async (
