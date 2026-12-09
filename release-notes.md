@@ -1455,6 +1455,7 @@
 * share Android OTA member refusal construction ([#18135](https://github.com/morluto/rea/issues/18135)) ([0b5efbd](https://github.com/morluto/rea/commit/0b5efbd6e1031d8b008fa6a1d60f00e9b970185e))
 * share API contract format failures ([#17995](https://github.com/morluto/rea/issues/17995)) ([6560f4e](https://github.com/morluto/rea/commit/6560f4e7848fa9980dbe847fe3dc882df25e9a38))
 * share APK content digest Node adapter ([#18045](https://github.com/morluto/rea/issues/18045)) ([2953351](https://github.com/morluto/rea/commit/29533510aea7b8e42347a1027c307a183ccb80ca))
+* share APK signing-block scheme schemas ([#18262](https://github.com/morluto/rea/issues/18262)) ([dcd2a08](https://github.com/morluto/rea/commit/dcd2a08fef13ddff5b6de74005aa42ace0e4b64b))
 * share application comparison coverage projection ([#17683](https://github.com/morluto/rea/issues/17683)) ([10ed3fd](https://github.com/morluto/rea/commit/10ed3fde0869809cf5bc9106e24df742f05343e5))
 * share Arm A/R vector slot metadata ([#18064](https://github.com/morluto/rea/issues/18064)) ([7e62169](https://github.com/morluto/rea/commit/7e621694ea325cdc9528378799ab205ce17d02a6))
 * share artifact context in Go and Rust views ([#18201](https://github.com/morluto/rea/issues/18201)) ([f8c19aa](https://github.com/morluto/rea/commit/f8c19aa87203e952f2387178530733eb11c8d59e))
