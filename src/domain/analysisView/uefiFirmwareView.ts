@@ -145,8 +145,8 @@ export const uefiFirmwarePageContextSchema = inspection
     psp_candidate_count: count,
   });
 export const uefiFirmwareSummarySchema = uefiFirmwarePageContextSchema.extend({
-  file_types: namedCountRowsSchema(ffsTypeNameSchema),
-  section_types: namedCountRowsSchema(uefiSectionTypeNameSchema),
+  file_types: namedCountRowsSchema(ffsTypeNameSchema, count),
+  section_types: namedCountRowsSchema(uefiSectionTypeNameSchema, count),
   volume_depths: z.array(z.strictObject({ depth: count, count })),
 });
 type PageContext = z.output<typeof uefiFirmwarePageContextSchema>;

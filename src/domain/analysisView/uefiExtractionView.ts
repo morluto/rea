@@ -112,9 +112,9 @@ export const uefiExtractionPageContextSchema = extraction
   });
 export const uefiExtractionSummarySchema =
   uefiExtractionPageContextSchema.extend({
-    sources: namedCountRowsSchema(fileRecord.shape.source),
-    media_types: namedCountRowsSchema(z.string().nullable()),
-    gap_kinds: namedCountRowsSchema(gapRecord.shape.kind),
+    sources: namedCountRowsSchema(fileRecord.shape.source, count),
+    media_types: namedCountRowsSchema(z.string().nullable(), count),
+    gap_kinds: namedCountRowsSchema(gapRecord.shape.kind, count),
     files_preview: z
       .strictObject({
         items: z.array(fileRow).max(UEFI_EXTRACTION_PREVIEW_FILES),
