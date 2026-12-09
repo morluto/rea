@@ -19,10 +19,10 @@ import {
 } from "../application/SetupTypes.js";
 import {
   clientDisplayName,
-  humanList,
   readySetupClients,
   type SetupNextStep,
 } from "../application/SetupNextStep.js";
+import { humanList } from "../kernel/humanList.js";
 import { invokingPackageRunner } from "../application/ClientRegistrationIdentity.js";
 
 const promptStreams = {

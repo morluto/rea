@@ -361,8 +361,25 @@ in the file the installed app reads:
 
 - Without Claude Desktop's MSIX package storage, setup uses
   `%APPDATA%\Claude\claude_desktop_config.json`.
-- The legacy MSIX storage layout (package family `Claude_pzs8sxrjxfjjc`, installed under
-  `C:\Program Files\WindowsApps\Claude_<version>_x64__pzs8sxrjxfjjc`)
+- REA recognizes two MSIX packages: the direct download (package family
+  `Claude_pzs8sxrjxfjjc`) and the Microsoft Store package
+  (`AnthropicPBC.Claude_fnn82j28hfe8t`). Current builds of both move their
+  data out of package storage into
+  `%LOCALAPPDATA%\Claude-Data\<package family in lowercase>`, for example
+  `%LOCALAPPDATA%\Claude-Data\anthropicpbc.claude_fnn82j28hfe8t`, and read
+  `claude_desktop_config.json` there. Their manifest excludes that folder from
+  write virtualization, so every process sees the same file. Once the folder
+  exists, setup, doctor and uninstall use that file. Uninstall also removes
+  REA's entry from the package-private copy and the `%APPDATA%` file below,
+  where earlier releases may have registered it. See
+  [#8968](https://github.com/morluto/rea/issues/8968).
+- If `%LOCALAPPDATA%\Claude-3p\claude_desktop_config.json` also exists, the
+  app may run its third-party deployment, which reads that file instead
+  ([#4432](https://github.com/morluto/rea/issues/4432)). REA reports an
+  unresolved location instead of choosing between them. An empty `Claude-3p`
+  folder does not count; the Store package creates one either way.
+- Before the direct download moves its data (installed under
+  `C:\Program Files\WindowsApps\Claude_<version>_x64__pzs8sxrjxfjjc`), it
   virtualizes AppData writes. Once it has saved its configuration, it reads
   the package-private copy
   `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude\claude_desktop_config.json`
@@ -370,22 +387,18 @@ in the file the installed app reads:
   private copy when it exists. Before the package has saved one, they use the
   `%APPDATA%` file it still reads; with neither file, setup creates the
   private copy.
-- If `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc` exists, setup, doctor
-  and uninstall report an unresolved location. Migrated MSIX installations
-  have been observed reading `claude_desktop_config.json` in this directory.
-  Quit Claude Desktop and verify its active configuration before registering
-  manually. See [#8968](https://github.com/morluto/rea/issues/8968).
-- If `%LOCALAPPDATA%\Packages` holds a `Claude_<publisher ID>` package from
-  another publisher, an `AnthropicPBC.Claude_<publisher ID>` package, or cannot
-  be read, REA cannot establish which file Claude
-  Desktop reads. Setup, doctor and uninstall report that instead of falling
-  back to `%APPDATA%`. Doctor then reports `claude_desktop` as invalid, and
-  uninstall stops before removing anything for any client.
-  The reported `AnthropicPBC.Claude_fnn82j28hfe8t` build can use the `Claude-3p`
-  deployment directory. REA recognizes that package as an unresolved location;
-  it does not assume that it reads the legacy AppData file or automatically
-  register in `Claude-3p`. See [#4432](https://github.com/morluto/rea/issues/4432)
-  for the reported build and manual registration evidence.
+- Which file the Store package reads before it moves its data has not been
+  observed, so REA reports an unresolved location until
+  `%LOCALAPPDATA%\Claude-Data\anthropicpbc.claude_fnn82j28hfe8t` exists. If
+  Claude Desktop has never been started, start it once, quit it fully, then
+  rerun setup.
+- REA also reports an unresolved location instead of falling back to
+  `%APPDATA%` when both packages are installed, when a `Claude-Data` folder
+  remains from a package that is no longer installed, when
+  `%LOCALAPPDATA%\Packages` holds another `Claude_<publisher ID>` or
+  `AnthropicPBC.Claude_<publisher ID>` package, or when it cannot be read.
+  Doctor then reports `claude_desktop` as invalid, and uninstall stops before
+  removing anything for any client.
 
 Quit Claude Desktop fully before approving setup; closing its window is not
 enough. A running Claude Desktop can rewrite its configuration from memory and
@@ -433,6 +446,14 @@ the app quit wrote the package-private copy; after the app restarted, the
 entry was still present, doctor reported it aligned, and Claude Desktop's MCP
 log showed REA starting and answering `tools/list`. Uninstall against the real
 app is unverified.
+
+The Store package's identity, its `Claude-Data` folder and that folder's
+exclusion from write virtualization were observed on Windows 11 with Store
+build 18.19841.1.0. Claude Desktop's MCP log showed REA starting from the
+`mcpServers.rea` entry in that folder's `claude_desktop_config.json`, the only
+Claude Desktop configuration holding one. REA resolved that file both inside
+the app, where it reported the redirected view, and with read-only `doctor`.
+Setup and uninstall against the real Store app are unverified.
 
 ## Claude Code
 

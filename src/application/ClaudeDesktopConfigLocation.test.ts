@@ -1,4 +1,7 @@
-import { CLAUDE_DESKTOP_PACKAGE_FAMILY } from "../../tests/fixtures/claudeDesktop.js";
+import {
+  CLAUDE_DESKTOP_PACKAGE_FAMILY,
+  CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY,
+} from "../../tests/fixtures/claudeDesktop.js";
 import { basename, dirname, join, sep } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -20,11 +23,6 @@ const env = {
   LOCALAPPDATA: join(home, "AppData", "Local"),
 };
 const packages = join(env.LOCALAPPDATA, "Packages");
-const migratedDirectory = join(
-  env.LOCALAPPDATA,
-  "Claude-Data",
-  CLAUDE_DESKTOP_PACKAGE_FAMILY.toLowerCase(),
-);
 const appDataConfig = join(env.APPDATA, "Claude", "claude_desktop_config.json");
 const privateConfig = join(
   packages,
@@ -81,33 +79,6 @@ const packagedFileSystem = (
 });
 
 describe("Claude Desktop MSIX process view", () => {
-  it.each([true, false])(
-    "reports migrated storage as unresolved with legacy package storage %s",
-    (hasLegacyStorage) => {
-      const fs = packagedFileSystem((path) => path);
-      expect(
-        resolveWindowsClaudeDesktopLocation(home, env, {
-          ...fs,
-          readdir: (path) =>
-            path === packages && !hasLegacyStorage ? [] : fs.readdir(path),
-          lstat: (path) =>
-            path === migratedDirectory ? folder : fs.lstat(path),
-        }),
-      ).toEqual({
-        ok: false,
-        error: {
-          path: join(migratedDirectory, "claude_desktop_config.json"),
-          message: expect.stringContaining("migrated Claude Desktop storage"),
-          ...(hasLegacyStorage
-            ? {
-                msixPackage: expect.objectContaining({ processView: "direct" }),
-              }
-            : {}),
-        },
-      });
-    },
-  );
-
   it("recognizes a process that sees the private copy at the AppData path", () => {
     const location = resolveWindowsClaudeDesktopLocation(
       home,
@@ -536,8 +507,131 @@ describe("Claude Desktop MSIX process view when a probe changes during the compa
   });
 });
 
+describe("Claude Desktop data folder", () => {
+  const dataFolder = (family: string): string =>
+    join(env.LOCALAPPDATA, "Claude-Data", family.toLowerCase());
+  const dataConfig = (family: string): string =>
+    join(dataFolder(family), "claude_desktop_config.json");
+  const storeData = dataFolder(CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY);
+  const thirdPartyConfig = join(
+    env.LOCALAPPDATA,
+    "Claude-3p",
+    "claude_desktop_config.json",
+  );
+
+  /** Storage of the installed `families` plus the paths that exist. */
+  const dataFileSystem = (
+    families: readonly string[],
+    existing: readonly string[],
+  ): ClaudeDesktopLocationFileSystem => ({
+    readdir: (path) => {
+      if (path === packages) return families;
+      throw failure("ENOENT");
+    },
+    lstat: (path) => {
+      if (!existing.includes(path)) throw failure("ENOENT");
+      return folder;
+    },
+    realpath: (path) => path,
+  });
+
+  it.each([CLAUDE_DESKTOP_PACKAGE_FAMILY, CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY])(
+    "reads the data folder of package %s",
+    (family) => {
+      expect(
+        resolveWindowsClaudeDesktopLocation(
+          home,
+          env,
+          dataFileSystem([family], [dataFolder(family)]),
+        ),
+      ).toEqual({
+        ok: true,
+        value: {
+          configPath: dataConfig(family),
+          markerPath: join(packages, family),
+          msixPackage: expect.objectContaining({
+            packageFamilyName: family,
+            dataConfigPath: dataConfig(family),
+          }),
+        },
+      });
+    },
+  );
+
+  it("reports data a package left behind as unresolved", () => {
+    const left = dataFolder(CLAUDE_DESKTOP_PACKAGE_FAMILY);
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        dataFileSystem([], [left]),
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: dataConfig(CLAUDE_DESKTOP_PACKAGE_FAMILY),
+        message: expect.stringContaining("which is not installed"),
+      },
+    });
+  });
+
+  it("refuses a Store package that has not moved its data instead of selecting AppData", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        dataFileSystem([CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY], []),
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: join(packages, CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY),
+        message: expect.stringContaining("has not moved its data"),
+        msixPackage: expect.objectContaining({ processView: "unknown" }),
+      },
+    });
+  });
+
+  it("refuses to choose while a third-party deployment configuration exists", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        dataFileSystem(
+          [CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY],
+          [storeData, thirdPartyConfig],
+        ),
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        path: thirdPartyConfig,
+        message: expect.stringContaining(
+          dataConfig(CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY),
+        ),
+      },
+    });
+  });
+
+  it("refuses to choose between two installed Claude Desktop packages", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        dataFileSystem(
+          [CLAUDE_DESKTOP_PACKAGE_FAMILY, CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY],
+          [storeData],
+        ),
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining("more than one") },
+    });
+  });
+});
+
 describe("unresolved Claude Desktop package identity", () => {
-  it.each(["AnthropicPBC.Claude_fnn82j28hfe8t", "Claude_fnn82j28hfe8t"])(
+  it.each(["AnthropicPBC.Claude_abcdefghjkmnp", "Claude_fnn82j28hfe8t"])(
     "refuses an unrecognized package deployment %s instead of selecting AppData",
     (name) => {
       const location = resolveWindowsClaudeDesktopLocation(home, env, {

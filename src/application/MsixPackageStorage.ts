@@ -10,7 +10,8 @@ import { isMissingPathError } from "../filesystem/isMissingPathError.js";
  * How one MSIX-packaged client reads its AppData configuration. A package
  * with write virtualization saves AppData files to its private
  * `LocalCache\Roaming` copy, then reads that copy whenever it exists and the
- * ordinary AppData file otherwise.
+ * ordinary AppData file otherwise. A package that has moved its data to a
+ * folder outside package storage reads the configuration there instead.
  */
 export interface MsixPackageView {
   readonly packageFamilyName: string;
@@ -18,6 +19,11 @@ export interface MsixPackageView {
   readonly privateConfigPath: string;
   /** The AppData path that unpackaged processes read and write. */
   readonly appDataConfigPath: string;
+  /**
+   * The configuration in the data folder the package moved out of package
+   * storage. While present, the package reads neither file above.
+   */
+  readonly dataConfigPath?: string;
   /** Roots whose writes the package redirects for processes it starts. */
   readonly virtualizedRoots: readonly string[];
   /**
@@ -27,6 +33,17 @@ export interface MsixPackageView {
    */
   readonly processView: "redirected" | "direct" | "unknown";
 }
+
+/**
+ * Every configuration the package can read, the one it prefers first: a
+ * running package saves its settings to the first.
+ */
+export const packageConfigPaths = (
+  view: MsixPackageView,
+): readonly [string, ...string[]] =>
+  view.dataConfigPath === undefined
+    ? [view.privateConfigPath, view.appDataConfigPath]
+    : [view.dataConfigPath, view.privateConfigPath, view.appDataConfigPath];
 
 /** Windows' roaming and local application data roots; empty means unset. */
 export const windowsAppDataRoots = (

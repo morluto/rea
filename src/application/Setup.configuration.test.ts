@@ -16,11 +16,16 @@ import type { DoctorReport } from "./Doctor.js";
 import type { SetupConfirmation } from "./SetupTypes.js";
 import type { MsixPackageView } from "./MsixPackageStorage.js";
 import {
+  registrationPersistenceDetail,
   registrationWriteBlocker,
   supportedClients,
   type SetupClient,
 } from "./SupportedClients.js";
 import { supportedClientRegistrationProfile } from "../../tests/fixtures/clientRegistrationProfile.js";
+import {
+  CLAUDE_DESKTOP_PACKAGE_FAMILY,
+  CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY,
+} from "../../tests/fixtures/claudeDesktop.js";
 
 // Host joins keep containment checks meaningful on POSIX test hosts too.
 const PROFILE = String.raw`C:\Users\a`;
@@ -29,27 +34,38 @@ const LOCAL = join(PROFILE, "AppData", "Local");
 const PRIVATE_CONFIG = join(
   LOCAL,
   "Packages",
-  "Claude_pzs8sxrjxfjjc",
+  CLAUDE_DESKTOP_PACKAGE_FAMILY,
   "LocalCache",
   "Roaming",
   "Claude",
   "claude_desktop_config.json",
 );
 const APPDATA_CONFIG = join(ROAMING, "Claude", "claude_desktop_config.json");
+const DATA_CONFIG = join(
+  LOCAL,
+  "Claude-Data",
+  CLAUDE_DESKTOP_PACKAGE_FAMILY.toLowerCase(),
+  "claude_desktop_config.json",
+);
 
-/** Claude Desktop as setup resolves it from its MSIX package storage. */
+/**
+ * Claude Desktop as setup resolves it from its MSIX package storage, or from
+ * the data folder the package moved its data to.
+ */
 const msixClaudeDesktop = (
   processView: MsixPackageView["processView"],
+  dataConfigPath?: string,
 ): SetupClient => ({
   name: "claude_desktop",
   registrationProfile: supportedClientRegistrationProfile("claude_desktop"),
   displayName: "Claude Desktop",
-  configPath: PRIVATE_CONFIG,
+  configPath: dataConfigPath ?? PRIVATE_CONFIG,
   quitBeforeSetup: true,
   msixPackage: {
-    packageFamilyName: "Claude_pzs8sxrjxfjjc",
+    packageFamilyName: CLAUDE_DESKTOP_PACKAGE_FAMILY,
     privateConfigPath: PRIVATE_CONFIG,
     appDataConfigPath: APPDATA_CONFIG,
+    ...(dataConfigPath === undefined ? {} : { dataConfigPath }),
     virtualizedRoots: [ROAMING, LOCAL],
     processView,
   },
@@ -703,11 +719,30 @@ describe("MSIX Claude Desktop setup", () => {
     const [action] = result.plannedActions;
     expect(action?.target).toBe(PRIVATE_CONFIG);
     expect(action?.detail).toContain(
-      `Claude Desktop is installed as MSIX package Claude_pzs8sxrjxfjjc, which reads this package-private file instead of ${APPDATA_CONFIG}.`,
+      `Claude Desktop is installed as MSIX package ${CLAUDE_DESKTOP_PACKAGE_FAMILY}, which reads this file instead of ${APPDATA_CONFIG}.`,
     );
     expect(action?.detail).toContain(
       "Quit Claude Desktop fully before approving; closing its window is not enough.",
     );
+  });
+
+  it("discloses that a package which moved its data reads its data folder", () => {
+    const client = msixClaudeDesktop("unknown", DATA_CONFIG);
+    expect(registrationPersistenceDetail(client)).toContain(
+      `which reads this file instead of ${PRIVATE_CONFIG} or ${APPDATA_CONFIG}.`,
+    );
+    expect(registrationWriteBlocker(client, "setup")).toContain(
+      `Add REA's entry to ${DATA_CONFIG} by hand`,
+    );
+    expect(registrationWriteBlocker(client, "uninstall")).toContain(
+      `Remove REA's entry by hand from each of ${DATA_CONFIG}, ${PRIVATE_CONFIG}, and ${APPDATA_CONFIG} that has one`,
+    );
+    expect(
+      registrationWriteBlocker(
+        msixClaudeDesktop("redirected", DATA_CONFIG),
+        "setup",
+      ),
+    ).toContain(`would overwrite ${DATA_CONFIG} from memory`);
   });
 
   it("names the files to edit by hand when the process view is unknown", () => {
@@ -760,24 +795,20 @@ describe("MSIX Claude Desktop setup", () => {
     expect(host.configurations).toBe(1);
   });
 
-  it("blocks redirected AppData writes when migrated Claude storage is unresolved", async () => {
-    const home = await createTestTempDirectory("setup-claude-migrated-");
+  it("blocks redirected AppData writes when the Claude Desktop location is unresolved", async () => {
+    const home = await createTestTempDirectory("setup-claude-unresolved-");
     const local = join(home, "Local");
     const roaming = join(home, "Roaming");
-    const family = "Claude_pzs8sxrjxfjjc";
     const privateRoaming = join(
       local,
       "Packages",
-      family,
+      CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY,
       "LocalCache",
       "Roaming",
     );
     const privateClaude = join(privateRoaming, "Claude");
     await mkdir(privateClaude, { recursive: true });
     await writeFile(join(privateClaude, "claude_desktop_config.json"), "{}");
-    await mkdir(join(local, "Claude-Data", family.toLowerCase()), {
-      recursive: true,
-    });
     await symlink(privateRoaming, roaming, "junction");
 
     const host = new FakeSetupHost("win32");
@@ -787,10 +818,13 @@ describe("MSIX Claude Desktop setup", () => {
       APPDATA: roaming,
       LOCALAPPDATA: local,
     });
+    // The Store package has not moved its data, so its location stays unresolved.
     expect(
-      host.clients.find(({ name }) => name === "claude_desktop")
-        ?.configPathError,
-    ).toContain("migrated Claude Desktop storage");
+      host.clients.find(({ name }) => name === "claude_desktop"),
+    ).toMatchObject({
+      configPathError: expect.stringContaining("has not moved its data"),
+      msixPackage: { processView: "redirected" },
+    });
 
     const blocked = await runSetup(
       { ...options(true), clientIds: ["vscode"] },

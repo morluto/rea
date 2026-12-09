@@ -32,6 +32,7 @@ import type { JunieLocationSettings } from "./JunieClientSettings.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
   type MsixPackageView,
+  packageConfigPaths,
   windowsAppDataRoots,
 } from "./MsixPackageStorage.js";
 import { kiloProjectLocation } from "./McpRegistrationKiloLocations.js";
@@ -40,6 +41,7 @@ import type {
   McpRegistrationLocationContext,
 } from "./McpRegistrationLocations.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { humanList } from "../kernel/humanList.js";
 
 import {
   ompAgentDirectory,
@@ -526,6 +528,18 @@ export const manualRegistrationRemediation = (
     ? GROK_BOT_MANUAL_REGISTRATION_REMEDIATION
     : undefined;
 
+/** Which of its configurations an MSIX package reads, said about `configPath`. */
+const packageReadDetail = (
+  name: string,
+  configPath: string,
+  msix: MsixPackageView,
+): string => {
+  const [saved, ...shadowed] = packageConfigPaths(msix);
+  return configPath === saved
+    ? `${name} is installed as MSIX package ${msix.packageFamilyName}, which reads this file instead of ${humanList(shadowed, "disjunction")}.`
+    : `${name} is installed as MSIX package ${msix.packageFamilyName}, which reads this file until it saves its own copy at ${saved}.`;
+};
+
 /**
  * Facts a setup plan must disclose so an approved registration persists:
  * which file an MSIX package reads, and that a running client can overwrite it.
@@ -538,9 +552,7 @@ export const registrationPersistenceDetail = (
   const packageDetail =
     msix === undefined
       ? undefined
-      : client.configPath === msix.privateConfigPath
-        ? `${name} is installed as MSIX package ${msix.packageFamilyName}, which reads this package-private file instead of ${msix.appDataConfigPath}.`
-        : `${name} is installed as MSIX package ${msix.packageFamilyName}, which reads this file until it saves its own copy at ${msix.privateConfigPath}.`;
+      : packageReadDetail(name, client.configPath, msix);
   const quitDetail =
     client.quitBeforeSetup === true
       ? `Quit ${name} fully before approving; closing its window is not enough. A running ${name} can rewrite this file from memory and drop the registration. Start it again after setup.`
@@ -587,13 +599,14 @@ export const registrationWriteBlocker = (
   const msix = client.msixPackage;
   if (msix === undefined || msix.processView === "direct") return undefined;
   const name = client.displayName ?? client.name;
+  const readable = packageConfigPaths(msix);
   if (msix.processView === "redirected")
-    return `This process was started from ${name}'s MSIX package ${msix.packageFamilyName}: its AppData is redirected into that package, so ${name} is running and would overwrite ${msix.privateConfigPath} from memory. Quit ${name} fully, then rerun ${operation} from a terminal that ${name} did not start.`;
-  // Registration writes the configuration the app reads; uninstall cleans both files.
+    return `This process was started from ${name}'s MSIX package ${msix.packageFamilyName}: its AppData is redirected into that package, so ${name} is running and would overwrite ${readable[0]} from memory. Quit ${name} fully, then rerun ${operation} from a terminal that ${name} did not start.`;
+  // Registration writes the configuration the app reads; uninstall cleans every file it can read.
   const manualEdit =
     operation !== "uninstall"
       ? `Add REA's entry to ${client.configPath} by hand`
-      : `Remove REA's entry by hand from each of ${msix.privateConfigPath} and ${msix.appDataConfigPath} that has one`;
+      : `Remove REA's entry by hand from each of ${humanList(readable)} that has one`;
   return `REA cannot tell whether ${name}'s MSIX package ${msix.packageFamilyName} started this process, because no private file under ${dirname(dirname(msix.privateConfigPath))} could be compared with ${dirname(dirname(msix.appDataConfigPath))}, and a ${name} that started it would overwrite the change from memory. ${manualEdit} while ${name} is fully quit, or rerun ${operation} from a terminal that ${name} did not start once REA can compare a private file there.`;
 };
 

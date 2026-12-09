@@ -9,6 +9,7 @@ import {
 } from "./ClientConfigurationDocument.js";
 import { clientRegistrationOwnership } from "./ClientRegistration.js";
 import { dshDocument } from "./DshCordisPatch.js";
+import { packageConfigPaths } from "./MsixPackageStorage.js";
 import type { SetupClient } from "./SupportedClients.js";
 import {
   aggregateUninstallStatus,
@@ -28,10 +29,7 @@ export const uninstallConfigPaths = (
     ...(client.retiredConfigPaths ?? []),
     ...(client.msixPackage === undefined
       ? []
-      : [
-          client.msixPackage.privateConfigPath,
-          client.msixPackage.appDataConfigPath,
-        ]),
+      : packageConfigPaths(client.msixPackage)),
   ]),
 ];
 
