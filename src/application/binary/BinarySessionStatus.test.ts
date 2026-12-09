@@ -252,6 +252,18 @@ const expectedRouteCapabilities: ProviderCapabilitySet[] = [
     ],
   },
 ];
+const expectedAvailableCapability = (
+  operation: CapabilityDescriptor["operation"],
+  limitations: string[],
+) => ({
+  provider: providerA,
+  operation,
+  available: true,
+  reason: null,
+  availability_code: null,
+  effects: MUTATING_EFFECTS,
+  limitations,
+});
 const expectedExpandedRouteCapabilities = [
   {
     provider: providerA,
@@ -263,24 +275,11 @@ const expectedExpandedRouteCapabilities = [
     effects: MUTATING_EFFECTS,
     limitations: ["Shared limitation"],
   },
-  {
-    provider: providerA,
-    operation: "read_bytes",
-    available: true,
-    reason: null,
-    availability_code: null,
-    effects: MUTATING_EFFECTS,
-    limitations: ["Shared limitation", "beta detail"],
-  },
-  {
-    provider: providerA,
-    operation: "xrefs",
-    available: true,
-    reason: null,
-    availability_code: null,
-    effects: MUTATING_EFFECTS,
-    limitations: ["Shared limitation"],
-  },
+  expectedAvailableCapability("read_bytes", [
+    "Shared limitation",
+    "beta detail",
+  ]),
+  expectedAvailableCapability("xrefs", ["Shared limitation"]),
 ];
 const expectedCandidateCapabilities: ProviderCapabilitySet[] = [
   {
@@ -338,33 +337,12 @@ const expectedCandidateStatusFacts = [
 ];
 const expectedExpandedCandidateCapabilities = [
   [
-    {
-      provider: providerA,
-      operation: "procedure_info",
-      available: true,
-      reason: null,
-      availability_code: null,
-      effects: MUTATING_EFFECTS,
-      limitations: ["Shared limitation"],
-    },
-    {
-      provider: providerA,
-      operation: "read_bytes",
-      available: true,
-      reason: null,
-      availability_code: null,
-      effects: MUTATING_EFFECTS,
-      limitations: ["Shared limitation", "beta detail"],
-    },
-    {
-      provider: providerA,
-      operation: "xrefs",
-      available: true,
-      reason: null,
-      availability_code: null,
-      effects: MUTATING_EFFECTS,
-      limitations: ["Shared limitation"],
-    },
+    expectedAvailableCapability("procedure_info", ["Shared limitation"]),
+    expectedAvailableCapability("read_bytes", [
+      "Shared limitation",
+      "beta detail",
+    ]),
+    expectedAvailableCapability("xrefs", ["Shared limitation"]),
   ],
   [
     {

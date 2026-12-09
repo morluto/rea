@@ -1,4 +1,5 @@
 import { createTestArtifactResourceScope } from "../../tests/fixtures/artifactResourceScope.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
 import { EventEmitter } from "node:events";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
@@ -229,7 +230,12 @@ test("names the host and tool requirement of an unconfigured engine", async () =
   expect(projectAnalysisError(refusal)).toMatchObject({
     code: "capability_unavailable",
     message: refusal.reason,
-    remediation: { action: refusal.reason },
+    remediation: {
+      action: toolSetupRemediation(
+        "binwalk",
+        "Set REA_BINWALK_COMMAND to the absolute path of Binwalk 3.1.x (verified with 3.1.0).",
+      ),
+    },
   });
   expect(refusal.reason).toContain("REA_BINWALK_COMMAND");
 });

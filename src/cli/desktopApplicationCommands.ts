@@ -2,7 +2,7 @@ import type { Logger } from "pino";
 
 import { createDesktopApplicationService } from "../composition/desktop.js";
 import { DESKTOP_APPLICATION_TOOL_CONTRACTS } from "../contracts/desktopApplicationToolContracts.js";
-import { contractNamed } from "./contractCliDescription.js";
+import { contractNamed, pathWithEvidence } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
@@ -22,9 +22,7 @@ export const registerDesktopApplicationCommands = (
     {
       description:
         "Identify desktop runtime candidates from bounded directory and header observations",
-      positionals: ["path"],
-      callerPaths: ["path"],
-      evidenceDelivery: true,
+      ...pathWithEvidence,
       fields: {
         path: { description: "Local installation directory" },
         max_entries: {

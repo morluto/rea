@@ -1,3 +1,4 @@
+import { observedFileInventoryEvidence } from "../../tests/fixtures/artifactComparisonInventory.js";
 import { buffer } from "node:stream/consumers";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,10 +11,8 @@ import {
   dfuseFile,
   type DfuSeFixture,
 } from "../domain/firmware/dfuse.fixture.js";
-import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { compareArtifacts } from "../domain/artifactComparison.js";
 import { artifactInventoryResultSchema } from "../domain/artifactGraph.js";
-import { createEvidence } from "../domain/evidence.js";
 import {
   createTestTempDirectory,
   createTestTempFile,
@@ -238,21 +237,7 @@ it("compares an element's target memory, not only its bytes and path", async () 
         ),
       ),
     );
-    return createEvidence(
-      {
-        path: "firmware.dfu",
-        sha256: inventory.manifest.root_sha256,
-        format: "dfuse",
-      },
-      ARTIFACT_COMPARISON_EXAMPLE.left.provider,
-      {
-        operation: "inventory_artifact",
-        parameters: {},
-        result: inventory,
-        confidence: "observed",
-        authority: "shipped-artifact",
-      },
-    );
+    return observedFileInventoryEvidence(inventory, "firmware.dfu", "dfuse");
   };
   const left = await evidence(0, "Internal Flash");
   const path = "target-0/element-0-0x08000000-0x08000003.bin";

@@ -42,6 +42,7 @@ import { capturedSvgNodeKind } from "./CdpCaptureDomNamespaces.js";
 import {
   allowedSanitizedUrl,
   delayWithCancellation,
+  reportCapture,
 } from "./CdpCaptureValues.js";
 import {
   captureScripts,
@@ -221,7 +222,7 @@ const captureAuthorizedPage = async (
       storageCapture.keysExclusion,
       null,
     );
-  await report(context.progress, 3, "Normalizing browser evidence");
+  await reportCapture(context.progress, 3, "Normalizing browser evidence");
   await assertCompletedDocument(state);
   // Body IDs were enumerated before asynchronous CDP reads. Events remain
   // enabled through the final capture, so account for eligible responses that
@@ -353,7 +354,7 @@ const authorizeObservationWindow = async (
 ): Promise<void> => {
   const { context, allowedOrigins, events } = state;
   const { connection, sessionId, signal } = context;
-  await report(context.progress, 1, "Enabling passive CDP domains");
+  await reportCapture(context.progress, 1, "Enabling passive CDP domains");
   await connection.send("Page.enable", {}, sessionId, signal);
   const initialFrameResult = await authorizedMainFrame({
     connection: context.connection,
@@ -368,7 +369,7 @@ const authorizeObservationWindow = async (
     throw new BrowserObservationError("inspect_web_page", "protocol_error");
   events.beginAuthorizedFrame(CdpTargetDocument.watch(context, document));
   await enableObservationDomains(state);
-  await report(context.progress, 2, "Observing page events");
+  await reportCapture(context.progress, 2, "Observing page events");
   await delayWithCancellation(
     context.input.observation_ms,
     context.operation,
@@ -587,16 +588,3 @@ const normalizedTarget = (
     attached: target.attached,
   };
 };
-
-const report = async (
-  progress: ProgressReporter | undefined,
-  completed: number,
-  message: string,
-): Promise<void> =>
-  await progress?.report({
-    phase: "browser_observation",
-    completed,
-    total: 3,
-    message,
-    ...(completed === 3 ? { terminal: true } : {}),
-  });

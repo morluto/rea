@@ -1,5 +1,6 @@
-import { appendToMapList } from "./appendToMapList.js";
+import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
+import { uniqueSorted } from "./canonicalOrdering.js";
 import { z } from "zod";
 
 import {
@@ -222,18 +223,16 @@ export const compareArtifacts = (
     right_manifest_id: right.inventory.manifest.manifest_id,
     summary,
     changes,
-    integrity_mismatch_evidence_ids: [
-      ...new Set(
-        [left, right].flatMap((source) =>
-          source.inventory.occurrences.some(
-            (occurrence) => occurrence.hash_status === "mismatched",
-          )
-            ? source.evidence.map((record) => record.evidence_id)
-            : [],
-        ),
+    integrity_mismatch_evidence_ids: uniqueSorted(
+      [left, right].flatMap((source) =>
+        source.inventory.occurrences.some(
+          (occurrence) => occurrence.hash_status === "mismatched",
+        )
+          ? source.evidence.map((record) => record.evidence_id)
+          : [],
       ),
-    ].sort(compareUnicodeCodePoints),
-    limitations: [...new Set(limitations)].sort(compareUnicodeCodePoints),
+    ),
+    limitations: uniqueSorted(limitations),
   });
 };
 
@@ -341,8 +340,8 @@ const retainedComparisonInventory = (input: unknown): InventorySet => {
 const compareOccurrences = (
   left: InventorySet,
   right: InventorySet,
-  leftByPath: ReadonlyMap<string, ArtifactOccurrence[]>,
-  rightByPath: ReadonlyMap<string, ArtifactOccurrence[]>,
+  leftByPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
+  rightByPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
   evidenceLinks: readonly string[],
   coverage: { readonly root: boolean; readonly entries: boolean },
 ): {
@@ -444,15 +443,8 @@ const compareOccurrences = (
   };
 };
 
-const occurrencesByPath = (
-  occurrences: readonly ArtifactOccurrence[],
-): ReadonlyMap<string, ArtifactOccurrence[]> => {
-  const output = new Map<string, ArtifactOccurrence[]>();
-  for (const occurrence of occurrences) {
-    appendToMapList(output, occurrence.logical_path, occurrence);
-  }
-  return output;
-};
+const occurrencesByPath = (occurrences: readonly ArtifactOccurrence[]) =>
+  groupByNonNullKey(occurrences, ({ logical_path }) => logical_path);
 
 interface ClassifyPathInput {
   readonly metadata: OccurrenceMetadata;
@@ -737,14 +729,14 @@ const occurrenceMetadata = (
     right.format_metadata?.kind === "tar-entry";
   // When both byte observations exist, compare the link through that owner.
   // Historical TAR evidence still contributes its decoded link declaration.
-  const leftFormat =
-    bothTarLinkTargets && left.format_metadata?.kind === "tar-entry"
-      ? { ...left.format_metadata, link_name: null }
-      : left?.format_metadata;
-  const rightFormat =
-    bothTarLinkTargets && right.format_metadata?.kind === "tar-entry"
-      ? { ...right.format_metadata, link_name: null }
-      : right?.format_metadata;
+  const declaration = (occurrence: ArtifactOccurrence | undefined) => {
+    const metadata = occurrence?.format_metadata;
+    return formatMetadataDeclaration(
+      bothTarLinkTargets && metadata?.kind === "tar-entry"
+        ? { ...metadata, link_name: null }
+        : metadata,
+    );
+  };
   return {
     asarPacking: compareAsarPacking(left?.unpacked, right?.unpacked),
     encryption: left?.encrypted === right?.encrypted ? "unchanged" : "changed",
@@ -753,10 +745,7 @@ const occurrenceMetadata = (
       right,
       options.compareDirectorySourceNames,
     ),
-    ...compareFormatDeclarations(
-      formatMetadataDeclaration(leftFormat),
-      formatMetadataDeclaration(rightFormat),
-    ),
+    ...compareFormatDeclarations(declaration(left), declaration(right)),
   };
 };
 
@@ -881,7 +870,6 @@ const relationsForOccurrence = (
       unresolvedPaths.add(path);
       continue;
     }
-    const values = output.get(path);
     const projection = canonicalJson({
       parent_logical_path: parent?.logical_path ?? null,
       // Containment roots are path-normalized to avoid graph-wide deltas, but
@@ -897,8 +885,7 @@ const relationsForOccurrence = (
       logical_path: occurrence.logical_path,
       producer: edge.producer,
     });
-    if (values === undefined) output.set(path, [projection]);
-    else values.push(projection);
+    appendToMapList(output, path, projection);
   }
   for (const values of output.values()) values.sort(compareUnicodeCodePoints);
   return (occurrence) => {
@@ -967,57 +954,30 @@ const summarize = (
   };
 };
 
-type RootDigestScheme =
-  | { readonly kind: "file-bytes" }
-  | { readonly kind: "legacy-directory-listing" }
-  | {
-      readonly kind: "directory-tree";
-      readonly algorithm: string;
-      readonly version: number;
-    }
-  | { readonly kind: "partial" };
-
-/**
- * Identify the scheme that produced `manifest.root_sha256` and the root node's
- * `sha256`. A partial directory root's digest is only an addressable graph key,
- * not a content identity; an older directory inventory without `root_digest`
- * hashes a listing rather than a `rea-directory-tree` encoding.
- */
-const rootDigestScheme = (inventory: InventorySet): RootDigestScheme => {
-  if (inventory.rootDigest !== undefined)
-    return inventory.rootDigest.status === "partial"
-      ? { kind: "partial" }
-      : {
-          kind: "directory-tree",
-          algorithm: inventory.rootDigest.algorithm,
-          version: inventory.rootDigest.version,
-        };
-  return inventory.manifest.root_format === "directory"
-    ? { kind: "legacy-directory-listing" }
-    : { kind: "file-bytes" };
-};
-
 const hasPartialRootDigest = (inventory: InventorySet): boolean =>
   inventory.rootDigest?.status === "partial";
 
 /**
  * Root digests establish a content difference only when both sides carry a
- * complete digest from the same scheme.
+ * complete digest from the same scheme. Older directory inventories hash a
+ * listing rather than the directory tree.
  */
 const hasComparableRootDigest = (
   left: InventorySet,
   right: InventorySet,
 ): boolean => {
-  const leftScheme = rootDigestScheme(left);
-  const rightScheme = rootDigestScheme(right);
-  if (leftScheme.kind === "partial" || rightScheme.kind === "partial")
-    return false;
-  if (leftScheme.kind !== rightScheme.kind) return false;
+  const leftDigest = left.rootDigest;
+  const rightDigest = right.rootDigest;
+  if (leftDigest === undefined && rightDigest === undefined)
+    return (
+      (left.manifest.root_format === "directory") ===
+      (right.manifest.root_format === "directory")
+    );
   return (
-    leftScheme.kind !== "directory-tree" ||
-    (rightScheme.kind === "directory-tree" &&
-      leftScheme.algorithm === rightScheme.algorithm &&
-      leftScheme.version === rightScheme.version)
+    leftDigest?.status === "complete" &&
+    rightDigest?.status === "complete" &&
+    leftDigest.algorithm === rightDigest.algorithm &&
+    leftDigest.version === rightDigest.version
   );
 };
 

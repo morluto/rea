@@ -83,6 +83,9 @@ import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
+import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
+import type { DotnetAssemblyAdmission } from "./dotnet/DotnetAssemblyAdmission.js";
+import { DotnetResourcesArtifactReader } from "./DotnetResourcesArtifactReader.js";
 import { TarArtifactReader } from "./tar/TarArtifactReader.js";
 import {
   GpuAssetArtifactReader,
@@ -152,6 +155,10 @@ function admittedAs(
   kind: "asar",
   options: ArtifactReaderConstruction,
 ): AsarAdmission | ReturnType<typeof sourceOf>;
+function admittedAs(
+  kind: "dotnet-assembly",
+  options: ArtifactReaderConstruction,
+): DotnetAssemblyAdmission | ReturnType<typeof sourceOf>;
 function admittedAs(
   kind: "dotnet-bundle",
   options: ArtifactReaderConstruction,
@@ -335,6 +342,18 @@ const switchExecutable = <Id extends "nso" | "nro">(id: Id) =>
   });
 
 const NON_ZIP_FORMATS = {
+  "dotnet-assembly": container("dotnet-assembly", {
+    retainClassifiedSource: true,
+    absentInventory: "root",
+    readerLimitation:
+      ".NET assembly inventory lists each manifest resource embedded in the CLI Resources directory as its stored bytes; nothing is decoded, and linked resources are named but live in other files.",
+    createReader: (path, options) =>
+      new DotnetAssemblyArtifactReader(
+        path,
+        admittedAs("dotnet-assembly", options),
+        options.readerLimits?.dotnet_assembly,
+      ),
+  }),
   "dotnet-bundle": container("dotnet-bundle", {
     retainClassifiedSource: true,
     absentInventory: "root",
@@ -465,6 +484,17 @@ const NON_ZIP_FORMATS = {
       "Unix ar inventory reports stored members and thin archive references. Archive symbol tables are counted and external members are never opened.",
     createReader: (path, options) =>
       new ArArtifactReader(path, sourceOf(options), options.readerLimits?.ar),
+  }),
+  "dotnet-resources": container("dotnet-resources", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      ".NET resource set inventory lists each named resource as a member: strings as their UTF-8 bytes, byte arrays and streams as their payload, primitives as their stored bytes with a decoded value. Serialized objects are listed by type name and never deserialized.",
+    createReader: (path, options) =>
+      new DotnetResourcesArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.dotnet_resources,
+      ),
   }),
   tar: container("tar", {
     ...EXTRACTABLE_ROLE_CONTAINER,
@@ -672,6 +702,7 @@ const NON_ZIP_FORMATS = {
   sqlite: described("sqlite", plain),
   "windows-shortcut": described("windows-shortcut", plain),
   "python-pyc": described("python-pyc", plain),
+  baml: described("baml", plain),
   devicetree: described("devicetree", plain),
   "esp-nvs": described("esp-nvs", plain),
   deb: described("deb", plain),
@@ -720,6 +751,12 @@ const NON_ZIP_FORMATS = {
     readerLimitation: ESP_IMAGE_LIMITATIONS.inventoryScope,
     createReader: (path, options) =>
       new EspImageArtifactReader(path, sourceOf(options)),
+  }),
+  "esp8266-image": container("esp8266-image", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation: ESP_IMAGE_LIMITATIONS.esp8266InventoryScope,
+    createReader: (path, options) =>
+      new EspImageArtifactReader(path, sourceOf(options), "esp8266-image"),
   }),
   uf2: container("uf2", {
     ...EXTRACTABLE_ROLE_CONTAINER,

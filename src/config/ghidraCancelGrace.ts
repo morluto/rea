@@ -1,10 +1,6 @@
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { createLaunchDurationParser } from "./launchDuration.js";
 
-import {
-  ConfigurationError,
-  type ConfigurationSettingIssue,
-} from "../domain/configurationErrors.js";
-import { err, ok, type Result } from "../domain/result.js";
+import type { ConfigurationSettingIssue } from "../domain/configurationErrors.js";
 
 export const GHIDRA_CANCEL_GRACE_SETTING = "REA_GHIDRA_CANCEL_GRACE_MS";
 
@@ -43,30 +39,16 @@ export const DEFAULT_GHIDRA_CANCEL_GRACE: GhidraCancelGrace = {
   source: "default",
 };
 
-const constraint = `${GHIDRA_CANCEL_GRACE_SETTING} must be a decimal integer from ${String(MINIMUM_GHIDRA_CANCEL_GRACE_MS)} to ${String(MAXIMUM_GHIDRA_CANCEL_GRACE_MS)} ms; the default is ${String(DEFAULT_GHIDRA_CANCEL_GRACE_MS)} ms`;
-
-const schema = positiveDecimalIntegerSchema(
-  MINIMUM_GHIDRA_CANCEL_GRACE_MS,
-  MAXIMUM_GHIDRA_CANCEL_GRACE_MS,
-  constraint,
-);
-
 /** Parse the launch value; an invalid value is refused, never replaced by the default. */
-export const parseGhidraCancelGrace = (
-  value: string | undefined,
-): Result<GhidraCancelGrace, ConfigurationError> => {
-  if (value === undefined) return ok(DEFAULT_GHIDRA_CANCEL_GRACE);
-  const parsed = schema.safeParse(value);
-  return parsed.success
-    ? ok({ graceMs: parsed.data, source: "setting" })
-    : err(
-        new ConfigurationError(`Invalid ${GHIDRA_CANCEL_GRACE_SETTING}`, {
-          cause: parsed.error,
-          settings: [{ setting: GHIDRA_CANCEL_GRACE_SETTING, constraint }],
-          remediationAction: `Set ${GHIDRA_CANCEL_GRACE_SETTING} to a decimal integer from ${String(MINIMUM_GHIDRA_CANCEL_GRACE_MS)} to ${String(MAXIMUM_GHIDRA_CANCEL_GRACE_MS)} ms, or unset it for the ${String(DEFAULT_GHIDRA_CANCEL_GRACE_MS)} ms default, in the environment that starts REA, then restart REA. update_analysis_settings does not change it.`,
-        }),
-      );
-};
+export const parseGhidraCancelGrace =
+  createLaunchDurationParser<GhidraCancelGrace>(
+    GHIDRA_CANCEL_GRACE_SETTING,
+    MINIMUM_GHIDRA_CANCEL_GRACE_MS,
+    MAXIMUM_GHIDRA_CANCEL_GRACE_MS,
+    DEFAULT_GHIDRA_CANCEL_GRACE_MS,
+    DEFAULT_GHIDRA_CANCEL_GRACE,
+    (graceMs) => ({ graceMs, source: "setting" }),
+  );
 
 /** Report an invalid launch value to doctor and registration validation. */
 export const inspectGhidraCancelGrace = (

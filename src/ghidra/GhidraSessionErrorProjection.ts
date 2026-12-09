@@ -69,9 +69,9 @@ import {
   type GhidraSessionError,
 } from "./GhidraSessionError.js";
 import {
-  ghidraByteSearchCursorMismatch,
-  isGhidraByteSearchCursorMismatch,
-} from "./GhidraByteSearchCursorFailure.js";
+  ghidraSearchCursorMismatch,
+  isGhidraSearchCursorMismatchFor,
+} from "./GhidraSearchCursorFailure.js";
 import {
   ghidraFileOffsetOutcome,
   ghidraFileOffsetUnavailable,
@@ -279,11 +279,15 @@ const projectPrimarySessionError = (
   // A schema-valid cursor for another bound context is not a malformed
   // argument. The one-way digest cannot name the differing component.
   if (
-    operation === "search_bytes" &&
     failure.kind === "remote" &&
-    isGhidraByteSearchCursorMismatch(failure.remoteCode)
+    isGhidraSearchCursorMismatchFor(operation, failure.remoteCode)
   )
-    return ghidraByteSearchCursorMismatch(operation, failure.message, context);
+    return ghidraSearchCursorMismatch(
+      operation,
+      failure.message,
+      context,
+      failure.remoteCode,
+    );
   if (
     operation === "annotate_native_function" &&
     failure.kind === "remote" &&
@@ -491,12 +495,18 @@ const projectPrimarySessionError = (
   if (
     failure.kind === "remote" &&
     failure.remoteCode === "invalid_regex_pattern"
-  )
+  ) {
+    const field =
+      failure.cause instanceof GhidraRemoteError
+        ? failure.cause.field
+        : undefined;
     // The bridge message already names the pattern and Java's syntax error.
     return invalidRegexPatternError(operation, failure.message, {
       ...context,
       userMessage: failure.message,
+      ...(field !== undefined ? { path: [field] } : {}),
     });
+  }
   // The bridge reports not_found only for a `document` that is not the
   // open program; the caller selects the current one.
   if (failure.kind === "remote" && failure.remoteCode === "not_found")
@@ -592,6 +602,13 @@ const projectPrimarySessionError = (
       limits.ghidraExistingProject?.programName !== undefined,
       context,
     );
+  const notOwned =
+    programName === undefined
+      ? undefined
+      : output?.launcherFailures.find(
+          (observed) => observed.kind === "project_not_owned",
+        );
+  if (notOwned !== undefined) return notOwnedProject(notOwned.owner, context);
   const javaHomeSave = output?.launcherFailures.find(
     (observed) => observed.kind === "java_home_save_denied",
   );
@@ -674,6 +691,11 @@ const launcherFailuresSchema = z.object({
         requested: z.string(),
       }),
       z.object({
+        kind: z.literal("project_not_owned"),
+        ...launcherFailureEvidence,
+        owner: z.string().min(1),
+      }),
+      z.object({
         kind: z.literal("java_home_save_denied"),
         ...launcherFailureEvidence,
         path: z.string().min(1),
@@ -696,6 +718,32 @@ export const ghidraMissingProgramGuidance = (
     remediationAction:
       "Set REA_GHIDRA_PROGRAM_NAME to the exact name of a root program in the selected project, in the environment that starts REA (your shell or the MCP client's registration), then restart REA and open the target again. REA did not modify the project or fall back to a fresh import.",
   };
+};
+
+/** Guidance for a selected project whose recorded owner is another user. */
+export const ghidraProjectOwnerGuidance = (owner: string) => {
+  const constraint = `Ghidra refused to open the selected REA_GHIDRA_PROJECT_PATH project because the project records ${JSON.stringify(owner)} as its owner, and Ghidra opens a project only for that user. A project copied from another user account or machine keeps its original owner.`;
+  return {
+    constraint,
+    remediationAction:
+      "Ask the person before changing the project. To keep it, have its owner archive it in Ghidra (File > Archive Current Project), restore the archive as the user that runs REA (File > Restore Project), which makes that user the owner, then set REA_GHIDRA_PROJECT_PATH to the restored .gpr in the environment that starts REA (your shell or the MCP client's registration) and restart REA. To analyze without the project, unset REA_GHIDRA_PROJECT_PATH and REA_GHIDRA_PROGRAM_NAME and restart REA for a fresh import. REA did not modify the project or fall back to a fresh import.",
+  };
+};
+
+/** The selected project is preserved; only its owner mismatch is reported. */
+const notOwnedProject = (
+  owner: string,
+  context: {
+    readonly cause: GhidraSessionError;
+    readonly diagnostics: Readonly<Record<string, JsonValue>>;
+  },
+): ConfigurationError => {
+  const { constraint, remediationAction } = ghidraProjectOwnerGuidance(owner);
+  return new ConfigurationError(constraint, {
+    ...context,
+    settings: [{ setting: "REA_GHIDRA_PROJECT_PATH", constraint }],
+    remediationAction,
+  });
 };
 
 /** The selected project is preserved; only the program choice is reported. */
