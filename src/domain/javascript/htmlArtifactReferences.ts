@@ -13,6 +13,8 @@ interface HtmlScriptReference {
   readonly scriptPath: string;
   /** Null for data blocks and other non-JavaScript script types. */
   readonly scriptType: HtmlInlineScript["scriptType"] | null;
+  /** Effective document base href at the script element's position. */
+  readonly baseHref: string | null;
   /** The opening tag's range in parse5 coordinates. */
   readonly location: JavaScriptSourceRange;
 }
@@ -149,6 +151,7 @@ export const htmlArtifactReferences = (
           scripts.push({
             scriptPath: src.value,
             scriptType,
+            baseHref,
             location: {
               start: sourcePoint(location.startLine, location.startCol),
               end: sourcePoint(location.endLine, location.endCol),

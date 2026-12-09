@@ -44,6 +44,7 @@ it("retains exact opening-tag coordinates rather than the script body", () => {
       {
         scriptPath: "actual.js",
         scriptType: "classic",
+        baseHref: null,
         location: {
           start: { line: 3, column: 0 },
           end: { line: 4, column: ' title=">" src=actual.js>'.length },
@@ -61,6 +62,20 @@ it.each([
   ['<!-- <base href="decoy/"> --><base title=">" href="actual/">', "actual/"],
 ])("selects the first real base href from %s", (text, expected) => {
   expect(htmlArtifactReferences(text).baseHref).toBe(expected);
+});
+
+it("records the active base href per script in document order", () => {
+  const text =
+    '<script src="before.js"></script><base href="./assets/"><script src="after.js"></script>';
+  expect(
+    htmlArtifactReferences(text).scripts.map(({ scriptPath, baseHref }) => ({
+      scriptPath,
+      baseHref,
+    })),
+  ).toEqual([
+    { scriptPath: "before.js", baseHref: null },
+    { scriptPath: "after.js", baseHref: "./assets/" },
+  ]);
 });
 
 it("traverses deep valid document content without recursive stack growth", () => {

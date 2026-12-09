@@ -590,16 +590,18 @@ const parseHtmlScripts = (
   readonly scripts: JavaScriptHtmlScriptObservation[];
   readonly inlineScripts: JavaScriptHtmlInlineScriptsObservation | null;
 } => {
-  const { scripts, inlineScripts, inlineScriptCount, baseHref } =
+  const { scripts, inlineScripts, inlineScriptCount } =
     htmlArtifactReferences(text);
   return {
-    scripts: scripts.map(({ scriptPath, scriptType, location }) => ({
-      html_path: path,
-      script_path: scriptPath,
-      script_type: scriptType,
-      base_href: baseHref,
-      location,
-    })),
+    scripts: scripts.map(
+      ({ scriptPath, scriptType, baseHref: scriptBaseHref, location }) => ({
+        html_path: path,
+        script_path: scriptPath,
+        script_type: scriptType,
+        base_href: scriptBaseHref,
+        location,
+      }),
+    ),
     inlineScripts:
       inlineScriptCount === 0
         ? null
