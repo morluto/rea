@@ -1695,6 +1695,7 @@
 * **tests:** reuse the devicetree CLI evidence reader ([#16744](https://github.com/morluto/rea/issues/16744)) ([1dd7550](https://github.com/morluto/rea/commit/1dd7550819f9049dd4b442d813325b31795e001d))
 * **tests:** reuse the JSON-only GLB fixture builder ([#18305](https://github.com/morluto/rea/issues/18305)) ([3926fa8](https://github.com/morluto/rea/commit/3926fa874efee7dec91245c03aa5de2754a174fc))
 * **tests:** reuse token-count output capture ([#18321](https://github.com/morluto/rea/issues/18321)) ([4639033](https://github.com/morluto/rea/commit/46390335e1ed124e809fd07333298fa26eacd345))
+* **tests:** share Python marshal scalar fixtures ([#18322](https://github.com/morluto/rea/issues/18322)) ([161963d](https://github.com/morluto/rea/commit/161963d0ebd9e380450c3cc47244b5ef50c870b0))
 * **tests:** share RIFF fixture writers ([#18312](https://github.com/morluto/rea/issues/18312)) ([3c8a1aa](https://github.com/morluto/rea/commit/3c8a1aad432087c41e45e4f0dbfc4d9aa2e69c6a))
 * **tests:** share screenshot PNG fixture framing ([#18315](https://github.com/morluto/rea/issues/18315)) ([3c627a6](https://github.com/morluto/rea/commit/3c627a6ee6dfd09b7f3647bbb565cf92bc251310))
 * **tests:** share the SQLite fixture writer ([#18319](https://github.com/morluto/rea/issues/18319)) ([ad6c642](https://github.com/morluto/rea/commit/ad6c6428303b1cac774a404f7b6f4260bdf83ba9))
