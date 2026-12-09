@@ -1309,8 +1309,10 @@ unknown.
 `class_list_coverage` reports how much of the class list the metadata reader
 examined, separately from `identity_coverage`: `complete`, `partial` with
 `max_records_reached` when its record budget stopped the scan,
-`class_objects_unreadable` when listed class objects could not be read, or
-`class_list_slots_unresolved` when a slot is bound to another image's symbol
+`class_objects_unreadable` when listed class objects could not be read,
+`class_roles_unknown` when a listed object's own class_ro_t and the path that
+first reached it disagree on whether it is a metaclass (its row has a null
+`is_meta_class`), or `class_list_slots_unresolved` when a slot is bound to another image's symbol
 or its fixups are unknown, so the slot neither names a class nor establishes
 an empty one (a class read only from such slots' stored words has
 `list_membership: "unresolved"` in `inspect_native_dispatch_metadata`, is not

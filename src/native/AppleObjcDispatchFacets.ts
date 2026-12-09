@@ -49,6 +49,8 @@ const decoded = { status: "decoded" as const, reason: null };
  * stored size does not match the field's layout.
  */
 const RO_HAS_SWIFT_INITIALIZER = 1 << 6;
+/** objc4 `RO_META`: this class_ro_t describes a metaclass. */
+const RO_META = 1;
 
 /** Admit the local class identity once for classes, superclasses and categories. */
 const readLocalClass = (read: ObjcDispatchReaders, address: bigint) => {
@@ -494,7 +496,9 @@ export const decodeObjcDispatchFacets = (input: {
     const row: ObjcSwiftMetadata["objc_classes"][number] = {
       name,
       super_class: superclass.name,
-      is_meta_class: meta,
+      // An object reached as an isa whose class_ro_t says non-meta, or listed
+      // as a class with a metaclass class_ro_t, has no established role.
+      is_meta_class: meta === ((roFlags & RO_META) !== 0) ? meta : null,
       is_root_class: root,
       methods: projectObjcClassMethods(
         ownerIndex(meta ? "class" : "instance").get(name) ?? [],

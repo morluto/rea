@@ -16,7 +16,8 @@ const classWithMetaclass = (options: { duplicateRoot?: boolean } = {}) => {
   // Link the valid root class to a separate, equally valid metaclass object.
   pointer(0x200, 0xa00);
   pointer(0xa20, 0xa40);
-  bytes.writeUInt32LE(2, 0xa40);
+  // RO_ROOT | RO_META: the metaclass's own class_ro_t.
+  bytes.writeUInt32LE(3, 0xa40);
   pointer(0xa58, 0xb00);
   bytes.write("FixtureClass\0", 0xb00);
 
@@ -130,7 +131,7 @@ describe("Objective-C class-object coverage units", () => {
   it("preserves unknown-root partial facts for both admitted objects", () => {
     const bytes = classWithMetaclass();
     bytes.writeUInt32LE(0, 0x300);
-    bytes.writeUInt32LE(0, 0xa40);
+    bytes.writeUInt32LE(1, 0xa40);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
 
     expect(result.objc_classes).toMatchObject([
@@ -188,7 +189,7 @@ describe("Objective-C class-list discovery coverage", () => {
   it("is complete when every listed class is found, however fully it decodes", () => {
     const bytes = classWithMetaclass();
     bytes.writeUInt32LE(0, 0x300);
-    bytes.writeUInt32LE(0, 0xa40);
+    bytes.writeUInt32LE(1, 0xa40);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
 
     expect(classList(result)).toEqual({
