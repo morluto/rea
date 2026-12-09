@@ -379,10 +379,9 @@ export class IdaSessionClient implements AnalysisClient {
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
   ) {
-    if (!this.#ready || this.#closed || this.#closing)
-      return Promise.resolve(undefined);
+    if (!this.#readyForReadyOnly()) return Promise.resolve(undefined);
     const call = this.#tail.then(() => {
-      if (!this.#ready || this.#closed || this.#closing) return undefined;
+      if (!this.#readyForReadyOnly()) return undefined;
       if (isAborted(options?.signal))
         return err(cancelledBy(operation, options?.signal));
       return this.#execute(operation, parameters, options, true);
@@ -395,6 +394,20 @@ export class IdaSessionClient implements AnalysisClient {
     return result instanceof AbortedWait
       ? err(cancelledBy(operation, result))
       : result;
+  }
+
+  /**
+   * A ready-only answer never starts the encryption read: its cancellation
+   * would race the read's cleanup, and a result without it would lack the
+   * slice's encryption state.
+   */
+  #readyForReadyOnly(): boolean {
+    return (
+      this.#ready &&
+      !this.#closed &&
+      !this.#closing &&
+      this.#encryptionLimitations !== undefined
+    );
   }
 
   async #execute(

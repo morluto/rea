@@ -450,6 +450,49 @@ it.each([
   },
 );
 
+it("does not replay a Mach-O result saved before results stated ciphertext ranges", async () => {
+  const target = executableTarget("mach-o", "arm64");
+  const resolved = await provider().resolveAnalysisProfile(target);
+  if (!resolved.ok || resolved.value.profile === null)
+    throw new Error("Expected admitted Mach-O profile");
+  const current = resolved.value.profile;
+  const { macho_encryption_limitations: committed, ...earlier } =
+    current.parameters;
+  expect(committed).toBe("selected-slice-ciphertext-v1");
+  const prior = createAnalysisProfile(current.provider, earlier);
+  const operation = "procedure_pseudo_code";
+  const parameters = { procedure: "0x100000460" };
+  const cache = new AnalysisSnapshotCache();
+  cache.record({
+    target,
+    profile: prior,
+    operation,
+    parameters,
+    execution: createAnalysisExecution("int main(void);", prior.provider, {
+      subject: target,
+      analysisProfile: prior,
+    }),
+  });
+  const evidence = createEvidence(target, prior.provider, {
+    operation,
+    parameters,
+    result: "int main(void);",
+    analysisProfile: prior,
+  });
+  const exported = cache.export(
+    target,
+    prior,
+    createEvidenceBundle([evidence]),
+  );
+  if (!exported.ok) throw exported.error;
+  const imported = new AnalysisSnapshotCache();
+  expect(imported.import(exported.value, undefined, () => ok(0)).ok).toBe(true);
+  expect(
+    imported.lookup(target, current, operation, parameters),
+  ).toBeUndefined();
+  expect(imported.lookup(target, prior, operation, parameters)).toBeDefined();
+});
+
 it("states the fresh-session and pseudocode boundaries", () => {
   const functionNotes = limitationsFor("analyze_function").join("\n");
   expect(functionNotes).toMatch(/auto.analysis.*complete/iu);
