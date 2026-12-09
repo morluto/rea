@@ -1,3 +1,4 @@
+import { collectEntries as list } from "../../tests/fixtures/artifactEntries.js";
 import { buffer, text } from "node:stream/consumers";
 
 import { describe, expect, it } from "vitest";
@@ -9,26 +10,12 @@ import {
   type WxapkgMember,
 } from "../../tests/fixtures/wxapkg.js";
 
-import {
-  ArtifactReaderFailure,
-  type ArtifactEntry,
-  type ArtifactTraversalOptions,
-} from "../resources/ArtifactReader.js";
+import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { hasWxapkgHeader } from "../domain/wxapkgFormat.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 
 const writePackage = (bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-wxapkg-", "package.wxapkg", bytes);
-
-const list = async (
-  reader: WxapkgArtifactReader,
-  options?: ArtifactTraversalOptions,
-): Promise<ArtifactEntry[]> => {
-  const entries: ArtifactEntry[] = [];
-  for await (const entry of reader.entries(undefined, options))
-    entries.push(entry);
-  return entries;
-};
 
 const withReader = async <T>(
   bytes: Buffer,
@@ -589,8 +576,7 @@ describe("WxapkgArtifactReader lifecycle", () => {
     const reader = new WxapkgArtifactReader(
       await writePackage(buildWxapkg(members)),
     );
-    const entries: ArtifactEntry[] = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await list(reader);
     const stream = await reader.open(entries[0]!);
     const consumed = text(stream).catch((error: unknown) => error);
     await reader.close();

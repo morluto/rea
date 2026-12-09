@@ -18,6 +18,7 @@ import { AnalysisInputError } from "../analysisErrorCore.js";
 import { EvidenceIntegrityError } from "../evidenceErrors.js";
 import { err, ok, type Result } from "../result.js";
 import { nonEmptyTextSchema } from "../textSchemas.js";
+import { incrementCount } from "../valueCounts.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
@@ -263,23 +264,20 @@ const buildImportedMethod = (
 
 const buildReconstructionSummary = (
   methods: readonly ImportedMethod[],
-): ManagedReconstructionImportResult["summary"] => ({
-  imported_methods: methods.length,
-  decompiled_csharp_methods: methods.filter(
-    ({ reconstruction }) => reconstruction.kind === "decompiled-csharp",
-  ).length,
-  decompiled_il_methods: methods.filter(
-    ({ reconstruction }) => reconstruction.kind === "decompiled-il",
-  ).length,
-  pseudocode_methods: methods.filter(
-    ({ reconstruction }) => reconstruction.kind === "semantic-pseudocode",
-  ).length,
-  total_text_bytes: methods.reduce(
-    (total, { reconstruction }) =>
-      total + Buffer.byteLength(reconstruction.text, "utf8"),
-    0,
-  ),
-});
+): ManagedReconstructionImportResult["summary"] => {
+  const counts = new Map<ImportedMethod["reconstruction"]["kind"], number>();
+  const totalTextBytes = methods.reduce((total, { reconstruction }) => {
+    incrementCount(counts, reconstruction.kind);
+    return total + Buffer.byteLength(reconstruction.text, "utf8");
+  }, 0);
+  return {
+    imported_methods: methods.length,
+    decompiled_csharp_methods: counts.get("decompiled-csharp") ?? 0,
+    decompiled_il_methods: counts.get("decompiled-il") ?? 0,
+    pseudocode_methods: counts.get("semantic-pseudocode") ?? 0,
+    total_text_bytes: totalTextBytes,
+  };
+};
 
 const buildStaticObservation = (
   staticEvidence: Evidence,

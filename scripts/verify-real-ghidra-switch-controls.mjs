@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "./lib/conformance-fixtures.mjs";
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -151,10 +151,6 @@ const waitForExitOrSignal = (supervisor, signal) =>
       },
     );
   });
-
-function digest(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
 
 function assertControlReport(report, bridge, sourceDigest, version) {
   assert.ok(

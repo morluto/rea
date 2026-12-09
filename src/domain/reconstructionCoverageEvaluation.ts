@@ -1,4 +1,4 @@
-import { appendToMapList } from "./appendToMapList.js";
+import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { reconstructionUnknownHeads } from "./reconstructionUnknowns.js";
 import type { ReconstructionCoverageScope } from "./reconstructionCoverageScope.js";
 import type {
@@ -214,11 +214,8 @@ const createVerifierIndexes = (
   const { coverage } = context;
   const contractsByClaim = new Map<string, ReconstructionVerifierContract[]>();
   for (const contract of coverage.verifier_contracts)
-    for (const claimId of new Set(contract.claim_ids)) {
-      const contracts = contractsByClaim.get(claimId) ?? [];
-      contracts.push(contract);
-      contractsByClaim.set(claimId, contracts);
-    }
+    for (const claimId of new Set(contract.claim_ids))
+      appendToMapList(contractsByClaim, claimId, contract);
 
   return {
     context,
@@ -440,13 +437,10 @@ export const evaluateReconstructionPackageProofs = (
     context,
     context.scope.surfaceIds,
   );
-  const proofsByKind = new Map<
-    string,
-    ReconstructionCoverageData["package_proofs"][number][]
-  >();
-  for (const proof of context.coverage.package_proofs) {
-    appendToMapList(proofsByKind, proof.kind, proof);
-  }
+  const proofsByKind = groupByNonNullKey(
+    context.coverage.package_proofs,
+    ({ kind }) => kind,
+  );
   for (const kind of context.boundary.required_package_proof_kinds) {
     const proofs = proofsByKind.get(kind) ?? [];
     const applicable = (

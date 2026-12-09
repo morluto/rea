@@ -7,7 +7,7 @@ import {
   requireMcpOutput,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "./lib/conformance-fixtures.mjs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -635,9 +635,6 @@ async function verifyRejectedCom() {
       .catch(() => undefined);
     await fallbackOwner.closeConnection(connection);
   }
-}
-function digest(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
 }
 async function call(name, args = {}) {
   const value = await client.callTool(

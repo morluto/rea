@@ -14,6 +14,9 @@ import {
   type SymbolicValue,
 } from "./javascriptSymbolicValues.js";
 
+const externalCandidate = (...path: string[]) =>
+  ({ kind: "external", loaderAuthority: "candidate", path }) as const;
+
 const resolverFor = (source: string, indexMemberMutationFacts?: () => void) => {
   const parsed = parseJavaScriptSource(source);
   if (parsed === null) throw new Error("symbolic source fixture did not parse");
@@ -155,11 +158,9 @@ it("substitutes numeric modules, named exports and captured wrapper arguments", 
   if (fn?.kind !== "function" || !t.isCallExpression(fn.node.body))
     throw new Error("closure missing");
   const env = resolver.bind(fn, []);
-  expect(resolver.evaluate(fn.node.body.callee, env)).toEqual({
-    kind: "external",
-    loaderAuthority: "candidate",
-    path: ["electron", "ipcRenderer", "send"],
-  });
+  expect(resolver.evaluate(fn.node.body.callee, env)).toEqual(
+    externalCandidate("electron", "ipcRenderer", "send"),
+  );
   expect(resolver.arguments(fn.node.body, env)[0]).toEqual({
     kind: "literal",
     value: "test:copy",
@@ -203,11 +204,7 @@ it("checks block lexical initializers against their containing function call", (
       );
     },
   });
-  expect(resolved).toEqual({
-    kind: "external",
-    loaderAuthority: "candidate",
-    path: ["electron"],
-  });
+  expect(resolved).toEqual(externalCandidate("electron"));
 });
 
 it("keeps same-factory reads before initialization unresolved", () => {
@@ -581,11 +578,7 @@ it("loads modules through a loader parameter whose members a module writes", () 
     function load(id) { const m = {exports:{}}; modules[id](m,m.exports,load); return m.exports; }
     load(2);
   })();`),
-  ).toEqual({
-    kind: "external",
-    loaderAuthority: "candidate",
-    path: ["electron", "ipcMain"],
-  });
+  ).toEqual(externalCandidate("electron", "ipcMain"));
 });
 
 it.each([
@@ -777,16 +770,8 @@ it("keeps function declarations hoisted and checks closures at invocation", () =
     inspect(localRead());
   `);
   expect(inspected[0]).toMatchObject({ kind: "function" });
-  expect(inspected[1]).toEqual({
-    kind: "external",
-    loaderAuthority: "candidate",
-    path: ["electron"],
-  });
-  expect(inspected[2]).toEqual({
-    kind: "external",
-    loaderAuthority: "candidate",
-    path: ["electron"],
-  });
+  expect(inspected[1]).toEqual(externalCandidate("electron"));
+  expect(inspected[2]).toEqual(externalCandidate("electron"));
 });
 
 it("keeps a synchronous cross-function callback before initialization unresolved", () => {
@@ -837,11 +822,7 @@ it("uses completed activation provenance for a returned closure", () => {
       const value = require("electron");
       return () => value;
     }`);
-  expect(result).toEqual({
-    kind: "external",
-    loaderAuthority: "candidate",
-    path: ["electron"],
-  });
+  expect(result).toEqual(externalCandidate("electron"));
 });
 
 it("does not treat statements after a returned closure as initialized", () => {
@@ -1451,11 +1432,7 @@ it.each([
     })();`);
     expect(value.kind).toBe(kind);
     if (kind === "external")
-      expect(value).toEqual({
-        kind: "external",
-        loaderAuthority: "candidate",
-        path: ["electron"],
-      });
+      expect(value).toEqual(externalCandidate("electron"));
   },
 );
 
@@ -1467,11 +1444,7 @@ it("reads a literal prototype only from its actual prototype setter", () => {
     inspectOne(
       'inspect(({__proto__:require("electron"),ordinary:1}).__proto__);',
     ),
-  ).toEqual({
-    kind: "external",
-    loaderAuthority: "candidate",
-    path: ["electron"],
-  });
+  ).toEqual(externalCandidate("electron"));
 });
 
 it.each(["local", "outer"])(
@@ -1617,7 +1590,7 @@ it.each([
   [
     "module property after replacement",
     'module.exports={api:null};module.exports.api=require("electron");',
-    { kind: "external", loaderAuthority: "candidate", path: ["electron"] },
+    externalCandidate("electron"),
   ],
   [
     "module property overwritten after replacement",
@@ -1637,17 +1610,17 @@ it.each([
   [
     "identity-preserving module write",
     'module.exports=module.exports;exports.api=require("electron");',
-    { kind: "external", loaderAuthority: "candidate", path: ["electron"] },
+    externalCandidate("electron"),
   ],
   [
     "identity-preserving original exports write",
     'module.exports=exports;exports.api=require("electron");',
-    { kind: "external", loaderAuthority: "candidate", path: ["electron"] },
+    externalCandidate("electron"),
   ],
   [
     "reconnected exports parameter",
     'module.exports={api:null};exports=module.exports;exports.api=require("electron");',
-    { kind: "external", loaderAuthority: "candidate", path: ["electron"] },
+    externalCandidate("electron"),
   ],
   [
     "rebound module parameter",

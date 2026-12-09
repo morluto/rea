@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { builtinResourceReleases } from "./javascriptBuiltinResourceMethods.js";
 import * as t from "@babel/types";
 import { semanticKnownSymbolKey } from "./javascriptSemanticPropertyKeys.js";
@@ -757,14 +758,12 @@ export function* collectSemanticMemberMutationsSteps(
     if (recordedRequiredEffects.has(key)) return;
     recordedRequiredEffects.add(key);
     recordedEffectCount += 1;
-    const effects = state.requiredModuleEffects.get(identity.specifier) ?? [];
-    effects.push({
+    appendToMapList(state.requiredModuleEffects, identity.specifier, {
       path: effectPath,
       node,
       kind: effect,
       ...(loaderAuthority === undefined ? {} : { loaderAuthority }),
     });
-    state.requiredModuleEffects.set(identity.specifier, effects);
   };
   // Traversal states that differ only in coverage fields a record never
   // stores, such as the origin, owner initializer or getter widening, reach the
@@ -2179,9 +2178,7 @@ export function* collectSemanticMemberMutationsSteps(
     for (const source of sources) {
       if (source.kind !== "reference-store" || source.target === undefined)
         continue;
-      const selected = sourcesByTarget.get(source.target) ?? [];
-      selected.push(source);
-      sourcesByTarget.set(source.target, selected);
+      appendToMapList(sourcesByTarget, source.target, source);
     }
     for (const target of semanticWriteTargets(node))
       if (!t.isIdentifier(target))
@@ -2899,13 +2896,16 @@ const branchReferenceValues = (
   node: t.Node,
   path: PropertyPath,
 ): readonly ReferencedValue[] => {
-  if (t.isAssignmentExpression(node))
-    return node.operator === "||=" || node.operator === "??="
-      ? [
-          { node: node.left, path },
-          { node: node.right, path },
-        ]
-      : [{ node: node.right, path }];
+  if (
+    t.isLogicalExpression(node) ||
+    (t.isAssignmentExpression(node) &&
+      (node.operator === "||=" || node.operator === "??="))
+  )
+    return [
+      { node: node.left, path },
+      { node: node.right, path },
+    ];
+  if (t.isAssignmentExpression(node)) return [{ node: node.right, path }];
   if (t.isAwaitExpression(node)) return [{ node: node.argument, path }];
   if (t.isSequenceExpression(node)) {
     const last = node.expressions.at(-1);
@@ -2915,11 +2915,6 @@ const branchReferenceValues = (
     return [
       { node: node.consequent, path },
       { node: node.alternate, path },
-    ];
-  if (t.isLogicalExpression(node))
-    return [
-      { node: node.left, path },
-      { node: node.right, path },
     ];
   return [];
 };

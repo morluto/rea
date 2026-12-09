@@ -1,3 +1,4 @@
+import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import { vsixPackageSchema } from "../../../src/domain/vsix/vsixPackage.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { writeFile } from "node:fs/promises";
@@ -47,13 +48,7 @@ mcpTest(
   async ({ mcp }) => {
     const { client, session } = await connect(mcp, "budgeted");
     try {
-      const advertised = (await client.listTools()).tools.find(
-        (tool) => tool.name === "inspect_vsix_package",
-      );
-      expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
-        idempotentHint: true,
-      });
+      await expectInspectionHints(client, "inspect_vsix_package");
       const root = await createTestTempDirectory("rea-vsix-mcp-");
       const path = join(root, "demo.hello.vsix");
       await writeFile(path, await vsixPackageFixture());

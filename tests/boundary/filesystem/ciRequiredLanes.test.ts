@@ -8,6 +8,7 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   executeWorkflowFixture,
+  scopeFlags,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
 
@@ -28,15 +29,6 @@ const workflow = async (filename = "ci.yml") =>
       ),
     })
     .parse(parse(await readRepoFile(`../../../.github/workflows/${filename}`)));
-
-const scopeFlags = async () =>
-  z
-    .object({ CI_FLAGS: z.array(z.string()) })
-    .parse(
-      await import(
-        new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
-      ),
-    ).CI_FLAGS;
 
 it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fallback", async () => {
   const archive = "./.github/actions/ubuntu-archive";
@@ -654,6 +646,7 @@ it("binds provider build reuse to the current run while keeping standalone dispa
     "packet_capture",
     "signal_recording",
     "go_binary",
+    "rizin_provider",
     "ghidra_bridge",
   ];
   const { build_cache: cacheOutput } = z
@@ -1209,6 +1202,7 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
         "web_source_map",
         "agentenv",
         "go_binary",
+        "rizin_provider",
         "nativeaot",
         "ghidra_bridge",
         "android_metadata",

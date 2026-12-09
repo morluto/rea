@@ -43,7 +43,9 @@ import {
 } from "../../resources/index.js";
 import {
   BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryReader,
+  bufferView,
 } from "../../domain/binaryContainer.js";
 import { readMachoEncryption } from "../../domain/apple/machoEncryptionReader.js";
 import {
@@ -70,10 +72,6 @@ const MH_PIE = 0x200000;
 const MH_NO_HEAP_EXECUTION = 0x1000000;
 const CPU_TYPE_ARM64 = 0x0100000c;
 const MAPPING_BUDGET = 4096;
-
-function malformed(message: string): never {
-  throw new BinaryFormatFailure("malformed", message);
-}
 
 const row = (
   property: BinaryHardeningRow["property"],
@@ -278,18 +276,7 @@ const readSliceImage = async (
   }
   const { header } = table;
   if (!ref.thin) {
-    const identity = validateFatSliceIdentity(
-      {
-        index: ref.index,
-        offset: ref.offset,
-        size: ref.size,
-        alignmentExponent: 0,
-        cpuType: ref.cpuType,
-        cpuSubtype: ref.cpuSubtype,
-        reserved: null,
-      },
-      { cpuType: header.cpuType, cpuSubtype: header.cpuSubtype },
-    );
+    const identity = validateFatSliceIdentity(ref, header);
     if (identity !== null)
       return failedImage(ref, "malformed", identity, header);
   }
@@ -614,11 +601,6 @@ const arm64Row = (
   );
 };
 
-const asBuffer = (bytes: Uint8Array): Buffer =>
-  Buffer.isBuffer(bytes)
-    ? bytes
-    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-
 const stackRow = async (
   readAt: ReadAt,
   fileSize: number,
@@ -662,7 +644,9 @@ const stackRow = async (
   for (let index = 0; index < nsyms; index += 1) {
     if (index < symChunkFirst || index >= symChunkFirst + symChunkCount) {
       const batch = Math.min(entriesPerChunk, nsyms - index);
-      symChunk = asBuffer(await readAt(symBase + index * width, batch * width));
+      symChunk = bufferView(
+        await readAt(symBase + index * width, batch * width),
+      );
       symReader = new BinaryReader(symChunk, true, "macho");
       symChunkFirst = index;
       symChunkCount = batch;
@@ -717,7 +701,7 @@ const stackRow = async (
         Math.max(STREAM_WINDOW_BYTES, maximum),
         remaining,
       );
-      strWinBuf = asBuffer(await readAt(absPos, readLen));
+      strWinBuf = bufferView(await readAt(absPos, readLen));
       strWinStart = absPos;
       observed = observe();
     }

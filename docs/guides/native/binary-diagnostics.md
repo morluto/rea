@@ -199,9 +199,13 @@ size failures do not recommend increasing the heap; native-thread exhaustion is
 reported as a capacity constraint with unknown limits.
 
 `configured_jvm_max_heap` records the explicit `-Xmx` value selected by REA's
-launch builder. It is a configuration fact, not measured memory use or proof of
+launch builder, and `configured_jvm_max_heap_source` names the setting that
+selected it: `GHIDRA_HEADLESS_MAXMEM`, `GHIDRA_MAXMEM`, or `default` for REA's
+`2G`. It is a configuration fact, not measured memory use or proof of
 the effective JVM limit; JVM environment options may affect that limit.
-When a Windows script wrapper selects the JVM, this value remains unknown.
+When a Windows script wrapper selects the JVM, both values remain unknown.
+A startup-deadline `provider_timeout` states this heap, or that it is unknown,
+in its remediation without treating it as the cause.
 Historical stdout and stderr remain available, but classification uses only the
 failing operation's `failure_output`. Retained stdout and stderr share an 8 MiB
 budget, but every drained byte is scanned for `java.lang.OutOfMemoryError`:
