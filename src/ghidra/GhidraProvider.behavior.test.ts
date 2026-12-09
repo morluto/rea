@@ -839,7 +839,7 @@ describe("Ghidra startup configuration", () => {
                   new GhidraSessionError(
                     "timeout",
                     "Startup deadline elapsed",
-                    {},
+                    { stderr: { text: "fixture analyzer output" } },
                   ),
                 ),
               ),
@@ -860,6 +860,22 @@ describe("Ghidra startup configuration", () => {
           ok: false,
           error: { _tag: "AnalysisTimeoutError", timeoutMs: expected },
         });
+        if (failure.ok) throw new Error("Expected a startup timeout");
+        const projected = projectAnalysisError(failure.error);
+        expect(JSON.stringify(projected)).toContain("fixture analyzer output");
+        const guidance = projected.remediation.action;
+        expect(projected.message).not.toContain("smaller request");
+        expect(guidance).toContain("REA_GHIDRA_STARTUP_TIMEOUT_MS");
+        expect(guidance).toContain("MCP client's request deadline");
+        expect(guidance).toContain("does not identify an active analyzer");
+        expect(guidance).toContain(
+          "Free host RAM does not rule out JVM heap pressure",
+        );
+        expect(guidance).toContain(
+          "Windows P0 cannot reuse a saved Ghidra project",
+        );
+        expect(guidance).not.toContain("REA_GHIDRA_PROJECT_PATH");
+        expect(guidance).not.toContain("REA_GHIDRA_CHECKPOINT_DIR");
         if (timeout === undefined)
           throw new Error("Provider omitted startup deadline");
         const deadline = new ProviderStartupDeadline(timeout);
@@ -1110,11 +1126,15 @@ describe("Ghidra result projection", () => {
       ok: false,
       error: { _tag: tag },
     });
-    if (!result.ok)
+    if (!result.ok) {
+      expect(
+        projectAnalysisError(result.error).remediation.action,
+      ).not.toContain("REA_GHIDRA_STARTUP_TIMEOUT_MS");
       expect(projectAnalysisError(result.error)).toMatchObject({
         code: "cancelled",
         details: { diagnostics: { remote_code: code } },
       });
+    }
   });
 
   it("returns cancellation before profile work", async () => {
@@ -2266,6 +2286,7 @@ it("projects Ghidra startup failure and its incomplete cleanup together", async 
         diagnostics: {
           primary_error: {
             code: "provider_timeout",
+            remediation: { action: expect.stringContaining("Windows P0") },
             details: {
               timeout_ms: 250,
               diagnostics: { failure_kind: "timeout" },

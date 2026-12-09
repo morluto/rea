@@ -122,6 +122,43 @@ client after registration changes. Cold Ghidra import can exceed a client's
 short default request timeout; the real verification lane allows the existing
 330-second provider startup deadline to complete.
 
+## Startup timeouts on large PE files
+
+The first Ghidra-backed query waits for import, default auto-analysis and bridge
+readiness. A `provider_timeout` does not identify which of those stages is still
+pending. The last analyzer mentioned in output is not proof that it is currently
+running. Preserve the error's retained stdout/stderr, truncation indicators,
+versions, target digest, timeout settings and any available sanitized Ghidra logs
+or thread snapshots before retrying. Diagnostic log paths describe the session;
+cleanup may already have removed those files.
+
+For a large Unity IL2CPP PE, repeated snapshots in `repairDamagedLocations` or
+`ConstantPropagationAnalyzer` can help investigate where time is spent, but do
+not by themselves establish nontermination. Free host RAM, increasing CPU time
+and the absence of `OutOfMemoryError` do not rule out JVM heap pressure or garbage
+collection overhead. Check the effective Java heap configuration separately;
+see [heap and CPU controls](installation.md#ghidra-heap-and-cpu-controls).
+
+`REA_GHIDRA_STARTUP_TIMEOUT_MS` changes the total startup wait, not an analyzer's
+work or deadline. Increasing it does not guarantee completion. The MCP client's
+request timeout is independent. Follow the documented
+[close/reopen recovery flow](mcp-contracts.md#ghidra-first-query-deadlines-and-recovery)
+only after checking cleanup succeeded; it starts a fresh analysis, not a resume.
+Its real Windows verification used a small PE fixture, not a large IL2CPP image.
+
+Windows P0 does not admit saved Ghidra projects, checkpoints or partial-analysis
+resume. A project that decompiles in the Ghidra GUI is not evidence that REA can
+serve it. Seeds are applied before auto-analysis and do not bypass it. Disabling
+an exact registered analyzer name omits that analyzer's facts and can merely
+move the expensive work elsewhere; no large-IL2CPP analyzer preset or seed-only
+serving mode is established here. See the
+[existing analysis controls](installation.md#ghidra-import-language-and-analysis-seeds).
+
+WSL2 runs a separate Linux REA/Ghidra environment; it is not a verified remedy
+for this timeout or proof that a Windows-created project can be reused. Another
+provider likewise needs its own target and host verification. Retain successful
+IL2CPP metadata evidence independently of unavailable Ghidra native analysis.
+
 ## Native authority and target identity
 
 The verified boundary excludes SUBST aliases and changing drive-letter/DOS-device

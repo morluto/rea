@@ -1095,7 +1095,13 @@ const projectPrimarySessionError = (
     return new AnalysisTimeoutError(
       operation,
       failure.timeoutMs ?? startupTimeoutMs,
-      context,
+      {
+        ...context,
+        userMessage:
+          "Ghidra did not become ready or complete the request within its deadline. Review the retained diagnostics before retrying.",
+        remediationAction:
+          "Inspect the retained stdout/stderr and failure details; a timeout alone does not identify an active analyzer or prove a memory shortage. For startup, REA_GHIDRA_STARTUP_TIMEOUT_MS bounds import, auto-analysis and bridge readiness, independently of the MCP client's request deadline. More waiting does not guarantee analysis completion. Free host RAM does not rule out JVM heap pressure. Windows P0 cannot reuse a saved Ghidra project or resume partial analysis. See docs/windows-ghidra-p0.md#startup-timeouts-on-large-pe-files and docs/mcp-contracts.md#ghidra-first-query-deadlines-and-recovery before retrying.",
+      },
     );
   if (
     failure.kind === "remote" &&

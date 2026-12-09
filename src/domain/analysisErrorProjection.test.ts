@@ -25,6 +25,28 @@ import { ProviderSelectionError } from "./providerSelectionError.js";
 import { analysisErrorProjectionSchema } from "../contracts/errorSchemas.js";
 import { nativeCallPartialObservationSchema } from "./native/nativeCallPartialObservation.js";
 
+it("preserves producer-owned timeout guidance without changing default timeouts", () => {
+  const custom = projectAnalysisError(
+    new AnalysisTimeoutError("inspect", 500, {
+      userMessage: "Fixture provider readiness timed out.",
+      remediationAction: "Inspect the retained readiness diagnostics.",
+      diagnostics: { phase: "readiness" },
+    }),
+  );
+  expect(custom).toMatchObject({
+    code: "provider_timeout",
+    message: "Fixture provider readiness timed out.",
+    remediation: { action: "Inspect the retained readiness diagnostics." },
+    details: { timeout_ms: 500, diagnostics: { phase: "readiness" } },
+  });
+  expect(analysisErrorProjectionSchema.safeParse(custom).success).toBe(true);
+  const ordinary = projectAnalysisError(
+    new AnalysisTimeoutError("inspect", 500),
+  );
+  expect(ordinary.message).toContain("Try a smaller request");
+  expect(ordinary.remediation.action).toBe(ordinary.message);
+});
+
 describe("capability failure retry disposition", () => {
   it.each([
     { options: {}, retryable: false, category: "unsupported_provider" },
