@@ -1,4 +1,4 @@
-import spawn from "cross-spawn";
+import { spawn as spawnChild } from "cross-spawn";
 import { existsSync } from "node:fs";
 import { registerHooks } from "node:module";
 
@@ -17,8 +17,8 @@ registerHooks({
   },
 });
 
-export default function spawnWithPostSpawnError(command, args, options) {
-  const child = spawn(command, args, options);
+export function spawn(command, args, options) {
+  const child = spawnChild(command, args, options);
   if (args.at(-1) !== "rea-runner-post-spawn-error") return child;
   let timer;
   child.once("close", () => clearInterval(timer));

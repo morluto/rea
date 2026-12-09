@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import spawn from "cross-spawn";
+import { spawn } from "cross-spawn";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";

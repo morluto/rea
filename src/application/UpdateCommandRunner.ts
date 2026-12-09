@@ -1,4 +1,4 @@
-import spawn from "cross-spawn";
+import { spawn } from "cross-spawn";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { spawn as spawnWindows } from "node:child_process";
 import { win32 } from "node:path";
