@@ -515,6 +515,7 @@
 * **browser:** share scenario record page assembly ([#15797](https://github.com/morluto/rea/issues/15797)) ([f0173f7](https://github.com/morluto/rea/commit/f0173f7f308f0a2dbbbc18a2e90808ab0e65fadc))
 * **browser:** share storage fingerprint key selection ([#16364](https://github.com/morluto/rea/issues/16364)) ([ced5981](https://github.com/morluto/rea/commit/ced598117cddde49a9695b19fbed52a0266e80fd))
 * build desktop file notes in one pass ([#17792](https://github.com/morluto/rea/issues/17792)) ([845dd41](https://github.com/morluto/rea/commit/845dd4176546b09bbdb6888d2c95857b6ce03a59))
+* build GPU view indexes in one object pass ([#18317](https://github.com/morluto/rea/issues/18317)) ([32d21bf](https://github.com/morluto/rea/commit/32d21bf79d7a0e39d9a8d5444c04bcc6355289b0))
 * build ISO 9660 identifiers in member projection ([#17740](https://github.com/morluto/rea/issues/17740)) ([4a01b84](https://github.com/morluto/rea/commit/4a01b847420474b3a60a895cf6fa321eaa39f510))
 * build source occurrence projections directly ([#17711](https://github.com/morluto/rea/issues/17711)) ([c8f7e8b](https://github.com/morluto/rea/commit/c8f7e8b56dc491916b36979e69709ee45ff2e9b6))
 * build the CycloneDX filename diagnostic once ([#17648](https://github.com/morluto/rea/issues/17648)) ([5976d9b](https://github.com/morluto/rea/commit/5976d9b5913c2098dcbff9b92e62db1b6785f66f))
