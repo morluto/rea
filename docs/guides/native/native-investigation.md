@@ -1308,9 +1308,11 @@ unknown.
 
 `class_list_coverage` reports how much of the class list the metadata reader
 examined, separately from `identity_coverage`: `complete`, `partial` with
-`max_records_reached` when its record budget stopped the scan or
-`class_objects_unreadable` when listed class objects could not be read,
-`unsupported` when no reader can decode the image, `unknown` when the list was
+`max_records_reached` when its record budget stopped the scan,
+`class_objects_unreadable` when listed class objects could not be read, or
+`class_list_slots_unresolved` when a slot is bound to another image's symbol
+or its fixups are unknown, so the slot neither names a class nor establishes
+an empty one; `unsupported` when no reader can decode the image, `unknown` when the list was
 not read for the analyzed image, and `not_applicable` for other formats.
 `examined` counts class-list slots and `decoded` the non-meta classes found. A
 filtered result with partial or unknown coverage does not establish that a
