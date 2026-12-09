@@ -1472,9 +1472,9 @@ resource root reports its `layout` as `contents`, `root`,
 When no format route recognizes a file's content, `open_binary` and
 `inspect_artifact` report `target_unavailable` with `details.constraint`
 `file_format_rejected`, `details.file_bytes`, and `details.leading_bytes`, the
-first 16 bytes or fewer in hex. The remediation names `inspect_byte_entropy` and
-`inspect_yara_matches`, which accept any file, and the explicit `raw-binary`
-load for headerless machine code.
+first 16 bytes or fewer in hex. The remediation names `inspect_byte_entropy`,
+`inspect_file_strings` and `inspect_yara_matches`, which accept any file, and
+the explicit `raw-binary` load for headerless machine code.
 
 When the caller opens a directory, `inspect_macho` and `inspect_signature`
 include `normalized_result.bundle_provenance`. It records the canonical bundle

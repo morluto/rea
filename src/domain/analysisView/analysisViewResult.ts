@@ -241,6 +241,10 @@ import {
   byteEntropyPageViewResultSchema,
   byteEntropySummaryViewResultSchema,
 } from "./summarySchemas/byteEntropySummarySchema.js";
+import {
+  fileStringsPageViewResultSchema,
+  fileStringsSummaryViewResultSchema,
+} from "./summarySchemas/fileStringsSummarySchema.js";
 import { dartAotSummaryViewResultSchema } from "./summarySchemas/dartAotSummarySchema.js";
 import { desktopApplicationSummaryViewResultSchema } from "./summarySchemas/desktopApplicationSummarySchema.js";
 import { devicetreeSummaryViewResultSchema } from "./summarySchemas/devicetreeSummarySchema.js";
@@ -387,6 +391,8 @@ export {
   desktopApplicationSummaryViewResultSchema,
   devicetreeSummaryViewResultSchema,
   espNvsSummaryViewResultSchema,
+  fileStringsPageViewResultSchema,
+  fileStringsSummaryViewResultSchema,
   firmwareMmioPageViewResultSchema,
   firmwareMmioSummaryViewResultSchema,
   firmwareVectorTableSummaryViewResultSchema,
@@ -485,6 +491,7 @@ const viewResultBase = {
     "inspect_firmware_vector_table",
     "inspect_labview_artifact",
     "inspect_byte_entropy",
+    "inspect_file_strings",
     "inspect_native_exports",
     "inspect_pe_imports",
     "inspect_pe_resources",
@@ -861,6 +868,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     peResourcesSummaryViewResultSchema,
     elfDependenciesSummaryViewResultSchema,
     byteEntropySummaryViewResultSchema,
+    fileStringsSummaryViewResultSchema,
     gdbCommandSummaryViewResultSchema,
     objdumpSummaryViewResultSchema,
     fridaSessionStatusSummaryViewResultSchema,
@@ -950,6 +958,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
   uefiExtractionPageViewResultSchema,
   firmwareMmioPageViewResultSchema,
   byteEntropyPageViewResultSchema,
+  fileStringsPageViewResultSchema,
   webSourceLocationMatchesViewResultSchema,
   webSourceLocationTextViewResultSchema,
   erlangBeamTableViewResultSchema,

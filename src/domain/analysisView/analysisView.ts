@@ -41,6 +41,8 @@ import { projectPeImportsView } from "./peImportsView.js";
 import { projectPeResourcesView } from "./peResourcesView.js";
 import { projectElfDependenciesView } from "./elfDependenciesView.js";
 import { projectByteEntropyView } from "./byteEntropyView.js";
+import { fileStringsSchema } from "../native/fileStrings.js";
+import { projectFileStringsView } from "./fileStringsView.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { projectJavaScriptRoutesView } from "./javascriptRoutesView.js";
 import { projectWebBundleView } from "./webBundleView.js";
@@ -163,6 +165,7 @@ const readJavaScriptParent = createAnalysisViewResultReader({
   safeParse: safeParseJavaScriptParent,
 });
 const readByteEntropyParent = createAnalysisViewResultReader(byteEntropySchema);
+const readFileStringsParent = createAnalysisViewResultReader(fileStringsSchema);
 const readBinaryLayoutParent = createAnalysisViewResultReader({
   safeParse: safeParseOwnedBinaryLayout,
 });
@@ -440,6 +443,11 @@ const projectSelectedAnalysisView = (
     const report = readByteEntropyParent(parent);
     if (!report.ok) return report;
     return projectByteEntropyView(parent, report.value, view);
+  }
+  if (parent.operation === "inspect_file_strings") {
+    const report = readFileStringsParent(parent);
+    if (!report.ok) return report;
+    return projectFileStringsView(parent, report.value, view);
   }
   if (parent.operation === "inspect_binary_layout") {
     const layout = readBinaryLayoutParent(parent);
