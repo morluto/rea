@@ -79,10 +79,11 @@ export const reconciliationInputCoverage = (
   };
 };
 
-/** Combined graph plus omissions introduced while merging its observations. */
+/** Combined graph, input coverage and omissions introduced during projection. */
 export interface ReconciledApplicationGraphProjection {
   readonly graph: JavaScriptApplicationGraph;
   readonly omittedGraphItems: number;
+  readonly inputCoverage: GraphCoverageFacts["inputCoverage"];
 }
 
 /** Merge source graphs, runtime nodes, and inferred mappings into one valid JAG. */
@@ -131,6 +132,7 @@ export const buildReconciledApplicationGraph = (
   return {
     graph,
     omittedGraphItems: bounded.omittedItems,
+    inputCoverage: facts.inputCoverage,
   };
 };
 
