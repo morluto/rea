@@ -1,7 +1,8 @@
+import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
 import { runtimeFunctionParameters } from "./javascriptAstValues.js";
 
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import type { JavaScriptSemanticCallAnalysis } from "./javascriptSemanticCalls.js";
 import type {
   JavaScriptSemanticCallable,
@@ -115,9 +116,7 @@ export function* collectJavaScriptSemanticFingerprintsSteps(
             promiseEffects,
           ),
         ),
-        literalSetSha256: digest(
-          [...new Set(syntax.literals)].sort(compareUnicodeCodePoints),
-        ),
+        literalSetSha256: digest(uniqueSorted(syntax.literals)),
         effects: [
           ...(isAsyncCallable(node) ? (["async"] as const) : []),
           ...(childProcessEffects.length > 0
@@ -157,9 +156,7 @@ const groupByOwner = <T, K extends string | null>(
   const grouped = new Map<K, T[]>();
   for (const value of values) {
     const owner = getOwner(value);
-    const ownedValues = grouped.get(owner);
-    if (ownedValues === undefined) grouped.set(owner, [value]);
-    else ownedValues.push(value);
+    appendToMapList(grouped, owner, value);
   }
   return grouped;
 };

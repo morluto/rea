@@ -18,6 +18,7 @@
  */
 import { type Result, err, ok } from "../result.js";
 import { keyedBy, uniqueKeyed } from "../keyedCollection.js";
+import { bufferView } from "../binaryContainer.js";
 import { decodeAsn1Oid } from "../asn1Oid.js";
 import { Asn1BerFailure, Asn1BerReader, type Asn1BerNode } from "../asn1Ber.js";
 
@@ -92,9 +93,7 @@ class ApkBerReader {
   readonly #reader: Asn1BerReader;
 
   constructor(bytes: Uint8Array) {
-    const buffer = Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const buffer = bufferView(bytes);
     this.#reader = new Asn1BerReader(buffer, MAX_ASN1_ELEMENTS, MAX_ASN1_DEPTH);
   }
 

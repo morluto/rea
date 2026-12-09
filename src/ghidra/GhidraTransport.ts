@@ -21,9 +21,20 @@ import {
   GhidraSessionError,
   bindGhidraSessionFailure,
 } from "./GhidraSessionError.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 /** Local bridge transports used by the current Ghidra session. */
 export type GhidraTransportKind = "unix-socket" | "authenticated-loopback-tcp";
+
+/**
+ * The bridge transport a host supports: Windows has no Unix sockets the Java
+ * bridge can share, so it uses the authenticated loopback TCP endpoint. This is
+ * the single owner of that decision for the provider client and the client.
+ */
+export const defaultGhidraTransport = (
+  platform: NodeJS.Platform,
+): GhidraTransportKind =>
+  platform === "win32" ? "authenticated-loopback-tcp" : "unix-socket";
 
 /** Private runtime coordinate used to discover one bridge listener. */
 export interface GhidraEndpoint {
@@ -104,6 +115,9 @@ export const observeGhidraEndpoint = async (
           MAX_TCP_ENDPOINT_BYTES,
         );
         assertArtifactReadActive(options.signal);
+        // Windows publishes in place. Its final newline commits the record;
+        // native reads can observe a prefix while the writer still owns it.
+        if (!encoded.endsWith("\n")) return null;
         return parseTcpEndpoint(endpoint, encoded);
       }
       return withArtifactRegularFile(
@@ -156,7 +170,7 @@ export const observeGhidraEndpoint = async (
     return ok(target);
   } catch (cause: unknown) {
     if (
-      isMissing(cause) ||
+      systemCodeFromError(cause) === "ENOENT" ||
       (platform === "win32" && isWindowsEndpointWriterBusy(cause))
     )
       return ok(null);
@@ -227,9 +241,6 @@ const endpointFailure = (
     transport: endpoint.transport,
     endpoint_path: endpoint.path,
   }))("start", message, cause);
-
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 
 const isWindowsEndpointWriterBusy = (cause: unknown): boolean =>
   cause instanceof Error && "win32Code" in cause && cause.win32Code === 32;

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { runWithAnalysisOperationSnapshot } from "../../domain/analysisOperationSnapshot.js";
 import { decodeSazCapture } from "./SazCapture.js";
 
 it("preserves mixed source spellings and session ordering within one SAZ", async () => {
@@ -63,19 +64,18 @@ it("preserves mixed source spellings and session ordering within one SAZ", async
       limitations: [],
     },
   ]);
-  const prefixNote = expect.stringContaining(
-    "leading current-directory prefix",
+  // Each member keeps its recorded name in path beside its logical path, so
+  // omitting the prefix is not a per-member limitation.
+  expect(capture.records[0]?.limitations ?? []).not.toContainEqual(
+    expect.stringContaining("leading current-directory prefix"),
   );
-  expect(capture.records[0]?.limitations).toContainEqual(prefixNote);
   expect(capture.container.reported).toHaveProperty(
     "members",
     entries.map(([path, logical_path, content]) => ({
       path,
       kind: "file",
       bytes: Buffer.byteLength(content),
-      ...(path === logical_path
-        ? {}
-        : { logical_path, limitations: [prefixNote] }),
+      ...(path === logical_path ? {} : { logical_path }),
     })),
   );
   expect((await readFile(path)).equals(bytes)).toBe(true);
@@ -93,5 +93,28 @@ it("keeps rejecting distinct source names that collide on one logical session me
   await expect(decodeSazCapture(path, [])).rejects.toMatchObject({
     failure: { kind: "malformed" },
     message: "SAZ contains duplicate archive member names.",
+  });
+});
+
+it("reports a SAZ archive past the session member count as a count", async () => {
+  const writer = new ZipWriter(new Uint8ArrayWriter(), {
+    useWebWorkers: false,
+  });
+  await writer.add("a.txt", new TextReader("a"));
+  await writer.add("b.txt", new TextReader("b"));
+  const root = await createTestTempDirectory("rea-saz-member-count-");
+  const path = join(root, "capture.saz");
+  await writeFile(path, Buffer.from(await writer.close()));
+  await expect(
+    runWithAnalysisOperationSnapshot(
+      { revision: 1, overrides: { "artifact.member_count": 1 } },
+      () => decodeSazCapture(path, []),
+    ),
+  ).rejects.toMatchObject({
+    message: expect.stringContaining("artifact.member_count"),
+    failure: {
+      kind: "limit",
+      limit: { name: "zip-member-count", maximum: 1 },
+    },
   });
 });

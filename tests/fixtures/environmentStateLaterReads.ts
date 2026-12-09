@@ -18,6 +18,13 @@ const ADA = contact(1, "Ada Finch");
 const MINA = contact(2, "Mina Okafor");
 const RUI = contact(3, "Rui Castellanos");
 
+const initialContactReads = (): readonly TimedCaptureRow[] => [
+  ["GET", "/api/contacts?maxSize=20&offset=0", page([ADA, MINA, RUI])],
+  ["GET", "/api/contacts/1", ADA],
+  ["GET", "/api/contacts/2", MINA],
+  ["GET", "/api/contacts/3", RUI],
+];
+
 /** An initial trash-style list includes an entity already marked deleted. */
 export const INITIAL_TRASH_ROWS: readonly TimedCaptureRow[] = [
   [
@@ -32,10 +39,7 @@ export const INITIAL_TRASH_ROWS: readonly TimedCaptureRow[] = [
 
 /** A contact deleted, then read by id as EspoCRM answers for soft-deleted records: still found, marked `deleted`. */
 export const SOFT_DELETED_ROWS: readonly TimedCaptureRow[] = [
-  ["GET", "/api/contacts?maxSize=20&offset=0", page([ADA, MINA, RUI])],
-  ["GET", "/api/contacts/1", ADA],
-  ["GET", "/api/contacts/2", MINA],
-  ["GET", "/api/contacts/3", RUI],
+  ...initialContactReads(),
   ["DELETE", "/api/contacts/2", true],
   ["GET", "/api/contacts/2", { ...MINA, deleted: true }],
   ["DELETE", "/api/contacts/3", true],
@@ -44,10 +48,7 @@ export const SOFT_DELETED_ROWS: readonly TimedCaptureRow[] = [
 
 /** Contacts deleted by calls that answer with the record already marked deleted, read back so too. */
 export const SOFT_DELETED_ANSWER_ROWS: readonly TimedCaptureRow[] = [
-  ["GET", "/api/contacts?maxSize=20&offset=0", page([ADA, MINA, RUI])],
-  ["GET", "/api/contacts/1", ADA],
-  ["GET", "/api/contacts/2", MINA],
-  ["GET", "/api/contacts/3", RUI],
+  ...initialContactReads(),
   ["DELETE", "/api/contacts/2", { ...MINA, deleted: true }],
   ["GET", "/api/contacts/2", { ...MINA, deleted: true }],
   ["DELETE", "/api/contacts/3", { ...RUI, deleted: true }],
@@ -56,10 +57,7 @@ export const SOFT_DELETED_ANSWER_ROWS: readonly TimedCaptureRow[] = [
 
 /** Contacts deleted by calls that answer with the record as it was, then read back marked deleted. */
 export const STALE_DELETE_ANSWER_ROWS: readonly TimedCaptureRow[] = [
-  ["GET", "/api/contacts?maxSize=20&offset=0", page([ADA, MINA, RUI])],
-  ["GET", "/api/contacts/1", ADA],
-  ["GET", "/api/contacts/2", MINA],
-  ["GET", "/api/contacts/3", RUI],
+  ...initialContactReads(),
   ["DELETE", "/api/contacts/2", MINA],
   ["GET", "/api/contacts/2", { ...MINA, deleted: true }],
   ["DELETE", "/api/contacts/3", RUI],
@@ -68,10 +66,7 @@ export const STALE_DELETE_ANSWER_ROWS: readonly TimedCaptureRow[] = [
 
 /** Contacts removed by one bulk call that answers them as they were, then read back marked deleted. */
 export const STALE_BULK_DELETE_ROWS: readonly TimedCaptureRow[] = [
-  ["GET", "/api/contacts?maxSize=20&offset=0", page([ADA, MINA, RUI])],
-  ["GET", "/api/contacts/1", ADA],
-  ["GET", "/api/contacts/2", MINA],
-  ["GET", "/api/contacts/3", RUI],
+  ...initialContactReads(),
   ["DELETE", "/api/contacts", [MINA, RUI], 200, [{ id: 2 }, { id: 3 }]],
   ["GET", "/api/contacts/2", { ...MINA, deleted: true }],
   ["GET", "/api/contacts/3", { ...RUI, deleted: true }],
@@ -97,10 +92,7 @@ export const OMITTED_FLAG_ROWS: readonly TimedCaptureRow[] = (() => {
 
 /** The same deletes read back only with a query, as a client that adds a cache-busting parameter does. */
 export const SOFT_DELETED_QUERY_ROWS: readonly TimedCaptureRow[] = [
-  ["GET", "/api/contacts?maxSize=20&offset=0", page([ADA, MINA, RUI])],
-  ["GET", "/api/contacts/1", ADA],
-  ["GET", "/api/contacts/2", MINA],
-  ["GET", "/api/contacts/3", RUI],
+  ...initialContactReads(),
   ["DELETE", "/api/contacts/2", true],
   ["GET", "/api/contacts/2?_=1761520000", { ...MINA, deleted: true }],
   ["DELETE", "/api/contacts/3", true],
@@ -137,10 +129,16 @@ const task = (id: number, title: string, extra: Entity = {}): Entity => ({
   ...extra,
 });
 
-/** Its subscription: shown only on tasks created while recording, as Vikunja subscribes their creator. */
-const subscribed = (id: number): Entity => ({
-  subscription: { id: 100 + id, entity: "task", entity_id: id },
-});
+/** Only tasks created while recording include their creator's subscription. */
+const createdTask = (entity: Entity): Entity => {
+  const id = Number(entity["id"]);
+  return {
+    ...entity,
+    subscription: { id: 100 + id, entity: "task", entity_id: id },
+  };
+};
+
+const doneTask = (entity: Entity) => ({ ...createdTask(entity), done: true });
 
 /**
  * Seeded tasks without a `subscription`, created tasks whose item reads show one, and updates of the created tasks,
@@ -150,24 +148,19 @@ export const LATER_FIELD_ROWS: readonly TimedCaptureRow[] = (() => {
   const seed = task(1, "Trim the wicks");
   const first = task(2, "Order lamp oil");
   const second = task(3, "Paint the rail");
-  const created = (entity: Entity) => ({
-    ...entity,
-    ...subscribed(Number(entity["id"])),
-  });
-  const done = (entity: Entity) => ({ ...created(entity), done: true });
   return [
     ["GET", "/api/tasks", [seed]],
     ["GET", "/api/tasks/1", seed],
     ["POST", "/api/tasks", first, 201, { title: "Order lamp oil" }],
-    ["GET", "/api/tasks/2", created(first)],
+    ["GET", "/api/tasks/2", createdTask(first)],
     ["GET", "/api/tasks", [seed, first]],
     ["POST", "/api/tasks", second, 201, { title: "Paint the rail" }],
-    ["GET", "/api/tasks/3", created(second)],
+    ["GET", "/api/tasks/3", createdTask(second)],
     ["GET", "/api/tasks", [seed, first, second]],
-    ["PATCH", "/api/tasks/2", done(first), 200, { done: true }],
-    ["GET", "/api/tasks/2", done(first)],
-    ["PATCH", "/api/tasks/3", done(second), 200, { done: true }],
-    ["GET", "/api/tasks/3", done(second)],
+    ["PATCH", "/api/tasks/2", doneTask(first), 200, { done: true }],
+    ["GET", "/api/tasks/2", doneTask(first)],
+    ["PATCH", "/api/tasks/3", doneTask(second), 200, { done: true }],
+    ["GET", "/api/tasks/3", doneTask(second)],
     [
       "GET",
       "/api/tasks",
@@ -183,31 +176,26 @@ export const LATER_BULK_ROWS: readonly TimedCaptureRow[] = (() => {
     task(2, "Order lamp oil"),
     task(3, "Paint the rail"),
   ];
-  const created = (entity: Entity) => ({
-    ...entity,
-    ...subscribed(Number(entity["id"])),
-  });
-  const done = (entity: Entity) => ({ ...created(entity), done: true });
   return [
     ["GET", "/api/tasks", [seed]],
     ["GET", "/api/tasks/1", seed],
     ["POST", "/api/tasks", first, 201, { title: "Order lamp oil" }],
-    ["GET", "/api/tasks/2", created(first)],
+    ["GET", "/api/tasks/2", createdTask(first)],
     ["POST", "/api/tasks", second, 201, { title: "Paint the rail" }],
-    ["GET", "/api/tasks/3", created(second)],
+    ["GET", "/api/tasks/3", createdTask(second)],
     ["GET", "/api/tasks", [seed, first, second]],
     [
       "PATCH",
       "/api/tasks",
-      [done(first), done(second)],
+      [doneTask(first), doneTask(second)],
       200,
       [
         { id: 2, done: true },
         { id: 3, done: true },
       ],
     ],
-    ["GET", "/api/tasks/2", done(first)],
-    ["GET", "/api/tasks/3", done(second)],
+    ["GET", "/api/tasks/2", doneTask(first)],
+    ["GET", "/api/tasks/3", doneTask(second)],
     [
       "GET",
       "/api/tasks",
@@ -220,7 +208,7 @@ export const LATER_BULK_ROWS: readonly TimedCaptureRow[] = (() => {
 export const LATER_MIXED_BULK_ROWS: readonly TimedCaptureRow[] = (() => {
   const seed = task(1, "Trim the wicks");
   const first = task(2, "Order lamp oil");
-  const created = { ...first, ...subscribed(2) };
+  const created = createdTask(first);
   const done = { ...created, done: true };
   const seedDone = { ...seed, done: true };
   return [

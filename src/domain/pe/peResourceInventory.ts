@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import {
   PE_RESOURCE_DATA_ENTRY_BYTES,
   PE_RESOURCE_DIRECTORY_BYTES,
@@ -16,31 +17,27 @@ import { setImmediate } from "node:timers/promises";
 import type { ArtifactLimitBoundary } from "../artifactOperationError.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { jsonParts } from "../jsonSerialization.js";
-import type {
-  InspectPeResourcesInput,
-  PeResourceIdentity,
-  PeResources,
+import {
+  PE_RESOURCE_METADATA_BUDGET,
+  type InspectPeResourcesInput,
+  type PeResourceIdentity,
+  type PeResources,
 } from "../native/peResources.js";
 import { decodeLimit, type LimitRef } from "../parseFailure.js";
 import { peFailure, requirePeExtent } from "./peImageHeaders.js";
 import { peDirectorySizeAnomaly } from "../native/peHeaderAnomalies.js";
-import {
-  readPeResourceLayout,
-  readPeResourceLayoutAt,
-} from "./peResourceLayout.js";
+import { readPeResourceLayoutAt } from "./peResourceLayout.js";
 import type { PrefixedByteSource } from "../byteSource.js";
 import { bufferByteSource } from "../byteSource.js";
 
-type PeResourceLayout = ReturnType<typeof readPeResourceLayout>;
+type PeResourceLayout = Awaited<ReturnType<typeof readPeResourceLayoutAt>>;
 type PeResourceInventory = Omit<PeResources, "artifact">;
 
 type Range = { offset: number; bytes: number };
 type OccupiedRange = Range & {
   kind: "directory" | "name" | "data-entry" | "payload";
 };
-/** Complete PE resource result retained before a refusal. */
-const METADATA_BYTES = 8 * 1024 * 1024;
-/** The fixed allowance for retained resource metadata. */
+/** Limit name of the retained resource metadata budget (`max_metadata_bytes`). */
 const METADATA_LIMIT = "pe_resource_metadata_bytes";
 const limit = (message: string, name: string, maximum: number): never => {
   throw decodeLimit("pe", message, { name, maximum });
@@ -67,26 +64,6 @@ const jsonBytes = (value: unknown, maximum: number): number => {
 const identityKey = (id: PeResourceIdentity): string =>
   id.kind === "id" ? `id:${String(id.id)}` : `name:${id.utf16le_hex}`;
 
-/** Attach the selected carrier identity for the public PE resource report. */
-export const parsePeResources = async (
-  bytes: Buffer,
-  artifact: PeResources["artifact"],
-  input: InspectPeResourcesInput,
-  signal?: AbortSignal,
-): Promise<PeResources> =>
-  boundedResourceResult(
-    {
-      artifact,
-      ...(await parsePeResourceInventory(
-        bufferByteSource(bytes),
-        input.max_entries,
-        signal,
-        readPeResourceLayout(bytes),
-      )),
-    },
-    signal,
-  );
-
 /**
  * Decode PE resources from a verified random-access source without buffering
  * the full PE image in memory.
@@ -111,9 +88,11 @@ export const parsePeResourcesFromSource = async (
         input.max_entries,
         signal,
         layout,
+        input.max_metadata_bytes,
       )),
     },
     signal,
+    input.max_metadata_bytes,
   );
 };
 
@@ -130,8 +109,10 @@ export const readPeResourceEntries = async (
       maxEntries,
       signal,
       layout,
+      PE_RESOURCE_METADATA_BUDGET.default_value,
     ),
     signal,
+    PE_RESOURCE_METADATA_BUDGET.default_value,
   ).resources;
 
 /**
@@ -145,6 +126,7 @@ const parsePeResourceInventory = async (
   maxEntries: number,
   signal: AbortSignal | undefined,
   layout: PeResourceLayout,
+  metadataBudget: number,
 ): Promise<PeResourceInventory> => {
   signal?.throwIfAborted();
   const readBytes = (offset: number, length: number): Promise<Buffer> =>
@@ -158,11 +140,11 @@ const parsePeResourceInventory = async (
   let examined = 0;
   let metadataBytes = 0;
   const ensureCapacity = (projectedBytes: number): void => {
-    if (metadataBytes + projectedBytes > METADATA_BYTES)
+    if (metadataBytes + projectedBytes > metadataBudget)
       limit(
-        "PE resource metadata exceeds the 8 MiB complete-result allocation budget.",
+        `PE resource metadata exceeds max_metadata_bytes (${String(metadataBudget)}).`,
         METADATA_LIMIT,
-        METADATA_BYTES,
+        metadataBudget,
       );
   };
   const accountBytes = (projectedBytes: number): void => {
@@ -171,7 +153,7 @@ const parsePeResourceInventory = async (
   };
   const account = (value: unknown): void => {
     // Rows are retained in arrays; reserve a separator along with each row.
-    accountBytes(jsonBytes(value, METADATA_BYTES - metadataBytes - 1) + 1);
+    accountBytes(jsonBytes(value, metadataBudget - metadataBytes - 1) + 1);
   };
   const reserveDecodedName = (utf16Units: number): void => {
     // A JSON string can need six ASCII bytes per UTF-16 code unit (for example,
@@ -421,13 +403,14 @@ const parsePeResourceInventory = async (
 const boundedResourceResult = <Report extends PeResourceInventory>(
   report: Report,
   signal: AbortSignal | undefined,
+  metadataBudget: number,
 ): Report => {
   signal?.throwIfAborted();
-  if (jsonBytes(report, METADATA_BYTES) > METADATA_BYTES)
+  if (jsonBytes(report, metadataBudget) > metadataBudget)
     limit(
-      "PE resource result exceeds the 8 MiB allocation budget.",
+      `PE resource result exceeds max_metadata_bytes (${String(metadataBudget)}).`,
       METADATA_LIMIT,
-      METADATA_BYTES,
+      metadataBudget,
     );
   return report;
 };
@@ -464,9 +447,7 @@ const readIconGroups = async (
       resource.name.kind !== "id"
     )
       continue;
-    const candidates = imagesById.get(resource.name.id) ?? [];
-    candidates.push(resource);
-    imagesById.set(resource.name.id, candidates);
+    appendToMapList(imagesById, resource.name.id, resource);
   }
   const groups: PeResources["icon_groups"] = [];
   for (const group of resources) {

@@ -1,3 +1,5 @@
+import { appendToMapList } from "../appendToMapList.js";
+import { consumeCount, countValues } from "../valueCounts.js";
 import { z } from "zod";
 
 import type { JsonValue } from "../jsonValue.js";
@@ -142,15 +144,12 @@ const finiteTraceOmissions = (
   let observed = 0;
   const missing: string[] = [];
   for (const token of tokens) {
-    const remaining = new Map<string, number>();
-    for (const id of typeof token === "string" ? [token] : token.unordered)
-      remaining.set(id, (remaining.get(id) ?? 0) + 1);
+    const remaining = countValues(
+      typeof token === "string" ? [token] : token.unordered,
+    );
     while (observed < ids.length) {
       const id = ids[observed];
-      const count = id === undefined ? 0 : (remaining.get(id) ?? 0);
-      if (id === undefined || count === 0) break;
-      if (count === 1) remaining.delete(id);
-      else remaining.set(id, count - 1);
+      if (id === undefined || !consumeCount(remaining, id)) break;
       observed++;
     }
     for (const [id, count] of remaining)
@@ -195,18 +194,12 @@ const evaluateFiniteTrace = (
     for (const token of variant.trace) {
       const expected = typeof token === "string" ? [token] : token.unordered;
       const actual = ids.slice(offset, offset + expected.length);
-      const remaining = new Map<string, number>();
-      for (const eventId of expected)
-        remaining.set(eventId, (remaining.get(eventId) ?? 0) + 1);
+      const remaining = countValues(expected);
       const unexpected: Array<{ readonly id: string; readonly index: number }> =
         [];
-      for (const [index, eventId] of actual.entries()) {
-        const count = remaining.get(eventId) ?? 0;
-        if (count === 0)
+      for (const [index, eventId] of actual.entries())
+        if (!consumeCount(remaining, eventId))
           unexpected.push({ id: eventId, index: offset + index });
-        else if (count === 1) remaining.delete(eventId);
-        else remaining.set(eventId, count - 1);
-      }
       const missing = [...remaining].flatMap(([eventId, count]) =>
         Array.from({ length: count }, () => eventId),
       );
@@ -308,9 +301,7 @@ const matchRecords = (
         rawTrace,
       });
     rawTrace.push({ event_id: match.id, location: record.location });
-    const locations = locationsById.get(match.id) ?? [];
-    locations.push(record.location);
-    locationsById.set(match.id, locations);
+    appendToMapList(locationsById, match.id, record.location);
   }
   return { rawTrace, locationsById };
 };

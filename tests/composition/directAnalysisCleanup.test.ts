@@ -11,7 +11,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createPackageWithOptions } from "@electron/asar";
-import { createArtifactBinarySession } from "../../src/composition/binary.js";
+import { createArtifactBinarySession } from "../../src/composition/artifactSession.js";
 import {
   runDirectAnalysis,
   runManagedProviderExecution,
@@ -48,7 +48,10 @@ import { readAnalysisSnapshot } from "../../src/application/binary/AnalysisSnaps
 import { EvidenceFileError } from "../../src/domain/evidenceErrors.js";
 import { err, ok } from "../../src/domain/result.js";
 import { isCliOperationFailure } from "../../src/cliLogging.js";
-import { observed } from "../fixtures/analysisExecution.js";
+import {
+  createFixtureProviderIdentity,
+  observed,
+} from "../fixtures/analysisExecution.js";
 import {
   createBinarySessionTargets,
   createTestBinarySession,
@@ -330,14 +333,9 @@ it("preserves the caller path on an authenticated record refused by the ledger",
       {
         resolveAnalysisProfile: async () =>
           ok({
-            profile: createAnalysisProfile(
-              {
-                id: "fixture",
-                name: "Fixture analysis provider",
-                version: "1",
-              },
-              { fixture: true },
-            ),
+            profile: createAnalysisProfile(createFixtureProviderIdentity(), {
+              fixture: true,
+            }),
           }),
       },
     ),
@@ -434,6 +432,10 @@ describe("one-shot finalization cancellation", () => {
       ).then(projectCliAnalysisResult);
       expect(result).toMatchObject({
         code: closeFails ? "cleanup_incomplete" : "provider_timeout",
+        // A timeout may repeat unchanged; one whose close also failed may
+        // repeat only after cleanup settles.
+        retryable: !closeFails,
+        retry_class: closeFails ? "change_first" : "same_call",
         message: projectAnalysisError(failure).message,
         details: {
           captured_output: failure.capturedOutput,
@@ -463,6 +465,8 @@ describe("one-shot finalization cancellation", () => {
     expect(result).toMatchObject({
       code: "cleanup_incomplete",
       category: "cancelled",
+      retryable: false,
+      retry_class: "change_first",
       details: {
         execution_failure: "cancelled",
         resources: ["fixture-provider-process"],
@@ -489,10 +493,9 @@ describe("snapshot publication finalization", () => {
       const [path] = await createBinarySessionTargets();
       const snapshotPath = join(dirname(path), "snapshot.json");
       const controller = new AbortController();
-      const profile = createAnalysisProfile(
-        { id: "fixture", name: "Fixture analysis provider", version: "1" },
-        { fixture: true },
-      );
+      const profile = createAnalysisProfile(createFixtureProviderIdentity(), {
+        fixture: true,
+      });
       const cancelled = mode.includes("cancel");
       const { dependencies, session } = factories({
         profile,
@@ -558,10 +561,9 @@ describe("snapshot publication finalization", () => {
   it("preserves a snapshot write failure over later cancellation without a publication receipt", async () => {
     const [path] = await createBinarySessionTargets();
     const controller = new AbortController();
-    const profile = createAnalysisProfile(
-      { id: "fixture", name: "Fixture analysis provider", version: "1" },
-      { fixture: true },
-    );
+    const profile = createAnalysisProfile(createFixtureProviderIdentity(), {
+      fixture: true,
+    });
     const { dependencies, session } = factories({
       profile,
       onClose: () => controller.abort({ later: true }),

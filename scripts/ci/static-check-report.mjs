@@ -26,29 +26,19 @@ const lintReport = z.object({
     }),
   ),
 });
-const duplicateReport = z
-  .object({
-    duplicates: z.array(
-      z
-        .object({
-          firstFile: z.object({ name: z.string() }).passthrough(),
-          secondFile: z.object({ name: z.string() }).passthrough(),
-        })
-        .passthrough(),
-    ),
-    statistics: z
-      .object({
-        total: z
-          .object({
-            sources: z.number(),
-            clones: z.number(),
-            percentage: z.number(),
-          })
-          .passthrough(),
-      })
-      .passthrough(),
-  })
-  .passthrough();
+const cloneFile = z.looseObject({ name: z.string() });
+const duplicateReport = z.looseObject({
+  duplicates: z.array(
+    z.looseObject({ firstFile: cloneFile, secondFile: cloneFile }),
+  ),
+  statistics: z.looseObject({
+    total: z.looseObject({
+      sources: z.number(),
+      clones: z.number(),
+      percentage: z.number(),
+    }),
+  }),
+});
 
 const run = (
   packageName,
@@ -151,6 +141,14 @@ try {
       typed
         ? {
             ...process.env,
+            // Oxlint otherwise prefers tsrs-lint when both backends are installed.
+            OXLINT_TSGOLINT_PATH:
+              process.env.OXLINT_TSGOLINT_PATH ??
+              join(
+                import.meta.dirname,
+                "../../node_modules/.bin",
+                process.platform === "win32" ? "tsgolint.cmd" : "tsgolint",
+              ),
             // One worker reuses its checker caches across the full file queue.
             GOMAXPROCS: process.env.GOMAXPROCS ?? "1",
             GOMEMLIMIT: process.env.GOMEMLIMIT ?? "1024MiB",

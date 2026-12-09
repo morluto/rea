@@ -90,6 +90,8 @@ export class DesktopApplicationReader implements DesktopApplicationPort {
           { max_concurrent_inspections: 1 },
           {
             retryable: true,
+            // An occupied admission: the slot frees when the inspection ends.
+            measuredExhaustion: true,
             remediationAction:
               "Wait for this directory inspection to finish before submitting another.",
           },
@@ -504,8 +506,15 @@ const pathConventions = (path: string, rootName: string) => {
       offset: null,
       value: { backup_directory: conventions.unityIl2cppBackupDirectory },
     });
-  if (conventions.electronArchive)
-    facts.push({ kind: "electron-asar-convention", offset: null, value: path });
+  if (conventions.electronApplication !== null)
+    facts.push({
+      kind:
+        conventions.electronApplication.layout === "asar"
+          ? "electron-asar-convention"
+          : "electron-app-directory-convention",
+      offset: null,
+      value: path,
+    });
   if (conventions.unrealContainer)
     facts.push({
       kind: "unreal-container-convention",

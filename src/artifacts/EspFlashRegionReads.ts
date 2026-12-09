@@ -3,13 +3,12 @@ import type { FileHandle } from "node:fs/promises";
 import type { EspFlashImageMetadata } from "../domain/formatMetadata/firmwareMetadata.js";
 import type { EspFlashWrittenExtent } from "../domain/firmware/espFlashLayout.js";
 import {
-  ESP8266_REFUSAL,
+  ESP8266_REGION_REFUSAL,
   createEspImageDecoder,
   recognizeEspImage,
 } from "../domain/firmware/espImage.js";
 import { firstUnerased } from "../domain/firmware/espImageStructures.js";
-import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
-import { ArtifactReaderFailure } from "../resources/index.js";
+import { readArtifactFileChunks } from "../resources/index.js";
 
 const LABEL = "ESP flash image";
 const HEADER_BYTES = 24;
@@ -31,15 +30,11 @@ const chunks = (
   start: number,
   length: number,
 ): AsyncIterable<Buffer> =>
-  readFileHandleChunks(handle, {
-    start,
-    end: start + length - 1,
-    signal,
-    cancellationFailure: (reason) =>
-      new ArtifactReaderFailure("cancelled", `${LABEL} read cancelled`, {
-        cause: reason,
-      }),
-  }) as AsyncIterable<Buffer>;
+  readArtifactFileChunks(
+    handle,
+    { start, end: start + length - 1, signal },
+    () => `${LABEL} read cancelled`,
+  ) as AsyncIterable<Buffer>;
 
 /** Up to `length` bytes at a file offset; fewer at the end of the file. */
 export const readEspFlashRange = async (
@@ -229,7 +224,7 @@ export const decodeEspFlashImage = async (
     return noImage("erased", []);
   const recognized = recognizeEspImage(prefix, region.length);
   if (recognized === "esp8266")
-    return noImage("unrecognized", [ESP8266_REFUSAL]);
+    return noImage("unrecognized", [ESP8266_REGION_REFUSAL]);
   if (recognized !== "esp-image")
     return noImage("unrecognized", [
       "The region does not begin with a recognized ESP image header; it may be encrypted or hold other data.",

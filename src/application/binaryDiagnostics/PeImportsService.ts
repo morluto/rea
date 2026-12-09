@@ -1,8 +1,8 @@
-import { insideArtifact } from "./artifactRange.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeImportsPort } from "../../ports/binaryDiagnostics/PeImportsPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import {
   inspectPeImportsInputSchema,
   peImportsSchema,
@@ -10,9 +10,9 @@ import {
   type PeImports,
 } from "../../domain/native/peImports.js";
 import { peVa } from "../../domain/native/peAddressSpace.js";
-import { peSubjectArchitecture } from "../../domain/peMachine.js";
+import { observedPeEvidence } from "./observedPeEvidence.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_pe_imports";
 
@@ -28,7 +28,7 @@ export class PeImportsService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectPeImportsInputSchema,
@@ -36,57 +36,24 @@ export class PeImportsService {
         provider: this.provider,
         invalidOutputMessage:
           "PE import provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, input) =>
-          report.artifact.path === input.path && validReport(report, input),
-        buildEvidence: (value, identity, parameters) => {
-          const architecture = peSubjectArchitecture(
-            value.machine,
-            value.format,
-          );
-          return createEvidence(
-            {
-              path: value.artifact.path,
-              format: "pe",
-              sha256: value.artifact.sha256,
-              ...(architecture === undefined ? {} : { architecture }),
-            },
+        validateReport: inspection.reportAtPath(validReport),
+        buildEvidence: (value, identity, parameters) =>
+          observedPeEvidence(
+            value,
             identity,
-            {
-              operation: OPERATION,
-              parameters,
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations: [
-                { kind: "artifact-path" as const, path: value.artifact.path },
-                ...fileRange(value.import_directory),
-                ...fileRange(value.delay_import_directory),
-              ],
-            },
-          );
-        },
+            OPERATION,
+            parameters,
+            [
+              ...(value.import_directory?.locations ?? []),
+              ...(value.delay_import_directory?.locations ?? []),
+            ].map(artifactRangeLocation),
+          ),
       },
       rawInput,
       options,
     );
   }
 }
-
-const fileRange = (
-  directory: PeImports["import_directory"],
-): readonly {
-  kind: "file-offset-range";
-  start: number;
-  end: number;
-}[] =>
-  directory === null
-    ? []
-    : directory.locations.map(({ offset, bytes }) => ({
-        kind: "file-offset-range" as const,
-        start: offset,
-        end: offset + bytes,
-      }));
 
 const validReport = (
   report: PeImports,
