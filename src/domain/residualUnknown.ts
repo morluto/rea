@@ -1,4 +1,4 @@
-import { uniqueSorted } from "./canonicalOrdering.js";
+import { sameOrderedStrings, uniqueSorted } from "./canonicalOrdering.js";
 import { z } from "zod";
 import { NON_BLANK_MESSAGE, NON_BLANK_PATTERN } from "./stringPatterns.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
@@ -53,7 +53,7 @@ const comparisonConclusionScopeSchema = z
   })
   .strict()
   .superRefine(({ dimensions }, context) => {
-    if (!sameOrderedValues(dimensions, uniqueSorted(dimensions)))
+    if (!sameOrderedStrings(dimensions, uniqueSorted(dimensions)))
       context.addIssue({
         code: "custom",
         message: "Comparison dimensions must be sorted and unique",
@@ -368,13 +368,6 @@ const computeRevisionDigest = (
   void _revisionDigest;
   return digestCanonicalValue(semantic, "Unknown identity");
 };
-
-const sameOrderedValues = (
-  left: readonly string[],
-  right: readonly string[],
-): boolean =>
-  left.length === right.length &&
-  left.every((value, index) => value === right[index]);
 
 const sortedRelationships = (
   values: readonly z.infer<typeof relationshipSchema>[],

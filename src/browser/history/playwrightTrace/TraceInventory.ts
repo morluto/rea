@@ -1,4 +1,4 @@
-import { digestCanonicalValue } from "../../../domain/canonicalDigest.js";
+import { prefixedCanonicalId } from "../../../domain/canonicalDigest.js";
 import { Budget } from "../../../domain/budget.js";
 import { AnalysisResourceConstraintError } from "../../../domain/analysisErrorCore.js";
 import type { ArtifactEntry } from "../../../resources/index.js";
@@ -11,9 +11,6 @@ import {
   type TraceMember,
   type TraceStream,
 } from "../../../domain/playwrightTrace/playwrightTrace.js";
-
-export const traceIdentity = (prefix: string, value: unknown) =>
-  `${prefix}_${digestCanonicalValue(value)}`;
 
 /** Retain only bounded producer facts; ZIP directory occurrences own member identity. */
 export class TraceInventory {
@@ -55,7 +52,7 @@ export class TraceInventory {
           12,
     );
     const row: TraceMember = {
-      member_id: traceIdentity("trace_member", [
+      member_id: prefixedCanonicalId("trace_member", [
         this.artifact.sha256,
         entry.adapterKey,
       ]),
@@ -88,7 +85,7 @@ export class TraceInventory {
     message: string,
   ): void {
     const row = {
-      diagnostic_id: traceIdentity("trace_diagnostic", [
+      diagnostic_id: prefixedCanonicalId("trace_diagnostic", [
         this.artifact.sha256,
         member?.member_id ?? null,
         line,
@@ -156,7 +153,10 @@ export class TraceInventory {
     });
     return {
       kind: "playwright-trace",
-      trace_id: traceIdentity("playwright_trace", [this.artifact.sha256, 10]),
+      trace_id: prefixedCanonicalId("playwright_trace", [
+        this.artifact.sha256,
+        10,
+      ]),
       decoder_profile: "playwright-trace-v10",
       artifact: this.artifact,
       ordering: "per-stream-source-order-only",
