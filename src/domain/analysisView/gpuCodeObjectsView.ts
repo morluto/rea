@@ -13,6 +13,7 @@ import {
   gpuTargetSchema,
   type GpuTarget,
   type GpuCodeObjects,
+  type GpuObject,
 } from "../gpu/gpuCodeObjects.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import {
@@ -112,15 +113,25 @@ export const gpuCodeObjectsPtxPageSchema = z.strictObject({
   offset: z.number().int().nonnegative(),
   offset_unit: z.literal("utf16-code-unit"),
 });
-const summarizeGpuTargets = (report: GpuCodeObjects): GpuTarget[] => {
+type CheckedGpu = {
+  report: GpuCodeObjects;
+  byId: Map<string, GpuObject>;
+  summary: z.infer<typeof gpuCodeObjectsSummarySchema>;
+  targets: GpuTarget[];
+};
+const buildGpuFacts = (report: GpuCodeObjects): CheckedGpu => {
+  const { objects, kernels, ptx_artifacts, ...context } = report;
+  const targetNames = new Set<string>();
+  const byId = new Map<string, GpuObject>();
   const groups = new Map<
     string | null,
     { row: GpuTarget; encoded: bigint; decoded: bigint | null }
   >();
   const kernelCounts = new Map<string, number>();
-  for (const kernel of report.kernels)
-    incrementCount(kernelCounts, kernel.object_id);
-  for (const object of report.objects) {
+  for (const kernel of kernels) incrementCount(kernelCounts, kernel.object_id);
+  for (const object of objects) {
+    byId.set(object.id, object);
+    if (object.target !== null) targetNames.add(object.target);
     if (
       object.kind === "cuda-fatbin" ||
       object.kind === "hip-bundle" ||
@@ -159,36 +170,23 @@ const summarizeGpuTargets = (report: GpuCodeObjects): GpuTarget[] => {
     if (report.analysis === "kernels" && object.inspection !== "complete")
       group.row.kernel_coverage = "partial";
   }
-  return [...groups.values()].map(({ row, encoded, decoded }) => ({
-    ...row,
-    encoded_bytes: encoded.toString(),
-    decoded_bytes: decoded?.toString() ?? null,
-  }));
-};
-type CheckedGpu = {
-  report: z.infer<typeof gpuCodeObjectsSchema>;
-  byId: Map<string, z.infer<typeof gpuObjectSchema>>;
-  summary: z.infer<typeof gpuCodeObjectsSummarySchema>;
-  targets: GpuTarget[];
-};
-const buildGpuFacts = (report: CheckedGpu["report"]): CheckedGpu => {
-  const { objects, kernels, ptx_artifacts, ...context } = report;
-  const targets = new Set(
-    objects.flatMap((row) => (row.target === null ? [] : [row.target])),
-  );
   return {
     report,
-    targets: summarizeGpuTargets(report),
-    byId: new Map(objects.map((row) => [row.id, row])),
+    byId,
+    targets: [...groups.values()].map(({ row, encoded, decoded }) => ({
+      ...row,
+      encoded_bytes: encoded.toString(),
+      decoded_bytes: decoded?.toString() ?? null,
+    })),
     summary: {
       ...context,
       counts: {
         objects: objects.length,
         kernels: kernels.length,
         ptx_artifacts: ptx_artifacts.length,
-        targets: targets.size,
+        targets: targetNames.size,
       },
-      target_preview: [...targets]
+      target_preview: [...targetNames]
         .slice(0, 8)
         .map((target) => target.slice(0, 256)),
     },
