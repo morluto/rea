@@ -10,7 +10,8 @@ import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { compareArtifacts } from "../../../src/domain/artifactComparison.js";
 import type { ArtifactInventoryResult } from "../../../src/domain/artifactGraph.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
-import { jsonValueSchema } from "../../../src/domain/jsonValue.js";
+
+import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const observeZip = async (entries: readonly (readonly [string, string])[]) => {
@@ -32,7 +33,7 @@ const observeZip = async (entries: readonly (readonly [string, string])[]) => {
       {
         operation: "inventory_artifact",
         parameters: {},
-        result: jsonValueSchema.parse(inventory),
+        result: inventory,
         confidence: "observed",
         authority: "shipped-artifact",
       },
@@ -41,10 +42,7 @@ const observeZip = async (entries: readonly (readonly [string, string])[]) => {
 };
 
 const occurrenceAt = (inventory: ArtifactInventoryResult, path: string) => {
-  const occurrence = inventory.occurrences.find(
-    ({ logical_path }) => logical_path === path,
-  );
-  if (occurrence === undefined) throw new Error(`Missing ${path}`);
+  const occurrence = artifactOccurrenceAt(inventory, path);
   expect(occurrence.hash_status).toBe("verified");
   expect(occurrence.artifact_id).not.toBeNull();
   return occurrence;
@@ -74,6 +72,8 @@ const directoryIdForChildren = (
         },
         "Artifact",
       ),
+      // Virtual listings take their own identity domain (#8551).
+      content_state: "virtual",
     },
     "Artifact",
   )}`;

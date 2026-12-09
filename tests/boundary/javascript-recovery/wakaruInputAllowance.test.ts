@@ -12,15 +12,9 @@ vi.mock(
       await importOriginal<
         typeof import("../../../src/javascript/recovery/WakaruCommand.js")
       >();
-    return {
-      ...actual,
-      resolveWakaruCommand: async () => ({
-        command: "/unused/wakaru",
-        limiter: "/unused/prlimit",
-        sha256: "a".repeat(64),
-        bytes: 1,
-      }),
-    };
+    const { unusedWakaruCommand } =
+      await import("../../fixtures/javascript-recovery/unusedWakaruCommand.js");
+    return { ...actual, resolveWakaruCommand: unusedWakaruCommand };
   },
 );
 

@@ -3,16 +3,15 @@ import { join } from "node:path";
 
 import { afterEach, expect, it as test, vi } from "vitest";
 
+import { createDeferred } from "../../../fixtures/binarySession.js";
 import { spawnOwnedProviderProcess } from "../../../../src/process/ProviderProcess.js";
 import { run, session } from "./kunaSessionFixture.js";
 
 const reading = vi.hoisted(() => ({
   asm: "",
-  c: "",
   held: false,
   gate: undefined as Promise<void> | undefined,
-  missing: 0,
-  onMissing: undefined as (() => void) | undefined,
+  onSpanClosed: undefined as (() => void) | undefined,
 }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -20,60 +19,47 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return {
     ...actual,
     open: async (...args: Parameters<typeof actual.open>) => {
-      try {
-        const handle = await actual.open(...args);
-        if (String(args[0]) !== reading.asm || reading.held) return handle;
-        return new Proxy(handle, {
-          get(target, key) {
-            if (key === "read")
-              return async (...readArgs: unknown[]) => {
-                const result: unknown = await Reflect.apply(
-                  target.read,
-                  target,
-                  readArgs,
-                );
-                reading.held = true;
-                await reading.gate;
-                return result;
-              };
-            const value: unknown = Reflect.get(target, key, target);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-        });
-      } catch (cause: unknown) {
-        if (String(args[0]) === reading.c) {
-          reading.missing += 1;
-          if (reading.missing === 2) reading.onMissing?.();
-        }
-        throw cause;
-      }
+      const handle = await actual.open(...args);
+      if (String(args[0]) !== reading.asm || reading.held) return handle;
+      return new Proxy(handle, {
+        get(target, key) {
+          if (key === "close")
+            return async () => {
+              await target.close();
+              reading.onSpanClosed?.();
+            };
+          if (key === "read")
+            return async (...readArgs: unknown[]) => {
+              const result: unknown = await Reflect.apply(
+                target.read,
+                target,
+                readArgs,
+              );
+              reading.held = true;
+              await reading.gate;
+              return result;
+            };
+          const value: unknown = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
     },
   };
 });
 
 afterEach(() => {
   reading.asm = "";
-  reading.c = "";
   reading.held = false;
   reading.gate = undefined;
-  reading.missing = 0;
-  reading.onMissing = undefined;
+  reading.onSpanClosed = undefined;
 });
-
-const barrier = () => {
-  let release = () => {};
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { promise, release };
-};
 
 test.skipIf(process.platform === "win32")(
   "retries the whole dossier when another read loses its project",
   async () => {
-    const assembly = barrier();
-    const rebuild = barrier();
-    const missing = barrier();
+    const assembly = createDeferred<void>();
+    const rebuild = createDeferred<void>();
+    const closed = createDeferred<void>();
     let exports = 0;
     const { cacheRoot, open } = await session(
       "rea-kuna-reader-eviction-",
@@ -92,9 +78,8 @@ test.skipIf(process.platform === "win32")(
       const [key] = await readdir(join(cacheRoot, "projects"));
       const project = join(cacheRoot, "projects", key ?? "");
       reading.asm = join(project, "project", "program.asm");
-      reading.c = join(project, "project", "program.c");
       reading.gate = assembly.promise;
-      reading.onMissing = missing.release;
+      reading.onSpanClosed = closed.resolve;
       dossier = run(client, "analyze_function", { procedure: "main" });
       await expect.poll(() => reading.held).toBe(true);
       await rename(project, join(cacheRoot, "trash", "evicted-elsewhere"));
@@ -106,11 +91,11 @@ test.skipIf(process.platform === "win32")(
         source: { kind: "single-function" },
       });
       await expect.poll(() => exports).toBe(2);
-      assembly.release();
-      // The fixed reader attempts the missing C before retrying the entire
-      // report. The old reader instead completes with a single-function source.
-      await Promise.race([dossier, missing.promise]);
-      rebuild.release();
+      assembly.resolve();
+      // Release the rebuild after the evicted span relinquishes its descriptor.
+      // Detection may happen through descriptor state or the missing path.
+      await Promise.race([dossier, closed.promise]);
+      rebuild.resolve();
       const result = await dossier;
       expect(result.rawResult).toMatchObject({
         source: {
@@ -123,8 +108,8 @@ test.skipIf(process.platform === "win32")(
         assembly: ["main:  ; 0x1000", "  00001000: c3     RET"],
       });
     } finally {
-      assembly.release();
-      rebuild.release();
+      assembly.resolve();
+      rebuild.resolve();
       await dossier?.catch(() => undefined);
       expect(await client.close()).toEqual({ ok: true, value: null });
     }

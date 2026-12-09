@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { promisify } from "node:util";
 
 import { WebSocketServer } from "ws";
 
@@ -55,9 +56,16 @@ export async function startBrowserVerifierSite() {
       response.once("close", () => clearTimeout(timer));
       return;
     }
+    if (request.url === "/screenshot-viewport") {
+      response.setHeader("content-type", "text/html");
+      response.end(
+        `<!doctype html><html style="overflow:hidden"><body style="margin:0;background:#eee"><div style="position:absolute;top:650px;left:0;width:200px;height:50px;background:#c00"></div></body></html>`,
+      );
+      return;
+    }
     if (request.url === "/screenshot-noise") {
       response.setHeader("content-type", "text/html");
-      response.end(`<!doctype html><html><body style="margin:0"><canvas width="2048" height="1536"></canvas><script>
+      response.end(`<!doctype html><html><body style="margin:0"><canvas style="display:block" width="2048" height="1536"></canvas><script>
         const context = document.querySelector('canvas').getContext('2d');
         const image = context.createImageData(2048, 1536);
         let state = 0x6d2b79f5;
@@ -197,11 +205,7 @@ export async function startBrowserVerifierSite() {
     async close() {
       for (const client of webSockets.clients) client.terminate();
       await new Promise((resolve) => webSockets.close(resolve));
-      const serverClosed = new Promise((resolve, reject) =>
-        server.close((error) =>
-          error === undefined ? resolve() : reject(error),
-        ),
-      );
+      const serverClosed = promisify(server.close).call(server);
       server.closeAllConnections();
       await serverClosed;
     },

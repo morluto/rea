@@ -7,3 +7,17 @@ export const deeplyNestedXmlPlist = (depth: number): string =>
   "<string>x</string>" +
   "</dict>".repeat(depth) +
   "\n</plist>\n";
+
+/** Follow the fixture's nested dictionary chain to its leaf. */
+export const deepestDictionaryValue = (value: unknown): unknown => {
+  let cursor = value;
+  while (
+    cursor !== null &&
+    typeof cursor === "object" &&
+    !Array.isArray(cursor) &&
+    "k" in cursor
+  ) {
+    cursor = (cursor as Record<string, unknown>).k;
+  }
+  return cursor;
+};

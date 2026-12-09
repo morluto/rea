@@ -1,3 +1,4 @@
+import { strictUtf8Decoder } from "../../../domain/strictUtf8.js";
 import { err, ok, type Result } from "../../../domain/result.js";
 import type { ProtobufBudget } from "./ProtobufWire.js";
 
@@ -7,7 +8,11 @@ interface TrailerFacts {
 }
 
 type TrailerFailure = TrailerFacts & {
-  readonly kind: "invalid-utf8" | "invalid-name" | "invalid-value";
+  readonly kind:
+    | "invalid-utf8-value"
+    | "invalid-name"
+    | "invalid-value"
+    | "invalid-boundary";
   readonly reason: string;
 };
 
@@ -16,45 +21,112 @@ export const parseGrpcWebTrailers = (
   bytes: Uint8Array,
   budget: ProtobufBudget,
 ): Result<TrailerFacts, TrailerFailure> => {
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", {
-      fatal: true,
-      ignoreBOM: true,
-    }).decode(bytes);
-  } catch (cause) {
-    if (!(cause instanceof TypeError)) throw cause;
-    return err({
-      kind: "invalid-utf8",
-      reason: "gRPC-web trailer header block is not valid UTF-8",
-      trailers: [],
-      examined_bytes: 0,
-    });
-  }
-  // The whole UTF-8 block has been examined even when field validation stops.
-  const facts: TrailerFacts = { trailers: [], examined_bytes: bytes.length };
-  for (const line of text.split("\r\n")) {
-    if (line === "") continue;
-    const colon = line.indexOf(":");
+  let decoder = strictUtf8Decoder("preserve");
+  const trailers: TrailerFacts["trailers"] = [];
+  const failure = (
+    kind: TrailerFailure["kind"],
+    reason: string,
+    examinedBytes: number,
+  ) => err({ trailers, examined_bytes: examinedBytes, kind, reason });
+  const invalidName = (examinedBytes: number) =>
+    failure(
+      "invalid-name",
+      "gRPC-web trailer header names must be lower-case HTTP field names",
+      examinedBytes,
+    );
+  let sawOpaqueValue = false;
+  for (let start = 0; start <= bytes.length;) {
+    let end = start;
+    while (
+      end + 1 < bytes.length &&
+      !(bytes[end] === 13 && bytes[end + 1] === 10)
+    )
+      end += 1;
+    const hasSeparator = end + 1 < bytes.length;
+    const lineEnd = hasSeparator ? end : bytes.length;
+    const lineExaminedBytes = hasSeparator ? end + 2 : lineEnd;
+    if (lineEnd === start) {
+      if (!hasSeparator) break;
+      if (lineExaminedBytes < bytes.length)
+        return failure(
+          "invalid-boundary",
+          "gRPC-web trailer block has bytes after a blank line",
+          lineExaminedBytes,
+        );
+      break;
+    }
+    let colon = start;
+    while (colon < lineEnd && bytes[colon] !== 58) colon += 1;
+    if (colon === start || colon === lineEnd)
+      return invalidName(lineExaminedBytes);
     // Unlike ordinary HTTP/1 headers, in-body gRPC-Web names must be lower-case.
-    if (colon <= 0 || !/^[!#$%&'*+.^_`|~0-9a-z-]+$/.test(line.slice(0, colon)))
-      return err({
-        ...facts,
-        kind: "invalid-name",
-        reason:
-          "gRPC-web trailer header names must be lower-case HTTP field names",
-      });
-    const value = line.slice(colon + 1).replace(/^[ \t]+/, "");
+    for (let index = start; index < colon; index += 1) {
+      if (!isTrailerNameByte(bytes[index]!))
+        return invalidName(lineExaminedBytes);
+    }
+    const name = Buffer.from(
+      bytes.buffer,
+      bytes.byteOffset + start,
+      colon - start,
+    ).toString("latin1");
+    let valueStart = colon + 1;
+    while (
+      valueStart < lineEnd &&
+      (bytes[valueStart] === 9 || bytes[valueStart] === 32)
+    )
+      valueStart += 1;
     // RFC 9110 permits HTAB but excludes other C0 controls and DEL.
-    if (/[\u0000-\u0008\u000a-\u001f\u007f]/u.test(value))
-      return err({
-        ...facts,
-        kind: "invalid-value",
-        reason:
+    for (let index = valueStart; index < lineEnd; index += 1) {
+      const byte = bytes[index]!;
+      if (byte <= 8 || (byte >= 10 && byte <= 31) || byte === 127)
+        return failure(
+          "invalid-value",
           "gRPC-web trailer field value contains a forbidden control character",
-      });
+          lineExaminedBytes,
+        );
+    }
+    // RFC 9110 section 5.5: a field value excludes surrounding whitespace.
+    let valueEnd = lineEnd;
+    while (
+      valueEnd > valueStart &&
+      (bytes[valueEnd - 1] === 9 || bytes[valueEnd - 1] === 32)
+    )
+      valueEnd -= 1;
+    let value: string;
+    try {
+      value = decoder.decode(bytes.subarray(valueStart, valueEnd));
+    } catch (cause) {
+      if (!(cause instanceof TypeError)) throw cause;
+      decoder = strictUtf8Decoder("preserve");
+      sawOpaqueValue = true;
+      if (!hasSeparator) break;
+      start = end + 2;
+      continue;
+    }
     budget.charge(512);
-    facts.trailers.push({ name: line.slice(0, colon), value });
+    trailers.push({ name, value });
+    if (!hasSeparator) break;
+    start = end + 2;
   }
-  return ok(facts);
+  return sawOpaqueValue
+    ? failure(
+        "invalid-utf8-value",
+        "gRPC-web trailer field contains opaque non-UTF-8 bytes; that field was omitted",
+        bytes.length,
+      )
+    : ok({ trailers, examined_bytes: bytes.length });
 };
+
+const isTrailerNameByte = (byte: number): boolean =>
+  (byte >= 97 && byte <= 122) ||
+  (byte >= 48 && byte <= 57) ||
+  byte === 33 ||
+  (byte >= 35 && byte <= 39) ||
+  byte === 42 ||
+  byte === 43 ||
+  (byte >= 45 && byte <= 46) ||
+  byte === 94 ||
+  byte === 95 ||
+  byte === 96 ||
+  byte === 124 ||
+  byte === 126;

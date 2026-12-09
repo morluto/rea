@@ -1,7 +1,7 @@
-import {
-  canonicalExportShapeValue,
-  digestExportShapeValue,
-} from "./javascriptExportShapeComparisonIdentity.js";
+import { addToMapSet } from "../addToMapSet.js";
+import { appendToMapList } from "../appendToMapList.js";
+import { canonicalJson } from "../comparisonSemantics.js";
+import { digestCanonicalValue } from "../canonicalDigest.js";
 import type {
   JavaScriptExportShapeComparisonChange,
   JavaScriptExportShapeComparisonResult,
@@ -14,9 +14,14 @@ import type {
   RetainedJavaScriptExportShapes,
 } from "./javascriptExportShapeSelection.js";
 
-type Primitive = string | number | boolean | null;
 type Shape = RetainedJavaScriptExportShapes["shapes"][number];
-type Field = Shape["fields"][number];
+type Field =
+  | Shape["fields"][number]
+  | {
+      readonly state: "container";
+      readonly path: string;
+      readonly presence: "present";
+    };
 type SelectorResult = JavaScriptExportShapeComparisonResult["left"];
 type ValueAvailability = JavaScriptExportShapeComparisonChange["left"];
 type PropertyPresence =
@@ -54,21 +59,13 @@ export const pairJavaScriptExportShapeVariants = (
   const rightTargets = new Map<number, Set<number>>();
   for (const [key, leftOccurrence] of leftKeys) {
     const rightOccurrence = rightKeys.get(key);
-    if (
-      leftOccurrence.indexes.length !== 1 ||
-      rightOccurrence?.indexes.length !== 1
-    )
-      continue;
-    const leftIndex = leftOccurrence.indexes[0];
-    const rightIndex = rightOccurrence.indexes[0];
-    if (leftIndex === undefined || rightIndex === undefined) continue;
+    if (leftOccurrence === null || rightOccurrence == null) continue;
+    const leftIndex = leftOccurrence.index;
+    const rightIndex = rightOccurrence.index;
     const edgeKey = `${String(leftIndex)}:${String(rightIndex)}`;
-    edges.set(edgeKey, [
-      ...(edges.get(edgeKey) ?? []),
-      leftOccurrence.discriminant,
-    ]);
-    addTarget(leftTargets, leftIndex, rightIndex);
-    addTarget(rightTargets, rightIndex, leftIndex);
+    appendToMapList(edges, edgeKey, leftOccurrence.discriminant);
+    addToMapSet(leftTargets, leftIndex, rightIndex);
+    addToMapSet(rightTargets, rightIndex, leftIndex);
   }
   const pairs = reciprocalPairs(leftTargets, rightTargets, edges);
   const pairedLeft = new Set(pairs.map(({ leftIndex }) => leftIndex));
@@ -97,9 +94,19 @@ export const buildJavaScriptExportShapeChanges = (
     input.leftSelection.selection.status !== "selected" ||
     input.rightSelection.selection.status !== "selected"
   )
-    return [selectionUnknownChange(input)];
+    return unknownExportChanges(
+      selectionAvailability(input.leftSelection.selection, "left"),
+      selectionAvailability(input.rightSelection.selection, "right"),
+      input.evidenceLinks,
+      "Both selectors must resolve one exact export with trusted static return shapes before comparison.",
+    );
   if (input.leftShapes.length === 0 && input.rightShapes.length === 0)
-    return [emptyShapeUnknownChange(input)];
+    return unknownExportChanges(
+      emptyShapeAvailability(input.leftShapes, "left"),
+      emptyShapeAvailability(input.rightShapes, "right"),
+      input.evidenceLinks,
+      "At least one selected export has no retained direct return shape.",
+    );
   const paired = input.pairing.pairs.flatMap((pair) => {
     const left = input.leftShapes[pair.leftIndex];
     const right = input.rightShapes[pair.rightIndex];
@@ -107,19 +114,16 @@ export const buildJavaScriptExportShapeChanges = (
       ? []
       : diffPair(left, right, pair.discriminant, input.evidenceLinks);
   });
-  const unpairedLeft = input.pairing.unpairedLeft.flatMap((index) => {
-    const shape = input.leftShapes[index];
-    return shape === undefined
-      ? []
-      : [unpairedChange("left", shape, input.evidenceLinks)];
-  });
-  const unpairedRight = input.pairing.unpairedRight.flatMap((index) => {
-    const shape = input.rightShapes[index];
-    return shape === undefined
-      ? []
-      : [unpairedChange("right", shape, input.evidenceLinks)];
-  });
-  return [...paired, ...unpairedLeft, ...unpairedRight];
+  for (const [side, indexes, shapes] of [
+    ["left", input.pairing.unpairedLeft, input.leftShapes],
+    ["right", input.pairing.unpairedRight, input.rightShapes],
+  ] as const)
+    indexes.forEach((index) => {
+      const shape = shapes[index];
+      if (shape !== undefined)
+        paired.push(unpairedChange(side, shape, input.evidenceLinks));
+    });
+  return paired;
 };
 
 /** List observed property names per retained variant, including unknown values. */
@@ -157,7 +161,7 @@ const inventoryFor = (
   source_range: shape.source_range,
   properties: uniqueSorted([
     ...shape.fields
-      .filter((field) => fieldPresence(shape, field, field.path) === "present")
+      .filter((field) => field.presence === "present")
       .map(({ path }) => path),
     ...shape.property_coverage.map(({ path }) => path),
   ]).filter((path) => path !== ""),
@@ -174,33 +178,29 @@ export const hasPartialJavaScriptExportPropertyCoverage = (
   shapes.some(
     (shape) =>
       shape.property_coverage.some(({ status }) => status === "partial") ||
-      shape.fields.some(
-        (field) =>
-          fieldPresence(shape, field, field.path) === "unknown-coverage",
-      ),
+      shape.fields.some((field) => field.presence === "unknown-coverage"),
   );
 
 interface DiscriminantOccurrence {
   readonly discriminant: Discriminant;
-  readonly indexes: number[];
+  readonly index: number;
 }
 
 const discriminantOccurrences = (
   shapes: readonly Shape[],
-): Map<string, DiscriminantOccurrence> => {
-  const output = new Map<string, DiscriminantOccurrence>();
+): Map<string, DiscriminantOccurrence | null> => {
+  const output = new Map<string, DiscriminantOccurrence | null>();
   shapes.forEach((shape, index) => {
     for (const field of shape.fields) {
-      if (fieldPresence(shape, field, field.path) !== "present") continue;
-      const value = literalValue(field);
-      if (!value.found) continue;
-      const discriminant = { path: field.path, value: value.value };
-      const key = canonicalExportShapeValue(discriminant);
-      const current = output.get(key);
-      output.set(key, {
+      if (field.presence !== "present") continue;
+      if (field.state !== "literal") continue;
+      const discriminant = { path: field.path, value: field.value };
+      const key = canonicalJson(
         discriminant,
-        indexes: [...(current?.indexes ?? []), index],
-      });
+        "JavaScript export shape comparison",
+      );
+      // A repeated discriminant remains ambiguous, even within one variant.
+      output.set(key, output.has(key) ? null : { discriminant, index });
     }
   });
   return output;
@@ -233,16 +233,6 @@ const reciprocalPairs = (
   );
 };
 
-const addTarget = (
-  map: Map<number, Set<number>>,
-  source: number,
-  target: number,
-): void => {
-  const values = map.get(source) ?? new Set<number>();
-  values.add(target);
-  map.set(source, values);
-};
-
 const indexesNotIn = (
   shapes: readonly Shape[],
   paired: ReadonlySet<number>,
@@ -254,45 +244,29 @@ const compareDiscriminants = (
   right: Discriminant,
 ): number =>
   compareUnicodeCodePoints(
-    canonicalExportShapeValue(left),
-    canonicalExportShapeValue(right),
+    canonicalJson(left, "JavaScript export shape comparison"),
+    canonicalJson(right, "JavaScript export shape comparison"),
   );
 
-const selectionUnknownChange = (
-  input: ChangeBuildInput,
-): JavaScriptExportShapeComparisonChange =>
+const unknownExportChanges = (
+  left: ValueAvailability,
+  right: ValueAvailability,
+  evidenceLinks: [string, string],
+  limitation: string,
+): JavaScriptExportShapeComparisonChange[] => [
   changeWithId({
     status: "unknown",
     path: "",
     discriminant: null,
     presence: UNKNOWN_COVERAGE_PRESENCE,
-    left: selectionAvailability(input.leftSelection.selection, "left"),
-    right: selectionAvailability(input.rightSelection.selection, "right"),
+    left,
+    right,
     left_source_range: null,
     right_source_range: null,
-    evidence_links: input.evidenceLinks,
-    limitations: [
-      "Both selectors must resolve one exact export with trusted static return shapes before comparison.",
-    ],
-  });
-
-const emptyShapeUnknownChange = (
-  input: ChangeBuildInput,
-): JavaScriptExportShapeComparisonChange =>
-  changeWithId({
-    status: "unknown",
-    path: "",
-    discriminant: null,
-    presence: UNKNOWN_COVERAGE_PRESENCE,
-    left: emptyShapeAvailability(input.leftShapes, "left"),
-    right: emptyShapeAvailability(input.rightShapes, "right"),
-    left_source_range: null,
-    right_source_range: null,
-    evidence_links: input.evidenceLinks,
-    limitations: [
-      "At least one selected export has no retained direct return shape.",
-    ],
-  });
+    evidence_links: evidenceLinks,
+    limitations: [limitation],
+  }),
+];
 
 const diffPair = (
   left: Shape,
@@ -300,24 +274,28 @@ const diffPair = (
   discriminant: Discriminant,
   evidenceLinks: [string, string],
 ): JavaScriptExportShapeComparisonChange[] => {
-  const leftFields = new Map(left.fields.map((field) => [field.path, field]));
-  const rightFields = new Map(right.fields.map((field) => [field.path, field]));
+  const leftFields = new Map<string, Field>();
+  for (const field of left.fields)
+    if (!leftFields.has(field.path)) leftFields.set(field.path, field);
+  const rightFields = new Map<string, Field>();
+  for (const field of right.fields)
+    if (!rightFields.has(field.path)) rightFields.set(field.path, field);
+  const leftCoverage = new Map<string, Shape["property_coverage"][number]>();
+  for (const entry of left.property_coverage)
+    if (!leftCoverage.has(entry.path)) leftCoverage.set(entry.path, entry);
+  const rightCoverage = new Map<string, Shape["property_coverage"][number]>();
+  for (const entry of right.property_coverage)
+    if (!rightCoverage.has(entry.path)) rightCoverage.set(entry.path, entry);
   const paths = uniqueSorted([
     ...leftFields.keys(),
     ...rightFields.keys(),
-    ...left.property_coverage.map(({ path }) => path),
-    ...right.property_coverage.map(({ path }) => path),
+    ...leftCoverage.keys(),
+    ...rightCoverage.keys(),
   ]);
   return paths.flatMap((path) => {
-    const leftField = fieldAtPath(left, leftFields, path);
-    const rightField = fieldAtPath(right, rightFields, path);
-    const status = fieldChangeStatus({
-      leftShape: left,
-      rightShape: right,
-      path,
-      leftField,
-      rightField,
-    });
+    const leftObservation = fieldObservation(leftFields, leftCoverage, path);
+    const rightObservation = fieldObservation(rightFields, rightCoverage, path);
+    const status = fieldChangeStatus(leftObservation, rightObservation);
     if (status === null) return [];
     return [
       changeWithId({
@@ -325,11 +303,11 @@ const diffPair = (
         path,
         discriminant,
         presence: {
-          left: fieldPresence(left, leftField, path),
-          right: fieldPresence(right, rightField, path),
+          left: leftObservation.presence,
+          right: rightObservation.presence,
         },
-        left: fieldAvailability(leftField),
-        right: fieldAvailability(rightField),
+        left: fieldAvailability(leftObservation),
+        right: fieldAvailability(rightObservation),
         left_source_range: left.source_range,
         right_source_range: right.source_range,
         evidence_links: evidenceLinks,
@@ -345,50 +323,38 @@ const diffPair = (
 };
 
 const fieldAtPath = (
-  shape: Shape,
   fields: ReadonlyMap<string, Field>,
+  coverageByPath: ReadonlyMap<string, Shape["property_coverage"][number]>,
   path: string,
 ): Field | undefined => {
   const field = fields.get(path);
   if (field !== undefined) return field;
-  if (!shape.property_coverage.some((coverage) => coverage.path === path))
-    return undefined;
+  if (!coverageByPath.has(path)) return undefined;
   return {
     path,
     presence: "present",
-    state: "unknown",
-    value: null,
-    reason:
-      "A static container is retained at this path, but no primitive field value is projected.",
+    state: "container",
   };
 };
 
-interface FieldChangeInput {
-  readonly leftShape: Shape;
-  readonly rightShape: Shape;
-  readonly path: string;
-  readonly leftField: Field | undefined;
-  readonly rightField: Field | undefined;
-}
+const fieldObservation = (
+  fields: ReadonlyMap<string, Field>,
+  coverageByPath: ReadonlyMap<string, Shape["property_coverage"][number]>,
+  path: string,
+) => {
+  const field = fieldAtPath(fields, coverageByPath, path);
+  return {
+    field,
+    presence: fieldPresence(fields, coverageByPath, field, path),
+  };
+};
 
-const fieldChangeStatus = ({
-  leftShape,
-  rightShape,
-  path,
-  leftField,
-  rightField,
-}: FieldChangeInput):
-  | JavaScriptExportShapeComparisonChange["status"]
-  | null => {
-  const leftPresence = fieldPresence(leftShape, leftField, path);
-  const rightPresence = fieldPresence(rightShape, rightField, path);
-  if (
-    leftField !== undefined &&
-    rightField !== undefined &&
-    canonicalExportShapeValue(leftField) ===
-      canonicalExportShapeValue(rightField)
-  )
-    return null;
+type FieldObservation = ReturnType<typeof fieldObservation>;
+
+const fieldChangeStatus = (
+  { presence: leftPresence, field: leftField }: FieldObservation,
+  { presence: rightPresence, field: rightField }: FieldObservation,
+): JavaScriptExportShapeComparisonChange["status"] | null => {
   if (leftPresence === "absent" && rightPresence === "absent") return null;
   if (
     leftPresence === "unknown-coverage" ||
@@ -397,8 +363,15 @@ const fieldChangeStatus = ({
     return "unknown";
   if (leftPresence === "absent") return "added";
   if (rightPresence === "absent") return "removed";
+  if (leftField?.state === "unknown" || rightField?.state === "unknown")
+    return "unknown";
   if (leftField !== undefined && rightField !== undefined) {
-    return leftField.state === "unknown" || rightField.state === "unknown"
+    if (
+      canonicalJson(leftField, "JavaScript export shape comparison") ===
+      canonicalJson(rightField, "JavaScript export shape comparison")
+    )
+      return null;
+    return leftField.state === "container" || rightField.state === "container"
       ? "unknown"
       : "changed";
   }
@@ -406,21 +379,26 @@ const fieldChangeStatus = ({
 };
 
 const fieldPresence = (
-  shape: Shape,
+  fields: ReadonlyMap<string, Field>,
+  coverageByPath: ReadonlyMap<string, Shape["property_coverage"][number]>,
   field: Field | undefined,
   path: string,
 ): PropertyPresence => {
   if (field !== undefined) return field.presence;
-  return propertyCoverageComplete(shape, parentPointer(path))
-    ? "absent"
-    : "unknown-coverage";
+  for (
+    let parent = parentPointer(path);
+    parent !== null;
+    parent = parentPointer(parent)
+  ) {
+    const coverage = coverageByPath.get(parent);
+    if (coverage?.status === "complete") return "absent";
+    const ancestor = fields.get(parent);
+    if (ancestor !== undefined)
+      return ancestor.presence === "absent" ? "absent" : "unknown-coverage";
+    if (coverage !== undefined) return "unknown-coverage";
+  }
+  return "unknown-coverage";
 };
-
-const propertyCoverageComplete = (shape: Shape, path: string | null): boolean =>
-  path !== null &&
-  shape.property_coverage.some(
-    (coverage) => coverage.path === path && coverage.status === "complete",
-  );
 
 const parentPointer = (path: string): string | null => {
   if (path === "") return null;
@@ -428,7 +406,16 @@ const parentPointer = (path: string): string | null => {
   return separator < 0 ? null : path.slice(0, separator);
 };
 
-const fieldAvailability = (field: Field | undefined): ValueAvailability => {
+const fieldAvailability = ({
+  field,
+  presence,
+}: FieldObservation): ValueAvailability => {
+  if (field === undefined && presence === "unknown-coverage")
+    return {
+      availability: "unknown",
+      reason:
+        "Property presence is not established by the retained parent coverage.",
+    };
   if (field === undefined || field.presence === "absent")
     return { availability: "absent" };
   if (field.state === "unknown")
@@ -436,15 +423,15 @@ const fieldAvailability = (field: Field | undefined): ValueAvailability => {
       availability: "unknown",
       reason: field.reason ?? "Static field value is unknown.",
     };
+  if (field.state === "container")
+    return {
+      availability: "unknown",
+      reason:
+        "A static container is retained at this path, but no primitive field value is projected.",
+    };
   if (field.state === "union")
-    return { availability: "union", values: primitiveArray(field.value) };
-  const literal = literalValue(field);
-  return literal.found
-    ? { availability: "literal", value: literal.value }
-    : {
-        availability: "unknown",
-        reason: "Static literal field failed its projection boundary.",
-      };
+    return { availability: "union", values: field.value };
+  return { availability: "literal", value: field.value };
 };
 
 const selectionAvailability = (
@@ -452,7 +439,10 @@ const selectionAvailability = (
   side: "left" | "right",
 ): ValueAvailability => ({
   availability: "unknown",
-  reason: `${capitalize(side)} export selection is ${selection.status}.`,
+  reason:
+    selection.status === "selected"
+      ? `${capitalize(side)} export is selected; the counterpart selection is unavailable for comparison.`
+      : `${capitalize(side)} export selection is ${selection.status}.`,
 });
 
 const emptyShapeAvailability = (
@@ -502,26 +492,8 @@ const changeWithId = (
   semantic: Omit<JavaScriptExportShapeComparisonChange, "change_id">,
 ): JavaScriptExportShapeComparisonChange => ({
   ...semantic,
-  change_id: `jesc_change_${digestExportShapeValue(semantic)}`,
+  change_id: `jesc_change_${digestCanonicalValue(semantic, "JavaScript export shape comparison")}`,
 });
-
-const literalValue = (
-  field: Field,
-):
-  | { readonly found: true; readonly value: Primitive }
-  | { readonly found: false } =>
-  field.state === "literal" && isPrimitive(field.value)
-    ? { found: true, value: field.value }
-    : { found: false };
-
-const primitiveArray = (value: unknown): Primitive[] =>
-  Array.isArray(value) ? value.filter(isPrimitive) : [];
-
-const isPrimitive = (value: unknown): value is Primitive =>
-  value === null ||
-  typeof value === "string" ||
-  typeof value === "number" ||
-  typeof value === "boolean";
 
 const capitalize = (value: string): string =>
   `${value.slice(0, 1).toUpperCase()}${value.slice(1)}`;

@@ -1,10 +1,11 @@
-import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
+import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
+import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
+import type { VerifierCommandExitError } from "../../../scripts/lib/verify-commands.mjs";
 import { xcodeIbtoolAvailable } from "../../fixtures/ibtool.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { decodeNibArchive } from "../../../src/artifacts/apple/NibArchive.js";
@@ -19,9 +20,38 @@ import {
 } from "../../fixtures/interfaceBuilderMalformedUid.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-const compile = promisify(execFile);
+const compileNib = async (xib: string, nib: string): Promise<void> => {
+  const commands = await createVerifierCommands();
+  onTestFinished(() => commands.close());
+  await withVerifierCleanup(async () => {
+    try {
+      await commands.exec(
+        "/usr/bin/xcrun",
+        ["ibtool", "--errors", "--warnings", "--compile", nib, xib],
+        { timeout: 90_000 },
+      );
+    } catch (cause: unknown) {
+      // ibtool writes its structured diagnostic plist to stdout.
+      if (cause instanceof Error && cause.name === "VerifierCommandExitError") {
+        const { stdout } = (cause as VerifierCommandExitError).snapshot;
+        if (stdout.text.length > 0)
+          throw new Error(
+            `${cause.message.trimEnd()}\n${stdout.text.trimEnd()}`,
+            {
+              cause,
+            },
+          );
+      }
+      throw cause;
+    }
+  }, [() => commands.close()]);
+};
 
-const compileNestedViews = async (depth: number, withWindow = false) => {
+const compileNestedViews = async (
+  depth: number,
+  withWindow = false,
+  withTextField = false,
+) => {
   const root = await createTestTempDirectory("rea-nib-hierarchy-");
   const bundle = join(root, "Fixture.app");
   const resources = join(bundle, "Contents", "Resources");
@@ -38,6 +68,11 @@ const compileNestedViews = async (depth: number, withWindow = false) => {
     ).join("") + "</subviews></view>".repeat(depth);
   const xib = join(root, "Nested.xib");
   let xibSource = source.replace("</subviews>", `${nested}</subviews>`);
+  if (withTextField)
+    xibSource = xibSource.replace(
+      "</subviews>",
+      `<textField id="text"><rect key="frame" x="20" y="60" width="120" height="22"/><textFieldCell key="cell" title="Sample" id="text-cell"><font key="font" metaFont="system"/></textFieldCell></textField></subviews>`,
+    );
   if (withWindow)
     xibSource = xibSource
       .replace(
@@ -47,20 +82,22 @@ const compileNestedViews = async (depth: number, withWindow = false) => {
       .replace("</view>\n  </objects>", "</view></window>\n  </objects>");
   await writeFile(xib, xibSource);
   const nib = join(resources, "Main.nib");
-  await compile("/usr/bin/xcrun", [
-    "ibtool",
-    "--errors",
-    "--warnings",
-    "--compile",
-    nib,
-    xib,
-  ]);
+  await compileNib(xib, nib);
   return { bundle, archive: decodeNibArchive(await readFile(nib)) };
 };
 
 describe.skipIf(!xcodeIbtoolAvailable)(
   "native compiled NIB view hierarchy",
   () => {
+    it("includes ibtool stdout when compilation fails", async () => {
+      const root = await createTestTempDirectory("rea-nib-invalid-source-");
+      const xib = join(root, "Broken.xib");
+      await writeFile(xib, "<document><objects><invalid");
+      await expect(compileNib(xib, join(root, "Broken.nib"))).rejects.toThrow(
+        "com.apple.ibtool.errors",
+      );
+    });
+
     it.each([4, 40])(
       "recovers every serialized superview link for %i nested views",
       async (depth) => {
@@ -142,6 +179,31 @@ describe.skipIf(!xcodeIbtoolAvailable)(
       ).toBe(true);
       expect(result.documents[0]?.hierarchy_complete).toBe(true);
       expect(result.graph.truncated).toBe(false);
+    });
+
+    it("does not treat a compiled text field cell as an unplaced view", async () => {
+      const { bundle, archive } = await compileNestedViews(0, true, true);
+      const text = archive.objects.find(
+        ({ class_name }) => class_name === "NSTextField",
+      );
+      const cell = archive.objects.find(
+        ({ class_name }) => class_name === "NSTextFieldCell",
+      );
+      expect(text).toBeDefined();
+      expect(cell).toBeDefined();
+      expect(cell?.values.NSControlView).toEqual({ $nib_object_ref: text?.id });
+      const result = await analyzeInterfaceBuilderBundle({
+        bundlePath: bundle,
+        targetSha256: "e".repeat(64),
+      });
+      expect(result.documents[0]?.hierarchy_complete).toBe(true);
+      expect(result.graph.truncated).toBe(false);
+      expect(result.graph.coverage).toContainEqual(
+        expect.objectContaining({
+          facet: "hierarchy:Contents/Resources/Main.nib",
+          status: "complete",
+        }),
+      );
     });
 
     it("reports partial coverage for a native hierarchy beyond the projection depth bound", async () => {

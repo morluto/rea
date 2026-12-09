@@ -1,9 +1,21 @@
+import { createFakeJdk } from "../../fixtures/android/jadxJavaHome.js";
+import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
+import { AnalysisSettings } from "../../../src/application/AnalysisSettings.js";
+import { JadxProvider } from "../../../src/android/JadxProvider.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
-import { createInspectionResources } from "../../fixtures/inspectionResources.js";
-import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { createTestArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
+import {
+  chmod,
+  mkdir,
+  readFile,
+  realpath,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it as test, onTestFinished } from "vitest";
+import { expect, it as test, onTestFinished, vi } from "vitest";
 
 import {
   inspectJadxAvailability as inspectAvailability,
@@ -11,21 +23,23 @@ import {
   validateJadxConfiguration,
 } from "../../../src/android/JadxConfiguration.js";
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
+import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import {
+  LinuxOwnedProcessPrerequisiteError,
+  systemProcessOwnershipHost,
+} from "../../../src/process/ProcessOwnershipObservation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { writeJadxJarInventory } from "../../fixtures/android/jadxJar.js";
 
-const inspectionOwner = () => {
-  const resources = createInspectionResources();
-  onTestFinished(() => resources.close());
-  return resources.owner;
-};
 const inspectJadxAvailability = (
   environment: Parameters<typeof inspectAvailability>[0],
   signal?: AbortSignal,
 ) =>
   inspectAvailability(environment, {
-    resourceOwner: inspectionOwner(),
+    host: HOST_PLATFORM,
+    resourceOwner: createTestArtifactResourceScope().forCloseOwners(),
     signal,
   });
 
@@ -38,12 +52,35 @@ const resolveConfiguration = async (
   const configuration = await resolveJadxConfigurationInputs(
     environment,
     operation,
+    HOST_PLATFORM,
   );
   await validateJadxConfiguration(configuration, environment, operation, {
-    resourceOwner: inspectionOwner(),
+    resourceOwner: createTestArtifactResourceScope().forCloseOwners(),
   });
   return configuration;
 };
+
+it("uses the JDK selected through a symlink parent traversal", async () => {
+  const root = await createTestTempDirectory("rea-jadx-java-traversal-");
+  const intended = join(root, "selected");
+  await mkdir(join(intended, "child"), { recursive: true });
+  const javaHome = await createFakeJdk(intended);
+  await symlink(
+    await createFakeJdk(root, { compiler: false }),
+    join(root, "fake-jdk"),
+  );
+  await symlink(join(intended, "child"), join(root, "alias"));
+  const selectedHome = `${root}/alias/../fake-jdk`;
+  expect(await realpath(selectedHome)).toBe(await realpath(javaHome));
+  const jar = join(root, "jadx.jar");
+  await writeJadxJarInventory(jar);
+  await expect(
+    resolveConfiguration(
+      { REA_JADX_MCP_JAR: jar, JAVA_HOME: selectedHome },
+      "inspect_android_package",
+    ),
+  ).resolves.toMatchObject({ java: `${selectedHome}/bin/java` });
+});
 
 it("rejects malformed or unrelated engine archives with JAR-specific recovery", async () => {
   const root = await createTestTempDirectory("rea-jadx-invalid-jar-");
@@ -190,7 +227,7 @@ it("distinguishes a runnable JRE from a missing Java executable", async () => {
   const root = await createTestTempDirectory("rea-jadx-runtime-");
   const jar = join(root, "jadx-headless-mcp.jar");
   await writeJadxJarInventory(jar);
-  const jreHome = await createFakeJdk(root, false);
+  const jreHome = await createFakeJdk(root, { compiler: false });
   await expect(
     resolveConfiguration(
       { REA_JADX_MCP_JAR: jar, JAVA_HOME: jreHome },
@@ -216,12 +253,10 @@ it("distinguishes a runnable JRE from a missing Java executable", async () => {
   expect(availability).toMatchObject({
     status: "unavailable",
     code: "runtime_missing",
-    reason: expect.stringContaining("spawn java ENOENT"),
+    reason: expect.stringContaining("Cannot find an executable java"),
     diagnostics: {
       java_executable: "java",
-      phase: "module-inspection",
-      exit_code: null,
-      process_error_code: "ENOENT",
+      phase: "path-lookup",
     },
   });
 });
@@ -249,7 +284,8 @@ it("preserves exact Java probe output and marks max-buffer capture as truncated"
   );
   expect(failure).toBeInstanceOf(AnalysisCapabilityUnavailableError);
   if (!(failure instanceof AnalysisCapabilityUnavailableError)) return;
-  expect(failure.reason).toContain("exceeded the 1 MiB output budget");
+  expect(failure.reason).toContain("1048576-byte");
+  expect(failure.reason).toContain("no runtime override");
   expect(failure.reason).not.toContain("Select a full JDK");
   expect(failure.capturedOutput).toMatchObject({
     stdout: expect.stringMatching(/^x/u),
@@ -327,13 +363,11 @@ it("cancels an in-flight Java readiness probe", async () => {
   );
   try {
     await expect
-      .poll(
-        () =>
-          readFile(marker, "utf8").then(
-            () => true,
-            () => false,
-          ),
-        { timeout: 10_000 },
+      .poll(() =>
+        readFile(marker, "utf8").then(
+          () => true,
+          () => false,
+        ),
       )
       .toBe(true);
     controller.abort();
@@ -359,7 +393,7 @@ it("reports a killed Java probe as unresolved instead of missing runtime", async
   expect(availability).toMatchObject({
     status: "unavailable",
     code: "version_unresolved",
-    reason: expect.stringContaining("within 10 seconds"),
+    reason: expect.stringContaining("10000 ms"),
     diagnostics: {
       java_executable: java,
       failure: "probe_terminated",
@@ -367,6 +401,7 @@ it("reports a killed Java probe as unresolved instead of missing runtime", async
       deadline_ms: 10_000,
     },
   });
+  expect(availability.reason).toContain("no runtime override");
   expect(availability.reason).not.toContain("Select a full JDK");
 });
 
@@ -384,21 +419,21 @@ const createHangingJdk = async (root: string) => {
   return { javaHome, java, marker };
 };
 
-const createFakeJdk = async (
-  root: string,
-  compiler = true,
-): Promise<string> => {
-  const javaHome = join(root, compiler ? "fake-jdk" : "fake-jre");
-  const bin = join(javaHome, "bin");
-  const java = join(bin, "java");
-  await mkdir(bin, { recursive: true });
-  await writeFile(
-    java,
-    `#!/bin/sh\nprintf 'java.base@21${compiler ? "\\njdk.compiler@21" : ""}\\n'\n`,
+test("keeps the JAR repair on an unconfigured analysis error", async () => {
+  const failure = await resolveJadxConfigurationInputs(
+    {},
+    "inspect_android_package",
+    HOST_PLATFORM,
+  ).catch((cause: unknown) => cause);
+  expect(failure).toBeInstanceOf(AnalysisCapabilityUnavailableError);
+  const projected = projectAnalysisError(failure as AnalysisError);
+  // The observation and the repair stay separate fields.
+  expect(projected.message).toContain("REA_JADX_MCP_JAR is not set.");
+  expect(projected.remediation.action).toContain(
+    "set REA_JADX_MCP_JAR to its absolute path",
   );
-  await chmod(java, 0o700);
-  return javaHome;
-};
+  expect(projected.remediation.action).not.toBe("REA_JADX_MCP_JAR is not set.");
+});
 
 it("tags unavailable diagnostics with the boundary failure kind", async () => {
   const availability = await inspectJadxAvailability({});
@@ -478,7 +513,9 @@ const check = setInterval(() => {
   }
 }, 10);
 const watchdog = setTimeout(() => { process.exitCode = 99; clearInterval(check); }, 10000);
-fs.writeFileSync(ready, String(process.pid));
+// The test polls for this path; publish only the complete PID by renaming.
+fs.writeFileSync(ready + ".pending", String(process.pid));
+fs.renameSync(ready + ".pending", ready);
 `,
   );
   await chmod(java, 0o700);
@@ -496,26 +533,17 @@ fs.writeFileSync(ready, String(process.pid));
       () => false,
     );
   let pid: number | undefined;
-  const absent = () => {
-    if (pid === undefined) return true;
-    try {
-      process.kill(pid, 0);
-      return false;
-    } catch (cause: unknown) {
-      if (cause instanceof Error && "code" in cause && cause.code === "ESRCH")
-        return true;
-      throw cause;
-    }
-  };
+  const absent = async () =>
+    pid === undefined ? true : processHasStopped(pid);
   try {
     await expect.poll(() => fileExists(ready)).toBe(true);
     pid = Number(await readFile(ready, "utf8"));
     caller.abort({ caller: "readiness cancellation" });
     const outcome = await pending;
     expect(outcome).toMatchObject({ error: { cause: caller.signal.reason } });
-    // A zero-signal observation is conservative under PID reuse and never
-    // grants cleanup authority; only the fixture's release file requests exit.
-    expect(absent()).toBe(true);
+    // Process observation never grants cleanup authority; only the fixture's
+    // release file requests exit.
+    expect(await absent()).toBe(true);
   } finally {
     caller.abort();
     await writeFile(release, "release");
@@ -546,5 +574,92 @@ it.each([
     });
     if (reason instanceof ProviderCleanupError)
       expect(reason.cleanupIncomplete).toBe(true);
+  },
+);
+
+it("reports the runtime JADX repair and restores invalid launch availability on reset", async () => {
+  const root = await createTestTempDirectory("rea-jadx-runtime-availability-");
+  const jar = join(root, "jadx-headless-mcp.jar");
+  const javaHome = await createFakeJdk(root);
+  await writeJadxJarInventory(jar);
+  const environment = {
+    REA_JADX_MCP_JAR: jar,
+    JAVA_HOME: javaHome,
+    REA_JADX_OPERATION_TIMEOUT_MS: "0",
+  };
+  const settings = new AnalysisSettings(environment);
+  const provider = new JadxProvider(environment, undefined, settings.read);
+  try {
+    const unavailable = {
+      status: "unavailable",
+      code: "open_options_invalid",
+      diagnostics: { failure_kind: "operation_timeout" },
+    };
+    await expect(
+      settings.run(() => provider.inspectAvailability()),
+    ).resolves.toMatchObject(unavailable);
+    expect(
+      settings.update({
+        changes: [
+          { setting: "jadx.operation_timeout_ms", action: "set", value: 42000 },
+        ],
+      }).ok,
+    ).toBe(true);
+    await expect(
+      settings.run(() => provider.inspectAvailability()),
+    ).resolves.toMatchObject({
+      status: "available",
+      diagnostics: { operation_timeout_ms: 42000 },
+    });
+    expect(
+      settings.update({
+        changes: [{ setting: "jadx.operation_timeout_ms", action: "reset" }],
+      }).ok,
+    ).toBe(true);
+    await expect(
+      settings.run(() => provider.inspectAvailability()),
+    ).resolves.toMatchObject(unavailable);
+  } finally {
+    await provider.close();
+  }
+});
+
+it.each(["ENOENT", "EACCES"])(
+  "reports ps %s as JADX unavailability, not a probe failure",
+  async (code) => {
+    const root = await createTestTempDirectory("rea-jadx-ps-prerequisite-");
+    const jar = join(root, "jadx-headless-mcp.jar");
+    const javaHome = await createFakeJdk(root);
+    await writeJadxJarInventory(jar);
+    const environment = { REA_JADX_MCP_JAR: jar, JAVA_HOME: javaHome };
+    await expect(inspectJadxAvailability(environment)).resolves.toMatchObject({
+      status: "available",
+    });
+
+    vi.spyOn(systemProcessOwnershipHost, "prepare").mockImplementation(
+      async () => {
+        throw new LinuxOwnedProcessPrerequisiteError(
+          new Error(`spawn ps ${code}`),
+          { missing: code === "ENOENT", systemCode: code },
+        );
+      },
+    );
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+
+    await expect(inspectJadxAvailability(environment)).resolves.toMatchObject({
+      status: "unavailable",
+      code: "runtime_unavailable",
+      reason: expect.stringContaining(`spawn ps ${code}`) as unknown,
+      diagnostics: { stage: "ownership_preparation", system_code: code },
+    });
+    await expect(
+      resolveConfiguration(environment, "inspect_android_package"),
+    ).rejects.toMatchObject({
+      _tag: "AnalysisCapabilityUnavailableError",
+      providerId: "process-ownership",
+      reason: expect.stringContaining(`spawn ps ${code}`) as unknown,
+    });
   },
 );

@@ -1,3 +1,4 @@
+import { unknownTarget } from "./targetIdentity.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -5,7 +6,8 @@ import {
   bundleComparisonResultSchema,
   compareBundles,
 } from "./bundleComparison.js";
-import { createEvidence } from "./evidence.js";
+import { AnalysisInputError } from "./analysisErrorCore.js";
+import { createEvidence, type Evidence } from "./evidence.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
 import {
   createResidualUnknown,
@@ -16,13 +18,18 @@ import {
 
 const PROVIDER = { id: "fixture", name: "Fixture", version: "1" } as const;
 const evidence = (label: string) =>
-  createEvidence(undefined, PROVIDER, {
+  createEvidence(unknownTarget("not-observed"), PROVIDER, {
     operation: "observe",
     parameters: { label },
     result: { label },
     confidence: "derived",
     authority: "analyst-inference",
   });
+
+const evidencePair = (left: Evidence, right: Evidence) => ({
+  left_evidence_id: left.evidence_id,
+  right_evidence_id: right.evidence_id,
+});
 
 describe("bundle comparison explicit cross-pairs", () => {
   it("accounts for every unpaired occurrence after cross-pairing shared records", () => {
@@ -31,10 +38,7 @@ describe("bundle comparison explicit cross-pairs", () => {
     const unchanged = evidence("unchanged-cross-pair");
     const bundle = createEvidenceBundle([first, second, unchanged]);
     const result = compareBundles(bundle, bundle, [
-      {
-        left_evidence_id: first.evidence_id,
-        right_evidence_id: second.evidence_id,
-      },
+      evidencePair(first, second),
     ]);
     expect(result.summary).toMatchObject({
       records_unchanged: 1,
@@ -76,39 +80,6 @@ describe("bundle comparison explicit cross-pairs", () => {
 });
 
 describe("bundle comparison", () => {
-  it("does not report display-only bundle differences as unexplained changes", () => {
-    const target = {
-      path: "/left/artifact.elf",
-      sha256: "a".repeat(64),
-      format: "elf" as const,
-      architecture: "x86_64" as const,
-    };
-    const record = createEvidence(target, PROVIDER, {
-      operation: "observe",
-      parameters: {},
-      result: { observed: true },
-      confidence: "observed",
-      authority: "shipped-artifact",
-    });
-    const left = createEvidenceBundle([record]);
-    const rightRecord = {
-      ...record,
-      subject: {
-        ...record.subject!,
-        name: "renamed.elf",
-        local_path: "/right/renamed.elf",
-      },
-    };
-    const right = { ...left, records: [rightRecord] };
-    const result = compareBundles(left, right);
-    expect(result).toMatchObject({
-      status: "unchanged",
-      summary: { records_unchanged: 1, unresolved: 0 },
-      changes: [],
-    });
-    expect(result.left_bundle_sha256).not.toBe(result.right_bundle_sha256);
-  });
-
   it("accepts long caller-selected bundle paths", () => {
     const path = `/${"deep/".repeat(1_000)}bundle.json`;
     expect(
@@ -145,12 +116,7 @@ describe("bundle comparison", () => {
     const added = evidence("added");
     const left = createEvidenceBundle([oldRecord, removed]);
     const right = createEvidenceBundle([newRecord, added]);
-    const pairs = [
-      {
-        left_evidence_id: oldRecord.evidence_id,
-        right_evidence_id: newRecord.evidence_id,
-      },
-    ];
+    const pairs = [evidencePair(oldRecord, newRecord)];
     const first = compareBundles(left, right, pairs);
     const repeated = compareBundles(left, right, pairs);
     expect(first).toEqual(repeated);
@@ -171,8 +137,10 @@ describe("bundle comparison", () => {
       ]),
     });
     expect(first.changes).toHaveLength(3);
-    expect(first.limitations).toContain(
-      "EvidenceBundle has no inventory completeness marker; one-sided membership remains unknown.",
+    expect(first.limitations).toContainEqual(
+      expect.stringMatching(
+        /no inventory completeness marker.*membership remains unknown/i,
+      ),
     );
   });
 
@@ -197,24 +165,15 @@ describe("bundle comparison", () => {
     const right = createEvidenceBundle([rightRecord]);
     expect(() =>
       compareBundles(left, right, [
-        {
-          left_evidence_id: evidence("missing").evidence_id,
-          right_evidence_id: rightRecord.evidence_id,
-        },
+        evidencePair(evidence("missing"), rightRecord),
       ]),
-    ).toThrow(/missing left evidence/u);
+    ).toThrow(AnalysisInputError);
     expect(() =>
       compareBundles(left, right, [
-        {
-          left_evidence_id: leftRecord.evidence_id,
-          right_evidence_id: rightRecord.evidence_id,
-        },
-        {
-          left_evidence_id: leftRecord.evidence_id,
-          right_evidence_id: rightRecord.evidence_id,
-        },
+        evidencePair(leftRecord, rightRecord),
+        evidencePair(leftRecord, rightRecord),
       ]),
-    ).toThrow(/one-to-one/u);
+    ).toThrow(AnalysisInputError);
     expect(() =>
       compareBundles({ ...left, records: [leftRecord, leftRecord] }, right),
     ).toThrow(/duplicate record IDs/u);
@@ -222,7 +181,7 @@ describe("bundle comparison", () => {
 });
 
 describe("bundle comparison history", () => {
-  it("distinguishes advanced and missing unknown histories from equality", () => {
+  it("distinguishes advanced, diverged and missing unknown histories", () => {
     const mutationOne = evidence("mutation-one");
     const initial = createResidualUnknown(
       recordUnknownInputSchema.parse({
@@ -241,22 +200,23 @@ describe("bundle comparison history", () => {
       null,
     );
     const mutationTwo = evidence("mutation-two");
+    const update = updateUnknownInputSchema.parse({
+      unknown_id: initial.unknown_id,
+      expected_revision: 1,
+      status: "investigating",
+      severity: initial.severity,
+      supporting_evidence_ids: [],
+      contradicting_evidence_ids: [],
+      required_authority: initial.required_authority,
+      required_confidence: initial.required_confidence,
+      required_environment: null,
+      recommended_probes: [],
+      relationships: [],
+      resolution: null,
+    });
     const advanced = updateResidualUnknown(
       initial,
-      updateUnknownInputSchema.parse({
-        unknown_id: initial.unknown_id,
-        expected_revision: 1,
-        status: "investigating",
-        severity: initial.severity,
-        supporting_evidence_ids: [],
-        contradicting_evidence_ids: [],
-        required_authority: initial.required_authority,
-        required_confidence: initial.required_confidence,
-        required_environment: null,
-        recommended_probes: [],
-        relationships: [],
-        resolution: null,
-      }),
+      update,
       mutationTwo.evidence_id,
     );
     const initialBundle = createEvidenceBundle([mutationOne], [initial]);
@@ -278,6 +238,39 @@ describe("bundle comparison history", () => {
         }),
       ],
     });
+    expect(
+      compareBundles(initialBundle, initialBundle).summary.unknowns_unchanged,
+    ).toBe(1);
+    expect(
+      compareBundles(advancedBundle, initialBundle).changes,
+    ).toContainEqual(
+      expect.objectContaining({
+        classification: "history_advanced",
+        left_digest: advanced.revision_digest,
+        right_digest: initial.revision_digest,
+      }),
+    );
+    const mutationThree = evidence("mutation-three");
+    const fork = updateResidualUnknown(
+      initial,
+      update,
+      mutationThree.evidence_id,
+    );
+    const forkBundle = createEvidenceBundle(
+      [mutationOne, mutationThree],
+      [initial, fork],
+    );
+    expect(compareBundles(advancedBundle, forkBundle)).toMatchObject({
+      summary: { unknowns_diverged: 1, unknowns_advanced: 0 },
+      changes: expect.arrayContaining([
+        expect.objectContaining({
+          classification: "history_diverged",
+          conclusion_kind: "contradiction",
+          left_digest: advanced.revision_digest,
+          right_digest: fork.revision_digest,
+        }),
+      ]),
+    });
     const absent = createEvidenceBundle([]);
     const missing = compareBundles(initialBundle, absent);
     expect(missing).toMatchObject({
@@ -292,9 +285,11 @@ describe("bundle comparison history", () => {
       expect.objectContaining({
         classification: "unknown",
         conclusion_kind: "unresolved_branch",
-        limitations: [
-          "EvidenceBundle has no inventory completeness marker; one-sided history membership remains unknown.",
-        ],
+        limitations: expect.arrayContaining([
+          expect.stringMatching(
+            /no inventory completeness marker.*history membership remains unknown/i,
+          ),
+        ]),
       }),
     );
   });

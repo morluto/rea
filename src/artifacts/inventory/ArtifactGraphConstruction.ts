@@ -1,19 +1,33 @@
-import { hasGodotPckHeader } from "../../domain/godotPckFormat.js";
+import {
+  appendToMapList,
+  groupByNonNullKey,
+} from "../../domain/appendToMapList.js";
+import { artifactFormatDescriptor } from "../artifactFormats.js";
+import {
+  isStandaloneArtifactFormat,
+  recognizeBoundedArtifactFormat,
+} from "../../domain/artifactFormatRecognition.js";
 import type { ArtifactClassificationEvidence } from "../ArtifactClassificationProbe.js";
-import { ArtifactReaderFailure } from "../ArtifactReader.js";
+import {
+  hasDestinationPath,
+  asarHeaderAdmissionFailure,
+} from "../../resources/index.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
 import { isJavaScriptSourcePath } from "../../domain/javascript/javascriptArtifactFiles.js";
 import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
-import {
-  hasBinaryPlistSignature,
-  hasXmlPlistSignature,
-} from "../../domain/apple/appleArchiveFormat.js";
+import type { DirectoryRootDigest } from "../../domain/directoryTreeDigest.js";
+import { hasBinaryPlistSignature } from "../../domain/apple/appleArchiveFormat.js";
 import {
   artifactEdgeId,
-  artifactIdForContent,
+  artifactIdForNode,
   occurrenceIdForLocation,
+  logicalPathNfc,
 } from "../../domain/artifactIdentity.js";
-import type { ArtifactEntry } from "../ArtifactReader.js";
+import type {
+  ArtifactEntry,
+  ArtifactReader,
+  ArtifactReaderTraversal,
+} from "../../resources/index.js";
 import type {
   ArtifactCommand,
   ArtifactEdge,
@@ -21,54 +35,24 @@ import type {
   ArtifactOccurrence,
 } from "../../domain/artifactGraph.js";
 import {
-  hasZipSignature,
-  isZipPackageFormat,
   zipPackageFormatForPath,
   type ZipPackageFormat,
 } from "../../domain/zipPackageFormat.js";
+import { hasDosMzMagic, parseMzHeaderEvidence } from "../../domain/dosMz.js";
+import { classifyFatContainerEvidence } from "../../domain/apple/machoContainer.js";
 import {
-  observeMzWindowsHeader,
-  parseDosMzHeader,
-} from "../../domain/dosMz.js";
-import {
-  classifyFatContainerIdentity,
-  readFatContainerHeader,
-  readMachoHeaderPrefixFacts,
-} from "../../domain/apple/machoContainer.js";
+  parsePeRecordFacts,
+  parsePeRecordStructure,
+  readNativeHeaderFormat,
+} from "../../domain/binaryTarget.js";
 
-/** Mutable internal occurrence used until root-bound IDs are known. */
-export interface MutableOccurrence {
-  occurrence_id: string;
-  artifact_id: string | null;
-  parent_occurrence_id: string | null;
-  logical_path: string;
-  entry_kind: ArtifactOccurrence["entry_kind"];
-  artifact_kind: ArtifactOccurrence["artifact_kind"];
-  artifact_format: ArtifactOccurrence["artifact_format"];
-  declared_size: number | null;
-  compressed_size: number | null;
-  executable: boolean;
-  encrypted: boolean;
-  hash_status: ArtifactOccurrence["hash_status"];
-  source_location: ArtifactOccurrence["source_location"];
-  declared_integrity?: NonNullable<ArtifactOccurrence["declared_integrity"]>;
-  format_metadata?: NonNullable<ArtifactOccurrence["format_metadata"]>;
-  limitations: string[];
-}
-
-/** Index every occurrence by canonical logical path without choosing an owner. */
-export const indexOccurrencesByPath = (
-  occurrences: readonly MutableOccurrence[],
-): ReadonlyMap<string, readonly MutableOccurrence[]> => {
-  const byPath = new Map<string, MutableOccurrence[]>();
-  for (const occurrence of occurrences) {
-    const matches = byPath.get(occurrence.logical_path);
-    if (matches === undefined)
-      byPath.set(occurrence.logical_path, [occurrence]);
-    else matches.push(occurrence);
-  }
-  return byPath;
-};
+/** Index destination paths without mixing in declaration query names or choosing an owner. */
+export const indexDestinationOccurrencesByPath = (
+  occurrences: readonly ArtifactOccurrence[],
+): ReadonlyMap<string, readonly ArtifactOccurrence[]> =>
+  groupByNonNullKey(occurrences, (occurrence) =>
+    hasDestinationPath(occurrence.entry_kind) ? occurrence.logical_path : null,
+  );
 
 /**
  * Create an occurrence before its bytes are read. A container suffix is not a
@@ -79,19 +63,25 @@ export const createOccurrence = (
   entry: ArtifactEntry,
   path: string,
   parent: string | null,
-  duplicateOrdinal = 0,
-): MutableOccurrence => {
+  options: {
+    readonly duplicateOrdinal?: number;
+    readonly sourceFormat?: ArtifactReader["format"];
+  } = {},
+): ArtifactOccurrence => {
+  const duplicateOrdinal = options.duplicateOrdinal ?? 0;
   const role =
-    entry.kind === "directory"
-      ? {
-          kind: path.toLowerCase().endsWith(".framework")
-            ? ("framework" as const)
-            : ("container" as const),
-          format: "directory" as const,
-        }
-      : containerSuffixFamily(path) === undefined
-        ? classifyArtifactPath(path)
-        : ({ kind: "unknown", format: "unknown" } as const);
+    entry.kind === "metadata"
+      ? { kind: "package-metadata" as const, format: "unknown" as const }
+      : entry.kind === "directory"
+        ? {
+            kind: path.toLowerCase().endsWith(".framework")
+              ? ("framework" as const)
+              : ("container" as const),
+            format: "directory" as const,
+          }
+        : containerSuffixFamily(path) === undefined
+          ? classifyArtifactPath(path)
+          : ({ kind: "unknown", format: "unknown" } as const);
   return {
     occurrence_id: `occ_${digestCanonicalValue(
       duplicateOrdinal === 0
@@ -102,6 +92,10 @@ export const createOccurrence = (
     artifact_id: null,
     parent_occurrence_id: parent,
     logical_path: path,
+    ...(entry.sourcePath !== undefined ||
+    entry.path !== logicalPathNfc(entry.path)
+      ? { source_path: entry.sourcePath ?? entry.path }
+      : {}),
     entry_kind: entry.kind,
     artifact_kind: role.kind,
     artifact_format: role.format,
@@ -109,13 +103,20 @@ export const createOccurrence = (
     compressed_size: entry.compressedSize,
     executable: entry.executable,
     encrypted: entry.encrypted,
+    ...(entry.unpacked ||
+    (options.sourceFormat === "asar" && entry.kind === "file")
+      ? { unpacked: entry.unpacked }
+      : {}),
     hash_status: entry.encrypted ? "unavailable" : "not-hashed",
     source_location:
       entry.encrypted ||
       entry.byteOffset === null ||
       entry.declaredSize === null
         ? null
-        : { offset: entry.byteOffset, length: entry.declaredSize },
+        : {
+            offset: entry.byteOffset,
+            length: entry.byteLength ?? entry.declaredSize,
+          },
     limitations: [...entry.limitations],
     ...(entry.declaredIntegrity === null
       ? {}
@@ -123,12 +124,15 @@ export const createOccurrence = (
     ...(entry.formatMetadata === undefined
       ? {}
       : { format_metadata: { ...entry.formatMetadata } }),
+    ...(entry.linkTarget === undefined
+      ? {}
+      : { link_target: { ...entry.linkTarget } }),
   };
 };
 
 /** Record that an unread member's container suffix was not checked against bytes. */
 export const noteUnreadContainerSuffix = (
-  occurrence: MutableOccurrence,
+  occurrence: ArtifactOccurrence,
 ): void => {
   if (occurrence.entry_kind === "directory") return;
   const family = containerSuffixFamily(occurrence.logical_path);
@@ -147,7 +151,7 @@ const containerSuffixFamily = (
 
 /** Compare exact child names independently of host locale and traversal order. */
 export const materializeDirectoryNodes = (
-  occurrences: MutableOccurrence[],
+  occurrences: ArtifactOccurrence[],
   nodes: Map<string, ArtifactNode>,
 ): void => {
   const directories = occurrences
@@ -158,13 +162,14 @@ export const materializeDirectoryNodes = (
     .sort(
       (left, right) => depth(right.logical_path) - depth(left.logical_path),
     );
-  const childrenByParent = new Map<string, MutableOccurrence[]>();
+  const childrenByParent = new Map<string, ArtifactOccurrence[]>();
   for (const occurrence of occurrences) {
     if (occurrence.parent_occurrence_id === null) continue;
-    const children = childrenByParent.get(occurrence.parent_occurrence_id);
-    if (children === undefined)
-      childrenByParent.set(occurrence.parent_occurrence_id, [occurrence]);
-    else children.push(occurrence);
+    appendToMapList(
+      childrenByParent,
+      occurrence.parent_occurrence_id,
+      occurrence,
+    );
   }
   for (const directory of directories) {
     const children = (childrenByParent.get(directory.occurrence_id) ?? [])
@@ -179,6 +184,7 @@ export const materializeDirectoryNodes = (
       sha256: digestCanonicalValue({ kind: "directory", children }, "Artifact"),
       size: 0,
       format: "directory",
+      architecture: null,
       contentState: "virtual",
     });
     nodes.set(node.artifact_id, node);
@@ -188,17 +194,24 @@ export const materializeDirectoryNodes = (
 };
 
 export const createRootNode = (input: {
-  readonly digest: {
-    readonly sha256: string;
-    readonly bytes: number;
-    readonly prefix: Buffer;
-    readonly fatSliceHeaders?: ArtifactClassificationEvidence["fatSliceHeaders"];
-  } | null;
-  readonly occurrences: readonly MutableOccurrence[];
+  readonly digest:
+    | ({
+        readonly sha256: string;
+        readonly bytes: number;
+      } & ArtifactClassificationEvidence)
+    | null;
+  readonly occurrences: readonly ArtifactOccurrence[];
+  /** A directory root's tree digest, which names it when complete. */
+  readonly treeDigest?: DirectoryRootDigest | undefined;
 }): ArtifactNode =>
   createArtifactNode({
     sha256:
       input.digest?.sha256 ??
+      (input.treeDigest?.status === "complete"
+        ? input.treeDigest.sha256
+        : undefined) ??
+      // A partial walk has no tree identity. This listing commitment keeps
+      // the graph addressable, and the inventory reports the digest partial.
       digestCanonicalValue(
         {
           kind: "directory-root",
@@ -214,14 +227,9 @@ export const createRootNode = (input: {
         "Artifact",
       ),
     size: input.digest?.bytes ?? 0,
-    format:
-      input.digest === null
-        ? "directory"
-        : classifyArtifactBytes(
-            input.digest.prefix,
-            input.digest.bytes,
-            input.digest.fatSliceHeaders,
-          ),
+    ...(input.digest === null
+      ? { format: "directory" as const, architecture: null }
+      : classifyArtifactHeader(input.digest, input.digest.bytes)),
     contentState: "materialized",
   });
 
@@ -229,14 +237,18 @@ export const createArtifactNode = (input: {
   readonly sha256: string;
   readonly size: number;
   readonly format: ArtifactNode["format"];
+  readonly architecture: ArtifactNode["architecture"];
   readonly contentState: ArtifactNode["content_state"];
 }): ArtifactNode => ({
-  artifact_id: artifactIdForContent(input.sha256),
+  artifact_id: artifactIdForNode({
+    sha256: input.sha256,
+    content_state: input.contentState,
+  }),
   format: input.format,
   sha256: input.sha256,
   size: input.size,
   media_type: null,
-  architecture: null,
+  architecture: input.architecture,
   content_state: input.contentState,
   limitations: [],
 });
@@ -250,7 +262,7 @@ export const rootOccurrenceFor = (
     readonly path: string;
     readonly formatMetadata?: ArtifactOccurrence["format_metadata"];
   },
-): MutableOccurrence => ({
+): ArtifactOccurrence => ({
   occurrence_id: occurrenceIdForLocation({
     rootArtifactId: node.artifact_id,
     logicalPath: ".",
@@ -261,9 +273,7 @@ export const rootOccurrenceFor = (
   logical_path: ".",
   entry_kind: metadata.format === "directory" ? "directory" : "file",
   artifact_kind:
-    metadata.format === "directory" ||
-    isZipPackageFormat(metadata.format) ||
-    ["asar", "godot-pck", "dmg", "pkg"].includes(metadata.format)
+    artifactFormatDescriptor(metadata.format)?.occurrenceContainer === true
       ? "container"
       : artifactRoleForFormat(metadata.path, metadata.format).kind,
   artifact_format: metadata.format,
@@ -271,7 +281,9 @@ export const rootOccurrenceFor = (
   compressed_size: null,
   executable: metadata.executable,
   encrypted:
-    metadata.formatMetadata?.kind === "godot-pck" &&
+    (metadata.formatMetadata?.kind === "godot-pck" ||
+      metadata.formatMetadata?.kind === "unityfs" ||
+      metadata.formatMetadata?.kind === "wxapkg") &&
     metadata.formatMetadata.directory_status === "encrypted",
   hash_status: "verified",
   source_location: null,
@@ -283,7 +295,7 @@ export const rootOccurrenceFor = (
 
 export const rekeyOccurrences = (
   rootArtifactId: string,
-  occurrences: MutableOccurrence[],
+  occurrences: ArtifactOccurrence[],
 ): void => {
   const replacements = new Map<string, string>();
   const ordinalByPath = new Map<string, number>();
@@ -312,24 +324,32 @@ export const rekeyOccurrences = (
 
 export const createArtifactEdges = (
   rootArtifactId: string,
-  occurrences: MutableOccurrence[],
+  occurrences: ArtifactOccurrence[],
+  traversalStatus: ArtifactReaderTraversal["status"],
   producer?: ArtifactCommand,
 ): { readonly edges: ArtifactEdge[]; readonly limitations: string[] } => {
   const byId = new Map(occurrences.map((item) => [item.occurrence_id, item]));
-  const byPath = indexOccurrencesByPath(occurrences);
+  const byPath = indexDestinationOccurrencesByPath(occurrences);
   const edges: ArtifactEdge[] = [];
   const limitations: string[] = [];
   for (const occurrence of occurrences) {
+    let relationshipComplete =
+      occurrence.logical_path === "." ||
+      (occurrence.parent_occurrence_id !== null &&
+        occurrence.artifact_id !== null);
     // Use the occurrence's own classification: a directory named `x.map` is
     // a container, not a source map of its sibling.
     const isSourceMap = occurrence.artifact_kind === "source-map";
-    const sourcePath = isSourceMap
-      ? occurrence.logical_path.slice(0, -".map".length)
-      : undefined;
+    const sourcePath =
+      isSourceMap && occurrence.logical_path !== "."
+        ? occurrence.logical_path.slice(0, -".map".length)
+        : undefined;
     const sourceCandidates =
       sourcePath === undefined ? [] : (byPath.get(sourcePath) ?? []);
     const mappedSource =
-      sourceCandidates.length === 1 && sourceCandidates[0]?.artifact_id !== null
+      sourceCandidates.length === 1 &&
+      sourceCandidates[0]?.entry_kind === "file" &&
+      sourceCandidates[0].artifact_id !== null
         ? sourceCandidates[0]
         : undefined;
     if (sourcePath !== undefined) {
@@ -339,17 +359,24 @@ export const createArtifactEdges = (
               occurrence: `Source-map target is unknown because multiple occurrences share ${JSON.stringify(sourcePath)}.`,
               coverage: `Source-map relationships are unknown because multiple occurrences share ${JSON.stringify(sourcePath)}.`,
             }
-          : sourceCandidates.length === 1 && mappedSource === undefined
+          : sourceCandidates.length === 1 &&
+              sourceCandidates[0]?.entry_kind === "file" &&
+              mappedSource === undefined
             ? {
                 occurrence: `Source-map target identity is unknown because the matching occurrence at ${JSON.stringify(sourcePath)} has no content identity.`,
                 coverage: `Source-map relationships are unknown because the matching occurrence at ${JSON.stringify(sourcePath)} has no content identity.`,
               }
             : undefined;
       if (unknownMapping !== undefined) {
+        relationshipComplete = false;
         occurrence.limitations.push(unknownMapping.occurrence);
         limitations.push(unknownMapping.coverage);
       }
+      if (traversalStatus === "unknown") relationshipComplete = false;
     }
+    occurrence.relationship_coverage = relationshipComplete
+      ? "complete"
+      : "unknown";
     if (
       occurrence.parent_occurrence_id === null ||
       occurrence.artifact_id === null
@@ -364,11 +391,14 @@ export const createArtifactEdges = (
       relation:
         occurrence.entry_kind === "slice"
           ? ("slice-of" as const)
-          : isSourceMap
-            ? mappedSource === undefined
-              ? ("contains" as const)
-              : ("maps-source" as const)
-            : relationFor(occurrence.logical_path),
+          : occurrence.format_metadata?.kind === "pyinstaller-entry" &&
+              occurrence.format_metadata.bytecode_header === "derived"
+            ? ("derived-from" as const)
+            : isSourceMap
+              ? mappedSource === undefined
+                ? ("contains" as const)
+                : ("maps-source" as const)
+              : relationFor(occurrence.logical_path),
       occurrence_id: occurrence.occurrence_id,
     };
     edges.push({
@@ -383,18 +413,20 @@ export const createArtifactEdges = (
 
 interface ArtifactParentIndex {
   readonly children: Map<string, ArtifactParentIndex>;
-  occurrences?: readonly MutableOccurrence[];
+  occurrences?: readonly ArtifactOccurrence[];
+}
+
+export interface ArtifactParentResolution {
+  readonly limitations: readonly string[];
+  readonly unknownParentOccurrences: ReadonlySet<ArtifactOccurrence>;
 }
 
 /** Resolve strict observed ancestors without rebuilding every path prefix. */
 export const resolveOccurrenceParents = (
-  occurrences: readonly MutableOccurrence[],
-  byPath: ReadonlyMap<string, readonly MutableOccurrence[]>,
+  occurrences: readonly ArtifactOccurrence[],
+  byPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
   expandedContainerIds: ReadonlySet<string>,
-): {
-  readonly limitations: readonly string[];
-  readonly unknownParentOccurrences: ReadonlySet<MutableOccurrence>;
-} => {
+): ArtifactParentResolution => {
   const root: ArtifactParentIndex = { children: new Map() };
   for (const matches of byPath.values()) {
     const parents = matches.filter(
@@ -426,11 +458,14 @@ export const resolveOccurrenceParents = (
     branch.occurrences = parents;
   }
   const limitations = new Set<string>();
-  const unknownParentOccurrences = new Set<MutableOccurrence>();
+  const unknownParentOccurrences = new Set<ArtifactOccurrence>();
   for (const occurrence of occurrences) {
+    // Query paths do not imply filesystem containment. The scanner records
+    // the declaring container for metadata instead.
+    if (occurrence.entry_kind === "metadata") continue;
     const path = occurrence.logical_path;
     let branch = root;
-    let parent: MutableOccurrence | undefined;
+    let parent: ArtifactOccurrence | undefined;
     let ambiguousParentPath: string | undefined;
     let prefix = "";
     // Walk parent segments only. Stop scanning the path once no observed
@@ -499,35 +534,40 @@ export const classifyArtifactPath = (
 export const classifyArtifactContent = (
   path: string,
   evidence: ArtifactClassificationEvidence,
-  fileSize = evidence.prefix.length,
+  fileSize: number,
 ): {
   readonly kind: ArtifactOccurrence["artifact_kind"];
   readonly format: ArtifactOccurrence["artifact_format"];
+  readonly contentFormat: ArtifactNode["format"];
+  readonly contentArchitecture: ArtifactNode["architecture"];
 } => {
-  const { prefix, asarHeader, fatSliceHeaders } = evidence;
-  const format = classifyArtifactBytes(prefix, fileSize, fatSliceHeaders);
+  const { prefix, asarHeader } = evidence;
+  const { format: contentFormat, architecture: contentArchitecture } =
+    classifyArtifactHeader(evidence, fileSize);
   const byPath = classifyArtifactPath(path);
+  let role: ReturnType<typeof classifyArtifactPath>;
   if (
-    format === "plist" &&
+    contentFormat === "plist" &&
     !hasBinaryPlistSignature(prefix) &&
     (["javascript", "source-map", "entitlements"].includes(byPath.kind) ||
       path.toLowerCase().endsWith(".asar"))
   )
-    return byPath;
-  if (
-    format === "file" &&
+    role = byPath;
+  else if (
+    contentFormat === "file" &&
     path.toLowerCase().endsWith(".asar") &&
     asarHeader.state !== "rejected"
   ) {
     if (asarHeader.state === "limit")
-      throw new ArtifactReaderFailure(
-        "limit",
-        "ASAR header exceeds the bounded classification or decode budget",
+      throw asarHeaderAdmissionFailure(
+        asarHeader.admission,
+        asarHeader.extents?.headerBytes,
       );
     if (asarHeader.state === "matched")
-      return { kind: "container", format: "asar" };
-  }
-  return artifactRoleForFormat(path, format);
+      role = { kind: "container", format: "asar" };
+    else role = artifactRoleForFormat(path, contentFormat);
+  } else role = artifactRoleForFormat(path, contentFormat);
+  return { ...role, contentFormat, contentArchitecture };
 };
 
 const artifactRoleForFormat = (
@@ -542,8 +582,12 @@ const artifactRoleForFormat = (
       kind: "container",
       format: zipPackageFormatForPath(path) ?? format,
     };
+  if (format === "uefi" || isStandaloneArtifactFormat(format))
+    return { kind: "resource", format };
   if (format === "plist") return { kind: "plist", format };
-  if (format === "godot-pck") return { kind: "container", format };
+  const descriptor = artifactFormatDescriptor(format);
+  if (descriptor?.roleContainer === true) return { kind: "container", format };
+  if (descriptor?.role !== undefined) return { kind: descriptor.role, format };
   return {
     kind: ["native-addon", "dynamic-library"].includes(byPath.kind)
       ? byPath.kind
@@ -554,73 +598,114 @@ const artifactRoleForFormat = (
 
 /** Classify storage bytes independently of path names, roles, and permissions. */
 export const classifyArtifactBytes = (
-  prefix: Buffer,
-  fileSize = prefix.length,
-  fatSliceHeaders?: ArtifactClassificationEvidence["fatSliceHeaders"],
-): ArtifactNode["format"] => {
-  if (hasZipSignature(prefix)) return "zip";
-  if (hasGodotPckHeader(prefix)) return "godot-pck";
-  if (hasBinaryPlistSignature(prefix)) return "plist";
-  if (hasXmlPlistSignature(prefix)) return "plist";
-  const fatFormat = classifyFatArtifact(prefix, fileSize, fatSliceHeaders);
-  if (fatFormat !== null) return fatFormat;
-  if (prefix.length >= 4) {
-    const magic = prefix.readUInt32BE(0);
-    if ([0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe].includes(magic))
-      return "mach-o";
-    if (prefix.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])))
-      return "elf";
-  }
-  if (prefix.length >= 2 && prefix[0] === 0x4d && prefix[1] === 0x5a) {
+  evidence: ArtifactClassificationEvidence,
+  fileSize: number,
+): ArtifactNode["format"] => classifyArtifactHeader(evidence, fileSize).format;
+
+/**
+ * The storage format and, for a thin native image, the CPU family its header
+ * names. Architecture is null when the header names a machine REA does not
+ * decode, and for containers such as universal Mach-O whose slices name
+ * their own.
+ */
+export const classifyArtifactHeader = (
+  evidence: ArtifactClassificationEvidence,
+  fileSize: number,
+): Pick<ArtifactNode, "format" | "architecture"> => {
+  const {
+    prefix,
+    suffix,
+    iso9660Descriptor,
+    mzWindowsHeaderSignature,
+    mzWindowsHeaderRecord,
+  } = evidence;
+  const only = (format: ArtifactNode["format"]) => ({
+    format,
+    architecture: null,
+  });
+  // A refused or incomplete claim stays a file instead of another container.
+  // The scan holds a bounded prefix, the trailer and the ISO 9660 descriptor
+  // signature, so it cannot locate an ESP flash partition table, and a flash
+  // dump is classified by its first image.
+  const recognized = recognizeBoundedArtifactFormat({
+    prefix,
+    fileSize,
+    suffix,
+    iso9660Descriptor,
+    xmlPlistSignature: evidence.xmlPlistSignature,
+    kubernetesAuditEvent: evidence.kubernetesAuditEvent,
+  });
+  if (recognized !== undefined) return only(recognized);
+  const fatFormat = classifyFatArtifact(evidence);
+  if (fatFormat !== null) return only(fatFormat);
+  // Admit ELF and thin Mach-O as target resolution does: a magic number
+  // whose header does not decode is not an executable REA can open.
+  const native = readNativeHeaderFormat(prefix, fileSize);
+  if (!native.ok) return only("unknown");
+  if (native.value !== null) return native.value;
+  if (hasDosMzMagic(prefix)) {
     if (
       !Number.isSafeInteger(fileSize) ||
       fileSize < prefix.length ||
       prefix.length < Math.min(fileSize, 64)
     )
-      return "unknown";
-    const windowsHeader = observeMzWindowsHeader(prefix, fileSize);
-    if (windowsHeader.state === "signature-needed") return "unknown";
+      return only("unknown");
+    const mzEvidence = parseMzHeaderEvidence(
+      prefix,
+      fileSize,
+      mzWindowsHeaderSignature,
+    );
+    const { windowsHeader } = mzEvidence;
+    if (windowsHeader.state === "signature-needed") return only("unknown");
+    if (windowsHeader.state === "candidate") return only("unknown");
     if (windowsHeader.state === "declared") {
       const windowsOffset = windowsHeader.offset;
-      if (
-        windowsHeader.signature === "PE" &&
-        windowsOffset >= 64 &&
-        windowsOffset <= prefix.length - 4
-      )
-        return "pe";
-      return "unknown";
+      if (windowsHeader.signature === "PE" && windowsOffset >= 64) {
+        const inline =
+          windowsOffset < prefix.length
+            ? prefix.subarray(windowsOffset)
+            : undefined;
+        const observed =
+          mzWindowsHeaderRecord?.offset === windowsOffset
+            ? mzWindowsHeaderRecord.bytes
+            : undefined;
+        const record =
+          (observed?.length ?? 0) > (inline?.length ?? 0) ? observed : inline;
+        const structure =
+          record === undefined ? undefined : parsePeRecordStructure(record);
+        if (structure?.ok) {
+          // Target admission owns machine and optional-header agreement.
+          const facts = parsePeRecordFacts(structure.value, undefined);
+          return {
+            format: "pe",
+            architecture: facts.ok ? facts.value.metadata.architecture : null,
+          };
+        }
+      }
+      return only("unknown");
     }
-    if (parseDosMzHeader(prefix, fileSize).ok) return "dos-mz";
-    return "unknown";
+    if (mzEvidence.dos.ok) return only("dos-mz");
+    return only("unknown");
   }
-  return "file";
+  return only("file");
 };
 
 const classifyFatArtifact = (
-  prefix: Buffer,
-  fileSize: number,
-  fatSliceHeaders?: ArtifactClassificationEvidence["fatSliceHeaders"],
+  evidence: ArtifactClassificationEvidence,
 ): ArtifactNode["format"] | null => {
-  const fatHeader =
-    fatSliceHeaders?.header ?? readFatContainerHeader(prefix, fileSize);
-  if (fatHeader.state === "needs-data" || fatHeader.state === "malformed")
+  const { prefix, fatHeader, fatSliceHeadersByOffset } = evidence;
+  if (
+    fatHeader.state === "needs-data" ||
+    fatHeader.state === "malformed" ||
+    fatHeader.state === "truncated"
+  )
     return "unknown";
   if (fatHeader.state === "not-fat") return null;
-  const identity = classifyFatContainerIdentity(fatHeader, (offset) => {
-    if (fatSliceHeaders?.sliceHeadersByOffset.has(offset) === true)
-      return fatSliceHeaders.sliceHeadersByOffset.get(offset)?.magic;
-    const slice = fatHeader.slices.find(
-      (candidate) => candidate.offset === offset,
-    );
-    if (slice === undefined || offset >= prefix.length) return undefined;
-    const available = Math.max(
-      0,
-      Math.min(slice.size, prefix.length - offset, 12),
-    );
-    return readMachoHeaderPrefixFacts(
-      prefix.subarray(offset, offset + available),
-    ).magic;
-  });
+  const identity = classifyFatContainerEvidence(
+    fatHeader,
+    prefix,
+    fatSliceHeadersByOffset,
+  );
   return identity.state === "mach-o" ? "mach-o-universal" : "unknown";
 };
 

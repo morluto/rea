@@ -1,0 +1,66 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import { z } from "zod";
+import { nativeValueTraceSchema } from "../native/nativeValueTrace.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { createSummaryReportProjector } from "./analysisViewParent.js";
+import {
+  boundedViewLimitations,
+  boundedViewMessages,
+} from "./analysisViewCoverage.js";
+
+/** Counts and pagination state for a bounded native value trace page. */
+export const nativeValueTraceSummarySchema = z.strictObject({
+  seed: z.string(),
+  target_sha256: z.string(),
+  node_count: z.int().nonnegative(),
+  total_nodes: z.int().nonnegative(),
+  edge_count: z.int().nonnegative(),
+  total_edges: z.int().nonnegative(),
+  procedure_count: z.int().nonnegative(),
+  unknown_count: z.int().nonnegative(),
+  decompilations: z.int().nonnegative(),
+  next_offset: z.int().nonnegative().nullable(),
+  page_truncated: nativeValueTraceSchema.shape.page_truncated,
+  traversal: nativeValueTraceSchema.shape.traversal,
+  truncated: z.boolean(),
+  limitation_count: z.int().nonnegative(),
+});
+
+/** Keep the bounded graph page and its completeness state in source Evidence. */
+export const projectNativeValueTraceView = createSummaryReportProjector(
+  nativeValueTraceSchema,
+  "Native value trace Evidence supports the summary view; retrieve parent Evidence for graph nodes and edges.",
+  (parent, view, trace) =>
+    completeSummaryView(
+      {
+        ...viewParentIdentity(parent, "trace_native_values"),
+        artifact: parent.artifact ?? null,
+        limitations: boundedViewLimitations(parent, trace.limitations),
+        unknowns: boundedViewMessages(
+          trace.unknowns.map(
+            ({ procedure, address, reason }) =>
+              `${procedure}${address === null ? "" : ` at ${address}`}: ${reason}`,
+          ),
+          parent.evidenceId,
+          "unknowns",
+        ),
+      },
+      view,
+      {
+        seed: trace.seed,
+        target_sha256: trace.target_sha256,
+        node_count: trace.nodes.length,
+        total_nodes: trace.total_nodes,
+        edge_count: trace.edges.length,
+        total_edges: trace.total_edges,
+        procedure_count: trace.procedures.length,
+        unknown_count: trace.unknowns.length,
+        decompilations: trace.decompilations,
+        next_offset: trace.next_offset,
+        page_truncated: trace.page_truncated,
+        traversal: trace.traversal,
+        truncated: trace.truncated,
+        limitation_count: trace.limitations.length,
+      },
+    ),
+);
