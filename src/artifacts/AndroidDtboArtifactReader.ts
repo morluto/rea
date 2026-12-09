@@ -88,10 +88,6 @@ export class AndroidDtboArtifactReader extends PositionalArtifactReader<AndroidD
     this.#expandedBytes = expandedBytes;
   }
 
-  override formatMetadata(): AndroidDtboMetadata | undefined {
-    return this.snapshotMetadata((metadata) => ({ ...metadata }));
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<AndroidDtboMetadata>> {

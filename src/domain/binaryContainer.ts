@@ -206,6 +206,12 @@ export const isBinaryFormatOrStringLimitFailure = (
 ): cause is BinaryFormatFailure | BinaryStringReadLimit =>
   cause instanceof BinaryFormatFailure || isBinaryStringReadLimit(cause);
 
+/** Report recognized format and string-read failures, rethrowing all other causes. */
+export const binaryReadFailureMessage = (cause: unknown): string => {
+  if (isBinaryFormatOrStringLimitFailure(cause)) return cause.message;
+  throw cause;
+};
+
 /** Native loader region facts; language-specific fallback selection belongs to consumers. */
 export interface LoadRegion {
   readonly mapping: FileMapping;
@@ -416,6 +422,12 @@ export const readInt64At = (
   little: boolean,
 ): bigint => BigInt.asIntN(64, readUint64At(bytes, offset, little));
 
+/** Keep an existing Buffer or share exactly the selected byte span without copying. */
+export const bufferView = (bytes: Uint8Array): Buffer =>
+  Buffer.isBuffer(bytes)
+    ? bytes
+    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
 /** Reader that checks every structural range before decoding numeric fields. */
 export class BinaryReader {
   /** Wrap exactly this byte span without copying. */
@@ -581,10 +593,7 @@ export const createBinaryReaderCache = (little: boolean, format: string) => {
   return (bytes: Uint8Array): BinaryReader => {
     let reader = readers.get(bytes);
     if (reader === undefined) {
-      const buffer = Buffer.isBuffer(bytes)
-        ? bytes
-        : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      reader = new BinaryReader(buffer, little, format);
+      reader = new BinaryReader(bufferView(bytes), little, format);
       readers.set(bytes, reader);
     }
     return reader;

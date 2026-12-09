@@ -1,5 +1,8 @@
-import { captureOutput } from "../../support/cli/capturedOutput.js";
-import { Writable } from "node:stream";
+import {
+  captureOutput,
+  captureResultOutput,
+  failingDestination,
+} from "../../support/cli/capturedOutput.js";
 
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
@@ -79,11 +82,7 @@ const ordinaryInputProjection = (): AnalysisErrorProjection =>
   );
 
 const captureFailureOutput = (argv: readonly string[], terminal: boolean) => {
-  const { destination, text } = captureOutput(terminal);
-  const output = createCliResultOutput(
-    parseCliOutputArguments(argv),
-    destination,
-  );
+  const { output, text } = captureResultOutput(argv, terminal);
   if (output === undefined) throw new Error("Missing CLI result output");
   return { output, text };
 };
@@ -242,11 +241,7 @@ describe("CLI human-TTY failure rendering", () => {
 
   it("retains handled and failed destination ownership when a TTY write fails", async () => {
     const cause = Object.assign(new Error("broken pipe"), { code: "EPIPE" });
-    const destination = new Writable({
-      write(_chunk: Buffer, _encoding, callback) {
-        callback(cause);
-      },
-    });
+    const destination = failingDestination(cause);
     Object.defineProperty(destination, "isTTY", { value: true });
 
     const output = createCliResultOutput(

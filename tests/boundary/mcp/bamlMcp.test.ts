@@ -1,5 +1,3 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { expect } from "vitest";
 import { BAML_TOOL_CONTRACTS } from "../../../src/contracts/managed/bamlToolContracts.js";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
@@ -8,7 +6,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { baml, bamlDocument, knownType } from "../../fixtures/baml.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import {
   testDeliveryEnvironment,
@@ -59,11 +57,8 @@ const gridDocument = (count: number) =>
     baml.elementEnd(),
   );
 
-const write = async (name: string, bytes: Buffer) => {
-  const path = join(await createTestTempDirectory("rea-baml-mcp-"), name);
-  await writeFile(path, bytes);
-  return path;
-};
+const write = (name: string, bytes: Buffer) =>
+  createTestTempFile("rea-baml-mcp-", name, bytes);
 
 mcpTest(
   "advertises inspect_baml and decodes the element tree",

@@ -1,3 +1,4 @@
+import { selectViewRows } from "./selectViewRows.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { z } from "zod";
 import { evidenceTargetIdentity } from "../evidence.js";
@@ -111,15 +112,6 @@ const readContext = (
         ),
       );
 };
-const selectedRows = <Value, Row>(
-  values: readonly Value[],
-  selection: { readonly offset: number; readonly limit: number },
-  project: (value: Value, sourceIndex: number) => Row,
-) =>
-  values
-    .slice(selection.offset, selection.offset + selection.limit)
-    .map((value, index) => project(value, selection.offset + index));
-
 const recordRow = <Value>(record: Value, source_index: number) => ({
   source_index,
   record,
@@ -127,6 +119,11 @@ const recordRow = <Value>(record: Value, source_index: number) => ({
 const textRow = (text: string, source_index: number) => ({
   source_index,
   text,
+});
+
+const addressRow = (address: string, source_index: number) => ({
+  source_index,
+  address,
 });
 
 const observationRows = (
@@ -142,27 +139,21 @@ const observationRows = (
         source.operation === "procedure_address"
           ? [source.result]
           : source.result;
+      const page = selectViewRows(addresses, view, undefined, addressRow);
       return {
         parent_operation: source.operation,
-        total: addresses.length,
-        items: {
-          type: "addresses" as const,
-          rows: selectedRows(addresses, view, (address, source_index) => ({
-            source_index,
-            address,
-          })),
-        },
+        total: page.total,
+        items: { type: "addresses" as const, rows: page.rows },
       };
     }
-    case "resolve_containing_procedure":
+    case "resolve_containing_procedure": {
+      const page = selectViewRows([source.result], view, undefined, recordRow);
       return {
         parent_operation: source.operation,
-        total: 1,
-        items: {
-          type: "resolutions" as const,
-          rows: selectedRows([source.result], view, recordRow),
-        },
+        total: page.total,
+        items: { type: "resolutions" as const, rows: page.rows },
       };
+    }
     case "get_call_graph":
       return {
         parent_operation: source.operation,
@@ -178,12 +169,15 @@ const contextRows = (
     facet: Facet,
     values: readonly Value[],
     project: (value: Value, sourceIndex: number) => Row,
-  ) => ({
-    facet,
-    view: { ...view, facet },
-    total: values.length,
-    items: { type: facet, rows: selectedRows(values, view, project) },
-  });
+  ) => {
+    const { rows, total } = selectViewRows(values, view, undefined, project);
+    return {
+      facet,
+      view: { ...view, facet },
+      total,
+      items: { type: facet, rows },
+    };
+  };
   switch (view.facet) {
     case "overview": {
       const {

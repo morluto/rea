@@ -1,4 +1,4 @@
-import { appendToMapList } from "../domain/appendToMapList.js";
+import { groupByNonNullKey } from "../domain/appendToMapList.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { ReconstructionObligationSources } from "./ReconstructionObligationLedgerRequest.js";
 import {
@@ -42,13 +42,7 @@ type Binding = NonNullable<ReconstructionObligation["binding"]>;
 
 const groupByObligation = <T extends { readonly obligation_id: string }>(
   entries: readonly T[],
-): ReadonlyMap<string, readonly T[]> => {
-  const groups = new Map<string, T[]>();
-  for (const entry of entries) {
-    appendToMapList(groups, entry.obligation_id, entry);
-  }
-  return groups;
-};
+) => groupByNonNullKey(entries, ({ obligation_id }) => obligation_id);
 
 interface EvaluationContext {
   readonly candidates: ReadonlyMap<string, ReconstructionObligationCandidate>;

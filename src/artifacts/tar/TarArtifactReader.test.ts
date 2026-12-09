@@ -26,10 +26,12 @@ import { DEFAULT_TAR_READER_LIMITS } from "../../domain/artifactReaderLimits.js"
 import { GzipTarStream, TarStreamEnded } from "./TarByteStream.js";
 import {
   gzipTarFixture,
+  paxRecords,
   RELEASE_TAR_MEMBERS,
   tarFixture,
   tarHeader,
   tarMembers,
+  writeTarChecksum,
   type TarFixtureMember,
 } from "./tar.fixture.js";
 
@@ -188,6 +190,88 @@ describe.each([
       pax_headers: 1,
       dialects: ["gnu", "ustar"],
     });
+  });
+
+  it("applies local pax values without changing inherited metadata", async () => {
+    const result = await read(
+      build([
+        {
+          name: "GlobalHead",
+          type: "g",
+          data: paxRecords({ uname: "alice", gid: "42", mtime: "1234.5" }),
+        },
+        { name: "inherited" },
+        { name: "cleared", pax: { uname: "", gid: "", mtime: "" } },
+        {
+          name: "overridden",
+          pax: { uname: "bob", gid: "7", mtime: "5678.25" },
+        },
+        { name: "inherited-again" },
+      ]),
+    );
+    expect(
+      result.entries.map((entry) => [entry.path, entry.formatMetadata]),
+    ).toEqual([
+      [
+        "inherited",
+        expect.objectContaining({ uname: "alice", gid: 42, mtime: 1234 }),
+      ],
+      [
+        "cleared",
+        expect.objectContaining({
+          uname: "builder",
+          gid: 1000,
+          mtime: 1700000000,
+        }),
+      ],
+      [
+        "overridden",
+        expect.objectContaining({ uname: "bob", gid: 7, mtime: 5678 }),
+      ],
+      [
+        "inherited-again",
+        expect.objectContaining({ uname: "alice", gid: 42, mtime: 1234 }),
+      ],
+    ]);
+  });
+
+  it("keeps sparse omissions correct across local and global pax deletions", async () => {
+    const global = (
+      records: Readonly<Record<string, string>>,
+    ): TarFixtureMember => ({
+      name: "GlobalHead",
+      type: "g",
+      data: paxRecords(records),
+    });
+    const result = await read(
+      build([
+        global({ "GNU.sparse.map": "0,1", "GNU.sparse.size": "1" }),
+        { name: "sparse" },
+        { name: "partly-cleared", pax: { "GNU.sparse.map": "" } },
+        {
+          name: "locally-cleared",
+          pax: { "GNU.sparse.map": "", "GNU.sparse.size": "" },
+        },
+        { name: "sparse-again" },
+        global({ "GNU.sparse.map": "0,2" }),
+        global({ "GNU.sparse.map": "", "GNU.sparse.size": "" }),
+        { name: "globally-cleared" },
+        { name: "local-sparse", pax: { "GNU.sparse.name": "sparse-file" } },
+        { name: "ordinary" },
+      ]),
+    );
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "locally-cleared",
+      "globally-cleared",
+      "ordinary",
+    ]);
+    expect(result.omissions).toEqual([
+      { path: "sparse", kind: "unsupported" },
+      { path: "partly-cleared", kind: "unsupported" },
+      { path: "sparse-again", kind: "unsupported" },
+      { path: "local-sparse", kind: "unsupported" },
+    ]);
+    expect(result.coverage[0]?.status).toBe("complete");
   });
 
   it("reports devices, FIFOs and hard links as omissions, not members", async () => {
@@ -534,15 +618,6 @@ describe("tar extraction", () => {
   });
 });
 
-/** Rewrite a header's checksum after editing its fields. */
-const rechecksum = (block: Buffer): Buffer => {
-  block.fill(0x20, 148, 156);
-  let sum = 0;
-  for (const byte of block) sum += byte;
-  block.write(`${sum.toString(8).padStart(6, "0")}\u0000 `, 148, "latin1");
-  return block;
-};
-
 const end = Buffer.alloc(1024);
 
 describe("tar header edge cases", () => {
@@ -556,7 +631,7 @@ describe("tar header edge cases", () => {
     extension[504] = 0;
     const result = await read(
       Buffer.concat([
-        rechecksum(sparse),
+        writeTarChecksum(sparse),
         extension,
         Buffer.alloc(512, 0x73),
         tarMembers([{ name: "after.txt", data: "after" }]),
@@ -574,7 +649,7 @@ describe("tar header edge cases", () => {
     const header = tarHeader({ name: "x" }, 1);
     header[0] = 0x80;
     const result = await read(
-      Buffer.concat([rechecksum(header), Buffer.alloc(512, 0x61), end]),
+      Buffer.concat([writeTarChecksum(header), Buffer.alloc(512, 0x61), end]),
     );
     expect(result.entries[0]?.path).toBe("\u0080");
     expect(result.entries[0]?.limitations).toEqual([
@@ -941,7 +1016,7 @@ describe("tar header edge cases", () => {
     const header = tarHeader({ name: "old.txt", dialect: "gnu" }, 1);
     header.fill(0xff, 136, 148);
     const result = await read(
-      Buffer.concat([rechecksum(header), Buffer.alloc(512, 0x61), end]),
+      Buffer.concat([writeTarChecksum(header), Buffer.alloc(512, 0x61), end]),
     );
     expect(result.entries.map((entry) => entry.path)).toEqual(["old.txt"]);
     expect(result.entries[0]?.formatMetadata).toMatchObject({ mtime: -1 });
@@ -1018,7 +1093,7 @@ describe("tar header edge cases", () => {
     const result = await read(
       Buffer.concat([
         tarMembers([{ name: "a.txt", data: "a" }]),
-        rechecksum(big),
+        writeTarChecksum(big),
         end,
       ]),
     );

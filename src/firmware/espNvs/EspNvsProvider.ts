@@ -23,7 +23,7 @@ import { parseEspNvsPartition } from "../../domain/firmware/espNvsParser.js";
 import { ESP_NVS_PROVIDER } from "../../domain/investigationProviders.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
 import {
-  artifactFileSizeConstraint,
+  artifactFileSizeConstraintFor,
   offlineArtifactFailureDialect,
 } from "../../providers/offlineArtifactFailure.js";
 
@@ -133,13 +133,9 @@ const espNvsFailure = (
               },
             })
           : undefined,
-      fileSize: (failure) =>
-        artifactFileSizeConstraint(
-          OPERATION,
-          "esp-nvs",
-          failure,
-          espNvsBudgetLimit("max_file_bytes", input.max_file_bytes),
-        ),
+      fileSize: artifactFileSizeConstraintFor(OPERATION, "esp-nvs", () =>
+        espNvsBudgetLimit("max_file_bytes", input.max_file_bytes),
+      ),
     }),
   );
   return projectStableArtifactFailure(

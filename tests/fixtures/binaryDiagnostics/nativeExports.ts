@@ -333,12 +333,7 @@ export const elfExportImage = (options: {
   const sectionAt = place(7 * sectionWidth);
   const bytes = Buffer.alloc(cursor);
 
-  const u16 = (offset: number, value: number) =>
-    integer.write16(bytes, offset, value, little);
-  const u32 = (offset: number, value: number) =>
-    integer.write32(bytes, offset, value, little);
-  const word = (offset: number, value: bigint) =>
-    integer.writeWord(bytes, offset, value, bits, little);
+  const { u16, u32, ptr: word } = integer.integerWriter(bytes, bits, little);
   bytes.set([0x7f, 0x45, 0x4c, 0x46, wide ? 2 : 1, little ? 1 : 2, 1]);
   u16(16, 3);
   u16(18, options.machine ?? (wide ? 62 : 40));

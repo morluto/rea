@@ -6,7 +6,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mkdir, writeFile, rm, access, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import {
+  observeOutcome,
+  phaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 import type {
   Browser,
   BrowserContext,
@@ -376,7 +379,7 @@ it.each([false, true])(
     let profile = "";
     const close = vi.fn(async () => undefined);
     const newPage = vi.fn(async () => ({}) as Page);
-    const opening = openPlaywrightScenarioBrowser(
+    const launching = openPlaywrightScenarioBrowser(
       launchScenario,
       {},
       {
@@ -391,10 +394,8 @@ it.each([false, true])(
           },
         },
       },
-    ).then(
-      (value) => ({ ok: true as const, value }),
-      (cause: unknown) => ({ ok: false as const, cause }),
     );
+    const opening = observeOutcome(launching);
     const context = {
       close,
       browser: () => ({}) as Browser,
