@@ -6,6 +6,7 @@ import {
 } from "../domain/propertyListXmlText.js";
 import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { trimEdges } from "../kernel/trimEdges.js";
 import { malformedInput, unsupportedInput } from "../domain/parseFailure.js";
 import type { Element, Node } from "@xmldom/xmldom";
 
@@ -109,14 +110,10 @@ const mavenText = (element: Element): string | null => {
     if (child.nodeType === 3 || child.nodeType === 4)
       parts.push(child.nodeValue ?? "");
   }
-  const text = parts.join("");
   // Maven's model reader applies Java String.trim() to scalar declarations,
   // including property values. Non-ASCII edge characters remain part of them.
-  let start = 0;
-  let end = text.length;
-  while (start < end && text.charCodeAt(start) <= 0x20) start += 1;
-  while (end > start && text.charCodeAt(end - 1) <= 0x20) end -= 1;
-  return start === end ? null : text.slice(start, end);
+  const text = trimEdges(parts.join(""), (character) => character <= " ");
+  return text === "" ? null : text;
 };
 
 const childText = (element: Element, local: string): string | null => {
