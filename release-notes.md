@@ -2627,6 +2627,7 @@
 * share the Ghidra Darwin Java probe fixture ([#17853](https://github.com/morluto/rea/issues/17853)) ([474544e](https://github.com/morluto/rea/commit/474544e9af12917bb9c024ef770b7f7518dcad7c))
 * share the macOS package empty CPIO member fixture ([#17864](https://github.com/morluto/rea/issues/17864)) ([61dd419](https://github.com/morluto/rea/commit/61dd419340782172e86ddc82a0121ed539cec01a))
 * share the normalized browser report fixture ([#17650](https://github.com/morluto/rea/issues/17650)) ([7cea620](https://github.com/morluto/rea/commit/7cea620168486561bcb262d21b8bf34aff06a85f))
+* share the NuGet demo assembly fixture entry ([#18285](https://github.com/morluto/rea/issues/18285)) ([10f3f2e](https://github.com/morluto/rea/commit/10f3f2e0a2594fb3c5bbec72e0d6b86a1b055d39))
 * share the OCI index fixture descriptor writer ([#17793](https://github.com/morluto/rea/issues/17793)) ([59dd736](https://github.com/morluto/rea/commit/59dd73610b3a431b8c83ea841e35bae9b146f36c))
 * share the reconstruction call diagnostic fixture ([#17923](https://github.com/morluto/rea/issues/17923)) ([9488e0a](https://github.com/morluto/rea/commit/9488e0a00919ebafce02e70a4a81339356e29377))
 * share the single-library Flutter APK fixture ([#17928](https://github.com/morluto/rea/issues/17928)) ([4804146](https://github.com/morluto/rea/commit/4804146347349534a2ba4c44848b46d6ce43c37e))
