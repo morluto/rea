@@ -65,3 +65,51 @@ describe("encryption limitations of a selected universal slice", () => {
     ]);
   });
 });
+
+/**
+ * A thin arm64 executable whose __TEXT segment, mapping file 0x0-0x80000 at
+ * VM 0x100000000, declares `sections` empty sections, and whose
+ * LC_ENCRYPTION_INFO_64 marks file 0x70000-0x74000 as ciphertext.
+ */
+const manySectionMacho = (sections: number): Buffer => {
+  const image = Buffer.alloc(0x80000);
+  const segmentSize = 72 + 80 * sections;
+  image.writeUInt32LE(0xfeedfacf, 0);
+  image.writeUInt32LE(0x0100000c, 4);
+  image.writeUInt32LE(2, 12);
+  image.writeUInt32LE(2, 16);
+  image.writeUInt32LE(segmentSize + 24, 20);
+  const segment = 32;
+  image.writeUInt32LE(0x19, segment);
+  image.writeUInt32LE(segmentSize, segment + 4);
+  image.write("__TEXT", segment + 8, "latin1");
+  image.writeBigUInt64LE(0x100000000n, segment + 24);
+  image.writeBigUInt64LE(0x80000n, segment + 32);
+  image.writeBigUInt64LE(0n, segment + 40);
+  image.writeBigUInt64LE(0x80000n, segment + 48);
+  image.writeUInt32LE(sections, segment + 64);
+  for (let index = 0; index < sections; index += 1) {
+    const section = segment + 72 + index * 80;
+    image.write(`__s${String(index)}`, section, "latin1");
+    image.write("__TEXT", section + 16, "latin1");
+    image.writeBigUInt64LE(0x100000000n, section + 32);
+  }
+  const encryption = segment + segmentSize;
+  image.writeUInt32LE(0x2c, encryption);
+  image.writeUInt32LE(24, encryption + 4);
+  image.writeUInt32LE(0x70000, encryption + 8);
+  image.writeUInt32LE(0x4000, encryption + 12);
+  image.writeUInt32LE(1, encryption + 16);
+  return image;
+};
+
+it("maps ciphertext to VM addresses however many section records the admitted load commands declare", async () => {
+  const notes = await limitations(manySectionMacho(5000), 0, {
+    kind: "rea-thin-image",
+  });
+  expect(notes).toEqual([
+    expect.stringContaining(
+      "Bytes 458752-475136 (input file offsets, end exclusive) of the slice at offset 0 are ciphertext (cryptid 1), at VM addresses 0x100070000-0x100074000",
+    ),
+  ]);
+});
