@@ -4,7 +4,10 @@ import { describe, expect, it } from "vitest";
 
 import { runSetup } from "./Setup.js";
 import { manualRegistrationRemediation } from "./SupportedClients.js";
-import { supportedClientRegistrationProfile } from "../../tests/fixtures/clientRegistrationProfile.js";
+import {
+  setupClientAt,
+  supportedClientRegistrationProfile,
+} from "../../tests/fixtures/clientRegistrationProfile.js";
 import type { SetupProgressEvent } from "./SetupTypes.js";
 import {
   createSupportedUbuntu,
@@ -65,12 +68,7 @@ describe("selected skill admission", () => {
       const host = new FakeSetupHost();
       host.hopper = "/Applications/Hopper";
       host.clients = [
-        {
-          name: "claude_code",
-          registrationProfile:
-            supportedClientRegistrationProfile("claude_code"),
-          configPath: "/claude.json",
-        },
+        setupClientAt("claude_code", "/claude.json"),
         {
           name: "codex",
           registrationProfile: supportedClientRegistrationProfile("codex"),
@@ -120,14 +118,7 @@ describe("selected skill admission", () => {
     async ({ acceptAll }) => {
       const host = new FakeSetupHost();
       host.hopper = "/Applications/Hopper";
-      host.clients = [
-        {
-          name: "claude_code",
-          registrationProfile:
-            supportedClientRegistrationProfile("claude_code"),
-          configPath: "/claude.json",
-        },
-      ];
+      host.clients = [setupClientAt("claude_code", "/claude.json")];
       const offered: string[] = [];
       const result = await runSetup(
         { ...options(false), structured: false },
@@ -187,11 +178,7 @@ describe("selected skill admission", () => {
     ];
     host.availableClients = [
       ...host.clients,
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: "/cursor.json",
-      },
+      setupClientAt("cursor", "/cursor.json"),
     ];
     let preselected: readonly string[] | undefined;
     await runSetup(
@@ -209,13 +196,7 @@ describe("selected skill admission", () => {
   it("rechecks directory admission after approval before changing clients or Hopper", async () => {
     const host = new FakeSetupHost("linux");
     host.distribution = createSupportedUbuntu();
-    host.clients = [
-      {
-        name: "claude_code",
-        registrationProfile: supportedClientRegistrationProfile("claude_code"),
-        configPath: "/claude.json",
-      },
-    ];
+    host.clients = [setupClientAt("claude_code", "/claude.json")];
     let linked = false;
     host.validateSkillDirectories = async () =>
       linked ? err(linkedSkillFailure()) : ok(undefined);
@@ -245,13 +226,7 @@ describe("selected skill admission", () => {
 describe("skill plan destinations", () => {
   it("plans a Claude-only skill in its personal location", async () => {
     const host = new FakeSetupHost();
-    host.clients = [
-      {
-        name: "claude_code",
-        registrationProfile: supportedClientRegistrationProfile("claude_code"),
-        configPath: "/claude.json",
-      },
-    ];
+    host.clients = [setupClientAt("claude_code", "/claude.json")];
 
     const result = await runSetup(
       { ...options(false), clientIds: ["claude_code"] },
@@ -311,11 +286,7 @@ describe("skill plan destinations", () => {
   it("plans both shared and personal skill roots for mixed clients", async () => {
     const host = new FakeSetupHost();
     host.clients = [
-      {
-        name: "claude_code",
-        registrationProfile: supportedClientRegistrationProfile("claude_code"),
-        configPath: "/claude.json",
-      },
+      setupClientAt("claude_code", "/claude.json"),
       {
         name: "codex",
         registrationProfile: supportedClientRegistrationProfile("codex"),
@@ -356,13 +327,7 @@ describe("setup workflow", () => {
     host.registrationCommand = [];
     host.registrationCommandBlocker =
       "REA could not determine the current executable entrypoint.";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "C:\\config\\codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "C:\\config\\codex.toml")];
 
     const result = await runSetup(
       { ...options(true), clientIds: ["codex"], installSkill: false },
@@ -377,13 +342,7 @@ describe("setup workflow", () => {
 
   it("keeps a relative Node registration out of setup defaults when cwd happens to match", async () => {
     const host = new FakeSetupHost();
-    host.clients = [
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: "/cursor.json",
-      },
-    ];
+    host.clients = [setupClientAt("cursor", "/cursor.json")];
     host.productRegistrations = [
       {
         client: "cursor",
@@ -449,11 +408,7 @@ describe("setup client selection", () => {
       },
     ];
     host.availableClients = [
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: "/cursor.json",
-      },
+      setupClientAt("cursor", "/cursor.json"),
       ...host.clients,
     ];
 
@@ -520,11 +475,7 @@ describe("automatic client readiness and selection identity", () => {
       host.hopper = "/Applications/Hopper";
       host.skill = "unchanged";
       host.clients = [
-        {
-          name: "cursor",
-          registrationProfile: supportedClientRegistrationProfile("cursor"),
-          configPath: "/cursor.json",
-        },
+        setupClientAt("cursor", "/cursor.json"),
         {
           name: "codex",
           registrationProfile: supportedClientRegistrationProfile("codex"),
@@ -581,13 +532,7 @@ describe("automatic client readiness and selection identity", () => {
 describe("setup plan application", () => {
   it("returns a complete plan without mutation", async () => {
     const host = new FakeSetupHost();
-    host.clients = [
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: "/cursor.json",
-      },
-    ];
+    host.clients = [setupClientAt("cursor", "/cursor.json")];
     const result = await runSetup(
       { ...options(false), clientIds: ["cursor"] },
       host,
@@ -647,13 +592,7 @@ describe("setup plan application", () => {
 
   it("completes an empty interactive selection without changes", async () => {
     const host = new FakeSetupHost();
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
 
     const result = await runSetup(
       { ...options(false), structured: false },
@@ -684,13 +623,7 @@ describe("explicit setup authorization and dry runs", () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
     host.skill = "unchanged";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
 
     const result = await runSetup(
       { ...options(false), dryRun: true, clientIds: ["codex"] },
@@ -744,11 +677,7 @@ describe("explicit setup authorization and dry runs", () => {
         registrationProfile: supportedClientRegistrationProfile("claude_code"),
         configPath: "/claude.json",
       },
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: "/cursor.json",
-      },
+      setupClientAt("cursor", "/cursor.json"),
     ];
     const result = await runSetup(options(true), host);
     expect(result.status).toBe("ready");
@@ -811,13 +740,7 @@ describe("setup workflow lifecycle and provider planning", () => {
     host.javaHome = "/usr/lib/jvm/jdk-21";
     host.doctorHealthy = true;
     host.skill = "unchanged";
-    host.clients = [
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: "/cursor.json",
-      },
-    ];
+    host.clients = [setupClientAt("cursor", "/cursor.json")];
 
     const plan = await runSetup(
       { ...options(false), clientIds: ["cursor"] },
@@ -851,13 +774,7 @@ describe("setup workflow lifecycle and provider planning", () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
     host.skill = "unchanged";
-    host.clients = [
-      {
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath: "/codex.toml",
-      },
-    ];
+    host.clients = [setupClientAt("codex", "/codex.toml")];
     host.clientResults.set("codex", { status: "unchanged" });
 
     const result = await runSetup(
