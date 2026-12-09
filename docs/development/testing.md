@@ -126,6 +126,10 @@ API dependency, and independent fixture compiler oracles keep their existing
 TypeScript versions.
 
 `npm run build:cached` compiles the CLI/MCP runtime and its packaged skill.
+On FreeBSD and other hosts without a Turborepo binary, `npm run build:direct`
+runs the same `metadata:check`, `compile`, and `artifacts:skills` stages
+directly without Turborepo; see
+[FreeBSD and other non-Turborepo source checkouts](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#freebsd-and-other-non-turborepo-source-checkouts).
 The build also records `dist/mcp-catalog.json` from the canonical SDK
 registrations, including each tool's compact output advertisement, and binds
 it to the runtime with its SHA-256 digest. Target-free stdio MCP startup with
@@ -335,9 +339,15 @@ points as `u` does; Python's `$` also matches before a final newline, which
 only widens. A client compiling without `u` may still reject one astral
 character where a wildcard, shorthand or negated class must match it (for
 example `^[\S]$`); `PortablePatternProjection` documents this accepted
-limitation. Keep canonical rejection checks separate from the
-intentionally reduced compact advertisement, and probe actual client renderers
-when changing schema representations.
+limitation. Canonical rejection checks stay on the canonical parser, but
+parity between the advertisement and runtime is asserted against the served
+`tools/list` (`tests/fixtures/servedToolCatalog.ts`), never a contract
+registered on a bare SDK server. `servedSchemaParity.test.ts` derives a
+violating value for every constrained field of every contract example, plus a
+seeded property over generated strings, and requires the served schema to
+reject it or the served description to name the rule. Its known gaps are listed
+by root cause, and an entry that stops matching fails the test. Probe actual
+client renderers when changing schema representations.
 
 The grammar rules are not evidence that an engine accepts a pattern.
 `npm run verify:advertised-schemas` lists tools from the built package's stdio
@@ -356,8 +366,10 @@ environment with `pip install --require-hashes -r` and set
 as not verified rather than passed; `REA_REQUIRE_SCHEMA_ENGINES=1` turns it
 into a failure. CI's build job sets it after uploading the build, using the
 runner's Go and a virtual environment cached by the requirements file's
-digest, so every code change runs every engine. The pre-push hook does not
-run the check, because it needs a current build. `--package-root=DIR` lists
+digest, so every code change runs every engine. The pre-push hook runs the
+check, after a cached build, when the branch changes non-test files under
+`src/`, and refuses the push while the regenerated summaries are uncommitted.
+`--package-root=DIR` lists
 an installed package instead of the checkout's build; the release guide uses
 it to [check the qualified archive](releasing.md#check-the-packed-catalog-with-client-engines).
 
@@ -404,6 +416,14 @@ instrumentation.
 Vitest worker limits do not bound subprocesses launched within a test. Bound
 those batches separately so repeated CLI validation cannot oversubscribe the
 runner. Preserve simultaneous launches where concurrency is itself under test.
+
+On macOS, the first launch of a newly written executable waits for a host-wide
+check that handles one file at a time (about 150 ms each; 50 fresh stubs
+launched together took 9 s). A stub written per test therefore waits behind
+every other test's stubs, inside whichever production deadline first runs it.
+Write per-test shell stubs with `writeShellStub` from
+`tests/fixtures/shellStub.ts`: each one is a hard link to a dispatcher the test
+process has already launched, so no stub pays that wait.
 
 Coordinate expensive checks across agents sharing a host. If a test unexpectedly
 consumes heavy CPU, stop its owned process family, retain its log and revision,
@@ -777,7 +797,10 @@ an external oracle; comparing two paths through the same replacement algorithm
 does not preserve the old oracle. A negative probe inside a conditional or loop
 must assert that it ran. Check that the facts compared actually exist: `every`
 on an empty list, optional chaining, or comparing two missing values can pass
-without exercising the behavior. For a suspicious assertion, use an isolated
+without exercising the behavior. Call an MCP tool that the test uses as setup,
+such as `open_binary`, through `callOk` from `tests/support/mcp/toolResult.ts`:
+a refusal such as "nothing is open" also satisfies a later expected error,
+empty list, or null result. For a suspicious assertion, use an isolated
 controlled change that removes or alters the relevant fact; confirm the test
 fails at the intended assertion, then restore the change and rerun it.
 
@@ -977,7 +1000,11 @@ To assert that a POSIX process or process group has stopped, use
 `processHasStopped` or `processGroupHasStopped` from
 `tests/support/process/observePosixProcess.ts`, not signal 0. Signal 0 still
 reaches a zombie, and an orphan stays one wherever PID 1 does not reap it, as in
-a container started without an init process.
+a container started without an init process. For the opposite claim, that a
+process REA must not signal is still running, use `expectProcessRunning` from
+the same module. Assert a removed path with `expectRemoved` from
+`tests/support/expectRemoved.ts`, which fails when no path was recorded;
+`access(list[0] ?? "")` passes then, because an empty path is also ENOENT.
 
 | Scenario                                                                                | Assertion and control                                                                                                                                                                                                                                                                     |
 | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1515,6 +1542,9 @@ The PR falls back to the complete fast suite when it cannot decide:
 - a shared production boundary (`src/process/`, `src/filesystem/`,
   `src/contracts/tool*`, `src/server/createServer*`, `src/cli.ts`,
   `scripts/ci/`) changed;
+- the error classification (`src/domain/analysisError*`) changed. Boundary
+  tests pin the code, category and retry class a refusal reports without
+  importing it;
 - any other changed input is not traced, such as workflows, package metadata,
   build and test-runner scripts, untraced `scripts/lib/` consumers, or unmapped
   fixtures and data;

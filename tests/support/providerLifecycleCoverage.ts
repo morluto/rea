@@ -904,6 +904,96 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "native-ui": {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "src/native/NativeWindowsUiHelperRuntime.test.ts",
+          "refuses observation when the loaded Windows addon lacks nativeUi support",
+        ),
+      ),
+      handshake: ONE_SHOT,
+      operation: covered(
+        test(
+          "tests/boundary/mcp/nativeUiFactsMcp.test.ts",
+          "preserves scalar accessibility values in passive and scenario Evidence",
+        ),
+      ),
+      cancel: covered(
+        test(
+          "tests/boundary/providers/native/nativeUiFinalization.test.ts",
+          "retains native UI facts and caller reason when cancellation arrives during final cleanup",
+        ),
+        test(
+          "src/native/NativeWindowsUiHelperRuntime.test.ts",
+          "cancels an in-flight Windows UI session and preserves the caller abort reason",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          "tests/boundary/providers/native/nativeUiRuntimeOwnership.test.ts",
+          "retains the actual helper root after failed removal and releases its exact lease on retry",
+        ),
+      ),
+      retry: covered(
+        test(
+          "tests/boundary/providers/native/nativeUiFinalization.test.ts",
+          "resolves every native UI cleanup error only after its exact runtime releases",
+        ),
+        test(
+          "src/native/NativeWindowsUiHelperRuntime.test.ts",
+          "retains a Windows UI session handle when close fails until a later retry succeeds",
+        ),
+      ),
+    },
+  },
+  "native-windows": {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "src/native/WindowsProcessSampling.test.ts",
+          "refuses older Windows addons without processSample or protocolStdin and enforces host/target applicability",
+        ),
+      ),
+      handshake: notApplicable(
+        "The owned worker writes one NDJSON reply per probe; there is no handshake.",
+      ),
+      operation: covered(
+        test(
+          "tests/boundary/mcp/windowsProcessSamplingMcp.test.ts",
+          "serves sample_windows_process over MCP with validated PE Evidence and clean close",
+        ),
+        test(
+          "src/native/WindowsProcessSampling.test.ts",
+          "executes end-to-end through NativeWindowsProvider with an owned worker",
+        ),
+      ),
+      cancel: covered(
+        test(
+          "src/native/WindowsProcessSampling.test.ts",
+          "preserves collected partial samples when cancelled mid-window",
+        ),
+        test(
+          "src/native/WindowsProcessSampling.test.ts",
+          "stops waiting immediately on abort when a worker probe hangs and preserves the abort reason",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          "src/native/WindowsProcessSampling.test.ts",
+          "retains an uncleaned Windows process sampling worker across failed close until a later retry succeeds",
+        ),
+      ),
+      retry: covered(
+        test(
+          "src/native/WindowsProcessSampling.test.ts",
+          "retains an uncleaned Windows process sampling worker across failed close until a later retry succeeds",
+        ),
+      ),
+    },
+  },
   "objdump.command": {
     ownership: "process",
     stages: {
@@ -1307,6 +1397,19 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     typedFailures("tests/boundary/filesystem/dwarfUnits.test.ts"),
   ),
+  "rea-native-toolchain": inProcess(
+    covered(
+      test(
+        "tests/acceptance/nativeToolchainCli.test.ts",
+        "identifies a toolchain through the public CLI",
+      ),
+      test(
+        "tests/boundary/mcp/nativeToolchainMcp.test.ts",
+        "advertises identify_native_toolchain and identifies a toolchain",
+      ),
+    ),
+    typedFailures("tests/boundary/filesystem/nativeToolchain.test.ts"),
+  ),
   "rea-elf-debug-link": inProcess(
     covered(
       test(
@@ -1372,6 +1475,32 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       test(
         "src/application/binaryDiagnostics/EspNvsService.test.ts",
         "honors cancellation before reading and retains completed Evidence on late cancellation",
+      ),
+    ),
+  ),
+  "rea-firmware-mmio": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/firmwareMmioLiteralPoolMcpCli.test.ts",
+        "disassembles Thumb literal-pool MMIO loads with CLI and advertised MCP parity",
+      ),
+      test(
+        "tests/boundary/mcp/firmwareMmioSplitImmediateMcpCli.test.ts",
+        "disassembles RISC-V split-immediate MMIO accesses with CLI and advertised MCP parity and enforces max_file_bytes",
+      ),
+    ),
+    covered(
+      test(
+        "src/firmware/mmio/FirmwareMmioLiteralPoolProvider.test.ts",
+        "honors cancellation during literal-pool scanning and returns typed failures",
+      ),
+      test(
+        "src/firmware/mmio/FirmwareMmioProvider.test.ts",
+        "returns typed resource, integrity, and cancellation failures",
+      ),
+      test(
+        "src/application/binaryDiagnostics/FirmwareMmioService.test.ts",
+        "retains the validated report on late cancellation",
       ),
     ),
   ),
@@ -1736,6 +1865,62 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
   ),
+  "rea-uniffi-library": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/uniffiLibraryMcp.test.ts",
+        "advertises inspect_uniffi_library and recovers the interface",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/binaryDiagnostics/UniffiLibraryService.test.ts",
+        "retains completed Evidence and caller selections on late cancellation",
+      ),
+    ),
+  ),
+  "rea-protobuf-descriptors": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/protobufDescriptorsMcp.test.ts",
+        "advertises recover_protobuf_descriptors and recovers the descriptor",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/managed/ProtobufDescriptorsService.test.ts",
+        "retains completed Evidence and caller selections on late cancellation",
+      ),
+    ),
+  ),
+  "rea-managed-feature-inventory": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/managedFeatureInventoryMcp.test.ts",
+        "advertises inventory_managed_features and inventories the assembly",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/managed/ManagedFeatureInventoryService.test.ts",
+        "retains completed Evidence and caller selections on late cancellation",
+      ),
+    ),
+  ),
+  "rea-baml": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/bamlMcp.test.ts",
+        "advertises inspect_baml and decodes the element tree",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/managed/BamlService.test.ts",
+        "retains completed Evidence and caller selections on late cancellation",
+      ),
+    ),
+  ),
   "rea-oci-image-layout": inProcess(
     covered(
       test(
@@ -1932,6 +2117,24 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
     typedFailures("tests/boundary/filesystem/windowsShortcut.test.ts"),
+  ),
+  "rea-firmware-architecture-candidates": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/firmwareArchitectureCandidatesMcpCli.test.ts",
+        "executes inspect_firmware_architecture_candidates with CLI and advertised MCP parity",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/binaryDiagnostics/FirmwareArchitectureCandidatesService.test.ts",
+        "retains completed Evidence and caller selections on late cancellation",
+      ),
+      test(
+        "tests/boundary/mcp/firmwareArchitectureCandidatesMcpCli.test.ts",
+        "returns typed resource and cancellation failures",
+      ),
+    ),
   ),
   rizin: {
     ownership: "process",
@@ -2290,7 +2493,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       launch: covered(
         test(
           "tests/boundary/providers/yaraMatchesProvider.test.ts",
-          "reports a missing yara command as unavailable with remediation",
+          "refuses $name before copying any selected file",
         ),
       ),
       handshake: ONE_SHOT,

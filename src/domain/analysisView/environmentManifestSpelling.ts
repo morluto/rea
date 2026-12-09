@@ -9,9 +9,8 @@ const FIXED_LENGTH_MINIMUM = 8;
 /** Longest value, in UTF-16 units, compared by spelling; a longer one shares a position only as an observed value. */
 const SPELLED_LENGTH_LIMIT = 128;
 
-/** The distinct classes of a text's characters, digits, lower case, upper case and each other character, in one pass; undefined past the spelling limit. */
-const characterClasses = (text: string): string | undefined => {
-  if (text.length > SPELLED_LENGTH_LIMIT) return undefined;
+/** Group ASCII digits and letters by class, and keep each other character. */
+export const identifierCharacterClasses = (text: string): Set<string> => {
   const classes = new Set<string>();
   for (const character of text)
     classes.add(
@@ -23,8 +22,13 @@ const characterClasses = (text: string): string | undefined => {
             ? "A"
             : character,
     );
-  return [...classes].sort(compare).join("");
+  return classes;
 };
+
+const characterClasses = (text: string): string | undefined =>
+  text.length > SPELLED_LENGTH_LIMIT
+    ? undefined
+    : [...identifierCharacterClasses(text)].sort(compare).join("");
 
 const shapeOf = (length: number, classes: string): string =>
   compositeKey([length, classes]);

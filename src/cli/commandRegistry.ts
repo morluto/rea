@@ -194,24 +194,21 @@ export const commandOwnOperations = (
   entry: CliCommandEntry,
 ): readonly CliCommandOperation[] => {
   const { source, operations } = entry;
-  if (source.kind === "contract") {
-    const opening = source.description.sessionTarget?.opening;
-    const targetSource = source.description.evidenceTargets?.source;
-    return operations.filter(
-      ({ name }) => name !== opening && name !== targetSource,
-    );
-  }
+  if (source.kind === "host") return operations;
   if (source.kind === "routed") {
     const own = new Set<string>(
       source.descriptions.map((description) => description.contract.name),
     );
     return operations.filter(({ name }) => own.has(name));
   }
-  if (source.kind === "document") {
-    const opening = source.description.sessionTarget?.opening;
-    return operations.filter(({ name }) => name !== opening);
-  }
-  return operations;
+  const opening = source.description.sessionTarget?.opening;
+  const targetSource =
+    source.kind === "contract"
+      ? source.description.evidenceTargets?.source
+      : undefined;
+  return operations.filter(
+    ({ name }) => name !== opening && name !== targetSource,
+  );
 };
 
 interface OperationCommandIndex {
@@ -238,25 +235,18 @@ const getOperationCommandIndex = (
   for (const entry of entries) {
     const own = commandOwnOperations(entry);
     const primaryName = own[0]?.name;
-    for (let index = 0; index < own.length; index += 1) {
-      const matched = own[index]!;
-      const opName = matched.name;
+    for (const { name: opName, selector } of own) {
       const command =
-        matched.selector === undefined
-          ? entry.name
-          : `${entry.name} ${matched.selector}`;
+        selector === undefined ? entry.name : `${entry.name} ${selector}`;
       if (entry.name === cliCommandFor(opName) && !canonical.has(opName))
         canonical.set(opName, command);
-      if (entry.source.kind === "contract") {
-        if (primaryName === opName) {
-          if (!contractPrimary.has(opName))
-            contractPrimary.set(opName, command);
-        } else if (!contractSecondary.has(opName)) {
-          contractSecondary.set(opName, command);
-        }
-      } else if (!otherMatch.has(opName)) {
-        otherMatch.set(opName, command);
-      }
+      const tier =
+        entry.source.kind !== "contract"
+          ? otherMatch
+          : primaryName === opName
+            ? contractPrimary
+            : contractSecondary;
+      if (!tier.has(opName)) tier.set(opName, command);
     }
   }
   cached = { canonical, contractPrimary, contractSecondary, otherMatch };

@@ -8,7 +8,7 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import { isAbsolute, posix, resolve, win32 } from "node:path";
+import { dirname, isAbsolute, join, posix, resolve, win32 } from "node:path";
 import {
   CURRENT_ENTRYPOINT_PATH,
   normalizeEntrypointPath,
@@ -19,12 +19,19 @@ import {
   javaScriptRuntime,
   type JavaScriptRuntime,
 } from "../domain/runtimeVersion.js";
-import { posixPathCandidates } from "../process/executableSearch.js";
+import {
+  posixPathCandidates,
+  windowsPathCandidates,
+} from "../process/executableSearch.js";
 import {
   absoluteCallerPath,
   appendCallerPath,
   hasParentTraversal,
 } from "../filesystem/callerPath.js";
+import {
+  isExecutableFileSync,
+  isRegularFileSync,
+} from "../filesystem/regularFileProbe.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
   aubeShimLauncher,
@@ -288,6 +295,78 @@ const windowsReaCmdScript = (cmdPath: string): string | undefined => {
   )
     return undefined;
   return joined;
+};
+
+/**
+ * First PATH hit for a bare CLI name that is a regular file. A working-
+ * directory-dependent PATH entry reached before a hit keeps the result
+ * unknown: the client's cwd is not known here.
+ */
+const resolveBareCliOnPath = (
+  name: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+): string | "unknown" | undefined => {
+  if (HOST_PLATFORM.platform === "win32") {
+    const search = windowsPathCandidates(name, environment, {
+      allowBatch: true,
+      cwd: "C:\\",
+    });
+    if (!search.ok) return "unknown";
+    for (const candidate of search.value) {
+      if (candidate.relativeEntry) return "unknown";
+      if (!isRegularFileSync(candidate.path)) continue;
+      return candidate.path;
+    }
+    return undefined;
+  }
+  for (const candidate of posixPathCandidates(name, environment.PATH ?? "", {
+    relativeEntries: "resolve",
+    unreadableWorkingDirectory: "as-written",
+  })) {
+    if (candidate.relativeEntry) return "unknown";
+    if (!isExecutableFileSync(candidate.path)) continue;
+    return candidate.path;
+  }
+  return undefined;
+};
+
+/**
+ * True when the file selected by executable lookup belongs to this package.
+ * Walk from the realpath of that file (or its spelled path when realpath fails);
+ * do not reinterpret a native launcher as a Node script argument.
+ */
+const launcherBelongsToProduct = (launcher: string): boolean => {
+  let resolved = launcher;
+  try {
+    resolved = realpathSync.native(launcher);
+  } catch {
+    // Keep the spelled path when realpath cannot prove the leaf.
+  }
+  let directory = dirname(resolved);
+  for (let depth = 0; depth < 8; depth++) {
+    try {
+      const name = (
+        JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as {
+          name?: unknown;
+        }
+      ).name;
+      if (typeof name === "string")
+        return name === PRODUCT_IDENTITY.packageName;
+    } catch {
+      // Climb until a package.json is readable or the root is reached.
+    }
+    const parent = dirname(directory);
+    if (parent === directory) break;
+    directory = parent;
+  }
+  return false;
+};
+
+/** The script a PATH hit launches: npm `rea.cmd` unwrap, else the file itself. */
+const bareCliLaunchTarget = (resolved: string): string | undefined => {
+  if (commandFileName(resolved) === `${PRODUCT_IDENTITY.cliBinary}.cmd`)
+    return windowsReaCmdScript(resolved);
+  return resolved;
 };
 
 /** Preserve the package argument from a supported package-runner command. */
@@ -664,10 +743,22 @@ export interface ClientRegistrationCommandFacts {
     | undefined;
 }
 
+/** Optional lookup context for bare PATH commands. */
+export interface ClientRegistrationCommandLookup {
+  /** Effective environment for PATH resolution; defaults to `process.env`. */
+  readonly environment?: Readonly<NodeJS.ProcessEnv>;
+  /**
+   * True when the registration's PATH is an expression the client expands
+   * (for example Qwen `${PATH}`), so this process cannot name the launcher.
+   */
+  readonly unresolvedPath?: boolean;
+}
+
 /** Parse package identity once, retaining exact source spelling and version facts. */
 export const inspectClientRegistrationCommand = (
   command: readonly string[],
   currentCommandPath: string | undefined,
+  lookup: ClientRegistrationCommandLookup = {},
 ): ClientRegistrationCommandFacts => {
   const reference = clientRegistrationPackageReference(command);
   if (reference !== undefined) {
@@ -691,15 +782,17 @@ export const inspectClientRegistrationCommand = (
       },
     };
   }
-  return inspectDirectRegistrationCommand(command, currentCommandPath);
+  return inspectDirectRegistrationCommand(command, currentCommandPath, lookup);
 };
 
 /** Ownership-only consumers share the same parsed command facts. */
 export const classifyClientRegistrationCommand = (
   command: readonly string[],
   currentCommandPath: string | undefined,
+  lookup: ClientRegistrationCommandLookup = {},
 ): ClientRegistrationCommandIdentity =>
-  inspectClientRegistrationCommand(command, currentCommandPath).identity;
+  inspectClientRegistrationCommand(command, currentCommandPath, lookup)
+    .identity;
 
 /** A saved wrapper around an Aube shim, with its fallback runtime. */
 const inspectManagedShimCommand = (
@@ -730,6 +823,7 @@ const inspectManagedShimCommand = (
 const inspectDirectRegistrationCommand = (
   command: readonly string[],
   currentCommandPath: string | undefined,
+  lookup: ClientRegistrationCommandLookup,
 ): ClientRegistrationCommandFacts => {
   const currentPathAvailable =
     currentCommandPath !== undefined && currentCommandPath.length > 0;
@@ -761,15 +855,44 @@ const inspectDirectRegistrationCommand = (
       interpreter,
       process.execPath,
     );
-    if (interpreterIdentity !== "owned")
+    if (interpreterIdentity !== "owned") {
+      if (!currentPathAvailable)
+        return {
+          identity: "unknown",
+          launch: "runtime_script",
+          entrypoint: undefined,
+          package: undefined,
+        };
+      if (interpreterIdentity === "foreign")
+        return {
+          ...otherRuntimeScriptOwnership(entrypoint, currentCommandPath),
+          launch: "runtime_script",
+          entrypoint: undefined,
+          package: undefined,
+        };
+      // A vanished node/bun path still owns a verified installed rea-agents script.
+      const runtimeName = commandFileName(interpreter);
+      if (
+        (runtimeName === "node" ||
+          runtimeName === "node.exe" ||
+          runtimeName === "bun" ||
+          runtimeName === "bun.exe") &&
+        installedReaPackageEvidence(entrypoint) === "verified"
+      )
+        return {
+          identity: "owned",
+          installation: "other",
+          launch: "runtime_script",
+          entrypoint: undefined,
+          package: undefined,
+        };
       return {
-        ...(currentPathAvailable && interpreterIdentity === "foreign"
-          ? otherRuntimeScriptOwnership(entrypoint, currentCommandPath)
-          : { identity: "unknown" }),
+        identity: "unknown",
         launch: "runtime_script",
         entrypoint: undefined,
         package: undefined,
       };
+    }
     // The proven current runtime owns script selection: Node normalizes argv,
     // while Bun follows native traversal through symlink/.. on POSIX.
     const selectedEntrypoint = normalizeEntrypointPath(entrypoint);
@@ -787,13 +910,59 @@ const inspectDirectRegistrationCommand = (
   }
   if (command.length === 2 && command[1] === "mcp") {
     const executable = command[0] ?? "";
-    if (executable === PRODUCT_IDENTITY.cliBinary)
+    if (executable === PRODUCT_IDENTITY.cliBinary) {
+      if (lookup.unresolvedPath === true)
+        return {
+          identity: "unknown",
+          launch: "direct",
+          entrypoint: undefined,
+          package: undefined,
+        };
+      const resolved = resolveBareCliOnPath(
+        executable,
+        lookup.environment ?? process.env,
+      );
+      if (resolved === undefined || resolved === "unknown")
+        return {
+          identity: "unknown",
+          launch: "direct",
+          entrypoint: undefined,
+          package: undefined,
+        };
+      const target = bareCliLaunchTarget(resolved);
+      if (target === undefined)
+        return {
+          identity: "unknown",
+          launch: "direct",
+          entrypoint: undefined,
+          package: undefined,
+        };
+      if (currentPathAvailable) {
+        const pathIdentity = directEntrypointIdentity(
+          target,
+          currentCommandPath,
+        );
+        if (pathIdentity === "owned" || launcherBelongsToProduct(target))
+          return {
+            launch: "direct",
+            identity: "owned",
+            entrypoint: target,
+            package: undefined,
+          };
+        return {
+          launch: "direct",
+          identity: pathIdentity,
+          entrypoint: target,
+          package: undefined,
+        };
+      }
       return {
-        identity: "owned",
         launch: "direct",
-        entrypoint: undefined,
+        identity: launcherBelongsToProduct(target) ? "owned" : "unknown",
+        entrypoint: target,
         package: undefined,
       };
+    }
     const shim =
       HOST_PLATFORM.platform !== "win32" &&
       javaScriptRuntime(process.versions).id === "node"

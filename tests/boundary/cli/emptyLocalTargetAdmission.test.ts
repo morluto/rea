@@ -76,6 +76,7 @@ const commands: readonly (readonly string[])[] = [
   ["instructions", "0x1000"],
   ["search", "name"],
   ["search-bytes", "00"],
+  ["search-instructions", "--scalar", "0x2a"],
   ["inspect-native-load-image"],
   ["read-bytes", "0x1000"],
   ["address-to-file-offset", "0x1000"],

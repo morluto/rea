@@ -147,8 +147,12 @@ export const builtinSemanticNode = (
 /** Keep conditional built-in authority and relation resolution together. */
 export const builtinSemanticRelation = (
   file: JavaScriptArtifactFile,
-  operation: SemanticBuiltinOperation,
-  resolution: "resolved" | "candidate",
+  operation: SemanticBuiltinOperation & {
+    readonly resolution: "complete" | "partial" | "unresolved";
+  },
+  resolution: "resolved" | "candidate" = operation.resolution === "complete"
+    ? "resolved"
+    : "candidate",
 ): {
   readonly resolution: "resolved" | "candidate";
   readonly evidence?: ApplicationGraphEvidence;
@@ -177,12 +181,7 @@ export const unavailableSemanticRootEvidence = (
     reason: "not-observed",
     detail: "No admitted JavaScript source produced semantic IR.",
   },
-  extractor: {
-    name: "rea-javascript-semantic-analysis",
-    version: "1",
-    operation: "analyze_javascript_application",
-    executable_sha256: null,
-  },
+  extractor: { ...SEMANTIC_EXTRACTOR },
   coverage: {
     status: "unavailable",
     truncated: false,

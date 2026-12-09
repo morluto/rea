@@ -4,7 +4,7 @@ import * as t from "@babel/types";
 import { runtimeFunctionParameters } from "./javascriptAstValues.js";
 import { javascriptBootstrapAt } from "./javascriptBootstrap.js";
 import {
-  resolveSemanticBindingState,
+  identifierBindingId,
   type JavaScriptSemanticAnalysisState,
   type JavaScriptBindingIndex,
 } from "./javascriptSemanticState.js";
@@ -17,6 +17,7 @@ import {
   collectJavaScriptExports,
   fingerprintJavaScriptAst,
 } from "./javascriptAstFingerprint.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { addFindingOnce } from "./javascriptStaticAnalysisFindings.js";
 import {
@@ -37,6 +38,26 @@ import type {
 } from "./javascriptStaticAnalysisTypes.js";
 import { JAVASCRIPT_AST_FINGERPRINT_ALGORITHM } from "./javascriptStaticAnalysisTypes.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+
+const retainRegistration = (
+  accumulator: AnalysisAccumulator,
+  call: t.CallExpression,
+  modules: JavaScriptBundlerModule[],
+  facts: Omit<JavaScriptBundlerRegistration, "modules" | "location">,
+): void => {
+  const registration: JavaScriptBundlerRegistration = {
+    ...facts,
+    modules: modules.sort((left, right) =>
+      compareUnicodeCodePoints(left.module_key, right.module_key),
+    ),
+    location: range(call),
+  };
+  addFindingOnce(
+    accumulator,
+    `registration\0${registrationKey(registration)}`,
+    () => accumulator.registrations.push(registration),
+  );
+};
 
 /** Inspect a bundler registration call and recover its module table. */
 export const inspectBundlerRegistration = (
@@ -91,7 +112,7 @@ export const inspectBundlerRegistration = (
     ...runtimeValue.asyncChunkKeys,
     ...recovered.asyncChunkKeys,
   ]);
-  const registration: JavaScriptBundlerRegistration = {
+  retainRegistration(accumulator, call, recovered.modules, {
     bundler: runtime.toLowerCase().includes("rspack")
       ? ("rspack" as const)
       : ("webpack" as const),
@@ -108,16 +129,7 @@ export const inspectBundlerRegistration = (
     async_chunk_keys: asyncChunkKeys.values,
     unknown_async_chunk_keys:
       runtimeValue.unknownAsyncChunkKeys + recovered.unknownAsyncChunkKeys,
-    modules: recovered.modules.sort((left, right) =>
-      compareUnicodeCodePoints(left.module_key, right.module_key),
-    ),
-    location: range(call),
-  };
-  addFindingOnce(
-    accumulator,
-    `registration\0${registrationKey(registration)}`,
-    () => accumulator.registrations.push(registration),
-  );
+  });
 };
 
 /** Recover standalone Webpack tables whose factories are called by a local loader. */
@@ -144,8 +156,7 @@ export const inspectBundlerBootstrap = (
         !t.isCallExpression(node) ||
         ancestors().some((node) => t.isFunction(node)) ||
         !t.isIdentifier(node.callee) ||
-        resolveSemanticBindingState(bindings, node.callee, node.callee.name)
-          ?.bindingId !== bootstrap.loaderBindingId
+        identifierBindingId(bindings, node.callee) !== bootstrap.loaderBindingId
       )
         return;
       const value = argumentValue(node.arguments[0]);
@@ -153,7 +164,9 @@ export const inspectBundlerBootstrap = (
       else entries.push(value);
     },
   });
-  const registration: JavaScriptBundlerRegistration = {
+  accumulator.unknownFindings +=
+    unknownEntries + recovered.unknownAsyncChunkKeys;
+  retainRegistration(accumulator, call, recovered.modules, {
     bundler: "webpack",
     runtime,
     chunk_keys: [`bootstrap@${String(call.start ?? 0)}`],
@@ -164,18 +177,7 @@ export const inspectBundlerBootstrap = (
     unknown_entry_module_keys: unknownEntries,
     async_chunk_keys: recovered.asyncChunkKeys,
     unknown_async_chunk_keys: recovered.unknownAsyncChunkKeys,
-    modules: recovered.modules.sort((left, right) =>
-      compareUnicodeCodePoints(left.module_key, right.module_key),
-    ),
-    location: range(call),
-  };
-  accumulator.unknownFindings +=
-    unknownEntries + recovered.unknownAsyncChunkKeys;
-  addFindingOnce(
-    accumulator,
-    `registration\0${registrationKey(registration)}`,
-    () => accumulator.registrations.push(registration),
-  );
+  });
 };
 
 /** Inspect esbuild helper wrappers and recover their literal module tables. */
@@ -203,7 +205,7 @@ export const inspectEsbuildWrapper = (
   );
   if (recovered.modules.length === 0) return;
   accumulator.unknownFindings += recovered.unknownAsyncChunkKeys;
-  const registration: JavaScriptBundlerRegistration = {
+  retainRegistration(accumulator, call, recovered.modules, {
     bundler: "esbuild",
     runtime,
     chunk_keys: [`${wrapperKind}@${String(call.start ?? 0)}`],
@@ -214,16 +216,7 @@ export const inspectEsbuildWrapper = (
     unknown_entry_module_keys: 0,
     async_chunk_keys: recovered.asyncChunkKeys,
     unknown_async_chunk_keys: recovered.unknownAsyncChunkKeys,
-    modules: recovered.modules.sort((left, right) =>
-      compareUnicodeCodePoints(left.module_key, right.module_key),
-    ),
-    location: range(call),
-  };
-  addFindingOnce(
-    accumulator,
-    `registration\0${registrationKey(registration)}`,
-    () => accumulator.registrations.push(registration),
-  );
+  });
 };
 
 interface RecoveredBundlerModules {
@@ -289,8 +282,7 @@ const recoverBundlerModule = (
   const requireBindingId =
     loader === undefined
       ? null
-      : (resolveSemanticBindingState(bindings, loader, loader.name)
-          ?.bindingId ?? null);
+      : (identifierBindingId(bindings, loader) ?? null);
   if (requireBindingId !== null)
     accumulator.factoryRequireBindingIds.add(requireBindingId);
   const asyncChunks = collectBundlerAsyncChunkKeys(
@@ -358,8 +350,7 @@ const runtimeMetadata = (
   const parameter = runtimeFunctionParameters(node)[0];
   const requireName = t.isIdentifier(parameter) ? parameter.name : null;
   const requireBindingId = t.isIdentifier(parameter)
-    ? (resolveSemanticBindingState(bindings, parameter, parameter.name)
-        ?.bindingId ?? null)
+    ? (identifierBindingId(bindings, parameter) ?? null)
     : null;
   if (requireBindingId !== null)
     accumulator.factoryRequireBindingIds.add(requireBindingId);
@@ -451,13 +442,13 @@ const isBundlerFunction = (
   t.isArrowFunctionExpression(node) ||
   t.isObjectMethod(node);
 
-const uniqueValues = (values: readonly string[], unknown = 0): StaticValues => {
-  const unique = [...new Set(values)].sort(compareUnicodeCodePoints);
-  return {
-    values: unique,
-    unknown,
-  };
-};
+const uniqueValues = (
+  values: readonly string[],
+  unknown = 0,
+): StaticValues => ({
+  values: uniqueSorted(values),
+  unknown,
+});
 
 /** Complete factory exports once the shared alias-aware write index is ready. */
 export const finishBundlerExports = (

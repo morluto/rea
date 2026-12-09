@@ -26,11 +26,12 @@ import { mergeEnvironmentOverrides } from "../process/snapshotEnvironment.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
-import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import { gitWorktreeRootOrCwd } from "./McpRegistrationGit.js";
 
 export type ClientRegistrationScope = "user" | "project";
@@ -50,6 +51,7 @@ export type ClientConfigurationSource = ClientConfigurationDocument &
         readonly sourcePath?: undefined;
         readonly inlineOrigin: ClientInlineConfiguration["origin"];
         readonly scope?: undefined;
+        readonly caution?: string;
       }
   );
 
@@ -92,12 +94,25 @@ const invalidEnvironment = (
 
 /** A named source failure that setup can explain without losing the bad path. */
 export interface ClientConfigurationFileError {
-  readonly kind: "unreadable" | "malformed" | "unknown_project_root";
+  readonly kind:
+    | "unreadable"
+    | "malformed"
+    | "unresolved"
+    | "unknown_project_root";
   readonly path: string;
   readonly detail: string;
   readonly cleanupFailure?: RegularFileCleanupFailure;
   readonly scope?: ClientRegistrationScope;
 }
+
+/** Without a scope, the original failure carries its retained descriptor out. */
+export const throwCleanupFailure = (
+  error: ClientConfigurationFileError,
+  resources?: ArtifactResourceScope,
+): void => {
+  if (resources === undefined && error.cleanupFailure !== undefined)
+    throw error.cleanupFailure;
+};
 
 type ClientConfigurationLocation = Pick<
   SetupClient,
@@ -108,6 +123,7 @@ type ClientConfigurationLocation = Pick<
   | "configPathError"
   | "readOnlyLowerLayers"
   | "inlineConfiguration"
+  | "readUpperLayers"
 > & { readonly format?: ClientConfigurationFormat };
 
 interface ClientConfigurationReadOptions {
@@ -229,6 +245,8 @@ export const readClientConfigurationFiles = async (
     platform,
     client.name === "kiro",
   );
+  const upperAmbiguity = ambiguousOpenCodeUpperRow(effective, documents.value);
+  if (upperAmbiguity !== undefined) return err(upperAmbiguity);
   if (deferFragmentValidation) {
     // A native row replaces its peers. Only a write target needs separate
     // fragment validation in that dialect.
@@ -254,6 +272,100 @@ export const readClientConfigurationFiles = async (
     overrides: writeOverrides,
   });
   return failure === undefined ? documents : err(failure);
+};
+
+/** The read-only layers above a client's files, as merge sources. */
+export const inlineSources = ({
+  inlineConfiguration,
+}: Pick<SetupClient, "inlineConfiguration">): readonly Extract<
+  ClientConfigurationSource,
+  { readonly inlineOrigin: string }
+>[] =>
+  inlineConfiguration?.documents.map((document) => ({
+    ...document,
+    inlineOrigin: inlineConfiguration.origin,
+    ...(inlineConfiguration.caution === undefined
+      ? {}
+      : { caution: inlineConfiguration.caution }),
+  })) ?? [];
+
+/** A sentence to follow a message that relies on the read-only layers. */
+export const inlineCaution = ({
+  inlineConfiguration,
+}: Pick<SetupClient, "inlineConfiguration">): string =>
+  inlineConfiguration?.caution === undefined
+    ? ""
+    : ` ${inlineConfiguration.caution}`;
+
+/** The first path that is, or links to, a file REA may only read. */
+export const reachedReadOnlyFile = async (
+  paths: readonly string[],
+  readOnlyFiles: readonly string[],
+  platform: NodeJS.Platform,
+): Promise<
+  { readonly path: string; readonly readOnlyFile: string } | undefined
+> => {
+  // An unresolvable path keeps its spelling; reading it reports the cause.
+  const destination = (path: string) =>
+    canonicalCallerPath(path).catch(() => path);
+  const identity = (path: string) =>
+    stat(path, { bigint: true }).catch(() => undefined);
+  const protectedFiles = await Promise.all(
+    readOnlyFiles.map(async (path) => ({
+      path,
+      destination: await destination(path),
+      identity: await identity(path),
+    })),
+  );
+  for (const path of paths) {
+    const canonical = await destination(path);
+    const stat = await identity(path);
+    const matched = protectedFiles.find(
+      (file) =>
+        filesystemPathKey(file.destination, platform) ===
+          filesystemPathKey(canonical, platform) ||
+        (stat !== undefined &&
+          stat.ino !== 0n &&
+          file.identity?.ino === stat.ino &&
+          file.identity.dev === stat.dev),
+    );
+    if (matched !== undefined) return { path, readOnlyFile: matched.path };
+  }
+  return undefined;
+};
+
+export const reachedReadOnlyFileDetail = ({
+  path,
+  readOnlyFile,
+}: {
+  readonly path: string;
+  readonly readOnlyFile: string;
+}): string =>
+  `${path} reaches the system configuration file ${readOnlyFile}, which REA does not edit. Select a file that does not reach it.`;
+
+/** The client with its file-backed upper layers as they are now. */
+export const currentUpperLayers = async <
+  Client extends Pick<
+    SetupClient,
+    "configPath" | "inlineConfiguration" | "readUpperLayers"
+  >,
+>(
+  client: Client,
+  resources?: ArtifactResourceScope,
+): Promise<Result<Client, ClientConfigurationFileError>> => {
+  if (client.readUpperLayers === undefined) return ok(client);
+  const read = await client.readUpperLayers(resources);
+  if (!read.ok)
+    return err({
+      kind: "unreadable",
+      path: read.error.path,
+      detail: read.error.message,
+    });
+  const { inlineConfiguration: _selected, ...rest } = client;
+  return ok({
+    ...(rest as Client),
+    ...(read.value === undefined ? {} : { inlineConfiguration: read.value }),
+  });
 };
 
 const readUserConfigurationSources = async (
@@ -294,11 +406,9 @@ const readUserConfigurationSources = async (
     documents.push({ ...document.value, sourcePath: path });
   }
   // The inline layer is read-only and can replace lower file values.
-  if (client.inlineConfiguration !== undefined)
-    documents.push({
-      ...client.inlineConfiguration.parsed,
-      inlineOrigin: client.inlineConfiguration.origin,
-    });
+  const upper = await currentUpperLayers(client, resources);
+  if (!upper.ok) return upper;
+  documents.push(...inlineSources(upper.value));
   return ok(documents);
 };
 
@@ -417,11 +527,79 @@ export const inlineRegistrationOrigins = (
   const inline = client.inlineConfiguration;
   const name = PRODUCT_IDENTITY.mcpServerKey;
   return inline !== undefined &&
-    (Object.hasOwn(inline.parsed.servers, name) ||
-      Object.hasOwn(inline.parsed.legacyServers, name))
+    inline.documents.some(
+      ({ servers, legacyServers }) =>
+        Object.hasOwn(servers, name) || Object.hasOwn(legacyServers, name),
+    )
     ? [inline.origin]
     : [];
 };
+
+const upperLayerCaution = (sources: readonly ClientConfigurationSource[]) => {
+  const caution = sources.find(
+    ({ inlineOrigin }) => inlineOrigin !== undefined,
+  );
+  return caution?.inlineOrigin !== undefined && caution.caution !== undefined
+    ? { upperLayerCaution: caution.caution }
+    : {};
+};
+const readOnlySourcePath = (
+  source: ClientConfigurationSource | undefined,
+): string | undefined =>
+  source !== undefined &&
+  "readOnlyPath" in source &&
+  typeof source.readOnlyPath === "string"
+    ? source.readOnlyPath
+    : undefined;
+
+const overridingFileFact = (
+  active: readonly ServerDeclaration[],
+): Pick<
+  EffectiveClientRegistrationConfiguration,
+  "overridingConfigPath" | "overridingLauncherPath" | "overridingActivationPath"
+> => {
+  const path = readOnlySourcePath(active.at(-1)?.source);
+  if (path === undefined) return {};
+  const launcher = readOnlySourcePath(
+    active.findLast(declaresLauncher)?.source,
+  );
+  const activation = readOnlySourcePath(
+    active.findLast(declaresActivation)?.source,
+  );
+  return {
+    overridingConfigPath: path,
+    ...(launcher === undefined ? {} : { overridingLauncherPath: launcher }),
+    ...(activation === undefined
+      ? {}
+      : { overridingActivationPath: activation }),
+  };
+};
+
+const ambiguousOpenCodeUpperRow = (
+  document: ClientConfigurationDocument | undefined,
+  sources: readonly ClientConfigurationSource[],
+): ClientConfigurationFileError | undefined => {
+  if (document?.dialect !== "opencode") return undefined;
+  const selected = serverDeclarations(sources).at(-1);
+  const path = readOnlySourcePath(selected?.source);
+  if (
+    selected === undefined ||
+    path === undefined ||
+    !declaresLauncher(selected)
+  )
+    return undefined;
+  const merged = effectiveClientServer(document, PRODUCT_IDENTITY.mcpServerKey);
+  if (clientConfigurationValuesEqual(merged, selected.entry)) return undefined;
+  return {
+    kind: "unresolved",
+    path,
+    detail: `OpenCode V1 and V2 select different MCP settings from these legacy rows. Confirm the running OpenCode version and use its native server layout before changing the REA registration. The highest row is in ${path}.`,
+  };
+};
+
+const declaresActivation = ({ entry }: ServerDeclaration): boolean =>
+  isRecord(entry) &&
+  ["disabled", "enabled", "enable"].some((key) => Object.hasOwn(entry, key));
 
 /**
  * The inline layer that would change the REA registration setup writes as
@@ -432,12 +610,13 @@ export const inlineRegistrationOverride = (
   sources: readonly ClientConfigurationSource[],
   desired: unknown,
   platform: NodeJS.Platform,
+  target?: ClientConfigurationDocument,
 ): ClientInlineConfiguration["origin"] | undefined => {
   const name = PRODUCT_IDENTITY.mcpServerKey;
   const inline = sources.filter(
     ({ inlineOrigin }) => inlineOrigin !== undefined,
   );
-  const declaring = inline.find(
+  const declaring = inline.findLast(
     (layer) =>
       Object.hasOwn(layer.servers, name) ||
       Object.hasOwn(layer.legacyServers, name),
@@ -449,7 +628,7 @@ export const inlineRegistrationOverride = (
     {
       client,
       document: {
-        ...declaring,
+        ...(target ?? declaring),
         servers: { [name]: desired },
         legacyServers: {},
       },
@@ -460,12 +639,15 @@ export const inlineRegistrationOverride = (
     [...(written === undefined ? [] : [written]), ...inline],
     platform,
   );
-  const launched = (entry: unknown): unknown =>
-    launchedRegistrationEntry(entry, declaring.environmentKey, platform);
-  return clientConfigurationValuesEqual(
-    launched(written?.servers[name]),
-    launched(effective?.servers[name]),
-  )
+  const launched = (document: ClientConfigurationDocument | undefined) =>
+    document === undefined
+      ? undefined
+      : launchedRegistrationEntry(
+          effectiveClientServer(document, name),
+          document.environmentKey,
+          platform,
+        );
+  return clientConfigurationValuesEqual(launched(written), launched(effective))
     ? undefined
     : declaring.inlineOrigin;
 };
@@ -476,20 +658,16 @@ export const inlineRegistrationOverride = (
  */
 export const inlineRegistrationEnvironment = (
   sources: readonly ClientConfigurationSource[],
+  platform: NodeJS.Platform,
 ): Readonly<Record<string, string>> => {
-  const name = PRODUCT_IDENTITY.mcpServerKey;
-  const declaring = sources.find(
-    (layer) =>
-      layer.inlineOrigin !== undefined &&
-      (Object.hasOwn(layer.servers, name) ||
-        Object.hasOwn(layer.legacyServers, name)),
+  const upper = sources.filter(
+    ({ inlineOrigin }) => inlineOrigin !== undefined,
   );
-  if (declaring === undefined) return {};
-  const entry = Object.hasOwn(declaring.servers, name)
-    ? declaring.servers[name]
-    : declaring.legacyServers[name];
+  const document = mergeClientConfigurationDocuments(upper, platform);
+  if (document === undefined) return {};
+  const entry = effectiveClientServer(document, PRODUCT_IDENTITY.mcpServerKey);
   const environment = isRecord(entry)
-    ? entry[declaring.environmentKey]
+    ? entry[document.environmentKey]
     : undefined;
   return isRecord(environment)
     ? Object.fromEntries(
@@ -587,6 +765,14 @@ export interface EffectiveClientRegistrationConfiguration {
   readonly activationConfigPath?: string;
   readonly declarations: readonly ServerDeclaration[];
   readonly projectInspection?: "evaluated" | "untrusted";
+  /**
+   * The read-only file above the writable layers that sets REA's entry, so the
+   * client runs that definition rather than the one in `configPath`.
+   */
+  readonly overridingConfigPath?: string;
+  readonly overridingLauncherPath?: string;
+  readonly overridingActivationPath?: string;
+  readonly upperLayerCaution?: string;
   /** One source per admitted project pathname, ordered by its final native occurrence. */
   readonly projectSources?: readonly ProjectConfigurationSource[];
   /** Readiness can fail while parsed launcher identity remains available. */
@@ -683,6 +869,26 @@ export const readEffectiveClientRegistrationConfiguration = async (
   );
   if (!paths.ok) return paths;
   const target = project.writeTarget;
+  // A project link into a system folder must not become writable.
+  if (target !== undefined || project.mode === "ownership") {
+    const reached = await reachedReadOnlyFile(
+      [
+        ...(target === undefined ? [] : [target.path, target.transactionPath]),
+        ...paths.value.flatMap(({ path, userPath }) =>
+          userPath === undefined ? [path] : [],
+        ),
+      ],
+      client.readOnlyFiles ?? [],
+      platform,
+    );
+    if (reached !== undefined)
+      return err({
+        kind: "unreadable",
+        path: reached.path,
+        scope: "project",
+        detail: reachedReadOnlyFileDetail(reached),
+      });
+  }
   if (target !== undefined) {
     const selected = paths.value.find(({ path }) => path === target.path);
     if (selected?.userPath !== undefined)
@@ -818,7 +1024,12 @@ export const readEffectiveClientRegistrationConfiguration = async (
     const source = userByPath.get(userPath);
     return source === undefined ? [] : [{ path, source }];
   });
-  const sources = [...user.value];
+  const sources = user.value.filter(
+    ({ inlineOrigin }) => inlineOrigin === undefined,
+  );
+  const upper = user.value.filter(
+    ({ inlineOrigin }) => inlineOrigin !== undefined,
+  );
   const projectSources = new Map<
     string,
     ProjectConfigurationSource | undefined
@@ -863,10 +1074,11 @@ export const readEffectiveClientRegistrationConfiguration = async (
     if (source === undefined) continue;
     sources.push(source);
   }
+  sources.push(...upper);
 
   if (client.name === "kiro" && project.mode !== "ownership") {
-    const ambiguous = kiroAmbiguousAgentFailure(sources, client, platform);
-    if (ambiguous !== undefined) return err(ambiguous);
+    const agent = selectKiroAgentConfigurationPath(sources, client, platform);
+    if (!agent.ok) return agent;
   }
 
   const original = projectRegistration(sources, client, platform);
@@ -921,6 +1133,8 @@ export const readEffectiveClientRegistrationConfiguration = async (
   }
 
   const projectFacts = {
+    ...overridingFileFact(active),
+    ...upperLayerCaution(upper),
     declarations: active,
     projectInspection: "evaluated" as const,
     ...(project.mode === "ownership"
@@ -945,14 +1159,7 @@ export const readEffectiveClientRegistrationConfiguration = async (
     );
 
   const launcher = active.findLast(declaresLauncher) ?? last;
-  const activation =
-    active.findLast(
-      ({ entry }) =>
-        isRecord(entry) &&
-        ["disabled", "enabled", "enable"].some((key) =>
-          Object.hasOwn(entry, key),
-        ),
-    ) ?? last;
+  const activation = active.findLast(declaresActivation) ?? last;
   return ok({
     document,
     configPath: last.source.sourcePath ?? client.configPath,
@@ -996,6 +1203,8 @@ const projectRegistration = (
     client.format === "opencode"
       ? mergeClientConfigurationDocuments(sources, platform)
       : replacedServerConfiguration(sources);
+  const upperAmbiguity = ambiguousOpenCodeUpperRow(document, sources);
+  if (upperAmbiguity !== undefined) return err(upperAmbiguity);
   return ok({
     active: activeDeclarations(
       declarations,
@@ -1029,11 +1238,12 @@ const projectViewOfUserRegistration = (
   };
 };
 
-const kiroAmbiguousAgentFailure = (
+/** Select the agent that defines REA, or report an ambiguous registration. */
+export const selectKiroAgentConfigurationPath = (
   sources: readonly ClientConfigurationSource[],
   client: Pick<SetupClient, "configPath">,
   platform: NodeJS.Platform,
-): ClientConfigurationFileError | undefined => {
+): Result<string | undefined, ClientConfigurationFileError> => {
   const distinctAgents = [
     ...new Set(
       sources.flatMap((source) => {
@@ -1049,13 +1259,13 @@ const kiroAmbiguousAgentFailure = (
       }),
     ),
   ];
-  if (distinctAgents.length <= 1) return undefined;
-  return {
+  if (distinctAgents.length <= 1) return ok(distinctAgents[0]);
+  return err({
     kind: "malformed",
     path: distinctAgents[0] ?? client.configPath,
     scope: "user",
     detail: `Kiro defines ${PRODUCT_IDENTITY.mcpServerKey} in more than one agent file (${distinctAgents.join(", ")}). Kiro loads the selected agent, so the registration stays unchanged until one agent file defines it.`,
-  };
+  });
 };
 
 const readEffectiveUserConfiguration = async (
@@ -1072,26 +1282,28 @@ const readEffectiveUserConfiguration = async (
   );
   if (!nativeSources.ok) return nativeSources;
   if (client.name === "kiro") {
-    const ambiguous = kiroAmbiguousAgentFailure(
+    const agent = selectKiroAgentConfigurationPath(
       nativeSources.value,
       client,
       platform,
     );
-    if (ambiguous !== undefined) return err(ambiguous);
+    if (!agent.ok) return agent;
   }
   const nativeDocument = mergeClientConfigurationDocuments(
     nativeSources.value,
     platform,
     client.name === "kiro",
   );
+  const declarations = activeDeclarations(
+    serverDeclarations(nativeSources.value),
+    client.name === "kiro" || clientServerRowsReplace(nativeDocument?.dialect),
+  );
   const native = {
+    ...overridingFileFact(declarations),
+    ...upperLayerCaution(nativeSources.value),
     document: nativeDocument,
     configPath: client.configPath,
-    declarations: activeDeclarations(
-      serverDeclarations(nativeSources.value),
-      client.name === "kiro" ||
-        clientServerRowsReplace(nativeDocument?.dialect),
-    ),
+    declarations,
   };
   const fallbackPath =
     client.format === "zcode" ? client.zcodeFallbackPath : undefined;
@@ -1313,7 +1525,7 @@ const presentProjectSources = async (
     try {
       await lstat(candidate);
     } catch (cause: unknown) {
-      if (!isAbsentClientConfigPath(cause))
+      if (!isMissingPathError(cause))
         return err({
           kind: "unreadable",
           path: candidate,

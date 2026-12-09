@@ -71,7 +71,8 @@ describe("Python pyc stable filesystem boundary", () => {
           },
         },
         remediation: {
-          action: expect.stringContaining(`Raise ${field} above`),
+          // The shared refusal owner states the recovery.
+          action: expect.stringContaining(`Pass a larger ${field}`),
         },
       });
       // Contract fields only; the CLI adds its own flag spelling.

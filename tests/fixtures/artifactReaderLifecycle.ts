@@ -10,6 +10,7 @@ import {
   type StableRegularFileDescriptor,
 } from "../../src/filesystem/RegularFile.js";
 import { OwnedFileHandle } from "../../src/filesystem/OwnedFileHandle.js";
+import { ArtifactFileSource } from "../../src/resources/index.js";
 import { createTestTempFile } from "./temporaryDirectory.js";
 import { createDeferred } from "./binarySession.js";
 import { awaitAcknowledgement } from "./lifecycleAcknowledgement.js";
@@ -324,6 +325,21 @@ export const artifactReaderLifecycleCases = (setup: LifecycleFixture): void => {
   });
 };
 
+export const expectPreAdmissionCancellation = async (
+  reader: ArtifactReader,
+): Promise<void> => {
+  const controller = new AbortController();
+  const reason = { stage: "before admission" };
+  controller.abort(reason);
+  try {
+    await expect(
+      reader.entries(controller.signal)[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
+  } finally {
+    await reader.close();
+  }
+};
+
 /** An interrupted preparation belongs to its caller, not concurrent readers. */
 export const artifactPreparationRecoveryCases = ({
   image,
@@ -393,4 +409,107 @@ export const artifactPreparationRecoveryCases = ({
       }
     },
   );
+};
+
+/**
+ * Shared preparation boundary regressions for archive readers backed by
+ * `ArtifactFileSource`: cancellation during file reading must allow clean
+ * retry, and a final source verification failure must not publish entries.
+ */
+export const artifactSourcePreparationBoundaryCases = ({
+  label,
+  image,
+  createReader,
+  expectedPath = "a",
+}: LifecycleFixture & {
+  readonly label: string;
+  readonly expectedPath?: string;
+}): void => {
+  it(`retries ${label} preparation cancelled during file reading`, async () => {
+    const path = await fixture(image());
+    const admitted = await openRegularFile(path, { symlinks: "reject" });
+    const reader = createReader(path, admitted);
+    const controller = new AbortController();
+    const reason = { stage: "header read" };
+    const nativeRead = admitted.handle.read.bind(admitted.handle);
+    const read = vi.spyOn(admitted.handle, "read").mockImplementation((async (
+      ...args: unknown[]
+    ) => {
+      const result = await Reflect.apply(nativeRead, admitted.handle, args);
+      controller.abort(reason);
+      return result;
+    }) as typeof admitted.handle.read);
+    try {
+      await expect(
+        (async () => {
+          for await (const _ of reader.entries(controller.signal)) {
+          }
+        })(),
+      ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
+      read.mockRestore();
+      expect((await collectEntries(reader)).map((entry) => entry.path)).toEqual(
+        [expectedPath],
+      );
+    } finally {
+      read.mockRestore();
+      await reader.close();
+      await admitted.handle.close();
+    }
+  });
+
+  it(`does not publish ${label} entries when final source verification fails`, async () => {
+    const path = await fixture(image());
+    const control = createReader(path);
+    const admitted = await openRegularFile(path, { symlinks: "reject" });
+    const reader = createReader(path, admitted);
+    const expected = (await collectEntries(control))[0]!;
+    const nativeSourceRead = ArtifactFileSource.prototype.read;
+    const nativeHandleRead = admitted.handle.read.bind(admitted.handle);
+    const physical = Object.assign(
+      new Error("final source verification failed"),
+      { code: "EIO" },
+    );
+    let targetSource: ArtifactFileSource | undefined;
+    let fileReadsCompleted = false;
+    let injected = false;
+    const handleRead = vi
+      .spyOn(admitted.handle, "read")
+      .mockImplementation((async (...args: unknown[]) => {
+        const result = await Reflect.apply(
+          nativeHandleRead,
+          admitted.handle,
+          args,
+        );
+        fileReadsCompleted = true;
+        return result;
+      }) as typeof admitted.handle.read);
+    const sourceRead = vi
+      .spyOn(ArtifactFileSource.prototype, "read")
+      .mockImplementation(function (this: ArtifactFileSource, ...args) {
+        if (targetSource === undefined) targetSource = this;
+        if (this === targetSource && fileReadsCompleted && !injected) {
+          injected = true;
+          return Promise.reject(physical);
+        }
+        return nativeSourceRead.apply(this, args);
+      });
+    try {
+      await expect(collectEntries(reader)).rejects.toBe(physical);
+      expect(injected).toBe(true);
+      await expect(reader.open(expected)).rejects.toMatchObject({
+        reason: "integrity",
+      });
+      sourceRead.mockRestore();
+      handleRead.mockRestore();
+      expect((await collectEntries(reader)).map((entry) => entry.path)).toEqual(
+        [expectedPath],
+      );
+    } finally {
+      sourceRead.mockRestore();
+      handleRead.mockRestore();
+      await reader.close();
+      await admitted.handle.close();
+      await control.close();
+    }
+  });
 };

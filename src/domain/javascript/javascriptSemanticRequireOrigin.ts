@@ -28,6 +28,7 @@ import type { JavaScriptModuleOrigin } from "./javascriptSemanticIr.js";
 import {
   resolveSemanticBindingState,
   semanticResolutionBlocked,
+  semanticBindingLookupAt,
   semanticPrototypeOwners,
   semanticStableInitializer,
   type JavaScriptSemanticAnalysisState,
@@ -1356,21 +1357,13 @@ const walkModuleSources = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
   includeUnknown: boolean,
-  target: "module" | "delegate" | "exports",
+  target: "module" | "delegate",
   readAt?: t.Node,
-  terminal?: (
-    node: t.Node,
-    path: SemanticAliasSelectionPath,
-    awaited: boolean,
-  ) => boolean,
-  onSchedule?: () => void,
 ): ModuleSourceMatch => {
-  let incomplete = false;
   type Work = ModuleObjectSource & {
     /** Await occurs after this many requested outer property selections. */
     readonly awaitDepths: readonly number[];
   };
-  onSchedule?.();
   const pending: Work[] = [{ node, path: [], readAt, awaitDepths: [] }];
   // Keep depths separate and join finite key alternatives at each source read.
   const selections = new SemanticAliasSelections(() => {
@@ -1460,14 +1453,12 @@ const walkModuleSources = (
           t.isNullLiteral(value)
         )
           continue;
-        onSchedule?.();
         pending.push({ ...source, awaitDepths: depths });
       }
     };
     const enqueue = (...sources: ModuleObjectSource[]) => {
       enqueueAt(awaitDepths, ...sources);
     };
-    if (terminal?.(value, path, awaitDepths.includes(path.length))) continue;
     if (t.isAwaitExpression(value)) {
       enqueueAt(
         [...new Set([...awaitDepths, path.length])].sort(
@@ -1532,10 +1523,7 @@ const walkModuleSources = (
         value.callee,
         t.isNewExpression(value) ? undefined : value,
       );
-      if (returnedResult.unresolvedInvocation) {
-        if (target !== "exports") return "possible";
-        incomplete = true;
-      }
+      if (returnedResult.unresolvedInvocation) return "possible";
       enqueue(
         ...returnedResult.references.map((source) => ({
           node: source.node,
@@ -1551,7 +1539,6 @@ const walkModuleSources = (
     if (!t.isIdentifier(value)) continue;
     const binding = resolveSemanticBindingState(state, value, value.name);
     const processMainModulePath =
-      target !== "exports" &&
       semanticGlobalProcessOrigin(value, state) !== undefined &&
       path.length === (target === "module" ? 1 : 2) &&
       semanticAliasSelectionChoices(path[0]!).some(
@@ -1565,7 +1552,6 @@ const walkModuleSources = (
         ));
     if (processMainModulePath) return "possible";
     const mainModulePath =
-      target !== "exports" &&
       value.name === "require" &&
       state.program.sourceType === "script" &&
       path.length === (target === "module" ? 1 : 2) &&
@@ -1595,11 +1581,7 @@ const walkModuleSources = (
           capture.ownEnumerable &&
           !semanticCommonJsRequireOwnEnumerableAt(capture.at, state),
       );
-    if (
-      target !== "exports" &&
-      value.name === "module" &&
-      binding === undefined
-    ) {
+    if (value.name === "module" && binding === undefined) {
       if (
         copyAdmitsModuleDelegate &&
         (target === "module"
@@ -1634,7 +1616,6 @@ const walkModuleSources = (
     )
       return "possible";
     if (
-      target !== "exports" &&
       value.name === "module" &&
       copyAdmitsModuleDelegate &&
       (target === "module"
@@ -1673,8 +1654,7 @@ const walkModuleSources = (
         )
       : facts?.sources;
     if (sources === undefined) {
-      if (target === "exports") incomplete = true;
-      else if (target !== "delegate") return "possible";
+      if (target !== "delegate") return "possible";
       // An opaque member effect can obscure a selected native delegate, but
       // cannot make every escaped callable a possible Node loader. Keep its
       // receiver's retained sources as the eligibility boundary for that gap.
@@ -1686,10 +1666,7 @@ const walkModuleSources = (
         next.readAt ?? value,
         next.capturedSelections,
       );
-      if (sources === undefined) {
-        if (target !== "exports") return "possible";
-        continue;
-      }
+      if (sources === undefined) return "possible";
       eligibility = true;
     }
     enqueue(
@@ -1698,20 +1675,13 @@ const walkModuleSources = (
       ),
     );
   }
-  return incomplete ? "incomplete" : "no-match";
+  return "no-match";
 };
-
-/** A module export source retained for writes, never proof of a read value. */
-export interface SemanticAcquiredModuleSource {
-  readonly specifier: string;
-  readonly path: readonly (string | number | null)[];
-  readonly resolutionMode: "import" | "require";
-}
 
 const moduleAcquisitionSyntax = new WeakMap<t.Program, boolean>();
 
-/** Skip export-source walks in programs that contain no additional acquisition syntax. */
-const hasModuleAcquisitionSyntax = (
+/** Skip additional acquisition edges in programs that cannot contain them. */
+export const hasModuleAcquisitionSyntax = (
   state: JavaScriptSemanticAnalysisState,
 ): boolean => {
   const cached = moduleAcquisitionSyntax.get(state.program);
@@ -1730,79 +1700,48 @@ const hasModuleAcquisitionSyntax = (
   return found;
 };
 
-/**
- * Follow the shared captured-source and await traversal to module namespaces.
- * These are possible mutation targets; they do not promote loader uncertainty
- * into an exact callable or runtime module value.
- */
-export const semanticAcquiredModuleSources = (
-  node: t.Node,
+/** Recognize one already-reached module acquisition without walking aliases. */
+export const semanticAcquiredModuleOrigin = (
+  value: t.Node,
   state: JavaScriptSemanticAnalysisState,
-  readAt?: t.Node,
-  onSchedule?: () => void,
-): readonly SemanticAcquiredModuleSource[] => {
-  if (!hasModuleAcquisitionSyntax(state)) return [];
-  const sources = new Map<string, SemanticAcquiredModuleSource>();
-  const ambient = createAmbientPathResolver(state, true);
-  const interop = semanticModuleInteropWithAmbientWrites(state);
-  walkModuleSources(
-    node,
-    state,
-    false,
-    "exports",
-    readAt,
-    (value, path, awaited) => {
-      let specifier: string | undefined;
-      let resolutionMode: "import" | "require" = "require";
-      if (t.isImportExpression(value)) {
-        // import() returns a Promise. Awaiting its containing object is not
-        // equivalent to awaiting this selected value.
-        if (!awaited) return true;
-        specifier = stringValue(value.source);
-        resolutionMode = "import";
-      } else if (
-        t.isCallExpression(value) ||
-        t.isOptionalCallExpression(value)
-      ) {
-        const invocation = interop.intrinsicInvocation(value, (callee) => {
-          const paths = ambient(callee, value).paths;
-          const globalGetter = paths.some(
-            (selected) =>
-              selected.length === 3 &&
-              selected[0] === "global" &&
-              selected[1] === "process" &&
-              selected[2] === "getBuiltinModule",
-          );
-          const importedGetter =
-            !globalGetter &&
-            evaluateSemanticExpressionProvenance(callee, state).origins.some(
-              (origin) =>
-                origin.specifier.replace(/^node:/u, "") === "process" &&
-                origin.importedPath.length === 1 &&
-                origin.importedPath[0] === "getBuiltinModule",
-            );
-          return globalGetter || importedGetter
-            ? ["builtin-module-loader"]
-            : interop.intrinsicPath(callee);
-        });
-        if (invocation?.path[0] !== "builtin-module-loader") return false;
-        specifier = stringValue(invocation.arguments?.[0]);
-      } else return false;
-      if (specifier !== undefined) {
-        const source = {
-          specifier,
-          resolutionMode,
-          path: path.map((key) =>
-            typeof key === "string" || typeof key === "number" ? key : null,
-          ),
-        };
-        sources.set(JSON.stringify(source), source);
-      }
-      return true;
-    },
-    onSchedule,
-  );
-  return [...sources.values()];
+  awaited: boolean,
+): JavaScriptModuleOrigin | undefined => {
+  let specifier: string | undefined;
+  let resolutionMode: "import" | "require" = "require";
+  if (t.isImportExpression(value)) {
+    if (!awaited) return undefined;
+    specifier = stringValue(value.source);
+    resolutionMode = "import";
+  } else if (t.isCallExpression(value) || t.isOptionalCallExpression(value)) {
+    const ambient = createAmbientPathResolver(state, true);
+    const interop = semanticModuleInteropWithAmbientWrites(state);
+    const invocation = interop.intrinsicInvocation(value, (callee) => {
+      const paths = ambient(callee, value).paths;
+      const globalGetter = paths.some(
+        (selected) =>
+          selected.length === 3 &&
+          selected[0] === "global" &&
+          selected[1] === "process" &&
+          selected[2] === "getBuiltinModule",
+      );
+      const importedGetter =
+        !globalGetter &&
+        evaluateSemanticExpressionProvenance(callee, state).origins.some(
+          (origin) =>
+            origin.specifier.replace(/^node:/u, "") === "process" &&
+            origin.importedPath.length === 1 &&
+            origin.importedPath[0] === "getBuiltinModule",
+        );
+      return globalGetter || importedGetter
+        ? ["builtin-module-loader"]
+        : interop.intrinsicPath(callee);
+    });
+    if (invocation?.path[0] !== "builtin-module-loader") return undefined;
+    specifier = stringValue(invocation.arguments?.[0]);
+  }
+  return specifier === undefined
+    ? undefined
+    : { specifier, resolutionMode, importedPath: [] };
 };
 
 /** Select an unchecked member-loader receiver before its identity is examined. */
@@ -2086,8 +2025,7 @@ export const semanticGlobalProcessOrigin = (
   use: SemanticGlobalProcessUse = "read",
 ): JavaScriptModuleOrigin | undefined =>
   t.isIdentifier(node, { name: "process" }) &&
-  resolveSemanticBindingState(state, node, "process") === undefined &&
-  !semanticResolutionBlocked(state, node, "process") &&
+  semanticBindingLookupAt(state, node, "process").kind === "ambient" &&
   globalProcessAt(node, state, use)
     ? { specifier: "node:process", importedPath: [], resolutionMode: "require" }
     : undefined;
@@ -2104,8 +2042,7 @@ export const semanticGlobalProcessPathOrigin = (
   if (
     !t.isIdentifier(current) ||
     !["globalThis", "global", "window", "self"].includes(current.name) ||
-    resolveSemanticBindingState(state, current, current.name) !== undefined ||
-    semanticResolutionBlocked(state, current, current.name) ||
+    semanticBindingLookupAt(state, current, current.name).kind !== "ambient" ||
     members[0] !== "process" ||
     !globalProcessAt(node, state, use)
   )
@@ -2281,6 +2218,9 @@ export const semanticMutableBuiltinOrigin = <Key = never>(
     return { specifier: origin.specifier, path };
   const specifier = origin.specifier.replace(/^node:/u, "");
   if (!MUTABLE_BUILTIN_DEFAULTS.has(specifier)) return undefined;
+  // Escaping the namespace exposes its exported objects, even though the
+  // namespace's own slots cannot be reassigned.
+  if (escaped && path.length === 0) return { specifier, path };
   if (path[0] === "default") return { specifier, path: path.slice(1) };
   // Named imports cannot replace their namespace slots, but their exported
   // constructor objects still share identity with the CommonJS built-in.

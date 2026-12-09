@@ -1,4 +1,4 @@
-import { insideArtifact } from "./artifactRange.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeCertificatesPort } from "../../ports/binaryDiagnostics/PeCertificatesPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -7,10 +7,11 @@ import {
   inspectPeCertificatesInputSchema,
   peCertificatesSchema,
   type PeCertificates,
+  type InspectPeCertificatesInput,
 } from "../../domain/native/peCertificates.js";
 import { observedPeEvidence } from "./observedPeEvidence.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_pe_certificates";
 
@@ -26,7 +27,7 @@ export class PeCertificatesService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectPeCertificatesInputSchema,
@@ -34,10 +35,7 @@ export class PeCertificatesService {
         provider: this.provider,
         invalidOutputMessage:
           "PE certificate provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters.max_entries),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedPeEvidence(
             value,
@@ -46,14 +44,7 @@ export class PeCertificatesService {
             parameters,
             value.table === null
               ? []
-              : [
-                  {
-                    kind: "file-offset-range",
-                    start: value.table.location.offset,
-                    end:
-                      value.table.location.offset + value.table.location.bytes,
-                  },
-                ],
+              : [artifactRangeLocation(value.table.location)],
           ),
       },
       rawInput,
@@ -62,10 +53,13 @@ export class PeCertificatesService {
   }
 }
 
-const validReport = (report: PeCertificates, maxEntries: number): boolean => {
+const validReport = (
+  report: PeCertificates,
+  { max_entries }: InspectPeCertificatesInput,
+): boolean => {
   const inside = insideArtifact(report.artifact.bytes);
   if (
-    report.coverage.examined_entries > maxEntries ||
+    report.coverage.examined_entries > max_entries ||
     report.coverage.examined_entries !== report.entries.length ||
     report.coverage.certificates !==
       report.entries.reduce(

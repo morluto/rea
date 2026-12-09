@@ -17,7 +17,7 @@ import {
 } from "../../domain/native/kernelBuildConfig.js";
 import { kernelCompressionCodecAt } from "./KernelCompressionCodec.js";
 import { hasElfMagic, BinaryReader } from "../../domain/binaryContainer.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { bufferByteSource, type ByteSource } from "../../domain/byteSource.js";
 
 interface ByteSpan {
@@ -270,7 +270,6 @@ const inflateGzipMember = async (
   return { kind: "member", output, end: trailer + 8 };
 };
 
-const decoder = strictUtf8Decoder("strip-signature");
 /** C0 controls other than tab, LF and CR, plus DEL. */
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
 
@@ -285,7 +284,7 @@ const decodeText = async (
 ): Promise<string | null> => {
   let text: string;
   try {
-    text = decoder.decode(bytes);
+    text = decodeStrictUtf8(bytes, "strip-signature");
   } catch {
     return null;
   }

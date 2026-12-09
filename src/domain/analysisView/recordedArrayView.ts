@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import type { z } from "zod";
 import {
   jsonValueValidationIssue,
@@ -76,9 +77,7 @@ export const projectRecordedArrayView = (
     );
   const rows: JsonValue[] = [];
   let result = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: parent.operation,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, parent.operation),
     source_provider: parent.provider ?? null,
     source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
     source_parameters: (parent.parameters ?? {}) as Record<

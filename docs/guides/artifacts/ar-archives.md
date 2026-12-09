@@ -5,8 +5,18 @@ inventory a local Unix ar archive. Recognition uses the archive signature.
 Debian packages keep their dedicated inspection route.
 
 The inventory records member names, byte ranges and the mode, owner IDs and
-modification time recorded in the header. GNU name-table references and BSD
-inline names are supported. Symbol tables are counted separately. For GNU thin
+modification time recorded in the header. Member `mtime` values are signed
+seconds since the Unix epoch; negative values retain dates before 1970. GNU
+name-table references and BSD inline names are supported. Microsoft `.lib`
+archives, including import libraries, keep long names in the same `//` table
+as NUL-terminated strings; a table whose final byte is NUL is read that way.
+When `lib.exe` records an
+absolute object path, such as `C:\build\Release\decode.obj`, the member is
+listed under its last component (`decode.obj`), as `llvm-ar x` writes it, and
+`source_path` keeps the recorded name. Members whose last components match
+share one logical path, so extracting them together is refused as a path
+collision; select one occurrence at a time. Symbol tables, including
+both Microsoft linker members, are counted separately. For GNU thin
 archives, the original path and recorded size appear as declaration metadata.
 REA does not open referenced files. Flattened GNU thin archives also retain
 the nested member offset in `nested_member_offset`, without opening the nested
@@ -37,4 +47,5 @@ and required increase. Retry the same complete archive with the named
 rea inspect-artifact libexample.a --artifact-limits '{"ar":{"header_count":200000}}' --json
 ```
 
+Microsoft long names follow the [PE/COFF archive format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#longnames-member).
 GNU thin nested-member references follow the [Binutils archive reader](https://gnu.googlesource.com/binutils-gdb/+/afbe444945daaf102c438da2e513109e6a6a5907/bfd/archive.c).

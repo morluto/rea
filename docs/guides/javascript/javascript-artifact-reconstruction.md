@@ -1057,7 +1057,10 @@ also bounded by the remaining application capacity. Raising these controls does
 not bypass worker heap, execution deadline or parent result admission. Truncated
 coverage lists both effective ceilings, `max_semantic_nodes` and
 `max_semantic_nodes_per_file`. The limitation names only the ceiling that
-stopped retention. Omitted relationships remain unknown.
+stopped retention. A relation requires both endpoints to be retained. If the
+node ceiling omits endpoints, even an empty relation list leaves relationship
+coverage unknown. The graph reports `coverage.omitted_relations: null` when the
+node ceiling stops retention.
 
 Unknown records have independent defaults of 100000 across the application and
 20000 per source. Select `max_semantic_unknowns` and

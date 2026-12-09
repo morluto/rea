@@ -11,6 +11,8 @@ import type {
 } from "../domain/firmware/regionDecoder.js";
 import {
   ArtifactReaderFailure,
+  readArtifactFileChunks,
+  artifactReaderLimitFailure,
   malformedArtifact,
   truncatedArtifact,
   unsupportedArtifact,
@@ -24,7 +26,6 @@ import {
   assertArtifactReadActive,
   ArtifactFileSource,
 } from "../resources/index.js";
-import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
 /** One extractable region: its inventory facts and the decoded bytes behind them. */
@@ -95,7 +96,8 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
       | "uf2"
       | "dfuse"
       | "bflt"
-      | "mega-drive-rom",
+      | "mega-drive-rom"
+      | "swf",
     decoding: RegionDecoding<Image>,
     admitted?: StableRegularFileDescriptor,
   ) {
@@ -290,16 +292,11 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
     if (!decoder.ok) throw this.#failure(decoder.error);
     // Reading only the admitted extent keeps decoded bytes within the arena.
     if (initial.size > 0)
-      for await (const chunk of readFileHandleChunks(handle, {
-        end: initial.size - 1,
-        signal,
-        cancellationFailure: (reason) =>
-          new ArtifactReaderFailure(
-            "cancelled",
-            `${this.#decoding.label} read cancelled`,
-            { cause: reason },
-          ),
-      }) as AsyncIterable<Buffer>) {
+      for await (const chunk of readArtifactFileChunks(
+        handle,
+        { end: initial.size - 1, signal },
+        () => `${this.#decoding.label} read cancelled`,
+      ) as AsyncIterable<Buffer>) {
         this.#assertOpen(signal);
         const written = decoder.value.write(chunk);
         if (!written.ok) throw this.#failure(written.error);
@@ -330,6 +327,15 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
           `${label} is not supported: ${failure.message}`,
         );
       case "limit": {
+        const admission = failure.readerLimit;
+        if (admission !== undefined)
+          return artifactReaderLimitFailure(
+            admission.parameter,
+            admission.effective,
+            admission.unit,
+            admission.required,
+            failure.boundary,
+          );
         const mapped = this.#decoding.limitFailure?.(failure);
         if (mapped !== undefined) return mapped;
         return new ArtifactReaderFailure(

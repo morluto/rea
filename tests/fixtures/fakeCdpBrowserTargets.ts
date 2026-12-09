@@ -1,4 +1,5 @@
 import type { FakeCdpCommand, FakeOptions } from "./fakeCdpBrowserTypes.js";
+import { isRecord } from "../../src/kernel/isRecord.js";
 
 export const targets = (
   port: number,
@@ -164,6 +165,3 @@ export const parseCommand = (text: string): FakeCdpCommand => {
       : {}),
   };
 };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
