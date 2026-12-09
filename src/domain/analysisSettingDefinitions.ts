@@ -16,6 +16,8 @@ import {
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
   MAXIMUM_GHIDRA_VALUE_FLOW_RECORDS,
+  DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+  MAXIMUM_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
   MAXIMUM_GHIDRA_DECOMPILE_PAYLOAD_MIB,
   DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
   DEFAULT_HOPPER_STARTUP_TIMEOUT_MS,
@@ -63,6 +65,15 @@ import {
   DEFAULT_ZSTD_MAX_FRAMES,
   MINIMUM_ZSTD_MAX_FRAMES,
   MAXIMUM_ZSTD_MAX_FRAMES,
+  DEFAULT_BROWSER_TIMELINE_RETAINED_BYTES,
+  MINIMUM_BROWSER_TIMELINE_RETAINED_BYTES,
+  MAXIMUM_BROWSER_TIMELINE_RETAINED_BYTES,
+  DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+  DEFAULT_CLI_RETAINED_EVIDENCE_BYTES,
+  MAXIMUM_CLI_RETAINED_EVIDENCE_BYTES,
+  MINIMUM_CLI_RETAINED_EVIDENCE_BYTES,
+  MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+  MAXIMUM_AGENT_RESULT_BUDGET_BYTES,
 } from "./analysisResourceLimits.js";
 import {
   JAVASCRIPT_ANALYSIS_RESOURCE_DEFAULTS,
@@ -70,6 +81,13 @@ import {
   JAVASCRIPT_WORKER_HEAP_MIB_MAXIMUM,
 } from "./javascript/javascriptAnalysisResourceControls.js";
 import { DEFAULT_WASM_COMMAND_TIMEOUT_MS } from "./wasm/wasmArtifact.js";
+import { YARA_SETTING_BOUNDS } from "./yara/yaraMatches.js";
+import { BOUNDED_PRODUCER_LIMITS } from "./producerResourceLimits.js";
+import {
+  DEFAULT_ARTIFACT_MEMBER_COUNT,
+  MAXIMUM_ARTIFACT_READER_COUNT,
+} from "./artifactReaderLimits.js";
+import { AGENT_BUDGET_OPERATIONS } from "./agentBudgetOperations.js";
 interface SettingDefinition {
   readonly environment?: string;
   readonly defaultValue: number | null;
@@ -89,6 +107,22 @@ const timer = {
   unit: "ms",
   appliesAt: "next_operation",
 } as const;
+
+const asarRelatedProviders = [
+  "rea-javascript-application",
+  "rea-cdp-electron",
+  "rea-v8-inspector",
+] as const;
+
+const asarOperations = [
+  "open_binary",
+  "inspect_artifact",
+  "inventory_artifact",
+  "extract_artifact",
+  "analyze_javascript_application",
+  "inspect_electron_page",
+  "observe_javascript_runtime",
+] as const;
 
 /** Operations that invoke Ghidra's decompiler directly or through a workflow. */
 const ghidraDecompileOperations = [
@@ -164,7 +198,9 @@ const hopperAndGhidraBridgeOperations = [
   "binary_overview",
   "inspect_native_load_image",
   "search_bytes",
+  "search_instructions",
   "annotate_native_function",
+  "define_native_data_types",
   "inspect_native_data_type",
   "inspect_native_instruction",
   "resolve_native_call_targets",
@@ -183,6 +219,32 @@ export const ANALYSIS_SETTINGS = {
     provider: "ghidra",
     operations: ghidraDecompileOperations,
   },
+  "artifact.member_count": {
+    updateMode: "runtime",
+    environment: "REA_ARTIFACT_MEMBER_COUNT",
+    defaultValue: DEFAULT_ARTIFACT_MEMBER_COUNT,
+    minimum: 1,
+    maximum: MAXIMUM_ARTIFACT_READER_COUNT,
+    unit: "count",
+    appliesAt: "next_operation",
+    provider: "rea-artifact-graph",
+    relatedProviders: [
+      "flutter",
+      "rea-playwright-trace",
+      "web-network-capture",
+      "jadx",
+    ],
+    operations: [
+      "inspect_artifact",
+      "inventory_artifact",
+      "extract_artifact",
+      "identify_flutter_build",
+      "inspect_dart_aot",
+      "inspect_playwright_trace",
+      "inspect_web_network_capture",
+      "inspect_android_jni_bindings",
+    ],
+  },
   "asar.max_listing_bytes": {
     updateMode: "runtime",
     environment: "REA_ASAR_MAX_LISTING_BYTES",
@@ -192,20 +254,8 @@ export const ANALYSIS_SETTINGS = {
     unit: "bytes",
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
-    relatedProviders: [
-      "rea-javascript-application",
-      "rea-cdp-electron",
-      "rea-v8-inspector",
-    ],
-    operations: [
-      "open_binary",
-      "inspect_artifact",
-      "inventory_artifact",
-      "extract_artifact",
-      "analyze_javascript_application",
-      "inspect_electron_page",
-      "observe_javascript_runtime",
-    ],
+    relatedProviders: [...asarRelatedProviders],
+    operations: [...asarOperations],
   },
   "ghidra.value_flow_max_operations": {
     updateMode: "runtime",
@@ -252,6 +302,17 @@ export const ANALYSIS_SETTINGS = {
       "trace_native_values",
     ],
   },
+  "ghidra.instruction_search_max_instructions": {
+    updateMode: "runtime",
+    environment: "REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS",
+    defaultValue: DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+    minimum: 1,
+    maximum: MAXIMUM_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+    unit: "count",
+    appliesAt: "next_operation",
+    provider: "ghidra",
+    operations: ["search_instructions"],
+  },
   "asar.max_header_bytes": {
     updateMode: "runtime",
     environment: "REA_ASAR_MAX_HEADER_BYTES",
@@ -261,20 +322,8 @@ export const ANALYSIS_SETTINGS = {
     unit: "bytes",
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
-    relatedProviders: [
-      "rea-javascript-application",
-      "rea-cdp-electron",
-      "rea-v8-inspector",
-    ],
-    operations: [
-      "open_binary",
-      "inspect_artifact",
-      "inventory_artifact",
-      "extract_artifact",
-      "analyze_javascript_application",
-      "inspect_electron_page",
-      "observe_javascript_runtime",
-    ],
+    relatedProviders: [...asarRelatedProviders],
+    operations: [...asarOperations],
   },
   "ghidra.startup_timeout_ms": {
     updateMode: "runtime",
@@ -429,6 +478,52 @@ export const ANALYSIS_SETTINGS = {
     operations: ["inspect_wasm_artifact"],
     parameter: "command_timeout_ms",
   },
+  "yara.command_timeout_ms": {
+    updateMode: "runtime",
+    ...timer,
+    environment: "REA_YARA_COMMAND_TIMEOUT_MS",
+    defaultValue: YARA_SETTING_BOUNDS.command_timeout_ms.default_value,
+    minimum: YARA_SETTING_BOUNDS.command_timeout_ms.minimum,
+    maximum: YARA_SETTING_BOUNDS.command_timeout_ms.maximum,
+    provider: "yara.command",
+    operations: ["inspect_yara_matches"],
+    parameter: "command_timeout_ms",
+  },
+  "yara.max_output_bytes": {
+    updateMode: "runtime",
+    environment: "REA_YARA_MAX_OUTPUT_BYTES",
+    defaultValue: YARA_SETTING_BOUNDS.max_output_bytes.default_value,
+    minimum: YARA_SETTING_BOUNDS.max_output_bytes.minimum,
+    maximum: YARA_SETTING_BOUNDS.max_output_bytes.maximum,
+    unit: "bytes",
+    appliesAt: "next_operation",
+    provider: "yara.command",
+    operations: ["inspect_yara_matches"],
+    parameter: "max_output_bytes",
+  },
+  "yara.max_matches": {
+    updateMode: "runtime",
+    environment: "REA_YARA_MAX_MATCHES",
+    defaultValue: YARA_SETTING_BOUNDS.max_matches.default_value,
+    minimum: YARA_SETTING_BOUNDS.max_matches.minimum,
+    maximum: YARA_SETTING_BOUNDS.max_matches.maximum,
+    unit: "count",
+    appliesAt: "next_operation",
+    provider: "yara.command",
+    operations: ["inspect_yara_matches"],
+    parameter: "max_matches",
+  },
+  "browser.timeline_retained_bytes": {
+    updateMode: "runtime",
+    defaultValue: DEFAULT_BROWSER_TIMELINE_RETAINED_BYTES,
+    minimum: MINIMUM_BROWSER_TIMELINE_RETAINED_BYTES,
+    maximum: MAXIMUM_BROWSER_TIMELINE_RETAINED_BYTES,
+    unit: "bytes",
+    appliesAt: "next_operation",
+    provider: "rea-cdp-browser",
+    operations: ["observe_web_session"],
+    parameter: "timeline_retained_bytes",
+  },
   "native.matching_representation_bytes": {
     updateMode: "runtime",
     environment: "REA_NATIVE_MATCHING_REPRESENTATION_BYTES",
@@ -572,6 +667,33 @@ export const ANALYSIS_SETTINGS = {
     operations: ["inspect_binary_layout", "inspect_recorded_crash"],
     parameter: "producer_limits.input_bytes",
   },
+  // Session default for omitted producer_limits.output_bytes. Producers whose
+  // own default or maximum differs keep that default until this setting is
+  // set, then clamp an explicit value to their maximum.
+  "producer.output_bytes": {
+    updateMode: "runtime",
+    environment: "REA_PRODUCER_OUTPUT_BYTES",
+    defaultValue: BOUNDED_PRODUCER_LIMITS.output_bytes,
+    minimum: 1,
+    maximum: Number.MAX_SAFE_INTEGER,
+    unit: "bytes",
+    appliesAt: "next_operation",
+    provider: "producer",
+    relatedProviders: [
+      "tshark-capture",
+      "sigrok-recording",
+      "apktool",
+      "rea-artifact-graph",
+    ],
+    operations: [
+      "inspect_packet_capture",
+      "decode_signal_recording",
+      "inspect_signal_decoders",
+      "decode_android_resources",
+      "inspect_asset_catalog",
+    ],
+    parameter: "producer_limits.output_bytes",
+  },
   "windows.change_time_drift_ms": {
     updateMode: "runtime",
     environment: "REA_WINDOWS_CHANGE_TIME_DRIFT_MS",
@@ -620,6 +742,7 @@ export const ANALYSIS_SETTINGS = {
     relatedProviders: [
       "gpu-code-objects",
       "rea-dwarf-units",
+      "rea-native-toolchain",
       "rea-elf-notes",
       "rea-binary-hardening",
       "rea-elf-unwind-ranges",
@@ -637,6 +760,7 @@ export const ANALYSIS_SETTINGS = {
       "extract_artifact",
       "inspect_gpu_code_objects",
       "inspect_dwarf_units",
+      "identify_native_toolchain",
       "inspect_elf_notes",
       "inspect_binary_hardening",
       "inspect_elf_unwind_ranges",
@@ -649,6 +773,30 @@ export const ANALYSIS_SETTINGS = {
       "inspect_il2cpp_metadata",
       "inspect_android_jni_bindings",
     ],
+  },
+  "delivery.agent_result_budget_bytes": {
+    updateMode: "runtime",
+    environment: "REA_AGENT_RESULT_BUDGET_BYTES",
+    defaultValue: DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+    minimum: MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+    maximum: MAXIMUM_AGENT_RESULT_BUDGET_BYTES,
+    unit: "bytes",
+    appliesAt: "next_operation",
+    provider: "rea-delivery",
+    operations: AGENT_BUDGET_OPERATIONS,
+  },
+  // One-shot CLI invocations read only the launch seed; MCP retains
+  // over-budget Evidence in its session instead.
+  "delivery.cli_retained_evidence_bytes": {
+    updateMode: "runtime",
+    environment: "REA_CLI_RETAINED_EVIDENCE_BYTES",
+    defaultValue: DEFAULT_CLI_RETAINED_EVIDENCE_BYTES,
+    minimum: MINIMUM_CLI_RETAINED_EVIDENCE_BYTES,
+    maximum: MAXIMUM_CLI_RETAINED_EVIDENCE_BYTES,
+    unit: "bytes",
+    appliesAt: "next_operation",
+    provider: "rea-delivery",
+    operations: AGENT_BUDGET_OPERATIONS,
   },
 } as const satisfies Record<AnalysisSettingId, SettingDefinition>;
 export const analysisSettingIds = Object.keys(
@@ -687,6 +835,7 @@ export const analysisParameterLimitSchema = z.strictObject({
   maximum: z.number(),
   default_value: z.number(),
   applies_at: z.literal("next_call"),
+  required_value: z.number().exactOptional(),
 }) satisfies z.ZodType<AnalysisParameterLimit>;
 
 /** The control a result records for a refusal: a setting or a request parameter. */

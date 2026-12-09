@@ -1,5 +1,6 @@
 import { it } from "vitest";
 
+import { PCAP_TOOL_REMEDIATION } from "../../../src/pcap/PcapConfiguration.js";
 import { expectConfigurationRefusal, serveCli } from "./cliServeHarness.js";
 
 it.each([
@@ -15,8 +16,13 @@ it.each([
   expectConfigurationRefusal(
     result,
     "The selected tshark executable /nonexistent/tshark could not be found",
+    PCAP_TOOL_REMEDIATION,
   );
-  expectConfigurationRefusal(result, "through absolute REA_TSHARK_COMMAND");
+  expectConfigurationRefusal(
+    result,
+    "The selected tshark executable /nonexistent/tshark could not be found",
+    "through absolute REA_TSHARK_COMMAND",
+  );
 });
 
 it("names a relative tool selection as configuration to fix", async () => {
@@ -26,5 +32,6 @@ it("names a relative tool selection as configuration to fix", async () => {
   expectConfigurationRefusal(
     result,
     "REA_TSHARK_COMMAND must be an absolute path to the tshark binary",
+    PCAP_TOOL_REMEDIATION,
   );
 });

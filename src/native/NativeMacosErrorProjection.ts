@@ -3,7 +3,7 @@ import {
   bindArtifactFileCleanup,
   artifactFileCompletion,
   artifactFilePrimaryFacts,
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   ArtifactFileCleanupFailure,
   type ArtifactFilePrimaryFacts,
   ArtifactResourceScope,
@@ -26,8 +26,8 @@ import {
   type AnalysisOperation,
 } from "../ports/AnalysisProvider.js";
 import {
-  NATIVE_TOOL_CONTRACTS,
-  type NativeToolName,
+  NATIVE_MACOS_TOOL_CONTRACTS,
+  type NativeMacOSToolName,
 } from "../contracts/native/nativeToolContracts.js";
 import {
   isMachOFormat,
@@ -204,16 +204,9 @@ const nativeMachoSourcePrimary = (
     if (completedFailure !== undefined)
       return analysisErrorWithCancellation(
         completedFailure,
-        cancelledBy(
-          operation,
-          carriedReason(artifactFileCancellationCause(cause)),
-        ),
+        artifactFileCancellationError(operation, cause),
       );
-    return cancelledBy(
-      operation,
-      carriedReason(artifactFileCancellationCause(cause)),
-      optionsWithoutCause,
-    );
+    return artifactFileCancellationError(operation, cause, optionsWithoutCause);
   }
   if (
     cause instanceof ArtifactReaderFailure &&
@@ -421,8 +414,8 @@ export interface NativeObservation {
 
 export const isNativeOperation = (
   operation: AnalysisOperation,
-): operation is NativeToolName =>
-  NATIVE_TOOL_CONTRACTS.some(({ name }) => name === operation);
+): operation is NativeMacOSToolName =>
+  NATIVE_MACOS_TOOL_CONTRACTS.some(({ name }) => name === operation);
 
 const translateCodeSignExitFailure = (
   capture: NativeCommandCapture,

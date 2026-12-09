@@ -1,4 +1,5 @@
 import { coverageStatusSchema } from "../domain/coverage.js";
+import { discardedCheckpointEditsSchema } from "../domain/engineCloseReport.js";
 import { procedureReferencesSchema } from "../domain/native/procedureReferences.js";
 import {
   nativeAddressListSchema,
@@ -34,7 +35,8 @@ import {
 } from "../domain/native/functionDossier.js";
 import {
   analysisBookmarkSchema,
-  nativeInventoryRowsSchemas,
+  nativeInventoryRowsSchemas as nativeRows,
+  type NativeInventoryOperation,
 } from "../domain/native/nativeInventory.js";
 import { z } from "zod";
 import {
@@ -43,6 +45,7 @@ import {
 } from "../domain/investigationLifecycle.js";
 import { jsonRecordSchema } from "../domain/jsonRecord.js";
 import { byteSearchResultSchema } from "../domain/native/bytePattern.js";
+import { instructionSearchResultSchema } from "../domain/native/nativeInstructionSearch.js";
 import {
   evidenceBundleSummarySchema,
   evidenceLinkInspectionSchema,
@@ -52,9 +55,13 @@ import { liveBinaryTargetSummaryVariants } from "../domain/liveBinaryTargetSumma
 import { nativeFunctionAnnotationsSchema } from "../domain/native/nativeFunctionAnnotations.js";
 import { nativeLoadImageSchema } from "../domain/native/nativeLoadImage.js";
 import { nativeUiResultSchema } from "../domain/native/nativeUiObservation.js";
+import { windowsProcessSamplingResultSchema } from "../domain/native/windowsProcessSampling.js";
 import { nativeValueTraceSchema } from "../domain/native/nativeValueTrace.js";
 import { bundleResourceRootSchema } from "../domain/apple/bundleResourceRoot.js";
-import { nativeDataTypeSchema } from "../domain/native/nativeDataType.js";
+import {
+  nativeDataTypeDefinitionsSchema,
+  nativeDataTypeSchema,
+} from "../domain/native/nativeDataType.js";
 import { nativeCallObservationResultSchema } from "../domain/native/nativeCallObservation.js";
 import {
   nativeInstructionSchema,
@@ -66,6 +73,7 @@ import { evidenceBundleSchema } from "../domain/evidenceBundle.js";
 
 import { processCaptureComparisonSchema } from "../domain/process/processComparison.js";
 import { nativeApiInspectionResultSchema } from "../domain/native/nativeApiBoundary.js";
+import { hardwareInstructionChannelsResultSchema } from "../domain/firmware/hardwareInstructionChannels.js";
 import {
   demangleSwiftSchema,
   inspectMachoSchema,
@@ -74,6 +82,7 @@ import {
   listArchitecturesSchema,
 } from "../domain/native/nativeInspection.js";
 import { artifactExtractionResultSchema } from "../domain/artifactGraph.js";
+import { artifactExtractionSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactExtractionSummarySchemas.js";
 import { artifactInspectionResultSchema } from "../domain/artifactInspection.js";
 import { interfaceBuilderAnalysisSchema } from "../domain/apple/interfaceBuilderGraph.js";
 import { dylibResolutionResultSchema } from "../domain/apple/dylibResolution.js";
@@ -125,36 +134,43 @@ const contextFacetErrorSchema = z.discriminatedUnion("code", [
   analysisResourceErrorProjectionSchema,
   evidenceIntegrityErrorProjectionSchema,
 ]);
-const contextFacetSchema = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("available"), value: jsonValueSchema }),
-  z.object({
-    state: z.literal("unavailable"),
-    reason: z.string(),
-    remediation: z.string(),
-    error: contextFacetErrorSchema.optional(),
-  }),
-]);
-const bookmarkFacetSchema = z.discriminatedUnion("state", [
-  z.object({
-    state: z.literal("available"),
-    value: z.array(analysisBookmarkSchema),
-  }),
-  z.object({
-    state: z.literal("unavailable"),
-    reason: z.string(),
-    remediation: z.string(),
-    error: contextFacetErrorSchema.optional(),
-  }),
-]);
+const contextFacetOf = <Value extends z.ZodType>(value: Value) =>
+  z.discriminatedUnion("state", [
+    z.object({ state: z.literal("available"), value }),
+    z.object({
+      state: z.literal("unavailable"),
+      reason: z.string(),
+      remediation: z.string(),
+      error: contextFacetErrorSchema.optional(),
+    }),
+  ]);
+const contextFacetSchema = contextFacetOf(jsonValueSchema);
+const bookmarkFacetSchema = contextFacetOf(z.array(analysisBookmarkSchema));
+
+const inventoryOutput = <
+  Operation extends NativeInventoryOperation,
+  Rows extends z.ZodType,
+>(
+  operation: Operation,
+  rows: Rows,
+) =>
+  analysisDetailOutputSchemaOf(
+    rows,
+    nativeInventorySummaryViewResultSchema.extend({
+      parent_operation: z.literal(operation),
+    }),
+  );
 
 /** Exact structured-content schemas shared by direct analysis providers. */
 export const officialOutputSchemas = {
   search_bytes: evidenceResultOf(byteSearchResultSchema),
+  search_instructions: evidenceResultOf(instructionSearchResultSchema),
   annotate_native_function: evidenceResultOf(nativeFunctionAnnotationsSchema),
   inspect_native_load_image: analysisDetailOutputSchemaOf(
     nativeLoadImageSchema,
     nativeLoadImageSummaryViewResultSchema,
   ),
+  define_native_data_types: evidenceResultOf(nativeDataTypeDefinitionsSchema),
   inspect_native_data_type: evidenceResultOf(nativeDataTypeSchema),
   inspect_native_instruction: evidenceResultOf(nativeInstructionSchema),
   resolve_native_call_targets: evidenceResultOf(nativeCallTargetsSchema),
@@ -167,25 +183,10 @@ export const officialOutputSchemas = {
   inline_comment: evidenceResultOf(nullableText),
   list_bookmarks: evidenceResultOf(z.array(analysisBookmarkSchema)),
   list_documents: evidenceResultOf(z.array(z.string())),
-  list_names: analysisDetailOutputSchemaOf(
-    nativeInventoryRowsSchemas.names,
-    nativeInventorySummaryViewResultSchema.extend({
-      parent_operation: z.literal("list_names"),
-    }),
-  ),
-  list_procedures: analysisDetailOutputSchemaOf(
-    nativeInventoryRowsSchemas.names,
-    nativeInventorySummaryViewResultSchema.extend({
-      parent_operation: z.literal("list_procedures"),
-    }),
-  ),
+  list_names: inventoryOutput("list_names", nativeRows.names),
+  list_procedures: inventoryOutput("list_procedures", nativeRows.names),
   list_segments: segmentOutput,
-  list_strings: analysisDetailOutputSchemaOf(
-    nativeInventoryRowsSchemas.strings,
-    nativeInventorySummaryViewResultSchema.extend({
-      parent_operation: z.literal("list_strings"),
-    }),
-  ),
+  list_strings: inventoryOutput("list_strings", nativeRows.strings),
   next_address: evidenceResultOf(z.string()),
   prev_address: evidenceResultOf(z.string()),
   procedure_address: analysisDetailOutputSchemaOf(
@@ -244,26 +245,19 @@ export const officialOutputSchemas = {
     nativeObservationSourceSchemas.resolve_containing_procedure,
     nativeObservationSummaryViewResultSchemas.resolve_containing_procedure,
   ),
-  search_procedures: analysisDetailOutputSchemaOf(
-    nativeInventoryRowsSchemas.names,
-    nativeInventorySummaryViewResultSchema.extend({
-      parent_operation: z.literal("search_procedures"),
-    }),
-  ),
+  search_procedures: inventoryOutput("search_procedures", nativeRows.names),
 
-  search_strings: analysisDetailOutputSchemaOf(
-    nativeInventoryRowsSchemas.strings,
-    nativeInventorySummaryViewResultSchema.extend({
-      parent_operation: z.literal("search_strings"),
-    }),
-  ),
+  search_strings: inventoryOutput("search_strings", nativeRows.strings),
   set_address_name: evidenceResultOf(z.boolean()),
   set_addresses_names: evidenceResultOf(jsonRecordSchema(z.boolean())),
   set_bookmark: evidenceResultOf(z.boolean()),
   set_comment: evidenceResultOf(z.boolean()),
   set_inline_comment: evidenceResultOf(z.boolean()),
   unset_bookmark: evidenceResultOf(z.boolean()),
-  xrefs: evidenceResultOf(nativeAddressListSchema),
+  xrefs: analysisDetailOutputSchemaOf(
+    nativeAddressListSchema,
+    nativeObservationSummaryViewResultSchemas.xrefs,
+  ),
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
 
 const literalTraceOutput = analysisDetailOutputSchemaOf(
@@ -417,6 +411,9 @@ export const enhancedOutputSchemas = {
     nativeFunctionSummaryViewResultSchema,
   ),
   inspect_native_api: evidenceResultOf(nativeApiInspectionResultSchema),
+  inspect_procedure_hardware_instructions: evidenceResultOf(
+    hardwareInstructionChannelsResultSchema,
+  ),
   trace_feature: literalTraceOutput,
   trace_call_path: callPathTraceOutput,
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
@@ -426,9 +423,11 @@ export const nativeOutputSchemas = {
   inspect_byte_entropy: byteEntropyOutputSchema,
   observe_native_ui: evidenceResultOf(nativeUiResultSchema),
   capture_native_ui_scenario: evidenceResultOf(nativeUiResultSchema),
+  sample_windows_process: evidenceResultOf(windowsProcessSamplingResultSchema),
   observe_native_calls: evidenceResultOf(nativeCallObservationResultSchema),
-  inspect_macho: evidenceResultOf(
-    z.union([inspectMachoSchema, machoSummaryViewResultSchema]),
+  inspect_macho: analysisDetailOutputSchemaOf(
+    inspectMachoSchema,
+    machoSummaryViewResultSchema,
   ),
   inspect_signature: evidenceResultOf(inspectSignatureSchema),
   inspect_plist: evidenceResultOf(inspectPlistSchema),
@@ -438,18 +437,17 @@ export const nativeOutputSchemas = {
 
 /** Exact Evidence schemas for provider-neutral artifact graph operations. */
 export const artifactOutputSchemas = {
-  inspect_artifact: evidenceResultOf(
-    z.union([
-      artifactInspectionResultSchema,
-      artifactInventorySummaryViewResultSchema,
-    ]),
+  inspect_artifact: analysisDetailOutputSchemaOf(
+    artifactInspectionResultSchema,
+    artifactInventorySummaryViewResultSchema,
   ),
-  extract_artifact: evidenceResultOf(artifactExtractionResultSchema),
-  decode_interface_builder: evidenceResultOf(
-    z.union([
-      interfaceBuilderAnalysisSchema,
-      interfaceBuilderSummaryViewResultSchema,
-    ]),
+  extract_artifact: analysisDetailOutputSchemaOf(
+    artifactExtractionResultSchema,
+    artifactExtractionSummaryViewResultSchema,
+  ),
+  decode_interface_builder: analysisDetailOutputSchemaOf(
+    interfaceBuilderAnalysisSchema,
+    interfaceBuilderSummaryViewResultSchema,
   ),
   inspect_keyed_archive: evidenceResultOf(keyedArchiveResultSchema),
   inspect_asset_catalog: evidenceResultOf(appleAssetCatalogResultSchema),
@@ -458,17 +456,13 @@ export const artifactOutputSchemas = {
 
 /** Exact Evidence schema for execution-free managed static analysis. */
 export const managedOutputSchemas = {
-  inspect_managed_artifact: evidenceResultOf(
-    z.union([
-      managedArtifactInspectionSchema,
-      managedArtifactSummaryViewResultSchema,
-    ]),
+  inspect_managed_artifact: analysisDetailOutputSchemaOf(
+    managedArtifactInspectionSchema,
+    managedArtifactSummaryViewResultSchema,
   ),
-  inspect_managed_members: evidenceResultOf(
-    z.union([
-      managedMemberInspectionSchema,
-      managedMemberSummaryViewResultSchema,
-    ]),
+  inspect_managed_members: analysisDetailOutputSchemaOf(
+    managedMemberInspectionSchema,
+    managedMemberSummaryViewResultSchema,
   ),
   inspect_managed_native_boundaries: evidenceResultOf(
     managedNativeBoundaryInspectionSchema,
@@ -516,7 +510,9 @@ export const sessionOutputSchemas = {
           .describe(
             "All retained Evidence records, including observations without replay bindings.",
           ),
+        checkpoint: discardedCheckpointEditsSchema.optional(),
       }),
+      z.strictObject({ checkpoint: discardedCheckpointEditsSchema }),
     ]),
   ),
   // Every session kind crossed with every detail level, so `detail` fixes
@@ -585,11 +581,9 @@ export const sessionOutputSchemas = {
   compare_process_captures: evidenceResultOf(processCaptureComparisonSchema),
   compare_artifacts: evidenceResultOf(artifactComparisonResultSchema),
   compare_functions: evidenceResultOf(functionComparisonResultSchema),
-  match_native_functions: evidenceResultOf(
-    z.union([
-      nativeFunctionMatchingSchema,
-      nativeFunctionMatchingSummaryViewResultSchema,
-    ]),
+  match_native_functions: analysisDetailOutputSchemaOf(
+    nativeFunctionMatchingSchema,
+    nativeFunctionMatchingSummaryViewResultSchema,
   ),
   compare_bundles: evidenceResultOf(bundleComparisonResultSchema),
   find_changed_behavior: evidenceResultOf(changedBehaviorResultSchema),

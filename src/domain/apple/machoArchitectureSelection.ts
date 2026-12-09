@@ -2,6 +2,7 @@ import {
   ARM64_32_HOST_SUBTYPE_PREFERENCE,
   ARM64_HOST_SUBTYPE_PREFERENCE,
   machoCpuSubtypeBase,
+  machoHostSubtypeRank,
   X86_64_HOST_SUBTYPE_PREFERENCE,
   X86_HOST_SUBTYPE_PREFERENCE,
 } from "./machoCpuIdentity.js";
@@ -79,17 +80,6 @@ const SUBTYPES_BY_NAME: ReadonlyMap<
 const subtypeNamed = (policy: MachoArchitecturePolicy, name: string) =>
   SUBTYPES_BY_NAME.get(policy)?.get(name);
 
-/** Unlisted subtypes follow the preferred slices in FAT table order. */
-const machoSubtypeRank = (
-  policy: MachoArchitecturePolicy,
-  subtype: number,
-): number => {
-  const rank = policy.subtypes.findIndex(
-    (candidate) => candidate.subtype === machoCpuSubtypeBase(subtype),
-  );
-  return rank < 0 ? policy.subtypes.length : rank;
-};
-
 /** codesign's architecture name for one FAT CPU identity, when known. */
 const codeSignArchitectureName = (
   cpuType: number,
@@ -162,7 +152,7 @@ const selectPreferredArchitecture = (
     const rank =
       subtype === undefined
         ? policy.subtypes.length
-        : machoSubtypeRank(policy, subtype);
+        : machoHostSubtypeRank(policy.cpuType, subtype);
     if (rank >= bestRank) continue;
     selected = architecture;
     bestRank = rank;

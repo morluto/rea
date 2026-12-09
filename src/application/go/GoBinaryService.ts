@@ -1,19 +1,20 @@
-import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
 import {
-  machoSelectionAnswersArchitecture,
-  metadataReportSubjectFormat,
+  metadataReportAnswersSelection,
+  metadataReportSubjectFacts,
 } from "../../domain/apple/machoTargetSelection.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { GoBinaryPort } from "../../ports/go/GoBinaryPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
+import { artifactRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 import {
   goBinarySchema,
   inspectGoBinaryInputSchema,
 } from "../../domain/go/goBinary.js";
 import type { Result } from "../../domain/result.js";
 import type { AnalysisViewRetention } from "../analysisView/AnalysisViewRetention.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_go_binary";
 
@@ -31,7 +32,7 @@ export class GoBinaryService {
     options?: ExecutionOptions,
     retention?: AnalysisViewRetention,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return executeMappedArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectGoBinaryInputSchema,
@@ -43,41 +44,18 @@ export class GoBinaryService {
         toParameters: ({ detail: _detail, ...providerInput }) => providerInput,
         selectRetainedView: ({ detail }) =>
           detail === "summary" ? { kind: "summary" } : undefined,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          machoSelectionAnswersArchitecture(
-            report.selected_slice,
-            parameters.architecture,
-          ),
+        validateReport: metadataReportAnswersSelection,
         buildEvidence: (value, identity, parameters) => {
-          const architecture = binaryMetadataArchitecture(value.architecture);
-          return createEvidence(
-            {
-              path: value.artifact.path,
-              sha256: value.artifact.sha256,
-              format: metadataReportSubjectFormat(value),
-              ...(architecture === undefined ? {} : { architecture }),
-            },
+          const offset = value.build_info?.header_offset;
+          return observedFileEvidence(
+            value,
             identity,
-            {
-              operation: OPERATION,
-              parameters,
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations: [
-                { kind: "artifact-path", path: value.artifact.path },
-                ...(value.build_info === null
-                  ? []
-                  : [
-                      {
-                        kind: "file-offset-range" as const,
-                        start: value.build_info.header_offset,
-                        end: value.build_info.header_offset + 32,
-                      },
-                    ]),
-              ],
-            },
+            OPERATION,
+            parameters,
+            offset === undefined
+              ? []
+              : [artifactRangeLocation({ offset, bytes: 32 })],
+            metadataReportSubjectFacts(value),
           );
         },
       },

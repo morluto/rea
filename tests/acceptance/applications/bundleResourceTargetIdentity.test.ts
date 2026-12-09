@@ -77,7 +77,7 @@ cliTest.for([
         integrity_check: "admitted-identity",
       },
     });
-    expect(staleError.retry).toBeUndefined();
+    expect(staleError.retry_class).not.toBe("same_call");
 
     expect((await call("open_binary", { path: app })).isError).not.toBe(true);
     const after = await call(operation, parameters);

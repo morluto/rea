@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -14,6 +14,7 @@ import {
   seedEndCapture,
   severalEndsCapture,
   writeCaptureFolder,
+  exists,
 } from "./desktopCapture.fixture.js";
 import type { DesktopApplicationCapture } from "../../domain/desktop/desktopCapture.js";
 
@@ -81,12 +82,6 @@ const exportCapture = async (
   );
   return { result, directory };
 };
-
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false,
-  );
 
 const refusal = (result: unknown) => {
   expect(result).toBeInstanceOf(Error);

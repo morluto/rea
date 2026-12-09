@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { buildIso9660Image } from "../../../src/domain/iso9660/iso9660.fixture.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -36,10 +36,7 @@ it("retains ISO 9660 volume and entry facts through compiled MCP", async () => {
       result: { kind: "archive", format: "iso9660", architecture: null },
     });
     const reply = await call("inspect_artifact", {});
-    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(reply.structuredContent).normalized_result,
-    );
+    const inspection = evidenceResult(reply, artifactInspectionResultSchema);
     const inventory = inspection.substeps[0]!.evidence.normalized_result;
     // Joliet names are walked; the primary tree is not, so coverage is open.
     expect(inventory.coverage.status).toBe("unknown");
@@ -83,10 +80,7 @@ it("retains ISO 9660 volume and entry facts through compiled MCP", async () => {
     const extracted = await call("extract_artifact", {
       occurrence_ids: [payloadOccurrence.occurrence_id],
     });
-    expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.structuredContent).normalized_result,
-    );
+    const result = evidenceResult(extracted, artifactExtractionResultSchema);
     outputRoot = result.output_root;
     expect(result.containment_verified).toBe(true);
     expect(
@@ -118,10 +112,7 @@ it("opens ISO 9660 content named like a Hopper database as an archive", async ()
     result: { kind: "archive", format: "iso9660" },
   });
   const reply = await call("inspect_artifact", {});
-  expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-  const inspection = artifactInspectionResultSchema.parse(
-    parseEvidence(reply.structuredContent).normalized_result,
-  );
+  const inspection = evidenceResult(reply, artifactInspectionResultSchema);
   expect(
     inspection.substeps[0]!.evidence.normalized_result.occurrences,
   ).toContainEqual(expect.objectContaining({ logical_path: "README.TXT" }));

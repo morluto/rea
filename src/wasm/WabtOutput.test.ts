@@ -303,7 +303,9 @@ it("preserves leading U+FEFF as custom-name data, not a debug-name marker", () =
     "",
   ]);
   expect(parsed.debugModuleNames).toEqual([]);
-  expect(() => parseWabtWat('(module (@custom "\\ff" "payload"))')).toThrow();
+  expect(() => parseWabtWat('(module (@custom "\\ff" "payload"))')).toThrow(
+    expect.objectContaining({ code: "ERR_ENCODING_INVALID_ENCODED_DATA" }),
+  );
 });
 it("extracts recorded WAT forms and refuses malformed outer framing", async () => {
   const text = await readFile(
