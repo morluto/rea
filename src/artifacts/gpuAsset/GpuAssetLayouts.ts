@@ -576,24 +576,23 @@ export const ktxLayout = async (
   // Each stored block is a uint32 imageSize, then its images. A non-array cube map
   // declares one face's size and stores six faces, each padded to 4 bytes.
   const cube = faces === 6 && arrayElements === 0;
-  for (let level = 0; level < storedLevels; level++) {
+  for (; levelsRead < storedLevels; levelsRead++) {
     const sizeBytes = await read(at, 4);
     if (sizeBytes.length < 4) break;
     const imageSize = u32(sizeBytes, 0);
     const stored = cube
       ? 6 * (imageSize + ((4 - (imageSize % 4)) % 4))
       : imageSize;
-    regions.push(ktxLevel(level, at + 4, stored));
-    levelsRead++;
+    regions.push(ktxLevel(levelsRead, at + 4, stored));
     at += 4 + stored + ((4 - (stored % 4)) % 4);
   }
   const fit = fitRegions("KTX", regions, fileSize, at);
-  if (levelsRead < storedLevels)
+  const missingLevels = levelsRead < storedLevels;
+  if (missingLevels)
     fit.limitations.push(
       `KTX requires ${String(storedLevels)} image data block(s) but the file ends at ${String(fileSize)} after ${String(levelsRead)}; the file is truncated.`,
     );
-  const extent: AssetExtent =
-    levelsRead < storedLevels ? "truncated" : fit.extent;
+  const extent: AssetExtent = missingLevels ? "truncated" : fit.extent;
   return {
     metadata: {
       kind: "ktx",

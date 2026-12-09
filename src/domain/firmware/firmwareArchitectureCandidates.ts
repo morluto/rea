@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { coverageStatusSchema } from "../coverage.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { BINARY_ARCHITECTURES } from "../rawBinary.js";
 
@@ -272,11 +272,7 @@ export const detectorRunSummarySchema = z.strictObject({
 export type DetectorRunSummary = z.infer<typeof detectorRunSummarySchema>;
 
 export const firmwareArchitectureCandidatesSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   status: z.enum(["candidates_found", "unknown"]),
   coverage: z.strictObject({
     status: coverageStatusSchema,

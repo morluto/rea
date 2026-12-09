@@ -169,28 +169,6 @@ export const buildInterfaceBuilderAnalysis = (input: {
     let hierarchyTruncated = false;
     const objectNodeId = (objectId: string): string =>
       graphId("object", [objectId]);
-    const addEdge = (
-      edge: (typeof edges)[number],
-      isHierarchy: boolean,
-    ): void => {
-      if (
-        isHierarchy
-          ? hierarchyEdgeCount >= input.limits.max_objects
-          : connectionEdgeCount >= input.limits.max_connections * 3
-      ) {
-        truncated = true;
-        if (isHierarchy) {
-          hierarchyTruncated = true;
-          documentOmittedHierarchyEdges += 1;
-        } else {
-          documentOmittedConnections += 1;
-        }
-        return;
-      }
-      edges.push(edge);
-      if (isHierarchy) hierarchyEdgeCount += 1;
-      else connectionEdgeCount += 1;
-    };
     const connect = (
       category: "hierarchy" | "connection",
       id: string,
@@ -201,23 +179,24 @@ export const buildInterfaceBuilderAnalysis = (input: {
       reason?: string,
     ) => {
       const isHierarchy = category === "hierarchy";
-      if (!nodes.has(from)) {
-        truncated = true;
-        if (isHierarchy) {
-          hierarchyTruncated = true;
-          documentOmittedHierarchyEdges += 1;
-        } else {
-          documentOmittedConnections += 1;
-          connectionObjectLimit = true;
-        }
-        return;
-      }
-      const evidence = evidenceFor(description);
-      const unresolvedEndpoint = to !== null && !nodes.has(to);
-      if (unresolvedEndpoint) {
+      const missingSource = !nodes.has(from);
+      const unresolvedEndpoint =
+        !missingSource && to !== null && !nodes.has(to);
+      const omit =
+        missingSource ||
+        (isHierarchy
+          ? hierarchyEdgeCount >= input.limits.max_objects
+          : connectionEdgeCount >= input.limits.max_connections * 3);
+      if (omit || unresolvedEndpoint) {
         truncated = true;
         if (isHierarchy) hierarchyTruncated = true;
-        else connectionObjectLimit = true;
+        else if (missingSource || unresolvedEndpoint)
+          connectionObjectLimit = true;
+      }
+      if (omit) {
+        if (isHierarchy) documentOmittedHierarchyEdges += 1;
+        else documentOmittedConnections += 1;
+        return;
       }
       const endpoint =
         unresolvedEndpoint || to === null
@@ -230,10 +209,15 @@ export const buildInterfaceBuilderAnalysis = (input: {
                 : (reason ?? "destination_unresolved"),
             }
           : { to, relation, resolution: "observed" as const };
-      addEdge(
-        { id, from, ...endpoint, evidence, limitations: [] },
-        isHierarchy,
-      );
+      edges.push({
+        id,
+        from,
+        ...endpoint,
+        evidence: evidenceFor(description),
+        limitations: [],
+      });
+      if (isHierarchy) hierarchyEdgeCount += 1;
+      else connectionEdgeCount += 1;
     };
     let hierarchyCount = 0;
     let documentOmittedHierarchyNodes = 0;
@@ -439,15 +423,25 @@ export const buildInterfaceBuilderAnalysis = (input: {
     const unsupportedConnections = parsed.connections.some(
       ({ kind }) => kind === "other",
     );
-    const hierarchyStatus =
-      parserOmittedHierarchyReferences > 0 ||
-      omittedSerializedHierarchyReferences > 0
-        ? "partial"
-        : parsed.hierarchy.length === 0
-          ? "unsupported"
-          : hierarchyTruncated
-            ? "partial"
-            : "complete";
+    const connectionReason = connectionObjectLimit
+      ? "object_limit_reached"
+      : connectionsTruncated || documentOmittedConnections > 0
+        ? "connection_limit_reached"
+        : connectionsUnresolved
+          ? "connection_unresolved"
+          : unsupportedConnections
+            ? "unsupported_connection_type"
+            : null;
+    const hierarchyReason =
+      parserOmittedHierarchyReferences > 0
+        ? "archive_hierarchy_references_missing"
+        : omittedSerializedHierarchyReferences > 0
+          ? "serialized_view_hierarchy_incomplete"
+          : parsed.hierarchy.length === 0
+            ? "archive_hierarchy_not_decoded"
+            : hierarchyTruncated
+              ? "graph_limit_reached"
+              : null;
     numberLimitations.push(
       ...(numbers?.limitations() ?? []).map(
         (note) => `${document.relativePath}: ${note}`,
@@ -462,7 +456,7 @@ export const buildInterfaceBuilderAnalysis = (input: {
         parsed.connections.length +
         parserOmittedConnections +
         parsed.unresolvedConnections,
-      hierarchy_complete: hierarchyStatus === "complete",
+      hierarchy_complete: hierarchyReason === null,
     });
     coverage.push(
       {
@@ -476,23 +470,8 @@ export const buildInterfaceBuilderAnalysis = (input: {
       },
       {
         facet: `connections:${document.relativePath}`,
-        status:
-          connectionsTruncated ||
-          documentOmittedConnections > 0 ||
-          connectionObjectLimit ||
-          connectionsUnresolved ||
-          unsupportedConnections
-            ? "partial"
-            : "complete",
-        reason: connectionObjectLimit
-          ? "object_limit_reached"
-          : connectionsTruncated || documentOmittedConnections > 0
-            ? "connection_limit_reached"
-            : connectionsUnresolved
-              ? "connection_unresolved"
-              : unsupportedConnections
-                ? "unsupported_connection_type"
-                : null,
+        status: connectionReason === null ? "complete" : "partial",
+        reason: connectionReason,
         examined: Math.min(
           parsed.connections.length,
           input.limits.max_connections,
@@ -508,17 +487,13 @@ export const buildInterfaceBuilderAnalysis = (input: {
       },
       {
         facet: `hierarchy:${document.relativePath}`,
-        status: hierarchyStatus,
-        reason:
-          parserOmittedHierarchyReferences > 0
-            ? "archive_hierarchy_references_missing"
-            : omittedSerializedHierarchyReferences > 0
-              ? "serialized_view_hierarchy_incomplete"
-              : parsed.hierarchy.length === 0
-                ? "archive_hierarchy_not_decoded"
-                : hierarchyTruncated
-                  ? "graph_limit_reached"
-                  : null,
+        status:
+          hierarchyReason === null
+            ? "complete"
+            : hierarchyReason === "archive_hierarchy_not_decoded"
+              ? "unsupported"
+              : "partial",
+        reason: hierarchyReason,
         examined: hierarchyCount,
         omitted:
           documentOmittedHierarchyNodes +

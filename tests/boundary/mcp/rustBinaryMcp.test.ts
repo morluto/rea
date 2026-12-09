@@ -11,7 +11,10 @@ import {
   createWasmSectionFlood,
 } from "../../fixtures/rust/image.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 const parseRustReport = (content: unknown) => {
   const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
@@ -23,13 +26,7 @@ const parseRustReport = (content: unknown) => {
 fileInspectionTest(
   "advertises inspect_rust_binary and reads an embedded dependency list",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_rust_binary",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_rust_binary");
     const root = await createTestTempDirectory("rea-rust-mcp-");
     const path = join(root, "sample.elf");
     await writeFile(path, createRustImage({ format: "elf" }));

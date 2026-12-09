@@ -15,6 +15,7 @@ import {
 } from "./sourceToBundleComparisonSchemas.js";
 import {
   artifactEvidence,
+  fixtureNode,
   sourceMapReference,
 } from "./javascriptApplicationGraph.fixture.js";
 
@@ -32,21 +33,17 @@ const EVIDENCE_ID = `ev_${"a".repeat(64)}`;
 describe("historical source to bundle comparison", () => {
   it("matches an unchanged JSON source artifact by its exact content digest", () => {
     const path = "src/data.json";
-    const artifact = createJavaScriptApplicationNode({
-      kind: "artifact",
-      identity: {
+    const artifact = fixtureNode(
+      "artifact",
+      {
         strategy: "content-digest",
         stability: "global-exact",
         sha256: HASH.unchanged,
       },
-      observations: [
-        {
-          label: path,
-          properties: { path, file_kind: "json" },
-          evidence: artifactEvidence(HASH.unchanged, path),
-        },
-      ],
-    });
+      path,
+      { path, file_kind: "json" },
+      artifactEvidence(HASH.unchanged, path),
+    );
     const result = comparePathsToNodes([path], [artifact]);
 
     expect(item(result, path)).toMatchObject({
@@ -617,22 +614,18 @@ const applicationGraph = (
       path: "bundle.js",
       source_sha256: HASH.unchanged,
     }),
-    createJavaScriptApplicationNode({
-      kind: "javascript-asset",
-      identity: {
+    fixtureNode(
+      "javascript-asset",
+      {
         strategy: "canonical-path",
         stability: "artifact-version",
         artifact_sha256: HASH.artifact,
         path: "src/modified.ts",
       },
-      observations: [
-        {
-          label: "src/modified.ts",
-          properties: { path: "src/modified.ts" },
-          evidence: artifactEvidence(HASH.artifact, "src/modified.ts"),
-        },
-      ],
-    }),
+      "src/modified.ts",
+      { path: "src/modified.ts" },
+      artifactEvidence(HASH.artifact, "src/modified.ts"),
+    ),
     moduleNode("split-a", { path: "bundle-a/src/split.ts" }),
     moduleNode("split-b", { path: "bundle-b/src/split.ts" }),
     moduleNode("merged", {
@@ -672,23 +665,19 @@ const applicationGraph = (
 };
 
 const moduleNode = (key: string, properties: Record<string, string>) =>
-  createJavaScriptApplicationNode({
-    kind: "javascript-module",
-    identity: {
+  fixtureNode(
+    "javascript-module",
+    {
       strategy: "artifact-local-key",
       stability: "artifact-version",
       artifact_sha256: HASH.artifact,
       namespace: "test",
       key,
     },
-    observations: [
-      {
-        label: key,
-        properties,
-        evidence: artifactEvidence(HASH.artifact, "bundle.js"),
-      },
-    ],
-  });
+    key,
+    properties,
+    artifactEvidence(HASH.artifact, "bundle.js"),
+  );
 
 const sourceDigest = (path: string): string => {
   if (path.includes("duplicated")) return HASH.duplicated;

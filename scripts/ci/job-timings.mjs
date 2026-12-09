@@ -156,32 +156,28 @@ function validateJobs(jobs, pageIndex, { runId, runAttempt }) {
 
 function normalizeReport({ identity, jobs, observedAt }) {
   const normalizedJobs = jobs.map(normalizeJob);
-  const queues = normalizedJobs
-    .map(({ queue }) => queue.seconds)
-    .filter((value) => value !== null);
-  const completed = normalizedJobs.filter(
-    ({ status }) => status === "completed",
-  );
-  const completedNonSkippedJobs = completed.filter(
-    ({ conclusion }) => conclusion !== "skipped",
-  );
-  const completedExecutions = completedNonSkippedJobs
-    .map(({ execution }) => execution.seconds)
-    .filter((value) => value !== null);
+  const queues = [];
+  const completedExecutions = [];
+  let completed = 0;
+  let skipped = 0;
+  let completedExecutionUnknown = 0;
+  const costs = Object.fromEntries(STEP_COSTS.map(({ key }) => [key, []]));
+  for (const job of normalizedJobs) {
+    if (job.queue.seconds !== null) queues.push(job.queue.seconds);
+    if (job.status === "completed") completed += 1;
+    if (job.conclusion === "skipped") skipped += 1;
+    else if (job.status === "completed") {
+      if (job.execution.seconds === null) completedExecutionUnknown += 1;
+      else completedExecutions.push(job.execution.seconds);
+    }
+    for (const step of job.steps)
+      if (step.costKey !== null)
+        costs[step.costKey].push({ job: job.name, ...step });
+  }
   const completedDurationSumSeconds = completedExecutions.reduce(
     (sum, seconds) => sum + seconds,
     0,
   );
-  const completedExecutionUnknown =
-    completedNonSkippedJobs.length - completedExecutions.length;
-  const skipped = normalizedJobs.filter(
-    ({ conclusion }) => conclusion === "skipped",
-  ).length;
-  const costs = Object.fromEntries(STEP_COSTS.map(({ key }) => [key, []]));
-  for (const job of normalizedJobs)
-    for (const step of job.steps)
-      if (step.costKey !== null)
-        costs[step.costKey].push({ job: job.name, ...step });
 
   return {
     schemaVersion: 1,
@@ -189,13 +185,13 @@ function normalizeReport({ identity, jobs, observedAt }) {
       ...identity,
       observedAt,
       snapshot:
-        normalizedJobs.length > 0 && completed.length === normalizedJobs.length
+        normalizedJobs.length > 0 && completed === normalizedJobs.length
           ? "completed job status snapshot; unknown timestamps remain unmeasured"
           : "partial; job statuses may still be queued or in progress",
     },
     counts: {
       jobs: normalizedJobs.length,
-      completed: completed.length,
+      completed: completed,
       skipped,
       queueUnknown: normalizedJobs.length - queues.length,
       executionUnknown: normalizedJobs.length - completedExecutions.length,

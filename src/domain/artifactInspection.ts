@@ -502,12 +502,39 @@ const formatProbes = (
         ]
       : [];
   }
+  if (format === "dotnet-resources") return dotnetResourcesProbes(inventory);
   if (format === "android-dtbo") return androidDtboProbes(inventory);
   if (format === "directory") return directoryProbes(inventory);
   if (format === "pe")
     return nativeImageProbes({ format, managed: rootImage?.managed });
   return probesForFormat(format);
 };
+
+// A WPF assembly's resource set holds its compiled XAML views as `.baml`
+// members, which inspect_baml decodes once extracted.
+const dotnetResourcesProbes = (
+  inventory: ArtifactInventoryResult,
+): ArtifactInspectionResult["next_probes"] => [
+  {
+    operation: "extract_artifact",
+    rationale:
+      "Extract selected resources by occurrence ID into a fresh owned directory, then inspect each separately; serialized objects stay as stored bytes.",
+    authority: "artifact-bytes",
+  },
+  ...(inventory.occurrences.some(
+    ({ logical_path, entry_kind }) =>
+      entry_kind === "file" && logical_path.toLowerCase().endsWith(".baml"),
+  )
+    ? [
+        {
+          operation: "inspect_baml",
+          rationale:
+            "Extract a .baml member, then decode its element tree, names, bindings and resource references without loading WPF.",
+          authority: "artifact-bytes" as const,
+        },
+      ]
+    : []),
+];
 
 // text.bin starts with the 64-byte bFLT header at file offset 0 and the
 // header names no CPU. Only ARM M-profile (with architecture_variant)
@@ -732,6 +759,17 @@ const probesForFormat = (
           "Extract the stored virtual files into a fresh owned directory, then inspect compatible source separately. Environment-file values and CA certificate bytes remain in local Evidence with their counts and byte lengths, the npm snapshot stays undecoded, and the executable stays unrun.",
       },
     ];
+  // The assembly's metadata stays the lead; its resources follow.
+  if (format === "dotnet-assembly")
+    return [
+      managedProbe("The PE declares a CLI header; read its managed metadata."),
+      {
+        operation: "extract_artifact",
+        rationale:
+          "Extract the embedded manifest resources into a fresh owned directory, then inspect each separately; a .resources member is a .NET resource set that inspect_artifact lists by resource name.",
+        authority: "artifact-bytes",
+      },
+    ];
   if (format === "dotnet-bundle")
     return [
       {
@@ -796,6 +834,11 @@ const STANDALONE_FORMAT_READERS = {
     operation: "inspect_windows_shortcut",
     rationale:
       "Read the Shell Link target, arguments and ExtraData without resolving or executing it.",
+  },
+  baml: {
+    operation: "inspect_baml",
+    rationale:
+      "Decode the compiled XAML element tree, names, bindings and resource references without loading WPF.",
   },
   "python-pyc": {
     operation: "inspect_python_pyc",

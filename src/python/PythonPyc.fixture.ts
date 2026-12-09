@@ -44,6 +44,12 @@ export const signedInt64Constants = (): Buffer[] =>
     return Buffer.concat([Buffer.from([0x49]), payload]);
   });
 
+export const marshalInt32 = (value: number): Buffer =>
+  concat(u8(0x69), i32(value));
+
+export const marshalUnicode = (bytes: Buffer): Buffer =>
+  concat(u8(0x75), u32(bytes.length), bytes);
+
 const marshalNone = (): Buffer => u8(0x4e);
 const marshalBytes = (value: Buffer, flagged = false): Buffer =>
   concat(u8(0x73 | (flagged ? FLAG_REF : 0)), u32(value.length), value);

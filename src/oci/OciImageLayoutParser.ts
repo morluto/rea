@@ -484,17 +484,14 @@ const jsonStringBytes = (value: string): number =>
 const detached = (value: string): string =>
   Buffer.from(value, "utf16le").toString("utf16le");
 
-const EMPTY_ENV_BINDING_BYTES = jsonByteLength({ name: "", value: null });
-const envBindingBytes = (name: string, value: string | null): number =>
-  EMPTY_ENV_BINDING_BYTES +
-  (jsonStringBytes(name) - EMPTY_STRING_JSON_BYTES) +
-  (value === null ? 0 : jsonStringBytes(value) - NULL_JSON_BYTES);
+const nullableStringBytesDelta = (value: string | null): number =>
+  value === null ? 0 : jsonStringBytes(value) - NULL_JSON_BYTES;
 
-const EMPTY_STRING_RECORD_BYTES = jsonByteLength({ name: "", value: "" });
-const stringRecordBytes = (name: string, value: string): number =>
+const EMPTY_STRING_RECORD_BYTES = jsonByteLength({ name: "", value: null });
+const stringRecordBytes = (name: string, value: string | null): number =>
   EMPTY_STRING_RECORD_BYTES +
   (jsonStringBytes(name) - EMPTY_STRING_JSON_BYTES) +
-  (jsonStringBytes(value) - EMPTY_STRING_JSON_BYTES);
+  nullableStringBytesDelta(value);
 
 const envBindings = (
   value: unknown,
@@ -525,7 +522,7 @@ const envBindings = (
     }
     const envValue =
       includeValues && separator !== -1 ? item.slice(separator + 1) : null;
-    chargeArrayItem(charge, bindings.length, envBindingBytes(name, envValue));
+    chargeArrayItem(charge, bindings.length, stringRecordBytes(name, envValue));
     // A V8 slice keeps the whole NAME=value string alive, so a redacted
     // binding keeps a standalone copy of its name.
     bindings.push({
@@ -573,16 +570,10 @@ const historyRecordBytes = (
   record: OciImageLayoutImage["history"][number],
 ): number =>
   EMPTY_HISTORY_RECORD_BYTES +
-  (record.created === null
-    ? 0
-    : jsonStringBytes(record.created) - NULL_JSON_BYTES) +
-  (record.created_by === null
-    ? 0
-    : jsonStringBytes(record.created_by) - NULL_JSON_BYTES) +
+  nullableStringBytesDelta(record.created) +
+  nullableStringBytesDelta(record.created_by) +
   (record.empty_layer === false ? 1 : 0) +
-  (record.comment === null
-    ? 0
-    : jsonStringBytes(record.comment) - NULL_JSON_BYTES);
+  nullableStringBytesDelta(record.comment);
 
 const historyOf = (
   value: unknown,
@@ -638,27 +629,9 @@ const historyOf = (
   return history;
 };
 
-type ConfigFacts = Pick<
-  OciImageLayoutImage,
-  | "architecture"
-  | "os"
-  | "variant"
-  | "created"
-  | "author"
-  | "user"
-  | "env"
-  | "entrypoint"
-  | "cmd"
-  | "working_dir"
-  | "exposed_ports"
-  | "volumes"
-  | "labels"
-  | "stop_signal"
-  | "rootfs_diff_ids"
-  | "history"
->;
+type ConfigFacts = Pick<OciImageLayoutImage, keyof typeof EMPTY_CONFIG_FACTS>;
 
-const EMPTY_CONFIG_FACTS: ConfigFacts = {
+const EMPTY_CONFIG_FACTS = {
   architecture: null,
   os: null,
   variant: null,
@@ -675,7 +648,7 @@ const EMPTY_CONFIG_FACTS: ConfigFacts = {
   stop_signal: null,
   rootfs_diff_ids: [],
   history: [],
-};
+} satisfies Partial<OciImageLayoutImage>;
 
 // Fixed JSON skeleton of ConfigFacts (braces, keys, colons, commas, and the
 // empty `[]` for always-array fields), leaving each nullable field's value
@@ -1910,7 +1883,7 @@ const inventoryOciImageLayout = async (
         present: lookup?.state === "listed" && lookup.entry.kind === "file",
       });
     }
-    let configFacts = EMPTY_CONFIG_FACTS;
+    let configFacts: ConfigFacts = EMPTY_CONFIG_FACTS;
     if (parsedConfigDescriptor !== undefined) {
       const configDescriptor = parsedConfigDescriptor.descriptor;
       chargeAcceptedDescriptorText(configDescriptor);
