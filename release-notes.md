@@ -858,6 +858,7 @@
 * **fit:** share property string decoding ([#15876](https://github.com/morluto/rea/issues/15876)) ([0d4cddc](https://github.com/morluto/rea/commit/0d4cddc6984cef53007f3039e1d06aee5d32a88d))
 * **flutter:** reuse ABI library result fields ([#16268](https://github.com/morluto/rea/issues/16268)) ([184e3be](https://github.com/morluto/rea/commit/184e3befb3a01a62361d0b9970e57d4fec29ce43))
 * **flutter:** share snapshot hash scan loop ([#15500](https://github.com/morluto/rea/issues/15500)) ([77b97e0](https://github.com/morluto/rea/commit/77b97e009b950ecf60df7716e0c9be9bec7e3cbb))
+* gather HarmonyOS inventory metadata in one scan ([#18341](https://github.com/morluto/rea/issues/18341)) ([383e2f6](https://github.com/morluto/rea/commit/383e2f623b2ef2cb27c50d97da2dd328dd0ab229))
 * **gba:** remove the repeated header recognition check ([#16960](https://github.com/morluto/rea/issues/16960)) ([6392a16](https://github.com/morluto/rea/commit/6392a169d7d4acb926ed4ced26f29c1e4e6c5f8a))
 * **gguf:** retain parsed progress rows once ([#16207](https://github.com/morluto/rea/issues/16207)) ([b731fb0](https://github.com/morluto/rea/commit/b731fb00f107de147ab6589da38ae27427f6f307))
 * **ghidra:** compute the bridge read-only rule once ([#15442](https://github.com/morluto/rea/issues/15442)) ([806eb54](https://github.com/morluto/rea/commit/806eb54cba3d621c6db49b3455b3ba8539537fb3))
