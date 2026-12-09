@@ -905,12 +905,14 @@ jobs:
             .cache/windows-process-boundary/
           key: ${{ steps.windows-native-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: &windows-curated-selected needs.changes.outputs.package == 'true'
         with:
           name: windows-native-inspection-fixture
           path: .cache/windows-native-inspection-fixture/
           if-no-files-found: error
           overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: *windows-curated-selected
         with:
           name: windows-process-boundary-fixture
           path: .cache/windows-process-boundary/
@@ -1092,7 +1094,7 @@ jobs:
   windows-curated:
     name: Windows capability and package lane (${{ matrix.suite }})
     needs: [changes, static, build, windows-native-build]
-    if: needs.changes.outputs.package == 'true'
+    if: *windows-curated-selected
     strategy:
       fail-fast: false
       matrix:
