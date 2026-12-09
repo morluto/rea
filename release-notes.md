@@ -1274,6 +1274,7 @@
 * reuse canonical change-graph edge ordering ([#17775](https://github.com/morluto/rea/issues/17775)) ([cf096c7](https://github.com/morluto/rea/commit/cf096c71b75afd28784989850ee77bd09406c5b5))
 * reuse canonical equality for function comparison ([#17752](https://github.com/morluto/rea/issues/17752)) ([3534ba8](https://github.com/morluto/rea/commit/3534ba835b3aec8edae5ab24f2ba471980b6bee4))
 * reuse canonical JavaScript provenance ordering ([#18165](https://github.com/morluto/rea/issues/18165)) ([26d84ee](https://github.com/morluto/rea/commit/26d84ee4c439751142bc63fb00bac2484497d97e))
+* reuse canonical ordering for JavaScript strings ([#18286](https://github.com/morluto/rea/issues/18286)) ([5055334](https://github.com/morluto/rea/commit/50553341967e0d0c8e7f9a0a3c75953fc1bf7de9))
 * reuse canonical ordering for ledger unknowns ([#17657](https://github.com/morluto/rea/issues/17657)) ([85e419a](https://github.com/morluto/rea/commit/85e419a68eaf53570cbb22c596ce8b636570720e))
 * reuse canonical web resource ordering ([#18166](https://github.com/morluto/rea/issues/18166)) ([13a76cf](https://github.com/morluto/rea/commit/13a76cfd56fdea5d746def9f7221d6831d6b386b))
 * reuse CLI artifact path and Evidence projections ([#18247](https://github.com/morluto/rea/issues/18247)) ([ee02a40](https://github.com/morluto/rea/commit/ee02a4017176fb098d176975b173537d216d5831))
