@@ -214,7 +214,8 @@ for (const rowBytes of [1_100_000, 6_000_000]) {
         );
       const items: unknown[] = [];
       for (const page of [first.result, second, last.result]) {
-        if (page.kind !== "inventory") throw new Error("Expected inventory page");
+        if (page.kind !== "inventory")
+          throw new Error("Expected inventory page");
         items.push(...page.items);
       }
       expect(items).toEqual(expected);
