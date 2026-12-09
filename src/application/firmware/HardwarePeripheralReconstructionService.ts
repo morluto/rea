@@ -238,6 +238,10 @@ interface EnrichDeviceIndex {
   >;
 }
 
+const appendAll = <T>(target: T[], items: readonly T[]): void => {
+  for (const item of items) target.push(item);
+};
+
 const appendIndexedDevice = (
   index: Map<string, BoardDeviceAttachment[]>,
   key: string,
@@ -360,11 +364,11 @@ const enrichBlock = (
   const matchedDevices: BoardDeviceAttachment[] = [];
   for (const controllerId of matchedCustomControllerIds) {
     const attached = ctx.deviceIndex.customByControllerId.get(controllerId);
-    if (attached !== undefined) matchedDevices.push(...attached);
+    if (attached !== undefined) appendAll(matchedDevices, attached);
   }
   for (const socName of matchedSocNames) {
     const attached = ctx.deviceIndex.boardByPeripheralName.get(socName);
-    if (attached !== undefined) matchedDevices.push(...attached);
+    if (attached !== undefined) appendAll(matchedDevices, attached);
   }
 
   return {
@@ -588,9 +592,9 @@ export const reconstructHardwareFromReferences = (
     attributions.push(promoteTiedCatalogMmio(attributed.value, tiedLeaders));
   }
 
-  if (customProfile !== null) limitations.push(...customProfile.limitations);
+  if (customProfile !== null) appendAll(limitations, customProfile.limitations);
   if (boardApplies && boardProfile !== null) {
-    limitations.push(...boardProfile.limitations);
+    appendAll(limitations, boardProfile.limitations);
   }
 
   const activeDevices: readonly BoardDeviceAttachment[] = [
