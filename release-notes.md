@@ -1527,6 +1527,7 @@
 * share artifact occurrence indexing ([#18173](https://github.com/morluto/rea/issues/18173)) ([617be95](https://github.com/morluto/rea/commit/617be956e5cdf0bb250dc91f10c6eceeb3fa904d))
 * share artifact producer finalization ([#18024](https://github.com/morluto/rea/issues/18024)) ([0dee199](https://github.com/morluto/rea/commit/0dee1991793b5ea8543f630610b5da687507da30))
 * share artifact reader coverage projection ([#18014](https://github.com/morluto/rea/issues/18014)) ([cbe4631](https://github.com/morluto/rea/commit/cbe4631e03e0ab159af3d2bf6ddea27116006ef0))
+* share artifact root occurrence lookup ([#18426](https://github.com/morluto/rea/issues/18426)) ([7045bb5](https://github.com/morluto/rea/commit/7045bb55a2a5df875cb394ab7d92b7b618e5be8d))
 * share audit log file-size diagnostics ([#18208](https://github.com/morluto/rea/issues/18208)) ([3c37ca5](https://github.com/morluto/rea/commit/3c37ca5d3510705afe87fb97825c84b4f5674c99))
 * share authenticated snapshot index caches ([#18143](https://github.com/morluto/rea/issues/18143)) ([b44408e](https://github.com/morluto/rea/commit/b44408e9d1352ce7018abf0dfd856c601c773114))
 * share BAML summary presence counts ([#17631](https://github.com/morluto/rea/issues/17631)) ([fe37ded](https://github.com/morluto/rea/commit/fe37ded961435ceead1142a6e41bba43e6aa0a8a))
