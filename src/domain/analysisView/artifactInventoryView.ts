@@ -11,6 +11,7 @@ import {
   artifactNodeSchema,
   artifactOccurrenceSchema,
   artifactOccurrenceRelationshipCoverage,
+  artifactRootOccurrence,
   artifactEdgeSchema,
   integrityContradictionSchema,
 } from "../artifactGraph.js";
@@ -325,8 +326,7 @@ const parseSourceUncached = (
           }
         : parseArtifactInspectionInventoryResult(normalizedResult, subject);
     const rootMetadata =
-      source.inventory.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata ?? null;
+      artifactRootOccurrence(source.inventory)?.format_metadata ?? null;
     return ok({ ...source, rootMetadata });
   } catch (cause: unknown) {
     return sourceFailure(parent.normalizedResult, cause);
