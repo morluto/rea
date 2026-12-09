@@ -689,19 +689,9 @@ describe("CLI result output surface", () => {
     expect(bytes).toBe(expectedCharacters);
     expect(actual.digest("hex")).toBe(expected.digest("hex"));
 
-    const chunks: Buffer[] = [];
     const tokenArgv = [...argv, "--token-count", "--full-output"];
-    const tokenOutput = createCliResultOutput(
-      parseCliOutputArguments(tokenArgv),
-      new Writable({
-        write(chunk: Buffer, _encoding, callback) {
-          chunks.push(chunk);
-          callback();
-        },
-      }),
-    );
-    if (tokenOutput === undefined)
-      throw new Error("Missing token-count output surface");
+    const { output: tokenOutput, readText: readTokenText } =
+      capturedResultOutput(tokenArgv, "Missing token-count output surface");
     const tokenCli = createCommandCli(tokenOutput);
     registerManagedCommands(tokenCli, silentLogger, {
       runProviderAnalysis: async () => ({ ok: false, error: value }),
@@ -717,7 +707,7 @@ describe("CLI result output surface", () => {
     });
     expect(exitCode).toBe(1);
     expect(fallbackBytes).toBe(0);
-    const report = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const report = JSON.parse(readTokenText());
     expect(report).toMatchObject({
       ok: false,
       error: {

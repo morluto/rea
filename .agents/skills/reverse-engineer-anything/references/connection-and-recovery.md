@@ -114,6 +114,21 @@ is not a recommendation to change it. Do not invent a setting. Host memory and
 - `invalid_request`: correct the reported fields from the current schema. Do
   not repeat the unchanged call.
 
+### Target failures
+
+When `details.failure_kind` is present, use it to identify the failure and
+the top-level `retry_class` to decide whether to repeat the call. Use
+`details.path` to identify the affected input and `details.reason` to explain
+the failure to the user. Use the structured fields for decisions.
+
+- `changed` (`artifact_changed`, `retry_class: "same_call"`): the input
+  changed during the read. Wait for it to stabilize, then retry with backoff.
+- `integrity` (`target_integrity_mismatch`, `retry_class: "never"`): a
+  checksum or digest did not match. Acquire a fresh copy before trying again.
+- `artifact_operation_failed` with `details.integrity_check: "admitted-identity"`:
+  the selected target no longer matches the one the session opened. Confirm
+  the intended target and reopen it before retrying the operation.
+
 ## REA installed as a client plugin
 
 A Claude Code, Codex, or Cursor Marketplace plugin owns its `rea` server and

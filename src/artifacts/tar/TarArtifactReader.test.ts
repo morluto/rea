@@ -33,7 +33,7 @@ import {
   tarMembers,
   writeTarChecksum,
   type TarFixtureMember,
-} from "./tar.fixture.js";
+} from "../../../tests/fixtures/tar.js";
 
 const gnuLongNameMember = (path: string): TarFixtureMember => ({
   name: "././@LongLink",

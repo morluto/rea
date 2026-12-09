@@ -1,3 +1,4 @@
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { agentBudgetDelivery } from "../../../src/domain/agentResultBudget.js";
 import {
   canonicalInputSchema,
@@ -121,9 +122,9 @@ it("selects every IL2CPP native type reference by rendered name with stable row 
       name: "inspect_il2cpp_metadata",
       arguments: { path, binary_path: binaryPath },
     });
-    expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
-    const summary = il2cppMetadataSummaryViewResultSchema.parse(
-      parseEvidence(inspected.structuredContent).normalized_result,
+    const summary = evidenceResult(
+      inspected,
+      il2cppMetadataSummaryViewResultSchema,
     );
     return {
       kind: "retained-evidence",
@@ -142,10 +143,7 @@ it("selects every IL2CPP native type reference by rendered name with stable row 
         view: { kind: "il2cpp-metadata", collection, ...filters },
       },
     });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const page = analysisViewResultSchema.parse(
-      parseEvidence(response.structuredContent).normalized_result,
-    );
+    const page = evidenceResult(response, analysisViewResultSchema);
     if (page.kind !== "il2cpp-metadata")
       throw new Error("Expected IL2CPP page");
     return page;

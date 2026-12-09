@@ -23,6 +23,7 @@ import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { GhidraRemoteError } from "./protocol.js";
 import { GHIDRA_RESTRICTED_TEMP_REMEDIATION } from "./GhidraTemporaryDirectory.js";
 import {
+  GHIDRA_PRE_SCRIPT_SETTINGS,
   ghidraMissingProgramNames,
   type GhidraLauncherFailure,
 } from "./GhidraDiagnostics.js";
@@ -58,6 +59,10 @@ import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { decodeLimit } from "../domain/parseFailure.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { GhidraLaunchError } from "./GhidraLauncher.js";
+import {
+  GHIDRA_MAX_HEAP_SETTINGS,
+  type GhidraConfiguredMaxHeap,
+} from "./GhidraJavaLaunch.js";
 import type { GhidraSessionSource } from "./GhidraProviderCapabilities.js";
 import {
   GHIDRA_STARTUP_DEADLINE_ELAPSED,
@@ -89,6 +94,8 @@ export type GhidraProjectionLimits = Pick<
   | "ghidraStartupTimeoutMs"
   | "ghidraDecompileTimeoutSeconds"
   | "ghidraExistingProject"
+  | "ghidraDisabledAnalyzers"
+  | "ghidraAnalyzerOptions"
 >;
 
 /** Projection inputs: live configured limits and the program passed to `-process`. */
@@ -602,6 +609,20 @@ const projectPrimarySessionError = (
       limits.ghidraExistingProject?.programName !== undefined,
       context,
     );
+  const notOwned =
+    programName === undefined
+      ? undefined
+      : output?.launcherFailures.find(
+          (observed) => observed.kind === "project_not_owned",
+        );
+  if (notOwned !== undefined) return notOwnedProject(notOwned.owner, context);
+  const rejected = output?.launcherFailures.find(
+    (observed) =>
+      observed.kind === "setting_rejected" &&
+      configuredPreScriptSetting(limits, observed.setting),
+  );
+  if (rejected?.kind === "setting_rejected")
+    return rejectedPreScriptSetting(rejected, context);
   const javaHomeSave = output?.launcherFailures.find(
     (observed) => observed.kind === "java_home_save_denied",
   );
@@ -622,7 +643,11 @@ const projectPrimarySessionError = (
     const timeoutMs = failure.timeoutMs ?? limits.ghidraStartupTimeoutMs;
     const guidance =
       failure.message === GHIDRA_STARTUP_DEADLINE_ELAPSED
-        ? ghidraStartupTimeoutGuidance(timeoutMs, source)
+        ? ghidraStartupTimeoutGuidance(
+            timeoutMs,
+            source,
+            recordedJvmMaxHeap(failure.diagnostics),
+          )
         : undefined;
     return new AnalysisTimeoutError(operation, timeoutMs, {
       ...context,
@@ -684,6 +709,17 @@ const launcherFailuresSchema = z.object({
         requested: z.string(),
       }),
       z.object({
+        kind: z.literal("project_not_owned"),
+        ...launcherFailureEvidence,
+        owner: z.string().min(1),
+      }),
+      z.object({
+        kind: z.literal("setting_rejected"),
+        ...launcherFailureEvidence,
+        setting: z.enum(GHIDRA_PRE_SCRIPT_SETTINGS),
+        constraint: z.string().min(1),
+      }),
+      z.object({
         kind: z.literal("java_home_save_denied"),
         ...launcherFailureEvidence,
         path: z.string().min(1),
@@ -706,6 +742,75 @@ export const ghidraMissingProgramGuidance = (
     remediationAction:
       "Set REA_GHIDRA_PROGRAM_NAME to the exact name of a root program in the selected project, in the environment that starts REA (your shell or the MCP client's registration), then restart REA and open the target again. REA did not modify the project or fall back to a fresh import.",
   };
+};
+
+/** A refusal counts only for a setting this session passed to its pre-script. */
+const configuredPreScriptSetting = (
+  limits: GhidraProjectionLimits,
+  setting: (typeof GHIDRA_PRE_SCRIPT_SETTINGS)[number],
+): boolean => {
+  switch (setting) {
+    case "REA_GHIDRA_DISABLED_ANALYZERS":
+      return limits.ghidraDisabledAnalyzers !== undefined;
+    case "REA_GHIDRA_ANALYZER_OPTIONS":
+      return limits.ghidraAnalyzerOptions !== undefined;
+  }
+};
+
+/** Guidance for a setting a pre-analysis script refused for this program. */
+export const ghidraRejectedSettingGuidance = (
+  setting: (typeof GHIDRA_PRE_SCRIPT_SETTINGS)[number],
+  constraint: string,
+) => ({
+  constraint: `${setting} ${constraint}`,
+  remediationAction: `Correct or unset ${setting} in the environment that starts REA (your shell or the MCP client's registration), then restart REA and open the target again. Ghidra stopped before auto-analysis, so no analysis was produced with the rejected setting.`,
+});
+
+const rejectedPreScriptSetting = (
+  rejected: {
+    readonly setting: (typeof GHIDRA_PRE_SCRIPT_SETTINGS)[number];
+    readonly constraint: string;
+  },
+  context: {
+    readonly cause: GhidraSessionError;
+    readonly diagnostics: Readonly<Record<string, JsonValue>>;
+  },
+): ConfigurationError => {
+  const { constraint, remediationAction } = ghidraRejectedSettingGuidance(
+    rejected.setting,
+    rejected.constraint,
+  );
+  return new ConfigurationError(constraint, {
+    ...context,
+    settings: [{ setting: rejected.setting, constraint }],
+    remediationAction,
+  });
+};
+
+/** Guidance for a selected project whose recorded owner is another user. */
+export const ghidraProjectOwnerGuidance = (owner: string) => {
+  const constraint = `Ghidra refused to open the selected REA_GHIDRA_PROJECT_PATH project because the project records ${JSON.stringify(owner)} as its owner, and Ghidra opens a project only for that user. A project copied from another user account or machine keeps its original owner.`;
+  return {
+    constraint,
+    remediationAction:
+      "Ask the person before changing the project. To keep it, have its owner archive it in Ghidra (File > Archive Current Project), restore the archive as the user that runs REA (File > Restore Project), which makes that user the owner, then set REA_GHIDRA_PROJECT_PATH to the restored .gpr in the environment that starts REA (your shell or the MCP client's registration) and restart REA. To analyze without the project, unset REA_GHIDRA_PROJECT_PATH and REA_GHIDRA_PROGRAM_NAME and restart REA for a fresh import. REA did not modify the project or fall back to a fresh import.",
+  };
+};
+
+/** The selected project is preserved; only its owner mismatch is reported. */
+const notOwnedProject = (
+  owner: string,
+  context: {
+    readonly cause: GhidraSessionError;
+    readonly diagnostics: Readonly<Record<string, JsonValue>>;
+  },
+): ConfigurationError => {
+  const { constraint, remediationAction } = ghidraProjectOwnerGuidance(owner);
+  return new ConfigurationError(constraint, {
+    ...context,
+    settings: [{ setting: "REA_GHIDRA_PROJECT_PATH", constraint }],
+    remediationAction,
+  });
 };
 
 /** The selected project is preserved; only the program choice is reported. */
@@ -789,11 +894,10 @@ const projectObservedJvmMemoryFailure = (
           "Reduce concurrent analysis processes or review the host's available thread and process capacity, then retry.",
       },
     );
-  const configuredHeap = failure.diagnostics.configured_jvm_max_heap;
   const reportedLimits = heapExhaustion
     ? {
         configured_jvm_max_heap:
-          typeof configuredHeap === "string" ? configuredHeap : null,
+          recordedJvmMaxHeap(failure.diagnostics)?.value ?? null,
       }
     : null;
   return new AnalysisResourceConstraintError(
@@ -1122,7 +1226,6 @@ const projectSigkill = (
     cgroup.success &&
     cgroup.data.oom_kill_after > cgroup.data.oom_kill_before
   ) {
-    const configuredHeap = failure.diagnostics.configured_jvm_max_heap;
     return new AnalysisResourceConstraintError(
       operation,
       "memory",
@@ -1130,7 +1233,7 @@ const projectSigkill = (
       {
         cgroup_memory_max: cgroup.data.memory_max,
         configured_jvm_max_heap:
-          typeof configuredHeap === "string" ? configuredHeap : null,
+          recordedJvmMaxHeap(failure.diagnostics)?.value ?? null,
       },
       {
         ...context,
@@ -1147,9 +1250,60 @@ const projectSigkill = (
 };
 
 /** Name the settings that change Ghidra's startup deadline for the configured startup mode. */
+const recordedJvmMaxHeapSchema = z.object({
+  configured_jvm_max_heap: z.string(),
+  configured_jvm_max_heap_source: z
+    .enum([...GHIDRA_MAX_HEAP_SETTINGS, "default"])
+    .optional()
+    .catch(undefined),
+});
+
+/** A launch's recorded -Xmx selection; older records can omit its source. */
+type RecordedJvmMaxHeap = {
+  readonly value: string;
+  readonly source?: GhidraConfiguredMaxHeap["source"];
+};
+
+const recordedJvmMaxHeap = (
+  diagnostics: Readonly<Record<string, JsonValue>>,
+): RecordedJvmMaxHeap | undefined => {
+  const recorded = recordedJvmMaxHeapSchema.safeParse(diagnostics);
+  if (!recorded.success) return undefined;
+  const source = recorded.data.configured_jvm_max_heap_source;
+  return {
+    value: recorded.data.configured_jvm_max_heap,
+    ...(source === undefined ? {} : { source }),
+  };
+};
+
+/**
+ * States the heap a timed-out launch used without claiming it caused the
+ * timeout: free host memory alone does not show whether the heap was enough.
+ */
+const startupHeapGuidance = (
+  heap: RecordedJvmMaxHeap | undefined,
+  continuing: boolean,
+): string => {
+  const precedence = GHIDRA_MAX_HEAP_SETTINGS.join(", then ");
+  const selected =
+    heap === undefined
+      ? `REA did not record the JVM heap for this Ghidra launch; ${precedence}, select it.`
+      : `Ghidra's JVM ran with -Xmx${heap.value}${
+          heap.source === undefined
+            ? ""
+            : heap.source === "default"
+              ? ` (REA's default; ${precedence}, override it)`
+              : ` (from ${heap.source})`
+        }.`;
+  return `${selected} The timeout does not show whether heap pressure slowed Ghidra; if the host has free memory, a larger GHIDRA_HEADLESS_MAXMEM in the environment that starts REA is a control to review${
+    continuing ? " and applies to a new REA process" : ""
+  }.`;
+};
+
 export const ghidraStartupTimeoutGuidance = (
   timeoutMs: number,
   source: GhidraSessionSource,
+  heap: RecordedJvmMaxHeap | undefined,
 ) => {
   const remediation = (continuing: boolean): string => {
     const raise = continuing
@@ -1162,11 +1316,12 @@ export const ghidraStartupTimeoutGuidance = (
       ? " The MCP client's tool-call deadline must also allow startup and the query."
       : "";
     const reopen = continuing ? "Reopening" : "Each invocation";
+    const memory = startupHeapGuidance(heap, continuing);
     return source === "existing-project"
-      ? `Large projects can need longer: ${raise}. Existing-project mode does not run auto-analysis, so analyzer settings do not shorten this startup. ${retry}${client}`
+      ? `Large projects can need longer: ${raise}. Existing-project mode does not run auto-analysis, so analyzer settings do not shorten this startup. ${memory} ${retry}${client}`
       : source === "owned-checkpoint"
-        ? `Checkpoint startup can need longer: ${raise}. Restoring a saved Program skips auto-analysis; initial analysis and its first checkpoint must complete once. ${retry} Keep REA_GHIDRA_CHECKPOINT_DIR to recover the last successful save. Analyzer overrides require explicitly disabling checkpoint mode.${client}`
-        : `Large binaries can need longer: ${raise}; REA_GHIDRA_DISABLED_ANALYZERS can skip selected expensive analyzers with reduced coverage. ${retry} ${reopen} repeats import from scratch; --snapshot reuses cached query results, not the analyzed Ghidra Program. For repeated work on supported native ELF, PE or Mach-O binaries on Linux/macOS, opt into REA_GHIDRA_CHECKPOINT_DIR to save completed analysis automatically, or select an analyzed project with REA_GHIDRA_PROJECT_PATH. Checkpoint mode excludes analysis overrides; use a project already analyzed with the desired settings for customized analysis. Changing startup mode requires a new REA invocation or an MCP server restart. Initial analysis must still complete once.${client}`;
+        ? `Checkpoint startup can need longer: ${raise}. Restoring a saved Program skips auto-analysis; initial analysis and its first checkpoint must complete once. ${memory} ${retry} Keep REA_GHIDRA_CHECKPOINT_DIR to recover the last successful save. Analyzer overrides require explicitly disabling checkpoint mode.${client}`
+        : `Large binaries can need longer: ${raise}; REA_GHIDRA_DISABLED_ANALYZERS can skip selected expensive analyzers with reduced coverage. ${memory} ${retry} ${reopen} repeats import from scratch; --snapshot reuses cached query results, not the analyzed Ghidra Program. For repeated work on supported native ELF, PE or Mach-O binaries on Linux/macOS, opt into REA_GHIDRA_CHECKPOINT_DIR to save completed analysis automatically, or select an analyzed project with REA_GHIDRA_PROJECT_PATH. Checkpoint mode excludes analysis overrides; use a project already analyzed with the desired settings for customized analysis. Changing startup mode requires a new REA invocation or an MCP server restart. Initial analysis must still complete once.${client}`;
   };
   return {
     limit: analysisSettingLimit(

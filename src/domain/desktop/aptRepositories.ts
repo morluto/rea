@@ -2,7 +2,7 @@ import { strictLfRows } from "./desktopTextSyntax.js";
 import { hexDigitValue } from "../../kernel/hexDigitValue.js";
 import type { AptRepository } from "./desktopCapture.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
-import { trimEdges } from "../../kernel/trimEdges.js";
+import { trimEdges, trimTrailing } from "../../kernel/trimEdges.js";
 import { err, ok, type Result } from "../result.js";
 import { isStrictUtf8 } from "../strictUtf8.js";
 
@@ -525,9 +525,8 @@ export const deb822Paragraphs = (
     else if (current.size > 0) {
       // TagSection trims trailing whitespace but keeps interior continuations.
       for (const [name, value] of current) {
-        let end = value.length;
-        while (end > 0 && value.charCodeAt(end - 1) === 0x0a) end--;
-        if (end !== value.length) current.set(name, value.slice(0, end));
+        const trimmed = trimTrailing(value, (character) => character === "\n");
+        if (trimmed !== value) current.set(name, trimmed);
       }
       found.push(current);
     }

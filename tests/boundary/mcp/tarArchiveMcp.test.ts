@@ -12,7 +12,7 @@ import {
   gzipTarFixture,
   withGzipComment,
   RELEASE_TAR_MEMBERS,
-} from "../../../src/artifacts/tar/tar.fixture.js";
+} from "../../fixtures/tar.js";
 import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 
