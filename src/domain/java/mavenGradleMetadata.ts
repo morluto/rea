@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import {
   parameterBudgetDefaultsFor,
@@ -276,11 +276,7 @@ const gradleVariantSchema = z.strictObject({
 });
 
 const metadataFacts = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   coordinates: coordinateSchema,
   properties: z.array(
     z.strictObject({

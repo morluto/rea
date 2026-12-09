@@ -12,12 +12,8 @@ import {
   applicationFeatureTraceResultSchema,
   type ApplicationFeatureTraceResult,
 } from "../javascript/javascriptFeatureTraceSchemas.js";
-import { ok } from "../result.js";
-import { completeSummaryView } from "./analysisViewBase.js";
-import {
-  boundedViewMessages,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { boundedViewMessages } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
@@ -213,15 +209,13 @@ const tracePage = <Shared extends object>(
     rows: readonly Source[],
     matches: ((row: Source) => boolean) | undefined,
     project: (row: Source) => Row,
-  ) => ({
-    kind: "feature-trace" as const,
-    view: selection,
-    ...shared,
-    ...selectedViewPage(
-      selection.offset,
+  ) =>
+    selectedReportView(
+      shared,
+      selection,
+      {},
       selectViewRows(rows, selection, matches, project),
-    ),
-  });
+    );
   if (view.collection === "seed_matches")
     return pageOf(view, result.seed_matches, undefined, (row) => row);
   if (view.collection === "native_handoffs")
@@ -312,5 +306,5 @@ export const projectFeatureTraceView = (
         : { semantic_discovery: result.semantic_discovery }),
       limitation_count: new Set(limitations).size,
     });
-  return ok(tracePage(result, view, { ...shared, ...context }));
+  return tracePage(result, view, { ...shared, ...context });
 };

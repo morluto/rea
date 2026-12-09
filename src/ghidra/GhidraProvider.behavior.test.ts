@@ -119,6 +119,7 @@ import {
 } from "./GhidraSessionValues.js";
 import type { Result } from "../domain/result.js";
 import { GhidraSessionError } from "./GhidraSessionError.js";
+import { GhidraRemoteError } from "./protocol.js";
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { silentLogger } from "../logger.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -1908,7 +1909,7 @@ describe("Ghidra result projection", () => {
   });
 });
 
-const remoteFailure = (remoteCode: string, message: string) =>
+const remoteFailure = (remoteCode: string, message: string, cause?: unknown) =>
   provider(installationHost(), () => ({
     start: () => Promise.resolve(ok(sessionInfo())),
     callTool: () =>
@@ -1918,7 +1919,7 @@ const remoteFailure = (remoteCode: string, message: string) =>
             "remote",
             message,
             { remote_code: remoteCode },
-            { remoteCode },
+            { remoteCode, ...(cause === undefined ? {} : { cause }) },
           ),
         ),
       ),
@@ -2500,6 +2501,250 @@ describe("Ghidra byte-search cursor projection", () => {
     });
     expect(projected).not.toHaveProperty("recovery");
   });
+});
+
+describe("Ghidra instruction search", () => {
+  const instructionPage = (maxInstructions: number) => ({
+    matches: [],
+    searched: {
+      scope: "program",
+      ranges: [{ start: "0x1000", end: "0x10ff" }],
+      skipped: [],
+      instructions: 0,
+      first: null,
+      last: null,
+    },
+    budget: {
+      setting: "ghidra.instruction_search_max_instructions",
+      max_instructions: maxInstructions,
+    },
+    truncated: false,
+    complete: true,
+    next_cursor: null,
+  });
+
+  const capturingClient = async (
+    environment: Readonly<Record<string, string>> = {},
+  ) => {
+    const calls: { operation: string; input: unknown }[] = [];
+    const client = await createElfClient(
+      provider(
+        installationHost(),
+        () => ({
+          start: () => Promise.resolve(ok(sessionInfo())),
+          callTool: (operation: string, input: unknown) => {
+            calls.push({ operation, input });
+            const budget = (input as { max_instructions: number })
+              .max_instructions;
+            return Promise.resolve(ok(instructionPage(budget)));
+          },
+          close: () => Promise.resolve(ok(null)),
+        }),
+        environment,
+      ),
+    );
+    onTestFinished(async () => {
+      await client.close();
+    });
+    return { client, calls };
+  };
+
+  it.each([
+    [{}, 1_000_000],
+    [{ REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS: "25" }, 25],
+  ] as const)(
+    "sends the effective instruction budget with the request (%o)",
+    async (environment, expected) => {
+      const { client, calls } = await capturingClient(environment);
+      const result = await client.execute("search_instructions", {
+        mnemonic: "cpuid",
+      });
+      if (!result.ok) throw result.error;
+      expect(calls).toEqual([
+        {
+          operation: "search_instructions",
+          input: {
+            mnemonic: "cpuid",
+            mode: "literal",
+            case_sensitive: false,
+            document: null,
+            limit: 100,
+            max_instructions: expected,
+          },
+        },
+      ]);
+      expect(result.value.result).toMatchObject({
+        budget: { max_instructions: expected },
+      });
+      expect(result.value.limitations.join("\n")).toContain(
+        "ghidra.instruction_search_max_instructions",
+      );
+    },
+  );
+
+  it("applies a runtime budget override to the next request", async () => {
+    const config = parseConfig({ GHIDRA_INSTALL_DIR: INSTALL });
+    if (!config.ok) throw config.error;
+    const budgets: unknown[] = [];
+    const ghidra = new GhidraProvider(
+      runtimeAnalysisConfig(config.value, () => ({
+        revision: 1,
+        overrides: { "ghidra.instruction_search_max_instructions": 7 },
+      })),
+      silentLogger,
+      {},
+      installationHost(),
+      () => ({
+        start: () => Promise.resolve(ok(sessionInfo())),
+        callTool: (_operation: string, input: unknown) => {
+          const budget = (input as { max_instructions: number })
+            .max_instructions;
+          budgets.push(budget);
+          return Promise.resolve(ok(instructionPage(budget)));
+        },
+        close: () => Promise.resolve(ok(null)),
+      }),
+    );
+    const client = await createElfClient(ghidra);
+    onTestFinished(async () => {
+      await client.close();
+    });
+    const result = await client.execute("search_instructions", {
+      scalar: "42",
+    });
+    if (!result.ok) throw result.error;
+    expect(budgets).toEqual([7]);
+  });
+
+  it("refuses an empty query before starting the bridge request", async () => {
+    const { client, calls } = await capturingClient();
+    const result = await client.execute("search_instructions", {
+      procedure: "main",
+    });
+    if (result.ok) throw new Error("Expected an input refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "invalid_request",
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it("reports a cursor binding mismatch without schema repair", async () => {
+    const message =
+      "Instruction search cursor does not match this search. It is bound to the target, analysis profile (including a selected Ghidra project), query, scope, and document, and does not identify which of those differs.";
+    const client = await createElfClient(
+      remoteFailure("instruction_search_cursor_mismatch", message),
+    );
+    onTestFinished(async () => {
+      await client.close();
+    });
+    const result = await client.execute("search_instructions", {
+      scalar: "0x2a",
+      cursor: "other-context",
+    });
+    if (result.ok) throw new Error("Expected a cursor binding refusal");
+    const projected = projectAnalysisError(result.error);
+    expect(projected).toMatchObject({
+      code: "invalid_request",
+      retryable: false,
+      message,
+      details: {
+        operation: "search_instructions",
+        issues: [
+          {
+            path: ["cursor"],
+            observed: {
+              differing_component: "unknown",
+              bound_to: [
+                "target",
+                "analysis_profile",
+                "query",
+                "scope",
+                "document",
+              ],
+            },
+          },
+        ],
+      },
+    });
+    expect(projected).not.toHaveProperty("recovery");
+  });
+
+  it.each(["mnemonic", "operand"] as const)(
+    "projects an invalid %s regex to that field path",
+    async (field) => {
+      const message =
+        "Invalid regex pattern [: Unclosed character class at index 0";
+      const client = await createElfClient(
+        remoteFailure(
+          "invalid_regex_pattern",
+          message,
+          new GhidraRemoteError(
+            "invalid_regex_pattern",
+            message,
+            undefined,
+            undefined,
+            field,
+          ),
+        ),
+      );
+      onTestFinished(async () => {
+        await client.close();
+      });
+      const result = await client.execute("search_instructions", {
+        [field]: "[",
+        mode: "regex",
+      });
+      if (result.ok) throw new Error("Expected an invalid regex refusal");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "invalid_request",
+        retryable: false,
+        message,
+        details: {
+          operation: "search_instructions",
+          issues: [{ path: [field], reason: "invalid_format", message }],
+        },
+      });
+    },
+  );
+
+  it.each([undefined, "pattern"] as const)(
+    "keeps the pattern issue path for search_strings (field: %s)",
+    async (field) => {
+      const message =
+        "Invalid regex pattern [: Unclosed character class at index 0";
+      const client = await createElfClient(
+        remoteFailure(
+          "invalid_regex_pattern",
+          message,
+          field === undefined
+            ? undefined
+            : new GhidraRemoteError(
+                "invalid_regex_pattern",
+                message,
+                undefined,
+                undefined,
+                field,
+              ),
+        ),
+      );
+      onTestFinished(async () => {
+        await client.close();
+      });
+      const result = await client.execute("search_strings", {
+        pattern: "[",
+        mode: "regex",
+      });
+      if (result.ok) throw new Error("Expected an invalid regex refusal");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "invalid_request",
+        message,
+        details: {
+          operation: "search_strings",
+          issues: [{ path: ["pattern"], reason: "invalid_format", message }],
+        },
+      });
+    },
+  );
 });
 
 describe("Ghidra decompiler failure projection", () => {

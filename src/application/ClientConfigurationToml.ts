@@ -728,6 +728,35 @@ export const withoutTrailingLineFeeds = (text: string): string => {
   return text.slice(0, end);
 };
 
+/** Assemble a surgical TOML edit with the original document's line endings and BOM. */
+export const finishTomlEdit = (
+  kept: readonly string[],
+  originalText: string,
+  crlf: boolean,
+  appendedTable?: string,
+): string => {
+  let body = kept.join("\n");
+  // The last kept CRLF line has no following LF from the join.
+  if (body.endsWith("\r")) body += "\n";
+  if (appendedTable !== undefined) {
+    let fragment = withoutTrailingLineFeeds(appendedTable);
+    if (crlf) fragment = fragment.replaceAll("\n", "\r\n");
+    const nl = crlf ? "\r\n" : "\n";
+    const endedWithNewline = body.endsWith("\n");
+    const base = withoutTrailingLineFeeds(body);
+    const trimmed =
+      endedWithNewline && base.endsWith("\r") ? base.slice(0, -1) : base;
+    body =
+      trimmed.length === 0
+        ? `${fragment}${nl}`
+        : `${trimmed}${nl}${nl}${fragment}${nl}`;
+  }
+  // Removing a final table also drops the file's last line break.
+  if (originalText.endsWith("\n") && !body.endsWith("\n"))
+    body += originalText.endsWith("\r\n") ? "\r\n" : "\n";
+  return originalText.startsWith("\uFEFF") ? `\uFEFF${body}` : body;
+};
+
 /** Retain comment trivia from removed code without promoting string contents. */
 export const tomlCommentLines = (text: string): readonly string[] => {
   const comments: string[] = [];
@@ -918,28 +947,14 @@ const upsertTomlServerSection = (
     lineIndex += 1;
   }
   if (!skipping) flushPending();
-  let body = kept.join("\n");
-  // The last kept CRLF line has no following LF from the join.
-  if (body.endsWith("\r")) body += "\n";
-  if (entry !== undefined && !inlineServerTable) {
-    let fragment = withoutTrailingLineFeeds(
-      stringifyToml({ mcp_servers: { [serverKey]: entry } }),
-    );
-    if (crlf) fragment = fragment.replaceAll("\n", "\r\n");
-    const nl = crlf ? "\r\n" : "\n";
-    const endedWithNewline = body.endsWith("\n");
-    const base = withoutTrailingLineFeeds(body);
-    const trimmed =
-      endedWithNewline && base.endsWith("\r") ? base.slice(0, -1) : base;
-    body =
-      trimmed.length === 0
-        ? `${fragment}${nl}`
-        : `${trimmed}${nl}${nl}${fragment}${nl}`;
-  }
-  // Removing a final table also drops the file's last line break.
-  if (originalText.endsWith("\n") && !body.endsWith("\n"))
-    body += originalText.endsWith("\r\n") ? "\r\n" : "\n";
-  return bom ? `\uFEFF${body}` : body;
+  return finishTomlEdit(
+    kept,
+    originalText,
+    crlf,
+    entry !== undefined && !inlineServerTable
+      ? stringifyToml({ mcp_servers: { [serverKey]: entry } })
+      : undefined,
+  );
 };
 
 const tomlServerEntry = (

@@ -1992,6 +1992,27 @@ missing match does not establish absence from uninitialized or excluded memory.
 See [Ghidra byte search](../../providers/ghidra-provider.md#masked-byte-search) for mask and coverage
 semantics. This query never executes or modifies target bytes.
 
+## Find code that uses a constant
+
+Use `search_instructions` when you know a value or an instruction idiom but not
+where the code uses it: an error code, ioctl number, port, table size or magic
+such as `0x5a827999`, or `cpuid`, `rdtsc`, `svc #0x80` or an `mrs` of
+`TPIDR_EL0`. For example, `{"scalar":"0x5a827999"}` returns each instruction
+whose decoded immediate equals that value, with its address, containing
+function, mnemonic, operands and bytes. Combine criteria to narrow it:
+`{"mnemonic":"^svc$","mode":"regex","operand":"0x80"}`. The CLI equivalent is
+`rea search-instructions ./program --scalar 0x5a827999 --provider ghidra`.
+
+Select `procedure` to search one function, or `start`/`end` for an inclusive
+window. Continue with `next_cursor` until `complete` is true; `truncated: true`
+means the instruction budget stopped the page. Only disassembled instructions
+are searched, and a constant split across instructions is not reconstructed, so
+a missing match is not proof of absence. Follow up a match with
+`inspect_native_instruction` or `analyze_function` at the returned address. See
+[Ghidra instruction search](../../providers/ghidra-provider.md#instruction-search)
+for matching and coverage semantics. This query never executes or modifies the
+target.
+
 ### Name and import selectors
 
 `find_xrefs_to_name`, `xrefs`, `procedure_callers` and incoming
