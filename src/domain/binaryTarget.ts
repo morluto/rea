@@ -1,4 +1,5 @@
 import { BinaryReader, hasElfMagic } from "./binaryContainer.js";
+import { formatBinaryGuid } from "./binaryGuid.js";
 import {
   resolveMappedFileOffset,
   type FileMapping,
@@ -764,12 +765,7 @@ export const parseCodeViewData = (
   const reader = new BinaryReader(buffer, true, "pe");
   const path = decodeCodeViewPath(buffer.subarray(pathOffset, end), magic);
   if (magic === "RSDS") {
-    const part1 = reader.u32(4).toString(16).padStart(8, "0");
-    const part2 = reader.u16(8).toString(16).padStart(4, "0");
-    const part3 = reader.u16(10).toString(16).padStart(4, "0");
-    const part4 = buffer.subarray(12, 14).toString("hex");
-    const part5 = buffer.subarray(14, 20).toString("hex");
-    const guid = `${part1}-${part2}-${part3}-${part4}-${part5}`;
+    const guid = formatBinaryGuid(reader, 4);
     const age = reader.u32(20);
     return { ...path, guid, age };
   }

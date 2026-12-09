@@ -1,5 +1,5 @@
-import { appendToMapList } from "./appendToMapList.js";
-import { countValues, incrementCount } from "./valueCounts.js";
+import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
+import { consumeCount, countValues, incrementCount } from "./valueCounts.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
   compareUnicodeCodePoints,
@@ -678,11 +678,7 @@ const samplesContained = (
   complete: readonly string[],
 ): boolean => {
   const counts = countValues(complete);
-  for (const sample of samples) {
-    const count = counts.get(sample) ?? 0;
-    if (count === 0) return false;
-    counts.set(sample, count - 1);
-  }
+  for (const sample of samples) if (!consumeCount(counts, sample)) return false;
   return true;
 };
 
@@ -809,19 +805,13 @@ const webMcpDimension = (
   before: WebMcpDiscovery | null,
   after: WebMcpDiscovery | null,
 ): Dimension => {
-  const groups = (discovery: WebMcpDiscovery | null) => {
-    const result = new Map<string, Tool[]>();
-    // optional-fact-default: null discovery fails webMcpComplete, so its values are unknown.
-    for (const tool of discovery?.tools.items ?? []) {
-      const identity = `webmcp_${digestCanonicalValue({
-        name: tool.name,
-        frame_url: tool.frame_url,
-        owner_origin: tool.owner_origin,
-      })}`;
-      appendToMapList(result, identity, tool);
-    }
-    return result;
-  };
+  const groups = (discovery: WebMcpDiscovery | null) =>
+    groupByNonNullKey(
+      // optional-fact-default: null discovery fails webMcpComplete, so its values are unknown.
+      discovery?.tools.items ?? [],
+      ({ name, frame_url, owner_origin }) =>
+        `webmcp_${digestCanonicalValue({ name, frame_url, owner_origin })}`,
+    );
   const previous = groups(before);
   const next = groups(after);
   const beforeComplete = webMcpComplete(before);
@@ -1265,16 +1255,13 @@ const scriptsDimension = (
   after: WebPageInspection,
 ): Dimension => {
   type Script = WebPageInspection["scripts"]["items"][number];
-  const groups = (inspection: WebPageInspection) => {
-    const result = new Map<string, Script[]>();
-    for (const script of inspection.scripts.items) {
-      // Inventory keys include optional metadata. Their spelling cannot prove
-      // semantic identity when that metadata is missing in another capture.
-      const identity = `scrg_${digestCanonicalValue(script.url)}`;
-      appendToMapList(result, identity, script);
-    }
-    return result;
-  };
+  // Inventory keys include optional metadata. Their spelling cannot prove
+  // semantic identity when that metadata is missing in another capture.
+  const groups = (inspection: WebPageInspection) =>
+    groupByNonNullKey(
+      inspection.scripts.items,
+      ({ url }) => `scrg_${digestCanonicalValue(url)}`,
+    );
   const previous = groups(before);
   const next = groups(after);
   const beforeComplete =

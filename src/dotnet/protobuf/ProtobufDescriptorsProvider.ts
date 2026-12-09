@@ -27,7 +27,7 @@ import {
 } from "../../domain/parseFailureAnalysisError.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
 import {
-  artifactFileSizeConstraint,
+  artifactFileSizeConstraintFor,
   offlineArtifactFailureDialect,
 } from "../../providers/offlineArtifactFailure.js";
 import { recoverProtobufDescriptors } from "./ManagedProtobufDescriptors.js";
@@ -72,13 +72,11 @@ const failureFor = (
             limit,
           });
         },
-        fileSize: (failure) =>
-          artifactFileSizeConstraint(
-            OPERATION,
-            PROTOBUF_DESCRIPTORS_FORMAT,
-            failure,
-            managedSnapshotLimit(snapshotBytes),
-          ),
+        fileSize: artifactFileSizeConstraintFor(
+          OPERATION,
+          PROTOBUF_DESCRIPTORS_FORMAT,
+          () => managedSnapshotLimit(snapshotBytes),
+        ),
       }),
     ),
     input.path,

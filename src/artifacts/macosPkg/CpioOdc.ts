@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import { gunzipSync } from "node:zlib";
 
 import { BinaryReader } from "../../domain/binaryContainer.js";
@@ -469,9 +470,10 @@ export const parseCpioOdcPrefix = (
       if (!inode.ok) return finish(inode.error);
       if (links.value > 1) {
         const key = `${String(device.value)}:${String(inode.value)}`;
-        const records = hardLinks.get(key) ?? [];
-        records.push({ index: members.length, linkCount: links.value });
-        hardLinks.set(key, records);
+        appendToMapList(hardLinks, key, {
+          index: members.length,
+          linkCount: links.value,
+        });
       }
     }
     members.push({

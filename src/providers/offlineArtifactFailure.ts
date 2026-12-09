@@ -127,3 +127,13 @@ export const artifactFileSizeConstraint = (
       limit: { ...limit, ...selectedFileRequirement(cause) },
     },
   );
+
+/** Bind an offline file-size refusal to a limit calculated only on failure. */
+export const artifactFileSizeConstraintFor =
+  (
+    operation: string,
+    format: string,
+    readLimit: () => AnalysisParameterLimit,
+  ) =>
+  (cause: ArtifactReaderFailure) =>
+    artifactFileSizeConstraint(operation, format, cause, readLimit());

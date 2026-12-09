@@ -309,45 +309,25 @@ export const compressedElfNoteFixture = (
     (compressionType === 2 ? zstdCompressSync(names) : deflateSync(names));
   const compressionHeaderBytes = wide ? 24 : 12;
   const replacement = Buffer.alloc(compressionHeaderBytes);
-  if (little) replacement.writeUInt32LE(compressionType, 0);
-  else replacement.writeUInt32BE(compressionType, 0);
-  if (wide) {
-    if (little) {
-      replacement.writeBigUInt64LE(BigInt(names.length), 8);
-      replacement.writeBigUInt64LE(1n, 16);
-    } else {
-      replacement.writeBigUInt64BE(BigInt(names.length), 8);
-      replacement.writeBigUInt64BE(1n, 16);
-    }
-  } else {
-    if (little) {
-      replacement.writeUInt32LE(names.length, 4);
-      replacement.writeUInt32LE(1, 8);
-    } else {
-      replacement.writeUInt32BE(names.length, 4);
-      replacement.writeUInt32BE(1, 8);
-    }
-  }
+  write32(replacement, 0, compressionType, little);
+  writeWord(replacement, wide ? 8 : 4, names.length, bits, little);
+  writeWord(replacement, wide ? 16 : 8, 1, bits, little);
   const result = concat(
     image.subarray(0, namesOffset),
     replacement,
     compressed,
     image.subarray(namesOffset + namesSize),
   );
-  const writeWord = (offset: number, value: number) => {
-    if (wide) {
-      if (little) result.writeBigUInt64LE(BigInt(value), offset);
-      else result.writeBigUInt64BE(BigInt(value), offset);
-    } else if (little) result.writeUInt32LE(value, offset);
-    else result.writeUInt32BE(value, offset);
-  };
   const flagsAt = namesHeader + 8;
-  writeWord(flagsAt, word(flagsAt) | 0x800);
+  writeWord(result, flagsAt, word(flagsAt) | 0x800, bits, little);
   writeWord(
+    result,
     namesHeader + (wide ? 32 : 20),
     compressionHeaderBytes + compressed.length,
+    bits,
+    little,
   );
-  writeWord(namesHeader + (wide ? 48 : 32), 1);
+  writeWord(result, namesHeader + (wide ? 48 : 32), 1, bits, little);
   return result;
 };
 

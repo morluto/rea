@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import type {
   DesktopApplicationCapture,
@@ -103,11 +104,8 @@ export const indexState = (capture: DesktopApplicationCapture): StateIndex => {
     { readonly index: number; readonly change: DesktopStateChange }[]
   >();
   capture.state.checkpoints.forEach((checkpoint, position) => {
-    for (const change of checkpoint.changes) {
-      const entries = changes.get(change.path) ?? [];
-      entries.push({ index: position, change });
-      changes.set(change.path, entries);
-    }
+    for (const change of checkpoint.changes)
+      appendToMapList(changes, change.path, { index: position, change });
   });
   const first = capture.state.checkpoints[0];
   const complete =

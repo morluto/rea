@@ -89,6 +89,12 @@ export const pickleReferenceSchema = z.strictObject({
   opcode: z.string(),
   /** `module.name`; null when the stream does not state it. */
   name: z.string().nullable(),
+  /**
+   * The copyreg extension code that states the callable instead of a name, on
+   * an EXT opcode and on calls and BUILD that use its result. Absent otherwise,
+   * including in Evidence recorded before extension codes were reported.
+   */
+  extension_code: count.exactOptional(),
   allow_listed: z.boolean(),
 });
 
@@ -99,6 +105,8 @@ export const pickleSchema = z.strictObject({
   callables: z.array(
     z.strictObject({
       name: z.string().nullable(),
+      /** Set when the references state their callable by this extension code. */
+      extension_code: count.exactOptional(),
       allow_listed: z.boolean(),
       references: count,
       first_stream: count,

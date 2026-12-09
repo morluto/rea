@@ -17,12 +17,11 @@ import {
   projectManagedGraph,
   readManagedGraphProjection,
   type ManagedApplicationGraphResult,
-  type ManagedGraphProjection,
   type ParsedManagedGraphInput,
 } from "../../domain/managed/managedApplicationGraph.js";
 import { ok, type Result } from "../../domain/result.js";
 import { MANAGED_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
-import { managedInferenceObservation } from "./ManagedWorkflowEvidence.js";
+import { inferredWorkflowObservation } from "../InferredWorkflowObservation.js";
 
 const OPERATION = "project_managed_application_graph" as const;
 
@@ -35,13 +34,21 @@ export const projectManagedApplicationGraphExecution = (
   lookup?: EvidenceLookup,
   options: Pick<ExecutionOptions, "signal"> = {},
 ): Result<InvestigationWorkflowExecution, AnalysisError> => {
-  const request = resolveManagedGraphEvidenceInput(rawInput, lookup, options);
+  const request = resolveEvidenceRequest(
+    OPERATION,
+    rawInput,
+    managedApplicationGraphReferenceInputSchema,
+    lookup,
+    options,
+  );
   if (!request.ok) return request;
-  const { artifact, members, boundaries } = request.value.sources;
+  const projection = readManagedGraphProjection(request.value.input);
+  if (!projection.ok) return projection;
+  const { artifact, members, boundaries } = projection.value.sources;
   return ok({
     evidence: createManagedApplicationGraphEvidence(
-      request.value.sources,
-      projectManagedGraph(request.value),
+      projection.value.sources,
+      projectManagedGraph(projection.value),
     ),
     sources: [artifact, members, boundaries].flatMap((source) =>
       source === undefined || source === null ? [] : [source.evidence],
@@ -64,22 +71,6 @@ export const projectManagedApplicationGraphEvidence = (
   return projected.ok ? ok(projected.value.evidence) : projected;
 };
 
-/** Resolve selected records before the managed owner authenticates and joins them. */
-const resolveManagedGraphEvidenceInput = (
-  rawInput: unknown,
-  lookup?: EvidenceLookup,
-  options: Pick<ExecutionOptions, "signal"> = {},
-): Result<ManagedGraphProjection, AnalysisError> => {
-  const request = resolveEvidenceRequest(
-    OPERATION,
-    rawInput,
-    managedApplicationGraphReferenceInputSchema,
-    lookup,
-    options,
-  );
-  return request.ok ? readManagedGraphProjection(request.value.input) : request;
-};
-
 const createManagedApplicationGraphEvidence = (
   input: ParsedManagedGraphInput,
   result: ManagedApplicationGraphResult,
@@ -98,7 +89,7 @@ const createManagedApplicationGraphEvidence = (
         managed_native_boundaries_evidence_id:
           input.boundaries?.evidence.evidence_id ?? null,
       },
-      ...managedInferenceObservation(result),
+      ...inferredWorkflowObservation(result),
     },
     { immutable: true },
   );

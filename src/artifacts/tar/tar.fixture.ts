@@ -53,7 +53,7 @@ export const tarHeader = (member: TarFixtureMember, size: number): Buffer => {
 const padded = (data: Buffer): Buffer =>
   Buffer.concat([data, Buffer.alloc((512 - (data.length % 512)) % 512)]);
 
-const paxRecords = (records: Readonly<Record<string, string>>): Buffer =>
+export const paxRecords = (records: Readonly<Record<string, string>>): Buffer =>
   Buffer.concat(
     Object.entries(records).map(([key, value]) => {
       const body = ` ${key}=${value}\n`;

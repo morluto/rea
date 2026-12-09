@@ -16,6 +16,22 @@ export const isImmutableJsonSnapshot = (value: unknown): value is JsonValue =>
   (typeof value === "number" && Number.isFinite(value)) ||
   (typeof value === "object" && immutableSnapshots.has(value));
 
+/** Cache a derived index by authenticated snapshot identity. */
+export const cachedImmutableJsonIndex = <Snapshot extends object, Index>(
+  build: (snapshot: Snapshot) => Index,
+): ((snapshot: Snapshot) => Index | undefined) => {
+  const indexes = new WeakMap<Snapshot, Index>();
+  return (snapshot) => {
+    if (!isImmutableJsonSnapshot(snapshot)) return undefined;
+    let index = indexes.get(snapshot);
+    if (index === undefined) {
+      index = build(snapshot);
+      indexes.set(snapshot, index);
+    }
+    return index;
+  };
+};
+
 const isArrayIndex = (key: string, length: number): boolean => {
   const index = Number(key);
   return (
