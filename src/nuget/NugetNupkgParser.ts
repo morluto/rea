@@ -11,6 +11,7 @@ import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
   malformedArtifact,
+  malformedArtifactFor,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
@@ -451,9 +452,11 @@ class RandomAccessZipReader extends Reader<undefined> {
   ): Promise<Uint8Array> {
     const readBytes = Math.min(length, this.size - index);
     if (readBytes < 0)
-      throw malformedArtifact(
+      throw malformedArtifactFor(
         "zip",
-        `ZIP archive is malformed: read at ${String(index)} extends beyond the ${String(this.size)}-byte archive`,
+        "ZIP archive",
+      )(
+        `read at ${String(index)} extends beyond the ${String(this.size)}-byte archive`,
       );
     const bytes = await this.#source.readRange(index, readBytes);
     if (bytes.length !== readBytes)
