@@ -1684,6 +1684,7 @@
 * **test:** share allocation report discovery filter ([#16427](https://github.com/morluto/rea/issues/16427)) ([bf8a092](https://github.com/morluto/rea/commit/bf8a092ddee52875201921c7c4cda5ed52f02554))
 * **test:** share required readiness stage summary ([#16434](https://github.com/morluto/rea/issues/16434)) ([94c0ca8](https://github.com/morluto/rea/commit/94c0ca874b8ac9d755c9af971cc0c1a1ae9e727c))
 * **tests:** reuse AR and retained view fixtures ([#18303](https://github.com/morluto/rea/issues/18303)) ([681d628](https://github.com/morluto/rea/commit/681d62841ea4215b34bb0d6d00ab226fdcc6326f))
+* **tests:** reuse binary plist UID fixtures ([#18308](https://github.com/morluto/rea/issues/18308)) ([a5dc78a](https://github.com/morluto/rea/commit/a5dc78ac4ae175dfd7d16ba86982d2d4b0c873c8))
 * **tests:** reuse the devicetree CLI evidence reader ([#16744](https://github.com/morluto/rea/issues/16744)) ([1dd7550](https://github.com/morluto/rea/commit/1dd7550819f9049dd4b442d813325b31795e001d))
 * **tests:** reuse the JSON-only GLB fixture builder ([#18305](https://github.com/morluto/rea/issues/18305)) ([3926fa8](https://github.com/morluto/rea/commit/3926fa874efee7dec91245c03aa5de2754a174fc))
 * **text:** share unpaired surrogate checks ([#15770](https://github.com/morluto/rea/issues/15770)) ([8f8a853](https://github.com/morluto/rea/commit/8f8a8539fc066a3d7f330ea2658171b455fa303b))
