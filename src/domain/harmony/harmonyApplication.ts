@@ -66,12 +66,6 @@ type Component = z.infer<typeof projectedComponentSchema>;
 const PKG_CONTEXT_NOT_READ =
   "pkgContextInfo.json is inventoried but not read, so bridge_candidates are not narrowed by its isSO declarations; narrowing requires parsed file content that this projection does not receive.";
 
-/** Whether the package carries the build-output declaration this projection cannot read. */
-const pkgContextDeclared = (
-  files: readonly ProjectedInventoryEntry[],
-): boolean =>
-  files.some(({ path }) => /(?:^|\/)pkgContextInfo\.json$/iu.test(path));
-
 /** Project exact HarmonyOS package paths and hashes without decoding or executing target code. */
 export const projectHarmonyInventory = (
   source: ParsedInventorySet,
@@ -89,25 +83,9 @@ export const projectHarmonyInventory = (
   const { entries, limitations: unresolved } =
     projectedInventoryEntries(inventory);
   const all = projectedFileComponents(entries);
-  const fileEntries = entries.filter(
-    ({ kind }) => kind === "file" || kind === "slice",
-  );
-  const unavailable = fileEntries.flatMap(({ unavailable }) =>
-    unavailable === undefined ? [] : [unavailable],
-  );
-  const children: HarmonyApplicationProjectionResult["app_pack_children"] = [];
-  if (rootFormat === "app-pack") {
-    for (const entry of fileEntries) {
-      if (!/\.(?:hap|hsp)$/iu.test(entry.path)) continue;
-      const child = entry.component ?? entry.unavailable;
-      if (child !== undefined) children.push(child);
-    }
-  }
-  const manifests = classifyManifests(fileEntries);
-  const { components: classified, runtime_families } = classify(
-    all,
-    manifests.components,
-  );
+  const { manifests, packagingModel, unavailable, children, hasPkgContext } =
+    classifyMetadata(entries, rootFormat === "app-pack");
+  const { components: classified, runtime_families } = classify(all, manifests);
   const classifiedFiles = new Set([
     ...Object.values(classified).flat(),
     ...children,
@@ -136,7 +114,7 @@ export const projectHarmonyInventory = (
     "Runtime families are inferred from inventory formats and paths; filename suffixes do not establish valid Ark bytecode.",
     "The signing component lists META-INF certificate-entry suffixes only; signatures applied by the packaging tool live in the ZIP signing block rather than archive entries, so an empty signing list does not mean the package is unsigned.",
     "Bridge candidates are path-based hypotheses, not decoded N-API declarations or observed runtime calls.",
-    ...(pkgContextDeclared(fileEntries) ? [PKG_CONTEXT_NOT_READ] : []),
+    ...(hasPkgContext ? [PKG_CONTEXT_NOT_READ] : []),
     ...(rootFormat === "app-pack"
       ? [
           "App Pack child packages are listed by inventory path only; their contents are not recursively inventoried by this projection.",
@@ -152,7 +130,7 @@ export const projectHarmonyInventory = (
     source_evidence_ids: evidence
       .map(({ evidence_id: id }) => id)
       .sort(compareUnicodeCodePoints),
-    packaging_model: manifests.packagingModel,
+    packaging_model: packagingModel,
     components: classified,
     unclassified_components: all.filter(
       (component) => !classifiedFiles.has(component),
@@ -177,11 +155,30 @@ export const projectHarmonyInventory = (
  * Recognize exact ZIP root manifest names. The path hint survives an
  * unavailable content identity.
  */
-const classifyManifests = (entries: readonly ProjectedInventoryEntry[]) => {
-  const components: Component[] = [];
+const classifyMetadata = (
+  entries: readonly ProjectedInventoryEntry[],
+  appPack: boolean,
+) => {
+  const manifests: Component[] = [];
+  const unavailable: HarmonyApplicationProjectionResult["unavailable_components"] =
+    [];
+  const children: HarmonyApplicationProjectionResult["app_pack_children"] = [];
   let packagingModel: HarmonyApplicationProjectionResult["packaging_model"] =
     "unknown";
-  for (const { path, sourcePath, component } of entries) {
+  let hasPkgContext = false;
+  for (const {
+    kind,
+    path,
+    sourcePath,
+    component,
+    unavailable: missing,
+  } of entries) {
+    if (kind !== "file" && kind !== "slice") continue;
+    if (missing !== undefined) unavailable.push(missing);
+    const child = component ?? missing;
+    if (appPack && child !== undefined && /\.(?:hap|hsp)$/iu.test(path))
+      children.push(child);
+    hasPkgContext ||= /(?:^|\/)pkgContextInfo\.json$/iu.test(path);
     if ((sourcePath ?? path) !== path) continue;
     if (
       path !== "module.json" &&
@@ -189,12 +186,12 @@ const classifyManifests = (entries: readonly ProjectedInventoryEntry[]) => {
       path !== "pack.info"
     )
       continue;
-    if (component !== undefined) components.push(component);
+    if (component !== undefined) manifests.push(component);
     if (path === "module.json") packagingModel = "stage";
     else if (path === "config.json" && packagingModel === "unknown")
       packagingModel = "fa";
   }
-  return { components, packagingModel };
+  return { manifests, packagingModel, unavailable, children, hasPkgContext };
 };
 
 const HARMONY_BYTECODE_RE = /\.(?:abc|pa)$/iu;
