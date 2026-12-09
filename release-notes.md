@@ -1389,6 +1389,7 @@
 * reuse Swift literal bucket insertion ([#17967](https://github.com/morluto/rea/issues/17967)) ([f72b5d6](https://github.com/morluto/rea/commit/f72b5d6660a4217ac4abe9f803f188465adb8553))
 * reuse system code reader for atomic output ([#18121](https://github.com/morluto/rea/issues/18121)) ([bf95421](https://github.com/morluto/rea/commit/bf9542118f22cbc9ff6c013605bffffd7d4b780c))
 * reuse task difficulty solve counts ([#17723](https://github.com/morluto/rea/issues/17723)) ([d10d294](https://github.com/morluto/rea/commit/d10d294b5ae83ba71f545b92c1d505f36fafc581))
+* reuse the Apple bundle directory index ([#18351](https://github.com/morluto/rea/issues/18351)) ([d47976d](https://github.com/morluto/rea/commit/d47976de966fabbab121641009dbfe00e9d51c21))
 * reuse the ARM A/R SVD count summary ([#18099](https://github.com/morluto/rea/issues/18099)) ([10454ca](https://github.com/morluto/rea/commit/10454ca94954bdbdf10d542613df489d15dbb597))
 * reuse the artifact summary view builder ([#18159](https://github.com/morluto/rea/issues/18159)) ([bdf96cb](https://github.com/morluto/rea/commit/bdf96cb36eb7dcf7c44ca383d1ce154491ed6543))
 * reuse the CFG block index for duplicate detection ([#17834](https://github.com/morluto/rea/issues/17834)) ([909d44f](https://github.com/morluto/rea/commit/909d44fc8719e40999e1bc6cbb8cd70dbdf28ed0))
