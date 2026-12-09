@@ -1,3 +1,7 @@
+import {
+  nulTerminatedPrintableAscii,
+  printableAscii,
+} from "./printableAscii.js";
 import { hexBytes } from "../kernel/byteToHex.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { sha256Hex as sha256 } from "../kernel/sha256Hex.js";
@@ -141,16 +145,6 @@ export const registerGameBoyTestLogo = (logo: Uint8Array): void => {
 
 export const hex = (value: number, digits: number): string =>
   `0x${value.toString(16).padStart(digits, "0")}`;
-
-/** Printable ASCII before the first NUL; any other byte renders as `?`. */
-export const handheldText = (bytes: Uint8Array): string => {
-  let text = "";
-  for (const byte of bytes) {
-    if (byte === 0) break;
-    text += byte >= 0x20 && byte <= 0x7e ? String.fromCharCode(byte) : "?";
-  }
-  return text;
-};
 
 const logoStatus = (
   prefix: Uint8Array,
@@ -401,7 +395,9 @@ export const parseGameBoyRom = (
     entry_jump_target: entryJumpTarget(reader),
     nintendo_logo: nintendoLogo,
     title_raw_hex: hexBytes(header.subarray(titleStart, titleEnd)),
-    title: handheldText(header.subarray(titleStart, titleSpanEnd)),
+    title: nulTerminatedPrintableAscii(
+      header.subarray(titleStart, titleSpanEnd),
+    ),
     manufacturer_code: manufacturer,
     cgb_flag: cgbFlag,
     cgb: cgbMode(cgbFlag),
@@ -422,11 +418,9 @@ export const parseGameBoyRom = (
           ? "overseas"
           : null,
     old_licensee_code: oldLicensee,
-    new_licensee_code: Array.from(
+    new_licensee_code: printableAscii(
       header.subarray(licenseeStart, licenseeEnd),
-      (value) =>
-        value >= 0x20 && value <= 0x7e ? String.fromCharCode(value) : "?",
-    ).join(""),
+    ),
     version: byte(GAME_BOY_FIELD.version),
     header_checksum: {
       status: declaredHeader === computedHeader ? "match" : "mismatch",
