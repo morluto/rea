@@ -2061,6 +2061,11 @@ describe("Apple metadata section file backing", () => {
     ["__swift5_proto", 4, "swift_conformances_static_witness_slots"],
     ["__swift5_types", 4, "swift_declarations"],
     ["__swift5_types", 4, "swift_class_vtable_descriptors"],
+    // Unvisited owners leave the relative pointers they hold unrecorded.
+    ["__objc_classlist", 8, "binary_relative_pointers"],
+    ["__objc_catlist", 8, "binary_relative_pointers"],
+    ["__swift5_proto", 4, "binary_relative_pointers"],
+    ["__swift5_types", 4, "binary_relative_pointers"],
   ] as const)(
     "scans only the file-backed records of %s (%i-byte records) for %s",
     (name, stride, facet) => {
