@@ -476,20 +476,14 @@ const encodePng = (
   height: number,
   scanlines: readonly number[],
   format?: { colorType: number; transparency: Buffer },
-): Buffer => {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header[8] = 8;
-  header[9] = format?.colorType ?? 6;
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    pngChunk("IHDR", header),
-    ...(format === undefined ? [] : [pngChunk("tRNS", format.transparency)]),
-    pngChunk("IDAT", deflateSync(Buffer.from(scanlines))),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
-};
+): Buffer =>
+  pngFromIdat(
+    width,
+    height,
+    format?.colorType ?? 6,
+    deflateSync(Buffer.from(scanlines)),
+    format?.transparency,
+  );
 
 const transparencyArtifact = (
   colorType: number,
