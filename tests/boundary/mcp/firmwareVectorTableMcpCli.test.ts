@@ -1,36 +1,14 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createCli } from "../../../src/cli.js";
-import { silentLogger } from "../../../src/logger.js";
 import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../../../src/domain/agentResultBudget.js";
 import { analysisRefusalRemediation } from "../../../src/domain/analysisRefusal.js";
 import type { AdjustableBudget } from "../../../src/domain/analysisRefusal.js";
 import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { connectFirmwareInspectionClient } from "../../support/mcp/firmwareInspectionFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-
-const connectVectorTableClient = (
-  name: string,
-  environment: NodeJS.ProcessEnv = {},
-) => {
-  const session = createTestBinarySession(() => {
-    throw new Error("No deep provider should start");
-  });
-  const server = createServer(
-    { kind: "session", session },
-    { environment, logger: silentLogger },
-  );
-  const resources: Array<{ close(): Promise<void> }> = [];
-  onTestFinished(async () => {
-    for (const resource of resources) await resource.close();
-    await session.close();
-  });
-  return connectFixtureClient(server, { name, version: "1" }, resources);
-};
 
 describe("inspect_firmware_vector_table CLI and MCP parity", () => {
   it.each([
@@ -111,7 +89,7 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     const svdXml =
       "<device><peripherals><peripheral><name>WWDG</name><interrupt><name>WWDG_IRQ</name><value>0</value></interrupt></peripheral></peripherals></device>";
 
-    const client = await connectVectorTableClient("fw-vt-test");
+    const client = await connectFirmwareInspectionClient("fw-vt-test");
 
     const mcpRes = await client.callTool({
       name: "inspect_firmware_vector_table",
@@ -473,7 +451,7 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     await writeFile(fwPath, img);
 
     const inspectWith = async (environment: NodeJS.ProcessEnv) => {
-      const client = await connectVectorTableClient(
+      const client = await connectFirmwareInspectionClient(
         "fw-vt-budget-test",
         environment,
       );
@@ -546,7 +524,7 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     m68kImg.writeUInt32BE(0x0000_0300, 8); // BusError
     await writeFile(m68kPath, m68kImg);
 
-    const client = await connectVectorTableClient("fw-vt-multi-test");
+    const client = await connectFirmwareInspectionClient("fw-vt-multi-test");
 
     for (const item of [
       {
