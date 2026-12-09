@@ -907,7 +907,12 @@ if(depth>0)spawn(process.execPath,[import.meta.filename,String(depth-1),process.
 setInterval(()=>{},1000);\n`,
     );
     const pidPrefix = join(workspace, "pid-");
-    const child = launch(["--max-old-space-size=128", treeFixturePath, "2", pidPrefix]);
+    const child = launch([
+      "--max-old-space-size=128",
+      treeFixturePath,
+      "2",
+      pidPrefix,
+    ]);
     const unrelated = spawn(
       process.execPath,
       ["--max-old-space-size=128", "-e", "setInterval(()=>{},1000)"],
