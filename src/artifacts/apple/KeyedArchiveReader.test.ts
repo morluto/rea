@@ -19,7 +19,10 @@ import {
 import { PlistNestingLimitError } from "../../domain/apple/plistValue.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../../domain/xmlDocument.js";
-import { deeplyNestedXmlPlist } from "../../../tests/fixtures/keyedArchiveXmlNesting.js";
+import {
+  deepestDictionaryValue,
+  deeplyNestedXmlPlist,
+} from "../../../tests/fixtures/keyedArchiveXmlNesting.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { embedSubmillisecondDateInWideIntegerPayload } from "../../../tests/fixtures/binaryPlistScalarAlias.js";
 import {
@@ -1084,20 +1087,6 @@ describe("XML plist nesting preflight", () => {
     );
   };
 
-  /** Follow the single-member chain of a decoded object to its deepest value. */
-  const deepestValue = (value: unknown): unknown => {
-    let cursor = value;
-    while (
-      cursor !== null &&
-      typeof cursor === "object" &&
-      !Array.isArray(cursor) &&
-      "k" in cursor
-    ) {
-      cursor = (cursor as Record<string, unknown>).k;
-    }
-    return cursor;
-  };
-
   // XML_ELEMENT_DEPTH_LIMIT - 2 leaves room for the plist envelope and the string.
   it.each([129, XML_ELEMENT_DEPTH_LIMIT - 2])(
     "rejects %i-level XML nesting as the documented resource limit",
@@ -1143,7 +1132,7 @@ describe("XML plist nesting preflight", () => {
       limit: 1,
     });
     expect(graph.objects).toHaveLength(1);
-    expect(deepestValue(graph.objects[0]?.value)).toBe("leaf");
+    expect(deepestDictionaryValue(graph.objects[0]?.value)).toBe("leaf");
   });
 
   it("rejects one nesting level past the limit before decoding", () => {
