@@ -195,8 +195,22 @@ describe("a universal file whose loaded slice is not established", () => {
       engine: "Fixture",
     });
     expect(notes).toEqual([
-      "Encryption status of the analyzed Mach-O slice is unknown: Fixture loaded the universal container and selected this slice itself, and REA has not established which slice its program holds; the slice at offset 49152 is encrypted. Results may be derived from ciphertext.",
+      "Encryption status of the analyzed Mach-O slice is unknown: Fixture loaded the universal container and selected a slice itself, and REA has not established which slice its program holds; the slice at offset 49152 is encrypted. Results may be derived from ciphertext.",
     ]);
+  });
+
+  it("keeps the selected encrypted slice's range as a file fact without claiming the engine loaded it", async () => {
+    const notes = await limitations(plaintextBesideEncryptedSlice(), 0xc000, {
+      kind: "rea-universal-container",
+      engine: "Fixture",
+    });
+    expect(notes).toEqual([
+      expect.stringContaining(
+        "Bytes 65536-81920 (input file offsets, end exclusive) of the slice at offset 49152 are ciphertext (cryptid 1);",
+      ),
+      "Encryption status of the analyzed Mach-O slice is unknown: Fixture loaded the universal container and selected a slice itself, and REA has not established which slice its program holds; the slice at offset 49152 is encrypted. Results may be derived from ciphertext.",
+    ]);
+    expect(notes.join("\n")).not.toContain("selected this slice itself");
   });
 
   it("states no limitation for REA's thin image of a plaintext slice", async () => {
