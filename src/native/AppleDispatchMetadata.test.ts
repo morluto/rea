@@ -3794,10 +3794,12 @@ describe("Objective-C protocol class properties", () => {
     bytes.writeUInt32LE(1, 196);
     bytes.writeUInt8(0xf0, 0xf80);
     const { decode, coverage } = protocolFacts(bytes);
+    // Unknown fixups also leave the protocol-list slot unestablished.
     expect(decode).toEqual([
       {
         status: "partial",
-        reason: "protocol class properties are not decoded",
+        reason:
+          "protocol class properties are not decoded; list_slot_unresolved",
       },
     ]);
     expect(coverage).toMatchObject({ status: "partial" });
@@ -3985,6 +3987,57 @@ describe("Objective-C class-list slots", () => {
     expect(decoded.failures).toContain(
       "0x1000: fixups were not decoded; read from its stored word 0x2000",
     );
+  });
+
+  it("keeps a class read through a slot whose fixups are unknown, marked as unestablished", () => {
+    const pointers = new Map<bigint, bigint>([
+      [0x2020n, 0x3000n],
+      [0x3018n, 0x4000n],
+    ]);
+    const readers: ObjcDispatchFixture["readers"] = {
+      pointer: (addr) => pointers.get(addr) ?? 0n,
+      u32: (addr) => (addr === 0x3000n ? 2 : 0),
+      u64: () => 0n,
+      i32: () => 0,
+      resolvePointer: (addr) =>
+        addr === 0x1000n
+          ? { kind: "unknown", raw: 0x2000n, reason: "fixups were not decoded" }
+          : { kind: "raw", target: pointers.get(addr) ?? 0n },
+      bound: () => undefined,
+      string: (addr) => (addr === 0x4000n ? "Unresolved" : ""),
+      ...objcDispatchSourceReaders,
+    };
+    const result = emptyObjcDispatchResult();
+    decodeObjcDispatchFacets({
+      sections: [
+        {
+          name: "__objc_classlist",
+          address: 0x1000n,
+          size: 8,
+          fileBackedSize: 8,
+          fileBackingConflict: null,
+        },
+      ],
+      segments: [],
+      readers,
+      budget: {
+        truncated: false,
+        admit: () => true,
+        isFull: () => false,
+        markTruncated: () => {},
+      },
+      classObjectBudget: createDispatchRecordBudget(10),
+      categoryBudget: createDispatchRecordBudget(10),
+      relativePointerBudget: createDispatchRecordBudget(10),
+      maxListSlots: 10,
+      result,
+    });
+    expect(result.objc_classes).toMatchObject([
+      {
+        name: "Unresolved",
+        decode: { status: "partial", reason: "list_slot_unresolved" },
+      },
+    ]);
   });
 
   it("reads a rebased zero slot as an empty slot", () => {

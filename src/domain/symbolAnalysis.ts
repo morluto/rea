@@ -2,11 +2,12 @@ import { appendToMapList } from "./appendToMapList.js";
 import { objcClassSymbol, objcSymbolLeaf } from "./objcClassSymbol.js";
 import type { JsonValue } from "./jsonValue.js";
 import type { AddressedName } from "./native/nativeInventory.js";
-import type {
-  MachoImportBinding,
-  ObjcClass,
-  ObjcClassDiscoveryCoverage,
-  ObjcClassListCoverage,
+import {
+  OBJC_LIST_SLOT_UNRESOLVED,
+  type MachoImportBinding,
+  type ObjcClass,
+  type ObjcClassDiscoveryCoverage,
+  type ObjcClassListCoverage,
 } from "./native/objcSwiftMetadata.js";
 import { nativeAddressInputSchema } from "./native/nativeAddress.js";
 import {
@@ -62,7 +63,9 @@ const addressCoordinate = (address: string): string | undefined => {
  * Non-meta classes decoded from the selected image's own Objective-C class
  * list, including Swift `@objc` classes that carry no class label in a
  * stripped image. Their addresses are the virtual addresses the image file
- * declares. The literal filter applies to the runtime name.
+ * declares. The literal filter applies to the runtime name. A class read
+ * through a slot whose fixups are unknown is not an established member; the
+ * list's partial coverage accounts for it.
  */
 export const selectObjcImageClasses = (
   classes: readonly ObjcClass[],
@@ -74,6 +77,9 @@ export const selectObjcImageClasses = (
       address === null ||
       record.evidence === undefined ||
       record.evidence.length === 0 ||
+      (record.decode?.reason ?? "")
+        .split("; ")
+        .includes(OBJC_LIST_SLOT_UNRESOLVED) ||
       (pattern.length > 0 && !record.name.includes(pattern))
       ? []
       : [{ address, name: record.name }];

@@ -10,7 +10,10 @@ import {
   readObjcPropertyList,
 } from "./AppleObjcProperties.js";
 import type { PointerResolution } from "../domain/apple/appleMachoFixups.js";
-import type { ObjcSwiftMetadata } from "../domain/native/objcSwiftMetadata.js";
+import {
+  OBJC_LIST_SLOT_UNRESOLVED,
+  type ObjcSwiftMetadata,
+} from "../domain/native/objcSwiftMetadata.js";
 import type { SwiftNominalReaders } from "./AppleSwiftNominalTypes.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -151,7 +154,10 @@ export const createObjcProtocolReader = (input: {
     }
     return output;
   };
-  function* readProtocol(address: bigint): Generator<bigint, void, void> {
+  function* readProtocol(
+    address: bigint,
+    unresolvedSlot = false,
+  ): Generator<bigint, void, void> {
     if (address === 0n || visited.has(address) || !read.admit()) return;
     visited.add(address);
     try {
@@ -247,6 +253,7 @@ export const createObjcProtocolReader = (input: {
         ...(adopted.ok ? [] : ["protocol_list_unreadable"]),
         ...(skipped.length === 0 ? [] : ["protocol_method_selector_empty"]),
         ...(budgetTruncated ? ["max_records_reached"] : []),
+        ...(unresolvedSlot ? [OBJC_LIST_SLOT_UNRESOLVED] : []),
       ];
       result.objc_protocols.push({
         name: protocolName,
@@ -277,9 +284,13 @@ export const createObjcProtocolReader = (input: {
     }
   }
 
-  /** Resume each declaration after its adopted declarations finish. */
-  const record = (address: bigint): void => {
-    const pending = [readProtocol(address)];
+  /**
+   * Resume each declaration after its adopted declarations finish. A
+   * protocol read through a list slot whose fixups are unknown is not an
+   * established list member.
+   */
+  const record = (address: bigint, unresolvedSlot = false): void => {
+    const pending = [readProtocol(address, unresolvedSlot)];
     for (
       let current = pending.at(-1);
       current !== undefined;

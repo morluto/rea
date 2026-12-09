@@ -1340,7 +1340,9 @@ scan, naming the effective `max_records` (20000 unless the caller passes one;
 retry with a larger `max_records` for the rest), `class_objects_unreadable` when
 listed class objects could not be read, `class_list_slots_unresolved` when a
 slot is bound to another image's symbol or its fixups are unknown, so the slot
-neither names a class nor establishes an empty one, or the declared and
+neither names a class nor establishes an empty one (a class read from such a
+slot's stored word keeps the decode reason `list_slot_unresolved` in
+`inspect_native_dispatch_metadata` and is not listed here), or the declared and
 file-backed slot counts when the class list declares slots its file bytes do
 not back; `unsupported` when no reader can decode the image, `unknown` when the list was
 not read for the analyzed image, and `not_applicable` for other formats.
