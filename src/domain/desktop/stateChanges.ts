@@ -278,22 +278,17 @@ const unreadTables = (view: JsonValue): string[] =>
     .filter(([, table]) => isRecord(table) && typeof table.error === "string")
     .map(([name]) => name);
 
-/** A nullable SQLite primary key cannot identify a row on its own. */
-export const sqliteRowIdentity = (
+/** Resolve primary-key columns once. A nullable key cannot identify a row. */
+export const sqliteRowKey = (
   columns: readonly JsonValue[],
   key: readonly JsonValue[],
-  row: readonly JsonValue[],
-): { value: string; keyed: boolean } => {
+) => {
   const indexes = key.map((column) => columns.indexOf(column));
-  const keyed =
-    indexes.length > 0 &&
-    indexes.every(
-      (index) => index >= 0 && row[index] !== null && row[index] !== undefined,
-    );
-  return {
-    value: JSON.stringify(keyed ? indexes.map((index) => row[index]) : row),
-    keyed,
-  };
+  if (indexes.length === 0 || indexes.includes(-1)) return () => undefined;
+  return (row: readonly JsonValue[]): string | undefined =>
+    indexes.every((index) => row[index] !== null && row[index] !== undefined)
+      ? JSON.stringify(indexes.map((index) => row[index]))
+      : undefined;
 };
 
 /**
@@ -312,16 +307,18 @@ const rowEntries = (
     const keyColumns = Array.isArray(table.primary_key)
       ? table.primary_key
       : [];
+    const keyOf = sqliteRowKey(columns, keyColumns);
     const seen = new Map<string, number>();
     for (const row of table.rows) {
       if (!Array.isArray(row)) continue;
-      const identity = sqliteRowIdentity(columns, keyColumns, row).value;
+      const value = JSON.stringify(row);
       // Rows without a key are compared as a multiset of whole rows.
+      const identity = keyOf(row) ?? value;
       const occurrence = seen.get(identity) ?? 0;
       seen.set(identity, occurrence + 1);
       entries.set(
         `${name}:${identity}${occurrence === 0 ? "" : `#${String(occurrence)}`}`,
-        JSON.stringify(row),
+        value,
       );
     }
   }
