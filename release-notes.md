@@ -2450,6 +2450,7 @@
 * reuse directory artifact fixture writer ([#18255](https://github.com/morluto/rea/issues/18255)) ([82053ca](https://github.com/morluto/rea/commit/82053ca593fdb650dc4b33b1d9270866f747394b))
 * reuse ELF export fixture integer writers ([#17848](https://github.com/morluto/rea/issues/17848)) ([7e698f0](https://github.com/morluto/rea/commit/7e698f0b016edf9de4e7045c15b0c5ac97c539ee))
 * reuse endian writers in MIPS shared-load fixtures ([#17977](https://github.com/morluto/rea/issues/17977)) ([679676c](https://github.com/morluto/rea/commit/679676ca5e7322664e5711971686458ef746806b))
+* reuse Evidence reply checks across artifact suites ([#18276](https://github.com/morluto/rea/issues/18276)) ([0e9cf4b](https://github.com/morluto/rea/commit/0e9cf4b44b5fd34199c0d57392333c16b2c52f9d))
 * reuse firmware vector MCP fixture setup ([#18251](https://github.com/morluto/rea/issues/18251)) ([ec442e0](https://github.com/morluto/rea/commit/ec442e0f9f8decdb74c918e1e7011eb1c92b3856))
 * reuse Ghidra verifier fixture digests ([#18231](https://github.com/morluto/rea/issues/18231)) ([498df06](https://github.com/morluto/rea/commit/498df06acbc49764babeb179133d7a4bad52a30a))
 * reuse integer encoders in dotnet resource fixtures ([#18062](https://github.com/morluto/rea/issues/18062)) ([ccd5a29](https://github.com/morluto/rea/commit/ccd5a29ab3d1bb740423a9616433081e7ddbdd08))
