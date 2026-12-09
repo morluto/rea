@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { minimalElfImage } from "../../../tests/fixtures/nativeHeaders.js";
 import { inspectElfNotesInputSchema } from "../../domain/native/elfNotes.js";
 import {
   decodeElfSectionNameRequest,
@@ -69,17 +70,9 @@ const elf64 = (
   },
   tail?: Buffer,
 ): Buffer => {
-  const header = Buffer.alloc(64);
-  header.write("\x7fELF", 0, "latin1");
-  header[4] = 2;
-  header[5] = 1;
-  header[6] = 1;
-  header.writeUInt16LE(2, 16);
-  header.writeUInt16LE(62, 18);
-  header.writeUInt32LE(1, 20);
+  const header = minimalElfImage();
   header.writeBigUInt64LE(BigInt(fields.phoff ?? 0), 32);
   header.writeBigUInt64LE(BigInt(fields.shoff ?? 0), 40);
-  header.writeUInt16LE(64, 52);
   header.writeUInt16LE(fields.phentsize ?? 56, 54);
   header.writeUInt16LE(fields.phnum ?? 0, 56);
   header.writeUInt16LE(fields.shentsize ?? 64, 58);
