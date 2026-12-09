@@ -644,11 +644,11 @@ it("selects TShark from PATH with the shared rule and records the selection", as
 it.each([
   [
     "bad-version",
-    "Packet capture inspection currently requires Wireshark 4.x tools",
+    "Packet capture inspection currently requires Wireshark 4.x or 5.x tools",
   ],
   [
     "foreign-version",
-    "Expected TShark 4.x; inspect the selected installation.",
+    "Expected TShark 4.x or 5.x; inspect the selected installation.",
   ],
 ] as const)(
   "refuses an unadmitted version banner before dissection: %s",
