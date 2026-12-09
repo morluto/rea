@@ -2,6 +2,7 @@ import { malformedInput } from "../domain/parseFailure.js";
 import { expectedAppleMetadataReadFailure } from "./AppleMetadataReadFailure.js";
 import type { ObjcSwiftMetadata } from "../domain/native/objcSwiftMetadata.js";
 import {
+  sectionBackingGap,
   sectionRecordSpan,
   type Section,
 } from "../domain/apple/appleMachoSelection.js";
@@ -100,17 +101,18 @@ const readClassPropertyDeclaration = (
 ): ClassPropertyDeclaration => {
   let unknown: ClassPropertyDeclaration | undefined;
   for (const imageInfo of imageInfos) {
-    if (imageInfo.fileBackingConflict !== null) {
-      unknown ??= {
-        kind: "unknown",
-        location: imageInfo.address,
-        reason: imageInfo.fileBackingConflict,
-      };
-    } else if (imageInfo.size < IMAGE_INFO_SIZE) {
+    const backingGap = sectionBackingGap(imageInfo, IMAGE_INFO_SIZE);
+    if (imageInfo.size < IMAGE_INFO_SIZE) {
       unknown ??= {
         kind: "unknown",
         location: imageInfo.address,
         reason: `image info holds ${imageInfo.size} of the ${IMAGE_INFO_SIZE} bytes that carry its flags`,
+      };
+    } else if (backingGap !== null) {
+      unknown ??= {
+        kind: "unknown",
+        location: imageInfo.address,
+        reason: backingGap,
       };
     } else {
       const flags = imageInfo.address + 4n;

@@ -89,6 +89,20 @@ export const sectionRecordSpan = (
   };
 };
 
+/**
+ * Why the first `bytes` of a section are not established file bytes, or null
+ * when they are. Readers of a fixed-size section header use this, as record
+ * scans use {@link sectionRecordSpan}, so neither reads past the backing.
+ */
+export const sectionBackingGap = (
+  section: Section,
+  bytes: number,
+): string | null =>
+  section.fileBackingConflict ??
+  (section.fileBackedSize >= bytes
+    ? null
+    : `${section.name} at ${hex(section.address)} needs ${String(bytes)} bytes, but file bytes back only ${String(section.fileBackedSize)}`);
+
 /** Parsed little-endian 64-bit Mach-O layout for the selected architecture slice. */
 export interface MachoLayout {
   segments: Segment[];

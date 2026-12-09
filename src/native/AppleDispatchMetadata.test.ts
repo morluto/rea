@@ -3440,7 +3440,32 @@ describe("Objective-C category class properties", () => {
     [
       "image info is unmapped",
       (bytes: Buffer) => bytes.writeBigUInt64LE(base + 0x2000n, 296),
-      "0x100002004",
+      "0x100002000",
+    ],
+    [
+      "image info's declaring segment backs only the first 4 of its 8 bytes",
+      (bytes: Buffer) => {
+        // The class list pointer moves out of the way of a second segment
+        // command, which maps the next page (its flags read zero) elsewhere.
+        bytes.writeBigUInt64LE(bytes.readBigUInt64LE(0x180), 0xe00);
+        bytes.writeBigUInt64LE(0n, 0x180);
+        bytes.writeBigUInt64LE(base + 0xe00n, 136);
+        bytes.writeUInt32LE(0xe00, 152);
+        bytes.writeBigUInt64LE(base + 0xffcn, 296);
+        bytes.writeUInt32LE(0xffc, 312);
+        bytes.writeUInt32LE(2, 16);
+        bytes.writeUInt32LE(312 + 72, 20);
+        bytes.writeUInt32LE(0x19, 344);
+        bytes.writeUInt32LE(72, 348);
+        bytes.write("__NEXT", 352);
+        bytes.writeBigUInt64LE(base + 0x1000n, 368);
+        bytes.writeBigUInt64LE(0x100n, 376);
+        bytes.writeBigUInt64LE(0xf00n, 384);
+        bytes.writeBigUInt64LE(0x100n, 392);
+        bytes.writeUInt32LE(3, 400);
+        bytes.writeUInt32LE(3, 404);
+      },
+      "0x100000ffc",
     ],
     [
       "image info is too short to hold its flags",
