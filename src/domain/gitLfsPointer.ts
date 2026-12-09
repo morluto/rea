@@ -3,8 +3,11 @@ import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 /** Git LFS pointer files occupy fewer than 1024 bytes. */
 const POINTER_LIMIT = 1024;
 const MAX_INT64 = "9223372036854775807";
-const VERSION =
-  /^version https:\/\/(?:git-lfs|hawser)\.github\.com\/spec\/v1$/u;
+const VERSIONS = new Set([
+  "version https://git-lfs.github.com/spec/v1",
+  "version https://hawser.github.com/spec/v1",
+  "version http://git-media.io/v/2",
+]);
 const OID = /^oid (sha256:[0-9a-f]{64})$/u;
 const SIZE = /^size (0|[1-9][0-9]{0,18})$/u;
 const EXTENSION = /^ext-(0|[1-9][0-9]{0,18})-[a-z0-9.-]+ sha256:[0-9a-f]{64}$/u;
@@ -32,7 +35,7 @@ export const parseGitLfsPointer = (
   const sizeBytes = SIZE.exec(lines.at(-1) ?? "")?.[1];
   if (
     lines.length < 3 ||
-    !VERSION.test(lines[0]!) ||
+    !VERSIONS.has(lines[0]!) ||
     oid === undefined ||
     sizeBytes === undefined ||
     !fitsInt64(sizeBytes)

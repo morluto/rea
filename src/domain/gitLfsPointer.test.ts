@@ -13,16 +13,14 @@ it("preserves the exact object ID and a size beyond JSON safe integers", () => {
   expect(parse(pointer)).toEqual({ oid, sizeBytes: "9223372036854775807" });
 });
 
-it("accepts a legacy version and a well-formed extension", () => {
-  expect(
-    parse(
-      pointer.replace(
-        version,
-        `version https://hawser.github.com/spec/v1\next-0-test ${oid}\n`,
-      ),
-    ),
-  ).toMatchObject({ oid });
-});
+it.each(["https://hawser.github.com/spec/v1", "http://git-media.io/v/2"])(
+  "accepts legacy version %s with a well-formed extension",
+  (legacy) => {
+    expect(
+      parse(pointer.replace(version, `version ${legacy}\next-0-test ${oid}\n`)),
+    ).toMatchObject({ oid });
+  },
+);
 
 it.each([
   pointer.replace("5807", "5808"),

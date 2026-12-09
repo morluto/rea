@@ -12,16 +12,17 @@ import { parseEvidence } from "../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-cliTest(
-  "reports a Git LFS pointer at the artifact inspection boundary",
-  async ({ cli }) => {
+cliTest.for([
+  "https://git-lfs.github.com/spec/v1",
+  "https://hawser.github.com/spec/v1",
+  "http://git-media.io/v/2",
+])(
+  "reports Git LFS pointer version %s at the artifact inspection boundary",
+  async (version, { cli }) => {
     const root = await createTestTempDirectory("rea-lfs-pointer-cli-");
     const path = join(root, "texture.ktx2");
     const oid = `sha256:${"a".repeat(64)}`;
-    await writeFile(
-      path,
-      `version https://git-lfs.github.com/spec/v1\noid ${oid}\nsize 261536\n`,
-    );
+    await writeFile(path, `version ${version}\noid ${oid}\nsize 261536\n`);
     const result = await cli.run({
       arguments: ["inspect-artifact", path, "--json"],
     });
