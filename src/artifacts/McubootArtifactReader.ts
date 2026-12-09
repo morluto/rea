@@ -11,6 +11,7 @@ import {
   ArtifactReaderFailure,
   artifactParseFailure,
   malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
 } from "../resources/index.js";
 import {
@@ -111,9 +112,11 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       );
       if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
       if (parsed.value.totalBytes !== header.protectedTlvSize)
-        throw malformedArtifact(
+        throw malformedArtifactFor(
           "mcuboot",
-          `MCUboot image is malformed: byte offset ${String(payloadEnd + 2)}: protected it_tlv_tot ${String(parsed.value.totalBytes)} disagrees with ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
+          "MCUboot image",
+        )(
+          `byte offset ${String(payloadEnd + 2)}: protected it_tlv_tot ${String(parsed.value.totalBytes)} disagrees with ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
         );
       protectedArea = parsed.value;
     }
@@ -163,9 +166,11 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         unprotectedArea = parsed.value;
         imageEnd = protectedEnd + parsed.value.totalBytes;
       } else if (magic === MCUBOOT_PROTECTED_TLV_MAGIC) {
-        throw malformedArtifact(
+        throw malformedArtifactFor(
           "mcuboot",
-          `MCUboot image is malformed: byte offset ${String(protectedEnd)}: unexpected protected TLV magic 0x6908 after ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
+          "MCUboot image",
+        )(
+          `byte offset ${String(protectedEnd)}: unexpected protected TLV magic 0x6908 after ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
         );
       }
     }
