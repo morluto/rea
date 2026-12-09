@@ -20,7 +20,7 @@ export const NATIVE_PLATFORMS: Readonly<
 > = {
   linux: { x64: "linux_x86_64", arm64: "linux_arm_64" },
   darwin: { x64: "mac_x86_64", arm64: "mac_arm_64" },
-  win32: { x64: "win_x86_64" },
+  win32: { x64: "win_x86_64", arm64: "win_arm_64" },
 };
 
 /** Executable format each supported host runs its own Ghidra native tools as. */

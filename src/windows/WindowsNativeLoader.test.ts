@@ -21,8 +21,9 @@ const fixture = (
     nativeUi?: unknown;
     privateBridgeDescriptorAccess?: unknown;
   } = {},
+  architecture: "x64" | "arm64" = "x64",
 ) => {
-  const { bytes, manifest } = windowsNativeArtifactFixture();
+  const { bytes, manifest } = windowsNativeArtifactFixture(architecture);
   const { filesystem = "NTFS", ...inspectionCapabilities } = capabilities;
   const identity = {
     requestedPath: "D:\\fixture\\runtime",
@@ -34,20 +35,25 @@ const fixture = (
     directory: true,
   };
   let loads = 0;
+  const requested: string[] = [];
   const host: WindowsNativeLoadHost = {
     platform: "win32",
-    architecture: "x64",
+    architecture,
     nodeApiVersion: "8",
     packageVersion: "1.0.0",
     readManifest: () => manifest,
-    readArtifact: () => bytes,
-    loadArtifact: () => {
+    readArtifact: (artifact) => {
+      requested.push(artifact);
+      return bytes;
+    },
+    loadArtifact: (artifact) => {
+      requested.push(artifact);
       loads++;
       return {
         call: () => ({
           abiVersion: 1,
           nodeApiVersion: 8,
-          architecture: "x64",
+          architecture,
           filesystem: identity,
           privateDacl: true,
           privateBridgeDescriptorAccess: true,
@@ -58,7 +64,7 @@ const fixture = (
       };
     },
   };
-  return { host, manifest, bytes, loads: () => loads };
+  return { host, manifest, bytes, loads: () => loads, requested };
 };
 
 describe("packaged Windows native compatibility", () => {
@@ -210,7 +216,7 @@ describe("packaged Windows native compatibility", () => {
 
   it.each([
     [{ platform: "linux" as const }, "host"],
-    [{ architecture: "arm64" }, "host"],
+    [{ architecture: "ia32" }, "host"],
     [{ nodeApiVersion: "7" }, "host"],
     [{ nodeApiVersion: undefined }, "host"],
     [{ packageVersion: "2.0.0" }, "artifact"],
@@ -253,8 +259,8 @@ describe("packaged Windows native compatibility", () => {
       ).toMatchObject({
         available: false,
         failureStage: "artifact",
-        reason: expect.stringMatching(
-          /\. Use the matching published Windows x64 REA package\./u,
+        reason: expect.stringContaining(
+          `. ${windowsNativeFailureRemediation("artifact")}`,
         ),
       });
     }
@@ -290,7 +296,7 @@ describe("packaged Windows native compatibility", () => {
       available: false,
       failureStage: "artifact",
       reason: expect.stringMatching(
-        /SHA-256.*\. Use the matching published Windows x64 REA package\./u,
+        /SHA-256.*\. Use the published REA package whose bundled native artifact matches this Windows host's architecture/u,
       ),
     });
     expect(value.loads()).toBe(0);
@@ -508,4 +514,118 @@ describe("system authority cache", () => {
     expect(host).not.toEqual(injected);
     expect(authority()).toEqual(host);
   });
+});
+
+describe("packaged Windows native architecture binding", () => {
+  it("admits an arm64 host only with its own packaged artifact", () => {
+    const value = fixture({}, "arm64");
+    expect(loadWindowsNativeAuthority(value.host)).toMatchObject({
+      available: true,
+      authority: { inspection: { architecture: "arm64" } },
+    });
+    expect(value.requested).toEqual([
+      "rea-windows-arm64.node",
+      "rea-windows-arm64.node",
+    ]);
+  });
+
+  it.each([
+    { architecture: "x64" },
+    { artifact: "rea-windows-x64.node" },
+    { architecture: "x64", artifact: "rea-windows-x64.node" },
+  ])(
+    "rejects a manifest declaring another target before reading the artifact: %j",
+    (override) => {
+      const value = fixture({}, "arm64");
+      expect(
+        loadWindowsNativeAuthority({
+          ...value.host,
+          readManifest: () => ({ ...value.manifest, ...override }),
+        }),
+      ).toMatchObject({
+        available: false,
+        failureStage: "artifact",
+        reason: expect.stringMatching(
+          /Windows native artifact manifest has an invalid (?:architecture|artifact)/u,
+        ),
+      });
+      expect(value.requested).toEqual([]);
+      expect(value.loads()).toBe(0);
+    },
+  );
+
+  it("rejects an inspection reporting another architecture", () => {
+    const arm64 = fixture({}, "arm64");
+    const x64 = fixture();
+    expect(
+      loadWindowsNativeAuthority({
+        ...arm64.host,
+        loadArtifact: x64.host.loadArtifact,
+      }),
+    ).toMatchObject({
+      available: false,
+      failureStage: "inspection",
+      reason: expect.stringContaining("reports x64"),
+    });
+  });
+
+  it.each([
+    ["x64", "arm64", 0xaa64],
+    ["arm64", "x64", 0x8664],
+  ] as const)(
+    "enforces bidirectional cross-architecture rejections and multi-architecture manifest admission on %s hosts",
+    (hostArch, otherArch, otherMachine) => {
+      const current = fixture({}, hostArch);
+      const other = fixture({}, otherArch);
+
+      expect(
+        loadWindowsNativeAuthority({
+          ...current.host,
+          readManifest: () => other.manifest,
+        }),
+      ).toMatchObject({
+        available: false,
+        failureStage: "artifact",
+        reason: expect.stringContaining("architecture"),
+      });
+      expect(current.requested).toEqual([]);
+
+      const wrongMachine = fixture({}, hostArch);
+      wrongMachine.bytes.writeUInt16LE(otherMachine, 68);
+      wrongMachine.manifest.artifactSha256 = createHash("sha256")
+        .update(wrongMachine.bytes)
+        .digest("hex");
+      expect(loadWindowsNativeAuthority(wrongMachine.host)).toMatchObject({
+        available: false,
+        failureStage: "artifact",
+        reason: expect.stringContaining("PE32+"),
+      });
+      expect(wrongMachine.loads()).toBe(0);
+
+      const multiManifest = {
+        ...other.manifest,
+        sourceSha256: "a".repeat(64),
+        artifacts: {
+          [otherArch]: {
+            artifact: other.manifest.artifact,
+            artifactSha256: other.manifest.artifactSha256,
+          },
+          [hostArch]: {
+            artifact: current.manifest.artifact,
+            artifactSha256: current.manifest.artifactSha256,
+          },
+        },
+      };
+      expect(
+        loadWindowsNativeAuthority({
+          ...current.host,
+          readManifest: () => multiManifest,
+        }),
+      ).toMatchObject({
+        available: true,
+        authority: { inspection: { architecture: hostArch } },
+      });
+      expect(current.loads()).toBe(1);
+    },
+  );
 });
