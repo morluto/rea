@@ -102,7 +102,11 @@ export const createGhidraDiagnostics = (
         }),
     ...(options.launch?.configuredMaxHeap === undefined
       ? {}
-      : { configured_jvm_max_heap: options.launch.configuredMaxHeap }),
+      : {
+          configured_jvm_max_heap: options.launch.configuredMaxHeap.value,
+          configured_jvm_max_heap_source:
+            options.launch.configuredMaxHeap.source,
+        }),
     ...(options.snapshot === undefined
       ? {}
       : {
