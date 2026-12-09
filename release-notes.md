@@ -1590,6 +1590,7 @@
 * share Hopper image rejection construction ([#17972](https://github.com/morluto/rea/issues/17972)) ([02ab427](https://github.com/morluto/rea/commit/02ab42739a18cb7da146bee51b2e6b4ee5e127cc))
 * share incomplete web trace reporting ([#18414](https://github.com/morluto/rea/issues/18414)) ([960c32c](https://github.com/morluto/rea/commit/960c32cea6310fbff9f33eab8ea31fae18349b94))
 * share indexed native field projections ([#17918](https://github.com/morluto/rea/issues/17918)) ([c09d98b](https://github.com/morluto/rea/commit/c09d98be425d457d43991dd072dc177e6b66ec8b))
+* share indexed native view schema ([#18418](https://github.com/morluto/rea/issues/18418)) ([07cc194](https://github.com/morluto/rea/commit/07cc194244fee932164f30687ead64e9205140b2))
 * share indexed static object classification ([#17744](https://github.com/morluto/rea/issues/17744)) ([af9e86b](https://github.com/morluto/rea/commit/af9e86bf5e92f30fde771e58aa25ca507814864f))
 * share indexed view pagination ([#17732](https://github.com/morluto/rea/issues/17732)) ([eb0e98a](https://github.com/morluto/rea/commit/eb0e98a4accfdc6e64fe21456b3ce097b2ea3a02))
 * share inferred workflow Evidence projection ([#18222](https://github.com/morluto/rea/issues/18222)) ([0efcefb](https://github.com/morluto/rea/commit/0efcefbc3ea594739cf7e8813fa354e61afeade4))
