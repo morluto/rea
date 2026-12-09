@@ -742,6 +742,11 @@ it.each([
 );
 
 it("records wrong-type rows, scalars and registers with their source path", () => {
+  const mismatch = (path: string, expected: string, observed: string) => ({
+    path,
+    expected,
+    observed,
+  });
   const parsed = parse(
     withBody(`{
       "pid": "4242",
@@ -768,71 +773,39 @@ it("records wrong-type rows, scalars and registers with their source path", () =
   expect(parsed.images).toHaveLength(2);
   expect(parsed.coverage.status).toBe("partial");
   expect(parsed.coverage.type_mismatches).toEqual([
-    { path: "body.usedImages[0]", expected: "object", observed: "null" },
-    {
-      path: "body.usedImages[1].base",
-      expected: "integer",
-      observed: "number",
-    },
+    mismatch("body.usedImages[0]", "object", "null"),
+    mismatch("body.usedImages[1].base", "integer", "number"),
     {
       path: "body.faultingThread",
       expected: "unsigned 32-bit integer",
       observed: "integer out of range",
       recorded_integer: "-1",
     },
-    { path: "body.threads[0]", expected: "object", observed: "integer" },
+    mismatch("body.threads[0]", "object", "integer"),
     {
       path: "body.threads[1].frames[0].imageIndex",
       expected: "unsigned 32-bit integer",
       observed: "integer out of range",
       recorded_integer: "99999999999",
     },
-    {
-      path: "body.threads[1].frames[0].imageOffset",
-      expected: "integer",
-      observed: "string",
-    },
-    {
-      path: "body.threads[1].frames[1]",
-      expected: "object",
-      observed: "array",
-    },
-    {
-      path: "body.threads[1].threadState.x[1]",
-      expected: "integer or object with integer value",
-      observed: "string",
-    },
-    {
-      path: "body.threads[1].threadState.x[3].value",
-      expected: "integer",
-      observed: "absent",
-    },
-    {
-      path: "body.threads[1].threadState.rosetta.tmp0",
-      expected: "integer or object with integer value",
-      observed: "string",
-    },
-    {
-      path: "body.threads[1].threadState.flavor",
-      expected: "string",
-      observed: "integer",
-    },
-    {
-      path: "body.termination.code",
-      expected: "integer",
-      observed: "number",
-    },
-    {
-      path: "body.termination.reasons[1]",
-      expected: "string",
-      observed: "integer",
-    },
-    { path: "body.pid", expected: "integer", observed: "string" },
-    {
-      path: "body.osVersion",
-      expected: "string or object",
-      observed: "integer",
-    },
+    mismatch("body.threads[1].frames[0].imageOffset", "integer", "string"),
+    mismatch("body.threads[1].frames[1]", "object", "array"),
+    mismatch(
+      "body.threads[1].threadState.x[1]",
+      "integer or object with integer value",
+      "string",
+    ),
+    mismatch("body.threads[1].threadState.x[3].value", "integer", "absent"),
+    mismatch(
+      "body.threads[1].threadState.rosetta.tmp0",
+      "integer or object with integer value",
+      "string",
+    ),
+    mismatch("body.threads[1].threadState.flavor", "string", "integer"),
+    mismatch("body.termination.code", "integer", "number"),
+    mismatch("body.termination.reasons[1]", "string", "integer"),
+    mismatch("body.pid", "integer", "string"),
+    mismatch("body.osVersion", "string or object", "integer"),
   ]);
 });
 

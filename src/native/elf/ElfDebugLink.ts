@@ -384,11 +384,16 @@ interface ObservedBuildId {
   readonly limitation: string | null;
 }
 
+const emptyBuildId = (
+  status: "unknown" | "absent",
+  reason: "note_tables_malformed" | "note_tables_unsupported" | null = null,
+): BuildId => ({ status, hex: null, ids: [], sources: [], reason });
+
 const unknownBuildId = (
   reason: "note_tables_malformed" | "note_tables_unsupported",
   limitation: string | null,
 ): ObservedBuildId => ({
-  buildId: { status: "unknown", hex: null, ids: [], sources: [], reason },
+  buildId: emptyBuildId("unknown", reason),
   limitation,
 });
 
@@ -440,13 +445,7 @@ const observeBuildId = (
     };
   if (ids.length === 0)
     return {
-      buildId: {
-        status: "absent",
-        hex: null,
-        ids: [],
-        sources: [],
-        reason: null,
-      },
+      buildId: emptyBuildId("absent"),
       limitation: null,
     };
   if (ids.length > 1)
@@ -597,13 +596,7 @@ const readCandidateIdentity = (
       identity: {
         notElf: false,
         elfMalformed: true,
-        buildId: {
-          status: "unknown",
-          hex: null,
-          ids: [],
-          sources: [],
-          reason: null,
-        },
+        buildId: emptyBuildId("unknown"),
         candidateHex: null,
       },
       budgetExceeded: false,
@@ -616,13 +609,7 @@ const readCandidateIdentity = (
       identity: {
         notElf: true,
         elfMalformed: false,
-        buildId: {
-          status: "absent",
-          hex: null,
-          ids: [],
-          sources: [],
-          reason: null,
-        },
+        buildId: emptyBuildId("absent"),
         candidateHex: null,
       },
       budgetExceeded: false,
@@ -636,13 +623,7 @@ const readCandidateIdentity = (
       identity: {
         notElf: false,
         elfMalformed: false,
-        buildId: {
-          status: "unknown",
-          hex: null,
-          ids: [],
-          sources: [],
-          reason: null,
-        },
+        buildId: emptyBuildId("unknown"),
         candidateHex: null,
       },
       budgetExceeded: false,
@@ -677,13 +658,7 @@ const readCandidateIdentity = (
       if (frameAllowance === undefined && !isRethrownBudget(cause)) throw cause;
     }
   }
-  const buildId: BuildId = observed?.buildId ?? {
-    status: "unknown",
-    hex: null,
-    ids: [],
-    sources: [],
-    reason: null,
-  };
+  const buildId: BuildId = observed?.buildId ?? emptyBuildId("unknown");
   return {
     format: header.value.elfClass === 64 ? "elf64" : "elf32",
     byte_order: header.value.byteOrder,

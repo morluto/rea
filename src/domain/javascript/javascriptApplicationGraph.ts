@@ -1,12 +1,13 @@
 import { z } from "zod";
 import {
+  addSortedUniqueIssue as sortedUniqueIssue,
   arrayContainerSchema,
   parseElementSteps,
 } from "../zodCollectionSteps.js";
 import { canonicalJsonDigestSteps } from "../canonicalJsonDigestSteps.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { firstNonIncreasingIndex, uniqueSorted } from "../canonicalOrdering.js";
+import { uniqueSorted, uniqueSortedBy } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
   freezeJsonSnapshot,
@@ -43,20 +44,13 @@ const limitKey = (
   limit: ApplicationGraphEvidence["coverage"]["limits"][number],
 ) => canonicalJson(limit, "JavaScript Application Graph");
 
-const normalizeLimits = (
-  limits: ApplicationGraphEvidence["coverage"]["limits"],
-): ApplicationGraphEvidence["coverage"]["limits"] =>
-  [...new Map(limits.map((limit) => [limitKey(limit), limit])).values()].sort(
-    (left, right) => compareUnicodeCodePoints(limitKey(left), limitKey(right)),
-  );
-
 const normalizeEvidence = (
   evidence: ApplicationGraphEvidence,
 ): ApplicationGraphEvidence => ({
   ...evidence,
   coverage: {
     ...evidence.coverage,
-    limits: normalizeLimits(evidence.coverage.limits),
+    limits: uniqueSortedBy(evidence.coverage.limits, limitKey),
   },
   limitations: uniqueSorted(evidence.limitations),
   evidence_ids: uniqueSorted(evidence.evidence_ids),
@@ -69,32 +63,17 @@ const normalizeIdentity = (
     ? { ...identity, basis: uniqueSorted(identity.basis) }
     : identity;
 
-const nodeSemantic = (node: Pick<ApplicationNode, "kind" | "identity">) => ({
-  kind: node.kind,
-  identity: node.identity,
-});
-
 const nodeId = (node: Pick<ApplicationNode, "kind" | "identity">): string =>
-  `jag_node_${digestCanonicalValue(nodeSemantic(node), "JavaScript Application Graph")}`;
-
-const observationSemantic = (
-  nodeIdentifier: string,
-  observation: Omit<
-    z.infer<typeof applicationNodeObservationSchema>,
-    "observation_id"
-  >,
-) => ({ node_id: nodeIdentifier, ...observation });
+  `jag_node_${digestCanonicalValue(
+    { kind: node.kind, identity: node.identity },
+    "JavaScript Application Graph",
+  )}`;
 
 const observationId = (
   nodeIdentifier: string,
-  observation: Omit<
-    z.infer<typeof applicationNodeObservationSchema>,
-    "observation_id"
-  >,
+  observation: Omit<ApplicationNode["observations"][number], "observation_id">,
 ): string =>
-  `jag_observation_${digestCanonicalValue(
-    observationSemantic(nodeIdentifier, observation),
-  )}`;
+  `jag_observation_${digestCanonicalValue({ node_id: nodeIdentifier, ...observation })}`;
 
 type EdgeSemantic = Omit<ApplicationEdge, "edge_id">;
 
@@ -103,21 +82,6 @@ const edgeId = (edge: EdgeSemantic): string =>
 
 /** The issue sink shared by schema refinement and stepwise checking. */
 type GraphIssueContext = Pick<z.RefinementCtx, "addIssue">;
-
-const sortedUniqueIssue = (
-  values: readonly string[],
-  path: PropertyKey[],
-  label: string,
-  context: GraphIssueContext,
-): void => {
-  const index = firstNonIncreasingIndex(values);
-  if (index !== undefined)
-    context.addIssue({
-      code: "custom",
-      message: `${label} must be sorted and unique by Unicode code point`,
-      path: [...path, index],
-    });
-};
 
 const checkEvidenceNormalization = (
   evidence: ApplicationGraphEvidence,
@@ -465,6 +429,12 @@ export type JavaScriptApplicationGraph = z.infer<
   typeof javascriptApplicationGraphSchema
 >;
 
+export type ApplicationGraphComparisonSource = {
+  readonly evidenceId: string;
+  readonly rootArtifactSha256: string;
+  readonly graph: JavaScriptApplicationGraph;
+};
+
 /** Build one normalized application entity and derive all semantic IDs. */
 export const createJavaScriptApplicationNode = (
   input: unknown,
@@ -516,24 +486,16 @@ export const mergeJavaScriptApplicationNodes = (
     }
   >();
   for (const node of nodes) {
-    const group = groups.get(node.node_id);
+    let group = groups.get(node.node_id);
     if (group === undefined) {
-      groups.set(node.node_id, {
-        node,
-        observations: new Map(
-          node.observations.map((observation) => [
-            observation.observation_id,
-            observation,
-          ]),
-        ),
-      });
-      continue;
-    }
-    if (
+      group = { node, observations: new Map() };
+      groups.set(node.node_id, group);
+    } else if (
       node.kind !== group.node.kind ||
       canonicalJson(node.identity) !== canonicalJson(group.node.identity)
-    )
+    ) {
       throw new TypeError("Colliding JAG node identifiers disagree");
+    }
     for (const observation of node.observations)
       group.observations.set(observation.observation_id, observation);
   }
@@ -598,7 +560,7 @@ const normalizeGraphInput = (
   ),
   coverage: {
     ...parsed.coverage,
-    limits: normalizeLimits(parsed.coverage.limits),
+    limits: uniqueSortedBy(parsed.coverage.limits, limitKey),
   },
   limitations: uniqueSorted(parsed.limitations),
 });

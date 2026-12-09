@@ -1,3 +1,4 @@
+import { addToMapSet } from "./addToMapSet.js";
 import type {
   ParsedReconstructionCoverage,
   ReconstructionCoverageData,
@@ -49,11 +50,8 @@ const reachableSurfaces = (
     const surface = surfaces.get(pending[index]!);
     if (surface === undefined) continue;
     for (const dependencyId of surface.dependency_surface_ids) {
-      if (!surfaces.has(dependencyId)) {
-        const dependents = missingDependencies.get(dependencyId) ?? new Set();
-        dependents.add(surface.surface_id);
-        missingDependencies.set(dependencyId, dependents);
-      }
+      if (!surfaces.has(dependencyId))
+        addToMapSet(missingDependencies, dependencyId, surface.surface_id);
       if (!surfaceIds.has(dependencyId)) {
         surfaceIds.add(dependencyId);
         pending.push(dependencyId);

@@ -101,6 +101,12 @@
       "reason": "Forwards each Android boot or sparse parser's own named ceiling and reported maximum."
     }
   },
+  "src/artifacts/AuditLogArtifactReader.ts": {
+    "{ ...this.#decoding.fixedAllowance }": {
+      "class": "forwarding",
+      "reason": "Forwards the audit reader's independently registered file-size allowance."
+    }
+  },
   "src/artifacts/AuditdLogArtifactReader.ts": {
     "\"The auditd log file-size ceiling\"": {
       "class": "pending",
@@ -131,6 +137,12 @@
     "\"The Image4 string allowance\"": {
       "class": "representation",
       "reason": "Bounds one IA5, UTF8 or PrintableString retained as text."
+    }
+  },
+  "src/artifacts/MqlProgramArtifactReader.ts": {
+    "\"The MQL program resource record allowance\"": {
+      "class": "representation",
+      "reason": "Bounds retained resource inventory rows before the 156-byte-per-record table is read. Real programs embed tens of resources."
     }
   },
   "src/artifacts/MegaDriveRomArtifactReader.ts": {
@@ -408,6 +420,13 @@
     "\"The exactly representable file size\"": {
       "class": "representation",
       "reason": "A file size above Number.MAX_SAFE_INTEGER cannot be represented exactly."
+    }
+  },
+  "src/native/WindowsProcessSampling.ts": {
+    "\"The Windows process sampling output allowance\"": {
+      "class": "pending",
+      "issue": 14237,
+      "reason": "Windows process sampling output capture shares the fixed 64 MiB native capture budget without a per-call byte override; callers reduce max_samples, max_threads, or max_modules."
     }
   },
   "src/native/apple/AppleIpsProvider.ts": {

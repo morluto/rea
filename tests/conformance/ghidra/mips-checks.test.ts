@@ -363,14 +363,27 @@ describe("MIPS real-verifier carved-copy expectations", () => {
 
   it("accepts only a target-opening refusal of the carved copy", () => {
     const path = "/work/little-hard-carved.elf";
-    const reason =
-      "truncated ELF section header table: declared file range 2620..3580 exceeds the 2619-byte file";
-    const refusal = {
-      code: "target_unavailable",
-      details: { path, reason, constraint: "file_format_rejected" },
+    const carve = {
+      bytes: Buffer.concat([
+        Buffer.from("7f454c46010101000000000000000000", "hex"),
+        Buffer.alloc(2603, 1),
+      ]),
+      reason:
+        "truncated ELF section header table: declared file range 2620..3580 exceeds the 2619-byte file",
     };
-    assertMipsCarvedTargetRefusal(refusal, path, reason);
+    const { reason } = carve;
+    const details = {
+      path,
+      reason,
+      constraint: "file_format_rejected",
+      file_bytes: 2619,
+      leading_bytes: "7f454c46010101000000000000000000",
+    };
+    const refusal = { code: "target_unavailable", details };
+    assertMipsCarvedTargetRefusal(refusal, path, carve);
     const otherReason = reason.replace("2619", "2620");
+    const { file_bytes: _size, ...withoutSize } = details;
+    const { leading_bytes: _lead, ...withoutLead } = details;
     for (const [observed, failure] of [
       // Superseded: a resolved copy refused later by Ghidra admission.
       [
@@ -390,19 +403,22 @@ describe("MIPS real-verifier carved-copy expectations", () => {
         mismatch("capability_unavailable", "target_unavailable"),
       ],
       [
-        {
-          ...refusal,
-          details: { ...refusal.details, reason: otherReason },
-        },
-        mismatch({ ...refusal.details, reason: otherReason }, refusal.details),
+        { ...refusal, details: { ...details, reason: otherReason } },
+        mismatch({ ...details, reason: otherReason }, details),
       ],
       [
         { ...refusal, details: { path, reason } },
-        mismatch({ path, reason }, refusal.details),
+        mismatch({ path, reason }, details),
+      ],
+      [{ ...refusal, details: withoutSize }, mismatch(withoutSize, details)],
+      [{ ...refusal, details: withoutLead }, mismatch(withoutLead, details)],
+      [
+        { ...refusal, details: { ...details, file_bytes: 2620 } },
+        mismatch({ ...details, file_bytes: 2620 }, details),
       ],
     ] as const)
       expect(() =>
-        assertMipsCarvedTargetRefusal(observed, path, reason),
+        assertMipsCarvedTargetRefusal(observed, path, carve),
       ).toThrow(failure);
   });
 });

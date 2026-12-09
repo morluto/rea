@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { jsonStringByteLength } from "../jsonStringByteLength.js";
 import { dexDescriptorSchema, dexTypeSchema } from "./dexTypes.js";
 import {
@@ -104,11 +104,7 @@ const count = z.int().nonnegative();
 /** Mapping-derived names for observed symbols; observed facts stay primary. */
 export const androidMappingReportSchema = z.strictObject({
   association: z.literal("caller-selected"),
-  file: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: count,
-  }),
+  file: artifactReportSourceSchema(count),
   reported: z.strictObject({
     compiler: z.string().nullable(),
     compiler_version: z.string().nullable(),

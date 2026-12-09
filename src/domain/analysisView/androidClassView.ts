@@ -1,25 +1,17 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView, subjectContext } from "./analysisViewBase.js";
 import { z } from "zod";
 
 import { androidResultSchemas } from "../android/androidAnalysis.js";
 import { androidClassViewRequestSchema } from "../android/androidClassQuery.js";
-import { evidenceSubjectTarget } from "../evidence.js";
 import { boundedList } from "../boundedList.js";
-import { ok, type Result } from "../result.js";
-import { filterSet } from "./selectViewRows.js";
-import {
-  invalidAnalysisViewSubject,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
+import { ok } from "../result.js";
+import { nameFilter } from "./namePrefixFilter.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
+import { byteBoundedItemsPage } from "./analysisViewCoverage.js";
 import {
   ownedView,
   type AdmittedView,
@@ -29,7 +21,6 @@ import {
   byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
   type ByteBoundedPageOwner,
-  type ByteBoundedRows,
 } from "./byteBoundedViewRows.js";
 
 export const INSPECT_ANDROID_CLASS_OPERATION = "inspect_android_class" as const;
@@ -87,9 +78,6 @@ export const androidClassMappingSymbolRowSchema =
 
 const readClass = createAnalysisViewResultReader(classSchema);
 
-const compare = ([a, x]: [string, number], [b, y]: [string, number]) =>
-  y - x || (a < b ? -1 : a > b ? 1 : 0);
-
 const summarize = (
   value: AndroidClass,
 ): z.output<typeof androidClassSummarySchema> => {
@@ -102,12 +90,11 @@ const summarize = (
     overloads.set(method.name, (overloads.get(method.name) ?? 0) + 1);
     if (method.is_constructor) constructors++;
   }
-  const overloaded = [...overloads].filter(([, n]) => n > 1).sort(compare);
+  const overloaded = [...overloads]
+    .filter(([, n]) => n > 1)
+    .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0));
   const { mapping } = value;
-  const listed = boundedList(
-    overloaded.map(([name, n]) => ({ name, overloads: n })),
-    SUMMARY_OVERLOADED_NAMES,
-  );
+  const listed = boundedList(overloaded, SUMMARY_OVERLOADED_NAMES);
   return {
     engine: value.engine,
     class_name: value.class_name,
@@ -119,7 +106,10 @@ const summarize = (
       static_values: staticValues,
       inner_classes: value.inner_classes.length,
     },
-    overloaded_methods: { items: [...listed.items], omitted: listed.omitted },
+    overloaded_methods: {
+      items: listed.items.map(([name, n]) => ({ name, overloads: n })),
+      omitted: listed.omitted,
+    },
     ...(mapping === undefined
       ? {}
       : {
@@ -131,32 +121,26 @@ const summarize = (
   };
 };
 
-/** A name filter over exact names and prefixes; undefined when unfiltered. */
-const nameFilter = (
-  names: readonly string[] | undefined,
-  prefixes: readonly string[] | undefined,
+const selectMemberPage = <View extends ClassView, Source, Row>(
+  rows: readonly Source[],
+  view: View,
+  owner: ByteBoundedPageOwner,
+  selection: Parameters<typeof selectByteBoundedViewRows<Source, Row>>[2],
 ) => {
-  if (names === undefined && prefixes === undefined) return undefined;
-  const exact = filterSet(names);
-  return (name: string) =>
-    (exact === undefined || exact.has(name)) &&
-    (prefixes === undefined ||
-      prefixes.some((prefix) => name.startsWith(prefix)));
+  const selected = selectByteBoundedViewRows(rows, view, selection, owner);
+  if (!selected.ok) return selected;
+  return ok(byteBoundedItemsPage({ view }, selected.value));
 };
 
-const memberPage = <View extends ClassView, Row, E>(
+const selectPlainMemberPage = <View extends ClassView, Row>(
+  rows: readonly Row[],
   view: View,
-  selected: Result<ByteBoundedRows<Row>, E>,
-) => {
-  if (!selected.ok) return selected;
-  const { rows, total, byte_limited } = selected.value;
-  return ok({
-    view,
-    items: rows,
-    byte_limited,
-    coverage: pageViewCoverage(view.offset, rows.length, total),
+  owner: ByteBoundedPageOwner,
+) =>
+  selectMemberPage(rows, view, owner, {
+    matches: undefined,
+    project: (row: Row) => row,
   });
-};
 
 const selectNamedMemberPage = <
   View extends Extract<ClassView, { facet: "methods" | "fields" }>,
@@ -175,15 +159,10 @@ const selectNamedMemberPage = <
       : (row: Row) =>
           (name === undefined || name(row.name)) &&
           (flag === undefined || readFlag(row) === flag);
-  return memberPage(
-    view,
-    selectByteBoundedViewRows(
-      rows,
-      view,
-      { matches, project: (row, index) => ({ ...row, index }) },
-      owner,
-    ),
-  );
+  return selectMemberPage(rows, view, owner, {
+    matches,
+    project: (row, index) => ({ ...row, index }),
+  });
 };
 
 /** One page of the selected member facet, with the total that match. */
@@ -209,29 +188,15 @@ const selectMembers = (
         view.static_values,
         (row) => row.dex_static_value !== null,
       );
-    case "inner-classes": {
-      const rows = selectByteBoundedViewRows(
-        value.inner_classes,
-        view,
-        { matches: undefined, project: (row) => row },
-        owner,
-      );
-      return memberPage(view, rows);
-    }
-    case "mapping-symbols": {
+    case "inner-classes":
+      return selectPlainMemberPage(value.inner_classes, view, owner);
+    case "mapping-symbols":
       if (value.mapping === undefined)
         return invalidAnalysisView(
           "This inspection selected no mapping; pass mapping_path to inspect_android_class first.",
           "facet",
         );
-      const rows = selectByteBoundedViewRows(
-        value.mapping.symbols,
-        view,
-        { matches: undefined, project: (row) => row },
-        owner,
-      );
-      return memberPage(view, rows);
-    }
+      return selectPlainMemberPage(value.mapping.symbols, view, owner);
   }
 };
 
@@ -253,28 +218,21 @@ export const projectAndroidClassView = (
   const parsed = readClass(parent);
   if (!parsed.ok) return parsed;
   // The engine artifact digest is the JAR; it cannot identify the APK.
-  const subject = evidenceSubjectTarget(parent.subject);
-  if (subject === undefined)
-    return invalidAnalysisViewSubject(
-      "Android class views require the recorded APK subject identity.",
-    );
+  const artifactContext = subjectContext(
+    parent,
+    INSPECT_ANDROID_CLASS_OPERATION,
+    "Android class views require the recorded APK subject identity.",
+  );
+  if (!artifactContext.ok) return artifactContext;
   const value = parsed.value;
   const shared = {
-    ...viewParentIdentity(parent, INSPECT_ANDROID_CLASS_OPERATION),
-    artifact: { path: subject.path, sha256: subject.sha256 },
-    limitations: boundedViewLimitations(parent),
+    ...artifactContext.value,
     unknowns: [
       "Static class and method analysis does not establish runtime behavior or APK authenticity.",
     ],
   };
   if (admitted.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: admitted,
-      summary: summarize(value),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, admitted, summarize(value));
   const view = admitted;
   const context = {
     ...shared,

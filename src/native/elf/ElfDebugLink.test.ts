@@ -21,12 +21,12 @@ import {
   debugaltlinkSection,
   debuglinkSection,
   elfDebugCandidateFixture,
-  elfDebugLinkByteSource,
   elfDebugLinkFixture,
   FIXTURE_BUILD_ID_HEX,
   FIXTURE_DEBUG_NAME,
   XZ_DEBUGDATA_STUB,
 } from "./ElfDebugLink.fixture.js";
+import { elfFixtureByteSource } from "./ElfByteSource.fixture.js";
 
 const artifactPath = "/artifacts/prog";
 const digest = "ab".repeat(32);
@@ -37,11 +37,11 @@ const inputFor = (extra: { readonly max_entries?: number } = {}) =>
 const parse = async (
   bytes: Buffer,
   extra: { readonly max_entries?: number } = {},
-  readRange?: Parameters<typeof elfDebugLinkByteSource>[1],
+  readRange?: Parameters<typeof elfFixtureByteSource>[2],
 ) =>
   elfDebugLinkSchema.parse(
     await parseElfDebugLinkFromHandle(
-      elfDebugLinkByteSource(bytes, readRange),
+      elfFixtureByteSource(bytes, 4096, readRange),
       { path: artifactPath, sha256: digest, bytes: bytes.length },
       inputFor(extra),
     ),

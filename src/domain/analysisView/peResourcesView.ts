@@ -5,20 +5,8 @@ import {
   type PeResourceIdentity,
   type PeResources,
 } from "../native/peResources.js";
-import { ok } from "../result.js";
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import {
-  createAnalysisViewResultReader,
-  type AnalysisViewParent,
-} from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { artifactSummaryView } from "./analysisViewBase.js";
+import { createSummaryReportProjector } from "./analysisViewParent.js";
 
 /**
  * Serialized bytes each count list may use. Named types and languages are
@@ -71,8 +59,6 @@ export const peResourcesSummarySchema = peResourcesSchema
     limitation_count: count,
   });
 
-const readReport = createAnalysisViewResultReader(peResourcesSchema);
-
 const summaryIdentity = (identity: PeResourceIdentity): Identity =>
   identity.kind === "id"
     ? identity
@@ -83,11 +69,12 @@ const summaryIdentity = (identity: PeResourceIdentity): Identity =>
       };
 
 /** Count resources per identity; names are keyed by their exact UTF-16 bytes. */
-const countBy = (
+const countBy = <Key extends "type" | "language">(
   resources: PeResources["resources"],
-  key: "type" | "language",
-): readonly (readonly [Identity, number])[] => {
-  const counts = new Map<string, [Identity, number]>();
+  key: Key,
+) => {
+  type Row = Record<Key, Identity> & { resource_count: number };
+  const counts = new Map<string, Row>();
   for (const resource of resources) {
     const identity = resource[key];
     const id =
@@ -95,53 +82,39 @@ const countBy = (
         ? `id:${String(identity.id)}`
         : `name:${identity.utf16le_hex}`;
     const entry = counts.get(id);
-    if (entry === undefined) counts.set(id, [summaryIdentity(identity), 1]);
-    else entry[1] += 1;
+    if (entry === undefined)
+      counts.set(id, {
+        [key]: summaryIdentity(identity),
+        resource_count: 1,
+      } as Row);
+    else entry.resource_count += 1;
   }
-  return [...counts.values()];
+  return byteBoundedList([...counts.values()], COUNT_LIST_BYTES);
 };
 
 /** Summarize retained PE resource facts without reopening the image. */
-export const projectPeResourcesView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "PE resource Evidence supports the summary view.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const summary: z.output<typeof peResourcesSummarySchema> = {
-    artifact: report.artifact,
-    format: report.format,
-    machine: report.machine,
-    directory: report.directory,
-    coverage: report.coverage,
-    directory_count: report.directories.length,
-    resource_count: report.resources.length,
-    icon_group_count: report.icon_groups.length,
-    types: byteBoundedList(
-      countBy(report.resources, "type").map(([type, resource_count]) => ({
-        type,
-        resource_count,
-      })),
-      COUNT_LIST_BYTES,
-    ),
-    languages: byteBoundedList(
-      countBy(report.resources, "language").map(
-        ([language, resource_count]) => ({ language, resource_count }),
-      ),
-      COUNT_LIST_BYTES,
-    ),
-    limitation_count: report.limitations.length,
-  };
-  return ok({
-    ...viewParentIdentity(parent, "inspect_pe_resources"),
-    limitations: boundedViewLimitations(parent, report.limitations),
-    unknowns: [],
-    ...artifactSummaryViewFields(view, summary, report.resources.length),
-  });
-};
+export const projectPeResourcesView = createSummaryReportProjector(
+  peResourcesSchema,
+  "PE resource Evidence supports the summary view.",
+  (parent, view, report) => {
+    const summary: z.output<typeof peResourcesSummarySchema> = {
+      artifact: report.artifact,
+      format: report.format,
+      machine: report.machine,
+      directory: report.directory,
+      coverage: report.coverage,
+      directory_count: report.directories.length,
+      resource_count: report.resources.length,
+      icon_group_count: report.icon_groups.length,
+      types: countBy(report.resources, "type"),
+      languages: countBy(report.resources, "language"),
+      limitation_count: report.limitations.length,
+    };
+    return artifactSummaryView(parent, view, {
+      operation: "inspect_pe_resources",
+      summary,
+      examined: report.resources.length,
+      reportLimitations: report.limitations,
+    });
+  },
+);

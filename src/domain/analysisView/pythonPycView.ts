@@ -1,25 +1,20 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { z } from "zod";
-import {
-  pythonPycSchema,
-  type PythonPycCodeObject,
-} from "../python/pythonPyc.js";
-import { ok } from "../result.js";
+import { pythonPycSchema } from "../python/pythonPyc.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
+  completeDelivery,
+  summaryDelivery,
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { artifactReportContext } from "./analysisViewCoverage.js";
 import {
   filterSet,
+  matchingViewFields,
   pickSourceOrderedFields,
   selectViewRows,
 } from "./selectViewRows.js";
@@ -37,14 +32,10 @@ export const pythonPycViewRequestSchema = z.strictObject({
   limit: z.int().positive().default(64),
 });
 
-export const pythonPycCompleteDeliveryShape = {
-  detail: z.literal("complete").optional().default("complete"),
-  view: z.never().exactOptional(),
-};
-export const pythonPycSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  view: pythonPycViewRequestSchema.exactOptional(),
-};
+export const pythonPycCompleteDeliveryShape = completeDelivery();
+export const pythonPycSummaryDeliveryShape = summaryDelivery(
+  pythonPycViewRequestSchema,
+);
 
 export const pythonPycViewItemsSchema = z.array(
   code.partial().extend({ source_index: z.int().nonnegative() }),
@@ -77,45 +68,21 @@ export const projectPythonPycView = (
   const { code_objects, limitations, ...identity } = parsed.value;
   const summary = { ...identity, limitation_count: limitations.length };
   const shared = {
-    ...viewParentIdentity(parent, "inspect_python_pyc"),
-    artifact: {
-      path: identity.artifact.path,
-      sha256: identity.artifact.sha256,
-    },
-    limitations: boundedViewLimitations(parent, limitations),
+    ...artifactReportContext(parent, "inspect_python_pyc", parsed.value),
     unknowns: [],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary,
-      coverage: completeWithinViewCoverage(code_objects.length),
-    });
-  const names = filterSet(view.names);
-  const indices = filterSet(view.indices);
-  const fields = new Set<string>(view.fields ?? code.keyof().options);
-  const projectRow = (row: PythonPycCodeObject, source_index: number) => ({
-    ...pickSourceOrderedFields(row, fields),
-    source_index,
-  });
-  const matches =
-    names === undefined
-      ? undefined
-      : (row: PythonPycCodeObject) => names.has(row.name);
+    return completeSummaryView(shared, view, summary, code_objects.length);
+  const fields = filterSet<string>(view.fields);
   const selected = selectViewRows(
     code_objects,
     view,
-    matches,
-    projectRow,
-    indices,
+    matchingViewFields([["name", view.names]]),
+    (row, source_index) => ({
+      ...(fields === undefined ? row : pickSourceOrderedFields(row, fields)),
+      source_index,
+    }),
+    filterSet(view.indices),
   );
-  return ok({
-    ...shared,
-    kind: "python-pyc" as const,
-    view,
-    pyc: summary,
-    ...selectedViewPage(view.offset, selected),
-  });
+  return selectedReportView(shared, view, { pyc: summary }, selected);
 };

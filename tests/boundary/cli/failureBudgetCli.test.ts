@@ -3,8 +3,6 @@ import { expect, it } from "vitest";
 
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
-import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
-import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 import { withCliEvidencePublication } from "../../../src/cli/cliEvidencePublication.js";
 import {
   FAILURE_DELIVERY,
@@ -16,7 +14,7 @@ import { analysisErrorProjectionSchema } from "../../../src/domain/analysisError
 import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 
 /**
  * A failure far over the default agent budget whose large fact is not
@@ -157,11 +155,7 @@ it("prints a bounded failure's retrieval facts on an interactive terminal", asyn
       readonly arguments: { readonly source: { readonly path: string } };
     };
   };
-  const { destination, text } = captureOutput(true);
-  const output = createCliResultOutput(
-    parseCliOutputArguments(["extract-artifact"]),
-    destination,
-  );
+  const { output, text } = captureResultOutput(["extract-artifact"], true);
   if (output === undefined) throw new Error("Missing CLI result output");
   expect(
     await output.write(bounded as unknown as JsonValue, {

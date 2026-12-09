@@ -602,7 +602,11 @@ export const snapshotEvidenceForQuery = (
         snapshot,
         workflowEntry,
         getRecordKey,
-        () => (expectedWorkflowKey ??= workflowEntryEvidenceKey(workflowEntry)),
+        () =>
+          (expectedWorkflowKey ??= entryEvidenceKey(
+            workflowEntry,
+            workflowEntry.execution,
+          )),
       );
     if (!matchesEntry && !matchesWorkflow) continue;
     // Entries bind the result, not every part of the Evidence commitment
@@ -870,7 +874,7 @@ const restoreSnapshot = (
       );
     checkId(entry, true);
     const evidence = find(
-      compositeKey(["derived", workflowEntryQueryKey(entry)]),
+      compositeKey(["derived", entryQueryKey(entry, entry.execution)]),
       digest,
       "workflow entry",
       entry.operation,
@@ -971,33 +975,6 @@ const entryEvidenceKey = (
     ),
   ]);
 
-const workflowEntryQueryKey = (
-  entry: Pick<AnalysisSnapshotWorkflowEntry, "operation" | "parameters"> & {
-    readonly execution: Pick<
-      AnalysisSnapshotWorkflowEntry["execution"],
-      "provider" | "analysis_profile"
-    >;
-  },
-): string =>
-  contentDigest({
-    operation: entry.operation,
-    parameters: entry.parameters,
-    provider: entry.execution.provider,
-    analysis_profile: entry.execution.analysis_profile,
-  });
-
-const workflowEntryEvidenceKey = (
-  entry: AnalysisSnapshotWorkflowEntry,
-): string =>
-  compositeKey([
-    workflowEntryQueryKey(entry),
-    snapshotContentDigest(
-      entry.execution.result,
-      entry.execution.raw_result,
-      entry.execution,
-    ),
-  ]);
-
 const isWorkflowEvidence = (
   evidence: Evidence,
   snapshot: Pick<AnalysisSnapshot, "target">,
@@ -1025,7 +1002,7 @@ export const evidenceMatchesWorkflowEntry = (
     snapshot,
     entry,
     () => evidenceMatchKey(evidence),
-    () => workflowEntryEvidenceKey(entry),
+    () => entryEvidenceKey(entry, entry.execution),
   );
 
 const evidenceMatchKey = (evidence: Evidence): string =>
