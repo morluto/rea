@@ -1,3 +1,4 @@
+import { writeElfFixturePrefix } from "./ElfHeader.fixture.js";
 import { integerWriter } from "../BinaryInteger.fixture.js";
 
 export interface ElfFixtureSection {
@@ -46,13 +47,7 @@ export const elfSectionTableFixture = (
   const trailerOffset = namesOffset + names.length;
   const bytes = Buffer.alloc(trailerOffset + (trailer?.length ?? 0));
   const { u16, u32, ptr } = integerWriter(bytes, bits, little);
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = wide ? 2 : 1;
-  bytes[5] = little ? 1 : 2;
-  bytes[6] = 1;
-  u16(16, type);
-  u16(18, machine);
-  u32(20, 1);
+  writeElfFixturePrefix(bytes, bits, little, type, machine);
   u16(wide ? 52 : 40, headerSize);
   u16(wide ? 54 : 42, wide ? 56 : 32);
   ptr(wide ? 40 : 32, headerSize);

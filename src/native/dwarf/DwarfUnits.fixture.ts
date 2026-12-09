@@ -1,3 +1,4 @@
+import { writeElfFixturePrefix } from "../elf/ElfHeader.fixture.js";
 import {
   write16,
   write64,
@@ -290,13 +291,8 @@ export const elfImage = (
   });
   const strOff = cursor;
   const bytes = Buffer.alloc(strOff + shstrtab.length);
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = bits === 64 ? 2 : 1;
-  bytes[5] = little ? 1 : 2;
-  bytes[6] = 1;
-  write16(bytes, 0x10, options.type ?? 1, little);
-  write16(bytes, 0x12, options.machine ?? (bits === 64 ? 62 : 3), little);
-  write32(bytes, 0x14, 1, little);
+  const machine = options.machine ?? (bits === 64 ? 62 : 3);
+  writeElfFixturePrefix(bytes, bits, little, options.type ?? 1, machine);
   write16(bytes, bits === 64 ? 0x34 : 0x28, header, little);
   write16(bytes, bits === 64 ? 0x36 : 0x2a, bits === 64 ? 56 : 32, little);
   writeWord(bytes, bits === 64 ? 0x28 : 0x20, shoff, bits, little);
