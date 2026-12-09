@@ -1530,6 +1530,7 @@
 * share desktop own-field lookups ([#17888](https://github.com/morluto/rea/issues/17888)) ([19c2e2a](https://github.com/morluto/rea/commit/19c2e2aba267b4d2e01febe5dcf336d8a0873d06))
 * share desktop state difference lists ([#17990](https://github.com/morluto/rea/issues/17990)) ([66e76d3](https://github.com/morluto/rea/commit/66e76d39079b7c2e33e73f2ebf9a3293f4b9be84))
 * share desktop text view line extraction ([#17892](https://github.com/morluto/rea/issues/17892)) ([872c965](https://github.com/morluto/rea/commit/872c965e603704183e16aa46c97cbddb1176286b))
+* share desktop ZIP entry format lookup ([#18362](https://github.com/morluto/rea/issues/18362)) ([9904a9c](https://github.com/morluto/rea/commit/9904a9ca0b5093f8833883328439545fc60af353))
 * share Electron inspection cancellation checks ([#17984](https://github.com/morluto/rea/issues/17984)) ([22b30bf](https://github.com/morluto/rea/commit/22b30bfd6d02e4ad76e2ddeda845d528d2e5911a))
 * share ELF debug-link report validation ([#17949](https://github.com/morluto/rea/issues/17949)) ([a7741eb](https://github.com/morluto/rea/commit/a7741ebffaab7664b6308fbf7f9b7a669a406238))
 * share ELF debug-link section validation ([#18260](https://github.com/morluto/rea/issues/18260)) ([357d2d5](https://github.com/morluto/rea/commit/357d2d5eae56c800244155dc22a56ef54068f8db))
