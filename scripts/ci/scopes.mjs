@@ -20,6 +20,13 @@ const CAPTURE_SHARED_INPUTS = [
   "src/process/LinuxResourceLimits*",
   "scripts/ci/require-provider-tests.mjs",
 ];
+// Process owners that the real Rizin gates or their helpers import. They sit
+// on the shared process boundary, which several lanes name, so they select the
+// Rizin lane early rather than through single-owner path evidence.
+const RIZIN_SHARED_INPUTS = [
+  "src/process/ownedDebuggerSession.ts",
+  "src/process/ProviderProcess.ts",
+];
 const GHIDRA_PROJECT_COVERAGE_INPUTS = [
   "scripts/verify-real-ghidra-project-coverage.mjs",
   "tests/conformance/ghidra/selected-project-coverage.c",
@@ -143,6 +150,7 @@ const PATH_SCOPES = {
     "tests/support/reverseEngineering*.ts",
     "tests/support/ownedRizinCommandEvidenceTests.ts",
     "tests/support/reverseDebuggerMcpTestHelpers.ts",
+    "tests/support/requiredRizin.ts",
     "tests/processOwnershipRunner.ts",
     "tests/composition/reverseEngineering*.test.ts",
     "vitest.reverse-tools.config.ts",
@@ -787,6 +795,28 @@ const PATH_SCOPES = {
     "scripts/verify-go-binary.mjs",
     "scripts/lib/mcp-verifier-results.mjs",
   ],
+  rizin_provider: [
+    ".github/workflows/real-rizin.yml",
+    "src/rizin/**",
+    "src/domain/reverseEngineering.ts",
+    "src/cli/reverseEngineeringCommands.ts",
+    "src/contracts/reverseEngineeringToolContracts.ts",
+    "src/contracts/rizinDebugToolContracts.ts",
+    "src/domain/evidence.ts",
+    ...RIZIN_SHARED_INPUTS,
+    // The gates in real-rizin.yml and every file they import directly;
+    // ciChangeScope.test.ts reads those imports and fails on one not listed.
+    "tests/boundary/providers/RizinDecoderInputs.test.ts",
+    "tests/boundary/providers/RizinInferiorTty.test.ts",
+    "tests/boundary/providers/RizinTestInferiorTty.ts",
+    "tests/boundary/providers/RizinDebugSessionCoverage.fixtures.ts",
+    "tests/support/requiredRizin.ts",
+    "tests/support/reverseDebuggerMcpTestHelpers.ts",
+    "tests/support/process/observePosixProcess.ts",
+    "tests/support/process/pidFile.ts",
+    "tests/fixtures/mcpToolError.ts",
+    "tests/fixtures/temporaryDirectory.ts",
+  ],
   android_metadata: [
     ".github/workflows/real-android-metadata.yml",
     "bridge/android/**",
@@ -882,6 +912,10 @@ export const CI_LANES = {
     earlyInputs: GHIDRA_PROJECT_COVERAGE_INPUTS,
   }),
   go_binary: sameJobs(PATH_SCOPES.go_binary, ["go_binary"]),
+  rizin_provider: sameJobs(PATH_SCOPES.rizin_provider, ["rizin_provider"], {
+    testInputs: true,
+    earlyInputs: RIZIN_SHARED_INPUTS,
+  }),
   android_metadata: sameJobs(
     PATH_SCOPES.android_metadata,
     ["android_metadata"],
