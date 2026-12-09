@@ -1479,6 +1479,7 @@
 * share CMSIS-SVD parser budgets ([#18224](https://github.com/morluto/rea/issues/18224)) ([9b9bafd](https://github.com/morluto/rea/commit/9b9bafdcb765b55caa29de4a878a892ffbeca995))
 * share compact schema resource keys ([#18042](https://github.com/morluto/rea/issues/18042)) ([02571cb](https://github.com/morluto/rea/commit/02571cb1af5c8b381ef19c0ab321cd2db8af4e5d))
 * share config missing-path classification ([#18190](https://github.com/morluto/rea/issues/18190)) ([0f3a523](https://github.com/morluto/rea/commit/0f3a523f1b45c75ae2c6b0e08be6a365a2d5f285))
+* share correlation comparison admission ([#18256](https://github.com/morluto/rea/issues/18256)) ([e859f34](https://github.com/morluto/rea/commit/e859f34392e0da4eac3526f2891f37447157eb10))
 * share count consumption for recorded Evidence ([#18156](https://github.com/morluto/rea/issues/18156)) ([b569e50](https://github.com/morluto/rea/commit/b569e50b52a5c44f25e983b7b40d2080c1b988e1))
 * share CPIO inventory assembly ([#18079](https://github.com/morluto/rea/issues/18079)) ([390295a](https://github.com/morluto/rea/commit/390295ad00eda10bb4b2ad3473f234a3659632d0))
 * share desktop capture checkpoint names ([#17825](https://github.com/morluto/rea/issues/17825)) ([44d1993](https://github.com/morluto/rea/commit/44d1993978a2ea8a1c3625acbedf1b1d7caf9d34))
