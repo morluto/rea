@@ -2499,6 +2499,7 @@
 * reuse the temporary ELF fixture writer ([#18220](https://github.com/morluto/rea/issues/18220)) ([e4dac4e](https://github.com/morluto/rea/commit/e4dac4ef068056f7f7847b1669572c9ebfe41cdd))
 * reuse the vendor ramdisk entry fixture ([#18259](https://github.com/morluto/rea/issues/18259)) ([7dca29b](https://github.com/morluto/rea/commit/7dca29be8599b7c88f53af6161dd38e5e57d848f))
 * reuse the workflow fixture executor ([#17763](https://github.com/morluto/rea/issues/17763)) ([c4eadaf](https://github.com/morluto/rea/commit/c4eadaf3bc6cec9cf3d37545ea228ef3b2ad0a08))
+* reuse the zipped desktop model fixture ([#18293](https://github.com/morluto/rea/issues/18293)) ([b337849](https://github.com/morluto/rea/commit/b3378496b7c5fed7d12fcf49ebcf84569a82e705))
 * reuse UniFFI return buffer fixtures ([#17766](https://github.com/morluto/rea/issues/17766)) ([19181cd](https://github.com/morluto/rea/commit/19181cd318b18a9024a57eac9decc88aac776c6e))
 * reuse zero initialization in LabVIEW fixtures ([#17738](https://github.com/morluto/rea/issues/17738)) ([8dcf49c](https://github.com/morluto/rea/commit/8dcf49cfa11f378a4f5d369c46818e20cefe0e42))
 * **rom:** share Mega Drive decode fixtures ([#16402](https://github.com/morluto/rea/issues/16402)) ([e8bad47](https://github.com/morluto/rea/commit/e8bad4744addaf0f11a7d869cfee28f7310dfaa9))
