@@ -1,5 +1,3 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { expect } from "vitest";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { MAVEN_GRADLE_METADATA_TOOL_CONTRACTS } from "../../../src/contracts/java/mavenGradleMetadataToolContracts.js";
@@ -11,7 +9,7 @@ import {
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createTestTempFile as tempFile } from "../../fixtures/temporaryDirectory.js";
 import {
   expectInspectionHints,
   fileInspectionTest,
@@ -26,9 +24,7 @@ fileInspectionTest(
   "advertises inspect_maven_gradle_metadata and reports a real POM",
   async ({ client }) => {
     await expectInspectionHints(client, "inspect_maven_gradle_metadata");
-    const root = await createTestTempDirectory("rea-maven-mcp-");
-    const path = join(root, "pom.xml");
-    await writeFile(path, mavenPomFixture);
+    const path = await tempFile("rea-maven-mcp-", "pom.xml", mavenPomFixture);
     const response = await client.callTool({
       name: "inspect_maven_gradle_metadata",
       arguments: { path },
@@ -64,9 +60,11 @@ fileInspectionTest(
 fileInspectionTest(
   "reports Gradle module variants from inspect_maven_gradle_metadata",
   async ({ client }) => {
-    const root = await createTestTempDirectory("rea-gradle-mcp-");
-    const path = join(root, "demo-1.2.3.module");
-    await writeFile(path, gradleModuleFixture);
+    const path = await tempFile(
+      "rea-gradle-mcp-",
+      "demo-1.2.3.module",
+      gradleModuleFixture,
+    );
     const response = await client.callTool({
       name: "inspect_maven_gradle_metadata",
       arguments: { path },
@@ -106,10 +104,8 @@ fileInspectionTest(
 fileInspectionTest(
   "reports a foreign file as an unsupported target rather than a parse",
   async ({ client }) => {
-    const root = await createTestTempDirectory("rea-maven-unsupported-");
-    const path = join(root, "notes.txt");
     const foreign = Buffer.from("hello world\n", "utf8");
-    await writeFile(path, foreign);
+    const path = await tempFile("rea-maven-unsupported-", "notes.txt", foreign);
     const response = await client.callTool({
       name: "inspect_maven_gradle_metadata",
       arguments: { path },
