@@ -45,6 +45,7 @@ const LIST_CHANGED_PATTERN =
 const FRONT_REQUEST_PREFIX = "rea-idle-front:";
 /** REA drains running calls for up to 30 s after stdin EOF; allow a margin. */
 const BACKEND_STOP_GRACE_MS = 35_000;
+/** Bounds a child that never answers `initialize`; startup takes seconds. */
 const BACKEND_HANDSHAKE_TIMEOUT_MS = 120_000;
 /** Longest frame held while waiting for its newline, in UTF-16 code units. */
 const MAX_FRAME_LENGTH = 64 * 1024 * 1024;
