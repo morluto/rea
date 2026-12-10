@@ -26,6 +26,15 @@ its manifest. Release CI builds both, and `prepublishOnly` rejects a missing,
 stale, mismatched, or wrong-architecture artifact. A development tarball built
 without this lane reports Windows native controls as unavailable.
 
+The build and artifact verifier also require a terminated delay-import directory
+and one readable, writable delay address table in GNU ld's dedicated
+`.didat` section. Both tables must end at the same slot. The rest of the
+dedicated section must be zero padding. The cached module handle must start at
+zero in writable image data; zero-filled image tails are allowed. Bound and
+unload table RVAs and the bound timestamp must be zero, matching GNU dlltool
+output. A refusal means the linker output must be rebuilt with the required
+MinGW toolchain before publication.
+
 ## Restore the artifact in a source checkout
 
 The source tree omits `native/windows/build/` from Git. To run Windows
@@ -34,6 +43,15 @@ the two files from the published `rea-agents` tarball whose version exactly
 matches the checkout's `package.json` version. Do not use `latest` or copy files
 from another REA version; the loader verifies the manifest version, ABI,
 architecture, and addon digest before it grants authority.
+
+An unreleased source checkout can require new native operations while retaining
+the last release's package version and ABI. Matching those numbers alone does
+not establish capability compatibility. Build the artifact and manifest from
+that exact checkout for its new operations. Native inspection must affirm each
+required optional control; an older artifact may support other operations while
+refusing the new control. For example, JavaScript source staging requires
+`runtimeWriteTransient: true`. Do not replace it with immutable staging or
+path-based writes to suppress an incompatibility.
 
 From the checkout root, replace `<matching-version>` with the `version` in
 `package.json`:
@@ -48,6 +66,15 @@ cp package/native/windows/build/rea-windows-x64.node native/windows/build/
 
 This is a manual recovery step. REA does not fetch or install the artifact
 automatically. Alternatively, build it using the Linux/MinGW lane above.
+
+## Diagnose private-directory self-test failures
+
+If `rea doctor` reports `Private root DACL allows inheritance`, Windows
+returned a private directory whose access list still allows inherited
+permissions. Run `rea doctor` from a normal PowerShell session outside the
+editor, service, or automation runner that started the failing command. If
+that succeeds, compare the two launch environments with your administrator.
+The private-directory check must succeed in the environment that will run REA.
 
 ## Boundaries
 

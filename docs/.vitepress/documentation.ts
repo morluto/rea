@@ -1,33 +1,75 @@
 // Authored guide ownership: physical sources and stable public routes.
+const markdownPathForRoute = (route: string) => `${route.slice(1)}.md`;
+const guideAtRoute = (text: string, route: string, sourcePrefix = "") => ({
+  text,
+  source: sourcePrefix + markdownPathForRoute(route),
+  route,
+});
+
 export const documentationSections = [
   {
     text: "Getting started",
     items: [
-      {
-        text: "Installation and setup",
-        source: "getting-started/installation.md",
-        route: "/installation",
-      },
-      {
-        text: "Client configuration and troubleshooting",
-        source: "getting-started/client-configuration.md",
-        route: "/client-configuration",
-      },
-      {
-        text: "CLI and Evidence",
-        source: "getting-started/cli.md",
-        route: "/cli",
-      },
-      {
-        text: "Guided MCP prompts and completion",
-        source: "getting-started/mcp-prompts.md",
-        route: "/mcp-prompts",
-      },
+      guideAtRoute(
+        "Installation and setup",
+        "/installation",
+        "getting-started/",
+      ),
+      guideAtRoute(
+        "Supported targets and requirements",
+        "/supported-targets",
+        "reference/",
+      ),
+      guideAtRoute(
+        "Client configuration and troubleshooting",
+        "/client-configuration",
+        "getting-started/",
+      ),
+      guideAtRoute("CLI and Evidence", "/cli", "getting-started/"),
+      guideAtRoute(
+        "Guided MCP prompts and completion",
+        "/mcp-prompts",
+        "getting-started/",
+      ),
+    ],
+  },
+  {
+    text: "Desktop applications",
+    items: [
+      guideAtRoute("Desktop installation directories", "/desktop-applications"),
+      guideAtRoute(
+        "Desktop application capture",
+        "/desktop-application-capture",
+      ),
+      guideAtRoute("Desktop application state", "/desktop-application-state"),
+      guideAtRoute("Desktop application tasks", "/desktop-application-tasks"),
+      guideAtRoute("Desktop application export", "/desktop-application-export"),
+      guideAtRoute("Desktop build computer", "/desktop-build-computer"),
+      guideAtRoute("Desktop build witness", "/desktop-build-witness"),
+    ],
+  },
+  {
+    text: "Agent environments",
+    items: [
+      guideAtRoute(
+        "Build RL environments with REA",
+        "/agent-environments-quickstart",
+      ),
+      guideAtRoute(
+        "Agent environments from recorded captures",
+        "/agent-environments",
+      ),
     ],
   },
   {
     text: "Native binaries",
     items: [
+      {
+        text: "Differential verification with an external oracle",
+        source:
+          "guides/native/differential-verification-with-external-oracle.md",
+        route: "/differential-verification-with-external-oracle",
+      },
       {
         text: "Native binary investigation",
         source: "guides/native/native-investigation.md",
@@ -39,9 +81,29 @@ export const documentationSections = [
         route: "/go-binaries",
       },
       {
+        text: "DWARF compile units",
+        source: "guides/native/dwarf-units.md",
+        route: "/dwarf-units",
+      },
+      {
+        text: "Native toolchain identification",
+        source: "guides/native/native-toolchain.md",
+        route: "/native-toolchain",
+      },
+      {
         text: "Offline binary diagnostics",
         source: "guides/native/binary-diagnostics.md",
         route: "/binary-diagnostics",
+      },
+      {
+        text: "YARA rule matches",
+        source: "guides/native/yara-matches.md",
+        route: "/yara-matches",
+      },
+      {
+        text: "ELF separate debug files",
+        source: "guides/native/elf-debug-link.md",
+        route: "/elf-debug-link",
       },
       {
         text: "ELF and Mach-O initializer functions",
@@ -54,9 +116,19 @@ export const documentationSections = [
         route: "/elf-unwind-ranges",
       },
       {
+        text: "Mach-O function starts",
+        source: "guides/native/macho-function-starts.md",
+        route: "/macho-function-starts",
+      },
+      {
         text: "Linux kernel build config",
         source: "guides/native/kernel-build-config.md",
         route: "/kernel-build-config",
+      },
+      {
+        text: "UniFFI libraries",
+        source: "guides/native/uniffi-libraries.md",
+        route: "/uniffi-libraries",
       },
       {
         text: "Recorded crash evidence",
@@ -69,10 +141,41 @@ export const documentationSections = [
         route: "/windows-shortcut",
       },
       {
+        text: "Acquired NTFS metadata",
         source: "guides/native/ntfs-metadata.md",
         route: "/ntfs-metadata",
-        text: "Acquired NTFS metadata",
       },
+      guideAtRoute("Binary hardening", "/binary-hardening"),
+      guideAtRoute("ELF note tables", "/elf-notes"),
+      guideAtRoute("ELF dependency tables", "/elf-dependencies"),
+      guideAtRoute("Linux kernel modules", "/kernel-modules"),
+      guideAtRoute("PE Authenticode certificate tables", "/pe-certificates"),
+      guideAtRoute("PE import and delay-load tables", "/pe-imports"),
+      guideAtRoute(
+        "PE TLS callbacks and load configuration",
+        "/pe-load-config",
+      ),
+      {
+        text: "PE x64 exception-directory function ranges",
+        source: "guides/native/pe-unwind-ranges.md",
+        route: "/pe-unwind-ranges",
+      },
+      {
+        text: "PE overlay",
+        source: "guides/native/pe-overlay.md",
+        route: "/pe-overlay",
+      },
+      guideAtRoute(
+        "Match native functions across builds",
+        "/native-function-matching",
+      ),
+      guideAtRoute("Rust binary dependency metadata", "/rust-binaries"),
+      {
+        text: "LabVIEW RSRC containers",
+        source: "guides/native/labview-analysis.md",
+        route: "/labview-analysis",
+      },
+      guideAtRoute("Static CUDA and HIP code objects", "/gpu-code-objects"),
     ],
   },
   {
@@ -118,6 +221,14 @@ export const documentationSections = [
         source: "guides/javascript/v8-code-cache.md",
         route: "/v8-code-cache",
       },
+      guideAtRoute("Electron fuse state", "/electron-fuses"),
+      guideAtRoute(
+        "Static JavaScript route inventory",
+        "/javascript-route-inventory",
+      ),
+      guideAtRoute("Bun standalone executables", "/bun-standalone"),
+      guideAtRoute("Deno compile executables", "/deno-standalone"),
+      guideAtRoute("Node.js single executable applications", "/node-sea"),
     ],
   },
   {
@@ -143,11 +254,7 @@ export const documentationSections = [
         source: "guides/web/web-network-captures.md",
         route: "/web-network-captures",
       },
-      {
-        text: "HTTP/3 capture lab",
-        source: "http3-capture-lab.md",
-        route: "/http3-capture-lab",
-      },
+      guideAtRoute("HTTP/3 capture lab", "/http3-capture-lab"),
       {
         text: "Captured website source locations",
         source: "guides/web/web-source-location.md",
@@ -163,6 +270,7 @@ export const documentationSections = [
         source: "guides/web/website-script-export.md",
         route: "/website-script-export",
       },
+      guideAtRoute("Offline Playwright traces", "/playwright-traces"),
     ],
   },
   {
@@ -188,6 +296,12 @@ export const documentationSections = [
         source: "guides/android/flutter-analysis.md",
         route: "/flutter-analysis",
       },
+      guideAtRoute(
+        "Android boot and vendor_boot images",
+        "/android-boot-image",
+      ),
+      guideAtRoute("Android DTBO partition images", "/android-dtbo"),
+      guideAtRoute("APK signature schemes", "/apk-signature"),
     ],
   },
   {
@@ -198,6 +312,7 @@ export const documentationSections = [
         source: "guides/apple/apple-application-analysis.md",
         route: "/apple-application-analysis",
       },
+      guideAtRoute("Apple IPS crash reports", "/apple-ips"),
     ],
   },
   {
@@ -208,6 +323,38 @@ export const documentationSections = [
         source: "guides/managed/managed-code-analysis.md",
         route: "/managed-code-analysis",
       },
+      {
+        text: "NuGet packages",
+        source: "guides/managed/nuget-nupkg.md",
+        route: "/nuget-nupkg",
+      },
+      {
+        text: "VS Code extension packages",
+        source: "guides/managed/vsix-package.md",
+        route: "/vsix-package",
+      },
+      guideAtRoute(".NET single-file bundles", "/dotnet-bundles"),
+      {
+        text: ".NET resource sets",
+        source: "guides/managed/dotnet-resources.md",
+        route: "/dotnet-resources",
+      },
+      {
+        text: "WPF BAML documents",
+        source: "guides/managed/baml.md",
+        route: "/baml",
+      },
+      {
+        text: "Protobuf descriptors in .NET assemblies",
+        source: "guides/managed/protobuf-descriptors.md",
+        route: "/protobuf-descriptors",
+      },
+      {
+        text: "Feature inventory of .NET assemblies",
+        source: "guides/managed/feature-inventory.md",
+        route: "/managed-feature-inventory",
+      },
+      guideAtRoute("IL2CPP metadata", "/il2cpp-metadata"),
     ],
   },
   {
@@ -217,6 +364,94 @@ export const documentationSections = [
         text: "Firmware analysis",
         source: "guides/firmware/firmware-analysis.md",
         route: "/firmware-analysis",
+      },
+      {
+        text: "Firmware interrupt and trap vector tables",
+        source: "guides/firmware/firmware-vector-tables.md",
+        route: "/firmware-vector-tables",
+      },
+      {
+        text: "Firmware CPU and load-base candidates",
+        source: "guides/firmware/firmware-architecture-candidates.md",
+        route: "/firmware-architecture-candidates",
+      },
+      {
+        text: "Firmware MMIO access disassembly",
+        source: "guides/firmware/firmware-mmio.md",
+        route: "/firmware-mmio",
+      },
+      {
+        text: "Non-MMIO hardware instruction channels",
+        source: "guides/firmware/hardware-instruction-channels.md",
+        route: "/hardware-instruction-channels",
+      },
+      {
+        text: "Android OTA update payloads",
+        source: "guides/firmware/android-ota-payload.md",
+        route: "/android-ota-payload",
+      },
+      {
+        text: "Android Verified Boot vbmeta images",
+        source: "guides/firmware/android-vbmeta.md",
+        route: "/android-vbmeta",
+      },
+      {
+        text: "Android sparse images",
+        source: "guides/firmware/android-sparse-image.md",
+        route: "/android-sparse-image",
+      },
+      {
+        text: "UBI images",
+        source: "guides/firmware/ubi-images.md",
+        route: "/ubi-images",
+      },
+      guideAtRoute("Flattened devicetree inspection", "/devicetree"),
+      guideAtRoute("ESP flash images", "/esp-flash-image"),
+      {
+        text: "ESP-IDF NVS partitions",
+        source: "guides/firmware/esp-nvs.md",
+        route: "/esp-nvs",
+      },
+      guideAtRoute("ESP images", "/esp-image"),
+      guideAtRoute("U-Boot FIT images", "/fit-images"),
+      {
+        text: "Qualcomm MBN images",
+        source: "guides/firmware/qualcomm-mbn-images.md",
+        route: "/qualcomm-mbn-images",
+      },
+      {
+        text: "Image4 containers",
+        source: "guides/apple/image4-containers.md",
+        route: "/image4-containers",
+      },
+      {
+        text: "MCUboot images",
+        source: "guides/firmware/mcuboot-images.md",
+        route: "/mcuboot-images",
+      },
+      guideAtRoute("Intel HEX and S-record images", "/hex-records"),
+      guideAtRoute("UF2 and DfuSe images", "/uf2-dfuse"),
+      guideAtRoute("U-Boot legacy uImage containers", "/uimage"),
+      guideAtRoute("uClinux bFLT flat executables", "/bflt-executables"),
+    ],
+  },
+  {
+    text: "Container images",
+    items: [
+      {
+        text: "OCI image layouts",
+        source: "guides/artifacts/oci-image-layout.md",
+        route: "/oci-image-layout",
+      },
+    ],
+  },
+  {
+    text: "Audit logs",
+    items: [
+      {
+        text: "Kubernetes audit logs",
+        source: "guides/artifacts/kubernetes-audit-logs.md",
+        route: "/kubernetes-audit-logs",
       },
     ],
   },
@@ -228,6 +463,76 @@ export const documentationSections = [
         source: "guides/harmony/harmony-analysis.md",
         route: "/harmony-analysis",
       },
+    ],
+  },
+  {
+    text: "Packages and metadata",
+    items: [
+      guideAtRoute("Offline API contract inventory", "/api-contracts"),
+      guideAtRoute(
+        "CycloneDX dependencies",
+        "/cyclonedx-view",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Maven POM and Gradle module metadata",
+        "/maven-gradle-metadata",
+      ),
+      guideAtRoute("Release exposure", "/release-exposure"),
+      guideAtRoute("Model file declarations", "/model-artifacts"),
+      guideAtRoute(
+        "Python packaged applications",
+        "/python-packaged-applications",
+      ),
+      guideAtRoute("Debian package inspection", "/deb-package"),
+      guideAtRoute("CPython pyc inspection", "/python-pyc"),
+      guideAtRoute(
+        "Lua precompiled chunks",
+        "/lua-bytecode",
+        "guides/artifacts/",
+      ),
+      guideAtRoute("Erlang BEAM files", "/erlang-beam"),
+      guideAtRoute("Godot PCK archives", "/godot-pck"),
+      guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
+      guideAtRoute("iNES containers", "/ines-containers"),
+      guideAtRoute("Game Boy ROMs", "/game-boy-roms", "guides/firmware/"),
+      guideAtRoute("Game Boy Advance ROMs", "/gba-roms", "guides/firmware/"),
+      guideAtRoute("Nintendo DS ROMs", "/nds-roms", "guides/firmware/"),
+      guideAtRoute(
+        "Sega Mega Drive ROMs",
+        "/mega-drive-roms",
+        "guides/firmware/",
+      ),
+      guideAtRoute("Nintendo 64 ROMs", "/n64-roms", "guides/firmware/"),
+      guideAtRoute("PlayStation executables", "/psx-exe", "guides/firmware/"),
+      guideAtRoute("Flash SWF files", "/swf-artifacts", "guides/artifacts/"),
+      guideAtRoute("Unix ar archives", "/ar-archives", "guides/artifacts/"),
+      guideAtRoute(
+        "MetaTrader compiled programs (EX4 and EX5)",
+        "/mql-programs",
+        "guides/artifacts/",
+      ),
+      guideAtRoute("WeChat mini-program wxapkg archives", "/wxapkg"),
+      guideAtRoute("macOS flat installer packages", "/macos-pkg"),
+      guideAtRoute(
+        "ISO 9660 disc images",
+        "/iso9660-images",
+        "guides/firmware/",
+      ),
+      guideAtRoute("tar and gzip-compressed tar archives", "/tar-archives"),
+      guideAtRoute(
+        "Nintendo Switch NSO and NRO executables",
+        "/switch-executables",
+        "guides/firmware/",
+      ),
+      guideAtRoute(
+        "GPU asset headers: DDS, GLB, KTX and KTX2",
+        "/gpu-asset-headers",
+      ),
+      guideAtRoute(
+        "Media and cache asset headers: Ogg Opus, RIFF/XMA2, Bink 2 and Vulkan pipeline caches",
+        "/media-asset-headers",
+      ),
     ],
   },
   {
@@ -267,6 +572,11 @@ export const documentationSections = [
         text: "Packet capture summaries",
         source: "guides/data/pcap-analysis.md",
         route: "/pcap-analysis",
+      },
+      {
+        text: "Offline Windows event logs",
+        source: "guides/data/evtx-archives.md",
+        route: "/evtx-archives",
       },
     ],
   },
@@ -338,40 +648,55 @@ export const documentationSections = [
         source: "providers/jeb-analysis.md",
         route: "/jeb-analysis",
       },
+      guideAtRoute("GameCube DOL analysis through Ghidra", "/ghidra-dol"),
+      guideAtRoute("PowerPC ELF analysis through Ghidra", "/ghidra-ppc"),
+      guideAtRoute("Kuna provider", "/kuna-provider"),
+      guideAtRoute(
+        "Reverse-engineering tool integrations",
+        "/reverse-engineering-tools",
+      ),
     ],
   },
   {
     text: "Contracts and evidence",
     items: [
-      {
-        text: "MCP runtime contracts",
-        source: "reference/mcp-contracts.md",
-        route: "/mcp-contracts",
-      },
-      {
-        text: "Reconstruction obligation ledgers",
-        source: "reference/reconstruction-obligation-ledgers.md",
-        route: "/reconstruction-obligation-ledgers",
-      },
+      guideAtRoute("MCP runtime contracts", "/mcp-contracts", "reference/"),
+      guideAtRoute("Target failures", "/target-failures", "reference/"),
+      guideAtRoute("Directory identity", "/directory-identity", "reference/"),
+      guideAtRoute(
+        "Reconstruction obligation ledgers",
+        "/reconstruction-obligation-ledgers",
+        "reference/",
+      ),
+      guideAtRoute("Reconstruction coverage", "/reconstruction-coverage"),
     ],
   },
   {
     text: "Development and verification",
     items: [
+      guideAtRoute(
+        "Documentation ownership and authoring",
+        "/development/documentation",
+      ),
       {
         text: "Settings and recovery",
-        source: "design/limits-and-recovery.md",
+        source: "reference/limits-and-recovery.md",
         route: "/design/limits-and-recovery",
       },
       {
         text: "REA limit inventory",
-        source: "design/rea-limit-inventory.md",
+        source: "reference/rea-limit-inventory.md",
         route: "/design/rea-limit-inventory",
       },
       {
         text: "MCP tool design",
         source: "development/tool-design.md",
         route: "/tool-design",
+      },
+      {
+        text: "Adding an artifact format",
+        source: "development/artifact-formats.md",
+        route: "/artifact-formats",
       },
       {
         text: "Testing REA",
@@ -393,11 +718,12 @@ export const documentationSections = [
         source: "development/releasing.md",
         route: "/releasing",
       },
-      {
-        text: "REA roadmap",
-        source: "development/roadmap.md",
-        route: "/roadmap",
-      },
+      guideAtRoute("Testing lanes and provider verification", "/testing-lanes"),
+      guideAtRoute(
+        "Measure MCP catalog costs in Codex",
+        "/mcp-catalog-evaluation",
+      ),
+      guideAtRoute("Static analysis in GitHub Actions", "/ci-analysis"),
     ],
   },
   {
@@ -420,279 +746,12 @@ export const documentationSections = [
       },
     ],
   },
-  {
-    text: "Additional guides",
-    items: [
-      {
-        text: "Offline API contract inventory",
-        source: "api-contracts.md",
-        route: "/api-contracts",
-      },
-      {
-        text: "Bun standalone executables",
-        source: "bun-standalone.md",
-        route: "/bun-standalone",
-      },
-      {
-        text: "Deno compile executables",
-        source: "deno-standalone.md",
-        route: "/deno-standalone",
-      },
-      {
-        text: "Capability composition and ownership",
-        source: "capability-composition.md",
-        route: "/capability-composition",
-      },
-      {
-        text: ".NET single-file bundles",
-        source: "dotnet-bundles.md",
-        route: "/dotnet-bundles",
-      },
-      {
-        text: "ESP flash images",
-        source: "esp-flash-image.md",
-        route: "/esp-flash-image",
-      },
-      {
-        text: "U-Boot FIT images",
-        source: "fit-images.md",
-        route: "/fit-images",
-      },
-      {
-        text: "Measure MCP catalog costs in Codex",
-        source: "mcp-catalog-evaluation.md",
-        route: "/mcp-catalog-evaluation",
-      },
-      {
-        text: "Offline Playwright traces",
-        source: "playwright-traces.md",
-        route: "/playwright-traces",
-      },
-      {
-        text: "Testing lanes and provider verification",
-        source: "testing-lanes.md",
-        route: "/testing-lanes",
-      },
-      {
-        text: "UF2 and DfuSe images",
-        source: "uf2-dfuse.md",
-        route: "/uf2-dfuse",
-      },
-      {
-        text: "WeChat mini-program wxapkg archives",
-        source: "wxapkg.md",
-        route: "/wxapkg",
-      },
-      {
-        text: "Binary hardening",
-        source: "binary-hardening.md",
-        route: "/binary-hardening",
-      },
-      {
-        text: "Desktop application capture",
-        source: "desktop-application-capture.md",
-        route: "/desktop-application-capture",
-      },
-      {
-        text: "Desktop application export",
-        source: "desktop-application-export.md",
-        route: "/desktop-application-export",
-      },
-      {
-        text: "Desktop application state",
-        source: "desktop-application-state.md",
-        route: "/desktop-application-state",
-      },
-      {
-        text: "Desktop application tasks",
-        source: "desktop-application-tasks.md",
-        route: "/desktop-application-tasks",
-      },
-      {
-        text: "Desktop build computer",
-        source: "desktop-build-computer.md",
-        route: "/desktop-build-computer",
-      },
-      {
-        text: "Desktop build witness",
-        source: "desktop-build-witness.md",
-        route: "/desktop-build-witness",
-      },
-      {
-        text: "iNES containers",
-        source: "ines-containers.md",
-        route: "/ines-containers",
-      },
-      {
-        text: "Build RL environments with REA",
-        source: "agent-environments-quickstart.md",
-        route: "/agent-environments-quickstart",
-      },
-      {
-        text: "Agent environments from recorded captures",
-        source: "agent-environments.md",
-        route: "/agent-environments",
-      },
-      {
-        text: "APK signature schemes",
-        source: "apk-signature.md",
-        route: "/apk-signature",
-      },
-      {
-        text: "Apple IPS crash reports",
-        source: "apple-ips.md",
-        route: "/apple-ips",
-      },
-      {
-        text: "Static analysis in GitHub Actions",
-        source: "ci-analysis.md",
-        route: "/ci-analysis",
-      },
-      {
-        text: "Desktop installation directories",
-        source: "desktop-applications.md",
-        route: "/desktop-applications",
-      },
-      {
-        text: "Flattened devicetree inspection",
-        source: "devicetree.md",
-        route: "/devicetree",
-      },
-      {
-        text: "Electron fuse state",
-        source: "electron-fuses.md",
-        route: "/electron-fuses",
-      },
-      { text: "ELF note tables", source: "elf-notes.md", route: "/elf-notes" },
-      {
-        text: "Erlang BEAM files",
-        source: "erlang-beam.md",
-        route: "/erlang-beam",
-      },
-      { text: "ESP images", source: "esp-image.md", route: "/esp-image" },
-      {
-        text: "GameCube DOL analysis through Ghidra",
-        source: "ghidra-dol.md",
-        route: "/ghidra-dol",
-      },
-      {
-        text: "PowerPC ELF analysis through Ghidra",
-        source: "ghidra-ppc.md",
-        route: "/ghidra-ppc",
-      },
-      {
-        text: "Godot PCK archives",
-        source: "godot-pck.md",
-        route: "/godot-pck",
-      },
-      {
-        text: "Static CUDA and HIP code objects",
-        source: "gpu-code-objects.md",
-        route: "/gpu-code-objects",
-      },
-      {
-        text: "Intel HEX and S-record images",
-        source: "hex-records.md",
-        route: "/hex-records",
-      },
-      {
-        text: "IL2CPP metadata",
-        source: "il2cpp-metadata.md",
-        route: "/il2cpp-metadata",
-      },
-      {
-        text: "Static JavaScript route inventory",
-        source: "javascript-route-inventory.md",
-        route: "/javascript-route-inventory",
-      },
-      {
-        text: "Linux kernel modules",
-        source: "kernel-modules.md",
-        route: "/kernel-modules",
-      },
-      {
-        text: "Kuna provider",
-        source: "kuna-provider.md",
-        route: "/kuna-provider",
-      },
-      {
-        text: "Model file declarations",
-        source: "model-artifacts.md",
-        route: "/model-artifacts",
-      },
-      {
-        text: "Match native functions across builds",
-        source: "native-function-matching.md",
-        route: "/native-function-matching",
-      },
-      {
-        text: "Node.js single executable applications",
-        source: "node-sea.md",
-        route: "/node-sea",
-      },
-      {
-        text: "PE Authenticode certificate tables",
-        source: "pe-certificates.md",
-        route: "/pe-certificates",
-      },
-      {
-        text: "PE import and delay-load tables",
-        source: "pe-imports.md",
-        route: "/pe-imports",
-      },
-      {
-        text: "PE TLS callbacks and load configuration",
-        source: "pe-load-config.md",
-        route: "/pe-load-config",
-      },
-      {
-        text: "Python packaged applications",
-        source: "python-packaged-applications.md",
-        route: "/python-packaged-applications",
-      },
-      {
-        text: "CPython pyc inspection",
-        source: "python-pyc.md",
-        route: "/python-pyc",
-      },
-      {
-        text: "Reconstruction coverage",
-        source: "reconstruction-coverage.md",
-        route: "/reconstruction-coverage",
-      },
-      {
-        text: "Release exposure",
-        source: "release-exposure.md",
-        route: "/release-exposure",
-      },
-      {
-        text: "Reverse-engineering tool integrations",
-        source: "reverse-engineering-tools.md",
-        route: "/reverse-engineering-tools",
-      },
-      {
-        text: "Rust binary dependency metadata",
-        source: "rust-binaries.md",
-        route: "/rust-binaries",
-      },
-      {
-        text: "U-Boot legacy uImage containers",
-        source: "uimage.md",
-        route: "/uimage",
-      },
-      {
-        text: "UnityFS AssetBundle archives",
-        source: "unityfs.md",
-        route: "/unityfs",
-      },
-    ],
-  },
 ];
 
 export const documentationRewrites = Object.fromEntries(
   documentationSections.flatMap((section) =>
     section.items.flatMap((item) => {
-      const target = `${item.route.slice(1)}.md`;
+      const target = markdownPathForRoute(item.route);
       return item.source === target ? [] : [[item.source, target]];
     }),
   ),

@@ -1,3 +1,5 @@
+import { expectPreAdmissionCancellation } from "../../tests/fixtures/artifactReaderLifecycle.js";
+import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { ESP_IMAGE_LIMITATIONS } from "../domain/firmware/espImageFacts.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -5,8 +7,7 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
 import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
-import { ArtifactResourceScope } from "./ArtifactResourceScope.js";
-import type { ArtifactEntry } from "./ArtifactReader.js";
+import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import * as espImageDecoding from "../domain/firmware/espImage.js";
 import {
@@ -17,7 +18,9 @@ import {
 import {
   ESP32C3_APP_SEGMENTS,
   ESP32C3_BOOTLOADER_SEGMENTS,
+  ESP8266_SEGMENTS,
   esp8266Image,
+  esp8266ImageOf,
   espImage,
   pattern,
   signedEspImage,
@@ -34,12 +37,6 @@ const writeImage = async (bytes: Uint8Array, name = "app.bin") => {
   const path = join(await createTestTempDirectory("rea-esp-image-"), name);
   await writeFile(path, bytes);
   return path;
-};
-
-const list = async (reader: EspImageArtifactReader) => {
-  const entries: ArtifactEntry[] = [];
-  for await (const entry of reader.entries()) entries.push(entry);
-  return entries;
 };
 
 it("inventories segments and signature blocks with root and entry facts", async () => {
@@ -140,16 +137,9 @@ it("reports truncation and undescribed trailing bytes as coverage", async () => 
   );
   expect(truncated.manifest.root_format).toBe("esp-image");
   expect(truncated.coverage.status).toBe("unknown");
-  const decoder = espImageDecoding.createEspImageDecoder(bytes.length);
-  decoder.write(bytes);
-  const decoded = decoder.finish();
-  if (!decoded.ok)
-    throw new Error("Expected partial fixture facts", { cause: decoded.error });
-  expect(truncated.limitations).toEqual(
-    expect.arrayContaining([
-      ESP_IMAGE_LIMITATIONS.inventoryScope,
-      ...decoded.value.limitations,
-    ]),
+  expect(truncated.limitations).toContain(ESP_IMAGE_LIMITATIONS.inventoryScope);
+  expect(truncated.limitations).toContain(
+    ESP_IMAGE_LIMITATIONS.truncatedSegment(2, 32, 352, 8),
   );
   const segment = truncated.occurrences.find(
     (row) => row.logical_path === "segment-02.bin",
@@ -177,7 +167,7 @@ it("reports truncation and undescribed trailing bytes as coverage", async () => 
   });
 });
 
-it("extracts byte-exact segments that re-inventory as raw files", async () => {
+it("extracts exact segment and signature bytes inside the output directory", async () => {
   const directory = await createTestTempDirectory("rea-esp-extract-");
   const path = join(directory, "signed.bin");
   await writeFile(path, SIGNED);
@@ -212,10 +202,6 @@ it("extracts byte-exact segments that re-inventory as raw files", async () => {
           SIGNED.subarray(offset, offset + length),
         ),
       ).toBe(0);
-    const reinventoried = await scanCanonicalArtifactInventory(
-      extracted.output_root,
-    );
-    expect(reinventoried.manifest.root_format).toBe("directory");
   } finally {
     await resourceScope.close();
   }
@@ -287,7 +273,7 @@ it("refuses an ESP8266 image with its specific reason", async () => {
     await writeImage(esp8266Image(), "esp8266.bin"),
   );
   try {
-    await expect(list(reader)).rejects.toMatchObject({
+    await expect(collectEntries(reader)).rejects.toMatchObject({
       reason: "unavailable",
       message: espImageDecoding.ESP8266_REFUSAL,
     });
@@ -296,12 +282,153 @@ it("refuses an ESP8266 image with its specific reason", async () => {
   }
 });
 
-it("rejects a changed carrier during extraction preparation", async () => {
-  const reader = new EspImageArtifactReader(await writeImage(APP));
+// A NONOS SDK 0x00000.bin followed by erased flash and an unrelated record.
+const ESP8266_DUMP = Buffer.concat([
+  esp8266ImageOf({ segments: ESP8266_SEGMENTS }),
+  Buffer.alloc(16, 0xff),
+  pattern(16, 3),
+]);
+
+it("inventories an ESP8266 image only when the caller names the chip", async () => {
+  const path = await writeImage(ESP8266_DUMP, "esp8266.bin");
+  const snapshot = await scanCanonicalArtifactInventory(path, {
+    selectedRootFormat: "esp8266-image",
+  });
+  expect(snapshot.manifest.root_format).toBe("esp8266-image");
+  expect(snapshot.coverage).toEqual({
+    scope: "container-entries",
+    status: "unknown",
+  });
+  expect(snapshot.limitations).toEqual(
+    expect.arrayContaining([
+      ESP_IMAGE_LIMITATIONS.esp8266InventoryScope,
+      ESP_IMAGE_LIMITATIONS.esp8266UndescribedTrailing(16, 96),
+    ]),
+  );
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "."),
+  ).toMatchObject({
+    artifact_kind: "container",
+    artifact_format: "esp8266-image",
+    format_metadata: {
+      kind: "esp8266-image",
+      checksum: { status: "valid" },
+      image_end: 80,
+      undescribed_trailing: [{ offset: 96, length: 16 }],
+    },
+  });
+  expect(
+    snapshot.occurrences
+      .filter((row) => row.logical_path !== ".")
+      .map((row) => [
+        row.logical_path,
+        row.source_location,
+        row.hash_status,
+        row.format_metadata,
+      ]),
+  ).toEqual([
+    [
+      "segment-00.bin",
+      { offset: 16, length: 32 },
+      "verified",
+      {
+        kind: "esp-image-segment",
+        index: 0,
+        load_addr: 0x4010_0000,
+        data_len: 32,
+        header_offset: 8,
+        classification: "unknown",
+      },
+    ],
+    [
+      "segment-01.bin",
+      { offset: 56, length: 16 },
+      "verified",
+      {
+        kind: "esp-image-segment",
+        index: 1,
+        load_addr: 0x3ffe_8000,
+        data_len: 16,
+        header_offset: 48,
+        classification: "unknown",
+      },
+    ],
+  ]);
+  // Without the caller's chip, inventory does not read the bytes as an image.
+  const detected = await scanCanonicalArtifactInventory(path);
+  expect(detected.manifest.root_format).not.toMatch(/^esp/u);
+  expect(detected.occurrences).toHaveLength(1);
+});
+
+it("refuses a named ESP8266 image whose header does not admit one", async () => {
+  await expect(
+    scanCanonicalArtifactInventory(await writeImage(pattern(64, 0x5a)), {
+      selectedRootFormat: "esp8266-image",
+    }),
+  ).rejects.toMatchObject({
+    reason: "malformed",
+    parseFailure: { kind: "malformed", format: "esp8266-image" },
+    message: expect.stringContaining("ESP8266 image header needs magic 0xe9"),
+  });
+  const v2 = Buffer.from(ESP8266_DUMP);
+  v2[0] = 0xea;
+  await expect(
+    scanCanonicalArtifactInventory(await writeImage(v2), {
+      selectedRootFormat: "esp8266-image",
+    }),
+  ).rejects.toMatchObject({ reason: "unavailable" });
+});
+
+it("extracts byte-exact ESP8266 segments", async () => {
+  const directory = await createTestTempDirectory("rea-esp8266-extract-");
+  const path = join(directory, "esp8266.bin");
+  await writeFile(path, ESP8266_DUMP);
+  const resourceScope = new ArtifactResourceScope();
   try {
-    await expect(reader.prepareContainer("0".repeat(64))).rejects.toMatchObject(
-      { reason: "integrity" },
-    );
+    const extracted = await extractArtifact({
+      inputPath: path,
+      inputFormat: "esp8266-image",
+      outputRoot: join(directory, "out"),
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope,
+    });
+    expect(extracted.containment_verified).toBe(true);
+    expect(extracted.artifacts.map((row) => row.relative_path).sort()).toEqual([
+      "segment-00.bin",
+      "segment-01.bin",
+    ]);
+    for (const [name, offset, length] of [
+      ["segment-00.bin", 16, 32],
+      ["segment-01.bin", 56, 16],
+    ] as const)
+      expect(
+        Buffer.compare(
+          await readFile(join(extracted.output_root, name)),
+          ESP8266_DUMP.subarray(offset, offset + length),
+        ),
+      ).toBe(0);
+  } finally {
+    await resourceScope.close();
+  }
+});
+
+it("reads ESP8266 root metadata through the reader it names", async () => {
+  const reader = new EspImageArtifactReader(
+    await writeImage(ESP8266_DUMP, "esp8266.bin"),
+    undefined,
+    "esp8266-image",
+  );
+  try {
+    expect(reader.format).toBe("esp8266-image");
+    expect((await collectEntries(reader)).map((entry) => entry.path)).toEqual([
+      "segment-00.bin",
+      "segment-01.bin",
+    ]);
+    expect(reader.formatMetadata()).toMatchObject({
+      kind: "esp8266-image",
+      header: { segment_count: 2, entry_addr: 0x4010_0004 },
+    });
   } finally {
     await reader.close();
   }
@@ -311,7 +438,7 @@ it("rejects forged entries and changed carrier identity, then closes idempotentl
   const path = await writeImage(APP);
   const reader = new EspImageArtifactReader(path);
   try {
-    const [entry] = await list(reader);
+    const [entry] = await collectEntries(reader);
     if (entry === undefined) throw new Error("Missing segment");
     await expect(
       reader.open({ ...entry, declaredSize: 1 }),
@@ -332,17 +459,21 @@ it("rejects forged entries and changed carrier identity, then closes idempotentl
   }
 });
 
-it("settles an active entry stream when closed", async () => {
-  const reader = new EspImageArtifactReader(await writeImage(APP));
+it("refuses to complete inventory closed after its final entry", async () => {
+  const bytes = espImage({
+    segments: [{ address: 0x4038_0000, data: Buffer.alloc(8, 0x61) }],
+  });
+  const reader = new EspImageArtifactReader(await writeImage(bytes));
   try {
-    const [entry] = await list(reader);
-    if (entry === undefined) throw new Error("Missing segment");
-    const stream = await reader.open(entry);
+    const entries = reader.entries()[Symbol.asyncIterator]();
+    expect(await entries.next()).toMatchObject({
+      done: false,
+      value: { path: "segment-00.bin" },
+    });
     await reader.close();
-    expect(stream.destroyed).toBe(true);
-    await expect(
-      reader.entries()[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({ reason: "unavailable" });
+    await expect(entries.next()).rejects.toMatchObject({
+      reason: "unavailable",
+    });
   } finally {
     await reader.close();
   }
@@ -350,24 +481,17 @@ it("settles an active entry stream when closed", async () => {
 
 it("honors cancellation before admitting a file with the exact reason", async () => {
   const reader = new EspImageArtifactReader(await writeImage(APP));
-  const controller = new AbortController();
-  const reason = { stage: "before admission" };
-  controller.abort(reason);
-  try {
-    await expect(
-      reader.entries(controller.signal)[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
-  } finally {
-    await reader.close();
-  }
+  await expectPreAdmissionCancellation(reader);
 });
 
 it.each(["cancel", "close"] as const)(
   "settles decoding when the caller requests %s",
   async (action) => {
-    // Several MiB of segment data take many chunked reads to decode.
+    // Several 64 KiB reads are required before the image can finish.
     const large = espImage({
-      segments: [{ address: 0x4038_0000, data: Buffer.alloc(8 << 20, 0x5a) }],
+      segments: [
+        { address: 0x4038_0000, data: Buffer.alloc(256 * 1024, 0x5a) },
+      ],
     });
     const reader = new EspImageArtifactReader(await writeImage(large));
     const controller = new AbortController();

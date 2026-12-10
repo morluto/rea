@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-
+import { managedModuleRow } from "./managedModuleIdentity.js";
 import { z } from "zod";
 
 import { evidenceSchema, type Evidence } from "../evidence.js";
@@ -8,6 +7,7 @@ import type { EvidenceRequestFrameInput } from "../evidenceInputContract.js";
 import {
   cliMetadataGuidSchema,
   managedMetadataTokenSchema,
+  managedMetadataStatusSchema,
   managedMemberInspectionSchema,
   type ManagedMemberInspection,
 } from "./managedArtifact.js";
@@ -17,32 +17,86 @@ import { readManagedInspectionEvidence } from "./managedInspectionEvidence.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { EvidenceIntegrityError } from "../evidenceErrors.js";
 import { err, ok, type Result } from "../result.js";
+import { nonEmptyTextSchema } from "../textSchemas.js";
+import { incrementCount } from "../valueCounts.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
-const textSchema = z.string().min(1);
 
 const decompilerSchema = z.strictObject({
-  name: textSchema,
-  version: textSchema.nullable().default(null),
+  name: nonEmptyTextSchema,
+  version: nonEmptyTextSchema.nullable().default(null),
   family: z.enum(["ilspy", "dnspy", "dnlib", "mono-cecil", "other"]),
   executable_sha256: digestSchema.nullable().default(null),
   options: z.array(z.string()).default([]),
 });
 
+/** Each reconstruction kind names the language its text is written in. */
+const RECONSTRUCTION_LANGUAGE = {
+  "decompiled-csharp": "csharp",
+  "decompiled-il": "il",
+  "semantic-pseudocode": "pseudocode",
+} as const;
+
+const reconstructionKindSchema = z.enum([
+  "decompiled-csharp",
+  "decompiled-il",
+  "semantic-pseudocode",
+]);
+const reconstructionLanguageSchema = z.enum(["csharp", "il", "pseudocode"]);
+
 const managedReconstructionMethodInputSchema = z.strictObject({
   token: managedMetadataTokenSchema,
   signature_sha256: digestSchema,
   normalized_il_sha256: digestSchema.nullable(),
-  reconstruction: z.strictObject({
-    kind: z.enum(["decompiled-csharp", "decompiled-il", "semantic-pseudocode"]),
-    language: z.enum(["csharp", "il", "pseudocode"]),
-    text: textSchema,
-    text_sha256: digestSchema.optional(),
-    source_path: textSchema.nullable().optional(),
-    start_line: z.int().min(1).nullable().optional(),
-    end_line: z.int().min(1).nullable().optional(),
-  }),
+  reconstruction: z
+    .strictObject({
+      kind: reconstructionKindSchema,
+      language: reconstructionLanguageSchema,
+      text: nonEmptyTextSchema,
+      text_sha256: digestSchema.optional(),
+      source_path: nonEmptyTextSchema.nullable().optional(),
+      start_line: z.int().min(1).nullable().optional(),
+      end_line: z.int().min(1).nullable().optional(),
+    })
+    .superRefine((reconstruction, context) => {
+      const language = RECONSTRUCTION_LANGUAGE[reconstruction.kind];
+      if (reconstruction.language !== language)
+        context.addIssue({
+          code: "custom",
+          path: ["language"],
+          message: `language ${reconstruction.language} does not match kind ${reconstruction.kind}, whose text is ${language}.`,
+        });
+      const { start_line: start, end_line: end } = reconstruction;
+      if (start != null && end != null && end < start)
+        context.addIssue({
+          code: "custom",
+          path: ["end_line"],
+          message: `end_line ${String(end)} is before start_line ${String(start)}.`,
+        });
+    }),
 });
+
+/** One method lock carries at most one reconstruction of each kind. */
+const managedReconstructionMethodsSchema = z
+  .array(managedReconstructionMethodInputSchema)
+  .min(1)
+  .superRefine((methods, context) => {
+    const first = new Map<string, number>();
+    for (const [index, { token, reconstruction }] of methods.entries()) {
+      const key = `${token}\u0000${reconstruction.kind}`;
+      const earlier = first.get(key);
+      if (earlier === undefined) {
+        first.set(key, index);
+        continue;
+      }
+      context.addIssue({
+        code: "custom",
+        path: [index, "reconstruction", "kind"],
+        message: `methods[${String(index)}] repeats the ${reconstruction.kind} reconstruction of ${token} from methods[${String(earlier)}]; import one reconstruction of each kind per method.`,
+      });
+    }
+  });
 
 type ManagedReconstructionMethodInput = z.infer<
   typeof managedReconstructionMethodInputSchema
@@ -50,8 +104,8 @@ type ManagedReconstructionMethodInput = z.infer<
 
 const managedReconstructionImportRequestShape = {
   decompiler: decompilerSchema,
-  methods: z.array(managedReconstructionMethodInputSchema).min(1),
-  notes: z.array(textSchema).default([]),
+  methods: managedReconstructionMethodsSchema,
+  notes: z.array(nonEmptyTextSchema).default([]),
 };
 
 const reconstructionInput = <Source extends z.ZodType>(source: Source) =>
@@ -77,13 +131,13 @@ const importedMethodSchema = z.strictObject({
   body_sha256: digestSchema.nullable(),
   il_size: z.int().min(0),
   reconstruction: z.strictObject({
-    kind: z.enum(["decompiled-csharp", "decompiled-il", "semantic-pseudocode"]),
-    language: z.enum(["csharp", "il", "pseudocode"]),
-    text: textSchema,
+    kind: reconstructionKindSchema,
+    language: reconstructionLanguageSchema,
+    text: nonEmptyTextSchema,
     text_sha256: digestSchema,
     text_length: z.int().min(1),
     line_count: z.int().min(1),
-    source_path: textSchema.nullable(),
+    source_path: nonEmptyTextSchema.nullable(),
     start_line: z.int().min(1).nullable(),
     end_line: z.int().min(1).nullable(),
   }),
@@ -106,7 +160,7 @@ export const managedReconstructionImportResultSchema = z.strictObject({
     byte_length: z.int().min(0),
     module_name: z.string().nullable(),
     mvid: cliMetadataGuidSchema.nullable(),
-    metadata_status: z.enum(["absent", "complete", "partial", "malformed"]),
+    metadata_status: managedMetadataStatusSchema,
   }),
   decompiler: decompilerSchema.extend({
     options_sha256: digestSchema,
@@ -119,9 +173,9 @@ export const managedReconstructionImportResultSchema = z.strictObject({
     total_text_bytes: z.int().min(1),
   }),
   methods: z.array(importedMethodSchema).min(1),
-  notes: z.array(textSchema),
+  notes: z.array(nonEmptyTextSchema),
   evidence_links: z.array(evidenceIdSchema).length(1),
-  limitations: z.array(textSchema),
+  limitations: z.array(nonEmptyTextSchema),
 });
 
 export type ManagedReconstructionImportInput = z.infer<
@@ -138,25 +192,44 @@ type ImportedMethod = ManagedReconstructionImportResult["methods"][number];
 type StaticObservation =
   ManagedReconstructionImportResult["static_observation"];
 
-const sha256Text = (value: string): string =>
-  createHash("sha256").update(value).digest("hex");
-
 const countLines = (text: string): number =>
   text.length === 0 ? 0 : text.split(/\r\n|\r|\n/u).length;
 
-const findObservedMethod = (
+interface LockMismatch {
+  readonly field: "token" | "signature_sha256" | "normalized_il_sha256";
+  readonly message: string;
+}
+
+/** Match one caller lock to its static member, naming the first field that differs. */
+const matchObservedMethod = (
   members: ManagedMemberInspection,
   candidate: ManagedReconstructionMethodInput,
-): Member | undefined =>
-  members.methods.find(
-    (item) =>
-      item.token === candidate.token &&
-      item.signature.raw_sha256 === candidate.signature_sha256 &&
-      item.body.status === "present" &&
-      item.body.normalized_il_sha256 !== null &&
-      candidate.normalized_il_sha256 !== null &&
-      item.body.normalized_il_sha256 === candidate.normalized_il_sha256,
-  );
+): Result<Member, LockMismatch> => {
+  const { token } = candidate;
+  const observed = members.methods.find((item) => item.token === token);
+  if (observed === undefined)
+    return err({
+      field: "token",
+      message: `Reconstruction method lock ${token} does not match a static managed member observation: no observed method has this token.`,
+    });
+  if (observed.signature.raw_sha256 !== candidate.signature_sha256)
+    return err({
+      field: "signature_sha256",
+      message: `Reconstruction method lock ${token} does not match the static managed member: signature_sha256 differs from the observed ${observed.signature.raw_sha256}.`,
+    });
+  const observedIl = observed.body.normalized_il_sha256;
+  if (observed.body.status !== "present" || observedIl === null)
+    return err({
+      field: "normalized_il_sha256",
+      message: `Reconstruction method lock ${token} does not match the static managed member: its body is ${observed.body.status} without a normalized IL identity.`,
+    });
+  if (candidate.normalized_il_sha256 !== observedIl)
+    return err({
+      field: "normalized_il_sha256",
+      message: `Reconstruction method lock ${token} does not match the static managed member: normalized_il_sha256 differs from the observed ${observedIl}.`,
+    });
+  return ok(observed);
+};
 
 const buildImportedMethod = (
   observed: Member,
@@ -191,36 +264,36 @@ const buildImportedMethod = (
 
 const buildReconstructionSummary = (
   methods: readonly ImportedMethod[],
-): ManagedReconstructionImportResult["summary"] => ({
-  imported_methods: methods.length,
-  decompiled_csharp_methods: methods.filter(
-    ({ reconstruction }) => reconstruction.kind === "decompiled-csharp",
-  ).length,
-  decompiled_il_methods: methods.filter(
-    ({ reconstruction }) => reconstruction.kind === "decompiled-il",
-  ).length,
-  pseudocode_methods: methods.filter(
-    ({ reconstruction }) => reconstruction.kind === "semantic-pseudocode",
-  ).length,
-  total_text_bytes: methods.reduce(
-    (total, { reconstruction }) =>
-      total + Buffer.byteLength(reconstruction.text, "utf8"),
-    0,
-  ),
-});
+): ManagedReconstructionImportResult["summary"] => {
+  const counts = new Map<ImportedMethod["reconstruction"]["kind"], number>();
+  const totalTextBytes = methods.reduce((total, { reconstruction }) => {
+    incrementCount(counts, reconstruction.kind);
+    return total + Buffer.byteLength(reconstruction.text, "utf8");
+  }, 0);
+  return {
+    imported_methods: methods.length,
+    decompiled_csharp_methods: counts.get("decompiled-csharp") ?? 0,
+    decompiled_il_methods: counts.get("decompiled-il") ?? 0,
+    pseudocode_methods: counts.get("semantic-pseudocode") ?? 0,
+    total_text_bytes: totalTextBytes,
+  };
+};
 
 const buildStaticObservation = (
   staticEvidence: Evidence,
   members: ManagedMemberInspection,
-): StaticObservation => ({
-  evidence_id: staticEvidence.evidence_id,
-  artifact_sha256: members.artifact.sha256,
-  artifact_path: members.artifact.path,
-  byte_length: members.artifact.byte_length,
-  module_name: members.module?.name ?? null,
-  mvid: members.module?.mvid ?? null,
-  metadata_status: members.metadata.status,
-});
+): StaticObservation => {
+  const module = managedModuleRow(members);
+  return {
+    evidence_id: staticEvidence.evidence_id,
+    artifact_sha256: members.artifact.sha256,
+    artifact_path: members.artifact.path,
+    byte_length: members.artifact.byte_length,
+    module_name: module?.name ?? null,
+    mvid: module?.mvid ?? null,
+    metadata_status: members.metadata.status,
+  };
+};
 
 const buildDecompilerRecord = (
   decompiler: ManagedReconstructionImportInput["decompiler"],
@@ -238,23 +311,6 @@ const RECONSTRUCTION_LIMITATIONS = [
   "The imported reconstruction is valid only for the exact artifact SHA-256, MVID, method signature, and normalized IL shape recorded here.",
   "Obfuscated names, decompiler variables, and control-flow restructuring are not treated as proof without separate validation.",
 ];
-
-const buildReconstructionWithoutId = (
-  input: ManagedReconstructionImportRequest,
-  staticEvidence: Evidence,
-  members: ManagedMemberInspection,
-  methods: readonly ImportedMethod[],
-): Omit<ManagedReconstructionImportResult, "reconstruction_id"> => ({
-  phase: "reconstruction-import" as const,
-  executed: false as const,
-  static_observation: buildStaticObservation(staticEvidence, members),
-  decompiler: buildDecompilerRecord(input.decompiler),
-  summary: buildReconstructionSummary(methods),
-  methods: [...methods],
-  notes: input.notes,
-  evidence_links: [staticEvidence.evidence_id],
-  limitations: RECONSTRUCTION_LIMITATIONS,
-});
 
 export interface ResolvedManagedReconstructionImport {
   readonly request: ManagedReconstructionImportRequest;
@@ -280,16 +336,18 @@ export const resolveManagedReconstructionImport = (
 
   const methods: ImportedMethod[] = [];
   for (const [index, candidate] of input.methods.entries()) {
-    const observed = findObservedMethod(source.value.result, candidate);
-    if (observed === undefined) {
-      const message = `Reconstruction method lock ${candidate.token} does not match a static managed member observation`;
+    const observed = matchObservedMethod(source.value.result, candidate);
+    if (!observed.ok)
       return err(
         new AnalysisInputError("import_managed_reconstruction", {}, [
-          { path: ["methods", index], reason: "invalid_value", message },
+          {
+            path: ["methods", index, observed.error.field],
+            reason: "invalid_value",
+            message: observed.error.message,
+          },
         ]),
       );
-    }
-    const textSha256 = sha256Text(candidate.reconstruction.text);
+    const textSha256 = sha256Hex(candidate.reconstruction.text);
     if (
       candidate.reconstruction.text_sha256 !== undefined &&
       candidate.reconstruction.text_sha256 !== textSha256
@@ -305,7 +363,7 @@ export const resolveManagedReconstructionImport = (
         ]),
       );
     }
-    methods.push(buildImportedMethod(observed, candidate, textSha256));
+    methods.push(buildImportedMethod(observed.value, candidate, textSha256));
   }
   return ok({
     request: input,
@@ -319,12 +377,21 @@ export const resolveManagedReconstructionImport = (
 export const executeManagedReconstructionImport = (
   resolved: ResolvedManagedReconstructionImport,
 ): ManagedReconstructionImportResult => {
-  const withoutId = buildReconstructionWithoutId(
-    resolved.request,
-    resolved.staticEvidence,
-    resolved.members,
-    resolved.methods,
-  );
+  const { request, staticEvidence, members, methods } = resolved;
+  const withoutId: Omit<
+    ManagedReconstructionImportResult,
+    "reconstruction_id"
+  > = {
+    phase: "reconstruction-import",
+    executed: false,
+    static_observation: buildStaticObservation(staticEvidence, members),
+    decompiler: buildDecompilerRecord(request.decompiler),
+    summary: buildReconstructionSummary(methods),
+    methods: [...methods],
+    notes: request.notes,
+    evidence_links: [staticEvidence.evidence_id],
+    limitations: RECONSTRUCTION_LIMITATIONS,
+  };
   return managedReconstructionImportResultSchema.parse({
     ...withoutId,
     reconstruction_id: `mre_${digestCanonicalValue(

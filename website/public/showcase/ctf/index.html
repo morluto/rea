@@ -8,7 +8,26 @@
       name="description"
       content="Use REA to solve DownUnderCTF's masked squares flag checker. Find the checking functions, extract the masks and compare a recovered flag with the original program."
     />
+    <!-- website:theme:start -->
+    <meta name="theme-color" content="#0b0e11" />
+    <script>
+      (() => {
+        let theme;
+        try {
+          theme = localStorage.getItem("rea-theme");
+        } catch {}
+        // Dark unless the visitor picked light with the switch.
+        if (theme !== "light") theme = "dark";
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]').content =
+          theme === "dark" ? "#0b0e11" : "#ffffff";
+      })();
+    </script>
+    <script defer src="../../assets/theme.js"></script>
+    <!-- website:theme:end -->
+    <link rel="stylesheet" href="../../assets/styles.css" />
     <!-- website:sharing:start -->
+    <meta name="robots" content="max-image-preview:large" />
     <!-- prettier-ignore -->
     <link rel="canonical" href="https://rea.tools/showcase/ctf/" />
     <!-- website:languages:start -->
@@ -61,11 +80,16 @@
     <!-- prettier-ignore -->
     <link rel="alternate" hreflang="bg" href="https://rea.tools/bg/showcase/ctf/" />
     <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="hi" href="https://rea.tools/hi/showcase/ctf/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="nl" href="https://rea.tools/nl/showcase/ctf/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="bn" href="https://rea.tools/bn/showcase/ctf/" />
+    <!-- prettier-ignore -->
     <link rel="alternate" hreflang="x-default" href="https://rea.tools/showcase/ctf/" />
     <!-- website:languages:end -->
-    <!-- prettier-ignore -->
     <meta property="og:type" content="website" />
-    <!-- prettier-ignore -->
+    <link rel="apple-touch-icon" href="../../assets/rea-icon.png" />
     <meta property="og:site_name" content="REA" />
     <!-- prettier-ignore -->
     <meta property="og:title" content="CTF Reverse Engineering: DownUnderCTF Flag Checker — REA" />
@@ -74,7 +98,7 @@
     <!-- prettier-ignore -->
     <meta property="og:url" content="https://rea.tools/showcase/ctf/" />
     <!-- prettier-ignore -->
-    <meta property="og:image" content="https://rea.tools/assets/social-card.png" />
+    <meta property="og:image" content="https://rea.tools/assets/share/ctf-mask-equation.png" />
     <!-- prettier-ignore -->
     <meta property="og:image:type" content="image/png" />
     <!-- prettier-ignore -->
@@ -84,29 +108,23 @@
     <!-- prettier-ignore -->
     <meta
       property="og:image:alt"
-      content="REA: Find out how software works. Reverse engineering with your coding agent."
+      content="CTF Reverse Engineering: DownUnderCTF Flag Checker — REA"
     />
-    <!-- prettier-ignore -->
+    <link rel="icon" sizes="192x192" href="../../assets/rea-icon.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <!-- prettier-ignore -->
     <meta name="twitter:title" content="CTF Reverse Engineering: DownUnderCTF Flag Checker — REA" />
     <!-- prettier-ignore -->
     <meta name="twitter:description" content="Use REA to solve DownUnderCTF&#x27;s masked squares flag checker. Find the checking functions, extract the masks and compare a recovered flag with the original program." />
     <!-- prettier-ignore -->
-    <meta name="twitter:image" content="https://rea.tools/assets/social-card.png" />
+    <meta name="twitter:image" content="https://rea.tools/assets/share/ctf-mask-equation.png" />
     <!-- prettier-ignore -->
     <meta
       name="twitter:image:alt"
-      content="REA: Find out how software works. Reverse engineering with your coding agent."
+      content="CTF Reverse Engineering: DownUnderCTF Flag Checker — REA"
     />
     <!-- website:sharing:end -->
-    <!-- website:theme:start -->
-    <meta name="theme-color" content="#ffffff" />
-    <!-- Apply the saved theme before styles load, to avoid a flash on navigation. -->
-    <script src="../../assets/theme.js"></script>
-    <!-- website:theme:end -->
-    <link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="../../assets/styles.css" />
+    <link rel="icon" href="../../assets/favicon.svg?v=3" type="image/svg+xml" />
     <script src="../../assets/main.js" defer></script>
   </head>
   <body id="top">
@@ -124,10 +142,11 @@
           <a href="../../showcase/" aria-current="page">Showcases</a>
           <a href="../../blog/">Blog</a>
           <a href="../../guides/">Guides</a>
+          <a href="../../contributors/">Contributors</a>
         </nav>
         <div class="header-social">
-          <details class="language-picker" data-i18n-skip><summary><span aria-hidden="true">文 / A</span> <span>English</span></summary><nav aria-label="English"><a href="../../showcase/ctf/" lang="en" dir="ltr" data-language="en" aria-current="true">English</a><a href="../../zh-CN/showcase/ctf/" lang="zh-CN" dir="ltr" data-language="zh-CN">简体中文</a><a href="../../zh-TW/showcase/ctf/" lang="zh-TW" dir="ltr" data-language="zh-TW">繁體中文</a><a href="../../ja/showcase/ctf/" lang="ja" dir="ltr" data-language="ja">日本語</a><a href="../../ko/showcase/ctf/" lang="ko" dir="ltr" data-language="ko">한국어</a><a href="../../tr/showcase/ctf/" lang="tr" dir="ltr" data-language="tr">Türkçe</a><a href="../../ru/showcase/ctf/" lang="ru" dir="ltr" data-language="ru">Русский</a><a href="../../vi/showcase/ctf/" lang="vi" dir="ltr" data-language="vi">Tiếng Việt</a><a href="../../th/showcase/ctf/" lang="th" dir="ltr" data-language="th">ไทย</a><a href="../../de/showcase/ctf/" lang="de" dir="ltr" data-language="de">Deutsch</a><a href="../../es/showcase/ctf/" lang="es" dir="ltr" data-language="es">Español</a><a href="../../fr/showcase/ctf/" lang="fr" dir="ltr" data-language="fr">Français</a><a href="../../uk/showcase/ctf/" lang="uk" dir="ltr" data-language="uk">Українська</a><a href="../../pl/showcase/ctf/" lang="pl" dir="ltr" data-language="pl">Polski</a><a href="../../pt-BR/showcase/ctf/" lang="pt-BR" dir="ltr" data-language="pt-BR">Português (Brasil)</a><a href="../../ar/showcase/ctf/" lang="ar" dir="rtl" data-language="ar">العربية</a><a href="../../fa/showcase/ctf/" lang="fa" dir="rtl" data-language="fa">فارسی</a><a href="../../id/showcase/ctf/" lang="id" dir="ltr" data-language="id">Bahasa Indonesia</a><a href="../../it/showcase/ctf/" lang="it" dir="ltr" data-language="it">Italiano</a><a href="../../el/showcase/ctf/" lang="el" dir="ltr" data-language="el">Ελληνικά</a><a href="../../ml/showcase/ctf/" lang="ml" dir="ltr" data-language="ml">മലയാളം</a><a href="../../ur-Latn/showcase/ctf/" lang="ur-Latn" dir="ltr" data-language="ur-Latn">Roman Urdu</a><a href="../../ro/showcase/ctf/" lang="ro" dir="ltr" data-language="ro">Română</a><a href="../../bg/showcase/ctf/" lang="bg" dir="ltr" data-language="bg">Български</a></nav></details>
-          <button class="theme-toggle" type="button" data-theme-toggle hidden>
+          <details class="language-picker" data-i18n-skip><summary><span aria-hidden="true">文 / A</span> <span>English</span></summary><nav aria-label="English"><a href="../../showcase/ctf/" lang="en" dir="ltr" data-language="en" aria-current="true">English</a><a href="../../zh-CN/showcase/ctf/" lang="zh-CN" dir="ltr" data-language="zh-CN">简体中文</a><a href="../../zh-TW/showcase/ctf/" lang="zh-TW" dir="ltr" data-language="zh-TW">繁體中文</a><a href="../../ja/showcase/ctf/" lang="ja" dir="ltr" data-language="ja">日本語</a><a href="../../ko/showcase/ctf/" lang="ko" dir="ltr" data-language="ko">한국어</a><a href="../../tr/showcase/ctf/" lang="tr" dir="ltr" data-language="tr">Türkçe</a><a href="../../ru/showcase/ctf/" lang="ru" dir="ltr" data-language="ru">Русский</a><a href="../../vi/showcase/ctf/" lang="vi" dir="ltr" data-language="vi">Tiếng Việt</a><a href="../../th/showcase/ctf/" lang="th" dir="ltr" data-language="th">ไทย</a><a href="../../de/showcase/ctf/" lang="de" dir="ltr" data-language="de">Deutsch</a><a href="../../es/showcase/ctf/" lang="es" dir="ltr" data-language="es">Español</a><a href="../../fr/showcase/ctf/" lang="fr" dir="ltr" data-language="fr">Français</a><a href="../../uk/showcase/ctf/" lang="uk" dir="ltr" data-language="uk">Українська</a><a href="../../pl/showcase/ctf/" lang="pl" dir="ltr" data-language="pl">Polski</a><a href="../../pt-BR/showcase/ctf/" lang="pt-BR" dir="ltr" data-language="pt-BR">Português (Brasil)</a><a href="../../ar/showcase/ctf/" lang="ar" dir="rtl" data-language="ar">العربية</a><a href="../../fa/showcase/ctf/" lang="fa" dir="rtl" data-language="fa">فارسی</a><a href="../../id/showcase/ctf/" lang="id" dir="ltr" data-language="id">Bahasa Indonesia</a><a href="../../it/showcase/ctf/" lang="it" dir="ltr" data-language="it">Italiano</a><a href="../../el/showcase/ctf/" lang="el" dir="ltr" data-language="el">Ελληνικά</a><a href="../../ml/showcase/ctf/" lang="ml" dir="ltr" data-language="ml">മലയാളം</a><a href="../../ur-Latn/showcase/ctf/" lang="ur-Latn" dir="ltr" data-language="ur-Latn">Roman Urdu</a><a href="../../ro/showcase/ctf/" lang="ro" dir="ltr" data-language="ro">Română</a><a href="../../bg/showcase/ctf/" lang="bg" dir="ltr" data-language="bg">Български</a><a href="../../hi/showcase/ctf/" lang="hi" dir="ltr" data-language="hi">हिन्दी</a><a href="../../nl/showcase/ctf/" lang="nl" dir="ltr" data-language="nl">Nederlands</a><a href="../../bn/showcase/ctf/" lang="bn" dir="ltr" data-language="bn">বাংলা</a></nav></details>
+          <button class="theme-toggle" type="button" data-theme-toggle>
             <svg class="theme-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
               <path d="M20.9 13a9 9 0 0 1-9.9-9.9A9 9 0 1 0 20.9 13Z" />
             </svg>
@@ -156,6 +175,18 @@
             </svg>
             <span class="nav-github-count" hidden aria-hidden="true"></span>
           </a>
+          <script>
+            // Show the saved star count before the first paint so the navigation
+            // does not shift once the page script runs.
+            try {
+              const saved = JSON.parse(localStorage.getItem("rea-github-stars") ?? "null");
+              if (Number.isSafeInteger(saved?.stars) && saved.stars >= 0) {
+                const count = document.currentScript.previousElementSibling.lastElementChild;
+                count.textContent = new Intl.NumberFormat(document.documentElement.lang).format(saved.stars);
+                count.hidden = false;
+              }
+            } catch {}
+          </script>
           <a
             class="nav-discord"
             href="https://discord.gg/GkcryMnJDM"
@@ -177,7 +208,7 @@
           </a>
           <a
             class="nav-x"
-            href="https://x.com/reatools"
+            href="https://x.com/intent/follow?screen_name=reatools"
             aria-label="Follow REA on X"
             title="Follow REA on X"
           >
@@ -203,7 +234,6 @@
         <p class="breadcrumb">
           <a href="../../">Home</a> / <a href="../">Showcases</a> / CTF
         </p>
-        <p class="eyebrow">Case study · DownUnderCTF 2023</p>
         <h1>Find the flag in<br />a CTF binary.</h1>
         <p class="lede">
           Use REA to inspect a small flag checker, turn its rules into equations
@@ -211,7 +241,7 @@
           <code>Correct!</code>.
         </p>
         <p class="page-meta">
-          masked squares flag checker · Easy · Linux x86-64
+          DownUnderCTF 2023 · masked squares flag checker · Easy · Linux x86-64
         </p>
         <a
           class="text-link"
@@ -305,7 +335,7 @@
             </p>
             <ol class="rea-queries">
               <li>
-                <h4>Follow the input prompt to its function</h4>
+                <h3>Follow the input prompt to its function</h3>
                 <div class="rea-query-pair">
                   <div class="code-block">
                     <div class="code-header"><span>Agent → REA</span></div>
@@ -341,7 +371,7 @@ Containing function: 0x10124d</code></pre>
                 </p>
               </li>
               <li>
-                <h4>Read the checker and its two helpers</h4>
+                <h3>Read the checker and its two helpers</h3>
                 <div class="rea-query-pair">
                   <div class="code-block">
                     <div class="code-header"><span>Agent → REA</span></div>
@@ -403,6 +433,7 @@ analyze_function
                   width="760"
                   height="475"
                   alt="The seventh mask skips 21 cells, selects position 21, then skips 14. Only that cell contributes to the sum. Its required character code is 55, which means the character is 7."
+                  loading="lazy"
                   decoding="async"
                 />
               </div>
@@ -772,16 +803,36 @@ chmod +x ms_flag_checker
     <!-- website:footer:start -->
     <!-- prettier-ignore -->
     <footer class="site-footer">
-      <div class="container footer-inner">
-        <p>REA · Reverse Engineer Anything</p>
-        <div class="footer-links">
-          <a href="../../faq/">FAQ</a
-          ><a href="../../contributors/">Contributors</a
-          ><a href="https://github.com/morluto/rea">Source</a
-          ><a href="https://github.com/morluto/rea/blob/main/LICENSE">MIT license</a
-          ><a href="https://discord.gg/GkcryMnJDM">Join the community</a
-          ><a href="https://x.com/reatools">Follow us on X</a>
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-about">
+            <a class="footer-brand" href="../../"
+              ><span class="brand-name">REA</span
+              ><span class="footer-caption" data-i18n-skip>Reverse Engineer Anything</span></a
+            >
+            <p>Understand how any app works, with your coding agent. Free and open source for macOS, Windows and Linux.</p>
+          </div>
+          <nav class="footer-column" aria-labelledby="footer-product">
+            <h2 id="footer-product">Product</h2>
+            <ul>
+              <li><a href="../../get-started/">Get started</a></li>
+              <li><a href="../../guides/">Guides</a></li>
+              <li><a href="../../showcase/">Showcases</a></li>
+              <li><a href="../../faq/">FAQ</a></li>
+              <li><a href="https://github.com/morluto/rea/tree/main/docs">Docs</a></li>
+            </ul>
+          </nav>
+          <nav class="footer-column" aria-labelledby="footer-community">
+            <h2 id="footer-community">Community</h2>
+            <ul>
+              <li><a href="https://github.com/morluto/rea">GitHub</a></li>
+              <li><a href="https://discord.gg/GkcryMnJDM">Discord</a></li>
+              <li><a href="https://x.com/intent/follow?screen_name=reatools">X</a></li>
+              <li><a href="../../contributors/">Contributors</a></li>
+            </ul>
+          </nav>
         </div>
+        <p class="footer-legal"><a href="https://github.com/morluto/rea/blob/main/LICENSE">MIT license</a></p>
       </div>
     </footer>
     <p class="sr-only" id="copy-status" role="status" aria-live="polite"></p>

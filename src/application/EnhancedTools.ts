@@ -1,3 +1,6 @@
+import { boundedList } from "../domain/boundedList.js";
+import { committedProvidersEqual } from "../domain/analysisProfile.js";
+import { withRequiredLimitedDirections } from "../domain/relationshipCoverage.js";
 import { permitsCapabilityFallback } from "./CapabilityFallback.js";
 import { withOverviewInventoryCoverage } from "../domain/native/inventoryCoverage.js";
 import type { NativeCallGraph } from "../domain/native/nativeCallGraph.js";
@@ -5,7 +8,7 @@ import type {
   BatchDecompileItem,
   BatchProcedureIdentity,
 } from "../domain/native/batchDecompile.js";
-import { nativeProcedureInputSchema } from "../domain/native/nativeProcedureInput.js";
+import type { nativeProcedureInputSchema } from "../domain/native/nativeProcedureInput.js";
 import {
   cleanupStoppedTraversal,
   readCallRelationships,
@@ -13,28 +16,32 @@ import {
 } from "./CallRelationshipTraversal.js";
 import { z } from "zod";
 
-import type {
-  AnalysisExecution,
-  AnalysisOperation,
-  AnalysisOperationPort,
-  ExecutionOptions,
-} from "./AnalysisProvider.js";
+import {
+  UPCOMING_DECOMPILES_WINDOW,
+  type AnalysisExecution,
+  type AnalysisOperation,
+  type AnalysisOperationPort,
+  type ExecutionOptions,
+} from "../ports/AnalysisProvider.js";
 import {
   enhancedInputSchemas,
   type CallRelationshipDirection,
-  type EnhancedToolName,
 } from "../contracts/enhancedInputs.js";
 import {
-  AnalysisCancelledError,
   AnalysisOutputError,
+  isAborted,
+  cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { parseFunctionDossier } from "../domain/native/functionDossier.js";
+import type { AddressedName } from "../domain/native/nativeInventory.js";
 import {
-  parseNativeInventoryCount,
-  addressedValueSchema,
-} from "../domain/native/nativeInventory.js";
+  listNamesFact,
+  listProceduresFact,
+  listStringsFact,
+} from "../domain/native/nativeOperationFacts.js";
+import { executeFact } from "./AnalysisOperationFacts.js";
 import {
   parseSegments,
   projectBinaryOverview,
@@ -50,7 +57,7 @@ import { inspectNativeDispatch } from "./native/NativeDispatchMetadataInspection
 import { traceNativeValues } from "./native/NativeValueTrace.js";
 import { traceNativeUiAction } from "./native/NativeUiActionTrace.js";
 import { decompileAll } from "./decompileDirectory/decompileAll.js";
-import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
+import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import {
   nativeDispatchMetadataResultSchema,
   MAX_DISPATCH_METADATA_RECORDS,
@@ -70,15 +77,18 @@ import {
   type EnhancedResult,
   type ValidatedEnhancedCall,
 } from "./EnhancedToolTypes.js";
+import type { DirectEnhancedToolName } from "./oneShotOperationInput.js";
 import { resolveAnalysisDocument } from "./AnalysisDocument.js";
 import { traceCallPath } from "./CallPathTracing.js";
-import { resolveXrefsName } from "./XrefsAddressResolution.js";
+import { resolveNativeSymbol } from "./NativeSymbolSelection.js";
 import {
   parseProcedureAddress,
   resolveProcedureAddress,
 } from "./ProcedureAddressResolution.js";
 import { traceLiteralFeature } from "./EnhancedLiteralTracing.js";
+import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import { projectNativeApiInspection } from "./native/NativeApiInspection.js";
+import { inspectProcedureHardwareInstructions } from "./firmware/HardwareInstructionChannelsService.js";
 
 type BatchResolution = {
   readonly address: string;
@@ -119,30 +129,35 @@ const batchDecompileResult = (items: BatchDecompileItem[]) => {
 export class EnhancedTools {
   constructor(private readonly analysis: AnalysisOperationPort) {}
 
-  /** Parse an untrusted direct-call input once, then dispatch exhaustively. */
+  /** Parse direct workflow input and dispatch it with schema defaults. */
   execute(
-    name: EnhancedToolName,
+    name: DirectEnhancedToolName,
     input: unknown,
     signal?: AbortSignal,
+    progress?: ProgressReporter,
   ): EnhancedResult {
-    if (name === "trace_feature" || name === "trace_call_path")
-      return this.#executeTracing(name, input, signal);
-    if (name === "trace_native_values") {
-      const parsed = enhancedInputSchemas.trace_native_values.safeParse(input);
-      return parsed.success
-        ? this.executeValidated({ name, input: parsed.data }, signal)
-        : invalidEnhancedInput(name, parsed.error, input);
-    }
-    if (name === "trace_native_ui_action") {
-      const parsed =
-        enhancedInputSchemas.trace_native_ui_action.safeParse(input);
-      return parsed.success
-        ? this.executeValidated({ name, input: parsed.data }, signal)
-        : invalidEnhancedInput(name, parsed.error, input);
-    }
-    if (name === "analyze_function" || name === "inspect_native_api")
-      return this.#executeFunctionAnalysis(name, input, signal);
     switch (name) {
+      case "binary_overview": {
+        const parsed = enhancedInputSchemas.binary_overview.safeParse(input);
+        return parsed.success
+          ? this.executeValidated({ name, input: parsed.data }, signal)
+          : invalidEnhancedInput(name, parsed.error, input);
+      }
+      case "inspect_native_api": {
+        const parsed = enhancedInputSchemas.inspect_native_api.safeParse(input);
+        return parsed.success
+          ? this.executeValidated({ name, input: parsed.data }, signal)
+          : invalidEnhancedInput(name, parsed.error, input);
+      }
+      case "inspect_procedure_hardware_instructions": {
+        const parsed =
+          enhancedInputSchemas.inspect_procedure_hardware_instructions.safeParse(
+            input,
+          );
+        return parsed.success
+          ? this.executeValidated({ name, input: parsed.data }, signal)
+          : invalidEnhancedInput(name, parsed.error, input);
+      }
       case "inspect_native_dispatch_metadata": {
         const parsed =
           enhancedInputSchemas.inspect_native_dispatch_metadata.safeParse(
@@ -152,20 +167,22 @@ export class EnhancedTools {
           ? this.executeValidated({ name, input: parsed.data }, signal)
           : invalidEnhancedInput(name, parsed.error, input);
       }
-      case "get_objc_classes": {
-        const parsed = enhancedInputSchemas.get_objc_classes.safeParse(input);
+      case "trace_feature": {
+        const parsed = enhancedInputSchemas.trace_feature.safeParse(input);
         return parsed.success
           ? this.executeValidated({ name, input: parsed.data }, signal)
           : invalidEnhancedInput(name, parsed.error, input);
       }
-      case "get_objc_protocols": {
-        const parsed = enhancedInputSchemas.get_objc_protocols.safeParse(input);
+      case "trace_native_values": {
+        const parsed =
+          enhancedInputSchemas.trace_native_values.safeParse(input);
         return parsed.success
           ? this.executeValidated({ name, input: parsed.data }, signal)
           : invalidEnhancedInput(name, parsed.error, input);
       }
-      case "batch_decompile": {
-        const parsed = enhancedInputSchemas.batch_decompile.safeParse(input);
+      case "trace_native_ui_action": {
+        const parsed =
+          enhancedInputSchemas.trace_native_ui_action.safeParse(input);
         return parsed.success
           ? this.executeValidated({ name, input: parsed.data }, signal)
           : invalidEnhancedInput(name, parsed.error, input);
@@ -173,32 +190,11 @@ export class EnhancedTools {
       case "decompile_all": {
         const parsed = enhancedInputSchemas.decompile_all.safeParse(input);
         return parsed.success
-          ? this.executeValidated({ name, input: parsed.data }, signal)
-          : invalidEnhancedInput(name, parsed.error, input);
-      }
-      case "get_call_graph": {
-        const parsed = enhancedInputSchemas.get_call_graph.safeParse(input);
-        return parsed.success
-          ? this.executeValidated({ name, input: parsed.data }, signal)
-          : invalidEnhancedInput(name, parsed.error, input);
-      }
-      case "analyze_swift_types": {
-        const parsed =
-          enhancedInputSchemas.analyze_swift_types.safeParse(input);
-        return parsed.success
-          ? this.executeValidated({ name, input: parsed.data }, signal)
-          : invalidEnhancedInput(name, parsed.error, input);
-      }
-      case "find_xrefs_to_name": {
-        const parsed = enhancedInputSchemas.find_xrefs_to_name.safeParse(input);
-        return parsed.success
-          ? this.executeValidated({ name, input: parsed.data }, signal)
-          : invalidEnhancedInput(name, parsed.error, input);
-      }
-      case "binary_overview": {
-        const parsed = enhancedInputSchemas.binary_overview.safeParse(input);
-        return parsed.success
-          ? this.executeValidated({ name, input: parsed.data }, signal)
+          ? this.executeValidated(
+              { name, input: parsed.data },
+              signal,
+              progress,
+            )
           : invalidEnhancedInput(name, parsed.error, input);
       }
     }
@@ -208,6 +204,7 @@ export class EnhancedTools {
   executeValidated(
     call: ValidatedEnhancedCall,
     signal?: AbortSignal,
+    progress?: ProgressReporter,
   ): EnhancedResult {
     switch (call.name) {
       case "inspect_native_dispatch_metadata":
@@ -225,28 +222,23 @@ export class EnhancedTools {
       case "batch_decompile":
         return this.#batchDecompile(call.input.addresses, signal);
       case "decompile_all":
-        return decompileAll(this.analysis, call.input, signal);
+        return decompileAll(this.analysis, call.input, signal, progress);
       case "get_call_graph":
         return this.#callGraph(call.input, signal);
       case "analyze_swift_types":
         return this.#analyzeSwiftTypes(call.input, signal);
       case "find_xrefs_to_name":
-        return this.#findXrefs(call.input.name, signal);
+        return this.#findXrefs(call.input, signal);
       case "binary_overview":
         return this.#binaryOverview(signal);
       case "analyze_function":
         return this.#analyzeFunction(call.input, signal);
       case "inspect_native_api":
         return this.#inspectNativeApi(call.input, signal);
+      case "inspect_procedure_hardware_instructions":
+        return this.#inspectHardwareInstructions(call.input, signal);
       case "trace_feature":
-        return traceLiteralFeature(
-          (name, arguments_, operationSignal) =>
-            this.#call(name, arguments_, operationSignal),
-          (name, arguments_, operationSignal) =>
-            this.#observe(name, arguments_, operationSignal),
-          call.input,
-          signal,
-        );
+        return traceLiteralFeature(this.#observed, call.input, signal);
       case "trace_call_path":
         return traceCallPath(
           (name, arguments_, operationSignal, selectorOrigin) =>
@@ -262,32 +254,6 @@ export class EnhancedTools {
         return traceNativeUiAction(this.analysis, call.input, signal);
       }
     }
-  }
-
-  #executeTracing(
-    name: "trace_feature" | "trace_call_path",
-    input: unknown,
-    signal?: AbortSignal,
-  ): EnhancedResult {
-    if (name === "trace_call_path") {
-      const parsed = enhancedInputSchemas.trace_call_path.safeParse(input);
-      if (!parsed.success)
-        return invalidEnhancedInput(name, parsed.error, input);
-      return this.executeValidated({ name, input: parsed.data }, signal);
-    }
-    const parsed = enhancedInputSchemas.trace_feature.safeParse(input);
-    if (!parsed.success) return invalidEnhancedInput(name, parsed.error, input);
-    return this.executeValidated({ name, input: parsed.data }, signal);
-  }
-
-  #executeFunctionAnalysis(
-    name: "analyze_function" | "inspect_native_api",
-    input: unknown,
-    signal?: AbortSignal,
-  ): EnhancedResult {
-    const parsed = nativeProcedureInputSchema.safeParse(input);
-    if (!parsed.success) return invalidEnhancedInput(name, parsed.error, input);
-    return this.executeValidated({ name, input: parsed.data }, signal);
   }
 
   async #analyzeFunction(
@@ -306,18 +272,39 @@ export class EnhancedTools {
     if (!result.ok) return result;
     const parsed = parseFunctionDossier(result.value);
     if (!parsed.ok) return parsed;
-    return ok(jsonValueSchema.parse(projectNativeApiInspection(parsed.value)));
+    return ok(
+      ownedJsonValueSchema.parse(projectNativeApiInspection(parsed.value)),
+    );
+  }
+
+  async #inspectHardwareInstructions(
+    input: z.output<
+      typeof enhancedInputSchemas.inspect_procedure_hardware_instructions
+    >,
+    signal?: AbortSignal,
+  ): EnhancedResult {
+    const inspected = await inspectProcedureHardwareInstructions(
+      this.analysis,
+      input,
+      signal === undefined ? undefined : { signal },
+    );
+    if (!inspected.ok) return inspected;
+    return ok(ownedJsonValueSchema.parse(inspected.value));
   }
 
   async #objcClasses(pattern: string, signal?: AbortSignal): EnhancedResult {
-    const namesExecution = await this.#observe("list_names", {}, signal);
-    if (!namesExecution.ok) return namesExecution;
-    const names = this.#parseAddressed(
-      "list_names",
-      namesExecution.value.result,
+    const inventory = await executeFact(
+      this.#observed,
+      listNamesFact,
+      {},
+      signal === undefined ? {} : { signal },
     );
-    if (!names.ok) return names;
-    const candidates = selectObjcClassCandidates(names.value, pattern);
+    if (!inventory.ok) return inventory;
+    const namesExecution = inventory.value.execution;
+    const candidates = selectObjcClassCandidates(
+      addressedNames(inventory.value.fact),
+      pattern,
+    );
     if (candidates.length === 0)
       return ok(
         projectObjcClassCandidates(candidates, {
@@ -327,14 +314,13 @@ export class EnhancedTools {
       );
 
     const addresses = [...new Set(candidates.map(({ address }) => address))];
-    const scannedAddresses = addresses.slice(0, MAX_DISPATCH_METADATA_RECORDS);
+    const scanned = boundedList(addresses, MAX_DISPATCH_METADATA_RECORDS);
     const bindingsExecution = await this.#observe(
       "inspect_native_dispatch_metadata",
       {
         max_records: MAX_DISPATCH_METADATA_RECORDS,
-        objc_class_import_addresses: scannedAddresses,
-        objc_class_import_addresses_complete:
-          addresses.length <= MAX_DISPATCH_METADATA_RECORDS,
+        objc_class_import_addresses: [...scanned.items],
+        objc_class_import_addresses_complete: scanned.omitted === 0,
       },
       signal,
     );
@@ -355,10 +341,10 @@ export class EnhancedTools {
     const native = nativeDispatchMetadataResultSchema.safeParse(
       bindingsExecution.value.result,
     );
-    const nameSubject = namesExecution.value.subject;
+    const nameSubject = namesExecution.subject;
     const bindingSubject = bindingsExecution.value.subject;
     const namesSelection = profileMachoTargetSelection(
-      namesExecution.value.analysisProfile,
+      namesExecution.analysisProfile,
     );
     const nativeSelection = native.success
       ? native.data.result.target_selection
@@ -377,9 +363,15 @@ export class EnhancedTools {
       nameSubject.format !== bindingSubject.format ||
       native.data.target_sha256 !== nameSubject.sha256 ||
       native.data.target_architecture !== nameSubject.architecture ||
-      native.data.provider.id !== bindingsExecution.value.provider.id ||
-      namesExecution.value.analysisProfile?.provider.id !==
-        namesExecution.value.provider.id ||
+      !committedProvidersEqual(
+        native.data.provider,
+        bindingsExecution.value.provider,
+      ) ||
+      namesExecution.analysisProfile === undefined ||
+      !committedProvidersEqual(
+        namesExecution.analysisProfile.provider,
+        namesExecution.provider,
+      ) ||
       nativeSelection === undefined ||
       !machoTargetSelectionMatchesArchitecture(
         nativeSelection,
@@ -402,7 +394,7 @@ export class EnhancedTools {
       );
 
     const coverage = native.data.result.objc_class_import_binding_coverage;
-    const inventoryLimitations = namesExecution.value.limitations;
+    const inventoryLimitations = namesExecution.limitations;
     const inventoryIncomplete = inventoryLimitations.length > 0;
     const coverageReason = [
       coverage.reason,
@@ -483,12 +475,30 @@ export class EnhancedTools {
     signal?: AbortSignal,
   ): EnhancedResult {
     const items: BatchDecompileItem[] = [];
-    for (const { address, procedure, providerProcedure } of ready) {
+    // Index after the last item a read-ahead window already named.
+    let namedUntil = 0;
+    for (const [
+      index,
+      { address, procedure, providerProcedure },
+    ] of ready.entries()) {
+      // Every item sends its own request, so a window planned here always
+      // starts with the function this request carries. Each item is named in
+      // one window only; later items in it are served from the provider's
+      // prepared results, or decompiled by their own request if not.
+      let upcomingDecompiles: readonly string[] | undefined;
+      if (index >= namedUntil) {
+        const window = ready
+          .slice(index, index + UPCOMING_DECOMPILES_WINDOW)
+          .map((item) => item.providerProcedure);
+        namedUntil = index + window.length;
+        if (window.length > 1) upcomingDecompiles = window;
+      }
       const observed = await this.#observe(
         "procedure_pseudo_code",
         { procedure: providerProcedure },
         signal,
         procedure.status === "resolved" ? "provider" : undefined,
+        upcomingDecompiles,
       );
       if (!observed.ok) {
         if (stopsTraversal(observed.error))
@@ -506,21 +516,32 @@ export class EnhancedTools {
         });
         continue;
       }
-      const { result: pseudocode } = observed.value;
+      const { result: pseudocode, pseudocodeAbsence } = observed.value;
+      // Each item keeps its own observation's caveats, so repeated selectors
+      // that the provider answered differently stay distinguishable; the batch
+      // Evidence still aggregates them.
+      const limitations = [...new Set(observed.value.limitations)];
+      const itemLimitations = limitations.length === 0 ? {} : { limitations };
       if (typeof pseudocode === "string" && pseudocode.length > 0) {
-        items.push({ address, procedure, status: "ok", pseudocode });
+        items.push({
+          address,
+          procedure,
+          status: "ok",
+          pseudocode,
+          ...itemLimitations,
+        });
         continue;
       }
-      // Only this observation can explain its missing text, so its caveats
-      // stay with the item; the batch Evidence still aggregates them.
-      const limitations = [...new Set(observed.value.limitations)];
       if (pseudocode === null) {
         items.push({
           address,
           procedure,
           status: "unavailable",
           reason: "no_pseudocode",
-          ...(limitations.length === 0 ? {} : { limitations }),
+          ...(pseudocodeAbsence === undefined
+            ? {}
+            : { pseudocode_absence: pseudocodeAbsence }),
+          ...itemLimitations,
         });
         continue;
       }
@@ -529,7 +550,7 @@ export class EnhancedTools {
         procedure,
         status: "error",
         error: projectAnalysisError(missingPseudocodeError(pseudocode)),
-        ...(limitations.length === 0 ? {} : { limitations }),
+        ...itemLimitations,
       });
     }
     return ok(batchDecompileResult(items));
@@ -568,6 +589,8 @@ export class EnhancedTools {
     input: {
       readonly address: string;
       readonly direction: CallRelationshipDirection;
+      readonly max_depth?: number | undefined;
+      readonly max_nodes?: number | undefined;
     },
     signal?: AbortSignal,
   ): EnhancedResult {
@@ -588,13 +611,23 @@ export class EnhancedTools {
       { address: startAddress, depth: 0 },
     ];
     let queueIndex = 0;
+    let expandedNodes = 0;
+    let depthLimitRecorded = false;
     const graph: Record<string, JsonValue[]> = {};
     const sortedLimitations = () =>
       [...limitations].sort(compareUnicodeCodePoints);
 
     while (queueIndex < queue.length) {
+      if (input.max_nodes !== undefined && expandedNodes >= input.max_nodes) {
+        const remaining = queue.length - queueIndex;
+        limitations.add(
+          `Call graph traversal stopped at caller-selected max_nodes ${String(input.max_nodes)} with ${String(remaining)} queued procedure(s) unexpanded. Raise or omit max_nodes to inspect further.`,
+        );
+        break;
+      }
       const current = queue[queueIndex++];
       if (current === undefined) continue;
+      expandedNodes += 1;
       const read = await readCallRelationships(
         this.#observe.bind(this),
         input.direction,
@@ -624,29 +657,23 @@ export class EnhancedTools {
       for (const limitation of execution.limitations)
         limitations.add(limitation);
       const reportedCoverage = execution.relationshipCoverage;
-      const coverage = reportedCoverage ?? {
-        status: "unknown" as const,
-        reason: "Provider did not report relationship coverage.",
-      };
-      const relationshipLimitations =
+      const directionFallback: ["callers"] | ["callees"] =
+        input.direction === "backward" ? ["callers"] : ["callees"];
+      const coverage =
         reportedCoverage === undefined
-          ? [
-              ...execution.limitations,
-              "Provider did not report relationship coverage.",
-            ]
-          : [
-              ...(reportedCoverage.status === "partial"
-                ? reportedCoverage.limitations
-                : reportedCoverage.status === "unknown"
-                  ? [reportedCoverage.reason]
-                  : []),
-              ...("diagnostics" in reportedCoverage
-                ? reportedCoverage.diagnostics
-                : []),
-            ];
-      const nodeLimitations = [...new Set(relationshipLimitations)].sort(
-        compareUnicodeCodePoints,
-      );
+          ? {
+              status: "unknown" as const,
+              reason: "Provider did not report relationship coverage.",
+              limited_directions: directionFallback,
+            }
+          : withRequiredLimitedDirections(reportedCoverage, directionFallback);
+      // relationship_coverage already carries reported limitations, its
+      // reason and its diagnostics. A node keeps only the provider's own
+      // caveats that no coverage classified.
+      const nodeLimitations =
+        reportedCoverage === undefined
+          ? [...new Set(execution.limitations)].sort(compareUnicodeCodePoints)
+          : [];
       nodes.push({
         address: current.address,
         status: "ok",
@@ -658,6 +685,18 @@ export class EnhancedTools {
       } satisfies NativeCallGraph["graph"][string][number]);
       for (const address of related) {
         if (!discovered.has(address)) {
+          if (
+            input.max_depth !== undefined &&
+            current.depth >= input.max_depth
+          ) {
+            if (!depthLimitRecorded) {
+              limitations.add(
+                `Call graph traversal stopped at caller-selected max_depth ${String(input.max_depth)}; deeper call relationships were not expanded. Raise or omit max_depth to inspect further.`,
+              );
+              depthLimitRecorded = true;
+            }
+            continue;
+          }
           discovered.add(address);
           queue.push({ address, depth: current.depth + 1 });
         }
@@ -694,38 +733,68 @@ export class EnhancedTools {
     );
   }
 
-  async #findXrefs(name: string, signal?: AbortSignal): EnhancedResult {
-    const resolved = await resolveXrefsName(
+  async #findXrefs(
+    input: {
+      readonly name: string;
+      readonly limit?: number | undefined;
+      readonly offset?: number | undefined;
+    },
+    signal?: AbortSignal,
+  ): EnhancedResult {
+    const { name, limit, offset } = input;
+    const resolved = await resolveNativeSymbol(
       this.analysis,
       name,
-      signal,
       "find_xrefs_to_name",
+      signal,
+      { procedureLookup: true },
     );
     if (!resolved.ok) return resolved;
-    if (resolved.value === null)
-      return ok({ status: "unresolved", name, reason: "name_not_found" });
+    const resolution = resolved.value;
+    if (resolution.status === "unresolved")
+      return ok({
+        status: "unresolved",
+        name,
+        reason: "name_not_found",
+        ...(resolution.candidates.length === 0
+          ? {}
+          : { candidates: resolution.candidates.map((item) => ({ ...item })) }),
+      });
 
-    const xrefs = await this.#call(
+    const observed = await this.#observe(
       "xrefs",
-      { address: resolved.value },
+      { address: resolution.address },
       signal,
     );
-    if (!xrefs.ok) return xrefs;
-    if (
-      !Array.isArray(xrefs.value) ||
-      xrefs.value.some((xref) => typeof xref !== "string")
-    )
+    if (!observed.ok) return observed;
+    const { result: xrefs, referencesTruncated } = observed.value;
+    if (!Array.isArray(xrefs) || xrefs.some((xref) => typeof xref !== "string"))
       return err(
         new AnalysisOutputError(
           "xrefs",
           "provider returned an invalid address list",
         ),
       );
+    const hasPaging = limit !== undefined || offset !== undefined;
+    const start = offset ?? 0;
+    const page = hasPaging
+      ? xrefs.slice(start, limit === undefined ? undefined : start + limit)
+      : xrefs;
     return ok({
       status: "resolved",
       name,
-      address: resolved.value,
-      xrefs: xrefs.value,
+      ...(resolution.name === name ? {} : { resolved_name: resolution.name }),
+      address: resolution.address,
+      xrefs: page,
+      ...(hasPaging
+        ? {
+            observed_xrefs: xrefs.length,
+            total_xrefs: referencesTruncated === false ? xrefs.length : null,
+            provider_truncated: referencesTruncated ?? null,
+            truncated:
+              page.length < xrefs.length ? true : (referencesTruncated ?? null),
+          }
+        : {}),
     });
   }
 
@@ -743,11 +812,12 @@ export class EnhancedTools {
       signal,
     );
     if (!document.ok) return document;
+    const options = signal === undefined ? {} : { signal };
     const [segmentsResult, proceduresResult, stringsResult] = await Promise.all(
       [
         this.#call("list_segments", {}, signal),
-        this.#call("list_procedures", {}, signal),
-        this.#call("list_strings", {}, signal),
+        executeFact(this.#observed, listProceduresFact, {}, options),
+        executeFact(this.#observed, listStringsFact, {}, options),
       ],
     );
     if (!segmentsResult.ok && !permitsCapabilityFallback(segmentsResult.error))
@@ -759,24 +829,14 @@ export class EnhancedTools {
       ? parseSegments(segmentsResult.value)
       : undefined;
     if (segments !== undefined && !segments.ok) return segments;
-    const procedureCount = parseNativeInventoryCount(
-      proceduresResult.value,
-      "list_procedures",
-    );
-    if (!procedureCount.ok) return procedureCount;
-    const stringCount = parseNativeInventoryCount(
-      stringsResult.value,
-      "list_strings",
-    );
-    if (!stringCount.ok) return stringCount;
 
     return ok(
       withOverviewInventoryCoverage(
         projectBinaryOverview({
           document: document.value,
           ...(segments?.ok ? { segments: segments.value } : {}),
-          procedure_count: procedureCount.value,
-          string_count: stringCount.value,
+          procedure_count: proceduresResult.value.fact.length,
+          string_count: stringsResult.value.fact.length,
         }),
       ),
     );
@@ -786,28 +846,20 @@ export class EnhancedTools {
     tool: "list_names" | "list_procedures",
     signal?: AbortSignal,
   ) {
-    const result = await this.#call(tool, {}, signal);
-    if (!result.ok) return result;
-    return this.#parseAddressed(tool, result.value);
+    const inventory = await executeFact(
+      this.#observed,
+      tool === "list_names" ? listNamesFact : listProceduresFact,
+      {},
+      signal === undefined ? {} : { signal },
+    );
+    return inventory.ok ? ok(addressedNames(inventory.value.fact)) : inventory;
   }
 
-  #parseAddressed(tool: "list_names" | "list_procedures", value: JsonValue) {
-    const parsed = z.array(addressedValueSchema).safeParse(value);
-    return parsed.success
-      ? ok(
-          parsed.data.map(({ address, value: name, objc_class_label }) => ({
-            address,
-            name,
-            ...(objc_class_label === undefined ? {} : { objc_class_label }),
-          })),
-        )
-      : err(
-          new AnalysisOutputError(
-            tool,
-            "provider returned an invalid inventory",
-          ),
-        );
-  }
+  /** This tool's port: every call goes through `#observe`'s cancellation checks. */
+  readonly #observed: AnalysisOperationPort = {
+    execute: (name, arguments_, options) =>
+      this.#observe(name, arguments_, options?.signal, options?.selectorOrigin),
+  };
 
   async #call(
     name: AnalysisOperation,
@@ -829,19 +881,29 @@ export class EnhancedTools {
     arguments_: Readonly<Record<string, JsonValue>>,
     signal?: AbortSignal,
     selectorOrigin?: ExecutionOptions["selectorOrigin"],
+    upcomingDecompiles?: ExecutionOptions["upcomingDecompiles"],
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
-    if (isAborted(signal))
-      return err(new AnalysisCancelledError(name, { cause: signal?.reason }));
+    if (isAborted(signal)) return err(cancelledBy(name, signal));
     const execution = await this.analysis.execute(name, arguments_, {
       ...(signal === undefined ? {} : { signal }),
       ...(selectorOrigin === undefined ? {} : { selectorOrigin }),
+      ...(upcomingDecompiles === undefined ? {} : { upcomingDecompiles }),
     });
     if (!execution.ok) return execution;
-    if (isAborted(signal))
-      return err(new AnalysisCancelledError(name, { cause: signal?.reason }));
+    if (isAborted(signal)) return err(cancelledBy(name, signal));
     return execution;
   }
 }
 
-const isAborted = (signal: AbortSignal | undefined): boolean =>
-  signal?.aborted === true;
+const addressedNames = (
+  rows: readonly {
+    readonly address: string;
+    readonly value: string;
+    readonly objc_class_label?: "hopper_legacy_class_object";
+  }[],
+): AddressedName[] =>
+  rows.map(({ address, value: name, objc_class_label }) => ({
+    address,
+    name,
+    ...(objc_class_label === undefined ? {} : { objc_class_label }),
+  }));

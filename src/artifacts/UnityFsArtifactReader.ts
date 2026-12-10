@@ -1,42 +1,42 @@
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
+import { ArtifactPreparation } from "./ArtifactPreparation.js";
+import { Budget } from "../domain/budget.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
-import { Readable } from "node:stream";
+import type { Readable } from "node:stream";
 import {
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
   copyArtifactEntry,
-  sameArtifactEntry,
+  assertProducedEntry,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactTraversalOptions,
-} from "./ArtifactReader.js";
-import { ArtifactResourceScope } from "./ArtifactResourceScope.js";
-import {
-  artifactReadCancelledBy,
+  ArtifactResourceScope,
   assertArtifactReadActive,
-} from "./ArtifactFileOperation.js";
+  ArtifactFileSource,
+} from "../resources/index.js";
+import { OwnedAsyncArtifactStreams } from "./OwnedAsyncArtifactStreams.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
-import type {
-  ArtifactFormatMetadata,
-  UnityFsMetadata,
-} from "../domain/artifactFormatMetadata.js";
+import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
+import type { UnityFsMetadata } from "../domain/formatMetadata/packageAndGameMetadata.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import { UNITYFS_COMPRESSION_NONE } from "../domain/unityfsFormat.js";
 import {
-  decodeUnityFsLz4,
+  decodeUnityFsCompressedBlock,
   readUnityFsBlocksInfo,
   readUnityFsHeader,
+  UNITYFS_BLOCK_DECODED_BUDGET_BYTES,
+  UNITYFS_BLOCK_ENCODED_BUDGET_BYTES,
+  unityFsBlockCodec,
   unityFsFormatFailure,
   type UnityFsBlock,
   type UnityFsNode,
 } from "./UnityFsStructures.js";
 
 const CHUNK_BYTES = 64 * 1024;
-// A decode can retain both encoded and 64 MiB decoded buffers. Bound active
-// decodes/paused block owners as well as the single completed cache entry.
-const MAX_MEMBER_STREAMS = 4;
+
 type UnityFsEntry = ArtifactEntry & {
   readonly declaredSize: number;
   readonly formatMetadata: Extract<
@@ -48,7 +48,8 @@ interface UnityFsEntryState {
   readonly entry: UnityFsEntry;
   readonly firstBlock: number;
   readonly lastBlock: number;
-  readonly unavailableCompression: number | undefined;
+  /** The first block that keeps this member's content unreadable, if any. */
+  readonly unavailableBlock: UnityFsBlock | undefined;
 }
 
 /** One descriptor, one admitted directory and one completed decoded-block cache. */
@@ -56,15 +57,17 @@ export class UnityFsArtifactReader implements ArtifactReader {
   readonly format = "unityfs" as const;
   readonly #scope = new ArtifactResourceScope();
   #entries = new Map<string, UnityFsEntryState>();
-  readonly #streams = new Map<Readable, AbortController>();
+  readonly #streams = new OwnedAsyncArtifactStreams(
+    this.#scope,
+    "UnityFS",
+    CHUNK_BYTES,
+  );
   readonly #source: ArtifactFileSource;
-  #prepared:
-    | { signal: AbortSignal | undefined; promise: Promise<void> }
-    | undefined;
+  readonly #preparation = new ArtifactPreparation();
   #header: UnityFsMetadata | undefined;
   #blocks: readonly UnityFsBlock[] = [];
   #dataStart = 0;
-  #remainingDecodeBytes = 0;
+  #decodeBytes = new Budget(0);
   #remainingReadOperations = 0;
   #cachedBlock: { readonly index: number; readonly bytes: Buffer } | undefined;
   #closing = false;
@@ -91,32 +94,26 @@ export class UnityFsArtifactReader implements ArtifactReader {
     signal?: AbortSignal,
     options?: ArtifactTraversalOptions,
   ): AsyncIterable<ArtifactEntry> {
-    await this.#scope.run(async () => {
+    const { initial } = await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      for (;;) {
-        const pending = (this.#prepared ??= {
-          signal,
-          promise: this.#prepare(signal),
-        });
-        try {
-          await pending.promise;
-          break;
-        } catch (cause: unknown) {
-          if (this.#prepared === pending) this.#prepared = undefined;
-          if (
-            pending.signal !== signal &&
-            signal?.aborted !== true &&
-            artifactReadCancelledBy(cause, pending.signal)
-          ) {
-            this.#assertOpen(signal);
-            continue;
-          }
-          throw cause;
-        }
-      }
-      await this.#source.read(signal);
+      await this.#preparation.run(
+        signal,
+        () => this.#prepare(signal),
+        () => this.#assertOpen(signal),
+      );
+      return this.#source.read(signal);
     });
     this.#assertOpen(signal);
+    // Members come from the declared bundle extent, so bytes past it belong to none.
+    const bundleEnd = this.#header?.declared_size;
+    const trailingBytes =
+      bundleEnd === undefined ? 0 : initial.size - bundleEnd;
+    const trailing =
+      trailingBytes > 0
+        ? [
+            `${String(trailingBytes)} byte(s) after the declared UnityFS bundle, starting at offset ${String(bundleEnd)}, were not exposed as entries.`,
+          ]
+        : [];
     if (this.#header?.directory_status !== "available") {
       options?.onCoverage?.({
         status: "unknown",
@@ -126,8 +123,10 @@ export class UnityFsArtifactReader implements ArtifactReader {
             : this.#header?.directory_status === "unsupported-layout"
               ? "UnityFS producer revision does not establish alignment or flag semantics; member identities remain unknown."
               : "UnityFS blocks-and-directory table uses an unsupported compression; member identities remain unknown.",
+          ...trailing,
         ],
       });
+      this.#assertOpen(signal);
       return;
     }
     let index = 0;
@@ -138,17 +137,18 @@ export class UnityFsArtifactReader implements ArtifactReader {
     }
     // A close while paused at yield must not turn a cleared map into completion.
     this.#assertOpen(signal);
+    options?.onCoverage?.(readerCoverageFromLimitations(trailing));
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
     return this.#scope.run(async () => {
       this.#assertOpen(signal);
       const state = this.#entries.get(entry.adapterKey);
-      if (state === undefined || !sameArtifactEntry(entry, state.entry))
-        throw new ArtifactReaderFailure(
-          "integrity",
-          "UnityFS entry does not match its owning inventory",
-        );
+      assertProducedEntry(
+        entry,
+        state?.entry,
+        "UnityFS entry does not match its owning inventory",
+      );
       // Validate carrier freshness even when a cached block or unavailable fact suffices.
       const { handle } = await this.#source.read(signal);
       this.#assertOpen(signal);
@@ -157,76 +157,17 @@ export class UnityFsArtifactReader implements ArtifactReader {
           "unavailable",
           "UnityFS directory entries have no file contents",
         );
-      if (state.unavailableCompression !== undefined) {
-        const compression = String(state.unavailableCompression);
-        const limitation = `UnityFS member compression ${compression} is unsupported; no content hash or child artifact was produced.`;
-        throw new ArtifactEntryContentUnavailable(
-          `UnityFS directory entry ${String(state.entry.formatMetadata.index)} requires unsupported compression ${compression}`,
-          limitation,
-          { traversal: { status: "unknown", limitations: [limitation] } },
-        );
-      }
-      if (this.#streams.size >= MAX_MEMBER_STREAMS)
-        throw new ArtifactReaderFailure(
-          "limit",
-          "UnityFS reader already owns four active member streams",
-          { boundary: "capacity" },
-        );
-      const controller = new AbortController();
-      const output = Readable.from(
-        this.#memberChunks(handle, state, controller.signal),
-        {
-          objectMode: false,
-          highWaterMark: CHUNK_BYTES,
-        },
+      if (state.unavailableBlock !== undefined)
+        throw unavailableMember(state.entry, state.unavailableBlock);
+      return this.#streams.open(signal, (active) =>
+        this.#memberChunks(handle, state, active),
       );
-      const onAbort = (): void => {
-        controller.abort(signal?.reason);
-        output.destroy(
-          new ArtifactReaderFailure(
-            "cancelled",
-            "UnityFS member read cancelled",
-            { cause: signal?.reason },
-          ),
-        );
-      };
-      output.on("error", () => undefined);
-      this.#streams.set(output, controller);
-      const completion = new Promise<void>((resolve) => {
-        output.once("close", () => {
-          signal?.removeEventListener("abort", onAbort);
-          this.#streams.delete(output);
-          resolve();
-        });
-      });
-      // Readable.from waits for its async iterator to retire before close. Keep
-      // that whole lifetime owned, including a suspended positional read/decoder.
-      void this.#scope
-        .run(() => completion)
-        .catch((cause: unknown) => {
-          controller.abort(cause);
-          output.destroy(
-            cause instanceof Error
-              ? cause
-              : new Error("UnityFS stream ownership failed", { cause }),
-          );
-        });
-      signal?.addEventListener("abort", onAbort, { once: true });
-      if (signal?.aborted === true) onAbort();
-      return output;
     });
   }
 
   async close(): Promise<void> {
     this.#closing = true;
-    for (const [stream, controller] of this.#streams) {
-      const cause = new ArtifactReaderFailure(
-        "unavailable",
-        "UnityFS reader closed",
-      );
-      controller.abort(cause);
-      stream.destroy(cause);
-    }
+    this.#streams.close();
     await this.#scope.close();
     await this.#source.close();
     this.#entries.clear();
@@ -307,7 +248,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
     this.#header = preparedMetadata;
     this.#dataStart = dataStart;
     this.#blocks = readableBlocks;
-    this.#remainingDecodeBytes = budget;
+    this.#decodeBytes = new Budget(budget);
     this.#entries = registered.entries;
     this.#remainingReadOperations = registered.remainingReadOperations;
   }
@@ -374,7 +315,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
         entry,
         firstBlock,
         lastBlock,
-        unavailableCompression: unavailable?.compression,
+        unavailableBlock: unavailable,
       });
     }
     // Four ordinary passes over admitted blocks, nodes and plaintext chunks,
@@ -421,6 +362,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
         const chunk =
           plain === undefined
             ? await readArtifactFileBytes(
+                "unityfs",
                 handle,
                 this.#dataStart + block.compressedStart + offset,
                 size,
@@ -445,23 +387,27 @@ export class UnityFsArtifactReader implements ArtifactReader {
   ): Promise<Buffer> {
     if (this.#cachedBlock?.index === index) return this.#cachedBlock.bytes;
     const block = this.#blocks[index]!;
-    if (block.uncompressedSize > this.#remainingDecodeBytes)
-      throw expansionLimit(
+    const exhausted = () =>
+      expansionLimit(
         "cumulative block decoding",
         BigInt(block.uncompressedSize),
-        this.#remainingDecodeBytes,
+        this.#decodeBytes.remaining,
       );
+    if (block.uncompressedSize > this.#decodeBytes.remaining) throw exhausted();
     // Charge attempts too, before I/O/allocation; failed/cancelled work is not free.
     this.#reserveMemberRead();
-    this.#remainingDecodeBytes -= block.uncompressedSize;
+    this.#decodeBytes.charge(block.uncompressedSize, exhausted);
     const encoded = await readArtifactFileBytes(
+      "unityfs",
       handle,
       this.#dataStart + block.compressedStart,
       block.compressedSize,
       this.#dataStart + block.compressedStart + block.compressedSize,
       signal,
     );
-    const bytes = await decodeUnityFsLz4(
+    // Member admission excluded unsupported blocks, and plain blocks stream directly.
+    const bytes = await decodeUnityFsCompressedBlock(
+      unityFsBlockCodec(block.compression)!,
       encoded,
       block.uncompressedSize,
       signal,
@@ -506,6 +452,41 @@ const blockEndingAfter = (
     else high = middle;
   }
   return low < blocks.length ? low : -1;
+};
+
+/** Name the per-block bound that refused a member, with both sizes. */
+const budgetRefusal = (
+  index: string,
+  compression: string,
+  block: UnityFsBlock,
+): readonly [string, string] => {
+  const [side, declared, budget] =
+    block.unavailable === "encoded-budget"
+      ? ["encoded", block.compressedSize, UNITYFS_BLOCK_ENCODED_BUDGET_BYTES]
+      : ["decoded", block.uncompressedSize, UNITYFS_BLOCK_DECODED_BUDGET_BYTES];
+  return [
+    `UnityFS directory entry ${index} lies in a compressed block of ${String(declared)} ${side} bytes, above the ${String(budget)}-byte per-block ${side} budget`,
+    `UnityFS member lies in a compression ${compression} block above the ${String(budget)}-byte per-block ${side} budget; this release has no override, and no content hash or child artifact was produced.`,
+  ];
+};
+
+/** Explain, once, why a member's content was not read. */
+const unavailableMember = (
+  entry: UnityFsEntry,
+  block: UnityFsBlock,
+): ArtifactEntryContentUnavailable => {
+  const index = String(entry.formatMetadata.index);
+  const compression = String(block.compression);
+  const [message, limitation] =
+    block.unavailable === "unsupported-compression"
+      ? [
+          `UnityFS directory entry ${index} requires unsupported compression ${compression}`,
+          `UnityFS member compression ${compression} is unsupported; no content hash or child artifact was produced.`,
+        ]
+      : budgetRefusal(index, compression, block);
+  return new ArtifactEntryContentUnavailable(message, limitation, {
+    traversal: { status: "unknown", limitations: [limitation] },
+  });
 };
 
 /** Prefix counts avoid scanning every block for every small or overlapping node. */

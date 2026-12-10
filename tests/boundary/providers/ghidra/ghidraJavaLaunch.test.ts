@@ -13,21 +13,18 @@ import { existsSync, statSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { ArtifactResourceScope } from "../../../../src/artifacts/ArtifactResourceScope.js";
-import { ArtifactFileCleanupFailure } from "../../../../src/artifacts/ArtifactFileOperation.js";
+import { ArtifactFileCleanupFailure } from "../../../../src/resources/ArtifactFileOperation.js";
 import {
   GhidraLaunchSupportError,
   ghidraJavaLaunch,
 } from "../../../../src/ghidra/GhidraJavaLaunch.js";
-import {
-  inspectGhidraInstallation,
-  ghidraJavaEnvironment,
-} from "../../../../src/ghidra/GhidraInstallation.js";
+import { inspectGhidraInstallation } from "../../../../src/ghidra/GhidraInstallation.js";
+import { ghidraJavaEnvironment } from "../../../../src/ghidra/GhidraJavaSelection.js";
 import {
   SUPPORTED_GHIDRA_VERSION,
   SUPPORTED_GHIDRA_JAVA_MAJOR,
 } from "../../../../src/ghidra/GhidraReleasePolicy.js";
-import { createInspectionResources } from "../../../fixtures/inspectionResources.js";
+import { createTestArtifactResourceScope } from "../../../fixtures/artifactResourceScope.js";
 import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { AnalysisCancelledError } from "../../../../src/domain/analysisErrorCore.js";
 
@@ -48,7 +45,7 @@ import { GhidraProvider } from "../../../../src/ghidra/GhidraProvider.js";
 import { GhidraClient } from "../../../../src/ghidra/GhidraClient.js";
 import { parseConfig } from "../../../../src/config/parseConfig.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
-import { analysisErrorProjectionSchema } from "../../../../src/contracts/errorSchemas.js";
+import { analysisErrorProjectionSchema } from "../../../../src/domain/analysisErrorProjectionSchema.js";
 import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import { elf } from "../../../../src/domain/binaryTarget.fixture.js";
 import { silentLogger } from "../../../../src/logger.js";
@@ -100,8 +97,6 @@ fi
 `,
       { mode: 0o700 },
     );
-    const resources = createInspectionResources();
-    onTestFinished(() => resources.close());
     const observedJava: string[] = [];
     const inspected = await inspectGhidraInstallation(
       {
@@ -110,7 +105,7 @@ fi
         environment: {},
         platform: process.platform,
         architecture: "x64",
-        resourceOwner: resources.owner,
+        resourceOwner: createTestArtifactResourceScope().forCloseOwners(),
       },
       {
         readText: (path) => readFile(path, "utf8"),
@@ -214,8 +209,7 @@ if (mode === "env-failure" || (probe === "-vmargs" && mode === "vm-failure")) {
   };
   const analysisArguments: (readonly string[])[] = [];
   const analysisEnvironments: NodeJS.ProcessEnv[] = [];
-  const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
+  const resources = createTestArtifactResourceScope();
   const controller = new AbortController();
   const launcher = new GhidraHeadlessLauncher({
     environment: { PATH: process.env.PATH ?? "" },
@@ -337,7 +331,11 @@ describe.skipIf(process.platform === "win32")(
       expect(
         analysisArguments[0]?.filter((argument) => argument.startsWith("-Xmx")),
       ).toEqual(["-Xmx128M", "-Xmx1G"]);
-      expect(launched.value.configuredMaxHeap).toBe("1G");
+      // LaunchSupport's environment supplies GHIDRA_MAXMEM in this fixture.
+      expect(launched.value.configuredMaxHeap).toEqual({
+        value: "1G",
+        source: "GHIDRA_MAXMEM",
+      });
       expect(
         createGhidraDiagnostics({
           targetPath: session.targetPath,
@@ -349,7 +347,10 @@ describe.skipIf(process.platform === "win32")(
           token: session.token,
           previous: {},
         }),
-      ).toMatchObject({ configured_jvm_max_heap: "1G" });
+      ).toMatchObject({
+        configured_jvm_max_heap: "1G",
+        configured_jvm_max_heap_source: "GHIDRA_MAXMEM",
+      });
     });
 
     it.each(["Eclipse OpenJ9 VM", "unrecognized VM", ""])(
@@ -781,7 +782,7 @@ describe.skipIf(process.platform === "win32")(
       expect(result.ok).toBe(false);
       expect(analysisArguments).toEqual([]);
       expect(resources.hasPending).toBe(false);
-    }, 5000);
+    });
   },
 );
 
@@ -940,7 +941,7 @@ describe.skipIf(process.platform === "win32")(
             platform: process.platform,
             architecture: process.arch,
             readText: () =>
-              "application.version=12.1.4\napplication.java.min=21\n",
+              "application.version=12.2\napplication.java.min=25\n",
             executable: () => true,
             probeJava: () =>
               javaProbeOk<GhidraJavaObservation>({
@@ -951,8 +952,8 @@ describe.skipIf(process.platform === "win32")(
                     : process.platform === "win32"
                       ? "Windows 11"
                       : "Linux",
-                version: "21.0.12",
-                major: 21,
+                version: "25.0.1",
+                major: 25,
                 home: "/fixture/jdk",
                 bits: 64,
                 runtime: "jdk",

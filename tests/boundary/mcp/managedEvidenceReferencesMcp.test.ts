@@ -6,7 +6,7 @@ import {
   MANAGED_NATIVE_VERIFICATION_EXAMPLE,
   MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE,
 } from "../../../src/contracts/managed/managedWorkflowExamples.js";
-import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import {
   createTestBinarySession,
@@ -16,50 +16,22 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { InvestigationRecords } from "../../../src/application/investigation/InvestigationRecords.js";
 
-const reference = (evidence: Evidence) => ({
-  kind: "retained-evidence" as const,
-  evidence_id: evidence.evidence_id,
-});
-
+import {
+  managedEvidenceReferenceCases,
+  retainedReference,
+} from "../../fixtures/managedEvidenceReferences.js";
 const cases = [
   {
     name: "compare_managed_members",
     inline: MANAGED_MEMBER_COMPARISON_EXAMPLE,
     retained: {
-      left: reference(MANAGED_MEMBER_COMPARISON_EXAMPLE.left),
-      right: reference(MANAGED_MEMBER_COMPARISON_EXAMPLE.right),
+      left: retainedReference(MANAGED_MEMBER_COMPARISON_EXAMPLE.left),
+      right: retainedReference(MANAGED_MEMBER_COMPARISON_EXAMPLE.right),
     },
   },
-  {
-    name: "verify_managed_native_boundaries",
-    inline: MANAGED_NATIVE_VERIFICATION_EXAMPLE,
-    retained: {
-      managed_boundaries: reference(
-        MANAGED_NATIVE_VERIFICATION_EXAMPLE.managed_boundaries,
-      ),
-      native_observations:
-        MANAGED_NATIVE_VERIFICATION_EXAMPLE.native_observations.map(reference),
-    },
-  },
-  {
-    name: "import_managed_reconstruction",
-    inline: MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE,
-    retained: {
-      ...MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE,
-      static_members: reference(
-        MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE.static_members,
-      ),
-    },
-  },
-  {
-    name: "project_managed_application_graph",
-    inline: MANAGED_APPLICATION_GRAPH_EXAMPLE,
-    retained: {
-      managed_members: reference(
-        MANAGED_APPLICATION_GRAPH_EXAMPLE.managed_members,
-      ),
-    },
-  },
+  managedEvidenceReferenceCases.verification,
+  managedEvidenceReferenceCases.reconstruction,
+  managedEvidenceReferenceCases.graph,
 ] as const;
 
 it.each([
@@ -92,9 +64,9 @@ it.each([
           kind: "unretained-evidence",
           evidence: source,
         },
+        // The session owner reads the session, so retention is known.
         completed_observation: {
-          kind: "inline-evidence",
-          retention: "unknown",
+          kind: "unretained-evidence",
           source_closure: "not-established",
           evidence: { operation: name, evidence_links: [source.evidence_id] },
         },
@@ -111,6 +83,65 @@ it.each([
     expect(session.hasEvidence(evidence.evidence_id)).toBe(false);
     expect(session.hasEvidence(source.evidence_id)).toBe(false);
     expect(session.exportEvidenceBundle().records).toEqual([]);
+  },
+);
+
+it.each(cases)(
+  "resolves retained summary IDs for $name without opening an engine",
+  async (scenario) => {
+    const { client } = await createApplicationMcpHarness({
+      session: createTestBinarySession(() => {
+        throw new Error("Summary resolution must not open a provider");
+      }),
+    });
+    const initial = await client.callTool({
+      name: scenario.name,
+      arguments: scenario.inline,
+    });
+    expect(initial.isError, JSON.stringify(initial)).not.toBe(true);
+    const original = parseEvidence(initial.structuredContent);
+    const summarize = async (value: unknown): Promise<unknown> => {
+      if (Array.isArray(value)) return Promise.all(value.map(summarize));
+      if (
+        typeof value !== "object" ||
+        value === null ||
+        !("kind" in value) ||
+        value.kind !== "retained-evidence"
+      )
+        return value;
+      const source = value as {
+        kind: "retained-evidence";
+        evidence_id: string;
+      };
+      // Boundary inspection has no summary view; summarize its native observation.
+      if (
+        source.evidence_id ===
+        MANAGED_NATIVE_VERIFICATION_EXAMPLE.managed_boundaries.evidence_id
+      )
+        return source;
+      const response = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: { source, view: { kind: "summary" } },
+      });
+      expect(response.isError, JSON.stringify(response)).not.toBe(true);
+      const summary = parseEvidence(response.structuredContent);
+      expect(summary.normalized_result).toMatchObject({
+        kind: "summary",
+        parent_evidence_id: source.evidence_id,
+      });
+      return retainedReference(summary);
+    };
+    const entries = await Promise.all(
+      Object.entries(scenario.retained).map(
+        async ([key, value]) => [key, await summarize(value)] as const,
+      ),
+    );
+    const compared = await client.callTool({
+      name: scenario.name,
+      arguments: Object.fromEntries(entries),
+    });
+    expect(compared.isError, JSON.stringify(compared)).not.toBe(true);
+    expect(parseEvidence(compared.structuredContent)).toEqual(original);
   },
 );
 
@@ -155,7 +186,7 @@ it("composes managed workflows from retained sources without opening an engine",
   const wrongRole = await client.callTool({
     name: "project_managed_application_graph",
     arguments: {
-      managed_members: reference(
+      managed_members: retainedReference(
         MANAGED_NATIVE_VERIFICATION_EXAMPLE.managed_boundaries,
       ),
     },
@@ -169,4 +200,34 @@ it("composes managed workflows from retained sources without opening an engine",
     },
   });
   expect(session.exportEvidenceBundle()).toEqual(before);
+});
+
+it("asks for one managed Evidence source when none is supplied", async () => {
+  const { client } = await createApplicationMcpHarness({
+    session: createTestBinarySession(() => {
+      throw new Error("Evidence composition must not open a provider");
+    }),
+  });
+  const response = await client.callTool({
+    name: "project_managed_application_graph",
+    arguments: {},
+  });
+  expect(parseMcpToolError(response).error).toMatchObject({
+    code: "invalid_request",
+    details: {
+      issues: [
+        {
+          path: [],
+          reason: "missing_argument",
+          expected: [
+            ["managed_artifact"],
+            ["managed_members"],
+            ["managed_native_boundaries"],
+          ],
+          message:
+            "Provide managed_artifact, or managed_members, or managed_native_boundaries.",
+        },
+      ],
+    },
+  });
 });

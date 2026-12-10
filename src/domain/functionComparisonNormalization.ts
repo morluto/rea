@@ -1,3 +1,4 @@
+import { appendToMapList } from "./appendToMapList.js";
 import { hasStableNativeSymbol } from "./native/nativeSymbol.js";
 import { canonicalJson } from "./comparisonSemantics.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
@@ -25,8 +26,10 @@ export const functionMatch = (
   right: FunctionSnapshot,
   coordinateContext: FunctionSnapshotCoordinateContext,
 ): FunctionComparisonResult["function_match"] => {
-  const leftName = left.dossier.procedure.name;
-  const rightName = right.dossier.procedure.name;
+  const names = {
+    left_name: left.dossier.procedure.name,
+    right_name: right.dossier.procedure.name,
+  };
   if (coordinateContext === "common") {
     const leftEntry = nativeAddressInputSchema.safeParse(
       left.dossier.procedure.address,
@@ -40,54 +43,35 @@ export const functionMatch = (
             status: "matched",
             method: "same-entry",
             entry_address: leftEntry.data,
-            left_name: leftName,
-            right_name: rightName,
+            ...names,
           }
-        : {
-            status: "mismatched",
-            method: "explicit",
-            left_name: leftName,
-            right_name: rightName,
-          };
+        : { status: "mismatched", method: "explicit", ...names };
   }
   if (left.evidence.evidence_id === right.evidence.evidence_id)
-    return {
-      status: "matched",
-      method: "same-evidence",
-      left_name: leftName,
-      right_name: rightName,
-    };
+    return { status: "matched", method: "same-evidence", ...names };
   if (coordinateContext === "common")
-    return {
-      status: "ambiguous",
-      method: "explicit",
-      left_name: leftName,
-      right_name: rightName,
-    };
+    return { status: "ambiguous", method: "explicit", ...names };
   const stableNames =
-    hasStableNativeSymbol(leftName, left.dossier.procedure.symbol) &&
-    hasStableNativeSymbol(rightName, right.dossier.procedure.symbol);
-  if (stableNames && leftName === rightName)
-    return {
-      status: "matched",
-      method: "symbol",
-      left_name: leftName,
-      right_name: rightName,
-    };
+    hasStableNativeSymbol(names.left_name, left.dossier.procedure.symbol) &&
+    hasStableNativeSymbol(names.right_name, right.dossier.procedure.symbol);
+  if (stableNames && names.left_name === names.right_name)
+    return { status: "matched", method: "symbol", ...names };
   return {
     status:
       stableNames && coordinateContext === "cross-artifact"
         ? "mismatched"
         : "ambiguous",
     method: "explicit",
-    left_name: leftName,
-    right_name: rightName,
+    ...names,
   };
 };
 
 export const normalizeCfg = (
   blocks: FunctionSnapshot["dossier"]["basic_blocks"],
+  entryAddress: string,
 ): readonly unknown[] | null => {
+  const entry = parseAddress(entryAddress);
+  if (entry === null) return null;
   const parsed: {
     block: (typeof blocks)[number];
     start: bigint;
@@ -111,9 +95,9 @@ export const normalizeCfg = (
   const ordered = parsed.sort((left, right) =>
     left.start < right.start ? -1 : left.start > right.start ? 1 : 0,
   );
-  if (new Set(ordered.map(({ start }) => start)).size !== ordered.length)
-    return null;
   const indices = new Map(ordered.map(({ start }, index) => [start, index]));
+  if (indices.size !== ordered.length) return null;
+  if (entry.space !== space || !indices.has(entry.offset)) return null;
   const graph = [];
   for (const { block, start, end } of ordered) {
     const successors: number[] = [];
@@ -125,6 +109,7 @@ export const normalizeCfg = (
       successors.push(index);
     }
     graph.push({
+      entry: start === entry.offset,
       size: String(end - start),
       successors: successors.sort((left, right) => left - right),
     });
@@ -181,7 +166,8 @@ export const nameAndSwiftProjection = (
       }),
     ),
     ...(includeSwiftLiterals
-      ? (snapshot.dossier.swift_string_literals ?? [])
+      ? // optional-fact-default: swiftLiteralCoverage reports an absent inventory.
+        (snapshot.dossier.swift_string_literals ?? [])
       : []
     ).map(
       ({
@@ -242,6 +228,7 @@ export const swiftLiteralSitesConflict = (
 export const swiftLiteralCoverage = (
   snapshot: FunctionSnapshot,
 ): "absent" | "complete" | "partial" =>
+  // optional-fact-default: absent omissions with present literals is complete.
   (snapshot.dossier.swift_string_literal_omissions ?? []).length > 0
     ? "partial"
     : snapshot.dossier.swift_string_literals === undefined
@@ -256,16 +243,12 @@ const swiftLiteralSites = (snapshot: FunctionSnapshot) => {
   };
   // Keep the same literal facts the full strings_names projection compares.
   const values = new Map<string, string[]>();
+  // optional-fact-default: swiftLiteralCoverage reports an absent inventory.
   for (const literal of snapshot.dossier.swift_string_literals ?? []) {
     const key = site(literal.source_address, literal.registers);
     if (key === null) continue;
-    values.set(
-      key,
-      [
-        ...(values.get(key) ?? []),
-        canonicalJson([literal.value, literal.representation]),
-      ].sort(compareUnicodeCodePoints),
-    );
+    const value = canonicalJson([literal.value, literal.representation]);
+    appendToMapList(values, key, value);
   }
   const complete = swiftLiteralCoverage(snapshot) === "complete";
   return { values, complete };

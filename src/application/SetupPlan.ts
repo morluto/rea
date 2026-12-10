@@ -1,28 +1,32 @@
+import { dirname } from "node:path";
+
 import { SetupSkillInstallError, type SkillDestination } from "./SetupSkill.js";
 import type { LinuxPackageFamily } from "./HopperReleaseFeed.js";
 import {
+  hopperSetupSupport,
   linuxHopperInstallDisclosure,
-  LINUX_HOPPER_SETUP_HOSTS,
   type LinuxDistribution,
 } from "./LinuxHopper.js";
 import { macHopperInstallDisclosure } from "./MacHopper.js";
-import { macHopperUserApplicationPath } from "./MacHopperPaths.js";
-import type {
-  ClientConfigurationInspection,
-  SetupAction,
-  SetupClientState,
-  SetupHost,
-  SetupProviderEnvironment,
+import { macHopperUserApplicationPath } from "../hopperPaths/MacHopperPaths.js";
+import {
+  SYSTEM_PACKAGE_MANAGER_TARGET,
+  type ClientConfigurationInspection,
+  type SetupAction,
+  type SetupClientState,
+  type SetupHost,
+  type SetupProviderEnvironment,
 } from "./SetupTypes.js";
 import {
   appDataRedirection,
+  quitBeforeSetupPrerequisite,
   registrationPersistenceDetail,
   type SetupClient,
 } from "./SupportedClients.js";
 import { redirectedWriteBlocker } from "./MsixPackageStorage.js";
 import type { DoctorReport } from "./Doctor.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { macosMajorVersion } from "../domain/macosVersion.js";
+import { registrationEnvironmentProposal } from "./UserConfigurationLocation.js";
 
 /**
  * Whether automated Hopper installation can run on this host, and why not.
@@ -43,6 +47,8 @@ export interface SetupDiscovery {
   readonly clients: readonly SetupClient[];
   readonly detectedClientIds: readonly string[];
   readonly defaultClientIds: readonly string[];
+  /** The interactive picker's starting choice. */
+  readonly pickerClientIds: readonly string[];
   readonly clientStates: readonly SetupClientState[];
   readonly linuxPackageFamily?: LinuxPackageFamily;
 }
@@ -62,7 +68,8 @@ export const discoverSetupState = async (input: {
     initialDoctor.checks.some(
       ({ name, ok, detail }) =>
         !ok &&
-        (name === "hopper-demo-runtime" ||
+        (name === "hopper-shared-libraries" ||
+          name === "hopper-demo-runtime" ||
           (name === "hopper-version" && detail === "/opt/hopper/bin/Hopper")),
     );
   const linuxDistribution =
@@ -105,13 +112,15 @@ export const discoverSetupState = async (input: {
               registration?.state === "stale") &&
               commandIdentity === "unknown")
           ? "unknown"
-          : ownedRegistration && registration.state === "aligned"
-            ? "configured"
-            : ownedRegistration && registration.state === "stale"
-              ? "needs_configuration"
-              : detectedIds.has(client.name)
+          : commandIdentity === "foreign"
+            ? "foreign"
+            : ownedRegistration && registration.state === "aligned"
+              ? "configured"
+              : ownedRegistration && registration.state === "stale"
                 ? "needs_configuration"
-                : "missing";
+                : detectedIds.has(client.name)
+                  ? "needs_configuration"
+                  : "missing";
     return {
       client,
       detected: detectedIds.has(client.name),
@@ -135,6 +144,7 @@ export const discoverSetupState = async (input: {
       .filter(({ format }) => format !== "unsupported")
       .map(({ name }) => name),
     defaultClientIds,
+    pickerClientIds: pickerClientIds(defaultClientIds, clientStates),
     clientStates,
     ...(linuxDistribution?.packageFamily === undefined
       ? {}
@@ -195,7 +205,15 @@ export const planSetupActions = async (input: {
       clientsToConfigure: [],
       blocker: input.host.registrationCommandBlocker,
     };
-  const inspections = await inspectSelectedClients(input, selectedClients);
+  // Selecting both Windsurf and Devin grants one write to the Cortex row.
+  const registrationOwners = new Set<string>();
+  const writeClients = selectedClients.filter((client) => {
+    const owner = client.registrationOwner ?? client.name;
+    if (registrationOwners.has(owner)) return false;
+    registrationOwners.add(owner);
+    return true;
+  });
+  const inspections = await inspectSelectedClients(input, writeClients);
   if ("blocker" in inspections)
     return {
       plannedActions: [],
@@ -252,24 +270,21 @@ export const planSetupActions = async (input: {
   return {
     plannedActions,
     selectedClients,
-    clientsToConfigure: selectedClients.filter((client) =>
-      clientPlans.some(({ client: planned }) => planned.name === client.name),
-    ),
+    clientsToConfigure: clientPlans.map(({ client }) => client),
     ...(blocker === undefined ? {} : { blocker }),
   };
 };
+
+type ClientInspections = readonly {
+  readonly client: SetupClient;
+  readonly inspection: ClientConfigurationInspection;
+}[];
 
 /** Inspect each selected client's registration; the first invalid one blocks the plan. */
 const inspectSelectedClients = async (
   input: Parameters<typeof planSetupActions>[0],
   selectedClients: readonly SetupClient[],
-): Promise<
-  | readonly {
-      readonly client: SetupClient;
-      readonly inspection: ClientConfigurationInspection;
-    }[]
-  | { readonly blocker: string }
-> => {
+): Promise<ClientInspections | { readonly blocker: string }> => {
   const inspections = await Promise.all(
     selectedClients.map(async (client) => ({
       client,
@@ -306,10 +321,7 @@ export const clientEnvironment = (
 
 /** Selected clients whose registration setup writes, with the disclosed operation. */
 const plannedClientWrites = (
-  inspections: readonly {
-    readonly client: SetupClient;
-    readonly inspection: ClientConfigurationInspection;
-  }[],
+  inspections: ClientInspections,
   installHopper: boolean,
 ) =>
   inspections.flatMap(({ client, inspection }) =>
@@ -319,7 +331,7 @@ const plannedClientWrites = (
       (installHopper && inspection.status === "already_current"))
       ? [
           {
-            client,
+            client: inspection.targetClient ?? client,
             operation:
               inspection.status === "already_current"
                 ? ("update" as const)
@@ -363,7 +375,7 @@ const setupPlan = (input: {
           target:
             input.platform === "darwin"
               ? macHopperUserApplicationPath(input.homeDirectory)
-              : "system package manager",
+              : SYSTEM_PACKAGE_MANAGER_TARGET,
           detail:
             input.platform === "linux"
               ? `Download the current official Hopper demo, verify its PGP publisher and launcher bytes, and retain archive, public-key.asc and release.json under ${input.hopperCacheDirectory ?? `${input.homeDirectory}/.cache/rea/hopper-releases`}/<launcher-sha256> for offline verification. Preserve replaced damaged evidence beside it as <launcher-sha256>.backup-<id>. Install Hopper plus its Xvfb demo-session dependencies${input.linuxPackageFamily === "deb" ? ", including the shared library matching the distribution Python interpreter" : ""}. REA uses a private display and selects Hopper's offered demo mode for each analysis session.`
@@ -383,21 +395,25 @@ const setupPlan = (input: {
     : []),
   ...input.clients
     .filter(({ client }) => client.format !== "unsupported")
-    .map(({ client, operation, backupPath }): SetupAction => ({
-      id: `configure_client:${client.name}`,
-      kind: "configure_client",
-      label: client.displayName ?? client.name,
-      target: client.configPath,
-      detail: clientConfigurationDetail(
-        client,
-        input.command,
-        clientEnvironment(input, client.name),
-        input.installHopper,
-      ),
-      external: false,
-      operation,
-      ...(backupPath === undefined ? {} : { backupPath }),
-    })),
+    .map(({ client, operation, backupPath }): SetupAction => {
+      const prerequisite = quitBeforeSetupPrerequisite(client);
+      return {
+        id: `configure_client:${client.name}`,
+        kind: "configure_client",
+        label: client.displayName ?? client.name,
+        target: client.configPath,
+        detail: clientConfigurationDetail(
+          client,
+          input.command,
+          clientEnvironment(input, client.name),
+          input.installHopper,
+        ),
+        external: false,
+        operation,
+        ...(backupPath === undefined ? {} : { backupPath }),
+        ...(prerequisite === undefined ? {} : { prerequisite }),
+      };
+    }),
   ...(input.installSkill
     ? input.skillDestinations.map(({ client, path }): SetupAction => ({
         id: client === "shared" ? "install_skill" : `install_skill:${client}`,
@@ -438,35 +454,21 @@ export const hopperInstallRefusal = (
     : undefined;
 
 /**
- * Decide automated Hopper installation once from the host facts read during
- * discovery, so proposals, explicit requests, and recovery advice agree. An
- * unknown or unparseable macOS version and an unidentified Linux distribution
- * are not eligible. macOS 12 is REA's own floor; the selected Hopper release's
- * minimum is unknown until the installer reads it.
+ * The setup-planning view of the shared Hopper install decision. Discovery
+ * already read the platform facts; this collapses the macOS release-minimum
+ * check into the `unknown` state setup planning carries.
  */
 const hopperInstallEligibility = (
   platform: NodeJS.Platform,
   macosVersion: string | undefined,
   linuxDistribution: LinuxDistribution | undefined,
 ): HopperInstallEligibility => {
-  if (platform === "darwin") {
-    const major = macosMajorVersion(macosVersion);
-    return major !== undefined && major >= 12
-      ? { supported: "unknown" }
-      : { supported: false, remediation: "Upgrade to macOS 12 or newer." };
-  }
-  if (platform === "linux")
-    return linuxDistribution?.hopperSetupSupported === true
+  const support = hopperSetupSupport(platform, macosVersion, linuxDistribution);
+  return support.supported === "unknown"
+    ? { supported: "unknown" }
+    : support.supported === true
       ? { supported: true }
-      : {
-          supported: false,
-          remediation: `Automated Hopper setup requires ${LINUX_HOPPER_SETUP_HOSTS}; configure an existing supported provider instead.`,
-        };
-  return {
-    supported: false,
-    remediation:
-      "REA supports Hopper on macOS and selected x86_64 Linux distributions.",
-  };
+      : { supported: false, remediation: support.remediation };
 };
 
 const clientConfigurationDetail = (
@@ -475,18 +477,50 @@ const clientConfigurationDetail = (
   environment: SetupProviderEnvironment,
   installHopper: boolean,
 ): string => {
-  const entries = Object.entries(environment)
+  const { configHomeFallback, overrides } =
+    registrationEnvironmentProposal(environment);
+  const entries = Object.entries(overrides)
     .sort(([left], [right]) => compareUnicodeCodePoints(left, right))
     .map(([name, value]) => `${name}=${value}`);
   const environmentDetail =
     entries.length === 0
       ? " No additional provider environment variables. Existing server environment overrides are retained."
       : ` Detected provider environment: ${entries.join(", ")}. Existing server environment overrides are retained; detected values replace matching keys.`;
+  const locatorDetail =
+    configHomeFallback === undefined
+      ? ""
+      : ` If the registration has no XDG_CONFIG_HOME, setup will record ${configHomeFallback} so it can find the saved REA settings.`;
   const hopperDetail = installHopper
     ? environment.HOPPER_LAUNCHER_PATH === undefined
       ? " If this plan installs Hopper, REA will add HOPPER_LAUNCHER_PATH using the launcher path reported by that installation."
       : " The HOPPER_LAUNCHER_PATH value shown above is the current fallback; if this plan installs Hopper, REA will replace it with the launcher path reported by that installation."
     : "";
   const persistence = registrationPersistenceDetail(client);
-  return `Add the REA MCP registration for ${client.displayName ?? client.name}; preserve unrelated configuration. The backup path reflects the configuration inspected for this plan; if that file changes before execution, setup will select a recovery path for its current contents. Command: ${command.map((part) => JSON.stringify(part)).join(" ")}.${environmentDetail}${hopperDetail}${persistence === undefined ? "" : ` ${persistence}`}`;
+  const privateProfile =
+    client.privateProfile === undefined
+      ? ""
+      : ` The profile is private: REA sets its folder ${dirname(client.configPath)} to mode 0700 and the file to 0600.`;
+  return `Add the REA MCP registration for ${client.displayName ?? client.name}; preserve unrelated configuration. The backup path reflects the configuration inspected for this plan; if that file changes before execution, setup will select a recovery path for its current contents. Command: ${command.map((part) => JSON.stringify(part)).join(" ")}.${environmentDetail}${locatorDetail}${hopperDetail}${privateProfile}${persistence === undefined ? "" : ` ${persistence}`}`;
 };
+
+/**
+ * The interactive picker starts from prior REA registrations plus agents
+ * detected here that REA can connect; the reviewed plan still needs approval.
+ */
+const pickerClientIds = (
+  defaultClientIds: readonly string[],
+  clientStates: readonly SetupClientState[],
+): readonly string[] => [
+  ...new Set([
+    ...defaultClientIds,
+    ...clientStates
+      .filter(
+        ({ client, detected, status }) =>
+          detected &&
+          status === "needs_configuration" &&
+          client.format !== "unsupported" &&
+          client.configPathError === undefined,
+      )
+      .map(({ client }) => client.name),
+  ]),
+];

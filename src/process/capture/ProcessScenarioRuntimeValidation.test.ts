@@ -2,13 +2,11 @@ import { execFileSync } from "node:child_process";
 import {
   chmod,
   mkdir,
-  mkdtemp,
   rm,
   realpath,
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expect, it } from "vitest";
 
@@ -19,6 +17,7 @@ import {
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { resolveProcessScenarioRuntimePaths } from "./ProcessScenarioRuntimeValidation.js";
 import { processScenarioSchema } from "../../domain/process/processScenario.js";
+import { withoutSearchPermission } from "../../../tests/fixtures/permissionDenial.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 
 it.skipIf(process.platform === "win32")(
@@ -36,6 +35,8 @@ it.skipIf(process.platform === "win32")(
         working_directory: root,
         environment: { PATH: bin },
       }),
+      process.env,
+      process.platform,
     );
     expect(resolved.executable).toBe(selected);
   },
@@ -44,77 +45,67 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "preserves the caller-selected executable symlink for process invocation",
   async () => {
-    const root = await mkdtemp(join(tmpdir(), "rea-process-executable-alias-"));
-    try {
-      const alias = join(root, "chosen-node");
-      await symlink(process.execPath, alias);
+    const root = await createTestTempDirectory("rea-process-executable-alias-");
+    const alias = join(root, "chosen-node");
+    await symlink(process.execPath, alias);
 
-      const resolved = await resolveProcessScenarioRuntimePaths(
-        processScenarioSchema.parse({
-          executable: alias,
-          working_directory: root,
-          environment: { PATH: "" },
-        }),
-      );
-      expect(resolved.executable).toBe(alias);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    const resolved = await resolveProcessScenarioRuntimePaths(
+      processScenarioSchema.parse({
+        executable: alias,
+        working_directory: root,
+        environment: { PATH: "" },
+      }),
+      process.env,
+      process.platform,
+    );
+    expect(resolved.executable).toBe(alias);
   },
 );
 
 it("resolves a Windows executable through the canonical PATH spelling", async () => {
-  const root = await mkdtemp(join(tmpdir(), "rea-process-path-"));
-  try {
-    const selected = join(root, "selected");
-    const ambient = join(root, "ambient");
-    await mkdir(selected);
-    await mkdir(ambient);
-    await writeFile(join(selected, "tool.exe"), "");
-    await chmod(join(selected, "tool.exe"), 0o755);
-    const scenario = processScenarioSchema.parse({
-      executable: "tool.exe",
-      working_directory: root,
-      environment: { Path: selected },
-    });
-    const candidate = join(selected, "tool.exe");
-    const resolved = await resolveProcessScenarioRuntimePaths(
-      scenario,
-      { PATH: ambient },
-      "win32",
-    );
-    expect(resolved.executable).toBe(candidate);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  const root = await createTestTempDirectory("rea-process-path-");
+  const selected = join(root, "selected");
+  const ambient = join(root, "ambient");
+  await mkdir(selected);
+  await mkdir(ambient);
+  await writeFile(join(selected, "tool.exe"), "");
+  await chmod(join(selected, "tool.exe"), 0o755);
+  const scenario = processScenarioSchema.parse({
+    executable: "tool.exe",
+    working_directory: root,
+    environment: { Path: selected },
+  });
+  const candidate = join(selected, "tool.exe");
+  const resolved = await resolveProcessScenarioRuntimePaths(
+    scenario,
+    { PATH: ambient },
+    "win32",
+  );
+  expect(resolved.executable).toBe(candidate);
 });
 
 it("reports a working-directory file as invalid input", async () => {
-  const root = await mkdtemp(join(tmpdir(), "rea-process-invalid-cwd-"));
+  const root = await createTestTempDirectory("rea-process-invalid-cwd-");
   const selectedFile = join(root, "selected-file");
   await writeFile(selectedFile, "not a directory");
-  try {
-    const failure = await runtimePathFailure({
-      executable: process.execPath,
-      working_directory: selectedFile,
-    });
-    expect(failure.issues[0]?.message).toContain("not a directory");
-    expect(projectAnalysisError(failure)).toMatchObject({
-      code: "invalid_request",
-      details: {
-        operation: "capture_process_scenario",
-        issues: [
-          {
-            path: ["working_directory"],
-            reason: "invalid_value",
-            message: expect.stringContaining(selectedFile),
-          },
-        ],
-      },
-    });
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  const failure = await runtimePathFailure({
+    executable: process.execPath,
+    working_directory: selectedFile,
+  });
+  expect(failure.issues[0]?.message).toContain("not a directory");
+  expect(projectAnalysisError(failure)).toMatchObject({
+    code: "invalid_request",
+    details: {
+      operation: "capture_process_scenario",
+      issues: [
+        {
+          path: ["working_directory"],
+          reason: "invalid_value",
+          message: expect.stringContaining(selectedFile),
+        },
+      ],
+    },
+  });
 });
 
 it.skipIf(process.platform === "win32")(
@@ -147,78 +138,57 @@ it.skipIf(process.platform === "win32")(
 );
 
 it("reports an executable directory as invalid input", async () => {
-  const root = await mkdtemp(
-    join(tmpdir(), "rea-process-executable-directory-"),
+  const root = await createTestTempDirectory(
+    "rea-process-executable-directory-",
   );
   const directory = join(root, "tool-directory");
-  try {
-    await mkdir(directory);
-    const directoryFailure = await runtimePathFailure({
-      executable: directory,
-      working_directory: root,
-    });
-    expect(directoryFailure.issues[0]?.message).toContain("not a regular file");
-    expect(projectAnalysisError(directoryFailure)).toMatchObject({
-      code: "invalid_request",
-      details: {
-        issues: [
-          {
-            path: ["executable"],
-            message: expect.stringContaining(directory),
-          },
-        ],
-      },
-    });
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  await mkdir(directory);
+  const directoryFailure = await runtimePathFailure({
+    executable: directory,
+    working_directory: root,
+  });
+  expect(directoryFailure.issues[0]?.message).toContain("not a regular file");
+  expect(projectAnalysisError(directoryFailure)).toMatchObject({
+    code: "invalid_request",
+    details: {
+      issues: [
+        {
+          path: ["executable"],
+          message: expect.stringContaining(directory),
+        },
+      ],
+    },
+  });
 });
 
 it.skipIf(process.platform === "win32")(
   "reports a non-executable regular file as invalid input",
   async () => {
-    const root = await mkdtemp(join(tmpdir(), "rea-process-non-executable-"));
+    const root = await createTestTempDirectory("rea-process-non-executable-");
     const selected = join(root, "not-executable");
-    try {
-      await writeFile(selected, "not executable");
-      await chmod(selected, 0o644);
-      const failure = await runtimePathFailure({
-        executable: selected,
-        working_directory: root,
-      });
-      expect(failure.issues[0]?.message).toContain("EACCES");
-      expect(projectAnalysisError(failure)).toMatchObject({
-        code: "invalid_request",
-        details: {
-          issues: [
-            {
-              path: ["executable"],
-              message: expect.stringContaining(selected),
-            },
-          ],
-        },
-      });
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    await writeFile(selected, "not executable");
+    await chmod(selected, 0o644);
+    const failure = await runtimePathFailure({
+      executable: selected,
+      working_directory: root,
+    });
+    expect(failure.issues[0]?.message).toContain("EACCES");
+    expect(projectAnalysisError(failure)).toMatchObject({
+      code: "invalid_request",
+      details: {
+        issues: [
+          {
+            path: ["executable"],
+            message: expect.stringContaining(selected),
+          },
+        ],
+      },
+    });
   },
 );
 
 const SKIP_PERMISSIONS =
   process.platform === "win32" || process.getuid?.() === 0;
-
-/** Remove search permission from `directory` for the duration of `run`. */
-const withoutSearchPermission = async <T>(
-  directory: string,
-  run: () => Promise<T>,
-): Promise<T> => {
-  await chmod(directory, 0o000);
-  try {
-    return await run();
-  } finally {
-    await chmod(directory, 0o700);
-  }
-};
 
 const deniedFixture = async () => {
   const root = await createTestTempDirectory("rea-process-denied-");
@@ -233,6 +203,8 @@ const runtimePathOutcome = async (scenario: unknown): Promise<unknown> => {
   try {
     return await resolveProcessScenarioRuntimePaths(
       processScenarioSchema.parse(scenario),
+      process.env,
+      process.platform,
     );
   } catch (cause: unknown) {
     return cause;
@@ -298,6 +270,8 @@ it.skipIf(SKIP_PERMISSIONS)(
           working_directory: root,
           environment: { PATH: [denied, bin].join(delimiter) },
         }),
+        process.env,
+        process.platform,
       );
       expect(resolved.executable).toBe(tool);
       const failure = await runtimePathOutcome({
@@ -330,6 +304,8 @@ const runtimePathFailure = async (
   try {
     await resolveProcessScenarioRuntimePaths(
       processScenarioSchema.parse(scenario),
+      process.env,
+      process.platform,
     );
   } catch (cause: unknown) {
     failure = cause;
@@ -368,6 +344,8 @@ it.skipIf(process.platform === "win32").each(["absolute", "relative", "PATH"])(
         working_directory: root,
         environment: { PATH: "alias/.." },
       }),
+      process.env,
+      process.platform,
     );
     expect(await realpath(executable)).toBe(join(intended, "probe"));
     expect(execFileSync(executable, { encoding: "utf8", timeout: 2000 })).toBe(
@@ -388,7 +366,11 @@ it.skipIf(process.platform === "win32")(
       executable: "sh",
       working_directory: root,
     });
-    const unset = await resolveProcessScenarioRuntimePaths(scenario, {});
+    const unset = await resolveProcessScenarioRuntimePaths(
+      scenario,
+      {},
+      process.platform,
+    );
     expect(unset.executable).not.toBe(localShell);
     expect(
       execFileSync(unset.executable, ["-c", "printf system-shell"], {
@@ -401,18 +383,24 @@ it.skipIf(process.platform === "win32")(
       const selected = await resolveProcessScenarioRuntimePaths(
         { ...scenario, environment },
         { PATH: "/usr/bin:/bin" },
+        process.platform,
       );
       expect(selected.executable).toBe(localShell);
     }
-    const inheritedEmpty = await resolveProcessScenarioRuntimePaths(scenario, {
-      PATH: "",
-    });
+    const inheritedEmpty = await resolveProcessScenarioRuntimePaths(
+      scenario,
+      {
+        PATH: "",
+      },
+      process.platform,
+    );
     expect(inheritedEmpty.executable).toBe(localShell);
     await rm(localShell);
     await expect(
       resolveProcessScenarioRuntimePaths(
         { ...scenario, environment: { PATH: "" } },
         {},
+        process.platform,
       ),
     ).rejects.toBeInstanceOf(AnalysisInputError);
   },

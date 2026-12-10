@@ -1,9 +1,14 @@
 import { expect, it } from "vitest";
 import {
+  XML_ELEMENT_DEPTH_LIMIT,
   declaredDocumentType,
   isWellFormedXml,
   parseXmlDocument,
+  parseXmlDocumentWithinNodeLimit,
   xmlElementRanges,
+  xmlFirstChildTrimmedText,
+  xmlTrimmedAttribute,
+  xmlTrimmedDirectText,
 } from "./xmlDocument.js";
 
 it.each([
@@ -45,7 +50,7 @@ it.each([
     lineEndings: "preserve",
   });
   if (parsed.ok) throw new Error("Expected refusal");
-  expect(parsed.error.reason).toBe("malformed");
+  expect(parsed.error.kind).toBe("malformed");
   expect(parsed.error.cause).toBeDefined();
 });
 
@@ -67,7 +72,7 @@ it.each([
 ])("rejects namespace-invalid XML before DOM projection: %j", (source) => {
   expect(
     parseXmlDocument(source, { doctype: "reject", lineEndings: "preserve" }),
-  ).toMatchObject({ ok: false, error: { reason: "malformed" } });
+  ).toMatchObject({ ok: false, error: { kind: "malformed" } });
 });
 
 it.each([
@@ -95,7 +100,109 @@ it("applies the consumer's explicit DTD policy", () => {
     { doctype: "reject", lineEndings: "preserve" },
   );
   if (parsed.ok) throw new Error("Expected unsupported DTD");
-  expect(parsed.error.reason).toBe("doctype");
+  expect(parsed.error.failure).toMatchObject({
+    kind: "unsupported",
+    field: "doctype",
+  });
+});
+
+it("trims attributes and joins only direct character data", () => {
+  const parsed = parseXmlDocument(
+    '<item id="  example  " blank=" ">  One <![CDATA[& two]]><nested>ignored</nested><!-- ignored --> three  </item>',
+    { doctype: "reject", lineEndings: "preserve" },
+  );
+  if (!parsed.ok) throw parsed.error;
+  const item = parsed.value.documentElement!;
+  expect(xmlTrimmedAttribute(item, "id")).toBe("example");
+  expect(xmlTrimmedAttribute(item, "blank")).toBeNull();
+  expect(xmlTrimmedAttribute(item, "missing")).toBeNull();
+  expect(xmlTrimmedDirectText(item)).toBe("One & two three");
+});
+
+it("trims subtree text from the first named child", () => {
+  const parsed = parseXmlDocument(
+    '<root xmlns:p="urn:example"><blank> </blank><blank>later</blank><p:item>one <part>two</part><![CDATA[ three ]]></p:item><zero> 0 </zero></root>',
+    { doctype: "reject", lineEndings: "preserve" },
+  );
+  if (!parsed.ok) throw parsed.error;
+  const root = parsed.value.documentElement!;
+  expect(
+    ["missing", "blank", "item", "zero"].map((name) =>
+      xmlFirstChildTrimmedText(root, name),
+    ),
+  ).toEqual([null, null, "one two three", "0"]);
+});
+
+it("refuses element depth at the syntax check", () => {
+  const source =
+    "<e>".repeat(XML_ELEMENT_DEPTH_LIMIT + 1) +
+    "</e>".repeat(XML_ELEMENT_DEPTH_LIMIT + 1);
+  const parsed = parseXmlDocument(source, {
+    doctype: "reject",
+    lineEndings: "preserve",
+  });
+  expect(parsed.ok).toBe(false);
+  if (parsed.ok) return;
+  expect(parsed.error.failure).toMatchObject({
+    kind: "limit",
+    format: "xml",
+    limit: {
+      name: "xml-element-depth",
+      maximum: XML_ELEMENT_DEPTH_LIMIT,
+      required: XML_ELEMENT_DEPTH_LIMIT + 1,
+    },
+  });
+});
+
+it("counts projected XML nodes before creating their DOM", () => {
+  const source =
+    '<root role="read"><!-- label --><![CDATA[one]]><?note kept?><child/>two</root>';
+  expect(
+    parseXmlDocumentWithinNodeLimit(source, {
+      maximumNodes: 6,
+      lineEndings: "normalize",
+    }),
+  ).toEqual({
+    ok: false,
+    error: { kind: "node-limit", maximum: 6, required: 7 },
+  });
+  const admitted = parseXmlDocumentWithinNodeLimit(source, {
+    maximumNodes: 7,
+    lineEndings: "normalize",
+  });
+  if (!admitted.ok) throw admitted.error;
+  expect(admitted.value.documentElement?.getAttribute("role")).toBe("read");
+  expect(admitted.value.documentElement?.textContent).toBe("onetwo");
+});
+
+it("keeps the node ceiling and an observed DOCTYPE distinct", () => {
+  expect(
+    parseXmlDocumentWithinNodeLimit(
+      "<!DOCTYPE root><root><first/><second/></root>",
+      {
+        maximumNodes: 2,
+        lineEndings: "normalize",
+      },
+    ),
+  ).toEqual({
+    ok: false,
+    error: { kind: "node-limit", maximum: 2, required: 3 },
+  });
+  expect(
+    parseXmlDocumentWithinNodeLimit("<!DOCTYPE root><root><broken></root>", {
+      maximumNodes: 8,
+      lineEndings: "normalize",
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: { failure: { kind: "unsupported", field: "doctype" } },
+  });
+  expect(
+    parseXmlDocumentWithinNodeLimit("<root><broken></root><!DOCTYPE root>", {
+      maximumNodes: 8,
+      lineEndings: "normalize",
+    }),
+  ).toMatchObject({ ok: false, error: { kind: "malformed" } });
 });
 
 it.each([
@@ -126,7 +233,10 @@ it.each([
         doctype: "external",
         lineEndings: "normalize",
       }),
-    ).toMatchObject({ ok: false, error: { reason: "internal-subset" } });
+    ).toMatchObject({
+      ok: false,
+      error: { failure: { kind: "unsupported", field: "internal-subset" } },
+    });
   },
 );
 
@@ -235,7 +345,9 @@ it("gives the source range of each picked element, the outermost, through line b
 });
 
 it("selects sibling outermost matches after a deeply nested nonmatching branch", () => {
-  const source = `<root>${"<n>".repeat(4000)}${"</n>".repeat(4000)}<x><x/></x><x/></root>`;
+  // The nonmatching branch sits on the syntax ceiling. A deeper document is the depth limit.
+  const nested = XML_ELEMENT_DEPTH_LIMIT - 1;
+  const source = `<root>${"<n>".repeat(nested)}${"</n>".repeat(nested)}<x><x/></x><x/></root>`;
   const ranges = xmlElementRanges(source, ({ local }) => local === "x", {
     doctype: "reject",
   });

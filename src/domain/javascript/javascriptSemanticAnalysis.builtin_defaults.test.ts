@@ -58,6 +58,143 @@ it.each([
   expect(ir.configurationOperations.map(({ key }) => key)).toEqual(["MODE"]);
 });
 
+const noConfigurationKeys = (source: string, why: string) => ({
+  source,
+  keys: [],
+  why,
+});
+
+const onlyKeptConfigurationKey = (source: string, why: string) => ({
+  source,
+  keys: ["kept"],
+  why,
+});
+
+// Whether `process` still names the original global process object uses
+// activation timing, like the require loader. Each row states why the
+// replacement is proven to run after the read or write, or why it may not.
+it.each([
+  onlyKeptConfigurationKey(
+    `const value = process.env.kept; for (const x of [1]) process = other;`,
+    "the loop is a later top-level statement, so it starts only after the read",
+  ),
+  onlyKeptConfigurationKey(
+    `const value = process.env.kept; for (const x of []) process = other;`,
+    "an empty array literal with unchanged array iteration never runs the body",
+  ),
+  onlyKeptConfigurationKey(
+    `process = wrap(process.env.kept);`,
+    "the right-hand side is evaluated before the assignment stores its value",
+  ),
+  noConfigurationKeys(
+    `process.env = {}; for (const x of [1]) process = other; const proc = require('process'); const mode = proc.env.wrong;`,
+    "the env write runs before the loop, so it reaches the original object",
+  ),
+  noConfigurationKeys(
+    `globalThis.process.env = {}; for (const x of [1]) globalThis.process = other; const proc = require('process'); const mode = proc.env.wrong;`,
+    "a qualified write before the loop reaches the original object",
+  ),
+  noConfigurationKeys(
+    `Array.prototype[Symbol.iterator] = gen; const value = process.env.maybe; for (const x of []) process = other;`,
+    "a replaced array iterator can yield from an empty literal",
+  ),
+  noConfigurationKeys(
+    `for (const x of [1]) process = other; const value = process.env.wrong;`,
+    "the loop body runs before the read",
+  ),
+  noConfigurationKeys(
+    `class Box { value = process.env.wrong; } for (const x of [1]) process = other; new Box();`,
+    "an instance field runs on construction, after the loop",
+  ),
+  noConfigurationKeys(
+    `process = class { value = process.env.wrong; }; new process();`,
+    "a field of the replacement class runs on construction, after the replacement",
+  ),
+])(
+  "orders process replacement by activation: $source ($why)",
+  ({ source, keys }) => {
+    expect(
+      analyzeCommonJsSemanticFixture(source).configurationOperations.map(
+        ({ key }) => key,
+      ),
+    ).toEqual(keys);
+  },
+);
+
+// A write through `process` reaches the original object unless a replacement
+// is proven to run before it. A replacement that may run first is not enough.
+it.each([
+  noConfigurationKeys(
+    `process.env = {}; while (ready) process = other;`,
+    "the loop body may never run, and runs only after the write",
+  ),
+  noConfigurationKeys(
+    `if (ready) process = other; process.env = {};`,
+    "the replacement may be skipped, so the write may reach the original",
+  ),
+  noConfigurationKeys(
+    `process.env = {}; if (ready) process = other;`,
+    "the write runs before the replacement",
+  ),
+  noConfigurationKeys(
+    `if (ready) globalThis.process = other; globalThis.process.env = {};`,
+    "a skipped qualified replacement leaves the original in place",
+  ),
+  noConfigurationKeys(
+    `function swap() { process = other; } swap(); process.env = {};`,
+    "a replacement inside a function body is not proven to run",
+  ),
+  noConfigurationKeys(
+    `function write() { process.env = {}; } write(); process = other;`,
+    "the write runs in a call made before the replacement",
+  ),
+  noConfigurationKeys(
+    `process = other; process.env = {};`,
+    "the replacement may be the original object itself",
+  ),
+  noConfigurationKeys(
+    `if (ready) process = other; patch(process);`,
+    "an escape that may reach the original is kept like a write",
+  ),
+  noConfigurationKeys(
+    `if (ready) globalThis.process = other; patch(globalThis.process);`,
+    "a qualified escape that may reach the original is kept",
+  ),
+  noConfigurationKeys(
+    `if (ready) process = other; process.env.kept = "";`,
+    "a nested write that may reach the original is kept",
+  ),
+  onlyKeptConfigurationKey(
+    `process = {}; patch(process);`,
+    "a fresh replacement always runs before the escape",
+  ),
+  onlyKeptConfigurationKey(
+    `process = {}; process.env = {};`,
+    "a fresh object always replaces the original before the write",
+  ),
+  onlyKeptConfigurationKey(
+    `globalThis.process = {}; process.env = {};`,
+    "a fresh qualified replacement always runs before the write",
+  ),
+  noConfigurationKeys(
+    `const original = process; process = {}; if (ready) process = original; process.env = {};`,
+    "a later conditional write may restore the original before the write",
+  ),
+  noConfigurationKeys(
+    `const host = ready ? globalThis : {}; host.process = {}; process.env = {};`,
+    "a write through a possible alias of the global object may not replace process",
+  ),
+])(
+  "attributes process writes that may reach the original: $source ($why)",
+  ({ source, keys }) => {
+    expect(
+      analyzeCommonJsSemanticFixture(
+        `${source} const proc = require('process'); const mode = proc.env.kept;`,
+      ).configurationOperations.map(({ key }) => key),
+    ).toEqual(keys);
+  },
+);
+
 it("preserves exports captured before a later loader overwrite", () => {
   const ir = analyzeCommonJsSemanticFixture(`
     const fs=require('node:fs'); fs.readFileSync('before');
@@ -734,5 +871,129 @@ it.each([
   (source) => {
     const ir = analyzeCommonJsSemanticFixture(source);
     expect(ir.configurationOperations).toEqual([]);
+  },
+);
+
+// A directly invoked source function receives its arguments through its
+// parameters, whose effects are indexed like any other source effect. Each
+// row states why `fs.readFileSync` is or is not still the original method.
+it.each([
+  onlyKeptConfigurationKey(
+    `(function(p){})(fs);`,
+    "the body never uses the argument",
+  ),
+  onlyKeptConfigurationKey(
+    `(function(p){ p.readFileSync = custom })({}, fs);`,
+    "no parameter binds the second argument and the body never reads arguments",
+  ),
+  onlyKeptConfigurationKey(
+    `(function(p, p){ p.readFileSync = custom })(fs, other);`,
+    "the later duplicate parameter binds the other argument",
+  ),
+  noConfigurationKeys(
+    `(function(p){ p.readFileSync = custom })(fs);`,
+    "a write through the parameter reaches the argument",
+  ),
+  noConfigurationKeys(
+    `(function(p){ var q = p; q.readFileSync = custom })(fs);`,
+    "a local alias of the parameter reaches the argument",
+  ),
+  noConfigurationKeys(
+    `(function(p){ later(() => { p.readFileSync = custom }) })(fs);`,
+    "a closure over the parameter reaches the argument",
+  ),
+  noConfigurationKeys(
+    `(function(p){ return p })(fs).readFileSync = custom;`,
+    "the returned parameter is the argument",
+  ),
+  noConfigurationKeys(
+    `(function(p){ patch(p) })(fs);`,
+    "the parameter escapes to unknown code",
+  ),
+  noConfigurationKeys(
+    `(function(p){ store.v = p })(fs);`,
+    "the parameter is stored in an unknown object",
+  ),
+  noConfigurationKeys(
+    `(function(p){ arguments[0].readFileSync = custom })(fs);`,
+    "the arguments object reaches the argument",
+  ),
+  noConfigurationKeys(
+    `(function(...r){ r[0].readFileSync = custom })(fs);`,
+    "a rest parameter is a new array holding the argument",
+  ),
+  noConfigurationKeys(
+    `(function(p){ eval(src) })(fs);`,
+    "direct eval may reach the parameter",
+  ),
+  noConfigurationKeys(
+    `const box = {fs}; (function(b){ b.fs.readFileSync = custom })(box);`,
+    "a write below the parameter reaches the argument's child",
+  ),
+  noConfigurationKeys(
+    `unknown(fs);`,
+    "an unknown callee still receives an escape",
+  ),
+  noConfigurationKeys(
+    `(function(get){ patch(get()) })(() => fs);`,
+    "a callable argument's result reaches the parameter's callers",
+  ),
+  noConfigurationKeys(
+    `(function(get){ get().readFileSync = custom })(() => fs);`,
+    "a write through a callable argument's result reaches its value",
+  ),
+  noConfigurationKeys(
+    `(function f(p){ patch(f["arguments"][0]) })(fs);`,
+    "a sloppy function's arguments property reaches the argument",
+  ),
+  noConfigurationKeys(
+    `(function f(p){ patch(f.arguments[0]) })(fs);`,
+    "a sloppy function's arguments property reaches the argument",
+  ),
+  noConfigurationKeys(
+    `function g(){ patch(g.caller.arguments[0]) } (function(p){ g() })(fs);`,
+    "a called sloppy function reaches its caller's arguments",
+  ),
+  onlyKeptConfigurationKey(
+    `function g(){ patch(g.caller) } (function(p){ "use strict"; g() })(fs);`,
+    "a strict function exposes no arguments property",
+  ),
+  noConfigurationKeys(
+    `try { (function(p){ throw p })(fs); } catch (e) { patch(e) }`,
+    "a value thrown out of the callee reaches its caller's handler",
+  ),
+  noConfigurationKeys(
+    `try { (function(){ throw fs })(); } catch (e) { patch(e) }`,
+    "a captured value thrown out of a function reaches the caller's handler",
+  ),
+])(
+  "tracks direct invocation arguments through parameters: $source ($why)",
+  ({ source, keys }) => {
+    expect(
+      analyzeCommonJsSemanticFixture(
+        `const fs=require('fs'); ${source} fs.readFileSync('kept');`,
+      ).configurationOperations.map(({ key }) => key),
+    ).toEqual(keys);
+  },
+);
+
+it("treats a value thrown uncaught at the top level as reaching host handlers", () => {
+  // `process.on("uncaughtException", ...)` may change the thrown module
+  // before the timer callback reads it.
+  expect(
+    analyzeCommonJsSemanticFixture(
+      `const fs=require('fs'); setTimeout(() => fs.readFileSync('later')); throw fs;`,
+    ).configurationOperations.map(({ key }) => key),
+  ).toEqual([]);
+});
+
+it.each(["constructor", "toString"])(
+  "analyzes a module named like an Object.prototype key: %s",
+  (specifier) => {
+    expect(
+      analyzeCommonJsSemanticFixture(
+        `const m=require("${specifier}"); m.has("x");`,
+      ).configurationOperations,
+    ).toEqual([]);
   },
 );

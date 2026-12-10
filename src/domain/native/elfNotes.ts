@@ -1,7 +1,15 @@
 import { z } from "zod";
+import { parameterBudgetSchema } from "../parameterBudget.js";
 
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
+import { jsonObjectSchema } from "../jsonValue.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import {
+  DEFAULT_ELF_READ_FILE_BYTES,
+  MINIMUM_ELF_READ_FILE_BYTES,
+  type ElfReadBudgets,
+} from "./elfReadBudgets.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 const range = z.strictObject({ offset: uint, bytes: uint });
@@ -10,6 +18,29 @@ const range = z.strictObject({ offset: uint, bytes: uint });
 export const MAX_INSPECT_ELF_NOTE_FILE_BYTES = 536870912;
 /** Hard ceiling on decoded note entries across every declared table. */
 export const MAX_INSPECT_ELF_NOTE_ENTRIES = 256;
+/**
+ * Default note entry budget. Distribution glibc builds carry dozens of
+ * SystemTap `.note.stapsdt` probes. Ubuntu 26.04's libc.so.6 has 82 distinct
+ * notes, examined as 85 entries because its allocated notes appear in both the
+ * program and section tables; the default admits that with room to spare.
+ */
+export const DEFAULT_INSPECT_ELF_NOTE_ENTRIES = 128;
+
+/** The per-call budgets `inspect_elf_notes` accepts, shared by its schema and refusals. */
+export const ELF_NOTES_READ_BUDGETS: ElfReadBudgets = {
+  max_file_bytes: {
+    unit: "bytes",
+    minimum: MINIMUM_ELF_READ_FILE_BYTES,
+    maximum: MAX_INSPECT_ELF_NOTE_FILE_BYTES,
+    default_value: DEFAULT_ELF_READ_FILE_BYTES,
+  },
+  max_entries: {
+    unit: "count",
+    minimum: 1,
+    maximum: MAX_INSPECT_ELF_NOTE_ENTRIES,
+    default_value: DEFAULT_INSPECT_ELF_NOTE_ENTRIES,
+  },
+};
 
 export const ELF_NOTE_TYPE_NAMES = [
   "gnu_abi_tag",
@@ -22,6 +53,8 @@ export const ELF_NOTE_TYPE_NAMES = [
   "core_siginfo",
   "core_auxv",
   "android_ident",
+  "fdo_packaging_metadata",
+  "fdo_dlopen_metadata",
   "unknown",
 ] as const;
 export type ElfNoteTypeName = (typeof ELF_NOTE_TYPE_NAMES)[number];
@@ -52,64 +85,62 @@ export const elfObjectTypeName = (type: number): ElfObjectTypeName => {
 };
 
 /** Map GNU n_type when the owner is GNU; other owners stay unknown. */
-export const gnuNoteTypeName = (type: number): ElfNoteTypeName => {
-  switch (type) {
-    case 1:
-      return "gnu_abi_tag";
-    case 2:
-      return "gnu_hwcap";
-    case 3:
-      return "gnu_build_id";
-    case 4:
-      return "gnu_gold_version";
-    case 5:
-      return "gnu_property";
-    default:
-      return "unknown";
-  }
-};
+const GNU_NOTE_TYPES = new Map<number, ElfNoteTypeName>([
+  [1, "gnu_abi_tag"],
+  [2, "gnu_hwcap"],
+  [3, "gnu_build_id"],
+  [4, "gnu_gold_version"],
+  [5, "gnu_property"],
+]);
 
 /** Map CORE n_type when the owner is CORE; other types stay unknown. */
-export const coreNoteTypeName = (type: number): ElfNoteTypeName => {
-  switch (type) {
-    case 3:
-      return "core_prpsinfo";
-    case 6:
-      return "core_auxv";
-    case 0x46494c45:
-      return "core_file";
-    case 0x53494749:
-      return "core_siginfo";
+const CORE_NOTE_TYPES = new Map<number, ElfNoteTypeName>([
+  [3, "core_prpsinfo"],
+  [6, "core_auxv"],
+  [0x46494c45, "core_file"],
+  [0x53494749, "core_siginfo"],
+]);
+
+/** UAPI package metadata for executable files (`.note.package`). */
+export const FDO_PACKAGING_METADATA = 0xcafe1a7e;
+/** UAPI ELF dlopen metadata (`.note.dlopen`). */
+export const FDO_DLOPEN_METADATA = 0x407c0c0a;
+
+/** Interpret n_type in its owner namespace and eligible ABI profile. */
+export const elfNoteTypeName = (
+  owner: string,
+  type: number,
+  linuxCore: boolean,
+): ElfNoteTypeName => {
+  switch (owner) {
+    case "GNU":
+      return GNU_NOTE_TYPES.get(type) ?? "unknown";
+    case "CORE":
+      return linuxCore ? (CORE_NOTE_TYPES.get(type) ?? "unknown") : "unknown";
+    case "Android":
+      return type === 1 ? "android_ident" : "unknown";
+    case "FDO":
+      if (type === FDO_PACKAGING_METADATA) return "fdo_packaging_metadata";
+      if (type === FDO_DLOPEN_METADATA) return "fdo_dlopen_metadata";
+      return "unknown";
     default:
       return "unknown";
   }
 };
-
-/** Map Android n_type when the owner is Android; other types stay unknown. */
-export const androidNoteTypeName = (type: number): ElfNoteTypeName =>
-  type === 1 ? "android_ident" : "unknown";
 
 /** Complete bounded inspection of ELF PT_NOTE and SHT_NOTE tables. */
 export const inspectElfNotesInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to an ELF image",
   ),
-  max_file_bytes: z
-    .number()
-    .int()
-    .min(64)
-    .max(MAX_INSPECT_ELF_NOTE_FILE_BYTES)
-    .default(67108864)
-    .describe("Maximum stable artifact bytes to read (default 64 MiB)"),
-  max_entries: z
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_INSPECT_ELF_NOTE_ENTRIES)
-    .default(32)
-    .describe(
-      "Maximum note entries to examine across every table; exceeding the budget fails without partial success",
-    ),
+  max_file_bytes: parameterBudgetSchema(
+    ELF_NOTES_READ_BUDGETS.max_file_bytes,
+  ).describe("Maximum stable artifact bytes to read (default 64 MiB)"),
+  max_entries: parameterBudgetSchema(
+    ELF_NOTES_READ_BUDGETS.max_entries,
+  ).describe(
+    "Maximum note entries to examine across every table; exceeding the budget fails without partial success",
+  ),
 });
 
 const gnuAbiTagSchema = z.strictObject({
@@ -171,6 +202,16 @@ const androidIdentSchema = z.strictObject({
   ndk_build_number: z.string().nullable(),
 });
 
+const fdoNoteSchema = z.union([
+  z.strictObject({
+    metadata: z.union([jsonObjectSchema, z.array(jsonObjectSchema)]),
+    issue: z.null(),
+  }),
+  z.strictObject({ metadata: z.null(), issue: z.string() }),
+]);
+
+export type FdoNote = z.infer<typeof fdoNoteSchema>;
+
 const noteEntrySchema = z.strictObject({
   index: uint,
   table_kind: z.enum(["program", "section"]),
@@ -203,15 +244,12 @@ const noteEntrySchema = z.strictObject({
     .nullable(),
   core: coreNoteSchema.nullable(),
   android: androidIdentSchema.nullable(),
+  fdo: fdoNoteSchema.nullable(),
 });
 
 /** Observed ELF note tables; absence is an empty list, not proof notes never existed. */
 export const elfNotesSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf32", "elf64"]),
   byte_order: z.enum(["little", "big"]),
   machine: uint,

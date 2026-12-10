@@ -1,14 +1,19 @@
-import { join } from "node:path";
+import { posix } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { runSetup } from "./Setup.js";
+import { manualRegistrationRemediation } from "./SupportedClients.js";
+import { supportedClientRegistrationProfile } from "../../tests/fixtures/clientRegistrationProfile.js";
 import type { SetupProgressEvent } from "./SetupTypes.js";
-import { FakeSetupHost, options } from "./Setup.fixture.js";
+import {
+  createSupportedUbuntu,
+  FakeSetupHost,
+  options,
+} from "./Setup.fixture.js";
 import { SetupSkillInstallError } from "./SetupSkill.js";
 import { err, ok } from "../domain/result.js";
 import { HopperReleaseError } from "./HopperReleaseFeed.js";
-import { supportedClientRegistrationProfile } from "./SupportedClients.js";
 
 const linkedSkillFailure = () =>
   new SetupSkillInstallError({
@@ -34,12 +39,7 @@ describe("Linux publisher cache approval", () => {
               ),
             ),
       });
-      host.distribution = {
-        id: "ubuntu",
-        versionId: "24.04",
-        packageFamily: "deb",
-        hopperSetupSupported: true,
-      };
+      host.distribution = createSupportedUbuntu();
       const result = await runSetup(options(false, true), host);
       if (valid)
         expect(
@@ -152,7 +152,7 @@ describe("selected skill admission", () => {
       ).toEqual([
         {
           id: "install_skill",
-          target: join(
+          target: posix.join(
             "/fixture/home",
             ".agents",
             "skills",
@@ -167,14 +167,48 @@ describe("selected skill admission", () => {
     },
   );
 
+  it("preselects detected agents that REA can connect", async () => {
+    const host = new FakeSetupHost();
+    host.hopper = "/Applications/Hopper";
+    host.clients = [
+      {
+        name: "codex",
+        registrationProfile: supportedClientRegistrationProfile("codex"),
+        configPath: "/codex.toml",
+        format: "toml",
+      },
+      {
+        name: "claude_desktop",
+        registrationProfile:
+          supportedClientRegistrationProfile("claude_desktop"),
+        configPath: "/claude_desktop.json",
+        configPathError: "Register REA manually.",
+      },
+    ];
+    host.availableClients = [
+      ...host.clients,
+      {
+        name: "cursor",
+        registrationProfile: supportedClientRegistrationProfile("cursor"),
+        configPath: "/cursor.json",
+      },
+    ];
+    let preselected: readonly string[] | undefined;
+    await runSetup(
+      { ...options(false), structured: false },
+      host,
+      async (_actions, context) => {
+        if (context?.stage === "select")
+          preselected = context.selectedClientIds;
+        return { approved: false, selectedActionIds: [], cancelled: true };
+      },
+    );
+    expect(preselected).toEqual(["codex"]);
+  });
+
   it("rechecks directory admission after approval before changing clients or Hopper", async () => {
     const host = new FakeSetupHost("linux");
-    host.distribution = {
-      id: "ubuntu",
-      versionId: "24.04",
-      packageFamily: "deb",
-      hopperSetupSupported: true,
-    };
+    host.distribution = createSupportedUbuntu();
     host.clients = [
       {
         name: "claude_code",
@@ -229,8 +263,49 @@ describe("skill plan destinations", () => {
         .filter(({ kind }) => kind === "install_skill")
         .map(({ target }) => target),
     ).toEqual([
-      join("/fixture/home", ".claude", "skills", "reverse-engineer-anything"),
+      posix.join(
+        "/fixture/home",
+        ".claude",
+        "skills",
+        "reverse-engineer-anything",
+      ),
     ]);
+  });
+
+  it("asks to quit a client that rewrites its file before approval", async () => {
+    const host = new FakeSetupHost();
+    host.clients = [
+      {
+        name: "claude_desktop",
+        displayName: "Claude Desktop",
+        registrationProfile:
+          supportedClientRegistrationProfile("claude_desktop"),
+        configPath: "/claude_desktop_config.json",
+        quitBeforeSetup: true,
+      },
+      {
+        name: "codex",
+        registrationProfile: supportedClientRegistrationProfile("codex"),
+        configPath: "/codex.toml",
+        format: "toml",
+      },
+    ];
+
+    const result = await runSetup(
+      { ...options(false), clientIds: ["claude_desktop", "codex"] },
+      host,
+    );
+
+    const prerequisites = Object.fromEntries(
+      result.plannedActions
+        .filter(({ kind }) => kind === "configure_client")
+        .map(({ id, prerequisite }) => [id, prerequisite]),
+    );
+    expect(prerequisites).toEqual({
+      "configure_client:claude_desktop":
+        "Quit Claude Desktop fully before you approve (closing its window isn't enough), then start it again after setup.",
+      "configure_client:codex": undefined,
+    });
   });
 
   it("plans both shared and personal skill roots for mixed clients", async () => {
@@ -259,8 +334,18 @@ describe("skill plan destinations", () => {
         .filter(({ kind }) => kind === "install_skill")
         .map(({ target }) => target),
     ).toEqual([
-      join("/fixture/home", ".agents", "skills", "reverse-engineer-anything"),
-      join("/fixture/home", ".claude", "skills", "reverse-engineer-anything"),
+      posix.join(
+        "/fixture/home",
+        ".agents",
+        "skills",
+        "reverse-engineer-anything",
+      ),
+      posix.join(
+        "/fixture/home",
+        ".claude",
+        "skills",
+        "reverse-engineer-anything",
+      ),
     ]);
   });
 });
@@ -521,12 +606,7 @@ describe("setup plan application", () => {
 
   it("reports ready after an accepted Linux plan installs healthy Hopper", async () => {
     const host = new FakeSetupHost("linux");
-    host.distribution = {
-      id: "ubuntu",
-      versionId: "24.04",
-      packageFamily: "deb",
-      hopperSetupSupported: true,
-    };
+    host.distribution = createSupportedUbuntu();
     const result = await runSetup(
       { ...options(false), structured: false },
       host,
@@ -627,12 +707,7 @@ describe("explicit setup authorization and dry runs", () => {
 
   it("installs Hopper when unattended authorization is explicit", async () => {
     const host = new FakeSetupHost("linux");
-    host.distribution = {
-      id: "ubuntu",
-      versionId: "24.04",
-      packageFamily: "deb",
-      hopperSetupSupported: true,
-    };
+    host.distribution = createSupportedUbuntu();
     const result = await runSetup(options(true, true), host);
     expect(result.appliedActions).toEqual(["installed_hopper"]);
     expect(host.hopperInstalls).toBe(1);
@@ -731,12 +806,7 @@ describe("setup workflow lifecycle and provider planning", () => {
 
   it("plans and propagates BYO Ghidra without installing software", async () => {
     const host = new FakeSetupHost("linux");
-    host.distribution = {
-      id: "ubuntu",
-      versionId: "24.04",
-      packageFamily: "deb",
-      hopperSetupSupported: true,
-    };
+    host.distribution = createSupportedUbuntu();
     host.ghidra = "/opt/ghidra_12.1.4_PUBLIC";
     host.javaHome = "/usr/lib/jvm/jdk-21";
     host.doctorHealthy = true;
@@ -867,4 +937,42 @@ it("records verified skill installation while its staging cleanup remains incomp
     appliedActions: ["installed_skill"],
   });
   expect(result.remediation).toContain("close failed");
+});
+
+describe("manual registration approval", () => {
+  it.each([true, false])(
+    "discloses manual registration before any write (apply: %s)",
+    async (approved) => {
+      const host = new FakeSetupHost();
+      host.hopper = "/fixture/Hopper";
+      host.doctorHealthy = true;
+      host.clients = [
+        {
+          name: "grok_bot",
+          displayName: "Grok Bot",
+          registrationProfile: supportedClientRegistrationProfile("grok_bot"),
+          configPath: "/home/user/.grokbot",
+          format: "unsupported",
+        },
+      ];
+      const result = await runSetup(
+        { ...options(false), clientIds: ["grok_bot"], structured: false },
+        host,
+        async (actions, context) => {
+          expect(context?.stage).toBe("confirm");
+          expect(context).toHaveProperty(
+            "remediation",
+            manualRegistrationRemediation("grok_bot"),
+          );
+          expect(actions.map(({ kind }) => kind)).toEqual(["install_skill"]);
+          expect(host.skillInstalls).toBe(0);
+          expect(host.configurations).toBe(0);
+          return approved;
+        },
+      );
+      expect(result.status).toBe(approved ? "needs_human" : "cancelled");
+      expect(host.skillInstalls).toBe(approved ? 1 : 0);
+      expect(host.configurations).toBe(0);
+    },
+  );
 });

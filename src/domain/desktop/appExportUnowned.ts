@@ -1,3 +1,5 @@
+import { boundedList, describeBoundedList } from "../boundedList.js";
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import {
   STATE_PATH_INPUTS,
   STATE_PATH_INPUTS_MARKDOWN,
@@ -10,7 +12,7 @@ import {
   runtimeFile,
   type RuntimeFileKind,
 } from "./runtimeFiles.js";
-import { stateDirectoryOf } from "./stateRoles.js";
+import { relativeHomePath, stateDirectoryOf } from "./stateRoles.js";
 
 /** The most paths a limitation or README line names before counting the rest. */
 const MAX_LISTED = 8;
@@ -25,14 +27,6 @@ const SHARED_PARENTS = [
 ];
 
 const folderOf = (path: string) => path.split("/").slice(0, -1).join("/");
-
-/** The folders a home path lies in, outermost first: `a` and `a/b` for `a/b/c`. */
-const ancestorsOf = (path: string): readonly string[] => {
-  const ancestors: string[] = [];
-  for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1))
-    ancestors.push(path.slice(0, at));
-  return ancestors;
-};
 
 /**
  * A home file's top state folder: its folder in a shared folder, such as
@@ -66,11 +60,11 @@ export const unownedChangedFolders = (
   const ownedPaths = new Set(owned);
   // The owned paths and every folder holding one.
   const holdingOwned = new Set(
-    owned.flatMap((path) => [path, ...ancestorsOf(path)]),
+    owned.flatMap((path) => [path, ...slashPrefixes(path)]),
   );
   const isOwned = (home: string) =>
     ownedPaths.has(home) ||
-    ancestorsOf(home).some((folder) => ownedPaths.has(folder));
+    slashPrefixes(home).some((folder) => ownedPaths.has(folder));
   const folders = new Set<string>();
   for (const [home, path] of files) {
     if (
@@ -88,7 +82,7 @@ export const unownedChangedFolders = (
   }
   return [...folders]
     .filter(
-      (folder) => !ancestorsOf(folder).some((other) => folders.has(other)),
+      (folder) => !slashPrefixes(folder).some((other) => folders.has(other)),
     )
     .sort();
 };
@@ -163,32 +157,17 @@ export const runtimeSeeds = (
 };
 
 /** Names as a list, the first eight named and the rest counted. */
-export const counted = (names: readonly string[]): string => {
-  const named = names.slice(0, MAX_LISTED).join(", ");
-  const rest = names.length - MAX_LISTED;
-  return rest > 0 ? `${named}, and ${String(rest)} more` : named;
-};
+export const counted = (names: readonly string[]): string =>
+  describeBoundedList(boundedList(names, MAX_LISTED), ", ");
 
 /** Home paths as a list, the first eight named and the rest counted. */
 const listed = (paths: readonly string[], markdown: boolean): string =>
   counted(paths.map((path) => (markdown ? `\`~/${path}\`` : `~/${path}`)));
 
-/** An absolute path relative to the home: empty for the home itself, undefined outside it. */
-const underHome = (path: string, home: string): string | undefined =>
-  path === home
-    ? ""
-    : path.startsWith(`${home}/`)
-      ? path.slice(home.length + 1)
-      : undefined;
-
 /** An absolute path as a limitation spells it: `~` and `~/<path>` in the home, else as it is. */
 const fromHome = (path: string, home: string): string => {
-  const relative = underHome(path, home);
-  return relative === undefined
-    ? path
-    : relative === ""
-      ? "~"
-      : `~/${relative}`;
+  const relative = path === home ? "" : relativeHomePath(path, home);
+  return relative === null ? path : relative === "" ? "~" : `~/${relative}`;
 };
 
 /**
@@ -209,14 +188,12 @@ export const unretainedOpenedDirectories = (
     readonly stateDirectories: readonly string[];
   },
 ): readonly string[] => {
-  const homeRelative = (path: string) =>
-    path.startsWith(`${home}/`) ? path.slice(home.length + 1) : undefined;
   const relativeStates = stateDirectories
-    .map(homeRelative)
-    .filter((path): path is string => path !== undefined);
+    .map((path) => relativeHomePath(path, home))
+    .filter((path): path is string => path !== null);
   const isLock = (path: string) => {
-    const relative = homeRelative(path);
-    return relative !== undefined && isLockFile(relative, relativeStates);
+    const relative = relativeHomePath(path, home);
+    return relative !== null && isLockFile(relative, relativeStates);
   };
   return [
     ...new Set(
@@ -279,7 +256,14 @@ export const unreadDconfLimitation = (
     return version?.present === true &&
       version.checkpoint_index > 0 &&
       version.view_error !== null
-      ? [{ home, error: version.view_error }]
+      ? [
+          {
+            home,
+            error: version.view_error,
+            kind: version.view_failure?.kind,
+            retained: version.sha256 !== null,
+          },
+        ]
       : [];
   });
   if (unread.length === 0) return undefined;
@@ -288,7 +272,21 @@ export const unreadDconfLimitation = (
     false,
   );
   const errors = [...new Set(unread.map(({ error }) => error))].join("; ");
-  return `${names} changed by the seed checkpoint but could not be read (${errors}), so the app's settings stored in dconf, if any, are not seeded. Export where dconf-cli is installed, or with REA_DCONF_COMMAND naming dconf; a build computer installs it, so capture again on a new one.`;
+  const recovery = new Set(
+    unread.map(({ kind, retained }) => {
+      if (!retained)
+        return "Capture again with the changed dconf database retained.";
+      switch (kind) {
+        case "descriptor-unavailable":
+          return "Export on Linux with readable /proc file descriptors to recover these settings.";
+        case "not-installed":
+          return "Export again where dconf-cli is installed, or with REA_DCONF_COMMAND naming dconf.";
+        default:
+          return "Review the reported dconf read failure before exporting again.";
+      }
+    }),
+  );
+  return `${names} changed by the seed checkpoint but could not be read (${errors}), so the app's settings stored in dconf, if any, are not seeded. ${[...recovery].join(" ")}`;
 };
 
 /** Files in the desktop Trash at the seed, which the state view never makes the app's, so the seed leaves them out. */

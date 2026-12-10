@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-
+import { groupByNonNullKey } from "../domain/appendToMapList.js";
 import type {
   JavaScriptRuntimeObservation,
   JavaScriptRuntimeTargetLocation,
@@ -14,6 +13,7 @@ import {
 } from "./JavaScriptRuntimeScope.js";
 import type { CaptureState, ScriptDraft } from "./V8InspectorProvider.js";
 import type { AuthorizedV8InspectorTarget } from "./V8InspectorEndpoint.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 
 type ExclusionReason = "unsupported_location";
 
@@ -81,14 +81,10 @@ export const finalizeInspectorCapture = async ({
     string,
     JavaScriptRuntimeObservation["scripts"]["items"][number]
   >();
-  const draftsByUrl = new Map<string, ScriptDraft[]>();
-  if (locationMode === "verify")
-    for (const draft of state.scripts) {
-      const drafts = draftsByUrl.get(draft.rawUrl) ?? [];
-      drafts.push(draft);
-      draftsByUrl.set(draft.rawUrl, drafts);
-    }
-  const groups = [...draftsByUrl];
+  const groups =
+    locationMode === "verify"
+      ? [...groupByNonNullKey(state.scripts, (draft) => draft.rawUrl)]
+      : [];
   const authorizedGroups: AuthorizedLocationGroup[] = new Array(groups.length);
   let nextGroup = 0;
   let stopScheduling = false;
@@ -258,7 +254,7 @@ const scriptFromDraft = (
     is_module: draft.isModule,
   });
   return {
-    script_key: `v8_script_${createHash("sha256").update(stable).digest("hex")}`,
+    script_key: `v8_script_${sha256Hex(stable)}`,
     location,
     ...(location.kind === "file" ? { reported_url: draft.rawUrl } : {}),
     execution_context_key: draft.executionContextKey,

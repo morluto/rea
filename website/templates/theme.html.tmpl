@@ -1,3 +1,15 @@
-<meta name="theme-color" content="#ffffff" />
-<!-- Apply the saved theme before styles load, to avoid a flash on navigation. -->
-<script src="${base}assets/theme.js"></script>
+<meta name="theme-color" content="#0b0e11" />
+<script>
+  (() => {
+    let theme;
+    try {
+      theme = localStorage.getItem("rea-theme");
+    } catch {}
+    // Dark unless the visitor picked light with the switch.
+    if (theme !== "light") theme = "dark";
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]').content =
+      theme === "dark" ? "#0b0e11" : "#ffffff";
+  })();
+</script>
+<script defer src="${base}assets/theme.js"></script>

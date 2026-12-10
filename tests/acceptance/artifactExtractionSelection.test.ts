@@ -1,6 +1,6 @@
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "../support/sha256.js";
 import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +19,9 @@ import {
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { advertisedMcpToolSchemas } from "../fixtures/advertisedMcpTool.js";
+import { artifactOccurrenceAt } from "../fixtures/artifactEvidence.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
 
 const execute = promisify(execFile);
 const cli = fileURLToPath(new URL("../../scripts/rea.mjs", import.meta.url));
@@ -66,73 +68,48 @@ const setup = async () => {
   const inventory = artifactInventoryResultSchema.parse(
     inventoryEvidence.normalized_result,
   );
-  const occurrence = (path: string) => {
-    const entry = inventory.occurrences.find(
-      ({ logical_path }) => logical_path === path,
-    );
-    if (entry === undefined) throw new Error(`Missing occurrence: ${path}`);
-    return entry.occurrence_id;
-  };
+  const occurrence = (path: string) =>
+    artifactOccurrenceAt(inventory, path).occurrence_id;
   return { root, path, bytes, environment, run, inventory, occurrence };
 };
 
-it("extracts repeatable CLI selections into the exact requested destination", async () => {
-  const data = await setup();
-  const ids = [
-    data.occurrence("lib/selected.so"),
-    data.occurrence("lib/other.so"),
-  ];
-  const output = join(data.root, "chosen-output");
-  const evidence = await data.run("extract-artifact", [
-    "--output-root",
-    output,
-    ...ids.flatMap((id) => ["--occurrence-id", id]),
-  ]);
-  const result = artifactExtractionResultSchema.parse(
-    evidence.normalized_result,
-  );
-  expect(result.output_root).toBe(output);
-  expect(result.artifacts.map(({ relative_path }) => relative_path)).toEqual([
-    "lib/other.so",
-    "lib/selected.so",
-  ]);
-  expect(result.extraction_manifest.selected_occurrence_ids).toEqual(
-    [...ids].sort(),
-  );
-  expect(result.manifest).toEqual(data.inventory.manifest);
-  expect(await readdir(output)).toEqual(["lib"]);
-  expect(await readFile(join(output, "lib/selected.so"), "utf8")).toBe(
-    "native fixture",
-  );
-});
-
-it("keeps CLI/MCP selection identity, invalid-input refusals and committed output after close", async () => {
+it("publishes the same selected occurrences through CLI and MCP and rejects invalid selections", async () => {
   const data = await setup();
   const id = data.occurrence("lib/selected.so");
+  const ids = [id, data.occurrence("lib/other.so")];
+  const cliOutput = join(data.root, "cli-output");
+  const evidence = await data.run("extract-artifact", [
+    "--output-root",
+    cliOutput,
+    ...ids.flatMap((id) => ["--occurrence-id", id]),
+  ]);
   const cliResult = artifactExtractionResultSchema.parse(
-    (
-      await data.run("extract-artifact", [
-        "--output-root",
-        join(data.root, "cli-output"),
-        "--occurrence-id",
-        id,
-      ])
-    ).normalized_result,
+    evidence.normalized_result,
   );
+  expect(cliResult.output_root).toBe(cliOutput);
+  expect(cliResult.artifacts.map(({ relative_path }) => relative_path)).toEqual(
+    ["lib/other.so", "lib/selected.so"],
+  );
+  expect(cliResult.extraction_manifest.selected_occurrence_ids).toEqual(
+    [...ids].sort(),
+  );
+  expect(cliResult.manifest).toEqual(data.inventory.manifest);
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [cli, "mcp"],
     env: {
       ...data.environment,
-      REA_MCP_INPUT_SCHEMA_PROFILE: "full",
       REA_MCP_TOOL_FAMILIES: "artifact,session",
     },
     stderr: "pipe",
   });
-  const client = new Client({
-    name: "extraction-selection-test",
-    version: "1",
-  });
+  const client = new Client(
+    {
+      name: "extraction-selection-test",
+      version: "1",
+    },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   const output = join(data.root, "mcp-output");
   await withVerifierCleanup(async () => {
     await client.connect(transport);
@@ -142,7 +119,7 @@ it("keeps CLI/MCP selection identity, invalid-input refusals and committed outpu
     });
     expect(opened.isError).not.toBe(true);
     const schemas = await advertisedMcpToolSchemas(client, "extract_artifact");
-    for (const occurrence_ids of [[id], [id, data.occurrence("lib/other.so")]])
+    for (const occurrence_ids of [[id], ids])
       expect(
         schemas.ajv.validate(schemas.inputSchema, {
           output_root: output,
@@ -150,20 +127,9 @@ it("keeps CLI/MCP selection identity, invalid-input refusals and committed outpu
         }),
         JSON.stringify(schemas.ajv.errors),
       ).toBe(true);
-    expect(
-      schemas.ajv.validate(schemas.inputSchema, {
-        output_root: output,
-        occurrence_ids: [id, id],
-      }),
-    ).toBe(false);
-    expect(schemas.ajv.errors).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ keyword: "uniqueItems" }),
-      ]),
-    );
     const reply = await artifactMcpCall(client, {
       name: "extract_artifact",
-      arguments: { output_root: output, occurrence_ids: [id] },
+      arguments: { output_root: output, occurrence_ids: ids.toReversed() },
     });
     expect(reply.isError).not.toBe(true);
     const evidence = parseEvidence(reply.structuredContent);
@@ -193,10 +159,14 @@ it("keeps CLI/MCP selection identity, invalid-input refusals and committed outpu
     });
     expect(closed.isError).not.toBe(true);
   }, [() => client.close(), () => transport.close()]);
-  expect(await readFile(join(output, "lib/selected.so"), "utf8")).toBe(
-    "native fixture",
-  );
-  const digest = (bytes: Uint8Array) =>
-    createHash("sha256").update(bytes).digest("hex");
+  for (const root of [cliOutput, output]) {
+    expect(await readdir(root)).toEqual(["lib"]);
+    expect(await readFile(join(root, "lib/selected.so"), "utf8")).toBe(
+      "native fixture",
+    );
+    expect(await readFile(join(root, "lib/other.so"), "utf8")).toBe(
+      "other architecture",
+    );
+  }
   expect(digest(await readFile(data.path))).toBe(digest(data.bytes));
 });

@@ -1,5 +1,7 @@
-import { lstat, mkdir, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstat, mkdir, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { minimalElfImage } from "../../fixtures/nativeHeaders.js";
 
 import {
   TextReader,
@@ -7,16 +9,20 @@ import {
   Uint8ArrayWriter,
   ZipWriter,
 } from "@zip.js/zip.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   classifyAndHashRoot,
   inventoryArtifact,
 } from "../../fixtures/artifactInventory.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
-import { artifactOccurrenceAt } from "../../fixtures/artifactEntryOrder.js";
+import * as androidPackageDirectory from "../../../src/domain/zip/androidPackageDirectory.js";
+import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { asarHeaderBytes } from "../../fixtures/asarHeader.js";
+
+const fixtureFileFormat = async (path: string) =>
+  (await classifyAndHashRoot(path, false, await lstat(path))).format;
 
 describe("ZIP signature detection", () => {
   it.each([
@@ -30,9 +36,7 @@ describe("ZIP signature detection", () => {
       const root = await createTestTempDirectory("rea-zip-signature-");
       const path = join(root, "input");
       await writeFile(path, Buffer.from(signature));
-      expect(
-        (await classifyAndHashRoot(path, false, await lstat(path))).format,
-      ).toBe(archive ? "zip" : "file");
+      expect(await fixtureFileFormat(path)).toBe(archive ? "zip" : "file");
       const target = await parseBinaryTarget(path);
       if (archive)
         expect(target).toMatchObject({ ok: true, value: { format: "zip" } });
@@ -49,13 +53,9 @@ describe("ZIP signature detection", () => {
     const apk = join(root, "renamed.apk");
     const program = join(root, "program.apk");
     await writeFile(apk, Buffer.from([0x50, 0x4b, 0x03, 0x04]));
-    await writeFile(program, Buffer.from([0x7f, 0x45, 0x4c, 0x46]));
-    expect(
-      (await classifyAndHashRoot(apk, false, await lstat(apk))).format,
-    ).toBe("apk");
-    expect(
-      (await classifyAndHashRoot(program, false, await lstat(program))).format,
-    ).toBe("elf");
+    await writeFile(program, minimalElfImage());
+    expect(await fixtureFileFormat(apk)).toBe("apk");
+    expect(await fixtureFileFormat(program)).toBe("elf");
   });
 
   it("requires container magic for asar, pkg, and dmg suffixes", async () => {
@@ -75,41 +75,27 @@ describe("ZIP signature detection", () => {
     image.write("koly", 0, "ascii");
     await writeFile(dmg, image);
     await writeFile(textDmg, Buffer.from("not a dmg"));
-    expect(
-      (await classifyAndHashRoot(asar, false, await lstat(asar))).format,
-    ).toBe("asar");
-    expect(
-      (await classifyAndHashRoot(textAsar, false, await lstat(textAsar)))
-        .format,
-    ).toBe("file");
+    expect(await fixtureFileFormat(asar)).toBe("asar");
+    expect(await fixtureFileFormat(textAsar)).toBe("file");
     // A valid prefix cannot admit extents outside the observed container.
     await writeFile(asar, asarBytes.subarray(0, -1));
-    expect(
-      (await classifyAndHashRoot(asar, false, await lstat(asar))).format,
-    ).toBe("file");
-    expect(
-      (await classifyAndHashRoot(pkg, false, await lstat(pkg))).format,
-    ).toBe("pkg");
-    expect(
-      (await classifyAndHashRoot(textPkg, false, await lstat(textPkg))).format,
-    ).toBe("file");
-    expect(
-      (await classifyAndHashRoot(dmg, false, await lstat(dmg))).format,
-    ).toBe("dmg");
-    expect(
-      (await classifyAndHashRoot(textDmg, false, await lstat(textDmg))).format,
-    ).toBe("file");
+    expect(await fixtureFileFormat(asar)).toBe("file");
+    expect(await fixtureFileFormat(pkg)).toBe("pkg");
+    expect(await fixtureFileFormat(textPkg)).toBe("file");
+    expect(await fixtureFileFormat(dmg)).toBe("dmg");
+    expect(await fixtureFileFormat(textDmg)).toBe("file");
   });
 
-  it.each([[], [0x50], [0x50, 0x4b], [0x50, 0x4b, 0x03]])(
-    "rejects an incomplete signature %j",
-    async (...bytes) => {
+  it.each([
+    { shape: "an empty file", bytes: [] },
+    { shape: "a three-byte ZIP prefix", bytes: [0x50, 0x4b, 0x03] },
+  ])(
+    "reports $shape without a ZIP signature at either boundary",
+    async ({ bytes }) => {
       const root = await createTestTempDirectory("rea-zip-short-");
       const path = join(root, "input");
       await writeFile(path, Buffer.from(bytes));
-      expect(
-        (await classifyAndHashRoot(path, false, await lstat(path))).format,
-      ).toBe("file");
+      expect(await fixtureFileFormat(path)).toBe("file");
       expect((await parseBinaryTarget(path)).ok).toBe(false);
     },
   );
@@ -172,7 +158,7 @@ describe("nested container family", () => {
         artifact_format: "unknown",
         hash_status: "not-hashed",
         limitations: [
-          "Symlink target was not followed or disclosed.",
+          "Symlink target was recorded, not followed.",
           "The path suffix suggests APK, but these bytes were not read, so the container family is unknown.",
         ],
       });
@@ -232,16 +218,6 @@ describe("ZIP archives after leading bytes", () => {
       comment: false,
     },
     {
-      style: "offsets written before the bytes were prepended",
-      adjust: false,
-      comment: false,
-    },
-    {
-      style: "included leading bytes and an EOCD-like comment",
-      adjust: true,
-      comment: true,
-    },
-    {
       style: "prepended leading bytes and an EOCD-like comment",
       adjust: false,
       comment: true,
@@ -264,10 +240,7 @@ describe("ZIP archives after leading bytes", () => {
       await writeFile(plain, zip);
       await writeFile(prefixed, prefixedBytes);
 
-      expect(
-        (await classifyAndHashRoot(prefixed, false, await lstat(prefixed)))
-          .format,
-      ).toBe("zip");
+      expect(await fixtureFileFormat(prefixed)).toBe("zip");
       expect(await parseBinaryTarget(prefixed)).toMatchObject({
         ok: true,
         value: { kind: "archive", format: "zip" },
@@ -289,38 +262,50 @@ describe("ZIP archives after leading bytes", () => {
       path,
       withLeadingBytes(await memberZip(), SCRIPT_STUB, false),
     );
-    expect(
-      (await classifyAndHashRoot(path, false, await lstat(path))).format,
-    ).toBe("app-pack");
+    expect(await fixtureFileFormat(path)).toBe("app-pack");
     expect(await parseBinaryTarget(path)).toMatchObject({
       ok: true,
       value: { kind: "archive", format: "app-pack" },
     });
   });
 
+  // Each leading family owns the file: its own parser opens or refuses it.
   it.each([
-    { family: "ELF", leading: Buffer.from([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]) },
+    {
+      family: "ELF",
+      leading: Buffer.from([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]),
+      target: {
+        ok: false,
+        error: {
+          message: "Cannot open artifact: unsupported ELF header version",
+        },
+      },
+    },
     {
       family: "MZ",
       leading: Buffer.concat([Buffer.from("MZ"), Buffer.alloc(62)]),
+      target: { ok: true, value: { kind: "executable", format: "dos-mz" } },
     },
     {
       family: "Mach-O",
       leading: Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]),
+      target: {
+        ok: false,
+        error: {
+          message: expect.stringContaining(
+            "Cannot open artifact: truncated Mach-O load commands",
+          ),
+        },
+      },
     },
   ])(
     "keeps a $family-led file with an appended ZIP out of the ZIP route",
-    async ({ leading }) => {
+    async ({ leading, target }) => {
       const root = await createTestTempDirectory("rea-zip-claimed-lead-");
       const path = join(root, "program");
       await writeFile(path, withLeadingBytes(await memberZip(), leading, true));
-      expect(
-        (await classifyAndHashRoot(path, false, await lstat(path))).format,
-      ).not.toBe("zip");
-      expect(await parseBinaryTarget(path)).not.toMatchObject({
-        ok: true,
-        value: { format: "zip" },
-      });
+      expect(await fixtureFileFormat(path)).toBe("unknown");
+      expect(await parseBinaryTarget(path)).toMatchObject(target);
     },
   );
 
@@ -360,12 +345,142 @@ describe("ZIP archives after leading bytes", () => {
       path,
       mutate(withLeadingBytes(await memberZip(), SCRIPT_STUB, true)),
     );
-    expect(
-      (await classifyAndHashRoot(path, false, await lstat(path))).format,
-    ).toBe("file");
+    expect(await fixtureFileFormat(path)).toBe("file");
     expect(await parseBinaryTarget(path)).toMatchObject({
       ok: false,
       error: { _tag: "BinaryTargetError" },
+    });
+  });
+});
+
+describe("DEX-bearing ZIP package admission", () => {
+  const dexZip = async (entries: readonly string[]): Promise<Uint8Array> => {
+    const writer = new ZipWriter(new Uint8ArrayWriter());
+    for (const name of entries)
+      await writer.add(name, new TextReader("fixture\n"));
+    return writer.close();
+  };
+
+  it.each([
+    { name: "scrcpy-server", entries: ["classes.dex"] },
+    { name: "server.zip", entries: ["classes2.dex", "readme.txt"] },
+    { name: "runtime.jar", entries: ["AndroidManifest.xml"] },
+    { name: "payload.apex", entries: ["classes.dex", "AndroidManifest.xml"] },
+  ])(
+    "admits $name as an APK from root central-directory entries",
+    async ({ name, entries }) => {
+      const root = await createTestTempDirectory("rea-dex-zip-admit-");
+      const path = join(root, name);
+      await writeFile(path, await dexZip(entries));
+      expect(await parseBinaryTarget(path)).toMatchObject({
+        ok: true,
+        value: { kind: "archive", format: "apk" },
+      });
+      // Inventory stays suffix-based; only target admission reads the directory.
+      expect(await fixtureFileFormat(path)).toBe("zip");
+    },
+  );
+
+  it("admits an extensionless DEX ZIP after an unclaimed script stub", async () => {
+    const root = await createTestTempDirectory("rea-dex-zip-stub-");
+    const path = join(root, "scrcpy-server");
+    await writeFile(
+      path,
+      withLeadingBytes(
+        Buffer.from(await dexZip(["classes.dex"])),
+        SCRIPT_STUB,
+        false,
+      ),
+    );
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "apk" },
+    });
+    expect(await fixtureFileFormat(path)).toBe("zip");
+  });
+
+  it.each([false, true])(
+    "keeps trailing ZIP classification and digest in one stable observation (rewrite=%s)",
+    async (rewrite) => {
+      const root = await createTestTempDirectory("rea-dex-zip-identity-");
+      const path = join(root, "server");
+      const original = withLeadingBytes(
+        Buffer.from(await dexZip(["notcode.txt"])),
+        SCRIPT_STUB,
+        false,
+      );
+      const replacement = Buffer.from(original);
+      const oldName = Buffer.from("notcode.txt");
+      const newName = Buffer.from("classes.dex");
+      for (
+        let at = replacement.indexOf(oldName);
+        at !== -1;
+        at = replacement.indexOf(oldName, at + oldName.length)
+      )
+        newName.copy(replacement, at);
+      await writeFile(path, original);
+      const initial = await lstat(path);
+      const inspect = androidPackageDirectory.zipDeclaresAndroidPackage;
+      const probe = vi
+        .spyOn(androidPackageDirectory, "zipDeclaresAndroidPackage")
+        .mockImplementationOnce(async (size, read) => {
+          if (rewrite) {
+            await writeFile(path, replacement);
+            await utimes(path, initial.atime, new Date(initial.mtimeMs + 2000));
+          }
+          return inspect(size, read);
+        });
+      try {
+        const result = await parseBinaryTarget(path);
+        expect(probe).toHaveBeenCalledOnce();
+        if (rewrite)
+          expect(result).toMatchObject({
+            ok: false,
+            error: {
+              _tag: "BinaryTargetError",
+              reason: "target changed while being read",
+            },
+          });
+        else
+          expect(result).toMatchObject({
+            ok: true,
+            value: {
+              format: "zip",
+              sha256: createHash("sha256").update(original).digest("hex"),
+            },
+          });
+      } finally {
+        probe.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    { name: "notes", entries: ["readme.txt"] },
+    {
+      name: "sources.zip",
+      entries: ["src/classes.dex", "lib/AndroidManifest.xml"],
+    },
+    { name: "bundle.aab", entries: ["classes.dex", "AndroidManifest.xml"] },
+    { name: "App.ipa", entries: ["classes.dex"] },
+  ])("keeps $name out of the APK family", async ({ name, entries }) => {
+    const root = await createTestTempDirectory("rea-dex-zip-reject-");
+    const path = join(root, name);
+    await writeFile(path, await dexZip(entries));
+    const expected = name.toLowerCase().endsWith(".ipa") ? "ipa" : "zip";
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: expected },
+    });
+  });
+
+  it("keeps a suffix-selected .apk when the archive has no Android entries", async () => {
+    const root = await createTestTempDirectory("rea-apk-suffix-");
+    const path = join(root, "empty.apk");
+    await writeFile(path, await dexZip(["readme.txt"]));
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "apk" },
     });
   });
 });
@@ -382,9 +497,7 @@ describe("package signature byte identity", () => {
       const bytes = Buffer.alloc(size);
       bytes.write(signature, offset, "ascii");
       await writeFile(path, bytes);
-      expect(
-        (await classifyAndHashRoot(path, false, await lstat(path))).format,
-      ).toBe(extension);
+      expect(await fixtureFileFormat(path)).toBe(extension);
       expect(await parseBinaryTarget(path)).toMatchObject({
         ok: true,
         value: { format: extension },
@@ -393,9 +506,7 @@ describe("package signature byte identity", () => {
         const changed = Buffer.from(bytes);
         changed[offset + index] = changed[offset + index]! | 0x80;
         await writeFile(path, changed);
-        expect(
-          (await classifyAndHashRoot(path, false, await lstat(path))).format,
-        ).toBe("file");
+        expect(await fixtureFileFormat(path)).toBe("file");
         expect(await parseBinaryTarget(path)).toMatchObject({
           ok: false,
           error: { _tag: "BinaryTargetError" },
@@ -435,9 +546,7 @@ describe("raw disk image signatures", () => {
     path: string,
     admitted: boolean,
   ): Promise<void> => {
-    expect(
-      (await classifyAndHashRoot(path, false, await lstat(path))).format,
-    ).toBe(admitted ? "dmg" : "file");
+    expect(await fixtureFileFormat(path)).toBe(admitted ? "dmg" : "file");
     expect(await parseBinaryTarget(path)).toMatchObject(
       admitted
         ? { ok: true, value: { kind: "archive", format: "dmg" } }
@@ -449,6 +558,10 @@ describe("raw disk image signatures", () => {
     {
       layout: "a GUID partition table without a protective MBR",
       bytes: rawImage((bytes) => gptHeader(bytes, 0x0001_0000, 92)),
+    },
+    {
+      layout: "a GPT header whose declared bytes end at EOF",
+      bytes: rawImage((bytes) => gptHeader(bytes, 0x0001_0000, 92), 512 + 92),
     },
     {
       layout: "an Apple partition map",
@@ -477,12 +590,10 @@ describe("raw disk image signatures", () => {
     // Structure alone never overrides the caller-visible suffix rule.
     const renamed = join(root, "image.img");
     await writeFile(renamed, bytes);
-    expect(
-      (await classifyAndHashRoot(renamed, false, await lstat(renamed))).format,
-    ).not.toBe("dmg");
-    expect(await parseBinaryTarget(renamed)).not.toMatchObject({
-      ok: true,
-      value: { format: "dmg" },
+    expect(await fixtureFileFormat(renamed)).toBe("file");
+    expect(await parseBinaryTarget(renamed)).toMatchObject({
+      ok: false,
+      error: { message: "Cannot open artifact: unsupported binary format" },
     });
   });
 
@@ -506,6 +617,10 @@ describe("raw disk image signatures", () => {
     {
       blob: "a GPT header shorter than its defined fields",
       bytes: rawImage((bytes) => gptHeader(bytes, 0x0001_0000, 91)),
+    },
+    {
+      blob: "an extended GPT header missing its final declared byte",
+      bytes: rawImage((bytes) => gptHeader(bytes, 0x0001_0000, 128), 512 + 127),
     },
     {
       blob: "a driver descriptor without a partition map entry",

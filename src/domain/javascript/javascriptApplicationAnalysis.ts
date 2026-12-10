@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { javaScriptRouteInventorySchema } from "./javascriptRouteInventory.js";
-import { canBorrowParsedJsonSnapshot } from "../immutableJson.js";
+import {
+  canBorrowParsedJsonSnapshot,
+  immutableJsonSnapshotMember,
+  isImmutableJsonSnapshot,
+} from "../immutableJson.js";
 
 import {
   javascriptApplicationGraphSchema,
@@ -56,8 +60,7 @@ const electronBoundarySummarySchema = z.strictObject({
   resolved_utility_entrypoints: countSchema,
   native_addon_bindings: countSchema,
   resolved_native_addon_bindings: countSchema,
-  /** Absent in evidence produced before protocol registrations were reported. */
-  protocol_registrations: countSchema.exactOptional(),
+  protocol_registrations: countSchema,
   /** `node:vm` compilations whose logic may live in an opaque bytecode cache. */
   v8_cached_data_compilations: countSchema.exactOptional(),
   /**
@@ -68,10 +71,9 @@ const electronBoundarySummarySchema = z.strictObject({
    * sources were not fully examined or reported, for example after the result
    * budget ran out; counts from those sources are unknown, not zero.
    *
-   * Absent when no retained fact names an Electron module, or in evidence
-   * produced before this field existed. Absence is unknown rather than proof
-   * that the application has no Electron surface: unread sources, failed
-   * analysis, and dynamic module names can hide one.
+   * Absent when no retained fact names an Electron module. Absence is unknown
+   * rather than proof that the application has no Electron surface: unread
+   * sources, failed analysis, and dynamic module names can hide one.
    */
   electron_semantics: z.enum(["recovered", "partial", "empty"]).exactOptional(),
 });
@@ -82,10 +84,7 @@ const reconstructionStatisticsSchema = z.strictObject({
   text_bytes_read: countSchema,
   invalid_utf8_files: countSchema,
   parsed_javascript_files: countSchema,
-  // Old saved evidence predates this field: absence must stay unknown, not
-  // become a measured zero. The producer always writes it (required by the
-  // application-layer result type); readers treat a missing value as unknown.
-  skipped_javascript_files: countSchema.exactOptional(),
+  skipped_javascript_files: countSchema,
   visited_ast_nodes: countSchema,
   findings: countSchema,
   modules: countSchema,
@@ -223,6 +222,10 @@ const isValidatedImmutableResult = (
   input !== null &&
   validatedImmutableResults.has(input);
 
+// Fast-path results this parser returned. Only one its owner has since sealed
+// may be admitted below; a sealed copy or other sealed JSON never is.
+const ownedFastPathResults = new WeakSet<object>();
+
 /** Reuse exact owned graphs while validating metadata and cross-graph bindings. */
 export function* parseOwnedJavaScriptApplicationAnalysisSteps(
   input: unknown,
@@ -239,6 +242,7 @@ export function* parseOwnedJavaScriptApplicationAnalysisSteps(
     if (issues.length > 0) throw new z.ZodError(issues);
     // Keep this existing fast path and its metadata normalization. Rewalking
     // already owned graphs just to borrow the wrapper would add full-graph work.
+    ownedFastPathResults.add(prepared.data);
     return prepared.data;
   }
   const result = javascriptApplicationAnalysisResultSchema.parse(input);
@@ -250,6 +254,67 @@ export function* parseOwnedJavaScriptApplicationAnalysisSteps(
     return input;
   }
   return result;
+}
+
+const OWNED_GRAPH_FIELDS: ReadonlySet<string> = new Set([
+  "graph",
+  "semantic_graph",
+]);
+
+// The re-parsed wrapper must match the sealed one exactly: the owned graphs by
+// identity, every other field as an exact JSON match.
+const matchesSealedOwnedResult = (sealed: object, parsed: object): boolean => {
+  if (Object.getPrototypeOf(sealed) !== Object.getPrototypeOf(parsed))
+    return false;
+  const keys = Reflect.ownKeys(sealed);
+  if (keys.length !== Reflect.ownKeys(parsed).length) return false;
+  for (const key of keys) {
+    if (typeof key !== "string") return false;
+    const a = Object.getOwnPropertyDescriptor(sealed, key);
+    const b = Object.getOwnPropertyDescriptor(parsed, key);
+    if (
+      a === undefined ||
+      b === undefined ||
+      !Object.hasOwn(a, "value") ||
+      !Object.hasOwn(b, "value") ||
+      a.enumerable !== b.enumerable
+    )
+      return false;
+    if (
+      OWNED_GRAPH_FIELDS.has(key)
+        ? a.value !== b.value
+        : !canBorrowParsedJsonSnapshot(
+            immutableJsonSnapshotMember(sealed, key),
+            b.value,
+          )
+    )
+      return false;
+  }
+  return true;
+};
+
+/**
+ * Admit this parser's own fast-path result once its owner has sealed it, so a
+ * later parse of that exact snapshot returns it without comparing whole graphs.
+ * The sealed result passes the fast path's checks again before admission.
+ */
+export function* admitSealedOwnedJavaScriptApplicationResultSteps(
+  result: JavaScriptApplicationAnalysisResult,
+): Generator<void, boolean> {
+  if (!ownedFastPathResults.has(result) || !isImmutableJsonSnapshot(result))
+    return false;
+  const prepared = ownedAnalysisResultShape.safeParse(result);
+  if (!prepared.success || !matchesSealedOwnedResult(result, prepared.data))
+    return false;
+  let bound = true;
+  yield* checkApplicationBindingsSteps(prepared.data, {
+    addIssue: () => {
+      bound = false;
+    },
+  });
+  if (!bound) return false;
+  validatedImmutableResults.add(result);
+  return true;
 }
 
 /** Parsed public JavaScript application analysis request. */

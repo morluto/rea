@@ -1,23 +1,18 @@
 #!/usr/bin/env node
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { createVerifierMcpOwner } from "./lib/verifier-mcp-owner.mjs";
 
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   copyFile,
-  mkdtemp,
   mkdir,
   readFile,
   readdir,
-  rm,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
@@ -30,95 +25,74 @@ import {
 } from "./lib/ghidra-checkpoint-refusal.mjs";
 import {
   createVerifierRun,
+  createVerifierPhaseRecorder,
   completeVerifierRun,
   assertVerifierCleanupComplete,
 } from "./lib/verifier-run.mjs";
+import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { ghidraCheckpointEnvironment } from "./lib/ghidra-checkpoint-environment.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 if (process.platform === "win32")
   throw new Error(
     "Owned Ghidra checkpoints currently support Linux/macOS only.",
   );
-const run = createVerifierRun(),
-  exec = promisify(execFile);
-const root = await mkdtemp(join(tmpdir(), "rea-ghidra-checkpoints-"));
-const runtime = join(root, "runtime"),
-  checkpointDirectory = join(root, "checkpoints");
+const run = createVerifierRun();
+// Ghidra children use the root as HOME and TMPDIR; a plain root admits them on every host.
+const workspace = await VerifierFixture.open({
+  prefix: "rea-ghidra-checkpoints-",
+  private: false,
+});
+const root = workspace.path;
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const sourcePath = join(root, "fixture.c"),
   target = join(root, "checkpoint-fixture");
-const env = {
-  ...process.env,
-  HOME: root,
-  XDG_CONFIG_HOME: join(root, "config"),
-  XDG_CACHE_HOME: join(root, "cache"),
-  XDG_DATA_HOME: join(root, "data"),
-  TMPDIR: runtime,
-  JDK_JAVA_OPTIONS: `-Duser.home=${root}`,
-  REA_ANALYSIS_PROVIDER: "ghidra",
-  REA_GHIDRA_CHECKPOINT_DIR: checkpointDirectory,
-};
-for (const name of [
-  "REA_GHIDRA_PROJECT_PATH",
-  "REA_GHIDRA_PROGRAM_NAME",
-  "REA_GHIDRA_SEED_FILE",
-  "REA_GHIDRA_NATIVEAOT_JAR",
-  "REA_GHIDRA_LANGUAGE_ID",
-  "REA_GHIDRA_COMPILER_SPEC_ID",
-  "REA_GHIDRA_DISABLED_ANALYZERS",
-])
-  delete env[name];
+const env = ghidraCheckpointEnvironment(process.env, root);
+const { TMPDIR: runtime, REA_GHIDRA_CHECKPOINT_DIR: checkpointDirectory } = env;
 const compilerCommands = await createVerifierCommands();
 const report = {
   verifier: "ghidra-owned-checkpoints",
   phases: [],
   target: null,
 };
-const sha = async (path) =>
-  createHash("sha256")
-    .update(await readFile(path))
-    .digest("hex");
-async function phase(name, operation) {
-  const start = performance.now();
+
+const phase = createVerifierPhaseRecorder(report.phases);
+async function cli(procedure, flags = [], path = target) {
   try {
-    const facts = await operation();
-    report.phases.push({
-      name,
-      status: "verified",
-      elapsed_ms: Math.round(performance.now() - start),
-      ...facts,
-    });
+    const { stdout } = await compilerCommands.exec(
+      process.execPath,
+      [
+        entrypoint,
+        "decompile",
+        "--detail",
+        "complete",
+        path,
+        procedure,
+        "--provider",
+        "ghidra",
+        "--json",
+        ...flags,
+      ],
+      { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+    );
+    return JSON.parse(stdout);
   } catch (cause) {
-    report.phases.push({
-      name,
-      status: "failed",
-      elapsed_ms: Math.round(performance.now() - start),
-    });
+    // The checkpoint refusal helper reads the execFile-shaped stdout and stderr.
+    if (cause instanceof Error && cause.snapshot?.stdout?.text !== undefined) {
+      cause.stdout = cause.snapshot.stdout.text;
+      cause.stderr = cause.snapshot.stderr.text;
+    }
     throw cause;
   }
 }
-async function cli(procedure, flags = [], path = target) {
-  const { stdout } = await exec(
-    process.execPath,
-    [
-      entrypoint,
-      "decompile",
-      path,
-      procedure,
-      "--provider",
-      "ghidra",
-      "--json",
-      ...flags,
-    ],
-    { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
-  );
-  return JSON.parse(stdout);
-}
 async function connect(environment = {}) {
   const owner = createVerifierMcpOwner();
-  const client = new Client({
-    name: "rea-ghidra-checkpoint-verifier",
-    version: "1",
-  });
+  const client = completeEvidenceClient(
+    new Client({
+      name: "rea-ghidra-checkpoint-verifier",
+      version: "1",
+    }),
+  );
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [entrypoint, "mcp"],
@@ -148,15 +122,28 @@ __attribute__((noinline)) int rea_checkpoint_leaf(CheckpointRecord *record) { re
 int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf(&record); }
 `,
   );
+  // The name and type checks read the fixture's DWARF. A linked Mach-O keeps
+  // DWARF only in its objects or a dSYM beside it, and REA imports an
+  // immutable copy of the selected file alone, so on macOS the target is the
+  // object itself, which carries its DWARF.
   await compilerCommands.exec(
     "cc",
-    ["-O0", "-g", "-gdwarf-4", "-fno-inline", sourcePath, "-o", target],
+    [
+      "-O0",
+      "-g",
+      "-gdwarf-4",
+      "-fno-inline",
+      ...(process.platform === "darwin" ? ["-c"] : []),
+      sourcePath,
+      "-o",
+      target,
+    ],
     { timeout: 120_000, maxBuffer: 16 * 1024 * 1024 },
   );
-  const targetDigest = await sha(target);
+  const targetDigest = await sha256File(target);
   report.target = {
     sha256: targetDigest,
-    source: "self-built C struct/function fixture; never executed",
+    source: `self-built C struct/function ${process.platform === "darwin" ? "object" : "executable"} fixture; never executed`,
     host: process.platform,
     architecture: process.arch,
   };
@@ -171,6 +158,7 @@ int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf
       try {
         await cold.call("open_binary", { path: target, provider_id: "ghidra" });
         await cold.call("procedure_pseudo_code", {
+          detail: "complete",
           procedure: "rea_checkpoint_leaf",
         });
         const id = (await cold.call("binary_session")).analysis_run.run_id;
@@ -184,6 +172,7 @@ int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf
           id,
         );
         const current = await cold.call("procedure_pseudo_code", {
+          detail: "complete",
           procedure: "rea_checkpoint_leaf",
         });
         assert.match(JSON.stringify(current), /cold-session unsaved comment/);
@@ -257,7 +246,7 @@ int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf
     },
   );
   await phase(
-    "MCP preserves a live run, refuses a concurrent writer, and saves edits",
+    "MCP preserves a live run, shares the target with a second session, and refuses its later save",
     async () => {
       const active = await connect();
       try {
@@ -266,6 +255,7 @@ int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf
           provider_id: "ghidra",
         });
         await active.call("procedure_pseudo_code", {
+          detail: "complete",
           procedure: "rea_checkpoint_leaf",
         });
         const id = (await active.call("binary_session")).analysis_run.run_id;
@@ -275,29 +265,54 @@ int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf
             path: target,
             provider_id: "ghidra",
           });
-          const error = requireMcpToolError(await other.raw("list_documents"));
-          assert.equal(error.code, "configuration_invalid");
-          assert.match(error.message, /another REA session/);
+          // Both sessions restore the same generation into private
+          // projects and answer queries while the other is live.
+          const shared = await other.call("procedure_pseudo_code", {
+            detail: "complete",
+            procedure: "rea_checkpoint_leaf",
+          });
+          assert.match(JSON.stringify(shared), /value/);
+          await other.call("annotate_native_function", {
+            procedure: "rea_checkpoint_leaf",
+            comment: "REA checkpoint comment from the later session",
+          });
+          await active.call("open_binary", {
+            path: target,
+            provider_id: "ghidra",
+          });
+          assert.equal(
+            (await active.call("binary_session")).analysis_run.run_id,
+            id,
+          );
+          await active.call("annotate_native_function", {
+            procedure: "rea_checkpoint_leaf",
+            name: "rea_checkpoint_retained",
+            comment: "REA checkpoint first comment",
+          });
+          await active.call("close_binary");
+          const published = await manifest();
+          assert.notDeepEqual(published, initialManifest);
+          // The later session started from the superseded generation: its
+          // save is refused rather than overwriting the first session's.
+          const refused = requireMcpToolError(await other.raw("close_binary"));
+          assert.equal(refused.code, "cleanup_incomplete");
+          assert.deepEqual(refused.recovery, {
+            kind: "retry_cleanup",
+            operation: "close_binary",
+          });
+          assert.match(refused.remediation.action, /edits were not saved/);
+          assert.deepEqual(await manifest(), published);
+          // The refusal is permanent, so the next close discards and releases.
           await other.call("close_binary");
+          assert.deepEqual(await manifest(), published);
         } finally {
           await other.close();
         }
-        await active.call("open_binary", {
-          path: target,
-          provider_id: "ghidra",
-        });
-        assert.equal(
-          (await active.call("binary_session")).analysis_run.run_id,
-          id,
-        );
-        await active.call("annotate_native_function", {
-          procedure: "rea_checkpoint_leaf",
-          name: "rea_checkpoint_retained",
-          comment: "REA checkpoint first comment",
-        });
-        await active.call("close_binary");
-        assert.notDeepEqual(await manifest(), initialManifest);
-        return { same_live_run: true, concurrent_owner_refused: true };
+        return {
+          same_live_run: true,
+          concurrent_session_answered: true,
+          later_save_refused: true,
+        };
       } finally {
         await active.close();
       }
@@ -366,6 +381,7 @@ int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf
           provider_id: "ghidra",
         });
         const result = await active.call("procedure_pseudo_code", {
+          detail: "complete",
           procedure: "rea_checkpoint_retained",
         });
         assert.match(JSON.stringify(result), /saved during alias switch/);
@@ -441,7 +457,7 @@ int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf
       return {};
     },
   );
-  assert.equal(await sha(target), targetDigest);
+  assert.equal(await sha256File(target), targetDigest);
   assert.deepEqual(await readdir(runtime), []);
   const checkpointFiles = await readdir(
     join(checkpointDirectory, (await readdir(checkpointDirectory))[0]),
@@ -463,7 +479,7 @@ int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf
 } finally {
   let cleanupVerified = false;
   try {
-    await compilerCommands.close();
+    await workspace.closeEarly([() => compilerCommands.close()]);
     report.run = await completeVerifierRun(run);
     assertVerifierCleanupComplete(report.run.process_lineage);
     cleanupVerified = true;
@@ -472,14 +488,16 @@ int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf
     report.retained_workspace = root;
     process.exitCode = 1;
   }
-  if (cleanupVerified) {
+  if (cleanupVerified && report.status === "verified") {
     try {
-      await rm(root, { recursive: true, force: true });
+      await workspace.release();
     } catch (cause) {
       report.cleanup_error = String(cause);
       report.retained_workspace = root;
       process.exitCode = 1;
     }
+  } else if (report.retained_workspace === undefined) {
+    report.retained_workspace = root;
   }
   process.stdout.write(JSON.stringify(report, null, 2) + "\n");
 }

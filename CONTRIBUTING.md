@@ -10,19 +10,35 @@ and maintenance cost. Keep cosmetic polish with useful fixes; confusing or
 incorrect user instructions warrant standalone corrections. Collect other
 cosmetic-only suggestions in an issue rather than separate PRs.
 
-For selected architectural owners and dependency paths, use the
-[architecture map](docs/architecture/architecture.mermaid). It is not a complete directory or
-import inventory. For current provider wiring, start with
+To fix a reproduced defect, use the [bug fix skill](.agents/skills/rea-bug-fix/SKILL.md)
+to trace it to the boundary that owns it, prove it with an independent
+regression, and remove what the fix supersedes.
+
+To add a file format to artifact inspection, use the
+[artifact format skill](.agents/skills/rea-artifact-format/SKILL.md) and the
+[artifact format guide](docs/development/artifact-formats.md).
+
+For provider wiring, start with
 [`src/composition/binary.ts`](src/composition/binary.ts) for deep candidates and
 the other `src/composition/` factories for tool services, including
 [`gpu.ts`](src/composition/gpu.ts) and [`model.ts`](src/composition/model.ts).
 Live Frida, Cutter, GDB and Rizin construction also uses shared composition
-factories. For service ownership, availability and catalog declarations, follow
-the [capability composition guide](docs/capability-composition.md).
+factories. Start with [capability declarations](src/composition/capabilityDeclarations.ts)
+for catalog metadata and [service bindings](src/composition/capabilityServices.ts)
+for construction, availability and cleanup.
 Production factories construct fresh providers without starting engines or
 acquiring targets; optional adapter failures must preserve successful peers. Run
 `npm run verify:test-discovery` after adding or moving tests. Resolved import
 boundaries are checked by `npm run verify:module-boundaries`, included in lint.
+It also checks each top-level `src/` unit against its layer in
+[`scripts/lib/module-layers.mjs`](scripts/lib/module-layers.mjs) (a new
+directory must declare one) and against the counted outward, mutual,
+cross-provider and past-entry imports in
+`scripts/lib/module-layers.baseline.json`. Application, composition and the
+adapters import a provider through the entry files it declares in that table.
+A new entry file widens the provider's public surface. The baseline may only shrink: a
+change that removes such imports lowers it with
+`node scripts/verify-module-boundaries.mjs --shrink-layer-baseline`.
 
 Before retiring an alias or facade, trace runtime registration, dynamic imports,
 JavaScript verifiers, subprocess scripts, and packaged entrypoints as well as
@@ -46,9 +62,8 @@ compare equivalent real tasks before claiming an improvement.
 
 When adding or changing an MCP tool, follow the [tool design guide](docs/development/tool-design.md) and preserve the canonical contracts and generated catalog.
 When adding or changing an admission ceiling, budget, or deadline, follow
-[analysis settings, limits, and recovery](docs/design/limits-and-recovery.md)
-for ownership, operation snapshots, provider integration, and the steps for
-adding a runtime setting.
+[analysis settings, limits, and recovery](docs/reference/limits-and-recovery.md)
+for the steps for adding a runtime setting and documenting recovery.
 
 ## Reporting issues
 
@@ -62,14 +77,13 @@ and suspected causes explicit.
 Incomplete reports and intermittent failures are welcome. If a narrative answer
 or supporting evidence is unavailable, write `NOT_ENOUGH_INFO` and explain the
 gap. Clearly label source-only findings and proposed checks; do not claim runtime
-reproduction or results you did not observe. A root-cause analysis or fix is not
+reproduction, measurements, or results you did not observe. A root-cause analysis or fix is not
 required to report a problem. Documentation reports should identify the relevant
 passage or missing guidance and explain the correction or confusion.
 
 Feature and design proposals can start with a problem and desired outcome.
 Examples, prior art, and measurements help when available; ideas without them
 are welcome. Maintainers can investigate reports and help resolve open questions.
-Human ownership and readiness declarations apply to PRs as described below.
 
 ## Pull request ownership and readiness
 
@@ -101,7 +115,17 @@ outcome, approach, and useful evidence; link long logs or put them in optional
 details. Address actionable automated review findings and explain disagreements.
 Human ownership and review remain required when CI or an automated reviewer
 reports success. Readiness requests maintainer review; it does not grant scope
-approval or permission to merge.
+approval, permission to merge, or a review date.
+
+Pull request titles must match the Conventional Commits check in
+[`.github/workflows/pr-title.yml`](.github/workflows/pr-title.yml):
+
+```text
+/^(?:feat|fix|docs|refactor|perf|test|build|ci|chore|revert)(?:\([a-z0-9._/-]+\))?!?: .+/u
+```
+
+For example, `feat: add historical source import` passes; the type `style` and
+an uppercase scope fail.
 
 Draft status is optional. Draft PRs may request early feedback with open questions
 and incomplete checks. Agents preserve the current draft status unless asked to
@@ -110,25 +134,14 @@ to become a draft.
 
 Leave the readiness declaration unchecked until the human owner has completed
 it. The declaration records initial readiness; later pushes do not invalidate
-it or require another human sign-off. Keep the PR description and affected
-validation current as work changes. AI agents must leave human declarations to
+it or require another human sign-off. AI agents must leave human declarations to
 the human owner and must not attest to a human review on their behalf.
 
-The `PR readiness` check reports pending for drafts and requires a named human
-owner and all three template declarations for non-drafts. PRs authored by
-@morluto, @kaoru0822-kitauji, @N0zoM1z0, or @gensokyo-dev are exempt from
-the declaration; their human ownership, review, and evidence responsibilities
-above still apply. The check identifies authors by GitHub account ID. It checks
-that the declaration is filled, not whether the code or evidence is correct.
-Existing PRs can copy the **Author readiness** section from the current template.
-Open PRs must have distinct head commits because GitHub shares commit statuses.
-
-Maintainers enable merge enforcement after the workflow is merged: run
-`gh workflow run pr-readiness.yml -f pull_request_number=NUMBER` for existing
-open PRs, then add `PR readiness` from GitHub Actions to the branch's required
-status checks alongside its existing checks. Deploy the workflow to each
-protected target branch before requiring it there. The workflow reads PR
-metadata using trusted default-branch code and writes only a commit status.
+Maintainers review the **Author readiness** declaration in the PR body. PRs
+authored by @morluto, @kaoru0822-kitauji, @N0zoM1z0, @gensokyo-dev, or
+@vincentkoc are exempt from the declaration. Their human ownership, review,
+and evidence responsibilities above still apply. Existing PRs can copy the
+**Author readiness** section from the current template.
 
 When an open PR may overlap another open change or a recently landed fix, note
 the related PR, issue, or commit in the description or a comment as soon as the
@@ -137,11 +150,10 @@ overlap is known. Prefer one clear pointer over repeated status updates.
 If an overlapping change merges while a PR awaits review, link that commit on
 the open PR and state what remains useful. Rebase or otherwise align with the
 current base when the remaining work is still wanted, narrow the PR to the
-uncovered portion, or close it when the change is fully superseded. Keep the
-description and validation current after that update. Maintainers may also note
-the expected disposition (rebase, narrow, or close) when they land or recognize
-an overlapping fix. Readiness still does not grant merge permission or a review
-date.
+uncovered portion, or close it when the change is fully superseded, then update
+the description and validation. Maintainers may also note the expected
+disposition (rebase, narrow, or close) when they land or recognize an
+overlapping fix.
 
 Maintainers may return a PR to the author or close it when the problem is
 unsupported, validation is missing, or the owner cannot explain the change.
@@ -257,9 +269,31 @@ npm run check:fast
 ```
 
 `npm ci` installs the exact dependencies and prepares the Husky hooks without
-building the project. Run `npm run build:cached` when you need the standalone
+building the project. Git hooks use the Node.js first on `PATH` where Git
+runs, which `nvm use` in one terminal does not change for IDEs, Git clients or
+agents. If your default Node.js is outside `package.json#engines`, Husky reads
+`~/.config/husky/init.sh` before every hook in every repository that uses it,
+so select each repository's `.nvmrc` version there rather than one fixed
+version:
+
+```sh
+if [ -f .nvmrc ] && [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then
+  export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+  . "$NVM_DIR/nvm.sh" --no-use
+  nvm use --silent >/dev/null 2>&1 || true
+fi
+```
+
+`nvm use` resolves full versions, major versions and aliases such as
+`lts/*`. Repositories without an `.nvmrc`, or whose version is not installed,
+keep the default Node.js.
+
+Run `npm run build:cached` when you need the standalone
 CLI or MCP server; it compiles the runtime and bundles the authored skill.
-`npm run build` forces those tasks to rerun. Neither command generates test
+`npm run build` forces those tasks to rerun. On hosts where Turborepo does not
+ship a binary (such as FreeBSD), run `npm run build:direct` instead; see
+[FreeBSD and other non-Turborepo source checkouts](#freebsd-and-other-non-turborepo-source-checkouts).
+None of these build commands generates test
 catalogs, documentation projections, or managed verification evidence. Turbo
 caches deterministic builds and static checks across Git worktrees. After a package, lockfile, or managed-skill version change, run
 `npm run metadata:generate` before building.
@@ -273,8 +307,14 @@ and version provenance, update license notices when needed, and report which
 verification was actually repeated. The lab requirements describe a recorded
 environment; a dependency update does not verify the revised environment.
 
-Repository invariants live in [AGENTS.md](AGENTS.md). Keep provider-specific
-protocols in adapters and shared CLI/MCP workflows in the application layer.
+Commits that only move files or rewrite import paths are listed in
+`.git-blame-ignore-revs`; run
+`git config blame.ignoreRevsFile .git-blame-ignore-revs` once so `git blame`
+attributes lines to the change that wrote them. Move files with `git mv` and
+keep such a commit free of other edits.
+
+Repository invariants, including layering, live in
+[AGENTS.md](AGENTS.md#architecture-and-cleanup).
 
 ### Windows source checkouts
 
@@ -297,7 +337,9 @@ verification prerequisites. Keep the generated addon and manifest uncommitted.
 The general source suite (`npm run test:fast`, `npm run test:changed`, and
 `npm run test:local`) runs on Linux in CI, and Windows CI runs a curated lane.
 On a Windows checkout, some source tests fail because fixtures use POSIX paths,
-`#!/bin/sh` tool stubs, or POSIX rename semantics. Compare failures against the
+`#!/bin/sh` tool stubs, or POSIX rename semantics. Tests that create symbolic
+links also fail with `EPERM` unless Developer Mode is on or the shell is
+elevated. Compare failures against the
 base revision, or run the suite on Linux or WSL, before attributing them to a
 change. The embedded-artifact parent-swap tests exercise the selected-path
 replacement when the rename succeeds; if Windows refuses it while the admitted
@@ -310,31 +352,84 @@ on Windows and can leave later submodules unchecked out. Apply the
 [Unblob checkout workaround](docs/guides/firmware/firmware-analysis.md#windows-submodule-checkout),
 then rerun the command.
 
+### FreeBSD and other non-Turborepo source checkouts
+
+The pinned `turbo` package ships native binaries only for Linux, macOS, and
+Windows (`x64` and `arm64`). On FreeBSD and other hosts without a Turborepo
+binary, `npm run build:cached`, `npm run build`, and other Turbo-orchestrated
+scripts exit with an error unless `TURBO_BINARY_PATH` points to a local binary.
+
+Build from source without Turborepo using:
+
+```bash
+npm ci
+npm run build:direct
+node scripts/rea.mjs --help
+```
+
+`npm run build:direct` checks lockfile freshness (`deps:check`) and runs
+`metadata:check`, `compile`, and `artifacts:skills` under the same `artifacts`
+lock that `build:cached` uses. It produces the same runtime and skill outputs
+as `build:cached`:
+
+- `dist/` — compiled runtime modules, `dist/mcp/main.js`,
+  `dist/cli-runtime/*.js`, recorded catalog digests
+  (`dist/contracts/catalog/recordedCatalogDigests.js`), recorded MCP catalog
+  (`dist/mcp-catalog.json` and `dist/recordedMcpCatalog.js`), and recorded CLI
+  command registrations (`dist/recordedCliCommandRegistrations.js`).
+- `skills/reverse-engineer-anything/` — packaged skill instructions, pinned
+  manifest metadata, and bundled references.
+
+On FreeBSD, `scripts/run-typescript.mjs` selects the official `typescript`
+compiler (which ships `freebsd-x64` and `freebsd-arm64` binaries), and
+`rolldown` ships a native `freebsd-x64` binding for runtime bundling. FreeBSD
+`arm64` bundling depends on upstream Rolldown support and has not been
+verified on a live host.
+
+Checks that run directly without Turborepo:
+
+- `npm run deps:check` and `npm run metadata:check`
+- `npm run typecheck`
+- `npm run lint` and `npm run format:check` (`oxlint` and `oxfmt` ship
+  `freebsd-x64` bindings)
+- `npm run verify:architecture-guards`, `npm run verify:module-boundaries`,
+  `npm run verify:test-discovery`, and `npm run scan:todos`
+- `node scripts/generate-skill-metadata.mjs --check` (verifies `skills/`
+  against the compiled `dist/` catalog)
+- `npm run test:local -- PATH...`, `npm run test:fast`, and
+  `npm run test:run -- PATH...` (runs Vitest directly against already-built
+  `dist/` and `skills/` without invoking Turborepo)
+- `npm run artifacts:product-catalog`, `npm run artifacts:managed-evidence`,
+  `npm run artifacts:error-schema`, and `node scripts/check-doc-facts.mjs --built`
+  (direct equivalent of the `docs:check` generated-artifact steps)
+
+Checks that remain unavailable on FreeBSD without separate native binaries:
+
+- Turbo-orchestrated aggregate scripts (`build:cached`, `build`, `check:fast`,
+  `check`, `check:changed`, `check:pr`, `test:prepare`, `docs:check`, and
+  `test:focused` for built test projects) unless `TURBO_BINARY_PATH` is set.
+- `npm run lint:typed` (`oxlint-tsgolint` ships Linux, macOS, and Windows
+  binaries only) and `npm run jscpd` (`jscpd` native packages ship Linux,
+  macOS, and Windows binaries only).
+
+This path covers source builds and CLI/MCP startup only; FreeBSD provider
+support (such as Ghidra and Java process ownership) is tracked separately.
+
 ## Documentation website
 
-Use the [documentation directory](docs/README.md) and
-[authoring guide](docs/development/documentation.md) for document ownership,
-domain-based feature specifications and architectural decision records.
-
+The [documentation directory](docs/README.md) and
+[authoring guide](docs/development/documentation.md) own document placement,
+navigation, public links and
+[documentation checks](docs/development/documentation.md#generated-ownership-and-checks).
 The VitePress site uses the Markdown files in `docs/`. Run `npm run docs:dev`
-for live editing, `npm run docs:build` to check the production build and
-links, and `npm run docs:preview` to preview that build at `/rea/`.
+for live editing and `npm run docs:preview` to serve an existing build at
+`/rea/`. The `Documentation` CI job runs the documentation and rendered-route
+checks; the manual VitePress workflow in `.github/workflows/pages.yml` builds
+these guides for verification.
 
-Site navigation lives in `docs/.vitepress/config.ts`. Keep links to guides
-relative so they work on GitHub and the website; link to repository files
-outside `docs/` using their full GitHub URLs. Generated reference documents
-use `npm run docs:generate`; `docs:build` generates them before building the website.
-
-Pull requests run `npm run docs:check`. `.github/workflows/pages.yml` is a
-manual VitePress build and does not publish. The public site at
-<https://rea.tools/> serves `website/public/` through Cloudflare Workers. See
-the [website README](website/README.md#cloudflare-workers) for previews and
-manual deployments.
-
-The separate GitHub Pages host uses only the manual
-`.github/workflows/website-pages.yml` workflow on `main`. The repository's
-**Settings → Pages → Build and deployment → Source** must be set to
-**GitHub Actions** before deploying there.
+The product website in `website/public/` has a separate
+[publishing workflow](website/README.md#synchronized-production-publishing) for
+`rea.tools` and GitHub Pages.
 
 ### Translation corrections
 
@@ -375,8 +470,9 @@ for commands, test placement, pruning, and real-provider prerequisites.
 Before requesting review, run relevant tests and `npm run check`; add
 `npm run docs:check` when contracts or generated metadata change. Record the
 checks and unavailable coverage. CI owns the full deterministic suite and
-coverage. `npm run check:pr` is an optional full local gate for broad changes or
-CI diagnosis. Packaging/setup/distribution changes additionally require
+coverage. `npm run check:pr` is an optional broad local suite for large changes or
+CI diagnosis; it reuses build and static-check outputs while running the test
+suite fresh, including the fast Python producer checks. Packaging/setup/distribution changes additionally require
 `npm run verify:package` and `npm pack --dry-run`; provider changes require the
 matching real-provider lane. State which host/provider workflows ran.
 
@@ -384,11 +480,12 @@ For CI/test correctness, drift, or performance investigations, use the
 [`rea-ci-tests-audit` contributor skill](.agents/skills/rea-ci-tests-audit/SKILL.md).
 It guides reproduction and comparable measurements before changing checks.
 
-`check:pr` reuses build and static-check outputs while executing the test suite
-fresh, including the fast Python producer checks. `docs:check` also runs the
-onboarding example consistency suite for README-only changes.
+`docs:check` also runs the onboarding example consistency suite for README-only
+changes.
 
-Pre-commit formats and lints staged files; pre-push runs `check:fast`.
+Pre-commit formats and lints staged files; pre-push runs `check:fast`, and
+`verify:advertised-schemas` when the branch changes non-test files under
+`src/`.
 
 ### Generated files and command ownership
 
@@ -398,12 +495,12 @@ dependencies. The ignored outputs are `docs/public/product-catalog.json`,
 `docs/verification/managed-conformance-*.json`, and `skills/`. Edit authored
 skill instructions in `.agents/skills/reverse-engineer-anything/`, where Skills
 can discover the public bundle directly from a clean checkout. `verify:package`
-installs that bundle with Skills 1.7.2 using default repository-root discovery
+installs that bundle with Skills 1.9.0 using default repository-root discovery
 and checks every installed file, alongside the packaged setup checks.
 CI validates generated outputs and retains them as artifacts; do not commit
 them. Reviewed source metadata, including
-`src/generatedPackageMetadata.ts` and `docs/error-contract.schema.json`, remains
-tracked and checked for freshness.
+`src/generatedPackageMetadata.ts`, `docs/error-contract.schema.json` and
+`docs/user-visible-errors.csv`, remains tracked and checked for freshness.
 
 The packaged skill contains instructions and inventory metadata, not runtime
 schema hashes. Its conformance commitment covers that exact bundle and portable
@@ -454,19 +551,6 @@ Generated fixtures and manifests remain ignored.
 
 ## Maintainer release checklist
 
-Use the [release guide](docs/development/releasing.md). Main pushes automatically refresh a
-Release Please PR with the next version and changelog. Review its migration
-notes, wait for the current CI checks to pass, and merge it into main to publish.
-
-The Release workflow validates and tags that merge; both publishers build its
-exact SHA. Ordinary main pushes cannot publish packages. An optional manual
-`release/VERSION` checkpoint retains explicit preparation and publication.
-
-For grouped release notes with verified contributor thanks, use the repository's
-`rea-changelog-update` skill in `.agents/skills/rea-changelog-update/`. Its inventory,
-credit checks, and finalization process are described in the release guide.
-
-Keep new implementation commits on main for the next release. The workflow
-owns packaged-artifact verification, npm publication, the published CLI/MCP
-canary, and MCP Registry publication. Sync manual checkpoint metadata back to
-main after publication; see the guide for recovery and verification.
+The [release guide](docs/development/releasing.md) owns the Release Please PR,
+publication, the optional manual `release/VERSION` checkpoint, recovery and
+[contributor-aware release notes](docs/development/releasing.md#contributor-aware-release-notes).

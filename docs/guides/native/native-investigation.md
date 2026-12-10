@@ -12,8 +12,12 @@ observation complement that analysis when they answer a specific question.
 Intel slices report simulator platforms while device CPU slices keep the
 device platform. A chained-import row ending in `+0x...` is ambiguous in
 dyld's text output: it may be an addend or part of a literal symbol name. REA
-keeps the full expression in `raw_name`, sets `name` and `addend` to null, and
-marks `name_status: "ambiguous"`; it does not synthesize a symbol identity.
+settles it with the name the slice's chained-fixup import table holds at the
+row's ordinal: a row that is that name plus the suffix reports the name and
+the suffix as `addend`, and a row equal to that name keeps the suffix in
+`name`. When the table is unusable or names something else, REA keeps the full
+expression in `raw_name`, sets `name` and `addend` to null, and marks
+`name_status: "ambiguous"`; it does not synthesize a symbol identity.
 Each import and export `name` is the exact symbol-table spelling, such as
 `_main`; `runtime_name` is the derived name LLDB and `dlsym` use, such as `main`,
 and is null when `name` is null. See [native call observation](#native-call-observation) for
@@ -33,6 +37,24 @@ Select an exact name or address from the returned inventory, then use it with
 `rea instructions` for assembly, or `rea decompile` for pseudocode. Do not assume
 that every target names its entry function `entry`. MCP uses `open_binary` and
 focused tools such as `list_procedures` and `analyze_function` on the same session.
+
+For analysis-inferred x86-32 Ghidra signatures, `native_api.prototype_conflicts` can
+identify a direct `EBP`-framed stack argument read beyond a zero-parameter
+inference, or an immediate `RET` cleanup (including zero) that disagrees with an
+inferred `stdcall` prototype whose parameters are simple four-byte stack slots.
+Each
+diagnostic retains the inferred claim, decoded instruction address/text,
+observed offset or cleanup size, and unresolved assumptions. It does **not**
+change the inferred signature or establish source-level parameters. The default
+`analyze_function` summary reports the diagnostic count; request the complete
+dossier, `inspect_native_api`, or a retained `native_api` view for the records.
+An omitted conflict list means this check was not recorded (including other
+providers and architectures); an empty list does not prove a correct prototype.
+The `EBP` read check requires an explicit `PUSH EBP; MOV EBP, ESP` entry frame,
+a reachable direct `[EBP + displacement]` operand on a path that has not
+overwritten `EBP`, and no inferred parameters. Return
+cleanup covers immediate `RET` instructions in the owned body or a direct,
+one-hop shared epilogue without expanding body ownership.
 
 | Question                                                     | Section                                                                                |
 | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
@@ -83,9 +105,12 @@ its address when selecting the containing function. `search_procedures` matches
 the same names, in leaf or qualified spelling: the function appears once with
 its primary name as `value`, and `matched_aliases` lists the qualified names of
 the secondary symbols that matched.
-For Ghidra case-insensitive literal searches of procedures or strings,
-`raw_result` contains bridge candidates before REA applies Unicode-aware
-matching. Use `normalized_result` for matches; a raw candidate need not match.
+For Ghidra case-insensitive literal searches of procedures or strings, use
+`normalized_result` for matches. REA applies Unicode-aware matching to the
+bridge's candidates. When that removes a candidate or a matched secondary
+name, `raw_result` contains the bridge candidates, which need not match, and
+`limitations` says so. When it removes nothing, the candidates are the matches
+and `raw_result` is `null`; that is not missing evidence.
 Overloads can share a fully qualified name; ambiguity errors return every
 matching entry address so the caller can select the intended function directly.
 
@@ -134,9 +159,14 @@ Ghidra regex searches use Java Pattern semantics. If compiling or matching a
 pattern exhausts the engine's stack, REA returns a resource constraint and
 preserves the active database and annotations. Retry in literal mode or simplify
 the regex; successful literal searches retain complete matching strings.
-Cancelling an active request terminates the ephemeral database and discards its
-annotations. REA retains the selected target and imports the original artifact
-again on the next Ghidra query.
+Cancelling an active read, such as a decompilation, stops that request and
+keeps the database, its annotations and the requests queued behind it, provided
+Ghidra answers the request within the cancel grace (2,000 ms by default; see
+[active request cancellation](../../providers/ghidra-provider.md#active-request-cancellation)
+for `REA_GHIDRA_CANCEL_GRACE_MS`). Cancelling an active edit, or a
+read Ghidra does not answer in time, terminates the ephemeral database and
+discards its annotations. REA then retains the selected target and imports the
+original artifact again on the next Ghidra query.
 
 Opening the same target and profile again retains the live database, including
 annotations. It does not make those edits eligible for an immutable snapshot.
@@ -187,15 +217,14 @@ address tokens, typed references and flow destinations. Mid-instruction, data,
 outside-memory and unlisted addresses have separate outcomes. For Ghidra,
 `not-in-listing` means the address is in memory without a listed instruction or
 defined data. REA does not attempt a decode there: the memory may be uninitialized
-or contain valid instructions. Older Evidence may report `undecodable` for this
-same ambiguous case; it does not establish that a decode failed. Effective
+or contain valid instructions. Effective
 memory base/index/displacement roles remain unavailable. Ghidra reports its program
 language variant in `mode`; other providers retain their own mode label. Ghidra
 MIPS results additionally expose `decoder_context`
 with the observed `ISA_MODE` register at the queried address and its provider
 source. A null value is unavailable, not mode zero; an empty array reports no
-available context register, and omission preserves older captures or providers
-that do not expose this facet. The context is an analysis observation, not proof
+available context register, and omission means the provider does not expose
+this facet for the program's architecture. The context is an analysis observation, not proof
 of a runtime processor state.
 
 `inspect_native_instruction` also returns `incoming_references` to the exact
@@ -210,6 +239,16 @@ outgoing instruction references, and `xrefs` still returns bare source addresses
 The Ghidra analysis profile versions this incoming-reference coverage. Reopen
 the target without an older snapshot and save a fresh snapshot to acquire it;
 the older snapshot's Evidence bundle remains readable with this facet unavailable.
+
+On Ghidra Cortex-M programs (`ARM:LE:32:Cortex`, `ARM:BE:32:Cortex`,
+`ARM:LE:32:v8-m`, `ARM:BE:32:v8-m`), each reference in `references` and
+`incoming_references` whose target is a 32-bit address in the default address
+space also carries `mmio`: the `region_kind` and `attribution_basis` of the
+target from the architecture memory map, plus the `architectural_block` name
+for the Cortex-M private peripheral bus. This is address-map convention, not
+a peripheral profile, and not proof that the device maps a peripheral there;
+`other` means outside every known region. Other processors, other address
+spaces and IDA results omit `mmio`.
 
 Compact incoming, outgoing instruction and call-target references preserve the source
 address, operand index, DATA/READ/WRITE classification, primary status, provider
@@ -229,8 +268,8 @@ profile produce a profile mismatch rather than replaying the former generic
 terminal result. The old snapshot's `evidence_bundle` remains valid retained
 Evidence: copy that object to a separate JSON file and use `rea evidence-import`
 to validate it. Run analysis without the old snapshot and save a fresh one
-under the current profile. Other providers and older captures may omit the
-classification evidence field.
+under the current profile. Other providers may omit the classification
+evidence field.
 
 Call resolution reports direct, resolved indirect, ambiguous, unresolved and
 non-call outcomes from static call references. It does not establish runtime
@@ -247,8 +286,10 @@ observation's own `limitations`, so a reason the provider reported for that
 entry, such as a Kuna export failure or a missing body, stays with the item.
 Null pseudocode is `capability_unavailable`; empty or non-text pseudocode is
 `unreadable_output`. Provider failures keep their typed error. Successful items
-do not repeat limitations; the batch Evidence aggregates every observation's
-limitations by provider and operation.
+also keep their own observation's limitations, so repeated selectors that the
+provider answered differently stay distinguishable, and an unavailable item
+keeps the provider's `pseudocode_absence` reason. The batch Evidence still
+aggregates every observation's limitations by provider and operation.
 Resolved entries also appear in the composed Evidence locations. New batch
 Evidence commits the revised workflow profile; retained historical Evidence
 remains valid. This tool
@@ -321,11 +362,39 @@ the others. A function that `procedure_info` classifies as external, such as an
 import, is counted as `external` and recorded with that status and the body
 fact as observed. It gets no file, no pseudocode is requested, and a resume
 skips it. A function whose classification is unknown is decompiled as usual;
-a provider that returns null pseudocode for it is reported as `no_pseudocode`. Inventory rows without an address are counted in the limitations. `--layout dwarf`
+a provider that returns null pseudocode for it is reported as `no_pseudocode`. Inventory rows without an address are counted in the limitations.
+The top-level `limitations` of the manifest and index count every retained
+non-external function record whose body is unavailable, including records an
+earlier run wrote, and repeat the reason when all of them share one. A resume
+that skips every file therefore keeps the caveat until a later attempt records
+a known body. `--layout dwarf`
 reports that compilation-unit paths are unavailable and still names files by
 address. Filters are a case-sensitive name substring, a case-sensitive name
 prefix, an inclusive address range (including uppercase hexadecimal input), and a positive safe-integer attempt limit. The limit does not allocate space in proportion to its value. Cancellation leaves
-files already written in place. One run at a time holds an output directory,
+files already written in place and first commits the functions already decompiled. Function files and their journal records are committed in groups of
+up to eight: each file's bytes are synced before the file gets its final name, and a
+group's records are appended and synced together only after its files are
+published. A group is also committed by the first function that settles one
+second or more after the previous commit, so a slow provider is committed
+function by function. A process or host that stops between commits leaves at most eight
+decompiled functions unrecorded. A resume decompiles those again; when a file is
+already in place and the new bytes match it, the function is counted as skipped
+and recorded with `provider_source.reason: "existing_file_origin_unknown"`
+rather than as a conflict. While one provider request for a function, reading its body
+or decompiling it, stays pending, the export reports a `decompile_all` progress
+update every five seconds naming that request, the function's name and
+address, its position among the selected functions, and the elapsed wait;
+requests that settle sooner report nothing. The export's own journal and file
+writes are not timed, so a slow output volume is never reported as a provider
+wait. MCP delivers
+these as progress notifications when the request carries a progress token, and
+the CLI writes each as a `rea_progress` JSON line on stderr, leaving stdout for
+the manifest. Ghidra bounds one function with its decompile deadline. Hopper
+has no per-function deadline and REA cannot interrupt a decompilation Hopper
+has started, so a pathological function holds the serial bridge until Hopper
+finishes or is quit. Cancelling such an export from the CLI ends the command
+with `cleanup_incomplete` while Hopper keeps working; the remediation then
+describes the steps available in Hopper itself. One run at a time holds an output directory,
 identified by its device and inode, through export finalization and any retained cleanup retry; another
 run on the same directory is refused with the holder's process ID, and a
 crashed run can be recovered by the next run. Failed descriptor or staging cleanup remains owned by the session; close the target to retry it. Initialization cleanup preserves unexpected entries rather than recursively removing the directory. Resume hashes existing files in bounded chunks, and index generation reuses committed journal facts already held by the export owner. After five consecutive functions whose files
@@ -351,6 +420,21 @@ complete. These fields describe omissions from the response, independently of
 whether Ghidra recovered the original source layout.
 
 ### Hopper analysis behavior
+
+Hopper Evidence commits `analysis_profile.parameters.producer` as
+`{ rea_version, sources_sha256 }`. It replaces the former
+`function_dossier_coverage` marker. The source digest covers the packaged
+`bridge/hopper_bridge.py` that REA launches; changing that script or the REA
+release changes the profile digest and Evidence identity. A snapshot with the
+earlier profile is refused with `evidence_integrity_mismatch` before starting
+Hopper. Open the target without the old snapshot and save a fresh one; REA does
+not rewrite the old file. A matching profile does not enable Hopper snapshot
+replay: document observations remain live because Hopper has no revision token.
+
+Producer identity is computed once per REA process, so restart REA after editing
+packaged bridge files. Between releases, TypeScript-only edits within the same
+REA version do not change this identity. Regenerate observations after such
+development changes; the bridge digest does not fingerprint REA's TypeScript.
 
 Cursor navigation returns the observed object start when Hopper snaps an interior
 address; adjacent-object navigation rejects unmapped inputs and document ends.
@@ -417,7 +501,7 @@ configuration errors and do not fall back to 128. The setting is read from
 the environment that starts REA, while MCP `regex.worker_heap_request_mib`
 can override it for workers belonging to newly accepted searches. Use
 `update_analysis_settings` for either runtime control; accepted work keeps its
-budget. See the [settings design](../../design/limits-and-recovery.md).
+budget. See the [analysis settings and recovery](../../reference/limits-and-recovery.md).
 A heap failure names the effective request, known source, default, floor, and
 maximum. A positive Node.js
 `--max-old-space-size` on the process that starts
@@ -591,8 +675,10 @@ truncation; a depth or candidate limit is reported only when no other path
 analyzes or queues that destination. `total_nodes` and `total_edges` count
 retained rows. `truncated` remains true for either kind of omission. Failed
 analyses and unresolved calls stay in `unknowns` and do not truncate the
-traversal. Each page reruns analysis; pages are not pinned to one snapshot
-across session edits.
+traversal. A provider-classified thunk whose target the trace did not reach
+by any path adds an unknown that names the target in `related_procedure`; the
+target is reported, not traversed. Each page reruns analysis; pages are not
+pinned to one snapshot across session edits.
 
 The raw Java `is_dead` flag can remain set after Ghidra decodes a live block;
 `block_membership` reports actual syntax-tree membership separately.
@@ -644,12 +730,13 @@ Native target admission checks Mach-O slice headers before assigning FAT
 identity. A shared `CAFEBABE` prefix whose declarations do not identify Mach-O
 images receives the generic unsupported-format refusal, including JVM class
 files larger than the bounded admission probe. This does not identify a partial
-prefix as a validated JVM class. For files sharing `CAFEBABE`, target admission
-checks complete JVM framing within the same 16 MiB class identity bound as the
-Mach-O image reader. A complete class remains unsupported even if its constant
-pool resembles a known FAT CPU declaration. Above that bound, an ambiguous
-malformed FAT interpretation remains unresolved. Malformed recognized FAT
-declarations retain their format-specific reasons.
+prefix as a validated JVM class. When the shared header fields form a plausible
+JVM version, target admission and the Mach-O image reader check complete JVM
+framing up to 16 MiB. A complete class remains
+unsupported even if its constant pool resembles a known FAT CPU declaration.
+Above that bound, a malformed FAT interpretation remains unresolved if the
+prefix could still belong to a JVM class. A header that rules out a JVM class
+allows the reader to report a recognized FAT range error directly.
 
 `inspect_artifact` and `extract_artifact` retain universal Mach-O slices under
 their exact `lipo` names, including 32-bit ARM implementations such as `armv7`,
@@ -659,6 +746,10 @@ Available CPU type, subtype/capability bits, byte range, and alignment remain
 checked against the source bytes. Inventory records source ranges and hashes, and
 extraction copies those ranges without running the target. This does not
 expand any analysis provider's supported architectures.
+An unnamed architecture can carry a numeric CPU type and base subtype in
+`lipo`'s label. The `PTR_AUTH_VERSION` line identifies a userspace or kernel
+ABI, while the exact version and full subtype code remain unknown when that
+line is the only capability information.
 Malformed successful `lipo` output reports a format failure with its parse
 diagnostic.
 Apple lipo's hidden ARM64 compatibility row is retained separately from the
@@ -668,10 +759,35 @@ per-row `hidden` marker from lipo output. Mach-O image and Electron fuse
 inspection include the row in architecture selection while retaining that
 marker in their reported slices.
 
+The four app resource commands, `inspect_plist`, `inspect_asset_catalog`,
+`inspect_keyed_archive`, and `decode_interface_builder`, use a separate read-only
+resource session when the CLI input is a bundle directory. They do not require
+`CFBundleExecutable`, resolve a program by filename convention, or establish
+executable identity. For MCP, select the app with `open_bundle_resources` before
+querying its resources. `inspect_plist` defaults to the selected bundle's
+Info.plist. A declared executable is not opened or validated by this resource
+route either.
+
+Resource-only Evidence has a null `subject`; results identify the selected
+root through `resource_root`, and executable target digests remain null. Use
+the reported per-resource provenance for the bytes actually read. A supported
+Info.plist layout identifies a resource root; it does not establish that the
+plist contents or every resource can be decoded. Parsing, resource selection,
+and filesystem failures remain explicit outcomes of their respective readers.
+
+Executable analysis still uses `open_binary` and the ordinary binary admission
+checks. Missing or invalid executable declarations, unsafe program names, and
+unresolved program paths remain typed failures on that route. Resource sessions
+do not support binary-only operations or binary analysis snapshots. See the
+[resource session contract](../../reference/mcp-contracts.md#identity-and-discovery)
+for session status and provenance semantics.
+
 `inspect_plist.format` describes the selected source, not plutil's conversion
 format. Sources explicitly identified as XML, binary or JSON retain those
-labels. For generic text, a bounded source-prefix probe recognizes leading XML
-markup, including UTF-8 and BOM-marked UTF-16 sources. Unidentified text and
+labels. For any other `file` description, a bounded source-prefix probe
+recognizes leading XML markup, including UTF-8 and BOM-marked UTF-16 sources.
+`file` reports `data` for XML containing a control character or NUL byte, which
+CoreFoundation can still read; the probe labels it `xml`. Unidentified text and
 OpenStep plists, including a data-only value such as `<deadbeef>`, report
 `unknown` even when plutil decodes their values through an XML conversion.
 
@@ -682,7 +798,11 @@ directly when their number facts need no further classification; explicitly
 identified JSON sources can have scalar roots. Unidentified primitive text keeps
 its existing conversion route, so OpenStep `123` remains a string. OpenStep,
 unsupported XML encodings such as UTF-32 and declared legacy encodings, and JSON
-numbers requiring XML type facts retain the `plutil` route. Invalid UTF-8 and
+numbers requiring XML type facts retain the `plutil` route. So does XML that
+REA's XML reader rejects as not well-formed, which CoreFoundation can still
+accept: a limitation names REA's reason, and a document `plutil` also rejects
+stays refused with its diagnostic. Plist structure errors in well-formed XML
+remain refusals without conversion. Invalid UTF-8 and
 encoding-declaration mismatches remain explicit failures. Direct-source
 provenance records `file` without claiming conversion; conversion limitations
 and invocations appear only when conversion actually ran.
@@ -697,12 +817,12 @@ bound. The XML estimate charges every element and every text, comment or CDATA
 node of the decoder's DOM at a measured upper bound, so a plist made of many
 small elements reaches it at a few MiB of source. JSON decode memory has not
 been measured and has no equivalent decode estimate. A refused input reports non-retryable `resource_constraint` with
-`reported_limits.maximum_input_bytes` or `maximum_decoded_bytes` as applicable.
+`reported_limits.maximum_input_bytes` for the input ceiling or `reported_limits: { boundary: "plist-decode-bytes", maximum: 67108864 }` for the decode budget (with `details.refusal.unit: "bytes"`).
 Ordinary direct-source decoding has a ceiling of 997 source nesting levels,
 derived from the existing 1000-level JSON result capacity. Three levels are
 reserved for typed scalar fields, the report value and its Evidence envelope.
 Deeper input reports `resource_constraint` with
-`reported_limits.maximum_nesting_depth: 997` and names the fixed nesting allowance.
+`reported_limits: { boundary: "plist-nesting-depth", maximum: 997 }` and `details.refusal` naming the fixed nesting allowance and its `unit` (`"levels"`).
 XML admission also requires native validation, which
 can refuse input below this decoding ceiling. Compatibility conversions can
 likewise encounter an earlier native utility refusal; both retain native
@@ -720,7 +840,13 @@ Selected plist paths preserve filesystem resolution, including `..` after a
 directory symlink and trailing directory separators. Resource-only bundle
 sessions resolve relative selections from the bundle root with the same path
 semantics as executable sessions; the reported source path retains those
-selected segments.
+selected segments. `source_sha256` identifies the stable bytes used for
+classification, decoding, and any native conversion. In an executable session the
+Evidence subject remains the open program, the same binding as other
+bundle-resource observations. A resource-only session keeps a null subject.
+For either bundle session, the selected plist must resolve inside the opened
+bundle. Use `rea inspect-plist <path>` or open the plist itself in MCP when
+it resides outside the bundle.
 
 A conversion refusal includes plutil's diagnostic from either output stream.
 `details.captured_output` retains bounded stdout/stderr excerpts, observed byte
@@ -773,13 +899,20 @@ segments do not produce file ranges. When the selected slice's container offset
 is unknown, those mapped locations are omitted with an explicit limitation;
 architecture inventory locations remain available.
 
+If a load-command or FAT table allowance stops inspection, the refusal reports
+the producer's budget name in `details.reported_limits.boundary` and its
+effective maximum in `details.reported_limits.maximum`. For example,
+`macho_load_command_projected_bytes` names the retained-output allowance and
+`macho_fat_slice_records` names the selected-slice table allowance. The native
+command timeout does not raise these budgets.
+
 `inspect_macho.encryption` reports the `LC_ENCRYPTION_INFO(_64)` state of every
 slice, not only the selected one. It decodes only the FAT table, slice headers
-and load commands. Like every Mach-O container read, a `0xcafebabe` input of at
-most 16 MiB is first read whole to rule out a JVM class file, so that read
-includes code bytes; larger inputs and thin images read only the structures
-above. A slice is `encrypted` when its single encryption command has a nonzero
-`cryptid`, `not-encrypted` when `cryptid` is zero, and `absent` only when every
+and load commands. A `0xcafebabe` input of at most 16 MiB with a plausible JVM
+version is first read whole to resolve its identity. That read can include code
+bytes. Other inputs read only the structures above. A slice is `encrypted`
+when its single encryption command has a nonzero `cryptid`, `not-encrypted`
+when `cryptid` is zero, and `absent` only when every
 load command was read and none was an encryption command. A command whose width
 or `cmdsize` contradicts the image, more than one such command, or a range past
 the slice is `malformed`; a slice whose commands could not be fully read is
@@ -793,9 +926,10 @@ Only a successful mapping consumes the shared allowance; failed mappings leave
 it available to later slices. Each slice's `range` is end-exclusive in slice and input-file
 coordinates and maps to file-backed segment fragments, VM addresses and the
 overlapping nonempty sections; bytes outside every segment remain unmapped
-fragments. A segment with no VM size keeps its file bytes as fragments with
-null VM addresses, and a segment whose file size exceeds its VM size or whose
-VM range leaves the address space makes the mapping `unknown` with a reason
+fragments. An unmapped file-only segment (`vmsize` and `initprot` both zero) keeps its file
+bytes as fragments with null VM addresses. A segment whose file size exceeds its
+VM size, whose VM range leaves the address space, or whose segment or section
+file range extends past the slice makes the mapping `unknown` with a reason
 while the slice keeps its encryption status. `architecture` is the lipo name of the record at the same offset,
 size and CPU identity, and is null when no single record matches. A ciphertext
 range adds a limitation naming its input-file bytes, because disassembly,
@@ -875,6 +1009,8 @@ complete observation.
   shared/cyclic references, class descriptors, raw serialized fields and
   malformed/unresolved/nil references. Missing fields stay absent; unknown
   classes are preserved. Select `root`, `offset` and `limit` explicitly.
+  Named parser limits report the exhausted bound and its maximum in
+  `details.reported_limits` on a `partial` error.
   Binary references retain their serialized type-8 UID identity; ordinary
   dictionaries with `UID` or `CF$UID` keys remain authored data. XML uses
   Foundation's single numeric `CF$UID` dictionary convention for references;
@@ -929,6 +1065,10 @@ complete observation.
   a source-owned AppKit XIB with `ibtool`. Storyboards require an installed
   iOS platform; unsupported archive forms remain explicit.
   XML plist archives accept UTF-8 and BOM-marked UTF-16 in either byte order.
+  Bundle executable resolution and Hopper's minimum-version check admit
+  `Info.plist` only when its opened descriptor is a regular file of at most
+  64 MiB. A symlink at the selected path can resolve to that regular file.
+  The separate 16 MiB budget applies to the decoded representation.
   App bundle `Info.plist` executable resolution uses the same decoder as keyed
   archives and Interface Builder. The decoder consumes an initial
   BOM and rejects malformed byte sequences, unsupported encoding declarations,
@@ -1019,11 +1159,12 @@ complete observation.
   (`default` or `caller`) and the bytes retained. A refusal names the observed
   file size, the effective budget and its source, and either the budget to
   select or, above 1 GiB, a deep analysis provider.
-  `swift_decls` lists each `__swift5_types` nominal type descriptor, which
-  survives stripping: `kind` (`class`, `struct`, `enum`, or `actor` from the
-  class actor flag), the descriptor's own `name`, `module`, `qualified_name`
-  (`Outer.Inner`), `generic`, the metadata `accessor_address`, the descriptor
-  `location`, and evidence citing its `__swift5_types` record.
+  `swift_decls` lists each `__swift5_types` and `__swift5_types2` nominal type
+  descriptor, which survives stripping: `kind` (`class`, `struct`, `enum`, or
+  `actor` from the class actor flag), the descriptor's own `name`, `module`,
+  `qualified_name` (`Outer.Inner`), `generic`, the metadata
+  `accessor_address`, the descriptor `location`, and evidence citing its type
+  record by section. Noncopyable types are recorded in `__swift5_types2`.
   Private and local types set `anonymous_context` because their anonymous
   context is omitted from `qualified_name`. When a parent context cannot be
   resolved, such as an extension of a type named only by a mangled name, a
@@ -1040,12 +1181,21 @@ complete observation.
   Unresolved parents preserve the leaf name and a partial identity reason,
   while independently readable witness implementations remain available.
   Protocol instance properties use the same property-list reader as classes.
-  Unreadable instance properties and unimplemented class-property lists keep
-  the protocol's methods and record with partial protocol coverage.
+  Unreadable instance properties and undecoded class-property lists keep
+  the protocol's methods and record with partial protocol coverage; a
+  `_classProperties` slot bound to another image counts as present, and an
+  unreadable or unknown-fixup zero slot stays partial instead of absent.
   The `swift_class_vtable_descriptors` coverage counters count examined vtable
   slots and successfully decoded slots, rather than type-section entries.
   The `objc_class_method_ivar_metadata` counters count admitted class and
   metaclass objects and successfully decoded objects.
+  A class whose `class_ro_t` sets `RO_HAS_SWIFT_INITIALIZER` gets its field
+  layout from the Swift metadata initializer at load. In such a class, an ivar
+  with a stored offset of 0 has a null `offset`. An ivar with a stored size of 0
+  has a null `size`, `alignment` and `type_encoding`. Either row is partial with
+  `ivar_layout_assigned_at_load`. A field of a zero-size type, such as `Void`,
+  has the same stored bytes as a placeholder, and the ivar list does not record
+  the field's type, so its size is reported as unknown too.
   Pointers are decoded through the image's fixups:
   - `LC_DYLD_CHAINED_FIXUPS` rebases and binds, including the authenticated
     arm64e formats;
@@ -1107,13 +1257,25 @@ complete observation.
   names. Class implementation methods have null `is_required` and `is_optional`
   fields because those facts apply to protocol declarations; decoded protocol
   method lists retain their observed required/optional values. Class properties
-  and `__objc_catlist` categories are also decoded. Categories record the
+  and categories are also decoded, from `__objc_catlist` and from
+  `__objc_catlist2`, where Swift lists categories on classes it reaches through
+  a Swift class stub. Categories record the
   extended class, local or external, plus
   their methods, protocols and properties; category methods appear as
   implementations with a `category`. A category whose class reference is null,
-  or is bound to a symbol other than `_OBJC_CLASS_$_`, such as the `_$s…CN`
-  metadata symbol of another module's Swift class, keeps a null class, and
-  `objc_properties_categories` coverage names that reference. Swift
+  is bound to a symbol other than `_OBJC_CLASS_$_`, such as the `_$s…CN`
+  metadata symbol of another module's Swift class, or is a Swift class stub,
+  keeps a null class, and `objc_properties_categories` coverage names that
+  reference. A category's
+  class property list (`@property (class)`), present when the image info
+  declares it, is not decoded: the category is partial with
+  `category_class_properties_not_decoded` and coverage names the list field.
+  A field bound to another image's symbol counts as a present list. When that
+  field or the image info cannot be read, the image info is too short to hold
+  its flags, or the field is zero while its pointer fixups are unknown, the
+  category keeps its decoded facts and is partial with
+  `category_class_properties_unreadable`.
+  Swift
   field-offset globals that are only
   initialized at runtime stay unresolved. Generic, resilient, async and
   coroutine tables, and inherited overrides, have explicit unsupported or
@@ -1128,11 +1290,14 @@ complete observation.
   offers direct metadata inspection or a `list_names` symbol inventory. The
   workflow tries direct metadata first and uses the symbol fallback only when
   that operation is unavailable; runtime failures remain failures rather than
-  being replaced by symbol-only results.
+  being replaced by symbol-only results. If the symbol fallback then fails or
+  returns an invalid inventory, the error also keeps the direct operation's
+  refusal under `details.diagnostics.binary_metadata_failure`.
 
 `get_objc_classes` keeps names from the provider inventory. It coalesces rows
 only when their exact selected-image pointer slots decode to the same class
-import, including its binding stream, raw library ordinal, resolved library, weak status, and addend. A literal filter is
+import, including its binding stream, library ordinal, resolved library, weak status, and addend. Weak streams use
+the implicit weak-lookup ordinal `-3` until an opcode supplies another ordinal. A literal filter is
 applied to the original names before that join; if the filter selects only an
 alias, the output keeps that exact row. `identity_coverage` distinguishes a
 complete selected-inventory scan from partial, unsupported, and unknown cases.
@@ -1147,13 +1312,35 @@ not an atomic observation of a running process or whole-program class coverage.
 
 ## Native desktop observation
 
-`observe_native_ui` captures one explicitly selected existing PID/window ID.
-Screenshots use a selected-window ScreenCaptureKit
-filter on macOS 14+; accessibility reads stay within that window. Missing Screen
-Recording/Accessibility permissions produce actionable errors without broad
-capture or automatic permission prompts. Executable bytes and process launch
-time guard against a different target or PID reuse. AX selection requires one
-unique geometry match; ambiguity fails closed.
+`observe_native_ui` captures one explicitly selected existing PID/window ID on
+macOS (Mach-O targets) and Windows (PE targets).
+
+- On **macOS 14+**, screenshots use a selected-window ScreenCaptureKit filter
+  and accessibility reads use macOS Accessibility (`AXUIElement`) within that
+  window. Missing Screen Recording/Accessibility permissions produce actionable
+  errors without broad capture or automatic permission prompts. AX selection
+  requires one unique geometry match; ambiguity fails closed.
+- On **Windows x64**, each capture runs inside a Job-Object-owned worker process
+  loading the bundled native addon (`rea-windows-x64.node`). UI Automation
+  (`IUIAutomation` / `IUIAutomation2` with bounded connection and transaction
+  timeouts on a dedicated MTA thread) binds directly to the selected top-level
+  `HWND`, and selected-window screenshots use a pre-flight responsiveness check
+  (`IsHungAppWindow` and `SendMessageTimeoutW(WM_NULL)`) plus `PrintWindow` and
+  WIC PNG encoding. Because the worker runs inside an owned Job Object,
+  cancellation and `native_ui_deadline_ms` terminate even a hung capture without
+  abandoning host resources. Nodes include optional Windows metadata
+  (`automation_id`, `class_name`, Win32 `control_id`, `is_enabled`, and
+  `bounds`), and the window header includes its Win32 `class_name`. Minimized or
+  unpainted off-screen windows report a capture gap instead of returning a blank
+  image. Target identity pins the caller-selected executable read-only
+  (`FILE_SHARE_READ`), verifies the running process's live mapped image section
+  (`ProcessImageInformation` and `MemoryMappedFilenameInformation`) matches that
+  pinned file, cross-checks PE section metadata, and verifies the SHA-256
+  digest. Access denial on elevated or protected processes fails closed without
+  attempting elevation.
+
+On both platforms, executable file identity/bytes and process launch time guard
+against a different target or PID reuse.
 
 Accessibility node values preserve strings, finite numbers and booleans as their
 original JSON scalar types. Values that JSON cannot represent faithfully,
@@ -1173,9 +1360,12 @@ URL or unresolved executable path leaves identity unknown and reports
 after the initial capture remains an observation failure with collected facts.
 Permission and other helper failures retain their specific remediation text.
 
-`capture_native_ui_scenario` takes AX child-index paths for press, increment/
-decrement scrolling and text-value entry, or bounded waits. No global event
-injection is used. Unsupported AX actions fail explicitly. The result preserves
+`capture_native_ui_scenario` takes child-index paths for click, increment/
+decrement scrolling and text-value entry, or bounded waits. On macOS, actions
+use `AXPress`, `AXIncrement`/`AXDecrement`, and `AXValue`; on Windows, actions
+use UI Automation patterns (`Invoke`/`Toggle`/`SelectionItem`/`ExpandCollapse`,
+`Scroll`/`RangeValue`, and `Value.SetValue`). No global event
+injection is used on either platform. Unsupported actions fail explicitly. The result preserves
 ordered before/after captures and gaps; an action may have occurred before a
 post-action capture fails. Application state is left as-is; REA does not attempt
 to restore it. Failed or cancelled scenarios return a typed error with the
@@ -1189,10 +1379,63 @@ One wait step stays capped at 180000 ms. That cap has no runtime override.
 The operation deadline is `native_ui_deadline_ms` (omitted means 180000 ms)
 and does not raise the wait-step cap. The complete scenario result has a
 64 MiB output budget. Screenshots are scaled to
-at most 2,048 pixels and captured only for the selected window. REA compiles one
-owned helper per scenario, removes its temporary compiler cache and stops its
-helper on cancellation. It does not launch or own the selected application. UI
-actions may change application data or trigger network activity.
+at most 2,048 pixels and captured only for the selected window. On macOS, REA
+compiles one owned helper per scenario, removes its temporary compiler cache
+and stops its helper on cancellation; on Windows, REA runs each capture inside
+a Job-Object-owned worker process so cancellation and `native_ui_deadline_ms`
+terminate even a hung capture without abandoning host resources. REA does not
+launch or own the selected application. UI actions may change application data
+or trigger network activity.
+
+## Windows read-only process sampling
+
+`sample_windows_process` / `rea sample-windows-process <pe-executable> --pid <pid>`
+samples one explicitly selected already-running Windows process read-only
+against the active PE executable target. REA starts no target process, injects
+no DLL or code, and requests no elevation. Each sampling call runs its native
+probes inside a reusable Job-Object-owned worker process so caller cancellation
+terminates even a stalled backing-file read without abandoning host resources.
+
+Before sampling begins, the bundled Windows x64 native addon
+(`rea-windows-x64.node`, `processSample` capability) pins the active PE target
+with `FILE_SHARE_READ`, confirms the selected PID's live `MEM_IMAGE` backing
+section (`ProcessImageInformation`, `MemoryBasicInformation`,
+`MemoryMappedFilenameInformation`, volume/file ID, PE header metadata, and
+SHA-256), and records the process creation time (`launch_time`). Subsequent
+intervals re-verify PID liveness, creation time, and mapped backing path.
+Elevated or protected PIDs fail closed with `process-access-denied`. If only
+`PROCESS_VM_READ` is denied while `PROCESS_QUERY_INFORMATION` succeeds, module
+enumeration is reported as unavailable with an explicit gap while memory, CPU,
+thread, handle, and GUI counters remain collected.
+
+Measured counters and summaries:
+
+- **Memory** (`GetProcessMemoryInfo`): private usage, working set, OS lifetime
+  peak working set, pagefile usage, and page faults, plus interval deltas and
+  `private_receded_from_peak_bytes` / `working_set_receded_from_peak_bytes` to
+  distinguish transient buffer growth from retained allocations.
+- **CPU and threads** (`GetProcessTimes`, `CreateToolhelp32Snapshot`,
+  `GetThreadTimes`, `GetThreadDescription`): process kernel/user CPU deltas,
+  per-thread CPU deltas keyed by `(tid, creation_time)` so TID reuse is never
+  conflated, thread names when set, and `threads_receded_from_peak` to separate
+  thread-pool settle behavior from leaks.
+- **Handles and GUI objects** (`GetProcessHandleCount`, `GetGuiResources`):
+  kernel handles, GDI object counts, and USER object counts with interval
+  deltas.
+- **Loaded modules** (`EnumProcessModulesEx`, `GetModuleFileNameExW`,
+  `GetModuleInformation`): start and end module inventories classified into
+  `system` (under `%SystemRoot%`), `target-directory`, and `third-party`
+  (shell extensions, hooks, or injected DLLs), plus `loaded_during_sampling`
+  and `unloaded_during_sampling` deltas.
+
+Caller controls bound every dimension: `duration_ms` (`0` for a single
+snapshot, up to 180000 ms, default 2000), `interval_ms` (50..60000, default
+250), `max_samples` (1..1000, default 100), `max_threads` (1..4096, default
+256), `max_modules` (1..4096, default 512), `include_threads`, and
+`include_modules`, alongside the fixed 64 MiB output budget. Cancelling
+mid-window returns `AnalysisCancelledError` with all already-collected samples
+in `partial_observation`; if the target exits mid-window, collected samples are
+returned cleanly with `exited_during_sampling: true` and `coverage: "partial"`.
 
 ## Native call observation
 
@@ -1280,7 +1523,13 @@ cancellation Evidence, even if the target has already exited.
 - `selected_file_sha256` and LLDB module identity observations. These checks do
   not pin the executable against concurrent mutation; `loaded_image_sha256`
   remains unknown;
-- signal or exception stops;
+- signal or exception stops. LLDB can report a requested breakpoint's own trap
+  as an `EXC_BREAKPOINT` exception without running its callback; a trap at a
+  requested location is recorded as that breakpoint's event. Any other
+  breakpoint trap, and any signal or exception stop on a requested location,
+  stays in `other_stops`, is counted in
+  `coverage.unattributed_breakpoint_stops`, and makes coverage partial, because
+  it may be a hit REA could not record;
 - every breakpoint's resolved locations; a breakpoint that matched no loaded
   code makes coverage partial;
 - limitations.
@@ -1335,7 +1584,7 @@ is present. A denied trace reports the `debugger-attach-denied` reason.
 
 ## Provider and verification boundaries
 
-Install a Ghidra 12.x (>=12.1) release and the 64-bit full JDK it declares, then configure REA to
+Install a Ghidra 12.x (>=12.2) release and the 64-bit full JDK it declares, then configure REA to
 use them. Ghidra analysis supports Linux x64/arm64 and macOS x64/arm64; each installation requires
 the matching native decompiler. Experimental Windows x64 P0 admits native
 x86, x86-64, ARMNT (Thumb-2) and ARM64 PE applications and DLLs, [DOS MZ
@@ -1354,6 +1603,143 @@ unpaired Unicode surrogate; a rejection identifies the field and UTF-16 index
 and leaves every annotation unchanged. CRLF, supplementary Unicode characters,
 and combining characters are preserved. Windows P0 remains read-only. Ghidra has no
 GUI authority, and REA never falls back automatically to Hopper.
+
+For a target without debug information, set a function's prototype and the
+types it needs so later pseudocode uses field and parameter names instead of
+offsets. Define the types, then pass `signature` to
+`annotate_native_function`:
+
+```javascript
+await call("define_native_data_types", {
+  declarations:
+    "struct session { int id; char name[32]; unsigned flags; double score; struct session *next; };",
+});
+await call("annotate_native_function", {
+  procedure: "0x1001800",
+  name: "session_total",
+  signature: "double total(const struct session *s, unsigned mask)",
+});
+```
+
+`signature` is one C prototype over types the database already holds. Its
+function name is a placeholder; `name` renames the function. The prototype is
+applied in the same transaction as the name and comments with Ghidra's
+`USER_DEFINED` source and Ghidra-assigned parameter storage.
+`annotations.signature` is the applied prototype, which `signature` accepts
+back when its function and type names are C identifiers,
+`annotations.signature_source` is `user_defined` for a caller-authored
+prototype rather than `default`, `analysis` or `imported`, and
+`annotations.calling_convention` is the convention that storage follows. When
+the function has no calling convention and the prototype names none, REA
+records the compiler specification's default convention, which is the one
+Ghidra already uses to assign the storage; without it the decompiler prefixes
+the pseudocode with `Unknown calling convention -- yet parameter storage is
+locked`. Name a convention in the prototype (for example `__stdcall`) to
+assert another one.
+
+`define_native_data_types` accepts C struct, union, enum and typedef
+definitions and stores all of them or none in the category
+`/rea_caller_defined`. `inspect_native_data_type` reports those types with
+`source: "caller-defined"`; they are the caller's assertions about layout, not
+observations of the target. A name the database already holds in any category
+is refused and never replaced; repeating an equivalent caller definition
+reports `unchanged`. Ghidra fills an existing empty composite in place while
+parsing, and that replacement is rolled back with the rest of a refused call. Ghidra keeps a struct, union or enum tag in a different
+map from a typedef and stores one type per name. When the declarations give
+that name to definitions that are not equivalent, such as
+`struct item { int x; }; typedef int item;`, the call is refused with
+`details.diagnostics.remote_code` `conflicting_type_definitions` and stores
+nothing. `typedef struct s { ... } s;` is one struct and is stored.
+
+Ghidra's C parser accepts several constructs and records nothing for them. REA
+refuses those before parsing, names the construct and its line and column, and
+changes nothing:
+
+| Construct                                                                                                                                                                      | `signature`        | `declarations`                                                                                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `__attribute__`, `__declspec`, `__readableTo`, `_Alignas`, `packed`, `[[...]]`, asm labels, `__extension__`                                                                    | refused            | refused; use `#pragma pack` to pack                                                                                                                                     |
+| `__ptr32`, `__ptr64` (Ghidra stores a native-width pointer), `__near`, `__far`                                                                                                 | refused            | refused                                                                                                                                                                 |
+| `__pragma`, `_Pragma`, `_Static_assert`, Objective-C `@` blocks, backslashes, `#` apart from its name                                                                          | refused            | refused                                                                                                                                                                 |
+| `static`, `extern`, `inline`, `__forceinline`, `register`, `auto`, `_Thread_local`                                                                                             | refused            | refused                                                                                                                                                                 |
+| Variable declarations and other non-type statements                                                                                                                            | refused            | refused                                                                                                                                                                 |
+| Preprocessor directives                                                                                                                                                        | refused            | refused except `#pragma pack` in a form Ghidra applies: decimal values from 0 through 2147483647, a `push` with a value or label, a `pop` that matches an admitted push |
+| String and character literals                                                                                                                                                  | refused            | refused                                                                                                                                                                 |
+| Function body, default argument, second declaration                                                                                                                            | refused            | not applicable                                                                                                                                                          |
+| Function pointers `ret (*name)(parameters)`, `(**name)`, `(*name[N])` as members or typedefs                                                                                   | refused            | applied; see below                                                                                                                                                      |
+| In a function pointer: `()` (Ghidra stores `(void)`), a calling convention inside the parenthesis, `_Noreturn`, a nested function-pointer parameter, an untyped parameter      | not applicable     | refused                                                                                                                                                                 |
+| Any other parenthesis in a definition, such as a grouped declarator or a function type (Ghidra stores none of them as written)                                                 | not applicable     | refused                                                                                                                                                                 |
+| Unnamed enum; unnamed struct or union other than `typedef struct { } name`                                                                                                     | refused            | refused                                                                                                                                                                 |
+| Repeated parameter or member name; struct, union or enum without members (Ghidra invents one for an undefined tag)                                                             | refused            | refused                                                                                                                                                                 |
+| Array parameter (Ghidra stores a pointer)                                                                                                                                      | refused            | not applicable                                                                                                                                                          |
+| A type name the database holds as different types                                                                                                                              | refused            | refused                                                                                                                                                                 |
+| Anything Ghidra's parser reports a diagnostic for, such as a repeated enumerator name                                                                                          | refused            | refused                                                                                                                                                                 |
+| An enum value, array size or bit-field width other than one decimal or hex integer literal, optionally negated, without suffixes; a value or implicit enumerator outside `int` | not applicable     | refused                                                                                                                                                                 |
+| `#pragma pack`, bit-fields, flexible and zero-length arrays, enum values, several typedef declarators                                                                          | not applicable     | applied; the stored layout shows them                                                                                                                                   |
+| `_Noreturn`, a calling convention the compiler specification defines                                                                                                           | applied            | not applicable                                                                                                                                                          |
+| `const`, `volatile`, `restrict`, `__unaligned`, `__w64`                                                                                                                        | accepted, reported | accepted, reported                                                                                                                                                      |
+
+A function-pointer member or typedef, including one after a comma as in
+`int (*open)(int), (*close)(int);`, is stored as a pointer to a function
+type in `/rea_caller_defined`, named `owner.member` for a member (for example
+`/rea_caller_defined/ops.open`) and `typedef.target` for a typedef. Ghidra's
+parser names these types by a counter that restarts with every call, so REA
+names them by declarator: repeating an equivalent definition reports
+`unchanged`, and a differing one is refused. `inspect_native_data_type`
+reports such a type with `kind: "function"` and its `function_definition`:
+return type, parameters with their names, `varargs` and `calling_convention`.
+A calling convention written before the parenthesis, as in
+`int __stdcall (*name)(int)`, is stored by name as written, whether or not the
+program's compiler specification defines it; inside the parenthesis Ghidra
+drops it, so REA refuses that spelling. `()` is refused because Ghidra stores
+it as `(void)`; write `(void)`. A parameter that is itself a function pointer
+gets a function type named after the parameter, so REA refuses it: define a
+typedef for the inner function pointer and use its name. In a signature or
+a function pointer, a repeated parameter name is refused, and so is a
+parameter written as a bare name that is not a type, such as a K&R identifier
+list, which Ghidra would store as `undefined`.
+
+These qualifiers have no representation in Ghidra's type system and no
+effect on layout or storage, so the stored type and the readback omit them.
+The bridge recognizes every spelling Ghidra 12.2's C grammar accepts, such as
+`__const` or `_restrict`, and reports the qualifier by its plain name.
+The result's `dropped_qualifiers` lists each one with its line and column, and
+for a signature its zero-based `parameter_index` (`null` for the return type),
+so the omission is visible without comparing the text with the readback.
+Ghidra evaluates enum values, array sizes and bit-field widths with its own
+rules, which differ from C: it does not evaluate names such as an earlier
+enumerator (`MASK = FIRST << 4` would be stored as the next implicit value),
+it truncates values outside `int`, and comparisons and unsigned arithmetic
+give other results (`~0U >> 1` is -1). REA therefore admits each one only as a
+single decimal or hex integer literal within `int`, optionally negated,
+without suffixes, and refuses anything else at its position: write the
+computed value. Ghidra's parser can report a diagnostic, such as a repeated enumerator it
+drops, and still succeed; REA refuses such text with Ghidra's message, which
+names the nearest type but has no line or column. Parsing runs inside the
+edit's own transaction, because Ghidra's parser fills an existing empty
+composite of the same name in place, so a refusal leaves even such a type
+unchanged. A
+type name that exists in several categories is accepted only when every type
+of that name is equivalent; otherwise the refusal lists their category paths,
+because C text cannot select one.
+
+Ghidra's C parser cannot be cancelled, so REA bounds the text it parses. Each
+bound has a per-call parameter, and a refusal names it with its effective
+value, range and the measured need:
+
+| Parameter                                             | Default | Range    | Bounds                              |
+| ----------------------------------------------------- | ------: | -------- | ----------------------------------- |
+| `signature_max_utf16` (`annotate_native_function`)    |    2048 | 16..4096 | UTF-16 code units of `signature`    |
+| `declarations_max_utf16` (`define_native_data_types`) |    4096 | 16..8192 | UTF-16 code units of `declarations` |
+| `parenthesis_max_depth` (`annotate_native_function`)  |       8 | 1..12    | Parenthesis nesting in `signature`  |
+
+The maxima follow measured parse times on Ghidra 12.2: the slowest admitted
+text at the maxima took about 7 seconds (a single chain of 8192 pointer
+declarators); twice the length took 100 seconds. Each level of parentheses
+doubles the time (12 levels took 2.2 seconds). Split a larger set
+of definitions across calls. Both edits invalidate immutable analysis
+snapshots and persist exactly as names and comments do: saved on normal close
+in checkpoint mode, discarded otherwise. Cancelling an active edit stops the
+Ghidra process without saving it.
 For a before-and-after `compare_functions` in MCP, call `analyze_function`
 before and after the edit while the session remains open; the annotation Evidence
 itself is not an `analyze_function` input. If comparing after close, export the
@@ -1419,7 +1805,8 @@ before any comment or name is changed.
 - `npm run verify:ghidra`: host-native debug/stripped targets, native type layout,
   instruction/call facts, value dependencies and process/project cleanup.
 - `npm run verify:ghidra:aarch64-jump-table`: optimized ELF and byte/halfword
-  relative tables, plus ARM64 Mach-O on an ARM64 macOS host.
+  relative tables, plus ARM64 Mach-O on an ARM64 macOS host. The `and #0xff`
+  byte-offset fixture is expected to stay unrecovered on Ghidra 12.2.
 - `npm run verify:apple-dispatch`: source-built Objective-C protocols, classes,
   properties and categories, and Swift conformances and vtables. Each is linked
   with legacy `LC_DYLD_INFO` and with chained fixups (and as arm64e on Apple
@@ -1520,12 +1907,11 @@ projection; these estimates are not a hard process-memory bound. Keyed-archive
 object identities always come from their original `$objects` table indices.
 Authored `objectID`, `object-id`, `archiveUID` and `id` fields remain ordinary
 object data and do not change inventory, reference, connector or hierarchy
-identity. This changes keyed-archive graph IDs that previously used authored
-`objectID` or `object-id` values: `interface_builder_object_id` and linked node
-IDs now use the decimal table UID, while the authored values remain in attributes.
-For example, an authored `objectID: "2"` on table entry 1 now identifies object
-`"1"`; its graph node ends in `object:["1"]`. Nonkeyed ibtool dictionary IDs
-and native NIBArchive IDs keep their existing source-specific meaning.
+identity: `interface_builder_object_id` and linked node IDs use the decimal
+table UID, and the authored values remain in attributes. For example, an
+authored `objectID: "2"` on table entry 1 identifies object `"1"`; its graph
+node ends in `object:["1"]`. Nonkeyed ibtool dictionary IDs and native
+NIBArchive IDs keep their source-specific meaning.
 Connector endpoints require encoded UID references to archived objects; strings
 and dictionaries that merely resemble resolved reference stubs do not establish
 identity. Inline hierarchy dictionaries have no table identity and count as
@@ -1564,6 +1950,18 @@ because a JSON number cannot carry the sign of zero. `inspect_plist` and
 Builder node attributes use the same value. Positive zero and integer zero,
 including an `<integer>-0</integer>` literal, remain the number `0`.
 
+A dictionary that declares a key more than once keeps one value in the JSON
+result, the last one. When `inspect_plist` decodes binary, XML or OpenStep
+source directly, it reads each dictionary's keys before they collapse and adds
+a limitation with the count of affected dictionaries and replaced values and the
+first repeated key names. `inspect_keyed_archive`, Interface Builder analysis
+(per archive path) and the `codesign` entitlements in `inspect_signature` add the
+same limitation. Other plist readers may keep a different value. Opening an
+app bundle refuses an `Info.plist` that may declare `CFBundleExecutable` more
+than once, because which declaration names the program is ambiguous. JSON
+sources and plists decoded through a `plutil` conversion are not checked:
+those parsers keep one value per key before REA sees the result.
+
 Known non-finite reals are reported as
 `{ "$plist_type": "real", "value": "nan" | "+infinity" | "-infinity" }`.
 These are canonical numeric labels, not a claim about original source spelling.
@@ -1596,15 +1994,70 @@ returns ordered addresses with segments, source file offsets and containing
 procedures. The CLI equivalent is
 `rea search-bytes ./program '48 8B ?? ?? 89' --provider ghidra`.
 Use `start`/`end` to constrain the inclusive address window, and continue with
-`next_cursor` until `complete` is true. Inspect `searched` for page coverage and
-skipped uninitialized blocks. A missing match does not establish absence from
-uninitialized or excluded memory. See
-[Ghidra byte search](../../providers/ghidra-provider.md#masked-byte-search) for mask and coverage
+`next_cursor` until `complete` is true. A cursor from another target, analysis
+profile or project, pattern, mask, bounds, or document is rejected without
+schema-repair guidance; the error does not claim which of those differs.
+Inspect `searched` for page coverage and skipped uninitialized blocks. A
+missing match does not establish absence from uninitialized or excluded memory.
+See [Ghidra byte search](../../providers/ghidra-provider.md#masked-byte-search) for mask and coverage
 semantics. This query never executes or modifies target bytes.
 
-Exact-name xref lookup reports distinct candidate addresses as an input ambiguity;
+## Find code that uses a constant
+
+Use `search_instructions` when you know a value or an instruction idiom but not
+where the code uses it: an error code, ioctl number, port, table size or magic
+such as `0x5a827999`, or `cpuid`, `rdtsc`, `svc #0x80` or an `mrs` of
+`TPIDR_EL0`. For example, `{"scalar":"0x5a827999"}` returns each instruction
+whose decoded immediate equals that value, with its address, containing
+function, mnemonic, operands and bytes. Combine criteria to narrow it:
+`{"mnemonic":"^svc$","mode":"regex","operand":"0x80"}`. The CLI equivalent is
+`rea search-instructions ./program --scalar 0x5a827999 --provider ghidra`.
+
+Select `procedure` to search one function, or `start`/`end` for an inclusive
+window. Continue with `next_cursor` until `complete` is true; `truncated: true`
+means the instruction budget stopped the page. Only disassembled instructions
+are searched, and a constant split across instructions is not reconstructed, so
+a missing match is not proof of absence. Follow up a match with
+`inspect_native_instruction` or `analyze_function` at the returned address. See
+[Ghidra instruction search](../../providers/ghidra-provider.md#instruction-search)
+for matching and coverage semantics. This query never executes or modifies the
+target.
+
+### Name and import selectors
+
+`find_xrefs_to_name`, `xrefs`, `procedure_callers` and incoming
+`procedure_references` resolve one name the same way on every provider. An
+exact observed name wins. Otherwise a provider-reported import matches by its
+imported name or library-qualified name, so `VirtualAlloc` and
+`kernel32.dll::VirtualAlloc` both select Ghidra's `KERNEL32.DLL::VirtualAlloc`
+(the library compares without case). `find_xrefs_to_name` then tries the
+provider's procedure lookup and reports the provider's spelling as
+`resolved_name`. Hopper reports imported names without their library, so a
+library-qualified name stays unresolved there and lists the bare-name rows as
+`candidates`; REA does not select one.
+
+`procedure_callers` and incoming `procedure_references` also answer a symbol or
+address outside every procedure, such as an imported name, an import
+address-table slot or a data label. The result lists the provider's recorded
+references to that address, each with its containing procedure, and identifies
+the target without a body. Providers may disagree about which reference sites
+belong to a function: on one MSVC x64 DLL, Ghidra and Hopper reported the same
+18 references to `VirtualAlloc`, and Hopper placed one more of them inside a
+procedure.
+
+Name lookup reports distinct candidate addresses as an input ambiguity;
 inventory order cannot select one silently. Duplicate rows at one address remain
 a singular match, and a missing name remains an unresolved observation.
+
+On `find_xrefs_to_name`, `limit` and the zero-based `offset` slice the
+addresses in provider order after reference lookup. Omitting both returns
+the available provider list. A page reports `observed_xrefs` before slicing
+and `total_xrefs` only when the provider confirms it did not cap the read.
+`provider_truncated` is null when the provider did not report a cap status.
+`truncated` is true when the page or provider omitted rows, false when the
+provider confirms an uncapped read and the page includes every row, and null
+when completeness remains unknown. Advancing the offset can retrieve other
+observed rows, within the available provider list.
 
 Hopper procedure names must identify a procedure entry. A non-entry symbol returns
 an input diagnostic with its coordinate and containing procedure; an explicit

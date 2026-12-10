@@ -1,8 +1,20 @@
-import type { Uf2Metadata } from "../artifactFormatMetadata.js";
+import { hexWord as hex32 } from "../../kernel/hexWord.js";
+import { readUint32At } from "../binaryContainer.js";
+import { boundedList, describeBoundedList } from "../boundedList.js";
+import type { Uf2Metadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
-import { mergeArenaRuns, type RunConflict } from "./addressRuns.js";
-import type { RegionDecodeFailure, RegionDecoder } from "./regionDecoder.js";
+import {
+  mergeArenaRuns,
+  type ArenaRun,
+  type RunConflict,
+} from "./addressRuns.js";
+import {
+  regionFileSizeLimit,
+  type RegionDecodeFailure,
+  type RegionDecoder,
+} from "./regionDecoder.js";
 import { UF2_FAMILY_REGISTRY, uf2FamilyName } from "./uf2Families.js";
+import { byteToHex } from "../../kernel/byteToHex.js";
 
 /** Every UF2 block is 512 bytes: a 32-byte header, 476 data bytes, an end magic. */
 export const UF2_BLOCK_BYTES = 512;
@@ -52,27 +64,23 @@ export interface Uf2Image {
   readonly limitations: readonly string[];
 }
 
-/** Consecutive main-flash blocks of one family whose addresses continue each other. */
-interface BlockRun {
+interface BlockRun extends ArenaRun {
   readonly familyId: number | null;
-  readonly address: number;
-  readonly offset: number;
-  length: number;
-  blockCount: number;
-  readonly firstFileBlock: number;
-  lastFileBlock: number;
 }
 
 /**
  * Valid blocks sharing a familyID (or none) and a declared block count. A
  * number seen at several addresses belongs to several copies, as when esptool
- * numbers each merged file from 0; a repeat at one address is the same block.
+ * numbers each merged file from 0. A pure comment counts toward presence but
+ * supplies no address for comparing copies.
  */
 interface NumberingGroup {
   readonly familyId: number | null;
   readonly declared: number;
-  /** The first target address seen for each block number. */
-  readonly first: Map<number, number>;
+  /** The first applicable address for each observed number, or null for a comment alone. */
+  readonly first: Map<number, number | null>;
+  /** How many observed numbers have at least one applicable address. */
+  addressedNumbers: number;
   /** Further distinct target addresses, only for numbers that have them. */
   readonly further: Map<number, Set<number>>;
   previous: number;
@@ -85,15 +93,13 @@ interface NumberingFacts {
   readonly ambiguous: readonly string[];
 }
 
-const readUint32 = (bytes: Uint8Array, offset: number): number =>
-  ((bytes[offset] ?? 0) |
-    ((bytes[offset + 1] ?? 0) << 8) |
-    ((bytes[offset + 2] ?? 0) << 16) |
-    ((bytes[offset + 3] ?? 0) << 24)) >>>
-  0;
-
-const hex32 = (value: number): string =>
-  `0x${value.toString(16).padStart(8, "0")}`;
+const magicFault = (block: Uint8Array): string | undefined =>
+  readUint32At(block, 0, true) !== UF2_MAGIC_START0 ||
+  readUint32At(block, 4, true) !== UF2_MAGIC_START1
+    ? "start magic numbers do not match"
+    : readUint32At(block, UF2_BLOCK_BYTES - 4, true) !== UF2_MAGIC_END
+      ? "end magic number does not match"
+      : undefined;
 
 const familyText = (familyId: number | null): string => {
   if (familyId === null) return "no familyID";
@@ -105,28 +111,18 @@ const familyText = (familyId: number | null): string => {
 
 /** At most NAMED_GROUPS descriptions, then a count of the rest. */
 const named = (items: readonly string[]): string =>
-  `${items.slice(0, NAMED_GROUPS).join("; ")}${items.length > NAMED_GROUPS ? `; and ${String(items.length - NAMED_GROUPS)} more` : ""}`;
+  describeBoundedList(boundedList(items, NAMED_GROUPS), "; ");
 
 /** Recognize a file only by a complete first block with all three magic numbers. */
 export const hasUf2Block = (prefix: Uint8Array): boolean =>
-  prefix.length >= UF2_BLOCK_BYTES &&
-  readUint32(prefix, 0) === UF2_MAGIC_START0 &&
-  readUint32(prefix, 4) === UF2_MAGIC_START1 &&
-  readUint32(prefix, UF2_BLOCK_BYTES - 4) === UF2_MAGIC_END;
+  prefix.length >= UF2_BLOCK_BYTES && magicFault(prefix) === undefined;
 
 /** Start a block decoder whose arena is bounded by the admitted file size. */
 export const createUf2Decoder = (
   fileBytes: number,
 ): Result<RegionDecoder<Uf2Image>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= UF2_MAX_FILE_BYTES
-    ? ok(new StreamingUf2Decoder(fileBytes))
-    : err({
-        kind: "limit",
-        boundary: "file-size",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(UF2_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
-      });
+  regionFileSizeLimit(fileBytes, UF2_MAX_FILE_BYTES) ??
+  ok(new StreamingUf2Decoder(fileBytes));
 
 /** Absent numbers, and groups whose numbers appear at unequal address counts. */
 const numberingFacts = (groups: Iterable<NumberingGroup>): NumberingFacts => {
@@ -140,9 +136,11 @@ const numberingFacts = (groups: Iterable<NumberingGroup>): NumberingFacts => {
       missing += group.declared - seen;
       absent.push(`${name} has ${String(seen)} of them`);
     }
-    // Every seen number holds one address unless another copy was seen.
+    if (group.further.size === 0) continue;
+    // Compare only numbers with an address. Comment values cannot distinguish copies.
     let most = 1;
-    let fewest = group.further.size < seen ? 1 : Number.MAX_SAFE_INTEGER;
+    let fewest =
+      group.further.size < group.addressedNumbers ? 1 : Number.MAX_SAFE_INTEGER;
     for (const further of group.further.values()) {
       most = Math.max(most, further.size + 1);
       fewest = Math.min(fewest, further.size + 1);
@@ -161,7 +159,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   readonly #groups = new Map<string, NumberingGroup>();
   readonly #families = new Set<number>();
   #arena: Uint8Array;
-  #arenaUsed = 0;
+  #arenaWriteOffset = 0;
   #blockLength = 0;
   #blockCount = 0;
   #invalid = 0;
@@ -203,10 +201,28 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   }
 
   finish(): Result<Uf2Image, RegionDecodeFailure> {
-    const merged = mergeRuns(this.#runs, this.#arena);
+    // Undeclared families sort first; other families never merge with them.
+    const merged = mergeArenaRuns(
+      this.#runs,
+      this.#arena,
+      (run) => run.familyId ?? -1,
+    );
     this.#arena = new Uint8Array(0);
-    if (!merged.ok) return merged;
-    const { regions, duplicateBytes } = merged.value;
+    if (!merged.ok) return err(conflict(merged.error));
+    const { ranges, duplicateBytes } = merged.value;
+    const regions = ranges.map((range) => {
+      const { familyId } = range.head;
+      return {
+        familyId,
+        familyName: familyId === null ? null : uf2FamilyName(familyId),
+        start: range.start,
+        end: range.end,
+        bytes: range.bytes,
+        blockCount: range.sourceCount,
+        firstFileBlock: range.firstSource,
+        lastFileBlock: range.lastSource,
+      };
+    });
     if (regions.length > UF2_MAX_REGIONS)
       return err({
         kind: "limit",
@@ -226,44 +242,43 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   #decodeBlock(block: Uint8Array): Result<void, RegionDecodeFailure> {
     const index = this.#blockCount;
     this.#blockCount += 1;
-    const flags = readUint32(block, 8);
-    const address = readUint32(block, 12);
-    const size = readUint32(block, 16);
+    const flags = readUint32At(block, 8, true);
+    const fileContainer = (flags & UF2_FLAG_FILE_CONTAINER) !== 0;
+    // File-container blocks use the address field as a file offset. Pure
+    // nonflash blocks do not establish an address range.
+    const nonflash = !fileContainer && (flags & UF2_FLAG_NOT_MAIN_FLASH) !== 0;
+    const address = nonflash ? null : readUint32At(block, 12, true);
+    const size = readUint32At(block, 16, true);
     const fault =
-      readUint32(block, 0) !== UF2_MAGIC_START0 ||
-      readUint32(block, 4) !== UF2_MAGIC_START1
-        ? "start magic numbers do not match"
-        : readUint32(block, UF2_BLOCK_BYTES - 4) !== UF2_MAGIC_END
-          ? "end magic number does not match"
-          : size > UF2_DATA_BYTES
-            ? `payload size ${String(size)} exceeds the ${String(UF2_DATA_BYTES)}-byte data area`
-            : (flags & UF2_FLAG_MD5) !== 0 &&
-                size > UF2_DATA_BYTES - UF2_MD5_BYTES
-              ? "payload overlaps the reserved MD5 checksum metadata"
-              : address + size > ADDRESS_SPACE
-                ? `payload at ${hex32(address)} with ${String(size)} bytes wraps past 0xffffffff`
-                : undefined;
+      magicFault(block) ??
+      (size > UF2_DATA_BYTES
+        ? `payload size ${String(size)} exceeds the ${String(UF2_DATA_BYTES)}-byte data area`
+        : (flags & UF2_FLAG_MD5) !== 0 && size > UF2_DATA_BYTES - UF2_MD5_BYTES
+          ? "payload overlaps the reserved MD5 checksum metadata"
+          : address !== null && address + size > ADDRESS_SPACE
+            ? `payload at ${hex32(address)} with ${String(size)} bytes wraps past 0xffffffff`
+            : undefined);
     if (fault !== undefined) {
       this.#invalid += 1;
       this.#firstInvalid ??= { block: index, reason: fault };
       return ok(undefined);
     }
     const familyId =
-      (flags & UF2_FLAG_FAMILY_ID) !== 0 ? readUint32(block, 28) : null;
+      (flags & UF2_FLAG_FAMILY_ID) !== 0 ? readUint32At(block, 28, true) : null;
     if ((flags & UF2_FLAG_MD5) !== 0) this.#md5 += 1;
     if ((flags & UF2_FLAG_EXTENSION_TAGS) !== 0) this.#extensionTags += 1;
     this.#number(
       familyId,
-      readUint32(block, 24),
-      readUint32(block, 20),
+      readUint32At(block, 24, true),
+      readUint32At(block, 20, true),
       address,
     );
     // The file-container flag overrides not-main-flash: such blocks hold files.
-    if ((flags & UF2_FLAG_FILE_CONTAINER) !== 0) {
+    if (fileContainer) {
       this.#fileContainer += 1;
       return ok(undefined);
     }
-    if ((flags & UF2_FLAG_NOT_MAIN_FLASH) !== 0) {
+    if (address === null) {
       this.#notMainFlash += 1;
       this.#notMainFlashBytes += size;
       return ok(undefined);
@@ -283,7 +298,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     familyId: number | null,
     declared: number,
     blockNo: number,
-    address: number,
+    address: number | null,
   ): void {
     if (declared === 0 || blockNo >= declared) {
       this.#outOfRange += 1;
@@ -296,23 +311,24 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
         familyId,
         declared,
         first: new Map(),
+        addressedNumbers: 0,
         further: new Map(),
         previous: -1,
       };
       this.#groups.set(key, group);
     }
     const first = group.first.get(blockNo);
-    if (first === undefined) group.first.set(blockNo, address);
-    else {
-      this.#repeated += 1;
-      if (first !== address) {
-        let further = group.further.get(blockNo);
-        if (further === undefined) {
-          further = new Set();
-          group.further.set(blockNo, further);
-        }
-        further.add(address);
+    if (first !== undefined) this.#repeated += 1;
+    if (first === undefined || (first === null && address !== null)) {
+      group.first.set(blockNo, address);
+      if (address !== null) group.addressedNumbers += 1;
+    } else if (address !== null && first !== address) {
+      let further = group.further.get(blockNo);
+      if (further === undefined) {
+        further = new Set();
+        group.further.set(blockNo, further);
       }
+      further.add(address);
     }
     if (blockNo <= group.previous) this.#outOfOrder += 1;
     group.previous = blockNo;
@@ -325,7 +341,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     data: Uint8Array,
   ): Result<void, RegionDecodeFailure> {
     if (data.length === 0) return ok(undefined);
-    if (this.#arenaUsed + data.length > this.#arena.length)
+    if (this.#arenaWriteOffset + data.length > this.#arena.length)
       return err({
         kind: "limit",
         boundary: "file-size",
@@ -338,20 +354,20 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       run.address + run.length === address
     ) {
       run.length += data.length;
-      run.blockCount += 1;
-      run.lastFileBlock = block;
+      run.sourceCount += 1;
+      run.lastSource = block;
     } else
       this.#runs.push({
         familyId,
         address,
-        offset: this.#arenaUsed,
+        offset: this.#arenaWriteOffset,
         length: data.length,
-        blockCount: 1,
-        firstFileBlock: block,
-        lastFileBlock: block,
+        sourceCount: 1,
+        firstSource: block,
+        lastSource: block,
       });
-    this.#arena.set(data, this.#arenaUsed);
-    this.#arenaUsed += data.length;
+    this.#arena.set(data, this.#arenaWriteOffset);
+    this.#arenaWriteOffset += data.length;
     return ok(undefined);
   }
 
@@ -428,44 +444,9 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
 }
 
 const blockSpan = (run: BlockRun): string =>
-  run.firstFileBlock === run.lastFileBlock
-    ? `block ${String(run.firstFileBlock)}`
-    : `blocks ${String(run.firstFileBlock)}-${String(run.lastFileBlock)}`;
-
-/** Merge each family's runs by address; overlaps must repeat the same bytes. */
-const mergeRuns = (
-  runs: readonly BlockRun[],
-  arena: Uint8Array,
-): Result<
-  { readonly regions: Uf2Region[]; readonly duplicateBytes: number },
-  RegionDecodeFailure
-> => {
-  // Undeclared families sort first; other families never merge with them.
-  const merged = mergeArenaRuns(runs, arena, (run) => run.familyId ?? -1);
-  if (!merged.ok) return err(conflict(merged.error));
-  return ok({
-    regions: merged.value.ranges.map(({ start, bytes, runs: group }) => {
-      const familyId = group[0]?.familyId ?? null;
-      return {
-        familyId,
-        familyName: familyId === null ? null : uf2FamilyName(familyId),
-        start,
-        end: start + bytes.length - 1,
-        bytes,
-        blockCount: group.reduce((sum, run) => sum + run.blockCount, 0),
-        firstFileBlock: group.reduce(
-          (block, run) => Math.min(block, run.firstFileBlock),
-          Number.MAX_SAFE_INTEGER,
-        ),
-        lastFileBlock: group.reduce(
-          (block, run) => Math.max(block, run.lastFileBlock),
-          0,
-        ),
-      };
-    }),
-    duplicateBytes: merged.value.duplicateBytes,
-  });
-};
+  run.firstSource === run.lastSource
+    ? `block ${String(run.firstSource)}`
+    : `blocks ${String(run.firstSource)}-${String(run.lastSource)}`;
 
 const conflict = ({
   address,
@@ -474,6 +455,6 @@ const conflict = ({
   existing,
   incoming,
 }: RunConflict<BlockRun>): RegionDecodeFailure => ({
-  kind: "format",
-  message: `${familyText(run.familyId)} address ${hex32(address)} is written with different values by ${blockSpan(writer)} (0x${existing.toString(16).padStart(2, "0")}) and ${blockSpan(run)} (0x${incoming.toString(16).padStart(2, "0")})`,
+  kind: "malformed",
+  message: `${familyText(run.familyId)} address ${hex32(address)} is written with different values by ${blockSpan(writer)} (0x${byteToHex(existing)}) and ${blockSpan(run)} (0x${byteToHex(incoming)})`,
 });

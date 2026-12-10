@@ -1,3 +1,5 @@
+import { appendToMapList } from "../appendToMapList.js";
+import { unescapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { collapseWhitespace, isTimestamp } from "./appTask.js";
 import {
@@ -6,6 +8,7 @@ import {
   selectorOf,
   type Condition,
 } from "./viewSelector.js";
+import { isRecord, ownField as own } from "../../kernel/isRecord.js";
 
 /** The arrays a pointer stepped into, each as the pointer to it. */
 interface ArraySteps {
@@ -30,19 +33,17 @@ type Stepped =
   | { readonly kind: "none"; readonly reason?: string }
   | { readonly kind: "unresolved"; readonly problem: string };
 
+/** Parent element of an XML view's child pointer, including named and positional selectors. */
+export const xmlParentPointer = (pointer: string): string | undefined =>
+  /^(?<parent>.+)\/children\/[^/]+$/u.exec(pointer)?.groups?.parent;
+
+/** The conditions in a pointer's last reference token, when it is a selector. */
+export const lastSelectorOf = (pointer: string): readonly Condition[] =>
+  selectorOf(
+    unescapeJsonPointerToken(pointer.slice(pointer.lastIndexOf("/") + 1)),
+  ) ?? [];
+
 const INDEX = /^(?:0|[1-9][0-9]*)$/u;
-
-/** A pointer segment for a key: `~` and `/` escaped as RFC 6901 writes them. */
-export const escapeToken = (token: string) =>
-  token.replaceAll("~", "~0").replaceAll("/", "~1");
-
-const isRecord = (
-  value: JsonValue | null | undefined,
-): value is Record<string, JsonValue> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const own = (record: Record<string, JsonValue>, key: string) =>
-  Object.hasOwn(record, key) ? record[key] : undefined;
 
 /** An element of REA's XML view: its tag name, attributes and children. */
 export const isXmlElement = (
@@ -226,7 +227,7 @@ export const locatePointer = (
   const segments = pointer.slice(1).split("/");
   const steps = { searched: [] as string[], byPosition: [] as string[] };
   for (const [position, segment] of segments.entries()) {
-    const token = segment.replaceAll("~1", "/").replaceAll("~0", "~");
+    const token = unescapeJsonPointerToken(segment);
     if (Array.isArray(current)) {
       const array = segments
         .slice(0, position)
@@ -268,12 +269,12 @@ const SHARED = Symbol("shared");
 
 /**
  * A selector's conditions once per field, in field order, so every spelling of
- * one selector reads alike; undefined when it is malformed or two conditions on
- * one field differ, which no member meets.
+ * one selector reads alike; undefined when two conditions on one field differ,
+ * which no member meets.
  */
-const normalSelector = (token: string): readonly Condition[] | undefined => {
-  const conditions = selectorOf(token);
-  if (conditions === undefined) return undefined;
+const normalSelector = (
+  conditions: readonly Condition[],
+): readonly Condition[] | undefined => {
   const byField = new Map<string, Condition>();
   for (const condition of conditions) {
     const field = `${condition.prefix}${condition.key}`;
@@ -284,29 +285,6 @@ const normalSelector = (token: string): readonly Condition[] | undefined => {
   return [...byField.keys()]
     .sort()
     .flatMap((field) => byField.get(field) ?? []);
-};
-
-/** Selectors grouped by the fields they read, each wanted value list with the tokens spelling it. */
-const selectorGroups = (tokens: Iterable<string>) => {
-  const groups = new Map<
-    string,
-    { conditions: readonly Condition[]; wanted: Map<string, string[]> }
-  >();
-  for (const token of tokens) {
-    if (INDEX.test(token)) continue;
-    const conditions = normalSelector(token);
-    if (conditions === undefined || conditions.some(readsChild)) continue;
-    const fields = JSON.stringify(
-      conditions.map(({ prefix, key }) => [prefix, key]),
-    );
-    const values = JSON.stringify(conditions.map(({ value }) => value));
-    const group = groups.get(fields) ?? { conditions, wanted: new Map() };
-    groups.set(fields, group);
-    const spellings = group.wanted.get(values);
-    if (spellings === undefined) group.wanted.set(values, [token]);
-    else spellings.push(token);
-  }
-  return groups.values();
 };
 
 /**
@@ -320,15 +298,30 @@ const selectedMembers = (
   format: string | null | undefined,
 ): ReadonlyMap<string, JsonValue> => {
   const selected = new Map<string, JsonValue>();
-  const listed = [...tokens];
-  for (const token of listed) {
-    const meets = selectorOf(token)?.some(readsChild)
-      ? selectorTest(token, format)
-      : undefined;
-    const matched = meets === undefined ? [] : items.filter(meets);
-    if (matched.length === 1) selected.set(token, matched[0] ?? null);
+  const groups = new Map<
+    string,
+    { conditions: readonly Condition[]; wanted: Map<string, string[]> }
+  >();
+  for (const token of [...tokens]) {
+    if (INDEX.test(token)) continue;
+    const parsed = selectorOf(token);
+    if (parsed === undefined) continue;
+    if (parsed.some(readsChild)) {
+      const matched = items.filter((item) => selects(item, parsed, format));
+      if (matched.length === 1) selected.set(token, matched[0] ?? null);
+      continue;
+    }
+    const conditions = normalSelector(parsed);
+    if (conditions === undefined) continue;
+    const fields = JSON.stringify(
+      conditions.map(({ prefix, key }) => [prefix, key]),
+    );
+    const values = JSON.stringify(conditions.map(({ value }) => value));
+    const group = groups.get(fields) ?? { conditions, wanted: new Map() };
+    groups.set(fields, group);
+    appendToMapList(group.wanted, values, token);
   }
-  for (const { conditions, wanted } of selectorGroups(listed)) {
+  for (const { conditions, wanted } of groups.values()) {
     const found = new Map<string, JsonValue | typeof SHARED>();
     for (const item of items) {
       const values = conditions.map((condition) => fieldOf(item, condition));
@@ -355,8 +348,7 @@ export const memberLookup = (
   format: string | null | undefined,
 ): ((token: string) => JsonValue | undefined) => {
   if (!Array.isArray(value))
-    return (token) =>
-      isRecord(value) && Object.hasOwn(value, token) ? value[token] : undefined;
+    return (token) => (isRecord(value) ? own(value, token) : undefined);
   const selected = selectedMembers(value, tokens, format);
   return (token) =>
     INDEX.test(token) ? value[Number(token)] : selected.get(token);

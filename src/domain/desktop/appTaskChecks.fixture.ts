@@ -440,6 +440,16 @@ function element(
   return { name, attributes, children };
 }
 
+export const valueCheck = <
+  Kind extends "value_equals" | "text_equals" | "text_contains",
+  Value extends JsonValue,
+>(
+  kind: Kind,
+  file: string,
+  pointer: string,
+  value: Value,
+) => ({ kind, file, pointer, value });
+
 const todo = "Documents/todo.txt";
 const settings = ".config/notes/settings.json";
 const db = ".local/share/notes/notes.db";
@@ -454,48 +464,43 @@ const PARTIAL_SELECTOR_CASES: readonly (readonly [
   boolean,
 ])[] = [
   [
-    {
-      kind: "value_equals",
-      file: "Documents/cut.xml",
-      pointer: "/root/children/[name=p]/attributes/id",
-      value: "1",
-    },
+    valueCheck(
+      "value_equals",
+      "Documents/cut.xml",
+      "/root/children/[name=p]/attributes/id",
+      "1",
+    ),
     false,
   ],
   [
-    {
-      kind: "value_equals",
-      file: "Documents/cut.xml",
-      pointer: "/root/children/0/attributes/id",
-      value: "1",
-    },
+    valueCheck(
+      "value_equals",
+      "Documents/cut.xml",
+      "/root/children/0/attributes/id",
+      "1",
+    ),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: "Documents/listing.zip",
-      pointer: "/entries/[name=a.json]/view/x",
-      value: 1,
-    },
+    valueCheck(
+      "value_equals",
+      "Documents/listing.zip",
+      "/entries/[name=a.json]/view/x",
+      1,
+    ),
     false,
   ],
   [
-    {
-      kind: "value_equals",
-      file: "Documents/listing.zip",
-      pointer: "/entries/0/view/x",
-      value: 1,
-    },
+    valueCheck("value_equals", "Documents/listing.zip", "/entries/0/view/x", 1),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: "Documents/listing.zip",
-      pointer: "/entries/1/view/root/children/[name=p]/attributes/id",
-      value: "1",
-    },
+    valueCheck(
+      "value_equals",
+      "Documents/listing.zip",
+      "/entries/1/view/root/children/[name=p]/attributes/id",
+      "1",
+    ),
     false,
   ],
 ];
@@ -503,39 +508,39 @@ const PARTIAL_SELECTOR_CASES: readonly (readonly [
 /** Selectors: one member matched, none, several, or a malformed one, through a zip view. */
 const SELECTOR_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
   [
-    {
-      kind: "value_equals",
-      file: plate,
-      pointer: `${objects}/[name=Object][@name=Hole]/attributes/type`,
-      value: "Part::Cylinder",
-    },
+    valueCheck(
+      "value_equals",
+      plate,
+      `${objects}/[name=Object][@name=Hole]/attributes/type`,
+      "Part::Cylinder",
+    ),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: plate,
-      pointer: `${objects}/[name=Object][@type=Part::Box]/attributes/name`,
-      value: "Plate",
-    },
+    valueCheck(
+      "value_equals",
+      plate,
+      `${objects}/[name=Object][@type=Part::Box]/attributes/name`,
+      "Plate",
+    ),
     false,
   ],
   [
-    {
-      kind: "value_equals",
-      file: plate,
-      pointer: `${objects}/[name=Object][@name=Gone]/attributes/name`,
-      value: "Gone",
-    },
+    valueCheck(
+      "value_equals",
+      plate,
+      `${objects}/[name=Object][@name=Gone]/attributes/name`,
+      "Gone",
+    ),
     false,
   ],
   [
-    {
-      kind: "value_equals",
-      file: plate,
-      pointer: `${objects}/[name=Object][@name=Gone]`,
-      value: "Gone",
-    },
+    valueCheck(
+      "value_equals",
+      plate,
+      `${objects}/[name=Object][@name=Gone]`,
+      "Gone",
+    ),
     false,
   ],
   [
@@ -562,29 +567,18 @@ const SELECTOR_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
     },
     false,
   ],
-  [
-    { kind: "value_equals", file: settings, pointer: "/tags/[x]", value: "a" },
-    false,
-  ],
+  [valueCheck("value_equals", settings, "/tags/[x]", "a"), false],
   [{ kind: "value_absent", file: settings, pointer: "/tags/[name=a]" }, true],
   [
-    {
-      kind: "value_equals",
-      file: plate,
-      pointer: "/entries/[name=thumbnails~1Thumbnail.png]/format",
-      value: "binary",
-    },
+    valueCheck(
+      "value_equals",
+      plate,
+      "/entries/[name=thumbnails~1Thumbnail.png]/format",
+      "binary",
+    ),
     true,
   ],
-  [
-    {
-      kind: "value_equals",
-      file: plate,
-      pointer: "/entries/0/name",
-      value: "Document.xml",
-    },
-    true,
-  ],
+  [valueCheck("value_equals", plate, "/entries/0/name", "Document.xml"), true],
   [
     {
       kind: "value_absent",
@@ -623,30 +617,20 @@ const SELECTOR_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
   ],
   [{ kind: "lines_present", file: plate, lines: ["a"] }, false],
   [
-    {
-      kind: "value_equals",
-      file: plate,
-      pointer: "/entries/[name=huge.brp]/view",
-      value: null,
-    },
+    valueCheck("value_equals", plate, "/entries/[name=huge.brp]/view", null),
     false,
   ],
   [
-    {
-      kind: "value_equals",
-      file: plate,
-      pointer: "/entries/[name=empty.json]/view",
-      value: null,
-    },
+    valueCheck("value_equals", plate, "/entries/[name=empty.json]/view", null),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: plate,
-      pointer: "/entries/[name=thumbnails~1Thumbnail.png]/view",
-      value: null,
-    },
+    valueCheck(
+      "value_equals",
+      plate,
+      "/entries/[name=thumbnails~1Thumbnail.png]/view",
+      null,
+    ),
     false,
   ],
   [
@@ -658,12 +642,12 @@ const SELECTOR_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
     false,
   ],
   [
-    {
-      kind: "value_equals",
-      file: plate,
-      pointer: "/entries/[name=thumbnails~1Thumbnail.png]/size",
-      value: 3,
-    },
+    valueCheck(
+      "value_equals",
+      plate,
+      "/entries/[name=thumbnails~1Thumbnail.png]/size",
+      3,
+    ),
     true,
   ],
   ...PARTIAL_SELECTOR_CASES,
@@ -847,53 +831,32 @@ const paragraph = (id: string) => `/root/children/[name=p][@id=${id}]`;
  * attribute's value in an archive entry is text and passes.
  */
 const METADATA_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
+  [valueCheck("text_equals", meeting, "/root/name", "doc"), false],
   [
-    { kind: "text_equals", file: meeting, pointer: "/root/name", value: "doc" },
+    valueCheck("text_contains", meeting, `${paragraph("time")}/name`, "p"),
     false,
   ],
   [
-    {
-      kind: "text_contains",
-      file: meeting,
-      pointer: `${paragraph("time")}/name`,
-      value: "p",
-    },
+    valueCheck("text_equals", meeting, "/doctype/system_id", "meeting.dtd"),
+    false,
+  ],
+  [valueCheck("text_equals", meeting, "/doctype/name", "doc"), false],
+  [
+    valueCheck(
+      "text_equals",
+      plate,
+      "/entries/[name=Document.xml]/view/root/name",
+      "Document",
+    ),
     false,
   ],
   [
-    {
-      kind: "text_equals",
-      file: meeting,
-      pointer: "/doctype/system_id",
-      value: "meeting.dtd",
-    },
-    false,
-  ],
-  [
-    {
-      kind: "text_equals",
-      file: meeting,
-      pointer: "/doctype/name",
-      value: "doc",
-    },
-    false,
-  ],
-  [
-    {
-      kind: "text_equals",
-      file: plate,
-      pointer: "/entries/[name=Document.xml]/view/root/name",
-      value: "Document",
-    },
-    false,
-  ],
-  [
-    {
-      kind: "text_equals",
-      file: plate,
-      pointer: `${objects}/[name=Object][@name=Hole]/attributes/type`,
-      value: "Part::Cylinder",
-    },
+    valueCheck(
+      "text_equals",
+      plate,
+      `${objects}/[name=Object][@name=Hole]/attributes/type`,
+      "Part::Cylinder",
+    ),
     true,
   ],
 ];
@@ -901,41 +864,20 @@ const METADATA_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
 /** An element's whole text, its runs and descendants included, compared or searched, exactly or with whitespace collapsed. */
 const TEXT_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
   [
-    {
-      kind: "text_equals",
-      file: meeting,
-      pointer: paragraph("time"),
-      value: "Starts at 3:30 today.",
-    },
+    valueCheck(
+      "text_equals",
+      meeting,
+      paragraph("time"),
+      "Starts at 3:30 today.",
+    ),
     true,
   ],
   [
-    {
-      kind: "text_equals",
-      file: meeting,
-      pointer: paragraph("time"),
-      value: "Starts at 3:30",
-    },
+    valueCheck("text_equals", meeting, paragraph("time"), "Starts at 3:30"),
     false,
   ],
-  [
-    {
-      kind: "text_contains",
-      file: meeting,
-      pointer: paragraph("time"),
-      value: "3:30",
-    },
-    true,
-  ],
-  [
-    {
-      kind: "text_contains",
-      file: meeting,
-      pointer: paragraph("time"),
-      value: "3:45",
-    },
-    false,
-  ],
+  [valueCheck("text_contains", meeting, paragraph("time"), "3:30"), true],
+  [valueCheck("text_contains", meeting, paragraph("time"), "3:45"), false],
   [
     {
       kind: "text_equals",
@@ -947,12 +889,7 @@ const TEXT_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
     true,
   ],
   [
-    {
-      kind: "text_equals",
-      file: meeting,
-      pointer: paragraph("spaced"),
-      value: "Doors open early",
-    },
+    valueCheck("text_equals", meeting, paragraph("spaced"), "Doors open early"),
     false,
   ],
   [
@@ -966,175 +903,93 @@ const TEXT_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
     true,
   ],
   [
-    {
-      kind: "text_contains",
-      file: meeting,
-      pointer: paragraph("spaced"),
-      value: "open early",
-    },
+    valueCheck("text_contains", meeting, paragraph("spaced"), "open early"),
     false,
   ],
+  [valueCheck("text_equals", meeting, paragraph("empty"), ""), true],
+  [valueCheck("text_equals", meeting, paragraph("deep"), "xyz"), true],
   [
-    {
-      kind: "text_equals",
-      file: meeting,
-      pointer: paragraph("empty"),
-      value: "",
-    },
+    valueCheck(
+      "text_equals",
+      meeting,
+      `${paragraph("time")}/children/0`,
+      "Starts at ",
+    ),
     true,
   ],
-  [
-    {
-      kind: "text_equals",
-      file: meeting,
-      pointer: paragraph("deep"),
-      value: "xyz",
-    },
-    true,
-  ],
-  [
-    {
-      kind: "text_equals",
-      file: meeting,
-      pointer: `${paragraph("time")}/children/0`,
-      value: "Starts at ",
-    },
-    true,
-  ],
-  [
-    {
-      kind: "text_equals",
-      file: meeting,
-      pointer: "/root/attributes/lang",
-      value: "en",
-    },
-    true,
-  ],
-  [
-    {
-      kind: "text_equals",
-      file: meeting,
-      pointer: "/root/attributes",
-      value: "en",
-    },
-    false,
-  ],
+  [valueCheck("text_equals", meeting, "/root/attributes/lang", "en"), true],
+  [valueCheck("text_equals", meeting, "/root/attributes", "en"), false],
   ...METADATA_CASES,
+  [valueCheck("text_equals", meeting, paragraph("gone"), "x"), false],
+  [valueCheck("text_equals", absent, "/root", ""), false],
+  [valueCheck("text_equals", settings, "/tags/0", "a"), false],
+  [valueCheck("text_contains", todo, "/lines/0", "b"), false],
   [
-    {
-      kind: "text_equals",
-      file: meeting,
-      pointer: paragraph("gone"),
-      value: "x",
-    },
-    false,
-  ],
-  [{ kind: "text_equals", file: absent, pointer: "/root", value: "" }, false],
-  [
-    { kind: "text_equals", file: settings, pointer: "/tags/0", value: "a" },
+    valueCheck("text_equals", "Documents/cut.xml", "/root/children/0", ""),
     false,
   ],
   [
-    { kind: "text_contains", file: todo, pointer: "/lines/0", value: "b" },
-    false,
-  ],
-  [
-    {
-      kind: "text_equals",
-      file: "Documents/cut.xml",
-      pointer: "/root/children/0",
-      value: "",
-    },
-    false,
-  ],
-  [
-    {
-      kind: "text_equals",
-      file: "Documents/cut.xml",
-      pointer: "/root/children/1",
-      value: "kept",
-    },
+    valueCheck("text_equals", "Documents/cut.xml", "/root/children/1", "kept"),
     true,
   ],
   [
-    {
-      kind: "text_contains",
-      file: "Documents/cut.xml",
-      pointer: "/root/children/[name=p]",
-      value: "x",
-    },
+    valueCheck(
+      "text_contains",
+      "Documents/cut.xml",
+      "/root/children/[name=p]",
+      "x",
+    ),
     false,
   ],
   [
-    {
-      kind: "text_equals",
-      file: plate,
-      pointer: "/entries/[name=Document.xml]/view/root",
-      value: "saved by hand",
-    },
+    valueCheck(
+      "text_equals",
+      plate,
+      "/entries/[name=Document.xml]/view/root",
+      "saved by hand",
+    ),
     true,
   ],
   [
-    {
-      kind: "text_equals",
-      file: plate,
-      pointer: "/entries/[name=empty.json]/view/x",
-      value: "x",
-    },
+    valueCheck("text_equals", plate, "/entries/[name=empty.json]/view/x", "x"),
+    false,
+  ],
+  [valueCheck("text_equals", plate, "/entries/0/name", "Document.xml"), false],
+  [
+    valueCheck(
+      "text_equals",
+      plate,
+      "/entries/[name=thumbnails~1Thumbnail.png]/view",
+      "",
+    ),
     false,
   ],
   [
-    {
-      kind: "text_equals",
-      file: plate,
-      pointer: "/entries/0/name",
-      value: "Document.xml",
-    },
+    valueCheck(
+      "text_equals",
+      "Documents/listing.zip",
+      "/entries/1/view/root",
+      "",
+    ),
+    false,
+  ],
+  [valueCheck("text_equals", "Documents/photo.png", "/root", ""), false],
+  [
+    valueCheck(
+      "text_contains",
+      "Documents/cut.xml",
+      "/root/children/2",
+      "later",
+    ),
     false,
   ],
   [
-    {
-      kind: "text_equals",
-      file: plate,
-      pointer: "/entries/[name=thumbnails~1Thumbnail.png]/view",
-      value: "",
-    },
-    false,
-  ],
-  [
-    {
-      kind: "text_equals",
-      file: "Documents/listing.zip",
-      pointer: "/entries/1/view/root",
-      value: "",
-    },
-    false,
-  ],
-  [
-    {
-      kind: "text_equals",
-      file: "Documents/photo.png",
-      pointer: "/root",
-      value: "",
-    },
-    false,
-  ],
-  [
-    {
-      kind: "text_contains",
-      file: "Documents/cut.xml",
-      pointer: "/root/children/2",
-      value: "later",
-    },
-    false,
-  ],
-  [
-    {
-      kind: "text_equals",
-      file: "Documents/listing.zip",
-      pointer: "/entries/1/view/root/children/2",
-      value: "later",
-    },
+    valueCheck(
+      "text_equals",
+      "Documents/listing.zip",
+      "/entries/1/view/root/children/2",
+      "later",
+    ),
     false,
   ],
 ];
@@ -1143,58 +998,29 @@ const TEXT_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
 const CUT_VIEW_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
   [{ kind: "lines_present", file: "Documents/long.txt", lines: ["z"] }, false],
   [{ kind: "row_present", file: db, table: "big", where: { id: 9 } }, false],
+  [valueCheck("value_equals", "Documents/long.txt", "/lines/5500", "z"), false],
   [
-    {
-      kind: "value_equals",
-      file: "Documents/long.txt",
-      pointer: "/lines/5500",
-      value: "z",
-    },
+    valueCheck(
+      "value_equals",
+      "Documents/many.zip",
+      "/entries/1100/name",
+      "a.txt",
+    ),
+    false,
+  ],
+  [valueCheck("text_contains", "Documents/cut.xml", "/root", "gone"), false],
+  [valueCheck("text_contains", "Documents/cut.xml", "/root", "kept"), false],
+  [
+    valueCheck("text_equals", "Documents/cut.xml", "/root/children/5", "x"),
     false,
   ],
   [
-    {
-      kind: "value_equals",
-      file: "Documents/many.zip",
-      pointer: "/entries/1100/name",
-      value: "a.txt",
-    },
-    false,
-  ],
-  [
-    {
-      kind: "text_contains",
-      file: "Documents/cut.xml",
-      pointer: "/root",
-      value: "gone",
-    },
-    false,
-  ],
-  [
-    {
-      kind: "text_contains",
-      file: "Documents/cut.xml",
-      pointer: "/root",
-      value: "kept",
-    },
-    false,
-  ],
-  [
-    {
-      kind: "text_equals",
-      file: "Documents/cut.xml",
-      pointer: "/root/children/5",
-      value: "x",
-    },
-    false,
-  ],
-  [
-    {
-      kind: "text_contains",
-      file: "Documents/many.zip",
-      pointer: "/entries/1100/view/root",
-      value: "x",
-    },
+    valueCheck(
+      "text_contains",
+      "Documents/many.zip",
+      "/entries/1100/view/root",
+      "x",
+    ),
     false,
   ],
 ];
@@ -1214,12 +1040,12 @@ const GZIP_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
     true,
   ],
   [
-    {
-      kind: "text_equals",
-      file: budget,
-      pointer: "/root/children/[name=gnm:Name]",
-      value: "Budget",
-    },
+    valueCheck(
+      "text_equals",
+      budget,
+      "/root/children/[name=gnm:Name]",
+      "Budget",
+    ),
     true,
   ],
   [{ kind: "lines_present", file: budget, lines: ["Budget"] }, false],
@@ -1232,12 +1058,7 @@ const GZIP_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
     false,
   ],
   [
-    {
-      kind: "text_contains",
-      file: "Documents/damaged.gnumeric",
-      pointer: "/root",
-      value: "x",
-    },
+    valueCheck("text_contains", "Documents/damaged.gnumeric", "/root", "x"),
     false,
   ],
   [{ kind: "file_present", file: "Documents/damaged.gnumeric" }, true],
@@ -1284,10 +1105,7 @@ const ATTRIBUTE_TEXT_CASES: readonly (readonly [
     },
     false,
   ],
-  [
-    { kind: "text_equals", file: flyer, pointer: headline, value: "typed" },
-    true,
-  ],
+  [valueCheck("text_equals", flyer, headline, "typed"), true],
   [
     {
       kind: "text_equals",
@@ -1418,23 +1236,21 @@ const CHILD_TEXT_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] =
       false,
     ],
     [
-      {
-        kind: "text_equals",
-        file: contacts,
-        pointer:
-          "/root/children/[name=contact][>first_name=Bastien]/children/[name=last_name]",
-        value: "Roy",
-      },
+      valueCheck(
+        "text_equals",
+        contacts,
+        "/root/children/[name=contact][>first_name=Bastien]/children/[name=last_name]",
+        "Roy",
+      ),
       true,
     ],
     [
-      {
-        kind: "value_equals",
-        file: contacts,
-        pointer:
-          "/root/children/[name=contact][>first_name=Delphine][>last_name=Abara]/children/1/children/0",
-        value: "Abara",
-      },
+      valueCheck(
+        "value_equals",
+        contacts,
+        "/root/children/[name=contact][>first_name=Delphine][>last_name=Abara]/children/1/children/0",
+        "Abara",
+      ),
       true,
     ],
     [
@@ -1462,12 +1278,12 @@ const CHILD_TEXT_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] =
       false,
     ],
     [
-      {
-        kind: "value_equals",
-        file: contacts,
-        pointer: "/root/children/[name=group][>first_name=Delphine]/name",
-        value: "group",
-      },
+      valueCheck(
+        "value_equals",
+        contacts,
+        "/root/children/[name=group][>first_name=Delphine]/name",
+        "group",
+      ),
       true,
     ],
     [
@@ -1509,12 +1325,12 @@ const INSIDE_PATH_CASES: readonly (readonly [
   boolean,
 ])[] = [
   [
-    {
-      kind: "value_equals",
-      file: "Documents/plate.FCStd",
-      pointer: "/entries/[>name=Document.xml]/format",
-      value: "xml",
-    },
+    valueCheck(
+      "value_equals",
+      "Documents/plate.FCStd",
+      "/entries/[>name=Document.xml]/format",
+      "xml",
+    ),
     true,
   ],
   [
@@ -1528,33 +1344,30 @@ const INSIDE_PATH_CASES: readonly (readonly [
     true,
   ],
   [
-    {
-      kind: "text_equals",
-      file: "Documents/plate.FCStd",
-      pointer:
-        "/entries/[>name=Document.xml]/view/root/children/[>Property~1Float@value=5.0000000000000000]/children/[name=Property]/children/[name=Float]/attributes/value",
-      value: "5.0000000000000000",
-    },
+    valueCheck(
+      "text_equals",
+      "Documents/plate.FCStd",
+      "/entries/[>name=Document.xml]/view/root/children/[>Property~1Float@value=5.0000000000000000]/children/[name=Property]/children/[name=Float]/attributes/value",
+      "5.0000000000000000",
+    ),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: "Documents/plate.FCStd",
-      pointer:
-        "/entries/[>name=Document.xml]/view/root/children/[>Property~1Float@value=5.0000000000000000]/name",
-      value: "Object",
-    },
+    valueCheck(
+      "value_equals",
+      "Documents/plate.FCStd",
+      "/entries/[>name=Document.xml]/view/root/children/[>Property~1Float@value=5.0000000000000000]/name",
+      "Object",
+    ),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: "Documents/shaped.zip",
-      pointer:
-        "/entries/[>name=a.json]/view/nodes/[>data~1Title=New]/data/Title",
-      value: "New",
-    },
+    valueCheck(
+      "value_equals",
+      "Documents/shaped.zip",
+      "/entries/[>name=a.json]/view/nodes/[>data~1Title=New]/data/Title",
+      "New",
+    ),
     true,
   ],
   [
@@ -1594,57 +1407,57 @@ const INSIDE_PATH_CASES: readonly (readonly [
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: books,
-      pointer: "/nodes/[format=BOOK][>data~1Title=The Silk Roads]/data/Author",
-      value: "Peter Frankopan",
-    },
+    valueCheck(
+      "value_equals",
+      books,
+      "/nodes/[format=BOOK][>data~1Title=The Silk Roads]/data/Author",
+      "Peter Frankopan",
+    ),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: books,
-      pointer: "/nodes/[>data~1Title=The Guns of August]/data/Year",
-      value: "1962",
-    },
+    valueCheck(
+      "value_equals",
+      books,
+      "/nodes/[>data~1Title=The Guns of August]/data/Year",
+      "1962",
+    ),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: books,
-      pointer: "/nodes/[>format=CATEGORY]/data/NAME",
-      value: "History",
-    },
+    valueCheck(
+      "value_equals",
+      books,
+      "/nodes/[>format=CATEGORY]/data/NAME",
+      "History",
+    ),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: books,
-      pointer: "/nodes/[>data~1Title~1text=Margins]/format",
-      value: "NOTE",
-    },
+    valueCheck(
+      "value_equals",
+      books,
+      "/nodes/[>data~1Title~1text=Margins]/format",
+      "NOTE",
+    ),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: books,
-      pointer: "/nodes/[>meta~1a~01b=tilde]/format",
-      value: "NOTE",
-    },
+    valueCheck(
+      "value_equals",
+      books,
+      "/nodes/[>meta~1a~01b=tilde]/format",
+      "NOTE",
+    ),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: books,
-      pointer: "/nodes/[>meta~1@type=Note]/format",
-      value: "NOTE",
-    },
+    valueCheck(
+      "value_equals",
+      books,
+      "/nodes/[>meta~1@type=Note]/format",
+      "NOTE",
+    ),
     true,
   ],
   [
@@ -1713,53 +1526,48 @@ const INSIDE_PATH_CASES: readonly (readonly [
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: glade,
-      pointer:
-        "/root/children/[>object~1property=Cancel]/children/[name=packing]/children/[name=property]/children/0",
-      value: "0",
-    },
+    valueCheck(
+      "value_equals",
+      glade,
+      "/root/children/[>object~1property=Cancel]/children/[name=packing]/children/[name=property]/children/0",
+      "0",
+    ),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: glade,
-      pointer:
-        "/root/children/[>object~1property=Send Feedback]/children/[name=object]/attributes/id",
-      value: "submit_button",
-    },
+    valueCheck(
+      "value_equals",
+      glade,
+      "/root/children/[>object~1property=Send Feedback]/children/[name=object]/attributes/id",
+      "submit_button",
+    ),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: glade,
-      pointer:
-        "/root/children/[>object~1property@translatable=yes]/children/[name=object]/attributes/id",
-      value: "submit_button",
-    },
+    valueCheck(
+      "value_equals",
+      glade,
+      "/root/children/[>object~1property@translatable=yes]/children/[name=object]/attributes/id",
+      "submit_button",
+    ),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: glade,
-      pointer:
-        "/root/children/[>object~1child~1object@id=intro_label]/children/0/attributes/class",
-      value: "GtkBox",
-    },
+    valueCheck(
+      "value_equals",
+      glade,
+      "/root/children/[>object~1child~1object@id=intro_label]/children/0/attributes/class",
+      "GtkBox",
+    ),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: glade,
-      pointer:
-        "/root/children/[>object~1child~1object=Tell us]/children/0/attributes/class",
-      value: "GtkBox",
-    },
+    valueCheck(
+      "value_equals",
+      glade,
+      "/root/children/[>object~1child~1object=Tell us]/children/0/attributes/class",
+      "GtkBox",
+    ),
     true,
   ],
   [
@@ -2051,125 +1859,69 @@ export const CHECK_CASES: readonly (readonly [
   ],
   [{ kind: "line_count", file: absent, exact: "x", equals: 0 }, true],
   [
-    {
-      kind: "value_equals",
-      file: ".config/notes/layout.xml",
-      pointer: "/root/attributes/width",
-      value: "80",
-    },
+    valueCheck(
+      "value_equals",
+      ".config/notes/layout.xml",
+      "/root/attributes/width",
+      "80",
+    ),
     true,
   ],
   [
-    {
-      kind: "value_equals",
-      file: ".config/notes/layout.xml",
-      pointer: "/root/attributes",
-      value: { width: "80" },
-    },
+    valueCheck("value_equals", ".config/notes/layout.xml", "/root/attributes", {
+      width: "80",
+    }),
     false,
   ],
   [
-    {
-      kind: "value_equals",
-      file: ".local/share/notes/notes.db",
-      pointer: "/tables/big/rows",
-      value: [[1]],
-    },
+    valueCheck(
+      "value_equals",
+      ".local/share/notes/notes.db",
+      "/tables/big/rows",
+      [[1]],
+    ),
     false,
   ],
+  [valueCheck("value_equals", settings, "/wrap", true), true],
+  [valueCheck("value_equals", settings, "/wrap", 1), false],
+  [valueCheck("value_equals", settings, "/zero", false), false],
+  [valueCheck("value_equals", settings, "/size", 12), true],
+  [valueCheck("value_equals", settings, "/ratio", 0.5), true],
+  [valueCheck("value_equals", settings, "/tags", ["a", "b"]), true],
+  [valueCheck("value_equals", settings, "/tags", ["b", "a"]), false],
   [
-    { kind: "value_equals", file: settings, pointer: "/wrap", value: true },
+    valueCheck("value_equals", settings, "/shaped", {
+      children: ["437.8"],
+      attributes: {},
+      name: "Cell",
+    }),
     true,
   ],
-  [{ kind: "value_equals", file: settings, pointer: "/wrap", value: 1 }, false],
   [
-    { kind: "value_equals", file: settings, pointer: "/zero", value: false },
+    valueCheck("value_equals", settings, "/shaped", {
+      children: ["437.8"],
+      attributes: [],
+      name: "Cell",
+    }),
     false,
   ],
-  [{ kind: "value_equals", file: settings, pointer: "/size", value: 12 }, true],
+  [valueCheck("value_equals", settings, "/tags/1", "b"), true],
+  [valueCheck("value_equals", settings, "/tags/01", "b"), false],
+  [valueCheck("value_equals", settings, "/a~1b/~0k", null), true],
+  [valueCheck("value_equals", settings, "/a~1b", { "~k": null }), true],
+  [valueCheck("value_equals", settings, "/a~1b", {}), false],
   [
-    { kind: "value_equals", file: settings, pointer: "/ratio", value: 0.5 },
+    valueCheck(
+      "value_equals",
+      ".config/notes/app.ini",
+      "/groups/ui/wrap",
+      "false",
+    ),
     true,
   ],
-  [
-    {
-      kind: "value_equals",
-      file: settings,
-      pointer: "/tags",
-      value: ["a", "b"],
-    },
-    true,
-  ],
-  [
-    {
-      kind: "value_equals",
-      file: settings,
-      pointer: "/tags",
-      value: ["b", "a"],
-    },
-    false,
-  ],
-  [
-    { kind: "value_equals", file: settings, pointer: "/tags/1", value: "b" },
-    true,
-  ],
-  [
-    { kind: "value_equals", file: settings, pointer: "/tags/01", value: "b" },
-    false,
-  ],
-  [
-    { kind: "value_equals", file: settings, pointer: "/a~1b/~0k", value: null },
-    true,
-  ],
-  [
-    {
-      kind: "value_equals",
-      file: settings,
-      pointer: "/a~1b",
-      value: { "~k": null },
-    },
-    true,
-  ],
-  [
-    { kind: "value_equals", file: settings, pointer: "/a~1b", value: {} },
-    false,
-  ],
-  [
-    {
-      kind: "value_equals",
-      file: ".config/notes/app.ini",
-      pointer: "/groups/ui/wrap",
-      value: "false",
-    },
-    true,
-  ],
-  [
-    {
-      kind: "value_equals",
-      file: db,
-      pointer: "/tables/notes/rows/1/1",
-      value: "b",
-    },
-    true,
-  ],
-  [
-    {
-      kind: "value_equals",
-      file: "Documents/photo.png",
-      pointer: "/x",
-      value: 1,
-    },
-    false,
-  ],
-  [
-    {
-      kind: "value_equals",
-      file: "Documents/huge.txt",
-      pointer: "/x",
-      value: 1,
-    },
-    false,
-  ],
+  [valueCheck("value_equals", db, "/tables/notes/rows/1/1", "b"), true],
+  [valueCheck("value_equals", "Documents/photo.png", "/x", 1), false],
+  [valueCheck("value_equals", "Documents/huge.txt", "/x", 1), false],
   [{ kind: "value_absent", file: settings, pointer: "/missing" }, true],
   [{ kind: "value_absent", file: settings, pointer: "/tags/2" }, true],
   [{ kind: "value_absent", file: settings, pointer: "/wrap" }, false],

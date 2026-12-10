@@ -1,6 +1,7 @@
 import type { JavaScriptSemanticGraphNode } from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
 import type { JavaScriptSemanticResourceOperation } from "../../domain/javascript/javascriptSemanticIr.js";
 import {
+  indexRetainedSemanticNodes,
   retainSemanticGraphNode,
   addSemanticGraphRelation,
   addSemanticGraphUnknown,
@@ -16,22 +17,32 @@ import type { SemanticFlowProjectionContext } from "./JavaScriptSemanticGraphFlo
 export const projectSemanticResources = (
   context: SemanticFlowProjectionContext,
 ): void => {
-  const resourceNodes = new Map(
-    context.ir.resourceOperations.flatMap((operation) => {
-      if (operation.kind !== "acquire") return [];
-      const node = addResourceNode(context, operation);
-      return node === null ? [] : [[operation.resourceId, node] as const];
-    }),
+  const resourceNodes = indexRetainedSemanticNodes(
+    context.ir.resourceOperations,
+    (operation) =>
+      operation.kind === "acquire" ? addResourceNode(context, operation) : null,
   );
   for (const operation of context.ir.resourceOperations)
-    if (operation.kind === "acquire")
+    if (operation.kind === "acquire") {
+      const callSite = context.callSiteAt(operation.location);
+      const resource = resourceNodes.get(operation.resourceId);
       addSemanticGraphRelation(context.state, {
-        source: context.callSiteAt(operation.location),
-        target: resourceNodes.get(operation.resourceId),
+        source: callSite,
+        target: resource,
         relation: "acquires",
-        ...builtinSemanticRelation(context.file, operation, "resolved"),
+        ...builtinSemanticRelation(context.file, operation),
       });
-    else projectRelease(context, operation, resourceNodes);
+      if (operation.resolution === "partial")
+        addSemanticGraphUnknown(context.state, {
+          node_id: callSite?.node_id ?? null,
+          family: "resource-lifecycle",
+          relation_kinds: ["acquires"],
+          reason: "ambiguous-target",
+          detail: `Static ${operation.method} resource acquisition is uncertain.`,
+          candidate_node_ids: resource === undefined ? [] : [resource.node_id],
+          evidence: unknownSemanticEvidence(context.file, operation.location),
+        });
+    } else projectRelease(context, operation, resourceNodes);
 };
 
 const addResourceNode = (
@@ -43,11 +54,7 @@ const addResourceNode = (
     roleKey: operation.resourceId,
     location: operation.location,
     label: operation.method,
-    functionNodeId:
-      operation.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(operation.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(operation.ownerCallableId),
     ...builtinSemanticNode(context.file, operation, {
       method: operation.method,
     }),
@@ -68,11 +75,7 @@ const projectRelease = (
       source: callSite,
       target: resource,
       relation: "releases",
-      ...builtinSemanticRelation(
-        context.file,
-        operation,
-        operation.resolution === "complete" ? "resolved" : "candidate",
-      ),
+      ...builtinSemanticRelation(context.file, operation),
     });
   if (operation.resolution === "complete") return;
   addSemanticGraphUnknown(context.state, {

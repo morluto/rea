@@ -1,4 +1,3 @@
-import { deepStrictEqual } from "node:assert";
 import {
   lstat,
   mkdir,
@@ -13,7 +12,6 @@ import { dirname, isAbsolute, join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
 import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
-import { PRODUCT_IDENTITY } from "../dist/identity.js";
 import { pathExists } from "./lib/verify-package-core.mjs";
 import { parse as parseJsonc } from "jsonc-parser";
 import { skillReferenceIssues } from "./lib/docs-facts.mjs";
@@ -275,7 +273,10 @@ const verifySetupApply = async ({
       alignedExecution.status !== (status === "ready" ? 0 : 1) ||
       aligned.plannedActions.length !== 0 ||
       aligned.appliedActions.length !== 0 ||
-      !second.plannedActions.some(({ kind }) => kind === "install_hopper") ||
+      // A host setup cannot install Hopper on refuses before planning, so
+      // only a supported host shows the installer.
+      second.plannedActions.some(({ kind }) => kind === "install_hopper") !==
+        (hopperSetupSupported === true) ||
       second.appliedActions.length !== 0
     )
       throw new Error(

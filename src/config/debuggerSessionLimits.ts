@@ -6,7 +6,6 @@ import {
   DEFAULT_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES,
   DEFAULT_DEBUGGER_MAX_PENDING_COMMANDS,
   DEFAULT_DEBUGGER_MAX_SESSIONS,
-  MAXIMUM_DEBUGGER_COMMAND_DEADLINE_MS,
   MAXIMUM_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES,
   MAXIMUM_DEBUGGER_MAX_PENDING_COMMANDS,
   MAXIMUM_DEBUGGER_MAX_SESSIONS,
@@ -14,6 +13,7 @@ import {
   MINIMUM_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES,
   MINIMUM_DEBUGGER_MAX_PENDING_COMMANDS,
   MINIMUM_DEBUGGER_MAX_SESSIONS,
+  MAX_NODE_TIMER_DELAY_MS,
 } from "../domain/analysisResourceLimits.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -63,7 +63,7 @@ export const DEFAULT_DEBUGGER_COMMAND_DEADLINE: DebuggerAdmissionLimit = limit(
   DEBUGGER_COMMAND_DEADLINE_SETTING,
   DEFAULT_DEBUGGER_COMMAND_DEADLINE_MS,
   MINIMUM_DEBUGGER_COMMAND_DEADLINE_MS,
-  MAXIMUM_DEBUGGER_COMMAND_DEADLINE_MS,
+  MAX_NODE_TIMER_DELAY_MS,
   "ms",
 );
 export const DEFAULT_DEBUGGER_MAX_SESSIONS_LIMIT: DebuggerAdmissionLimit =
@@ -113,7 +113,7 @@ const debuggerMaxCommandOutputBytesConstraint = constraintFor(
 
 export const debuggerCommandDeadlineMsSchema = positiveDecimalIntegerSchema(
   MINIMUM_DEBUGGER_COMMAND_DEADLINE_MS,
-  MAXIMUM_DEBUGGER_COMMAND_DEADLINE_MS,
+  MAX_NODE_TIMER_DELAY_MS,
   debuggerCommandDeadlineConstraint,
 );
 export const debuggerMaxSessionsSchema = positiveDecimalIntegerSchema(
@@ -153,6 +153,16 @@ const RUNTIME_DEBUGGER_OVERRIDES = {
     "debugger.max_command_output_bytes",
 } as const satisfies Partial<Record<string, keyof AnalysisSettingValues>>;
 
+/** Runtime setting ID for a debugger limit that can change without restart. */
+export const runtimeDebuggerSetting = ({
+  setting,
+}: Pick<DebuggerAdmissionLimit, "setting">):
+  | keyof AnalysisSettingValues
+  | undefined =>
+  RUNTIME_DEBUGGER_OVERRIDES[
+    setting as keyof typeof RUNTIME_DEBUGGER_OVERRIDES
+  ];
+
 const parseOne = (
   admission: DebuggerAdmissionLimit,
   schema: ReturnType<typeof positiveDecimalIntegerSchema>,
@@ -163,10 +173,7 @@ const parseOne = (
   const parsed = schema.safeParse(value);
   if (parsed.success)
     return ok({ ...admission, value: parsed.data, source: "setting" });
-  const override =
-    RUNTIME_DEBUGGER_OVERRIDES[
-      admission.setting as keyof typeof RUNTIME_DEBUGGER_OVERRIDES
-    ];
+  const override = runtimeDebuggerSetting(admission);
   if (
     override !== undefined &&
     currentAnalysisOperationSnapshot()?.overrides[override] !== undefined
@@ -198,6 +205,45 @@ export const parseDebuggerCommandOutput = (
     debuggerMaxCommandOutputBytesSchema,
     debuggerMaxCommandOutputBytesConstraint,
     environment[DEBUGGER_MAX_COMMAND_OUTPUT_BYTES_SETTING],
+  );
+
+const effectiveDebuggerCommandLimit = (
+  setting: keyof typeof RUNTIME_DEBUGGER_OVERRIDES,
+  launch: DebuggerAdmissionLimit,
+  environment: Readonly<Record<string, string | undefined>>,
+  parse: typeof parseDebuggerCommandDeadline,
+): DebuggerAdmissionLimit => {
+  const override =
+    currentAnalysisOperationSnapshot()?.overrides[
+      RUNTIME_DEBUGGER_OVERRIDES[setting]
+    ];
+  if (override !== undefined)
+    return { ...launch, value: override, source: "runtime" };
+  const parsed = parse(environment);
+  if (!parsed.ok) throw parsed.error;
+  return parsed.value;
+};
+
+export const effectiveDebuggerCommandDeadline = (
+  launch: DebuggerAdmissionLimit,
+  environment: Readonly<Record<string, string | undefined>>,
+): DebuggerAdmissionLimit =>
+  effectiveDebuggerCommandLimit(
+    DEBUGGER_COMMAND_DEADLINE_SETTING,
+    launch,
+    environment,
+    parseDebuggerCommandDeadline,
+  );
+
+export const effectiveDebuggerCommandOutput = (
+  launch: DebuggerAdmissionLimit,
+  environment: Readonly<Record<string, string | undefined>>,
+): DebuggerAdmissionLimit =>
+  effectiveDebuggerCommandLimit(
+    DEBUGGER_MAX_COMMAND_OUTPUT_BYTES_SETTING,
+    launch,
+    environment,
+    parseDebuggerCommandOutput,
   );
 
 /** Resolve every shared debugger cap from one environment. Invalid values are refused. */

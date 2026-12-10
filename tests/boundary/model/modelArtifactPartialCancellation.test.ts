@@ -1,11 +1,45 @@
-import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { ModelArtifactProvider } from "../../../src/model/ModelArtifactProvider.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { ggufFixture, safetensorsFixture } from "../../fixtures/model/model.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+const spyOnModelReads = async (
+  path: string,
+  afterRead: (position: number, bytesRead: number) => void,
+) => {
+  const sample = await open(path, "r");
+  const prototype = Object.getPrototypeOf(sample) as {
+    read: (
+      buffer: Buffer,
+      offset: number,
+      length: number,
+      position: number,
+    ) => Promise<{ bytesRead: number }>;
+  };
+  await sample.close();
+  const originalRead = prototype.read;
+  return vi.spyOn(prototype, "read").mockImplementation(async function (
+    this: unknown,
+    buffer: Buffer,
+    offset: number,
+    length: number,
+    position: number,
+  ) {
+    const result = await originalRead.call(
+      this,
+      buffer,
+      offset,
+      length,
+      position,
+    );
+    afterRead(position, result.bytesRead);
+    return result;
+  });
+};
 
 const cancelledArrayFixture = (alignment?: number) => {
   const seed = ggufFixture();
@@ -38,46 +72,19 @@ const cancelledArrayFixture = (alignment?: number) => {
 it.each([undefined, 64])(
   "retains completed GGUF facts when cancellation interrupts a later value (alignment=%s)",
   async (alignment) => {
-    const root = await mkdtemp(join(tmpdir(), "rea-model-partial-cancel-"));
+    const root = await createTestTempDirectory("rea-model-partial-cancel-");
     const path = join(root, "model.gguf");
     const { fixture, count, arrayStart } = cancelledArrayFixture(alignment);
     await writeFile(path, fixture.bytes);
-    const sample = await open(path, "r");
-    const handlePrototype = Object.getPrototypeOf(sample) as {
-      read: (
-        buffer: Buffer,
-        offset: number,
-        length: number,
-        position: number,
-      ) => Promise<{ bytesRead: number }>;
-    };
-    await sample.close();
-    const originalRead = handlePrototype.read;
     const controller = new AbortController();
     const reason = { marker: "caller-selected-parser-cancel" };
     let arrayBytesObserved = 0;
-    const readSpy = vi
-      .spyOn(handlePrototype, "read")
-      .mockImplementation(async function (
-        this: unknown,
-        buffer: Buffer,
-        offset: number,
-        length: number,
-        position: number,
-      ) {
-        const result = await originalRead.call(
-          this,
-          buffer,
-          offset,
-          length,
-          position,
-        );
-        if (position === arrayStart && result.bytesRead > 0) {
-          arrayBytesObserved = result.bytesRead;
-          controller.abort(reason);
-        }
-        return result;
-      });
+    const readSpy = await spyOnModelReads(path, (position, bytesRead) => {
+      if (position === arrayStart && bytesRead > 0) {
+        arrayBytesObserved = bytesRead;
+        controller.abort(reason);
+      }
+    });
     const provider = new ModelArtifactProvider();
     try {
       const result = await provider.inspect(
@@ -87,9 +94,10 @@ it.each([undefined, 64])(
       if (result.ok) throw new Error("Expected parser cancellation");
       expect(arrayBytesObserved).toBeGreaterThan(0);
       expect(arrayBytesObserved).toBeLessThan(count);
+      expect(result.error._tag).toBe("AnalysisCancelledError");
       expect(result.error.cause).toBe(reason);
       const evidence = parseEvidence(result.error.partialObservation);
-      expect(evidence.subject).toBeNull();
+      expect(evidence.subject.identity.kind).toBe("unknown");
       expect(evidence.operation).toBe("inspect_model_artifact");
       expect(evidence.normalized_result).toMatchObject({
         kind: "model-artifact-partial",
@@ -123,16 +131,21 @@ it.each([undefined, 64])(
       expect(parseEvidence(projected.details.partial_observation)).toEqual(
         evidence,
       );
+      const next = ggufFixture();
+      await writeFile(path, next.bytes);
+      expect(await provider.inspect({ path, hash: "header" })).toMatchObject({
+        ok: true,
+        value: { tensors: [{ index: 0 }, { index: 1 }] },
+      });
     } finally {
       readSpy.mockRestore();
       await provider.close();
-      await rm(root, { recursive: true, force: true });
     }
   },
 );
 
 it("retains GGUF tensor declarations and layout limitations before later tensor bytes cancel", async () => {
-  const root = await mkdtemp(join(tmpdir(), "rea-model-tensor-partial-"));
+  const root = await createTestTempDirectory("rea-model-tensor-partial-");
   const path = join(root, "model.gguf");
   const tensorCount = 4000;
   const fixture = ggufFixture({
@@ -146,42 +159,15 @@ it("retains GGUF tensor declarations and layout limitations before later tensor 
     })),
   });
   await writeFile(path, fixture.bytes);
-  const sample = await open(path, "r");
-  const handlePrototype = Object.getPrototypeOf(sample) as {
-    read: (
-      buffer: Buffer,
-      offset: number,
-      length: number,
-      position: number,
-    ) => Promise<{ bytesRead: number }>;
-  };
-  await sample.close();
-  const originalRead = handlePrototype.read;
   const controller = new AbortController();
   const reason = { marker: "cancel-after-completed-tensor-declarations" };
   let laterHeaderChunkSeen = false;
-  const readSpy = vi
-    .spyOn(handlePrototype, "read")
-    .mockImplementation(async function (
-      this: unknown,
-      buffer: Buffer,
-      offset: number,
-      length: number,
-      position: number,
-    ) {
-      const result = await originalRead.call(
-        this,
-        buffer,
-        offset,
-        length,
-        position,
-      );
-      if (position >= 24 + 65536 && result.bytesRead > 0) {
-        laterHeaderChunkSeen = true;
-        controller.abort(reason);
-      }
-      return result;
-    });
+  const readSpy = await spyOnModelReads(path, (position, bytesRead) => {
+    if (position >= 24 + 65536 && bytesRead > 0) {
+      laterHeaderChunkSeen = true;
+      controller.abort(reason);
+    }
+  });
   const provider = new ModelArtifactProvider();
   try {
     const result = await provider.inspect(
@@ -231,7 +217,6 @@ it("retains GGUF tensor declarations and layout limitations before later tensor 
   } finally {
     readSpy.mockRestore();
     await provider.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -242,7 +227,7 @@ it.each([
 ])(
   "retains parsed $format facts with alignment $alignment when full hashing is cancelled",
   async ({ format, alignment }) => {
-    const root = await mkdtemp(join(tmpdir(), "rea-model-hash-cancel-"));
+    const root = await createTestTempDirectory("rea-model-hash-cancel-");
     const path = join(root, `model.${format}`);
     const fixture =
       format === "safetensors"
@@ -270,42 +255,15 @@ it.each([
             ],
           });
     await writeFile(path, fixture.bytes);
-    const sample = await open(path, "r");
-    const prototype = Object.getPrototypeOf(sample) as {
-      read: (
-        buffer: Buffer,
-        offset: number,
-        length: number,
-        position: number,
-      ) => Promise<{ bytesRead: number }>;
-    };
-    await sample.close();
-    const originalRead = prototype.read;
     const controller = new AbortController();
     const reason = { marker: "cancel-during-full-model-hash" };
     let payloadRead = false;
-    const readSpy = vi
-      .spyOn(prototype, "read")
-      .mockImplementation(async function (
-        this: unknown,
-        buffer: Buffer,
-        offset: number,
-        length: number,
-        position: number,
-      ) {
-        const result = await originalRead.call(
-          this,
-          buffer,
-          offset,
-          length,
-          position,
-        );
-        if (position >= fixture.header.length && result.bytesRead > 0) {
-          payloadRead = true;
-          controller.abort(reason);
-        }
-        return result;
-      });
+    const readSpy = await spyOnModelReads(path, (position, bytesRead) => {
+      if (position >= fixture.header.length && bytesRead > 0) {
+        payloadRead = true;
+        controller.abort(reason);
+      }
+    });
     const provider = new ModelArtifactProvider();
     try {
       const result = await provider.inspect(
@@ -347,7 +305,6 @@ it.each([
     } finally {
       readSpy.mockRestore();
       await provider.close();
-      await rm(root, { recursive: true, force: true });
     }
   },
 );

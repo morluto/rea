@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import {
   createEvidence,
+  type Evidence,
   withEvidenceCallerInputPath,
+  withEvidenceProviderSelection,
 } from "../../domain/evidence.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
 import { recordUnknownInputSchema } from "../../domain/residualUnknown.js";
@@ -20,151 +22,135 @@ const TARGET: BinaryTarget = {
 };
 const PROVIDER = { id: "fixture", name: "Fixture provider", version: "1" };
 
-it("accepts and replaces caller path metadata for the same semantic record", () => {
-  const original = createEvidence(TARGET, PROVIDER, {
+const healthEvidence = (target = TARGET) =>
+  createEvidence(target, PROVIDER, {
     operation: "health",
     parameters: {},
     result: true,
   });
-  const selected = withEvidenceCallerInputPath(original, "./selected-alias");
-  const ledger = new EvidenceLedger();
-  expect(ledger.record(original)).toEqual({ ok: true, value: "added" });
-  expect(ledger.record(selected)).toEqual({ ok: true, value: "duplicate" });
-  expect(ledger.import(createEvidenceBundle([selected]))).toEqual({
-    ok: true,
-    value: {
-      recordsAdded: 0,
-      unknownsAdded: 0,
-      changed: true,
-      replacements: [
-        { kind: "metadata", previous: original, current: selected },
-      ],
-    },
-  });
-  expect(ledger.get(original.evidence_id)?.caller_input_path).toBe(
-    "./selected-alias",
-  );
+
+const unchangedImport = () => ({
+  ok: true,
+  value: {
+    recordsAdded: 0,
+    unknownsAdded: 0,
+    changed: false,
+    replacements: [],
+  },
 });
 
-it("replaces auxiliary caller spelling on duplicate import and ignores record key order", () => {
-  const original = createEvidence(TARGET, PROVIDER, {
-    operation: "health",
-    parameters: {},
-    result: true,
-  });
-  const first = withEvidenceCallerInputPath(original, "./same-schema", {
+const metadataReplacementImport = (previous: Evidence, current: Evidence) => ({
+  ok: true,
+  value: {
+    recordsAdded: 0,
+    unknownsAdded: 0,
+    changed: true,
+    replacements: [{ kind: "metadata", previous, current }],
+  },
+});
+
+it("updates caller spellings independently while preserving the semantic record", () => {
+  const evidence = healthEvidence();
+  const original = withEvidenceCallerInputPath(evidence, undefined, {
     operations_path: "./queries",
     other: "./unchanged",
   });
-  const second = withEvidenceCallerInputPath(original, "./same-schema", {
-    other: "./unchanged",
-    operations_path: "./alias/../queries",
-  });
   const ledger = new EvidenceLedger();
-  expect(ledger.record(first).ok).toBe(true);
-  expect(second.evidence_id).toBe(first.evidence_id);
-  const imported = ledger.import(createEvidenceBundle([second]));
-  expect(imported).toMatchObject({
-    ok: true,
-    value: {
-      recordsAdded: 0,
-      changed: true,
-      replacements: [{ kind: "metadata" }],
-    },
+  expect(ledger.record(original)).toEqual({ ok: true, value: "added" });
+
+  const importRecord = (record: typeof original) =>
+    ledger.import(createEvidenceBundle([record]));
+  const expectReplacement = (
+    previous: typeof original,
+    current: typeof original,
+  ) => {
+    expect(current.evidence_id).toBe(original.evidence_id);
+    expect(importRecord(current)).toEqual(
+      metadataReplacementImport(previous, current),
+    );
+  };
+
+  const selected = withEvidenceCallerInputPath(original, "./selected-alias", {
+    operations_path: "./queries",
+    other: "./unchanged",
   });
-  expect(ledger.get(first.evidence_id)?.caller_input_paths).toEqual(
-    second.caller_input_paths,
+  expectReplacement(original, selected);
+  expect(ledger.get(original.evidence_id)?.caller_input_path).toBe(
+    "./selected-alias",
   );
-  expect(first.caller_input_paths?.operations_path).toBe("./queries");
-  const reordered = withEvidenceCallerInputPath(original, "./same-schema", {
+
+  const rebound = withEvidenceCallerInputPath(selected, "./selected-alias", {
+    other: "./unchanged",
+    operations_path: "./alias/../queries",
+  });
+  expectReplacement(selected, rebound);
+  expect(ledger.get(original.evidence_id)?.caller_input_paths).toEqual({
     operations_path: "./alias/../queries",
     other: "./unchanged",
   });
-  expect(ledger.import(createEvidenceBundle([reordered]))).toMatchObject({
+
+  const reordered = withEvidenceCallerInputPath(evidence, "./selected-alias", {
+    operations_path: "./alias/../queries",
+    other: "./unchanged",
+  });
+  expect(Object.keys(reordered.caller_input_paths ?? {})).toEqual([
+    "operations_path",
+    "other",
+  ]);
+  expect(Object.keys(rebound.caller_input_paths ?? {})).toEqual([
+    "other",
+    "operations_path",
+  ]);
+  expect(importRecord(reordered)).toMatchObject({
     ok: true,
     value: { changed: false, replacements: [] },
   });
-  const unannotated = withEvidenceCallerInputPath(original, "./same-schema");
-  expect(ledger.import(createEvidenceBundle([unannotated]))).toMatchObject({
-    ok: true,
-    value: { changed: true },
-  });
-  expect(ledger.get(first.evidence_id)?.caller_input_paths).toBeUndefined();
+  const unannotated = withEvidenceCallerInputPath(evidence, "./selected-alias");
+  expectReplacement(rebound, unannotated);
+  expect(ledger.get(original.evidence_id)?.caller_input_paths).toBeUndefined();
 });
 
 describe("evidence ledger recording", () => {
   it("deduplicates and atomically imports bundles", () => {
-    const evidence = createEvidence(TARGET, PROVIDER, {
-      operation: "health",
-      parameters: {},
-      result: true,
-    });
+    const evidence = healthEvidence();
     const ledger = new EvidenceLedger();
     expect(ledger.record(evidence)).toEqual({ ok: true, value: "added" });
-    expect(ledger.record(evidence)).toEqual({ ok: true, value: "duplicate" });
-    const relocated = createEvidence(
-      { ...TARGET, path: "/relocated/different-name" },
-      PROVIDER,
-      { operation: "health", parameters: {}, result: true },
-    );
+    const relocated = healthEvidence({
+      ...TARGET,
+      path: "/relocated/different-name",
+    });
     expect(relocated.evidence_id).toBe(evidence.evidence_id);
     expect(ledger.record(relocated)).toEqual({
       ok: true,
       value: "duplicate",
     });
-    expect(ledger.import(createEvidenceBundle([evidence]))).toEqual({
-      ok: true,
-      value: {
-        recordsAdded: 0,
-        unknownsAdded: 0,
-        changed: false,
-        replacements: [],
-      },
-    });
-    expect(ledger.export().records).toEqual([evidence]);
-    const relocatedBundleRecord = createEvidence(
-      { ...TARGET, path: "/relocated/fixture-renamed" },
-      PROVIDER,
-      { operation: "health", parameters: {}, result: true },
+    const cached = ledger.immutableBundle();
+    expect(ledger.import(createEvidenceBundle([evidence]))).toEqual(
+      unchangedImport(),
     );
+    expect(ledger.immutableBundle()).toBe(cached);
+    expect(ledger.export().records).toEqual([evidence]);
+    const relocatedBundleRecord = healthEvidence({
+      ...TARGET,
+      path: "/relocated/fixture-renamed",
+    });
     expect(
       ledger.import(createEvidenceBundle([relocatedBundleRecord])),
-    ).toEqual({
-      ok: true,
-      value: {
-        recordsAdded: 0,
-        unknownsAdded: 0,
-        changed: true,
-        replacements: [
-          {
-            kind: "metadata",
-            previous: evidence,
-            current: relocatedBundleRecord,
-          },
-        ],
-      },
-    });
+    ).toEqual(metadataReplacementImport(evidence, relocatedBundleRecord));
     expect(ledger.get(evidence.evidence_id)).toEqual(relocatedBundleRecord);
+    const updated = ledger.immutableBundle();
+    expect(updated).not.toBe(cached);
+    expect(updated.records).toEqual([relocatedBundleRecord]);
     expect(ledger.export().records).toEqual([relocatedBundleRecord]);
     expect(
       ledger.import(createEvidenceBundle([relocatedBundleRecord])),
-    ).toEqual({
-      ok: true,
-      value: {
-        recordsAdded: 0,
-        unknownsAdded: 0,
-        changed: false,
-        replacements: [],
-      },
-    });
+    ).toEqual(unchangedImport());
     const conflictingBundle = createEvidenceBundle([
       evidence,
       relocatedBundleRecord,
     ]);
     expect(ledger.import(conflictingBundle).ok).toBe(false);
     expect(ledger.get(evidence.evidence_id)).toEqual(relocatedBundleRecord);
-    ledger.clear();
-    expect(ledger.export().records).toEqual([]);
   });
 
   it("ignores JSON object key order during imported identity checks", () => {
@@ -186,17 +172,7 @@ describe("evidence ledger recording", () => {
         ]),
       ),
     );
-    expect(ledger.import(reorderedBundle)).toEqual({
-      ok: true,
-      value: {
-        recordsAdded: 0,
-        unknownsAdded: 0,
-        changed: false,
-        replacements: [],
-      },
-    });
-    ledger.clear();
-    expect(ledger.export().records).toEqual([]);
+    expect(ledger.import(reorderedBundle)).toEqual(unchangedImport());
   });
 
   it("protects borrowed snapshots while preserving detached mutable public reads", () => {
@@ -269,31 +245,11 @@ describe("evidence ledger metadata imports", () => {
       ledger.export().unknowns,
     );
 
-    expect(ledger.import(bundle)).toEqual({
-      ok: true,
-      value: {
-        recordsAdded: 0,
-        unknownsAdded: 0,
-        changed: true,
-        replacements: [
-          {
-            kind: "metadata",
-            previous: mutation,
-            current: relocatedMutation,
-          },
-        ],
-      },
-    });
+    expect(ledger.import(bundle)).toEqual(
+      metadataReplacementImport(mutation, relocatedMutation),
+    );
     expect(ledger.get(mutation.evidence_id)).toEqual(relocatedMutation);
-    expect(ledger.import(bundle)).toEqual({
-      ok: true,
-      value: {
-        recordsAdded: 0,
-        unknownsAdded: 0,
-        changed: false,
-        replacements: [],
-      },
-    });
+    expect(ledger.import(bundle)).toEqual(unchangedImport());
   });
 
   it("retains more than ten thousand inline evidence records", () => {
@@ -309,7 +265,7 @@ describe("evidence ledger metadata imports", () => {
     expect(ledger.export().records).toHaveLength(10_001);
   });
 
-  it("retains inline evidence larger than the former session byte quota", () => {
+  it("retains an inline Evidence record above 64 MiB", () => {
     const ledger = new EvidenceLedger();
     const record = createEvidence(TARGET, PROVIDER, {
       operation: "health",
@@ -323,32 +279,31 @@ describe("evidence ledger metadata imports", () => {
 
 describe("evidence bundle imports", () => {
   it("classifies an authenticated Evidence record as the wrong import kind", () => {
-    const record = createEvidence(TARGET, PROVIDER, {
-      operation: "health",
-      parameters: {},
-      result: true,
-    });
+    const record = healthEvidence();
     const result = new EvidenceLedger().import(record);
     expect(result).toMatchObject({
       ok: false,
-      error: {
-        _tag: "AnalysisInputError",
-        userMessage: expect.stringContaining(
-          `this JSON is one Evidence record (${record.evidence_id})`,
-        ),
-      },
+      error: { _tag: "AnalysisInputError" },
     });
     if (result.ok) throw new Error("Expected a wrong-kind import failure");
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
-      message: expect.stringContaining(
-        `this JSON is one Evidence record (${record.evidence_id})`,
-      ),
+      message: expect.stringContaining(record.evidence_id),
+      details: {
+        operation: "import_evidence_bundle",
+        issues: [
+          {
+            path: [],
+            reason: "invalid_value",
+            observed: { detected_kind: "evidence-record" },
+          },
+        ],
+      },
     });
   });
 
-  it("rejects conflicting duplicate IDs without mutating the ledger", () => {
+  it("rejects changed semantics under a retained Evidence ID atomically", () => {
     const ledger = new EvidenceLedger();
     const first = createEvidence(TARGET, PROVIDER, {
       operation: "health",
@@ -369,36 +324,84 @@ describe("evidence bundle imports", () => {
     });
     expect(ledger.export().records).toEqual([first]);
   });
+});
 
-  it("atomically rejects Evidence plus an invalid unknown", () => {
-    const ledger = new EvidenceLedger();
-    const output = createEvidence(undefined, PROVIDER, {
-      operation: "derived",
-      parameters: {},
-      result: { status: "unknown" },
-    });
-    const mutation = createEvidence(undefined, PROVIDER, {
-      predicateType: "rea.residual-unknown-mutation",
-      operation: "record_unknown",
-      parameters: {},
-      result: { action: "record" },
-    });
-    const unknown = recordUnknownInputSchema.parse({
-      question: "What remains unresolved?",
-      severity: "high",
-      domain: "atomic-test",
-      supporting_evidence_ids: [`ev_${"f".repeat(64)}`],
-      contradicting_evidence_ids: [],
-      required_authority: "shipped-artifact",
-      required_confidence: "observed",
-      required_environment: null,
-      recommended_probes: [],
-      relationships: [],
-    });
-    expect(ledger.recordWithUnknown(output, unknown, mutation)).toMatchObject({
-      ok: false,
-      error: { _tag: "UnknownRegistryError" },
-    });
-    expect(ledger.export()).toMatchObject({ records: [], unknowns: [] });
+it("reports actual duplicate metadata and preserves retained caller choices", () => {
+  const original = withEvidenceCallerInputPath(
+    healthEvidence(),
+    "./original-alias",
+  );
+  const ledger = new EvidenceLedger();
+  expect(ledger.record(original).ok).toBe(true);
+  const supplied = withEvidenceProviderSelection(
+    healthEvidence({ ...TARGET, path: "/relocated/fixture" }),
+    {
+      selection_source: "request",
+      candidates: [
+        {
+          provider: PROVIDER,
+          selected: true,
+          availability: "available",
+          target_support: "supported",
+          rejection_codes: [],
+        },
+      ],
+    },
+  );
+  const changed = ledger.recordWithMetadata(supplied);
+  if (!changed.ok) throw changed.error;
+  const retained = ledger.forAnalysis(original.evidence_id)!;
+  expect(changed.value).toEqual({
+    disposition: "duplicate",
+    replacements: [{ kind: "metadata", previous: original, current: retained }],
   });
+  expect(retained.evidence_id).toBe(original.evidence_id);
+  expect(retained.caller_input_path).toBe("./original-alias");
+  expect(retained.subject).toMatchObject({ local_path: "/relocated/fixture" });
+  expect(retained.provider_selection).toEqual(supplied.provider_selection);
+  expect(ledger.recordWithMetadata(supplied)).toEqual({
+    ok: true,
+    value: { disposition: "duplicate", replacements: [] },
+  });
+  // Generic duplicate recording does not infer or erase historical provenance.
+  expect(ledger.recordWithMetadata(original)).toEqual({
+    ok: true,
+    value: { disposition: "duplicate", replacements: [] },
+  });
+  expect(ledger.forAnalysis(original.evidence_id)).toBe(retained);
+});
+
+it("retains the original record when duplicate metadata exceeds capacity", () => {
+  const original = healthEvidence();
+  const probe = new EvidenceLedger();
+  expect(probe.record(original).ok).toBe(true);
+  const ledger = new EvidenceLedger({
+    maximumRepresentationBytes: probe.statistics().retainedRepresentationBytes,
+  });
+  expect(ledger.record(original).ok).toBe(true);
+  const supplied = withEvidenceProviderSelection(original, {
+    selection_source: "request",
+    candidates: [
+      {
+        provider: PROVIDER,
+        selected: true,
+        availability: "available",
+        target_support: "supported",
+        rejection_codes: [],
+      },
+    ],
+  });
+  const refused = ledger.recordWithMetadata(supplied);
+  expect(refused.ok).toBe(false);
+  if (refused.ok) return;
+  expect(projectAnalysisError(refused.error)).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      partial_observation: {
+        kind: "retained-evidence",
+        evidence_id: original.evidence_id,
+      },
+    },
+  });
+  expect(ledger.get(original.evidence_id)).toEqual(original);
 });

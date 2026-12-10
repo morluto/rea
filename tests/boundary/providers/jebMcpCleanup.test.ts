@@ -10,7 +10,7 @@ import {
   AnalysisProtocolError,
   AnalysisCancelledError,
 } from "../../../src/domain/analysisErrorCore.js";
-import { JebAnalysisService } from "../../../src/application/jeb/JebAnalysisService.js";
+import { createJebAnalysisService } from "../../../src/application/ProviderOperationServices.js";
 import {
   startJebMcpFixture,
   jebPrimaryResponses,
@@ -165,7 +165,7 @@ it("retains completed JEB Evidence when the caller aborts after the tool returns
     environment: { REA_JEB_MCP_URL: fixture.endpoint },
   });
   await withVerifierCleanup(async () => {
-    const service = new JebAnalysisService(provider);
+    const service = createJebAnalysisService(provider);
     const result = await service.execute(
       "inspect_jeb_client",
       {},
@@ -314,7 +314,13 @@ it.each(["client", "transport", "both"] as const)(
       });
       if (result.ok) throw new Error("Injected acquisition failure passed");
       expect(result.error.cleanupIncomplete).toBe(true);
-      expect(result.error.cleanupResources.length).toBeGreaterThan(0);
+      // A failed transport close also fails the client close that awaits it.
+      expect(result.error.cleanupResources).toEqual([
+        `${fixture.endpoint} (JEB MCP client)`,
+        ...(failedStage === "client"
+          ? []
+          : [`${fixture.endpoint} (JEB MCP transport)`]),
+      ]);
       expect(containsCause(result.error, primary)).toBe(true);
       await expect(provider.close()).rejects.toMatchObject({
         cleanupIncomplete: true,

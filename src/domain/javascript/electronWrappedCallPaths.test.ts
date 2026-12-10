@@ -184,6 +184,36 @@ it("does not invent a selection predicate for dynamic case expressions", () => {
   expect(result.parse_status).toBe("partial");
 });
 
+it("retains switch selection for a non-finite numeric case", () => {
+  const result = analyzeJavaScriptStaticSource(`
+    const { contextBridge, ipcRenderer } = require("electron");
+    switch (process.argv.length) {
+      case 1e309:
+        contextBridge.exposeInMainWorld("api", { ping: () => ipcRenderer.invoke("ping") });
+    }
+  `);
+  expect(result.electron.call_paths?.[0]?.conditions).toEqual([
+    expect.objectContaining({
+      expression: "((process.argv.length) === (1e309))",
+    }),
+  ]);
+});
+
+it("retains switch selection for an exact template case", () => {
+  const result = analyzeJavaScriptStaticSource(`
+    const { contextBridge, ipcRenderer } = require("electron");
+    switch (process.platform) {
+      case \`win32\`:
+        contextBridge.exposeInMainWorld("api", { ping: () => ipcRenderer.invoke("ping") });
+    }
+  `);
+  expect(result.electron.call_paths?.[0]?.conditions).toEqual([
+    expect.objectContaining({
+      expression: "((process.platform) === (`win32`))",
+    }),
+  ]);
+});
+
 it("retains the continuing predicate after a break to an enclosing label", () => {
   const result = analyzeJavaScriptStaticSource(`const e=require("electron");
     guard: {
@@ -233,8 +263,8 @@ it("preserves every direct observation in a long flat sibling block", () => {
   expect(result.electron.ipc.map(({ channel }) => channel)).toEqual(channels);
   expect(result.electron.call_paths ?? []).toEqual([]);
   expect(result.parse_status).toBe("partial");
-  expect(result.analysis_coverage?.syntax.status).toBe("complete");
-  expect(result.analysis_coverage?.semantics.unknown_findings).toBeGreaterThan(
+  expect(result.analysis_coverage.syntax.status).toBe("complete");
+  expect(result.analysis_coverage.semantics.unknown_findings).toBeGreaterThan(
     0,
   );
 });
@@ -460,8 +490,8 @@ it("preserves an observed empty contextBridge API object", () => {
     "resolution_basis",
   );
   expect(result.parse_status).toBe("partial");
-  expect(result.analysis_coverage?.syntax.status).toBe("complete");
-  expect(result.analysis_coverage?.semantics.unknown_findings).toBeGreaterThan(
+  expect(result.analysis_coverage.syntax.status).toBe("complete");
+  expect(result.analysis_coverage.semantics.unknown_findings).toBeGreaterThan(
     0,
   );
 });
@@ -592,6 +622,16 @@ describe("contextBridge helper invocations", () => {
     const { apis } = exposures(`
       function expose(key) { contextBridge.exposeInMainWorld(key, { ping() {} }); }
       expose("one"); expose("two");`);
+    expect(apis).toEqual([
+      { api_key: "one", ...literalKey, members: ["ping"], unknown_members: 0 },
+      { api_key: "two", ...literalKey, members: ["ping"], unknown_members: 0 },
+    ]);
+  });
+
+  it("binds an exact template key like a quoted key", () => {
+    const { apis } = exposures(`
+      function expose(key) { contextBridge.exposeInMainWorld(key, { ping() {} }); }
+      expose(\`one\`); expose("two");`);
     expect(apis).toEqual([
       { api_key: "one", ...literalKey, members: ["ping"], unknown_members: 0 },
       { api_key: "two", ...literalKey, members: ["ping"], unknown_members: 0 },
@@ -887,8 +927,8 @@ it("resolves a site-determined constant channel in place of its dynamic observat
   );
   // The syntax pass's unknown channel is resolved, not left as partial.
   expect(result.parse_status).toBe("partial");
-  expect(result.analysis_coverage?.syntax.status).toBe("complete");
-  expect(result.analysis_coverage?.semantics.unknown_findings).toBeGreaterThan(
+  expect(result.analysis_coverage.syntax.status).toBe("complete");
+  expect(result.analysis_coverage.semantics.unknown_findings).toBeGreaterThan(
     0,
   );
 });
@@ -908,8 +948,8 @@ it("resolves a site-determined registration whose handler is a named local", () 
     }),
   ]);
   expect(result.parse_status).toBe("partial");
-  expect(result.analysis_coverage?.syntax.status).toBe("complete");
-  expect(result.analysis_coverage?.semantics.unknown_findings).toBeGreaterThan(
+  expect(result.analysis_coverage.syntax.status).toBe("complete");
+  expect(result.analysis_coverage.semantics.unknown_findings).toBeGreaterThan(
     0,
   );
 });
@@ -931,6 +971,75 @@ it("keeps an argument-supplied channel unresolved beside its resolved candidates
     new Set(sends.map(({ location }) => JSON.stringify(location))).size,
   ).toBe(1);
 });
+it.each([
+  ["every invocation is exact", "", "literal"],
+  [
+    "another invocation has a substitution",
+    "register(`app:${suffix}`, () => 3);",
+    null,
+  ],
+] as const)(
+  "substitutes every exact spelling of a wrapper channel when %s",
+  (_, extra, invocationChannels) => {
+    const result = analyzeJavaScriptStaticSource(`
+      const { ipcMain } = require("electron");
+      function register(channel, handler) { ipcMain.handle(channel, handler); }
+      register("app:quoted", () => 1);
+      register(\`app:template\`, () => 2);
+      register("app:typed" as const, () => 4);
+      ${extra}
+    `);
+    // Quoted, template and type-asserted spellings are one exact channel. A
+    // template with a substitution stays dynamic, so the wrapper's own site
+    // may still receive a channel no traced invocation supplied.
+    expect(
+      result.electron.ipc.map((finding) => [
+        finding.channel,
+        finding.channel_expression,
+        finding.resolution_basis ?? "direct",
+        finding.channel === null ? (finding.invocation_channels ?? null) : null,
+      ]),
+    ).toEqual([
+      [null, "channel", "direct", invocationChannels],
+      ["app:quoted", null, "wrapper-substitution", null],
+      ["app:template", null, "wrapper-substitution", null],
+      ["app:typed", null, "wrapper-substitution", null],
+    ]);
+  },
+);
+it.each([
+  [
+    "a direct handler's channel",
+    "e.ipcMain.on(`app:copy`, event => event.sender.copy());",
+    {
+      entry_kind: "ipc-handler",
+      entry: "app:copy",
+      channel: "app:copy",
+      terminal: "ipc-event.sender.copy",
+    },
+  ],
+  [
+    "a contextBridge key",
+    'e.contextBridge.exposeInMainWorld(`desktop`, { ping: () => e.ipcRenderer.invoke("app:ping") });',
+    {
+      entry_kind: "bridge-member",
+      entry: "desktop.ping",
+      channel: "app:ping",
+      terminal: "electron.ipcRenderer.invoke",
+    },
+  ],
+])(
+  "traces call paths from %s spelled as an exact template",
+  (_, source, path) => {
+    const result = analyzeJavaScriptStaticSource(`
+    const e = require("electron");
+    ${source}
+  `);
+    expect(result.electron.call_paths ?? []).toContainEqual(
+      expect.objectContaining(path),
+    );
+  },
+);
 it.each([
   [
     "an exposed member",
@@ -997,6 +1106,167 @@ it("keeps the source registration when only its channel is site-determined", () 
   ).toEqual([
     [null, "identifier", "direct"],
     ["ch", "inline-function", "wrapper-substitution"],
+  ]);
+});
+it.each([
+  // The wrapper registers its rewritten channel, not the argument's member.
+  ['def.channel = "app:" + tag', "stale", []],
+  ["def.registered = true", "app:ping", [["app:ping", "wrapper-substitution"]]],
+])(
+  "substitutes a wrapper parameter's channel member only while unwritten: %s",
+  (write, argument, substituted) => {
+    const result = analyzeJavaScriptStaticSource(`
+    const { ipcMain } = require("electron");
+    function register(tag, def) {
+      ${write};
+      ipcMain.handle(def.channel, () => tag);
+    }
+    register("ping", { channel: "${argument}" });
+  `);
+    expect(
+      result.electron.ipc.map(({ channel, resolution_basis }) => [
+        channel,
+        resolution_basis ?? "direct",
+      ]),
+    ).toEqual([[null, "direct"], ...substituted]);
+  },
+);
+it.each([
+  // The wrapper spreads its rewritten element, not the argument.
+  ['args[0] = "app:" + args[0]', []],
+  ['args[2] = "added"', [["ping", "wrapper-substitution"]]],
+  ["args.registered = true", [["ping", "wrapper-substitution"]]],
+])(
+  "substitutes a spread rest parameter's channel only while unwritten: %s",
+  (write, substituted) => {
+    const result = analyzeJavaScriptStaticSource(`
+    const { ipcMain } = require("electron");
+    function register(...args) {
+      ${write};
+      ipcMain.handle(...args);
+    }
+    register("ping", () => "pong");
+  `);
+    expect(
+      result.electron.ipc.map(({ channel, resolution_basis }) => [
+        channel,
+        resolution_basis ?? "direct",
+      ]),
+    ).toEqual([[null, "direct"], ...substituted]);
+  },
+);
+it.each([
+  // A spread of unknown length leaves the later argument's position unknown.
+  ["a written length", "args.length = 2;", "args", []],
+  ["an unknown spread", "", "extraArguments", []],
+  ["a known spread", "", "args", [["app:ping", "wrapper-substitution"]]],
+])(
+  "positions an argument after a spread only when its length is known: %s",
+  (_name, write, spread, substituted) => {
+    const result = analyzeJavaScriptStaticSource(`
+    const { ipcMain } = require("electron");
+    function pick(first, second) {
+      return second;
+    }
+    function register(...args) {
+      ${write}
+      ipcMain.handle(pick(...${spread}, "app:fallback"), () => "pong");
+    }
+    register("app:first", "app:ping");
+  `);
+    expect(
+      result.electron.ipc.map(({ channel, resolution_basis }) => [
+        channel,
+        resolution_basis ?? "direct",
+      ]),
+    ).toEqual([[null, "direct"], ...substituted]);
+  },
+);
+it.each([
+  [
+    "an unknown spread",
+    `function first(value) {
+      return value;
+    }
+    function choose(channel) {
+      return channel;
+    }
+    function register(tag, ...extra) {
+      ipcMain.handle(choose(...extra, "app:ping"), () => tag);
+    }
+    function entry(name) {
+      register(first(...extraArguments));
+    }
+    entry("ping");`,
+    [
+      [null, "direct"],
+      ["app:ping", "wrapper-substitution"],
+    ],
+  ],
+  [
+    "an array of written length",
+    `function choose(first, second) {
+      return second;
+    }
+    function forward(...rest) {
+      return choose(...rest, "app:ping");
+    }
+    function register(...args) {
+      args.length = 0;
+      ipcMain.handle(forward(args[0]), () => "pong");
+    }
+    register("stale");`,
+    [["app:ping", "wrapper-substitution"]],
+  ],
+])(
+  "keeps a channel after an empty rest list when one value is selected from %s",
+  (_name, wrapper, expected) => {
+    const result = analyzeJavaScriptStaticSource(`
+    const { ipcMain } = require("electron");
+    ${wrapper}
+  `);
+    // One value selected from a list is one argument, so the rest list is empty.
+    expect(
+      result.electron.ipc.map(({ channel, resolution_basis }) => [
+        channel,
+        resolution_basis ?? "direct",
+      ]),
+    ).toEqual(expected);
+  },
+);
+it("does not trace a bridge member its wrapper replaces before exposure", () => {
+  const result = analyzeJavaScriptStaticSource(`
+    const { contextBridge, ipcRenderer } = require("electron");
+    function expose(key, api) {
+      api.ping = () => ipcRenderer.invoke("real");
+      api.extra = () => ipcRenderer.invoke("added");
+      contextBridge.exposeInMainWorld(key, api);
+    }
+    expose("api", {
+      ping: () => ipcRenderer.invoke("stale"),
+      keep: () => ipcRenderer.invoke("kept"),
+    });
+  `);
+  // The exposed object has the wrapper's members; their values stay unresolved.
+  expect(
+    result.electron.call_paths?.map(({ entry, channel }) => [entry, channel]),
+  ).toEqual([["api.keep", "kept"]]);
+  expect(
+    result.electron.context_bridge_apis.map(
+      ({ api_key, members, unknown_members, resolution_basis }) => ({
+        api_key,
+        members,
+        unknown_members,
+        resolution_basis,
+      }),
+    ),
+  ).toEqual([
+    {
+      api_key: "api",
+      members: ["extra", "keep", "ping"],
+      unknown_members: 0,
+      resolution_basis: "wrapper-substitution",
+    },
   ]);
 });
 it.each([
@@ -1115,10 +1385,10 @@ it.each(["interface Shape { marker(): void }", "type Shape = typeof marker;"])(
         ]),
     ).toEqual([["ch", "wrapper-substitution"]]);
     expect(result.parse_status).toBe("partial");
-    expect(result.analysis_coverage?.syntax.status).toBe("complete");
-    expect(
-      result.analysis_coverage?.semantics.unknown_findings,
-    ).toBeGreaterThan(0);
+    expect(result.analysis_coverage.syntax.status).toBe("complete");
+    expect(result.analysis_coverage.semantics.unknown_findings).toBeGreaterThan(
+      0,
+    );
   },
 );
 it("resolves a handler a module-level factory call created once in place", () => {
@@ -1137,8 +1407,8 @@ it("resolves a handler a module-level factory call created once in place", () =>
     ]),
   ).toEqual([["ch", "wrapper-substitution"]]);
   expect(result.parse_status).toBe("partial");
-  expect(result.analysis_coverage?.syntax.status).toBe("complete");
-  expect(result.analysis_coverage?.semantics.unknown_findings).toBeGreaterThan(
+  expect(result.analysis_coverage.syntax.status).toBe("complete");
+  expect(result.analysis_coverage.semantics.unknown_findings).toBeGreaterThan(
     0,
   );
 });
@@ -1199,8 +1469,8 @@ it("resolves a module-level handler in place when the entry binds an unused para
     }),
   ]);
   expect(result.parse_status).toBe("partial");
-  expect(result.analysis_coverage?.syntax.status).toBe("complete");
-  expect(result.analysis_coverage?.semantics.unknown_findings).toBeGreaterThan(
+  expect(result.analysis_coverage.syntax.status).toBe("complete");
+  expect(result.analysis_coverage.semantics.unknown_findings).toBeGreaterThan(
     0,
   );
 });

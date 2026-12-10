@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeSetupHost } from "./Setup.fixture.js";
+import { createSupportedUbuntu, FakeSetupHost } from "./Setup.fixture.js";
 import { runSetup } from "./Setup.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import type {
   DesktopBuildSetupFacts,
   DesktopBuildSetupHost,
-} from "./SetupDesktopBuild.js";
+} from "../ports/DesktopBuildHost.js";
 import type { SetupOptions, SetupProviderEnvironment } from "./SetupTypes.js";
-import { supportedClientRegistrationProfile } from "./SupportedClients.js";
+import { supportedClientRegistrationProfile } from "../../tests/fixtures/clientRegistrationProfile.js";
 
 const ARCHIVE = "/home/ada/.cache/rea/build-computer/rea-6.8.0.tar.xz";
 const SETTINGS = {
@@ -281,12 +281,7 @@ describe("rea setup --desktop-build", () => {
     const { host } = desktopHost({
       recorded: { claude_code: ["REA_DOCKER_COMMAND"] },
     });
-    host.distribution = {
-      id: "ubuntu",
-      versionId: "24.04",
-      packageFamily: "deb",
-      hopperSetupSupported: true,
-    };
+    host.distribution = createSupportedUbuntu();
     const checked: SetupProviderEnvironment[] = [];
     host.clientNeedsConfigure = (_, environment) => {
       checked.push(environment);

@@ -1,13 +1,15 @@
+import { timerDurationMsSchema } from "./analysisResourceLimits.js";
+import type { AnalysisControlLimit } from "./analysisSettings.js";
 import { z } from "zod";
 import { constants as bufferConstants } from "node:buffer";
 import { commandEvidenceDetailSchema } from "./commandObservation.js";
+import type { EvidenceProvider } from "./evidence.js";
 import { localPathStringSchema } from "./localPath.js";
 import { RAW_BINARY_ENTRY_POINT } from "./rawBinary.js";
+import { rejectUnpairedSurrogates } from "./stringPatterns.js";
 
 /** Omitted one-shot objdump/rizin wall clock. Preflight shares it; the command gets it again. */
 export const DEFAULT_REVERSE_COMMAND_TIMEOUT_MS = 120_000;
-/** Node timer ceiling. Larger deadlines would be clamped instead of honored. */
-export const MAX_REVERSE_COMMAND_TIMEOUT_MS = 2_147_483_647;
 
 /** Combined stdout/stderr admission, before UTF-8 decoding and Evidence expansion. */
 export const DEFAULT_REVERSE_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024;
@@ -15,7 +17,23 @@ export const DEFAULT_REVERSE_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024;
 export const MAX_REVERSE_COMMAND_OUTPUT_BYTES = Math.floor(
   (bufferConstants.MAX_STRING_LENGTH - 1024 * 1024) / (2 * 6),
 );
-export const reverseCommandOutputBytesSchema = z
+/**
+ * The per-call control that bounded a one-shot command's captured output,
+ * named by its contract field; each adapter names the option that sets it.
+ */
+export const reverseCommandOutputLimit = (
+  bytes: number,
+): AnalysisControlLimit => ({
+  control_kind: "parameter",
+  parameter: "max_output_bytes",
+  effective_value: bytes,
+  unit: "bytes",
+  minimum: 1,
+  maximum: MAX_REVERSE_COMMAND_OUTPUT_BYTES,
+  default_value: DEFAULT_REVERSE_COMMAND_OUTPUT_BYTES,
+  applies_at: "next_call",
+});
+const reverseCommandOutputBytesSchema = z
   .number()
   .int()
   .min(1)
@@ -26,11 +44,7 @@ export const reverseCommandOutputBytesSchema = z
   );
 
 /** Per-call deadline for one-shot objdump and rizin commands. */
-export const reverseCommandTimeoutSchema = z
-  .number()
-  .int()
-  .min(1)
-  .max(MAX_REVERSE_COMMAND_TIMEOUT_MS)
+const reverseCommandTimeoutSchema = timerDurationMsSchema
   .exactOptional()
   .describe(
     "Wall-clock budget in milliseconds. Target preflight shares one budget across stat and digest, and the one-shot command receives that budget again (default 120000 each). Omitted means 120000. Applies on the next call. Output admission is separately controlled by max_output_bytes; does not raise Ghidra or Hopper startup deadlines or debugger session deadlines.",
@@ -62,15 +76,13 @@ const objdumpArtifactInputSchema = z
 
 const objdumpDisassemblyInputSchema = objdumpArtifactInputSchema.extend({
   operation: z.literal("disassemble"),
-  symbol: z
-    .string()
-    .min(1)
-    .regex(/^[^\x00]*$/u)
-    // Keep UTF-16 checks out of patterns consumed by scalar Unicode engines.
-    .refine(
-      (symbol) => !/[\uD800-\uDFFF]/u.test(symbol),
-      "Symbol must be well-formed Unicode.",
-    )
+  symbol: rejectUnpairedSurrogates(
+    z
+      .string()
+      .min(1)
+      .regex(/^[^\x00]*$/u),
+    "Symbol must be well-formed Unicode.",
+  )
     .describe(
       "Native symbol to disassemble, expressed as well-formed Unicode. Matching and symbol boundaries follow the selected executable; omitted means all code sections.",
     )
@@ -100,6 +112,12 @@ const rizinNameSchema = z
     "must be a Rizin name: letters, digits, '_', '.', '+' or '-', starting with a letter or digit",
   );
 
+// Rizin 0.9.1's arch plugins declare their widths from these. Rizin applies
+// any -b value that shares a bit with a declared width, so on ARM it accepts
+// 17 or 48, echoes it in e asm.bits and decodes as ARM32, with no message. The
+// Rizin 0.7.4 source has the same check. REA admits only these widths.
+const RIZIN_ASM_BITS = [4, 8, 16, 32, 64] as const;
+
 /** Caller-selected Rizin command against one local artifact. */
 export const rizinInputSchema = z
   .object({
@@ -116,15 +134,11 @@ export const rizinInputSchema = z
       .describe(
         "Rizin arch plugin, passed as -a, such as arm. Plugins differ between builds; e asm.arch=? lists them.",
       ),
-    // Rizin's widest decoders are 64-bit.
     asm_bits: z
-      .number()
-      .int()
-      .min(1)
-      .max(64)
+      .literal(RIZIN_ASM_BITS)
       .exactOptional()
       .describe(
-        "Rizin asm.bits, passed as -b, such as 16 for Thumb. Omitted, Rizin's default applies.",
+        "Rizin asm.bits, passed as -b: 4, 8, 16, 32 or 64, such as 16 for Thumb. Omitted, Rizin's default applies.",
       ),
     asm_cpu: rizinNameSchema
       .exactOptional()
@@ -149,3 +163,21 @@ export type ObjdumpSelection =
   | z.input<typeof objdumpDisassemblyInputSchema>
   | z.input<typeof objdumpArchitecturesInputSchema>;
 export type RizinInput = z.output<typeof rizinInputSchema>;
+
+/** A provider's reading of the version banner its selected executable printed. */
+export interface ProviderToolIdentification {
+  readonly identity: EvidenceProvider;
+  readonly limitations: readonly string[];
+}
+
+/** Arguments that print a version banner, and the provider's reading of it. */
+export interface ProviderVersionProbe {
+  readonly arguments: readonly string[];
+  /**
+   * Reads the banner: the first stdout line, trimmed and bounded by the
+   * service. Undefined means the banner identifies no tool.
+   */
+  readonly identify: (banner: string) => ProviderToolIdentification | undefined;
+  /** The limitation recorded when no banner identified the tool, whose identity is then assumed. */
+  readonly assumedIdentity: string;
+}

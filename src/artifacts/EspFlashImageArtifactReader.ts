@@ -1,6 +1,6 @@
 import type { FileHandle } from "node:fs/promises";
 
-import type { EspFlashImageMetadata } from "../domain/artifactFormatMetadata.js";
+import type { EspFlashImageMetadata } from "../domain/formatMetadata/firmwareMetadata.js";
 import { ESP_CHIP_TABLE_SOURCE } from "../domain/firmware/espChips.js";
 import {
   espErasedSlotLimitation,
@@ -20,7 +20,7 @@ import {
 import { offsetText } from "../domain/firmware/espImageStructures.js";
 import { ESP_OTA_SELECT_ENTRY_BYTES } from "../domain/firmware/espOtaData.js";
 import { isEspAppPartition } from "../domain/firmware/espPartitionTable.js";
-import { ArtifactReaderFailure } from "./ArtifactReader.js";
+import { ArtifactReaderFailure } from "../resources/index.js";
 import {
   decodeEspFlashImage,
   firstUnerasedInRange,
@@ -54,7 +54,7 @@ type EspFlashImageFacts = NonNullable<
  * each entry is a positional read of the carrier, rechecked against its
  * identity.
  */
-export class EspFlashImageArtifactReader extends PositionalArtifactReader {
+export class EspFlashImageArtifactReader extends PositionalArtifactReader<EspFlashImageMetadata> {
   override readonly format = "esp-flash-image" as const;
   readonly #located: EspFlashLocation | undefined;
   readonly #selection: EspFlashSelection;
@@ -77,10 +77,8 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader {
     this.#selection = selection;
   }
 
-  formatMetadata(): EspFlashImageMetadata | undefined {
-    return this.#metadata === undefined
-      ? undefined
-      : structuredClone(this.#metadata);
+  override formatMetadata(): EspFlashImageMetadata | undefined {
+    return structuredClone(this.#metadata);
   }
 
   protected override async prepareEntries(
@@ -119,10 +117,7 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader {
       entries: plan.regions.map((region) =>
         regionEntry(region, written.get(region), fileSize),
       ),
-      coverage:
-        facts.coverage === "unknown" || limitations.length > 0
-          ? { status: facts.coverage, limitations }
-          : undefined,
+      coverage: { status: facts.coverage, limitations },
     };
   }
 
@@ -337,6 +332,7 @@ const layoutMetadata = (
         status: table.md5.status,
         stored: table.md5.stored,
         computed: table.md5.computed,
+        entries_after_checksum: table.md5.entriesAfterChecksum,
       },
     },
     partitions_outside_dump: table.partitions

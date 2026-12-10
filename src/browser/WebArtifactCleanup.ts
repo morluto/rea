@@ -1,14 +1,15 @@
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
-} from "../artifacts/AnalysisCleanupLease.js";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
-import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
-import type { WebScriptArtifactPort } from "../application/WebScriptArtifactPort.js";
+  ArtifactReaderFailure,
+  ArtifactResourceScope,
+} from "../resources/index.js";
+import type { WebScriptArtifactPort } from "../ports/WebScriptArtifactPort.js";
 import { LocalWebScriptArtifacts } from "./assets/LocalWebScriptArtifacts.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
 type WebArtifactOwner =
   | "web-source-location-artifacts"
@@ -39,8 +40,10 @@ const cleanupOwner = (resource: string, close: () => Promise<void>) => {
   return { resource, lease };
 };
 
-/** Retain each composed artifact owner's release across partial cleanup retries. */
+/** Compose script and map scopes and retain their owners across cleanup retries. */
 export class WebArtifactCleanup {
+  readonly resources: ArtifactResourceScope;
+  readonly scripts: WebScriptArtifactPort;
   readonly #owners: readonly {
     readonly resource: string;
     readonly lease: AnalysisCleanupLease;
@@ -49,23 +52,28 @@ export class WebArtifactCleanup {
 
   constructor(
     private readonly owner: WebArtifactOwner,
-    resources: ArtifactResourceScope,
-    scripts: WebScriptArtifactPort,
+    resources?: ArtifactResourceScope,
+    scripts?: WebScriptArtifactPort,
   ) {
     const sourceLocation = owner === "web-source-location-artifacts";
-    this.#operation = sourceLocation
+    const operation = sourceLocation
       ? "trace_web_source_location"
       : "trace_web_module_imports";
+    this.#operation = operation;
     const resource = sourceLocation
       ? "web source-location artifacts"
       : "web module artifacts";
+    const scriptScope =
+      scripts instanceof LocalWebScriptArtifacts
+        ? scripts.resources
+        : undefined;
+    const scope = resources ?? scriptScope ?? new ArtifactResourceScope();
+    this.resources = scope;
+    this.scripts = scripts ?? new LocalWebScriptArtifacts(operation, scope);
     const closeScript =
-      scripts instanceof LocalWebScriptArtifacts &&
-      scripts.resources === resources
-        ? undefined
-        : scripts.close?.bind(scripts);
+      scriptScope === scope ? undefined : scripts?.close?.bind(scripts);
     this.#owners = [
-      cleanupOwner(resource, () => resources.close()),
+      cleanupOwner(resource, () => scope.close()),
       ...(closeScript === undefined
         ? []
         : [cleanupOwner("web scripts", closeScript)]),
@@ -147,7 +155,7 @@ const webArtifactCleanupFailures = (
           ? projection
           : {
               name: cause instanceof Error ? cause.name : "UnknownError",
-              message: cause instanceof Error ? cause.message : String(cause),
+              message: errorMessage(cause),
               resource: [...observation.resources],
             },
       ),

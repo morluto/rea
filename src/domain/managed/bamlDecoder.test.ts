@@ -1,0 +1,527 @@
+import { expect, it } from "vitest";
+import {
+  baml,
+  bamlDocument,
+  bamlHeader,
+  knownProperty,
+  knownSerializer,
+  knownType,
+} from "../../../tests/fixtures/baml.js";
+import { ParseFailureError } from "../parseFailure.js";
+import { BAML_READ_BUDGETS, type BamlLimits } from "./baml.js";
+import { decodeBaml } from "./bamlDecoder.js";
+
+const LIMITS = {
+  max_records: BAML_READ_BUDGETS.max_records.default_value,
+  max_elements: BAML_READ_BUDGETS.max_elements.default_value,
+  max_text_bytes: BAML_READ_BUDGETS.max_text_bytes.default_value,
+};
+const ARTIFACT = { path: "/x/view.baml", sha256: "0".repeat(64), bytes: 0 };
+const decode = (bytes: Buffer, limits: Partial<BamlLimits> = {}) =>
+  decodeBaml(bytes, ARTIFACT, { ...LIMITS, ...limits });
+const failure = (bytes: Buffer, limits: Partial<BamlLimits> = {}) => {
+  try {
+    decode(bytes, limits);
+  } catch (cause) {
+    if (cause instanceof ParseFailureError) return cause.failure;
+    throw cause;
+  }
+  throw new Error("decoded");
+};
+
+/** A window whose code-behind class names its root, with a bound text block. */
+const windowDocument = () =>
+  bamlDocument(
+    baml.assemblyInfo(1, "App, Version=1.0.0.0"),
+    baml.typeInfo(0, 1, "App.MainWindow"),
+    baml.attributeInfo(0, 0, 3, "Name"),
+    baml.attributeInfo(1, knownType("System.Windows.Window"), 0, "Title"),
+    baml.xmlns(
+      "",
+      "http://schemas.microsoft.com/winfx/2006/xaml/presentation",
+      [1],
+    ),
+    baml.piMapping("clr-namespace:App", "App", 1),
+    baml.elementStart(0),
+    baml.connectionId(1),
+    baml.property(1, "Main"),
+    baml.elementStart(knownType("System.Windows.Controls.Grid")),
+    baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
+    baml.property(0, "Caption"),
+    baml.propertyWithConverter(
+      knownProperty("FrameworkElement.Margin"),
+      "4",
+      knownType("System.Windows.ThicknessConverter"),
+    ),
+    baml.complexStart(knownProperty("TextBlock.Text")),
+    baml.elementStart(knownType("System.Windows.Data.Binding")),
+    baml.constructorParametersStart(),
+    baml.text("Title"),
+    baml.constructorParametersEnd(),
+    baml.elementEnd(),
+    baml.complexEnd(),
+    baml.elementEnd(),
+    baml.elementEnd(),
+    baml.elementEnd(),
+  );
+
+it("decodes the element tree, names, connections and bindings", () => {
+  const document = decode(windowDocument());
+  expect(document.format).toEqual({
+    feature: "MSBAML",
+    reader_version: "0.96",
+    updater_version: "0.96",
+    writer_version: "0.96",
+  });
+  expect(document.class_name).toBe("App.MainWindow");
+  expect(document.types).toEqual([
+    { id: 0, name: "App.MainWindow", assembly: "App, Version=1.0.0.0" },
+  ]);
+  expect(document.xml_namespaces).toEqual([
+    {
+      prefix: "",
+      namespace: "http://schemas.microsoft.com/winfx/2006/xaml/presentation",
+      assemblies: ["App, Version=1.0.0.0"],
+    },
+  ]);
+  expect(document.clr_mappings).toEqual([
+    {
+      xml_namespace: "clr-namespace:App",
+      clr_namespace: "App",
+      assembly: "App, Version=1.0.0.0",
+    },
+  ]);
+  expect(
+    document.elements.map(({ index, parent, depth, type, property }) => ({
+      index,
+      parent,
+      depth,
+      type,
+      property,
+    })),
+  ).toEqual([
+    {
+      index: 0,
+      parent: null,
+      depth: 0,
+      type: "App.MainWindow",
+      property: null,
+    },
+    {
+      index: 1,
+      parent: 0,
+      depth: 1,
+      type: "System.Windows.Controls.Grid",
+      property: null,
+    },
+    {
+      index: 2,
+      parent: 1,
+      depth: 2,
+      type: "System.Windows.Controls.TextBlock",
+      property: null,
+    },
+    {
+      index: 3,
+      parent: 2,
+      depth: 3,
+      type: "System.Windows.Data.Binding",
+      property: "TextBlock.Text",
+    },
+  ]);
+  expect(document.elements[0]).toMatchObject({
+    connection_id: 1,
+    properties: [
+      {
+        property: "Window.Title",
+        value_kind: "literal",
+        value: "Main",
+        converter: null,
+      },
+    ],
+  });
+  expect(document.elements[2]).toMatchObject({
+    name: "Caption",
+    properties: [
+      { property: "MainWindow.Name", value: "Caption" },
+      {
+        property: "FrameworkElement.Margin",
+        value_kind: "converted",
+        value: "4",
+        converter: "System.Windows.ThicknessConverter",
+      },
+    ],
+  });
+  expect(document.bindings).toEqual([
+    { element: 3, property: "TextBlock.Text", kind: "Binding", path: "Title" },
+  ]);
+  expect(document.coverage).toEqual({
+    status: "complete",
+    records: 25,
+    elements: 4,
+  });
+  expect(document.limitations).toEqual([]);
+});
+
+it("keys dictionary values and resolves their static resources", () => {
+  const brush = knownType("System.Windows.Media.SolidColorBrush");
+  const style = knownType("System.Windows.Style");
+  const button = knownType("System.Windows.Controls.Button");
+  // Each value's position counts from the first record after the keys.
+  const first = baml.elementStart(brush);
+  const firstValue = Buffer.concat([
+    first,
+    baml.propertyWithConverter(
+      2,
+      "Red",
+      knownType("System.Windows.Media.ColorConverter"),
+    ),
+    baml.elementEnd(),
+  ]);
+  const document = decode(
+    bamlDocument(
+      baml.stringInfo(0, "Accent"),
+      baml.attributeInfo(2, brush, 0, "Color"),
+      baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+      baml.deferable(
+        baml.keyString(0, 0),
+        baml.keyType(button, firstValue.length),
+        baml.optimizedStaticResource(0, 0),
+        firstValue,
+        baml.elementStart(style),
+        baml.propertyWithStaticResourceId(
+          knownProperty("Control.Background"),
+          0,
+        ),
+        baml.elementEnd(),
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.elements.map(({ type, key }) => [type, key])).toEqual([
+    ["System.Windows.ResourceDictionary", null],
+    ["System.Windows.Media.SolidColorBrush", "Accent"],
+    ["System.Windows.Style", "{x:Type System.Windows.Controls.Button}"],
+  ]);
+  expect(document.elements[2]?.properties).toEqual([
+    {
+      property: "Control.Background",
+      value_kind: "static-resource",
+      value: "{StaticResource Accent}",
+      converter: null,
+    },
+  ]);
+  expect(document.resource_references).toEqual([
+    {
+      element: 2,
+      property: "Control.Background",
+      kind: "StaticResource",
+      key: "Accent",
+    },
+  ]);
+  expect(document.coverage.status).toBe("complete");
+});
+
+it("spells markup extensions and their references", () => {
+  const document = decode(
+    bamlDocument(
+      baml.stringInfo(0, "WindowBrush"),
+      baml.attributeInfo(3, knownType("System.Windows.Style"), 0, "TargetType"),
+      baml.elementStart(knownType("System.Windows.Controls.Border")),
+      baml.propertyWithExtension(
+        knownProperty("Border.Background"),
+        knownSerializer("System.Windows.DynamicResourceExtension"),
+        0,
+      ),
+      baml.propertyWithExtension(
+        knownProperty("Border.BorderBrush"),
+        knownSerializer("System.Windows.TemplateBindingExtension"),
+        knownProperty("Control.Foreground"),
+      ),
+      baml.propertyTypeReference(
+        3,
+        knownType("System.Windows.Controls.Button"),
+      ),
+      baml.propertyWithExtension(
+        knownProperty("Control.Padding"),
+        knownSerializer("System.Windows.Markup.StaticExtension") | 0x2000,
+        -12,
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(
+    document.elements[0]?.properties.map(({ property, value_kind, value }) => [
+      property,
+      value_kind,
+      value,
+    ]),
+  ).toEqual([
+    ["Border.Background", "extension", "{DynamicResource WindowBrush}"],
+    ["Border.BorderBrush", "extension", "{TemplateBinding Control.Foreground}"],
+    ["Style.TargetType", "type", "{x:Type System.Windows.Controls.Button}"],
+    [
+      "Control.Padding",
+      "extension",
+      "{x:Static {x:Static SystemResourceKey#12}}",
+    ],
+  ]);
+  expect(document.resource_references).toEqual([
+    {
+      element: 0,
+      property: "Border.Background",
+      kind: "DynamicResource",
+      key: "WindowBrush",
+    },
+  ]);
+  expect(document.bindings).toEqual([
+    {
+      element: 0,
+      property: "Border.BorderBrush",
+      kind: "TemplateBinding",
+      path: "Control.Foreground",
+    },
+  ]);
+  expect(document.limitations).toContain(
+    "WPF system resource keys (SystemColors, SystemFonts, SystemParameters) are shown by their BAML ID, not their name.",
+  );
+});
+
+it("decodes binary-serialized values by their known serializer", () => {
+  const color = Buffer.alloc(5);
+  color[0] = 1;
+  color.writeUInt32LE(0xff112233, 1);
+  const document = decode(
+    bamlDocument(
+      baml.attributeInfo(4, knownType("System.Windows.Setter"), 0, "Property"),
+      baml.elementStart(knownType("System.Windows.Setter")),
+      baml.propertyCustom(
+        4,
+        knownSerializer("System.Windows.Markup.DependencyPropertyConverter"),
+        Buffer.from(
+          Int16Array.of(knownProperty("UIElement.Visibility")).buffer,
+        ),
+      ),
+      baml.propertyCustom(
+        knownProperty("UIElement.Focusable"),
+        knownSerializer("System.ComponentModel.BooleanConverter"),
+        Buffer.of(1),
+      ),
+      baml.propertyCustom(
+        knownProperty("Panel.Background"),
+        knownSerializer("System.Windows.Markup.XamlBrushSerializer"),
+        color,
+      ),
+      baml.propertyCustom(
+        knownProperty("Path.Data"),
+        knownSerializer("System.Windows.Markup.XamlPathDataSerializer"),
+        Buffer.of(1, 2, 3),
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(
+    document.elements[0]?.properties.map(({ value, converter }) => [
+      value,
+      converter,
+    ]),
+  ).toEqual([
+    [
+      "UIElement.Visibility",
+      "System.Windows.Markup.DependencyPropertyConverter",
+    ],
+    ["True", "System.ComponentModel.BooleanConverter"],
+    ["#FF112233", "System.Windows.Markup.XamlBrushSerializer"],
+    [null, "System.Windows.Markup.XamlPathDataSerializer"],
+  ]);
+  expect(document.coverage.status).toBe("complete");
+  expect(document.limitations).toEqual([
+    "1 binary-serialized value(s), such as path geometry or point collections, are named by serializer and not decoded.",
+  ]);
+});
+
+it("keeps an undeclared ID visible and marks coverage partial", () => {
+  const document = decode(
+    bamlDocument(baml.elementStart(7), baml.elementEnd()),
+  );
+  expect(document.elements[0]?.type).toBe("#type7");
+  expect(document.coverage.status).toBe("partial");
+  expect(document.limitations[0]).toMatch(/type 7/u);
+});
+
+it("refuses input that is not a complete BAML 0.96 stream", () => {
+  expect(failure(Buffer.from("not baml at all, really not"))).toMatchObject({
+    kind: "malformed",
+    field: "header",
+  });
+  expect(
+    failure(
+      Buffer.concat([bamlHeader(95), baml.documentStart(), baml.documentEnd()]),
+    ),
+  ).toMatchObject({ kind: "unsupported", field: "header.reader_version" });
+  expect(
+    failure(
+      Buffer.concat([bamlHeader(), baml.documentStart(), Buffer.of(0x7f)]),
+    ),
+  ).toMatchObject({ kind: "malformed", field: "record.type" });
+  expect(
+    failure(
+      Buffer.concat([
+        bamlHeader(),
+        baml.documentStart(),
+        baml.elementStart(-1),
+      ]),
+    ),
+  ).toMatchObject({ kind: "truncated", field: "DocumentEnd" });
+  const cut = windowDocument();
+  expect(failure(cut.subarray(0, cut.length - 12))).toMatchObject({
+    kind: "truncated",
+  });
+});
+
+it("stops at its record and element budgets", () => {
+  expect(failure(windowDocument(), { max_records: 5 })).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_records", maximum: 5 },
+  });
+  expect(failure(windowDocument(), { max_elements: 2 })).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_elements", maximum: 2 },
+  });
+});
+
+it("names WPF's known IDs as the pinned dotnet/wpf source numbers them", () => {
+  // Literal IDs from KnownTypes.cs (KnownElements order) and
+  // Baml2006KnownTypes.cs (property cases) at dotnet/wpf bddc4298, written
+  // here independently of the generated table.
+  const document = decode(
+    bamlDocument(
+      baml.elementStart(-254),
+      baml.propertyWithConverter(-49, "4", -759),
+      baml.complexStart(-213),
+      baml.elementStart(-638),
+      baml.defAttribute("Caption", -1),
+      baml.complexStart(-110),
+      baml.elementStart(-20),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(
+    document.elements.map(({ type, property }) => [type, property]),
+  ).toEqual([
+    ["System.Windows.Controls.Grid", null],
+    ["System.Windows.Controls.TextBlock", "Panel.Children"],
+    ["System.Windows.Data.Binding", "TextBlock.Text"],
+  ]);
+  expect(document.elements[0]?.properties[0]).toMatchObject({
+    property: "FrameworkElement.Margin",
+    converter: "System.Windows.Documents.ZoomPercentageConverter",
+  });
+  expect(document.elements[1]).toMatchObject({
+    name: "Caption",
+    properties: [{ property: "x:Name", value: "Caption" }],
+  });
+});
+
+it("gives the bindings of nested binding containers the outer target", () => {
+  const document = decode(
+    bamlDocument(
+      baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
+      baml.complexStart(knownProperty("TextBlock.Text")),
+      baml.elementStart(knownType("System.Windows.Data.PriorityBinding")),
+      baml.elementStart(knownType("System.Windows.Data.MultiBinding")),
+      baml.elementStart(knownType("System.Windows.Data.Binding")),
+      baml.constructorParametersStart(),
+      baml.text("First"),
+      baml.constructorParametersEnd(),
+      baml.elementEnd(),
+      baml.elementEnd(),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.bindings).toEqual([
+    { element: 3, property: "TextBlock.Text", kind: "Binding", path: "First" },
+  ]);
+});
+
+it("counts every reported copy of a declared name against max_text_bytes", () => {
+  const name = `Contoso.${"Wide".repeat(64)}`;
+  const document = bamlDocument(
+    baml.typeInfo(0, 1, name),
+    baml.attributeInfo(1, knownType("System.Windows.Style"), 0, "TargetType"),
+    baml.elementStart(knownType("System.Windows.Style")),
+    ...Array.from({ length: 20 }, () => baml.propertyTypeReference(1, 0)),
+    baml.elementEnd(),
+  );
+  expect(decode(document).elements[0]?.properties).toHaveLength(20);
+  expect(failure(document, { max_text_bytes: 4096 })).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes", maximum: 4096 },
+  });
+});
+
+it("counts the assembly name each declared type reports", () => {
+  const document = bamlDocument(
+    baml.assemblyInfo(1, `Contoso.${"Wide".repeat(256)}`),
+    ...Array.from({ length: 8 }, (_, index) =>
+      baml.typeInfo(index, 1, `Contoso.T${String(index)}`),
+    ),
+  );
+  expect(decode(document).types).toHaveLength(8);
+  expect(failure(document, { max_text_bytes: 4096 })).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes", maximum: 4096 },
+  });
+});
+
+it("refuses property elements outside an element and stray dictionary keys", () => {
+  expect(
+    failure(
+      bamlDocument(
+        baml.elementStart(knownType("System.Windows.Controls.Grid")),
+        baml.complexStart(knownProperty("Panel.Children")),
+        baml.complexStart(knownProperty("Panel.Children")),
+        baml.complexEnd(),
+        baml.complexEnd(),
+        baml.elementEnd(),
+      ),
+    ),
+  ).toMatchObject({ kind: "malformed", field: "PropertyComplexStart" });
+  const dictionary = knownType("System.Windows.ResourceDictionary");
+  const value = Buffer.concat([
+    baml.elementStart(knownType("System.Windows.Media.SolidColorBrush")),
+    baml.elementEnd(),
+  ]);
+  // A key one byte inside its value never meets an element start.
+  expect(
+    failure(
+      bamlDocument(
+        baml.stringInfo(0, "Accent"),
+        baml.elementStart(dictionary),
+        baml.deferable(baml.keyString(0, 1), value),
+        baml.elementEnd(),
+      ),
+    ),
+  ).toMatchObject({
+    kind: "malformed",
+    field: "DefAttributeKey.valuePosition",
+  });
+  // Deferred content that claims more bytes than the document holds.
+  const oversized = bamlDocument(
+    baml.elementStart(dictionary),
+    baml.deferable(value),
+    baml.elementEnd(),
+  );
+  const start = oversized.indexOf(Buffer.of(37, value.length, 0, 0, 0));
+  oversized.writeInt32LE(0x7fff, start + 1);
+  expect(failure(oversized)).toMatchObject({
+    kind: "malformed",
+    field: "DeferableContentStart",
+  });
+});

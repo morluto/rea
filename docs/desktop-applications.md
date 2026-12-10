@@ -70,7 +70,8 @@ paging and parent links. It intersects with exact paths and batched file IDs.
 An ASAR inventory probe first selects its exact path with `open_binary`; then
 call `inspect_artifact` on that active target. Directory inspection itself does
 not select or replace the session target. The JavaScript application workflow
-accepts its own selected path directly.
+accepts its own selected path directly: the ASAR, or the unpacked
+`resources/app` folder.
 
 ## CLI
 
@@ -94,12 +95,13 @@ same bundle. Export writes only the caller-selected output file.
 | Family       | Evidence used                                                                                                                                                                                                                                  |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | .NET         | A PE optional header declares a nonempty CLI directory.                                                                                                                                                                                        |
-| Unity Mono   | A managed assembly below `*_Data/Managed` or `Contents/Resources/Data/Managed` has an exact UnityEngine assembly reference.                                                                                                                    |
+| Unity Mono   | A PE file below `*_Data/Managed` or `Contents/Resources/Data/Managed` has an exact UnityEngine assembly reference in the probed metadata.                                                                                                      |
 | Unity IL2CPP | A recognized IL2CPP metadata magic (with the raw version when complete) coexists with a conventionally named native `GameAssembly.dll`, `GameAssembly.so`, `GameAssembly.dylib` or `libil2cpp.so` image. Build correspondence remains unknown. |
 | Godot        | A `GDPC` header at file start or a validated executable trailer offset.                                                                                                                                                                        |
 | GameMaker    | A bounded `FORM` container starts with a `GEN8` chunk. The scan probes conventional `data.win`, `game.unx`, and `game.ios` data files for that header.                                                                                         |
 | Unreal       | `Content/Paks` path conventions or an IoStore TOC signature; arbitrary `.pak` filenames are insufficient.                                                                                                                                      |
-| Electron     | A `resources/app.asar` or `resources/default_app.asar` path convention; archive validity is unverified.                                                                                                                                        |
+| Electron     | A `resources/app.asar` or `resources/default_app.asar` path convention, or an unpacked `resources/app/package.json`; archive validity is unverified.                                                                                           |
+| Native       | Only when no family above applies: PE `.exe`, or ELF or Mach-O images without a library extension, at the shallowest depth any of them occupies. The UI stack comes from component markers; the code is unexamined.                            |
 
 When the four-byte metadata magic is present but version bytes are incomplete,
 the fact retains `raw_version: null`; it does not offer an IL2CPP metadata
@@ -109,6 +111,12 @@ admitted file path, including when no native library was found. This probe does
 not establish full metadata validity or correspondence to a native binary;
 version 24 inspection still applies only to supported header layouts. See
 [IL2CPP metadata](il2cpp-metadata.md).
+
+The Unity Mono probe reads the mapped CLI header prefix and follows its metadata
+directory to look for an `AssemblyRef` witness. A readable prefix and reference
+can support this candidate while the rest of the declared CLI header extent
+remains unverified. Use `inspect_managed_artifact` to check the complete CLI
+header and managed metadata for that file.
 
 In a managed directory with a Unity Mono witness, `Assembly-CSharp.dll` and
 `Assembly-CSharp-firstpass.dll` get an `inspect_managed_members` probe listed
@@ -122,6 +130,59 @@ Point the scan at the game folder: a root that is the `<Product>_Data` or
 Candidates are derived or inferred from these facts and do not prove loading or
 execution. BepInEx, MelonLoader, Easy Anti-Cheat and BattlEye labels identify
 path conventions only; runtime presence stays unknown. No bypass is provided.
+
+Component markers also name native UI stacks and runtimes from the files a
+release ships: Qt (`Qt5Core.dll`, `Qt6Core.dll`, `platforms/qwindows.dll`,
+`qt.conf`), SDL (`SDL2.dll`, `SDL3.dll`), wxWidgets, GTK (`ui-framework`) and
+the Microsoft Visual C++ runtime (`vcruntime140.dll`, `msvcp140.dll`;
+`runtime-library`). They are file-name conventions with
+`runtime_presence: "unknown"`. A native candidate's main executables get
+`inspect_pe_imports` and `inspect_pe_resources` (resource-tree inventory) probes
+(ELF and Mach-O get `inspect_binary_hardening` and `open_binary`). Headers are
+read for host-marked executables, for `Contents/MacOS/` entries, for
+extensionless files at the root, and for extensionless files in a root `bin/`
+or `usr/bin/` directory, so Unix mains are found on a Windows host too. Each Godot pack carrier, including
+an executable with a trailer pack, gets an `open_binary` probe that selects it
+for `inspect_artifact`.
+
+## Probe ranking
+
+Each probe has a `priority`. `application` probes come first. They read code the
+release names as its own:
+
+- a managed assembly whose stem matches a `<name>.runtimeconfig.json`,
+  `<name>.deps.json` or `<name>.pdb` in the same directory;
+- Unity script-assembly member probes;
+- native main executables and Godot packs;
+- the Electron application ASAR or unpacked `resources/app` folder, so managed
+  or native helpers it bundles do not lead.
+
+Three probes point at readers for content the scan recognises:
+
+- `inspect_artifact` for a managed assembly whose CLI header declares a
+  Resources directory, such as a WPF assembly with its `.g.resources`. Extract
+  that set, then decode its `.baml` views with `inspect_baml`. Localized
+  satellite assemblies (`*.resources.dll`) get no probe of either kind;
+  `deferred_probes` counts them as one `satellite-resources` group.
+- `recover_protobuf_descriptors` for each of the release's own assemblies when
+  `Google.Protobuf.dll` ships with it.
+- `inspect_uniffi_library` for a PE library that exports UniFFI scaffolding
+  (`ffi_<namespace>_uniffi_contract_version` or `UNIFFI_META_*`). The scan
+  reads the export names with the same reader as `inspect_native_exports`; it
+  skips a library with more than 8,192 names, more than 256 KiB of export
+  data, or a malformed export directory. The rationale names the namespace
+  when the contract function is found.
+
+An assembly the release names as its own keeps all of its probes even when its
+name matches a runtime or satellite pattern.
+
+`dependency` probes read the other managed assemblies. Runtime and framework
+facades (`System.*`, `Microsoft.*`, `mscorlib`, `netstandard`, WPF assemblies,
+`Mono.*`, `UnityEngine.*`) get no probe each. Instead, `deferred_probes` counts
+them as one `runtime-facade` group with an example file, and the default summary
+keeps that group. For example, a
+self-contained OpenRA release lists 25 managed probes, led by `OpenRA.Game.dll`,
+plus a deferred group of 167.
 
 `file_id` includes the admitted root namespace, recorded path and available filesystem identity. The caller-selected root path and admitted canonical path/root identity are both retained; `local_path` identifies each observed file for follow-up operations. The selected root may be a symlink; child symlinks are not followed. Exact
 metadata integers remain decimal strings. Read ranges have offsets, byte counts
@@ -138,7 +199,7 @@ Evidence IDs still preserve request parameters and reported coverage. Different
 retained entries or read ranges change the source snapshot.
 Omission records share the entry and representation budgets and can be fetched
 independently through their view.
-**It is not a digest of all file contents.** These are sequential stable entry
+Evidence records the directory subject as unknown because the snapshot covers only the examined metadata and read ranges. These are sequential stable entry
 observations, not an atomic directory snapshot. Unread bytes remain unknown.
 
 ## Resource bounds and reuse

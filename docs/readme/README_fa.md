@@ -1,391 +1,252 @@
 <div align="center" dir="rtl">
 
-[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · **فارسی** · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md)
-· [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md)
+<img src="../assets/rea-logo.png" alt="لوگوی REA: مهندسی معکوس هر چیزی" width="200">
 
 # REA: مهندسی معکوس هر چیزی
 
-### یک MCP برای مهندسی معکوس فایل‌های باینری، برنامه‌ها و رفتار زمان اجرا.
-
 **قابلیتی دیده‌اید که دوستش دارید؟ سازوکارش را تا سطح باینری درک کنید.**
 
-[![npm version](https://img.shields.io/npm/v/rea-agents?style=flat-square&color=cb3837)](https://www.npmjs.com/package/rea-agents)
-[![MCP tool catalog](https://img.shields.io/badge/MCP-tool_catalog-5c4ee5?style=flat-square)](../reference/mcp-contracts.md#generated-catalog)
-[![Node.js requirements](https://img.shields.io/badge/Node.js-requirements-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#current-status)
+دربارهٔ یک برنامه، بازی یا وب‌سایت از ایجنت برنامه‌نویسی خود بپرسید. REA به آن اجازه می‌دهد درونش را ببیند،<br />
+توضیح دهد یک قابلیت چگونه کار می‌کند، شواهد را نشان دهد و نسخه‌ای از آن را برای پروژهٔ شما بسازد.
+
+[![ستاره‌های GitHub](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
+[![دانلودهای ماهانهٔ npm](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
+[![مجوز MIT](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
 [![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
-[![MIT license](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
-[![Discord](https://img.shields.io/discord/1556595354999332884?logo=discord&logoColor=white&label=Discord&color=5865F2)](https://discord.gg/GkcryMnJDM)
 
-<a href="https://trendshift.io/repositories/82054?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-82054" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/82054" alt="morluto%2Frea | Trendshift" width="250" height="55" /></a>
+<sub>[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · **فارسی** · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md) · [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · [বাংলা](README_bn.md)</sub>
 
-**[وب‌سایت](https://rea.tools/fa/) · [راهنماها](https://rea.tools/fa/guides/) · [نمونه‌های عملی](https://rea.tools/fa/showcase/)**
-
-<a href="https://discord.com/invite/GkcryMnJDM"><img alt="به انجمن REA در دیسکورد بپیوندید" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
-
-[شروع سریع](#شروع-سریع) · [REA چگونه کار می‌کند؟](#rea-چگونه-کار-می‌کند) · [چه چیزهایی را میتوان تحلیل کرد؟](#چه-چیزهایی-را-می‌توان-تحلیل-کرد) · [نمونه‌های عملی](#نمونه‌های-عملی) · [ساخت محیط‌های RL](#build-rl-environments) · [پرسش‌های متداول](#پرسش‌های-متداول) · [مستندات](#مستندات)
-
-<code>npx rea-agents setup</code>
-
-</div>
-
-> [!IMPORTANT]
-> منابع رسمی REA: [morluto/rea](https://github.com/morluto/rea), [rea.tools](https://rea.tools/), [rea-agents](https://www.npmjs.com/package/rea-agents) (npm).
-> از پیوندهای نصب و انتشار در این منابع رسمی استفاده کنید. نام مشابه مخزن یا README کپی‌شده ثابت نمی‌کند که فایل دانلودی رسمی است.
-
-<div align="center" dir="rtl">
+<a href="https://rea.tools/fa/get-started/"><img alt="شروع کنید" src="https://img.shields.io/badge/Get%20started-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.gg/GkcryMnJDM"><img alt="در Discord به ما بپیوندید" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="REA را در X دنبال کنید" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 <br />
 
-<img src="../assets/rea-hopper-analysis.png" alt="اجرای پل تحلیل REA در Hopper هنگام بررسی یک فایل باینری بومی" width="1200" />
+<img src="../assets/readme/hero.jpg" alt="ایجنت برنامه‌نویسی شما از REA می‌پرسد /usr/bin/true چه کاری انجام می‌دهد. REA آن را در Hopper باز می‌کند، نقطهٔ ورود را در 0x100000368 پیدا می‌کند و دو دستورالعمل را نشان می‌دهد: mov w0, #0x0 و ret. برنامه موفقیت را گزارش می‌دهد و خارج می‌شود." width="1000" />
 
-<br /><br />
-
-<table aria-label="انجمن REA"><tr><td align="center" width="360"><a href="https://discord.gg/GkcryMnJDM"><img    src="../assets/discord.svg" height="42" alt="Discord" /><br /><strong>به انجمن مهندسی معکوس بپیوندید</strong></a><br /><sub>دیسکورد · پرسش و پاسخ · نمایش دستاوردها</sub></td></tr></table>
-
-<br />
+<sub>REA یک برنامهٔ واقعی را برای ایجنت در Hopper باز می‌کند. پاسخ همراه با دستورالعمل‌هایی می‌آید که پشت آن هستند.</sub>
 
 </div>
-
----
 
 <div dir="rtl">
 
-قابلیتی در یک برنامه دیده‌اید که می‌خواهید در محصول خودتان داشته باشید؟ از ایجنت خود بخواهید با REA آن را بررسی کند. ایجنت می‌تواند بدون دسترسی به کد منبع برنامه، نحوهٔ کار قابلیت را بررسی و توضیح دهد، شواهد را نشان دهد و نسخه‌ای مشابه برای پروژهٔ شما بسازد.
+## REA چه می‌کند
 
-REA ایجنت شما را به ابزارهایی برای بررسی باینری‌های بومی، برنامه‌های JavaScript و Electron، اسمبلی‌های .NET و وب‌سایت‌ها متصل می‌کند. همین ابزارها از ترمینال نیز قابل استفاده‌اند. تحلیل به‌صورت محلی انجام می‌شود و نتایج شامل شواهد و محدودیت‌های پشت هر نتیجه‌گیری هستند.
+قابلیتی در یک برنامه دیده‌اید که می‌خواهید در محصول خودتان داشته باشید؟ از
+ایجنت خود بخواهید با REA آن را بررسی کند. ایجنت می‌تواند برنامه را بدون کد
+منبعش بررسی کند، توضیح دهد آن قابلیت چگونه کار می‌کند، شواهد را نشان دهد و
+نسخه‌ای از آن را برای پروژهٔ شما بسازد.
 
-راه‌اندازی، REA را در ایجنت ثبت و دستورالعمل‌های متناظر را نصب می‌کند. تحلیل بومی می‌تواند از Hopper، Ghidra، IDA یا Kuna موجود استفاده کند؛ نصب Hopper پس از تأیید شما ممکن است. تحلیل ایستای JavaScript به موتور تحلیل بومی نیاز ندارد.
+REA ایجنت شما را به ابزارهایی برای بررسی باینری‌های بومی، برنامه‌های JavaScript
+و Electron، اسمبلی‌های .NET و وب‌سایت‌ها متصل می‌کند. همین ابزارها را از ترمینال
+هم می‌توانید به کار ببرید. تحلیل روی رایانهٔ خود شما انجام می‌شود و نتایج،
+شواهد و محدودیت‌های پشت هر نتیجه‌گیری را هم در بر دارند.
 
-> برای دستورالعمل‌های راه‌اندازی، راهنماهای تصویری و مطالعات موردی واقعی، **[به وب‌سایت REA مراجعه کنید](https://rea.tools/fa/)**.
+## شروع کنید
 
-## شروع سریع
+**[راهنمای راه‌اندازی را در rea.tools دنبال کنید](https://rea.tools/fa/get-started/)**.
+این راهنما هر مرحله را برای رایانه و ایجنت شما توضیح می‌دهد و متنی آماده در
+اختیارتان می‌گذارد که می‌توانید آن را بچسبانید تا ایجنت خودش REA را برایتان
+راه‌اندازی کند.
 
-در Linux، اجرای Ghidra، JADX و ابزارهای firmware و تحلیل ایستای JavaScript/Electron برای بررسی مالکیت فرایندها به `ps` سازگار با procps در `PATH` مربوط به REA نیاز دارد. راهکارها در پیش‌نیاز Linux آمده‌اند.
+تا حالا از دستیار هوش مصنوعی استفاده نکرده‌اید؟ از [راهنمای مبتدیان](https://rea.tools/fa/guides/new-to-ai-agents/) شروع کنید. این اصطلاح برایتان تازه است؟ بخوانید [مهندسی معکوس چیست](https://rea.tools/fa/guides/what-is-reverse-engineering/).
 
-### ایجنت خود را راه‌اندازی کنید
-
-پس از نصب Node.js و npm، دستور زیر را اجرا کنید:
+اگر [Node.js](https://rea.tools/fa/get-started/#install-node) نصب است، این دستور
+را از پوشه‌ای قابل اعتماد، بیرون از پروژه‌ای که می‌خواهید تحلیل کنید، اجرا کنید:
 
 ```bash
 npx rea-agents setup
 ```
 
-ایجنت‌های موردنظر را انتخاب کنید، تغییرات پیشنهادی را بررسی و تأیید کنید. فرایند راه‌اندازی، سرور MCP مربوط به REA و دستورالعمل‌های گردش‌کار متناظر را اضافه می‌کند و از پیکربندی موجود نسخهٔ پشتیبان می‌گیرد. پس از آن ایجنت خود را مجدداً راه‌اندازی کنید.
+ایجنت خود را انتخاب کنید، برنامهٔ راه‌اندازی را تأیید کنید و سپس ایجنت را دوباره
+اجرا کنید. راه‌اندازی ابتدا از تنظیمات فعلی شما نسخهٔ پشتیبان می‌گیرد. تحلیل
+بومی می‌تواند از Hopper، Ghidra، IDA یا Kuna استفاده کند، اگر یکی از آن‌ها را
+داشته باشید؛ راه‌اندازی می‌تواند پس از پرسیدن از شما Hopper را نصب کند. سپس
+[نخستین بررسی خود](https://rea.tools/fa/first-investigation/) را امتحان کنید.
 
-راه‌اندازی از Claude Code، Codex، Cursor، Gemini CLI، Grok Build و [ایجنت‌های دیگر](../getting-started/installation.md#supported-agents) پشتیبانی می‌کند. برای پیکربندی ارائه‌دهنده و ثبت دستی MCP، [نصب و راه‌اندازی](../getting-started/installation.md) را ببینید.
+برای به‌روزرسانی در آینده، دوباره `npx rea-agents@latest setup` را اجرا کنید، یا
+از ایجنت خود بخواهید REA را به‌روز کند. REA را فقط از همین مخزن،
+[rea.tools](https://rea.tools/fa/) یا
+[بستهٔ npm به نام rea-agents](https://www.npmjs.com/package/rea-agents) دریافت کنید.
 
-MCP به‌طور پیش‌فرض از schema ورودی فشرده استفاده می‌کند. برای راهنمای کامل فیلدها و اعتبارسنجی تو‌در‌تو، در ثبت MCP مقدار `REA_MCP_INPUT_SCHEMA_PROFILE=full` را تنظیم کنید. هر دو حالت همهٔ ابزارها و اعتبارسنجی استاندارد یکسان سرور را نگه می‌دارند؛ راهنمای قراردادهای MCP را ببینید.
-
-راه‌اندازی، محیط اجرای انتخاب‌شده و اسکریپت ورودی REA را مستقیماً ثبت می‌کند. اگر از اجراکنندهٔ بسته استفاده می‌کنید، ورودی حافظهٔ پنهان و محیط اجرا را حفظ کنید؛ بسته را از پوشه‌ای قابل اعتماد خارج از پروژهٔ هدف دریافت کنید. راهنمای نصب را ببینید.
-
-طرح‌های خروجی کامل به‌طور پیش‌فرض اعلام می‌شوند. اگر کلاینت `tools/list` را محدود می‌کند، در ثبت MCP مقدار `REA_MCP_OUTPUT_SCHEMA_PROFILE=compact` یا `off` را تنظیم کنید. اعتبارسنجی سرور و نتایج ساخت‌یافته کامل می‌مانند. بخش «Output schemas» در راهنمای قراردادهای MCP را ببینید.
-
-### از ایجنت خود بپرسید
-
-```text
-بررسی کن جست‌وجو در برنامهٔ Notes چگونه کار می‌کند، شواهدش را نشان بده و قابلیتی مشابه برای پروژهٔ من بساز.
-```
-
-به‌جای Notes، نام برنامهٔ هدف و قابلیتی را قرار دهید که می‌خواهید درک کنید.
-
-### استفاده از ترمینال
-
-برای بررسی پوشهٔ استخراج‌شدهٔ یک برنامهٔ JavaScript/Electron یا فایل ASAR:
-
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
-
-نتیجه شامل ماژول‌ها، importها، مرزهای Electron و شواهد مربوط به آن‌هاست. مسیر را با مسیر برنامهٔ هدف جایگزین کنید؛ مثلاً در ویندوز `"D:/apps/example"`.
-
-برای نصب دستور `rea` جهت استفادهٔ مداوم:
-
-```bash
-npm install --global rea-agents
-rea --help
-```
-
-برای تحلیل بومی ابتدا یک ارائه‌دهنده پیکربندی کنید. برای دستورات بومی، انتخاب ارائه‌دهنده، snapshotها و اسکریپت‌نویسی، [راهنمای CLI و شواهد](../getting-started/cli.md) را ببینید.
-
-### به‌روزرسانی REA
-
-REA به‌سرعت تغییر می‌کند و نسخه‌های جدید معمولاً شامل رفع اشکال‌های متعددی هستند. نصب خود را به‌روز نگه دارید.
-
-برای CLI نصب‌شده از طریق `npm install --global` / `bun add --global`:
-
-```bash
-rea update
-```
-
-`rea --update` نام مستعار `rea update` با همان گزینه‌های عمومی خروجی است. فرمان‌های به‌روزرسانی در مجموع حداکثر 4 MiB از stdout/stderr را نگه می‌دارند. پاسخ فرادادهٔ بزرگ‌تر پس از پایان فرمان رد می‌شود؛ نصب‌های پرخروجی تشخیص‌های محدود دارند. نمایش پیشرفت فشار برگشتی ترمینال را رعایت و تا پایان نوشتن‌های ارسال‌شده صبر می‌کند.
-
-به‌روزرسانی سراسری با Bun به Bun 1.2.17 یا جدیدتر نیاز دارد. پیش از اجرای `rea update` نسخه‌های قدیمی‌تر Bun را دستی ارتقا دهید.
-
-برای به‌روزرسانی ثبت ایجنت‌ها و skill، دستور setup نمایش‌داده‌شده توسط به‌روزرسانی را اجرا کنید.
-
-اگر از `npx` استفاده می‌کنید، راه‌اندازی ایجنت را با دستور زیر به‌روز کنید:
-
-```bash
-npx rea-agents@latest setup
-```
-
-تغییرات راه‌اندازی را بررسی کنید و ایجنت را دوباره اجرا کنید. برای اجرای یک‌بارهٔ دستورات CLI، از `npx rea-agents@latest` و سپس دستور موردنظر استفاده کنید.
-
-با Bun، به‌جای `npx rea-agents@latest` از `bunx rea-agents@latest` استفاده کنید.
-
-## REA چگونه کار می‌کند؟
-
-ایجنت شما از طریق MCP، REA را فراخوانی می‌کند تا هدف را بررسی و کد مرتبط را ردیابی کند. REA یافته‌ها را همراه با شواهد برمی‌گرداند. ایجنت از این نتایج برای طرح پرسش‌های تکمیلی، توضیح رفتار یا نوشتن و آزمایش یک پیاده‌سازی استفاده می‌کند. دستورات CLI نیز از همین گردش‌کارها بهره می‌برند.
-
-![جریان بررسی REA: ایجنت دربارهٔ هدف محلی سؤال می‌پرسد، REA آن را با ابزارهای تحلیل بررسی و ردیابی می‌کند و ایجنت از کد، ارجاعات و ناشناخته‌های بازگردانده‌شده برای توضیح، پیاده‌سازی و آزمایش استفاده می‌کند.](../../website/public/assets/figures/rea-investigation-flow.svg)
-
-[نمایش تصویر در اندازهٔ کامل](../../website/public/assets/figures/rea-investigation-flow.svg).
-
-<a id="current-status"></a>
-
-## چه چیزهایی را می‌توان تحلیل کرد؟
-
-REA به Node.js 22.x (>=22.23.4)، 24.x (>=24.22.1) یا 26+ (>=26.12.1)، به‌همراه npm نیاز دارد. ابزارهای اضافی و پشتیبانی سیستم میزبان به نوع هدف بستگی دارند:
-
-| هدف                    | خروجی REA                                                                           | پیش‌نیازها و راهنما                                                                                                                                         |
-| ---------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| باینری‌های بومی         | شبه‌کد، اسمبلی، رشته‌ها، نمادها، فراخوانی‌ها و ارجاعات                                 | Hopper، Ghidra، IDA یا Kuna؛ [تحلیل بومی](../guides/native/native-investigation.md)                                                                        |
-| ساختار ELF آفلاین       | بخش‌ها، سگمنت‌ها، نمادها و relocationهای اصلی و گزینه‌های احتمالی کاهش آسیب‌پذیری ایستا | pwntools تأمین‌شده توسط فراخواننده روی Linux x64؛ [تشخیص باینری](../guides/native/binary-diagnostics.md)                                                    |
-| PE certificates        | Authenticode WIN_CERTIFICATE entries and PKCS#7 signer/X.509 identity fields        | Built-in static PE inspection; [PE certificates](../pe-certificates.md)                                                                                    |
-| PE imports             | Import and delay-load DLL names, ordinals, IAT RVAs and pefile import hash          | Built-in static PE inspection; [PE imports](../pe-imports.md)                                                                                              |
-| Windows shortcuts      | Shell Link target, arguments, working dir, ExtraData and Tracker droid facts        | Built-in static LNK inspection; [Windows shortcuts](../guides/native/windows-shortcut.md)                                                                  |
-| بایت‌کد EVM             | selectorهای dispatch، offsetهای بایتی، آرگومان‌های استنباط‌شده و قابلیت تغییر وضعیت   | دادهٔ خام/hex محلی روی Linux x64؛ [راهنمای EVM آفلاین](../guides/evm/evm-bytecode.md)                                                                        |
-| Rust binaries          | Embedded cargo-auditable dependency list                                            | [Rust binaries](../rust-binaries.md)                                                                                                                       |
-| ELF notes              | PT_NOTE/SHT_NOTE owners, types, GNU build-id and ABI-tag fields                     | Built-in static ELF inspection; [ELF notes](../elf-notes.md)                                                                                               |
-| Binary hardening       | PIE, NX, RELRO, CFG and related header flags for ELF, PE and Mach-O                 | Built-in static header inspection; [binary hardening](../binary-hardening.md)                                                                              |
-| Apple IPS crashes      | .ips metadata, threads, images, registers and crash classes                         | Built-in static JSON inspection; [Apple IPS](../apple-ips.md)                                                                                              |
-| Linux kernel modules   | .modinfo keys, __versions CRCs, this_module presence, and signature trailer         | Built-in static ELF inspection; [kernel modules](../kernel-modules.md)                                                                                     |
-| Erlang BEAM            | IFF chunks, atoms, exports, and tables                                              | Built-in static BEAM inspection; [Erlang BEAM](../erlang-beam.md)                                                                                          |
-| کرش‌های ثبت‌شدهٔ لینوکس   | یادداشت‌های خام، رجیسترها/سیگنال‌های تمام threadهای ثبت‌شده و گزینه‌های احتمالی نگاشت   | pwntools تأمین‌شده توسط فراخواننده روی Linux x64؛ GDB/pwndbg اختیاری؛ [کرش‌های ثبت‌شده](../guides/native/recorded-crashes.md)                                 |
-| نصب‌های دسکتاپ          | نامزدهای زمان اجرا، فایل‌های شاهد، نشانه‌های مؤلفه‌ها و مراحل بعدی                     | بررسی محدود پوشه‌ها و سرآیندها；[برنامه‌های دسکتاپ](../desktop-applications.md)                                                                              |
-| JavaScript / Electron  | ماژول‌ها، importها، source mapها، مسیرها، IPC و ارتباط افزونه‌های بومی                | Node.js و npm؛ [تحلیل برنامه](../guides/javascript/javascript-application-workflows.md); Linux: procps `ps`                                                |
-| وب‌سایت‌ها               | ساختار صفحه، اسکریپت‌ها، مشاهدات شبکه و اسکرین‌شات‌های درخواستی                        | مرورگر مبتنی بر Chrome؛ [تحلیل مرورگر](../guides/web/browser-observation.md)                                                                               |
-| داده‌های ضبط‌شدهٔ شبکه    | درخواست‌ها، پاسخ‌ها، payloadهای آشکارشده و مکان آن‌ها در منبع                          | HAR / Fiddler Everywhere SAZ؛ ابزار mitmdump در لینوکس برای ضبط‌های بومی mitmproxy؛ [راهنمای ضبط شبکه](../guides/web/web-network-captures.md)               |
-| اسمبلی‌های .NET         | فراداده، دستورالعمل‌های CIL، وابستگی‌های بومی اعلام‌شده و مقایسهٔ buildها                | بررسی ایستا؛ [راهنمای کد مدیریت‌شده](../guides/managed/managed-code-analysis.md)                                                                            |
-| PyInstaller            | CArchive, PYZ, Python bytecode                                                      | Static inspection; [Python packaged applications](../python-packaged-applications.md)                                                                      |
-| Deno compile binaries  | Virtual files, entry point, recorded options, npm snapshot length                   | Static inspection; [Deno compile executables](../deno-standalone.md)                                                                                       |
-| فایل‌های APK اندروید    | تعاریف Manifest، کلاس‌ها، متدهای دیکامپایل‌شده و ارجاعات                               | JADX بدون رابط گرافیکی و JDK کامل در Linux/macOS/Windows x64؛ [راهنمای اندروید](../guides/android/android-analysis.md)                                     |
-| دستگاه‌های اندروید      | دستگاه‌ها، بسته‌ها، فرایندها، لاگ‌ها، دامپ‌ها، اسکرین‌شات‌ها و انتقال APK/فایل             | adb تأمین‌شده توسط فراخوان‌کننده (شبیه‌ساز یا دستگاه)؛ [راهنمای ADB](../guides/android/adb-device-analysis.md)                                                |
-| پروژه‌های JEB           | واحدهای پروژه از موتور، هش‌های مصنوع و شبه‌کدِ نوع/متد                                 | یک کلاینت JEB که توسط فراخوان‌کننده اجرا شده و MCP ارائه می‌دهد و با REA_JEB_MCP_URL انتخاب می‌شود؛ [راهنمای JEB](../providers/jeb-analysis.md)                |
-| منابع اندروید          | مانیفست رمزگشایی‌شده، جداول رشته‌ها، زبان‌ها و اطلاعات نسخه                             | راه‌انداز Apktool تأمین‌شده توسط فراخوان‌کننده؛ [راهنمای منابع](../guides/android/apktool-resource-analysis.md)                                               |
-| برنامه‌های فلاتر         | هش اسنپ‌شات دارت، هش کتابخانه‌ها به تفکیک ABI و اصالت بیلد موتور                      | هیچ (تحلیل ایستا APK)؛ [راهنمای فلاتر](../guides/android/flutter-analysis.md)                                                                               |
-| Firmware               | ناحیه‌ها، نتایج استخراج و تحویل به ابزارهای تحلیل بومی                               | Binwalk / Unblob در لینوکس؛ [راهنمای Firmware](../guides/firmware/firmware-analysis.md)                                                                    |
-| بسته‌های ضبط‌شده         | فیلدهای منتخب، مقادیر تکراری، فیلترها و قواعد رمزگشایی                              | Linux: TShark 4.x + prlimit; [راهنمای ضبط بسته](../guides/data/packet-captures.md)                                                                         |
-| ضبط بسته‌ها             | نقاط پایانی، DNS، TLS SNI، توزیع پروتکل و درخواست‌های HTTP                           | tshark و capinfos تأمین‌شده توسط فراخوان‌کننده؛ [راهنمای pcap](../guides/data/pcap-analysis.md)                                                              |
-| سیگنال‌های منطقی ضبط‌شده | توضیحات رمزگشا، بازه‌های نمونه و اطلاعات عیب‌یابی                                      | Linux: sigrok-cli 0.7.2 + prlimit; [راهنمای سیگنال‌ها](../guides/signals/signal-recordings.md)                                                              |
-| بسته‌ها و منابع         | فهرست فایل‌ها، digestها، فایل‌های plist، ساختار bundle اپل و منابع استخراج‌شده         | [راهنمای آرتیفکت و JavaScript](../guides/javascript/javascript-artifact-reconstruction.md)، [برنامه‌های اپل](../guides/apple/apple-application-analysis.md) |
-| رفتار فرایند           | خروجی ترمینال، تعاملات، وضعیت خروج، مشاهدات سیستم فایل و مقایسهٔ اجراها               | Linux/macOS با PTY بومی؛ [ضبط فرایند](../guides/runtime/process-capture.md)                                                                                |
-| باینری‌های Go           | نسخهٔ کامپایلر تعبیه‌شده، ماژول‌ها، جایگزینی‌ها و تنظیمات ساخت                          | بررسی ایستای داخلی ELF/PE/thin Mach-O; نصب Go لازم نیست                                                                                                     |
-| پایگاه‌های SQLite       | جدول‌ها، ستون‌ها، ایندکس‌ها، نماها، تریگرها و سطرهای انتخاب‌شدهٔ جدول‌های عادی            | snapshot محلی پایگاه/WAL؛ Node.js 24.x >=24.15 یا 26+ با محدودیت‌های بومی SQLite                                                                            |
-| اشیای کد GPU           | هدف‌های CUDA/HIP، پارامترها و منابع کرنل‌های انتخاب‌شده و متن PTX نگه‌داری‌شده           | بررسی ایستای داخلی ELF/PE/fatbin/CUBIN/PTX; [GPU](../gpu-code-objects.md)                                                                                  |
-| فایل‌های مدل            | فرادادهٔ GGUF / safetensors، اعلان تانسورها و مجموع‌های مشتق‌شده                        | بررسی هدر؛ هش کل فایل اختیاری است; [GGUF / safetensors](../model-artifacts.md)                                                                             |
-| فرادادهٔ IL2CPP         | تصاویر اسمبلی، نام نوع‌ها/متدها و بازهٔ ایندکس‌ها در Unity global-metadata.dat         | رمزگشایی ایستای نسخه‌های 24، 27، 29، 31 و 39؛ بدون نیاز به Unity                                                                                            |
-| Godot PCK              | فهرست و استخراج آرشیو، اطلاعات اصلی هدر/دایرکتوری و هویت محتوای انتخاب‌شده            | قالب‌های ایستای 2، 3 و 4؛ بدون نیاز به Godot                                                                                                                |
-| مصنوعات WASM           | اعتبارسنجی، بخش‌ها، فرم دقیق WAT ورودی/خروجی و WAT رمزگشایی‌شده                       | تهیه‌شده توسط کاربر WABT 1.0.42; `inspect_wasm_artifact`                                                                                                    |
-| امضاهای APK            | امضاکنندگان v1/v2/v3/v3.1، اثر انگشت گواهی، چرخش کلید و سازگاری داخلی digest        | بررسی ایستای داخلی; `inspect_apk_signature`                                                                                                                |
-
-بررسی ایستای JavaScript و .NET فایل‌های ارائه‌شده را بدون اجرای برنامه می‌خواند. ضبط زمان اجرا، هدف انتخاب‌شده را با مجوزهای کاربری شما اجرا می‌کند یا با آن تعامل دارد؛ آثار این عملیات در راهنمای مربوط به هر نوع ضبط توضیح داده شده‌اند.
-
-برای بررسی آفلاین فایل‌های باینری بومی، REA از GNU objdump و Rizin نیز پشتیبانی می‌کند؛ این ابزارها را باید خودتان فراهم کنید. [راهنمای ابزارهای مهندسی معکوس](../reverse-engineering-tools.md) تنظیم ارائه‌دهندگان، فرمان‌های CLI و محدودیت‌های Evidence را توضیح می‌دهد. REA هیچ‌یک از این دو ارائه‌دهنده را نصب یا به‌روزرسانی نمی‌کند.
-
-<a id="choosing-a-deep-analysis-provider"></a>
-
-برای باینری‌های بزرگ، مهلت شروع را با `REA_GHIDRA_STARTUP_TIMEOUT_MS` یا `REA_HOPPER_STARTUP_TIMEOUT_MS` افزایش دهید.
-
-فرمت‌های بومی و پشتیبانی سیستم میزبان بر اساس ارائه‌دهنده متفاوت‌اند. [راه‌اندازی Hopper و Ghidra](../getting-started/installation.md#hopper)، [راهنمای IDA](../providers/ida-provider.md)، [Kuna](../kuna-provider.md) و [پشتیبانی آزمایشی Ghidra در ویندوز](../providers/windows-ghidra-p0.md) را ببینید. Ghidra همچنین از [تحلیل DOS شانزده‌بیتی](../providers/ghidra-dos.md) پشتیبانی می‌کند. برای انتخاب ارائه‌دهنده، به [راهنمای CLI](../getting-started/cli.md#choose-a-provider) مراجعه کنید. برای قابلیت‌هایی که پس از آخرین انتشار npm اضافه شده‌اند، [وضعیت انتشار](../getting-started/installation.md#released-package-and-main) را بررسی کنید.
+راه‌اندازی با [ایجنت‌های پشتیبانی‌شده](../getting-started/installation.md#supported-agents)
+کار می‌کند؛ ایجنت‌های دیگری که از سرورهای MCP محلی پشتیبانی می‌کنند می‌توانند از
+[ثبت دستی](../getting-started/installation.md#mcp-registry) استفاده کنند.
+[راهنمای نصب](../getting-started/installation.md) به‌روزرسانی و رفع اشکال را هم
+پوشش می‌دهد.
 
 ## نمونه‌های عملی
 
-<a href="https://rea.tools/fa/showcase/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/rea-showcases-dark.svg" />
-    <img alt="تصویرهایی از نمونه‌های پنینگ صدای DX-Ball، پل کلیپ‌بورد Notion و حلقهٔ گلوله‌های TH04" src="../assets/rea-showcases.svg" />
-  </picture>
-</a>
+هر نمونه با یک پرسش از ایجنت شروع می‌شود. مطالعهٔ موردی را بخوانید تا ببینید REA
+چه شواهدی برگرداند و نتیجه چگونه بررسی شد.
 
-### DX-Ball: بازسازی محاسبهٔ موقعیت استریوی صدا
+### بازی دایناسور: سرعت بازی را تغییر دهید
 
-یک فراخوانی صوتی را تا تابع کمکی تبدیل موقعیت به pan دنبال کنید، دستورالعمل‌ها را بررسی کنید و شبه‌کد ناقص را به C تبدیل کنید. بازسازی حاصل، هر ۳٬۲۰۵ مورد آزمایش x86 اصلی را با موفقیت پشت سر می‌گذارد و هر ۶۳ بایت تابع کامپایل‌شده را دقیقاً بازتولید می‌کند.
+<a href="https://rea.tools/fa/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="بازی دایناسورِ بازسازی‌شده در میانهٔ پرش، با یک لغزندهٔ سرعت، کنار پاسخ ایجنت: سرعت از ۶ شروع می‌شود و تا وقتی کمتر از ۱۳ است، در هر به‌روزرسانی ۰٫۰۰۱ بیشتر می‌شود." width="800" /></a>
 
-[مطالعهٔ موردی](https://rea.tools/fa/showcase/dx-ball/) · [مخزن بازسازی](https://github.com/N0zoM1z0/dx-ball)
+قاعده‌ای را که باعث تندتر شدن بازی می‌شود پیدا کنید، سپس بازی را با یک لغزندهٔ
+سرعت از نو بسازید.
+[بازی بازسازی‌شده را اجرا کنید](https://rea.tools/fa/examples/dino-lab/)
 
-### Notion: ردیابی پل کلیپ‌بورد Electron
+### Notion: مسیر یک کپی را از صفحه تا کلیپ‌بورد دنبال کنید
 
-API کلیپ‌بورد در renderer را پیدا کنید، مسیر آن را از preload و IPC تا فرایند اصلی دنبال کنید و قالب غنی کلیپ‌بورد را بررسی کنید.
+<a href="https://rea.tools/fa/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="مسیر عمل کپی در Notion، از صفحه، از طریق preload و فرایند اصلی، تا کلیپ‌بورد Electron که با کانال notion:clipboard:write به هم وصل شده‌اند." width="800" /></a>
 
-[مطالعهٔ موردی](https://rea.tools/fa/showcase/notion/)
+دنبال کنید که برنامهٔ دسکتاپ Notion چگونه متن و HTML را کپی می‌کند، گام‌به‌گام و
+با کد هر گام. [مطالعهٔ موردی را بخوانید](https://rea.tools/fa/showcase/notion/)
 
-### TH04: بازیابی محاسبهٔ حلقهٔ گلوله در DOS
+### Aegis: کدهای ورود یک برنامهٔ اندروید را از نو بسازید
 
-دستورالعمل‌های ۱۶بیتی بازی اصلی PC-98 را بررسی کنید، محاسبات زاویهٔ ثابت و هدف‌گیری‌شده را بازیابی کنید و کد C++ بازسازی‌شده را با خروجی کامپایلر تاریخی مقایسه کنید.
+<a href="https://rea.tools/fa/showcase/aegis/"><img src="../assets/readme/aegis.jpg" alt="نمایشی که یک زمان ساعت را به یک بازهٔ ۳۰ ثانیه‌ای و یک کد شش‌رقمی تبدیل می‌کند، کنار پاسخ ایجنت: برنامه شمارهٔ بازه را با کلید حساب ترکیب می‌کند." width="800" /></a>
 
-[مطالعهٔ موردی](https://rea.tools/fa/showcase/th04/) · [مخزن بازسازی](https://github.com/N0zoM1z0/th04)
+پیدا کنید احرازکنندهٔ Aegis کدهای ورود شش‌رقمی‌اش را چگونه می‌سازد، سپس همان
+محاسبه را با ساعتی که می‌توانید جابه‌جایش کنید از نو بسازید.
+[مطالعهٔ موردی را بخوانید](https://rea.tools/fa/showcase/aegis/)
 
-### ساخت محیط‌های RL با REA
+### DX-Ball: جهت صدای یک بازی را بازیابی کنید
 
-یک نشست برنامهٔ وب را ضبط کنید، API آن را به ابزار تبدیل کنید و محیطی برای عامل هوش مصنوعی صادر کنید. آن را با AgentEnv اجرا کنید و کارها و بررسی پاداش را برای آموزش RL یا ارزیابی اضافه کنید.
+<a href="https://rea.tools/fa/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="محاسبهٔ جهت صدا در DX-Ball، از تابعی در 0x00406400 تا کد C نگهداری‌شده که با ۳٬۲۰۵ مورد اصلی مقایسه شده است." width="800" /></a>
 
-[راهنمای ساخت محیط](https://rea.tools/guides/rl-environments/) ·
-[نمایش را در X ببینید](https://x.com/reatools/status/2112574822584918075?s=20)
+بازیابی کنید که جایگاه یک آجر چگونه تعیین می‌کند صدای برخورد را از کدام سمت
+بشنوید، و کد C بازسازی‌شده را در ۳٬۲۰۵ مورد با نسخهٔ اصلی مقایسه کنید.
+[مطالعهٔ موردی را بخوانید](https://rea.tools/fa/showcase/dx-ball/) ·
+[مخزن بازسازی](https://github.com/N0zoM1z0/dx-ball)
 
-اگر از REA برای بررسی موضوع جالبی استفاده کرده‌اید، خوشحال می‌شویم آن را به اشتراک بگذارید. یک [issue](https://github.com/morluto/rea/issues) یا [pull request](https://github.com/morluto/rea/pulls) ثبت کنید و هدف، پرسش خود، نقش REA و یافته‌هایتان را توضیح دهید.
+### CTF: یک بررسی‌کنندهٔ flag را حل کنید
 
-<a id="build-rl-environments"></a>
+<a href="https://rea.tools/fa/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="یکی از ماسک‌های بررسی‌کنندهٔ flag که تنها یک جایگاه را انتخاب می‌کند، کنار پاسخ ایجنت: ۲۶ ماسک ۲۶ معادله می‌دهند و حل آن‌ها flag را به دست می‌دهد." width="800" /></a>
 
-## ساخت محیط‌های RL
+بررسی‌های چالش masked squares در DownUnderCTF را پیدا کنید، آن‌ها را به معادله
+تبدیل کنید و flag را با برنامهٔ اصلی تأیید کنید.
+[مطالعهٔ موردی را بخوانید](https://rea.tools/fa/showcase/ctf/)
 
-محیطی محلی بسازید تا عامل هوش مصنوعی بدون اجرای برنامهٔ اصلی، کارهایی مثل پیدا کردن یک مسئله یا ساخت پوشه را تمرین کند. از آن برای یادگیری تقویتی (RL) یا سنجش توانایی عامل در انجام کارها استفاده کنید.
+### TH04: حلقه‌های گلولهٔ یک بازی DOS را بازیابی کنید
 
-REA درخواست‌ها و پاسخ‌های ضبط‌شدهٔ API را به ابزارهایی تبدیل می‌کند که عامل می‌تواند فراخوانی کند. محیط از داده‌های ضبط‌شده استفاده می‌کند و فقط تغییراتی را پشتیبانی می‌کند که اثرشان در ضبط تأیید شده باشد.
+<a href="https://rea.tools/fa/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="دو حلقهٔ ۱۶ گلوله‌ای، یکی ثابت و دیگری نشانه‌رفته به سمت بازیکن، با فاصلهٔ ۱۶ واحد زاویه از هم." width="800" /></a>
 
-پس از راه‌اندازی REA در عامل، نشانی نمونه و کارهای مربوط به پوشه را با موارد خودتان جایگزین کنید:
+پیدا کنید این بازی PC-98 گلوله‌های یک حلقه را چگونه فاصله‌گذاری می‌کند و آن را
+به سمت بازیکن نشانه می‌رود.
+[مطالعهٔ موردی را بخوانید](https://rea.tools/fa/showcase/th04/) ·
+[مخزن بازسازی](https://github.com/N0zoM1z0/th04)
 
-```text
-با REA از برنامهٔ وب آزمایشی من در این نشانی یک محیط RL بساز:
-http://127.0.0.1:3000
-فهرست کردن، ساختن، تغییر نام و حذف پوشه‌ها را پوشش بده. می‌توانی پوشه‌های
-آزمایشی بسازی و حذف کنی، اما داده‌های موجود را تغییر نده.
-در پوشه‌ای به نام my-env ذخیره کن، عملیات قابل استفاده را بررسی کن و روش اجرا را بگو.
-```
+[دیدن همهٔ نمونه‌ها](https://rea.tools/fa/showcase/)
 
-<details>
-<summary>استفاده از خط فرمان</summary>
+با REA چیز جالبی را بررسی کرده‌اید؟ آن را در یک
+[issue](https://github.com/morluto/rea/issues) یا
+[pull request](https://github.com/morluto/rea/pulls) با ما در میان بگذارید و
+هدف، پرسش خود و یافته‌هایتان را بنویسید.
 
-اگر فایل ضبط درخواست‌ها و پاسخ‌های برنامه در مرورگر را دارید، از این فرمان‌ها استفاده کنید. اجرای نتیجه به AgentEnv و Docker هم نیاز دارد.
+## REA چگونه کار می‌کند
 
-```sh
-rea environment-build ./session.har ./my-env --name my-env --json
-agent-env run ./my-env
-```
+1. **شما می‌پرسید**: از ایجنت خود دربارهٔ یک برنامه، بازی یا وب‌سایت روی رایانه‌تان
+   می‌پرسید.
+2. **REA درونش را می‌بیند**: برای ایجنت شما و با ابزارهایی مانند Hopper، Ghidra
+   یا IDA، کدِ پشت آن قابلیت را پیدا می‌کند.
+3. **ایجنت شما شواهد را می‌خواند**: کد، جاهایی که از آن استفاده می‌شود و آنچه
+   هنوز نامعلوم است. می‌تواند پرسش‌های بعدی را هم از REA بپرسد.
+4. **ایجنت شما از آموخته‌هایش استفاده می‌کند** تا قابلیت را توضیح دهد، یا نسخه‌ای
+   از آن را برای پروژهٔ شما بسازد و آزمایش کند.
 
-</details>
+ایجنت‌ها از طریق MCP به REA وصل می‌شوند و ابزار خط فرمان همین مراحل را اجرا
+می‌کند.
 
-REA محیطی آمادهٔ اجرا همراه با یک آزمون ساده برای بررسی شروع به کار و پاسخ‌گویی آن صادر می‌کند. آن را به چارچوب RL متصل کنید تا اهداف کارها و بررسی پاداش را تعریف و آموزش را اجرا کنید.
+<a id="current-status"></a>
 
-[راهنمای ساخت محیط](https://rea.tools/guides/rl-environments/) ·
-[مرجع محیط‌ها](../agent-environments.md) ·
-[نمایش را در X ببینید](https://x.com/reatools/status/2112574822584918075?s=20)
+## چه چیزهایی را می‌توانید تحلیل کنید
 
-### محیط‌های برنامه‌های دسکتاپ
+REA باینری‌های بومی، برنامه‌های JavaScript و Electron، وب‌سایت‌ها، اسمبلی‌های .NET،
+برنامه‌های اندروید، Firmware و فعالیت ضبط‌شدهٔ زمان اجرا و شبکه را پوشش می‌دهد.
+[اهداف پشتیبانی‌شده و پیش‌نیازها](../reference/supported-targets.md) و
+[راهنماها](https://rea.tools/fa/guides/) را ببینید.
 
-REA می‌تواند برای یک برنامهٔ دسکتاپ Linux هم محیط بسازد که عامل با تصویر صفحه، ماوس و صفحه‌کلید از آن استفاده می‌کند. از یک درخواست یک‌خطی، مثل «یک محیط Gnote برایم بساز که در آن عامل روغن زیتون را به یادداشت فهرست خرید اضافه کند»، عامل شما برنامه را روی یک رایانهٔ ساخت محلی نصب می‌کند، کار را می‌نویسد، محیط را صادر می‌کند و کار را روی یک رایانهٔ تازه بررسی می‌کند. دستگاهی که آن را می‌سازد به Linux روی amd64 یا arm64، Docker و نسخه‌ای از چارچوب agentenv که راهنما تعیین کرده نیاز دارد.
+<a id="choosing-a-deep-analysis-provider"></a>
 
-[راه‌اندازی محیط‌های برنامه‌های دسکتاپ](../desktop-build-computer.md)
+برای دیکامپایل بومی، ابزاری را انتخاب کنید که از قالب هدف و سیستم‌عامل شما
+پشتیبانی کند. [انتخاب ابزار تحلیل عمیق](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
+را ببینید. از قبل با Ghidra یا IDA کار می‌کنید؟ [استفاده از Ghidra یا IDA با دستیار هوش مصنوعی](https://rea.tools/fa/guides/ghidra-ida-ai-agent/) را ببینید.
 
-## پرسش‌های متداول
+## امکانات دیگر
 
-<details><summary><strong>کدام ایجنت‌ها می‌توانند از REA استفاده کنند؟</strong></summary>
+- **یک ابزار خط فرمان.** همان تحلیل را از ترمینال اجرا کنید، برای نمونه
+  `npx -y rea-agents@latest analyze-javascript-application /path/to/app --json`.
+  [راهنمای CLI و شواهد](../getting-started/cli.md) را ببینید.
+- **محیط‌های تمرین برای ایجنت‌ها.** از یک نشست وب ضبط‌شده یا یک برنامهٔ دسکتاپ
+  لینوکس نسخه‌ای محلی بسازید تا ایجنت بتواند کاری را تمرین کند و نتیجه‌اش را
+  بررسی کند. [ساخت یک محیط RL](https://rea.tools/fa/guides/rl-environments/) را
+  ببینید.
 
-هر ایجنتی که از سرورهای MCP محلی پشتیبانی کند. فرایند setup، [ایجنت‌های پشتیبانی‌شده](../getting-started/installation.md#supported-agents) را پیکربندی می‌کند؛ سایر کلاینت‌ها می‌توانند از [ثبت دستی MCP](../getting-started/installation.md#mcp-registry) استفاده کنند.
+## پرسش‌ها
 
-</details>
-
-<details><summary><strong>آیا به Hopper، Ghidra، IDA یا Kuna نیاز دارم؟</strong></summary>
-
-تحلیل عمیق بومی به یکی از آن‌ها نیاز دارد. بررسی ایستای JavaScript و .NET بدون موتور تحلیل بومی کار می‌کند. setup می‌تواند با تأیید شما Hopper را نصب کند؛ Ghidra، IDA و Kuna از نصب‌های موجود شما استفاده می‌کنند. [راه‌اندازی ارائه‌دهنده](../getting-started/installation.md#hopper) را ببینید.
-
-</details>
-
-<details><summary><strong>آیا باید ابتدا Hopper را اجرا کنم؟</strong></summary>
-
-REA زمانی که عملیاتی به Hopper نیاز داشته باشد آن را اجرا می‌کند. در macOS، ممکن است هنگام نخستین اجرا پنجره‌ای برای انتخاب حالت آزمایشی یا فعال‌سازی مجوز نمایش داده شود. [راه‌اندازی Hopper و رفع اشکال](../getting-started/installation.md#launcher-paths-and-troubleshooting) را ببینید.
-
-</details>
-
-<details><summary><strong>نصب skill از skills.sh چه کاری انجام می‌دهد؟</strong></summary>
-
-این skill دستورالعمل‌های بررسی را برای ایجنت فراهم می‌کند. برای ثبت سرور MCP مربوط به REA و نصب دستورالعمل‌های متناظر، `npx rea-agents setup` را اجرا کنید و سپس ایجنت را مجدداً راه‌اندازی کنید. [نصب مستقل skill](../getting-started/installation.md#skill-only-installation) را ببینید.
-
-</details>
-
-<details><summary><strong>REA چه نوع کدی برمی‌گرداند؟</strong></summary>
-
-تحلیل بومی، شبه‌کد و اسمبلی برمی‌گرداند. تحلیل JavaScript/Electron ماژول‌ها و روابط میان آن‌ها را بازیابی می‌کند. ایجنت شما از این یافته‌ها برای نوشتن و آزمایش یک پیاده‌سازی استفاده می‌کند؛ [نمونه‌های عملی](#نمونه‌های-عملی) مثال‌های گام‌به‌گام ارائه می‌دهند.
-
-</details>
-
-<details><summary><strong>آیا REA برنامهٔ من را آپلود می‌کند؟</strong></summary>
-
-REA اهداف را به‌صورت محلی تحلیل می‌کند. ایجنت شما نتایج ابزارها را دریافت می‌کند و ارائه‌دهندهٔ مدل آن سیاست مستقل خود را دربارهٔ داده‌ها دارد.
-
-</details>
-
-<details><summary><strong>اگر با خطا مواجه شدم چه کنم؟</strong></summary>
-
-ابتدا به‌روزرسانی کنید؛ ممکن است مشکل در نسخه‌ای جدید رفع شده باشد.
-
-برای CLI نصب‌شده با npm:
-
-```bash
-rea update
-```
-
-برای راه‌اندازی ایجنت با `npx`:
-
-```bash
-npx rea-agents@latest setup
-```
-
-اگر از ایجنت استفاده می‌کنید، [به‌روزرسانی راه‌اندازی](#به‌روزرسانی-rea) را تکمیل و ایجنت را مجدداً اجرا کنید. همان کار را دوباره امتحان کنید. اگر مشکل ادامه داشت، یک [issue ثبت کنید](https://github.com/morluto/rea/issues) و نسخهٔ REA، نوع هدف، مراحل بازتولید و خروجی خطا را ذکر کنید.
-
-</details>
+می‌خواهید بدانید به Hopper نیاز دارید یا نه، آیا برنامهٔ شما آپلود می‌شود، یا
+وقتی چیزی خراب شد چه کنید؟ [پرسش‌های متداول](https://rea.tools/fa/faq/) پاسخ‌ها را
+دارد و همیشه می‌توانید در [Discord](https://discord.gg/GkcryMnJDM) هم بپرسید.
 
 ## مستندات
 
-از [راهنماهای عملی وب‌سایت](https://rea.tools/fa/guides/) شروع کنید. برای گزینه‌های دقیق، پیش‌نیازها و قراردادهای خروجی:
+از [راهنماهای عملی وب‌سایت](https://rea.tools/fa/guides/) شروع کنید.
+برای گزینه‌های دقیق، پیش‌نیازها و قراردادهای خروجی:
 
 - [نصب و راه‌اندازی](../getting-started/installation.md): ثبت ایجنت، پیکربندی ارائه‌دهنده، به‌روزرسانی و حذف نصب.
 - [آمادگی و رفع اشکال](../getting-started/installation.md#check-readiness-for-your-task): عیب‌یابی یک ایجنت یا موتور تحلیل.
 - [CLI و شواهد](../getting-started/cli.md): دستورات، انتخاب ارائه‌دهنده، snapshotها، ورود/خروج داده و وضعیت‌های خروج.
 - [قراردادهای MCP](../reference/mcp-contracts.md) و [پرامپت‌های ایجنت](../getting-started/mcp-prompts.md): نتایج ابزارها، نشست‌ها و بررسی‌های هدایت‌شده.
-- [فهرست ابزارها](../reference/mcp-contracts.md#generated-catalog): فهرست تولیدشده هنگام build از ابزارها، ارائه‌دهندگان و دستورات CLI.
-- [نقشهٔ راه](../development/roadmap.md): برنامه‌های آینده و پیگیری قابلیت‌ها.
+- [فهرست ابزارها](../reference/mcp-contracts.md#generated-catalog): فهرست تولیدشدهٔ ابزارها، ارائه‌دهندگان و دستورات CLI.
 
 آسیب‌پذیری‌ها را از طریق [SECURITY.md](../../SECURITY.md) گزارش کنید.
 
-## تاریخچهٔ ستاره‌ها
+## جامعه
 
-🎉 **۴۰۰٬۰۰۰ ستارهٔ GitHub — سپاسگزاریم!**
+- **[Discord](https://discord.gg/GkcryMnJDM)**: پرسش‌های خود را مطرح کنید و آنچه را بررسی می‌کنید با دیگران در میان بگذارید.
+- **[X (@reatools)](https://x.com/reatools)**: نسخه‌های تازه و نمونه‌های عملی جدید.
+- **[issueهای GitHub](https://github.com/morluto/rea/issues)**: خطایی را گزارش کنید یا قابلیت یا قالب فایل تازه‌ای درخواست کنید.
 
-از همهٔ کسانی که از REA استفاده می‌کنند، خطاها را گزارش می‌دهند، قابلیت‌های جدید پیشنهاد می‌کنند، buildها را آزمایش می‌کنند و در بهبود پروژه مشارکت دارند سپاسگزاریم.
+## مشارکت
 
-<a href="https://www.star-history.com/?repos=morluto%2Frea&amp;type=date"><picture><source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date&amp;theme=dark&amp;legend=top-left" /><source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" /><img alt="تاریخچهٔ ستاره‌های GitHub پروژهٔ REA" src="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" /></picture></a>
+از کمک شما به REA خوشحال می‌شویم! برای گزارش خطا یا پیشنهاد قابلیت
+[یک issue باز کنید](https://github.com/morluto/rea/issues)، یا برای بهبود کد یا
+مستندات [یک pull request بفرستید](https://github.com/morluto/rea/pulls). برای
+راه‌اندازی محیط توسعه و بررسی‌ها [CONTRIBUTING.md](../../CONTRIBUTING.md) و برای
+مراحل اعتبارسنجی [راهنمای آزمایش](../development/testing.md) را ببینید.
+
+از همهٔ کسانی که از REA استفاده می‌کنند، خطاها را گزارش می‌دهند، buildها را
+آزمایش می‌کنند و اصلاحات را ارسال می‌کنند سپاسگزاریم.
+
+<a href="https://rea.tools/fa/contributors/">
+  <img src="../../website/public/contributors/avatars.png" alt="مشارکت‌کنندگان REA" />
+</a>
+
+<a href="https://www.star-history.com/?repos=morluto%2Frea&amp;type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date&amp;theme=dark&amp;legend=top-left" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
+    <img alt="تاریخچهٔ ستاره‌های GitHub پروژهٔ REA" src="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
+  </picture>
+</a>
 
 ## سلب مسئولیت
 
 برای راهنمای استفادهٔ مسئولانه، [DISCLAIMER.md](../../DISCLAIMER.md) را ببینید.
 
-REA برای پژوهش، آموزش، تعامل‌پذیری، حفظ نرم‌افزار و تحلیل نرم‌افزارهایی است که مالک آن‌ها هستید یا اجازهٔ بررسی آن‌ها را دارید، در چارچوب قانون.
+موضع این پروژه دربارهٔ استفادهٔ غیرقانونی یا غیرمجاز، همهٔ نسخه‌ها، کانال‌های
+توزیع و پلتفرم‌های REA را در بر می‌گیرد؛ هر نسخه مجوزهای مربوط به خود را حفظ
+می‌کند.
 
-The project's position on illegal or unauthorized use covers all REA
-versions, distribution channels, and platforms; each copy retains its
-applicable licenses.
-
-## مشارکت
-
-از کمک شما به REA استقبال می‌کنیم! برای گزارش خطا یا پیشنهاد قابلیت، یک [issue باز کنید](https://github.com/morluto/rea/issues) یا برای بهبود کد و مستندات [pull request بفرستید](https://github.com/morluto/rea/pulls).
-
-برای راه‌اندازی محیط توسعه و بررسی‌ها، [CONTRIBUTING.md](../../CONTRIBUTING.md)، برای مراحل اعتبارسنجی [آزمایش‌ها](../development/testing.md) و برای ساختار پروژه [نقشهٔ معماری](../architecture/architecture.mermaid) را ببینید.
+REA برای پژوهش، آموزش، تعامل‌پذیری، حفظ نرم‌افزار و تحلیل نرم‌افزارهایی است که
+مالک آن‌ها هستید یا اجازهٔ بررسی آن‌ها را دارید، در چارچوب قانون.
 
 ## مجوز
 
 [MIT](../../LICENSE)
 
-REA-authored code is licensed under MIT. Third-party material retains its own
-licenses and copyright notices; see [Third-party notices](../../THIRD_PARTY_NOTICES.md)
-for the dependency inventory, preserved license texts, and external-tool terms.
+کدی که توسط REA نوشته شده تحت مجوز MIT منتشر می‌شود. مطالب شخص ثالث مجوزها و
+اعلان‌های حق نشر خود را حفظ می‌کنند؛ برای فهرست وابستگی‌ها، متن مجوزهای
+حفظ‌شده و شرایط ابزارهای خارجی، [اعلان‌های شخص ثالث](../../THIRD_PARTY_NOTICES.md)
+را ببینید.
 
-**You must legally obtain and be authorized to use commercial tools**, including
-IDA Pro / Hex-Rays decompilers, Hopper, and JEB, under their applicable licenses.
-REA grants no tool license, key, or activation entitlement. Trials and demos
-remain subject to vendor terms, including user, feature, automation, and output
-sharing restrictions. Cracked copies, stolen keys, unauthorized key sharing,
-and bypassing license restrictions are not authorized. This guidance does not
-amend MIT or third-party licenses.
+**شما باید ابزارهای تجاری را به‌طور قانونی تهیه کرده باشید و مجاز به استفاده از
+آن‌ها باشید**، از جمله دیکامپایلرهای IDA Pro / Hex-Rays، Hopper و JEB، مطابق
+مجوزهای مربوط به آن‌ها. REA هیچ مجوز ابزار، کلید یا حق فعال‌سازی‌ای اعطا نمی‌کند.
+نسخه‌های آزمایشی و نمایشی همچنان تابع شرایط فروشنده هستند، از جمله محدودیت‌های
+مربوط به کاربر، قابلیت‌ها، خودکارسازی و اشتراک‌گذاری خروجی. استفاده از نسخه‌های
+کرک‌شده، کلیدهای سرقتی، اشتراک‌گذاری غیرمجاز کلید و دور زدن محدودیت‌های مجوز
+مجاز نیست. این راهنما مجوز MIT یا مجوزهای شخص ثالث را تغییر نمی‌دهد.
 
 </div>

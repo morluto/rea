@@ -1,18 +1,11 @@
-import { getHeapStatistics } from "node:v8";
-import type { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
+import type { ArtifactResourceScope } from "../../resources/index.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import {
-  AnalysisInputError,
-  AnalysisResourceConstraintError,
-} from "../../domain/analysisErrorCore.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import { jsonValueValidationSteps } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   API_CONTRACT_OPERATION as operation,
-  API_CONTRACT_PROVIDER,
   apiContractSchema,
-  type ApiContract,
   type ApiContractArtifact,
 } from "../../domain/apiContract/apiContract.js";
 import {
@@ -21,45 +14,31 @@ import {
 } from "../../domain/apiContract/apiContractQuery.js";
 import { parseApiContractSteps } from "../../domain/apiContract/parseApiContract.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
-import { nativeJsonParseRequiredBytes } from "../JsonInputFile.js";
 import { parseUtf8Json } from "../Utf8JsonInput.js";
-import { readApiContract } from "./ApiContractRead.js";
+import { apiContractEvidence } from "./ApiContractEvidence.js";
+import {
+  apiContractFormatFailure,
+  apiContractParseMemoryFailure,
+  readApiContract,
+} from "./ApiContractRead.js";
 import { completeApiContractSteps } from "./ApiContractTraversal.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
-
-const inputFailure = (message: string, cause?: unknown) =>
-  new AnalysisInputError(operation, { cause }, [
-    { path: ["path"], reason: "invalid_format", message },
-  ]);
 
 const decodeDocument = (
   bytes: Buffer,
   path: string,
 ): Result<unknown, AnalysisError> => {
-  const required = nativeJsonParseRequiredBytes(bytes.length);
-  const available = getHeapStatistics().total_available_size;
-  if (required > available)
-    return err(
-      new AnalysisResourceConstraintError(
-        operation,
-        "memory",
-        "Insufficient parser headroom for the admitted JSON representation expansion.",
-        {
-          input_bytes: bytes.length,
-          required_bytes: required,
-          available_heap_bytes: available,
-        },
-        {
-          remediationAction:
-            "Select a smaller complete document or free parser memory; paging a reply does not reduce JSON parsing work.",
-        },
-      ),
-    );
+  const memoryFailure = apiContractParseMemoryFailure(
+    bytes.length,
+    "Insufficient parser headroom for the admitted JSON representation expansion.",
+    "Select a smaller complete document or free parser memory; paging a reply does not reduce JSON parsing work.",
+  );
+  if (memoryFailure !== undefined) return err(memoryFailure);
   try {
     const parsed = parseUtf8Json(bytes, operation, path);
     return parsed.ok
       ? ok(parsed.value)
-      : err(inputFailure(parsed.error, parsed.cause));
+      : err(apiContractFormatFailure(parsed.error, { cause: parsed.cause }));
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
@@ -68,7 +47,7 @@ const decodeDocument = (
 
 function* documentSteps(document: unknown, artifact: ApiContractArtifact) {
   const issue = yield* jsonValueValidationSteps(document);
-  if (issue !== undefined) return err(inputFailure(issue));
+  if (issue !== undefined) return err(apiContractFormatFailure(issue));
   return yield* parseApiContractSteps(document, artifact);
 }
 
@@ -77,39 +56,16 @@ type OpenApiInput = Extract<
   { format: "openapi-json" }
 >;
 
-const documentEvidence = (input: OpenApiInput, result: ApiContract): Evidence =>
-  createEvidence(
-    { path: input.path, format: "file", sha256: result.artifact.sha256 },
-    API_CONTRACT_PROVIDER,
-    {
-      operation,
-      predicateType: "rea.api-contract-inventory",
-      parameters: {
-        path: input.path,
-        format: input.format,
-        max_file_bytes: input.max_file_bytes,
-      },
-      result,
-      confidence: "observed",
-      limitations: result.limitations,
-      locations: [{ kind: "artifact-path", path: input.path }],
-    },
-  );
-
 const importDocument = async (
   input: OpenApiInput,
   bytes: Buffer,
-  sha256: string,
+  artifact: ApiContractArtifact,
   signal?: AbortSignal,
 ): Promise<Result<Evidence, AnalysisError>> => {
   const document = decodeDocument(bytes, input.path);
   if (!document.ok) return document;
   const parsed = await completeApiContractSteps(
-    documentSteps(document.value, {
-      path: input.path,
-      sha256,
-      bytes: bytes.length,
-    }),
+    documentSteps(document.value, artifact),
     signal,
   );
   if (!parsed.ok) {
@@ -117,11 +73,14 @@ const importDocument = async (
       parsed.error.partialObservation,
     );
     if (partial.success)
-      parsed.error.partialObservation = documentEvidence(input, partial.data);
+      parsed.error.partialObservation = apiContractEvidence(
+        input,
+        partial.data,
+      );
     return parsed;
   }
   return completeProviderEvidence(
-    documentEvidence(input, parsed.value),
+    apiContractEvidence(input, parsed.value),
     signal,
   );
 };
@@ -150,15 +109,13 @@ export const inspectApiContractEvidence = async (
   const result = await importDocument(
     input,
     source.value.bytes,
-    source.value.sha256,
+    source.value.artifact,
     options.signal,
   );
   if (!result.ok)
     result.error.retainPartialObservation({
       kind: "file-snapshot-hash",
-      path: input.path,
-      sha256: source.value.sha256,
-      bytes: source.value.bytes.length,
+      ...source.value.artifact,
     });
   return result;
 };

@@ -1,3 +1,5 @@
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
+import { optionalSettingParser } from "./optionalSetting.js";
 import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
 
 import { ConfigurationError } from "../domain/configurationErrors.js";
@@ -5,13 +7,6 @@ import { err, ok, type Result } from "../domain/result.js";
 
 /** Smallest phase budget. Zero is not a deadline, and Node's timer needs a positive delay. */
 export const MCP_PHASE_BUDGET_FLOOR_MS = 1;
-
-/**
- * Largest delay Node schedules exactly. A `setTimeout` delay above this
- * signed 32-bit bound is clamped to 1 ms, so a phase budget past it would
- * expire immediately. The setting stops here instead of growing without a bound.
- */
-export const MCP_PHASE_BUDGET_MAXIMUM_MS = 2_147_483_647;
 
 /** One MCP startup phase budget and where its effective milliseconds came from. */
 export interface McpPhaseBudget {
@@ -39,89 +34,81 @@ interface McpPhaseBudgetDefinition {
   readonly defaultMilliseconds: number;
 }
 
-const PHASES = [
-  {
+const phaseConstraint = (phase: McpPhaseBudgetDefinition): string =>
+  `${phase.setting} must be a positive decimal integer from ${String(MCP_PHASE_BUDGET_FLOOR_MS)} to ${String(MAX_NODE_TIMER_DELAY_MS)} ms; the default is ${String(phase.defaultMilliseconds)} ms. Node schedules a delay above that maximum as 1 ms, so a larger value is refused.`;
+
+const phaseSetting = (phase: McpPhaseBudgetDefinition) => {
+  const constraint = phaseConstraint(phase);
+  const schema = positiveDecimalIntegerSchema(
+    MCP_PHASE_BUDGET_FLOOR_MS,
+    MAX_NODE_TIMER_DELAY_MS,
+    constraint,
+  );
+  return {
+    phase,
+    schema,
+    parse: optionalSettingParser(phase.setting, schema, constraint),
+  };
+};
+
+const phaseSettings = [
+  phaseSetting({
     key: "initialize",
     setting: "REA_MCP_INITIALIZE_BUDGET_MS",
     phase: "MCP initialize phase budget",
     defaultMilliseconds: 15_000,
-  },
-  {
+  }),
+  phaseSetting({
     key: "toolsList",
     setting: "REA_MCP_TOOLS_LIST_BUDGET_MS",
     phase: "MCP tools/list phase budget",
     defaultMilliseconds: 5_000,
-  },
-  {
+  }),
+  phaseSetting({
     key: "firstCatalog",
     setting: "REA_MCP_FIRST_CATALOG_BUDGET_MS",
     phase: "MCP first-catalog phase budget",
     defaultMilliseconds: 20_000,
-  },
-  {
+  }),
+  phaseSetting({
     key: "doctor",
     setting: "REA_MCP_DOCTOR_DEADLINE_MS",
     phase: "MCP doctor startup deadline",
     defaultMilliseconds: 30_000,
-  },
-] as const satisfies readonly McpPhaseBudgetDefinition[];
+  }),
+] as const;
 
-const phaseConstraint = (phase: McpPhaseBudgetDefinition): string =>
-  `${phase.setting} must be a positive decimal integer from ${String(MCP_PHASE_BUDGET_FLOOR_MS)} to ${String(MCP_PHASE_BUDGET_MAXIMUM_MS)} ms; the default is ${String(phase.defaultMilliseconds)} ms. Node schedules a delay above that maximum as 1 ms, so a larger value is refused.`;
-
-const phaseBudgetSchema = (phase: McpPhaseBudgetDefinition) =>
-  positiveDecimalIntegerSchema(
-    MCP_PHASE_BUDGET_FLOOR_MS,
-    MCP_PHASE_BUDGET_MAXIMUM_MS,
-    phaseConstraint(phase),
-  );
+const [
+  initializeSetting,
+  toolsListSetting,
+  firstCatalogSetting,
+  doctorSetting,
+] = phaseSettings;
 
 /** Optional decimal millisecond count for the MCP initialize phase budget. */
-export const mcpInitializeBudgetMsSchema = phaseBudgetSchema(PHASES[0]);
+export const mcpInitializeBudgetMsSchema = initializeSetting.schema;
 
 /** Optional decimal millisecond count for the MCP tools/list phase budget. */
-export const mcpToolsListBudgetMsSchema = phaseBudgetSchema(PHASES[1]);
+export const mcpToolsListBudgetMsSchema = toolsListSetting.schema;
 
 /** Optional decimal millisecond count for the MCP first-catalog phase budget. */
-export const mcpFirstCatalogBudgetMsSchema = phaseBudgetSchema(PHASES[2]);
+export const mcpFirstCatalogBudgetMsSchema = firstCatalogSetting.schema;
 
 /** Optional decimal millisecond count for the MCP doctor startup deadline. */
-export const mcpDoctorDeadlineMsSchema = phaseBudgetSchema(PHASES[3]);
+export const mcpDoctorDeadlineMsSchema = doctorSetting.schema;
 
-const defaultBudget = (phase: McpPhaseBudgetDefinition): McpPhaseBudget => ({
+const phaseBudget = (
+  phase: McpPhaseBudgetDefinition,
+  milliseconds: number | undefined,
+): McpPhaseBudget => ({
   setting: phase.setting,
   phase: phase.phase,
-  milliseconds: phase.defaultMilliseconds,
-  source: "default",
+  milliseconds: milliseconds ?? phase.defaultMilliseconds,
+  source: milliseconds === undefined ? "default" : "setting",
   defaultMilliseconds: phase.defaultMilliseconds,
   floorMilliseconds: MCP_PHASE_BUDGET_FLOOR_MS,
-  maximumMilliseconds: MCP_PHASE_BUDGET_MAXIMUM_MS,
+  maximumMilliseconds: MAX_NODE_TIMER_DELAY_MS,
 });
-
-const parsePhaseBudget = (
-  phase: McpPhaseBudgetDefinition,
-  value: string | undefined,
-): Result<McpPhaseBudget, ConfigurationError> => {
-  if (value === undefined) return ok(defaultBudget(phase));
-  const parsed = phaseBudgetSchema(phase).safeParse(value);
-  return parsed.success
-    ? ok({
-        setting: phase.setting,
-        phase: phase.phase,
-        milliseconds: parsed.data,
-        source: "setting",
-        defaultMilliseconds: phase.defaultMilliseconds,
-        floorMilliseconds: MCP_PHASE_BUDGET_FLOOR_MS,
-        maximumMilliseconds: MCP_PHASE_BUDGET_MAXIMUM_MS,
-      })
-    : err(
-        new ConfigurationError(phaseConstraint(phase), {
-          settings: [
-            { setting: phase.setting, constraint: phaseConstraint(phase) },
-          ],
-        }),
-      );
-};
 
 /**
  * Resolve every phase budget from one environment. Invalid values are
@@ -133,10 +120,10 @@ export const parseMcpStartupBudgets = (
 ): Result<McpStartupBudgets, ConfigurationError> => {
   const issues: { setting: string; constraint: string }[] = [];
   const budgets = new Map<keyof McpStartupBudgets, McpPhaseBudget>();
-  for (const phase of PHASES) {
-    const parsed = parsePhaseBudget(phase, environment[phase.setting]);
+  for (const { phase, parse } of phaseSettings) {
+    const parsed = parse(environment[phase.setting]);
     if (!parsed.ok) issues.push(...parsed.error.settings);
-    else budgets.set(phase.key, parsed.value);
+    else budgets.set(phase.key, phaseBudget(phase, parsed.value));
   }
   if (issues.length > 0)
     return err(

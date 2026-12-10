@@ -1,71 +1,11 @@
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { legacyMachoPlatform } from "../domain/apple/machoPlatform.js";
 import {
-  legacyMachoPlatform,
-  type MachoVersionMinPlatform,
-} from "../domain/apple/machoPlatform.js";
-import type { MachoCommandNames } from "./MachoCommandNames.js";
+  LC,
+  machoLoadCommandName,
+} from "../domain/apple/machoLoadCommandCodes.js";
+import type { MachoCommandNames } from "../domain/apple/machoCommandNames.js";
 
-/** The binary is the sole owner of command framing and decoded facts. */
-const COMMAND_NAMES = new Map<number, string>([
-  [1, "LC_SEGMENT"],
-  [2, "LC_SYMTAB"],
-  [3, "LC_SYMSEG"],
-  [4, "LC_THREAD"],
-  [5, "LC_UNIXTHREAD"],
-  [6, "LC_LOADFVMLIB"],
-  [7, "LC_IDFVMLIB"],
-  [8, "LC_IDENT"],
-  [9, "LC_FVMFILE"],
-  [0xa, "LC_PREPAGE"],
-  [0xb, "LC_DYSYMTAB"],
-  [0xc, "LC_LOAD_DYLIB"],
-  [0xd, "LC_ID_DYLIB"],
-  [0xe, "LC_LOAD_DYLINKER"],
-  [0xf, "LC_ID_DYLINKER"],
-  [0x10, "LC_PREBOUND_DYLIB"],
-  [0x11, "LC_ROUTINES"],
-  [0x12, "LC_SUB_FRAMEWORK"],
-  [0x13, "LC_SUB_UMBRELLA"],
-  [0x14, "LC_SUB_CLIENT"],
-  [0x15, "LC_SUB_LIBRARY"],
-  [0x16, "LC_TWOLEVEL_HINTS"],
-  [0x17, "LC_PREBIND_CKSUM"],
-  [0x80000018, "LC_LOAD_WEAK_DYLIB"],
-  [0x19, "LC_SEGMENT_64"],
-  [0x1a, "LC_ROUTINES_64"],
-  [0x1b, "LC_UUID"],
-  [0x8000001c, "LC_RPATH"],
-  [0x1d, "LC_CODE_SIGNATURE"],
-  [0x1e, "LC_SEGMENT_SPLIT_INFO"],
-  [0x8000001f, "LC_REEXPORT_DYLIB"],
-  [0x20, "LC_LAZY_LOAD_DYLIB"],
-  [0x21, "LC_ENCRYPTION_INFO"],
-  [0x22, "LC_DYLD_INFO"],
-  [0x80000022, "LC_DYLD_INFO_ONLY"],
-  [0x80000023, "LC_LOAD_UPWARD_DYLIB"],
-  [0x24, "LC_VERSION_MIN_MACOSX"],
-  [0x25, "LC_VERSION_MIN_IPHONEOS"],
-  [0x26, "LC_FUNCTION_STARTS"],
-  [0x27, "LC_DYLD_ENVIRONMENT"],
-  [0x80000028, "LC_MAIN"],
-  [0x29, "LC_DATA_IN_CODE"],
-  [0x2a, "LC_SOURCE_VERSION"],
-  [0x2b, "LC_DYLIB_CODE_SIGN_DRS"],
-  [0x2c, "LC_ENCRYPTION_INFO_64"],
-  [0x2d, "LC_LINKER_OPTION"],
-  [0x2e, "LC_LINKER_OPTIMIZATION_HINT"],
-  [0x2f, "LC_VERSION_MIN_TVOS"],
-  [0x30, "LC_VERSION_MIN_WATCHOS"],
-  [0x31, "LC_NOTE"],
-  [0x32, "LC_BUILD_VERSION"],
-  [0x80000033, "LC_DYLD_EXPORTS_TRIE"],
-  [0x80000034, "LC_DYLD_CHAINED_FIXUPS"],
-  [0x80000035, "LC_FILESET_ENTRY"],
-  [0x36, "LC_ATOM_INFO"],
-  [0x37, "LC_FUNCTION_VARIANTS"],
-  [0x38, "LC_FUNCTION_VARIANT_FIXUPS"],
-  [0x39, "LC_TARGET_TRIPLE"],
-  [0x3a, "LC_LAZY_LOAD_DYLIB_INFO"],
-]);
 const PLATFORM_NAMES = new Map<number, string>([
   [1, "MACOS"],
   [2, "IOS"],
@@ -114,40 +54,55 @@ const DYLIBS = new Set([
   "LC_LOADFVMLIB",
   "LC_PREBOUND_DYLIB",
 ]);
-const STRING_FIELDS = new Map<number, string>([
-  [0x6, "name"],
-  [0x7, "name"],
-  [0x9, "name"],
-  [0x10, "name"],
-  [0xc, "name"],
-  [0xd, "name"],
-  [0x80000018, "name"],
-  [0x8000001f, "name"],
-  [0x20, "name"],
-  [0x80000023, "name"],
-  [0xe, "name"],
-  [0xf, "name"],
-  [0x12, "umbrella"],
-  [0x13, "sub_umbrella"],
-  [0x14, "client"],
-  [0x15, "sub_library"],
-  [0x8000001c, "path"],
-  [0x27, "name"],
-  [0x39, "triple"],
+// Fixed-VM and prebound library commands carry fields after the name that this
+// projection does not decode.
+const UNDECODED_STRING_COMMANDS = new Set<number>([
+  LC.LOADFVMLIB,
+  LC.IDFVMLIB,
+  LC.FVMFILE,
+  LC.PREBOUND_DYLIB,
 ]);
+const STRING_FIELDS = new Map<number, string>([
+  [LC.LOADFVMLIB, "name"],
+  [LC.IDFVMLIB, "name"],
+  [LC.FVMFILE, "name"],
+  [LC.PREBOUND_DYLIB, "name"],
+  [LC.LOAD_DYLIB, "name"],
+  [LC.ID_DYLIB, "name"],
+  [LC.LOAD_WEAK_DYLIB, "name"],
+  [LC.REEXPORT_DYLIB, "name"],
+  [LC.LAZY_LOAD_DYLIB, "name"],
+  [LC.LOAD_UPWARD_DYLIB, "name"],
+  [LC.LOAD_DYLINKER, "name"],
+  [LC.ID_DYLINKER, "name"],
+  [LC.SUB_FRAMEWORK, "umbrella"],
+  [LC.SUB_UMBRELLA, "sub_umbrella"],
+  [LC.SUB_CLIENT, "client"],
+  [LC.SUB_LIBRARY, "sub_library"],
+  [LC.RPATH, "path"],
+  [LC.DYLD_ENVIRONMENT, "name"],
+  [LC.TARGET_TRIPLE, "triple"],
+]);
+
+const INVALID_NAME =
+  "A Mach-O name is not valid UTF-8; its exact bytes are retained as hexadecimal and its text is unknown.";
 
 const bytesText = (input: Uint8Array, fixed: boolean) => {
   const end = fixed ? input.indexOf(0) : -1;
   const bytes = end < 0 ? input : input.subarray(0, end);
+  const storageHex = fixed ? Buffer.from(input).toString("hex") : null;
   try {
     return {
-      text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-        bytes,
-      ),
+      text: decodeStrictUtf8(bytes, "preserve"),
       bytesHex: null,
+      storageHex,
     };
   } catch {
-    return { text: null, bytesHex: Buffer.from(bytes).toString("hex") };
+    return {
+      text: null,
+      bytesHex: Buffer.from(bytes).toString("hex"),
+      storageHex,
+    };
   }
 };
 const numberOrNull = (value: bigint): number | null =>
@@ -253,15 +208,12 @@ export const projectMachoBinary = (
     limitations: Set<string>,
   ) => {
     const fact = bytesText(bytes, fixed);
-    if (fact.text === null)
-      limitations.add(
-        "A Mach-O name is not valid UTF-8; its exact bytes are retained as hexadecimal and its text is unknown.",
-      );
+    if (fact.text === null) limitations.add(INVALID_NAME);
     return fact;
   };
   for (const row of binary.commands) {
     const kind =
-      COMMAND_NAMES.get(row.command) ??
+      machoLoadCommandName(row.command) ??
       `LC_UNKNOWN_0x${row.command.toString(16)}`;
     const fields: Record<string, string | number | null> = {
       cmd: kind,
@@ -276,26 +228,23 @@ export const projectMachoBinary = (
     ) {
       decoded = true;
       const name = textFact(row.segmentName, true, segmentLimitations);
-      if (name.text === null)
-        commandLimitations.add(
-          "A Mach-O name is not valid UTF-8; its exact bytes are retained as hexadecimal and its text is unknown.",
-        );
+      if (name.text === null) commandLimitations.add(INVALID_NAME);
       const repeated = (key: string, index: number, count: number) =>
         count > 1 ? `${key} #${index + 1}` : key;
-      fields[repeated("segname", 0, row.sections.length + 1)] = name.text;
-      fields[`${repeated("segname", 0, row.sections.length + 1)}_storage_hex`] =
-        Buffer.from(row.segmentName).toString("hex");
+      const sectionCount = row.sections.length;
+      const segname = repeated("segname", 0, sectionCount + 1);
+      fields[segname] = name.text;
+      fields[`${segname}_storage_hex`] = name.storageHex;
       if (name.bytesHex !== null)
-        fields[`${repeated("segname", 0, row.sections.length + 1)}_bytes_hex`] =
-          name.bytesHex;
+        fields[`${segname}_bytes_hex`] = name.bytesHex;
       fields.vmaddr = rawNumber(row.segment.address, wordWidth);
       fields.vmsize = rawNumber(row.segment.memorySize, wordWidth);
       fields.fileoff = rawNumber(row.segment.fileOffset, wordWidth);
       fields.filesize = rawNumber(row.segment.fileSize, wordWidth);
       fields.maxprot = row.segment.maxProtection;
       fields.initprot = row.segment.protection;
-      fields.nsects = row.sections.length;
-      fields[repeated("flags", 0, row.sections.length + 1)] = row.segment.flags;
+      fields.nsects = sectionCount;
+      fields[repeated("flags", 0, sectionCount + 1)] = row.segment.flags;
       const vmSize = numberOrNull(row.segment.memorySize);
       const fileOffset = numberOrNull(row.segment.fileOffset);
       const fileSize = numberOrNull(row.segment.fileSize);
@@ -311,50 +260,39 @@ export const projectMachoBinary = (
           segmentLimitations,
         );
         const size = numberOrNull(section.size);
-        const sectionNameKey = repeated(
-          "sectname",
-          index,
-          row.sections!.length,
-        );
-        const segmentNameKey = repeated(
-          "segname",
-          index + 1,
-          row.sections!.length + 1,
-        );
+        const sectionNameKey = repeated("sectname", index, sectionCount);
+        const segmentNameKey = repeated("segname", index + 1, sectionCount + 1);
         fields[sectionNameKey] = sectionName.text;
         fields[segmentNameKey] = sectionOwner.text;
-        fields[`${sectionNameKey}_storage_hex`] = Buffer.from(
-          section.name,
-        ).toString("hex");
-        fields[`${segmentNameKey}_storage_hex`] = Buffer.from(
-          section.segmentName,
-        ).toString("hex");
+        fields[`${sectionNameKey}_storage_hex`] = sectionName.storageHex;
+        fields[`${segmentNameKey}_storage_hex`] = sectionOwner.storageHex;
         if (sectionName.bytesHex !== null)
           fields[`${sectionNameKey}_bytes_hex`] = sectionName.bytesHex;
         if (sectionOwner.bytesHex !== null)
           fields[`${segmentNameKey}_bytes_hex`] = sectionOwner.bytesHex;
         if (sectionName.text === null || sectionOwner.text === null)
-          commandLimitations.add(
-            "A Mach-O name is not valid UTF-8; its exact bytes are retained as hexadecimal and its text is unknown.",
-          );
-        const count = row.sections!.length;
-        fields[repeated("addr", index, count)] = rawNumber(
+          commandLimitations.add(INVALID_NAME);
+        fields[repeated("addr", index, sectionCount)] = rawNumber(
           section.address,
           wordWidth,
         );
-        fields[repeated("size", index, count)] = rawNumber(
+        fields[repeated("size", index, sectionCount)] = rawNumber(
           section.size,
           wordWidth,
         );
-        fields[repeated("offset", index, count)] = section.fileOffset;
-        fields[repeated("align", index, count)] = section.alignmentExponent;
-        fields[repeated("reloff", index, count)] = section.relocationOffset;
-        fields[repeated("nreloc", index, count)] = section.relocationCount;
-        fields[repeated("flags", index + 1, count + 1)] = section.flags;
-        fields[repeated("reserved1", index, count)] = section.reserved1;
-        fields[repeated("reserved2", index, count)] = section.reserved2;
+        fields[repeated("offset", index, sectionCount)] = section.fileOffset;
+        fields[repeated("align", index, sectionCount)] =
+          section.alignmentExponent;
+        fields[repeated("reloff", index, sectionCount)] =
+          section.relocationOffset;
+        fields[repeated("nreloc", index, sectionCount)] =
+          section.relocationCount;
+        fields[repeated("flags", index + 1, sectionCount + 1)] = section.flags;
+        fields[repeated("reserved1", index, sectionCount)] = section.reserved1;
+        fields[repeated("reserved2", index, sectionCount)] = section.reserved2;
         if (section.reserved3 !== undefined)
-          fields[repeated("reserved3", index, count)] = section.reserved3;
+          fields[repeated("reserved3", index, sectionCount)] =
+            section.reserved3;
         const alignment =
           section.alignmentExponent > 52
             ? null
@@ -405,7 +343,7 @@ export const projectMachoBinary = (
       });
     }
     if (row.commandString !== undefined) {
-      decoded = ![0x6, 0x7, 0x9, 0x10].includes(row.command);
+      decoded = !UNDECODED_STRING_COMMANDS.has(row.command);
       const name = textFact(row.commandString, false, commandLimitations);
       const field = STRING_FIELDS.get(row.command) ?? "name";
       fields[field] =
@@ -413,12 +351,13 @@ export const projectMachoBinary = (
           ? null
           : `${name.text} (offset ${String(row.commandStringOffset)})`;
       if (name.bytesHex !== null) fields[`${field}_bytes_hex`] = name.bytesHex;
+      let currentVersion: string | null = null;
+      let compatibilityVersion: string | null = null;
       if (row.dylib !== undefined) {
-        fields["current version"] = version(row.dylib.currentVersion, true);
-        fields["compatibility version"] = version(
-          row.dylib.compatibilityVersion,
-          true,
-        );
+        currentVersion = version(row.dylib.currentVersion, true);
+        compatibilityVersion = version(row.dylib.compatibilityVersion, true);
+        fields["current version"] = currentVersion;
+        fields["compatibility version"] = compatibilityVersion;
         if (row.dylib.encoding.kind === "timestamp")
           fields["time stamp"] = row.dylib.encoding.timestamp;
         else fields.options = row.dylib.encoding.flags;
@@ -432,14 +371,8 @@ export const projectMachoBinary = (
           path: name.text,
           ...(name.bytesHex === null ? {} : { path_bytes_hex: name.bytesHex }),
           kind,
-          current_version:
-            row.dylib === undefined
-              ? null
-              : version(row.dylib.currentVersion, true),
-          compatibility_version:
-            row.dylib === undefined
-              ? null
-              : version(row.dylib.compatibilityVersion, true),
+          current_version: currentVersion,
+          compatibility_version: compatibilityVersion,
         });
       }
     }
@@ -483,18 +416,19 @@ export const projectMachoBinary = (
       fields.ntools = row.build.tools.length;
       const tools = row.build.tools.map((tool, index) => {
         const suffix = row.build!.tools.length > 1 ? ` #${index + 1}` : "";
+        const toolVersion = version(tool.version);
         fields[`tool${suffix}`] = tool.tool;
-        fields[`version${suffix}`] = version(tool.version);
+        fields[`version${suffix}`] = toolVersion;
         return {
           name: TOOL_NAMES.get(tool.tool) ?? String(tool.tool),
-          version: version(tool.version),
+          version: toolVersion,
         };
       });
       builds.push({
         platform:
           PLATFORM_NAMES.get(row.build.platform) ?? String(row.build.platform),
-        minimum_os: version(row.build.minimumOs),
-        sdk: version(row.build.sdk),
+        minimum_os: fields.minos,
+        sdk: fields.sdk,
         tools,
       });
     }
@@ -502,16 +436,15 @@ export const projectMachoBinary = (
       decoded = true;
       fields.version = version(row.legacyBuild.version);
       fields.sdk = version(row.legacyBuild.sdk);
-      const platform = ([0x24, 0x25, 0x2f, 0x30].indexOf(row.command) +
-        1) as MachoVersionMinPlatform;
+      const platform = row.legacyBuild.platform;
       const effective = legacyMachoPlatform(platform, binary.header.cpuType);
       builds.push({
         platform:
           effective === platform
             ? (["MACOSX", "IPHONEOS", "TVOS", "WATCHOS"][platform - 1] ?? null)
             : (PLATFORM_NAMES.get(effective) ?? String(effective)),
-        minimum_os: version(row.legacyBuild.version),
-        sdk: version(row.legacyBuild.sdk),
+        minimum_os: fields.version,
+        sdk: fields.sdk,
         tools: [],
       });
     }
@@ -530,6 +463,7 @@ export const projectMachoBinary = (
       decoded = true;
       const owner = textFact(row.note.owner, true, commandLimitations);
       fields.data_owner = owner.text;
+      fields.data_owner_storage_hex = owner.storageHex;
       if (owner.bytesHex !== null) fields.data_owner_bytes_hex = owner.bytesHex;
       fields.offset = rawNumber(row.note.offset, 16);
       fields.size = rawNumber(row.note.size, 16);
@@ -543,14 +477,18 @@ export const projectMachoBinary = (
       if (id.bytesHex !== null) fields.entry_id_bytes_hex = id.bytesHex;
       fields.reserved = row.fileset.reserved;
     }
-    if (!row.fullyDecoded || !decoded || !COMMAND_NAMES.has(row.command)) {
+    if (
+      !row.fullyDecoded ||
+      !decoded ||
+      machoLoadCommandName(row.command) === undefined
+    ) {
       fields.command_code = row.command;
       fields.command_offset = (binary.header.wide ? 32 : 28) + row.offset;
       fields.command_sha256 = row.rawSha256;
       commandLimitations.add(
         "Some load-command payload fields are not decoded; command codes, positions and sizes remain observed, but the payload bytes are not retained. A whole-command SHA-256 is included when it fit the read allowance.",
       );
-      if (!COMMAND_NAMES.has(row.command)) {
+      if (machoLoadCommandName(row.command) === undefined) {
         dependencyLimitations.add(
           "An unknown load command may contain dependency facts that were not decoded.",
         );
@@ -563,13 +501,13 @@ export const projectMachoBinary = (
       }
       if (kind === "LC_THREAD" || kind === "LC_UNIXTHREAD")
         entrypointLimitations.add("Thread-state entrypoints are not decoded.");
-      if (kind === "LC_LAZY_LOAD_DYLIB_INFO")
-        dependencyLimitations.add(
-          "The linkedit dependency payload is not decoded.",
-        );
       if (kind.startsWith("LC_VERSION_MIN_") || kind === "LC_BUILD_VERSION")
         buildLimitations.add(`The ${kind} payload is not decoded.`);
     }
+    if (kind === "LC_LAZY_LOAD_DYLIB_INFO")
+      dependencyLimitations.add(
+        "The linkedit dependency payload is not decoded.",
+      );
     commands.push({ index: row.index, kind, fields });
   }
   return {

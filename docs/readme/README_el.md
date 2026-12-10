@@ -1,375 +1,225 @@
 <div align="center">
 
-[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md) · **Ελληνικά** · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md)
+<img src="../assets/rea-logo.png" alt="Λογότυπο REA: Reverse Engineer Anything" width="200">
 
 # REA: Reverse Engineer Anything
 
-### Ένα MCP για αντίστροφη μηχανική δυαδικών αρχείων, εφαρμογών και της συμπεριφοράς τους κατά την εκτέλεση.
-
 **Βρήκες μια λειτουργία που σου αρέσει; Μάθε πώς λειτουργεί, μέχρι το επίπεδο του δυαδικού κώδικα.**
 
-[![Έκδοση npm](https://img.shields.io/npm/v/rea-agents?style=flat-square&color=cb3837)](https://www.npmjs.com/package/rea-agents)
-[![Κατάλογος εργαλείων MCP](https://img.shields.io/badge/MCP-tool_catalog-5c4ee5?style=flat-square)](../reference/mcp-contracts.md#generated-catalog)
-[![Απαιτήσεις Node.js](https://img.shields.io/badge/Node.js-requirements-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#τι-μπορείς-να-αναλύσεις)
-[![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
+Ρώτησε τον agent σου για μια εφαρμογή, ένα παιχνίδι ή έναν ιστότοπο. Το REA τού επιτρέπει να κοιτάξει μέσα,<br />
+να εξηγήσει πώς λειτουργεί μια δυνατότητα, να δείξει τα τεκμήρια και να φτιάξει μια εκδοχή της για το έργο σου.
+
+[![GitHub stars](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
+[![Μηνιαίες λήψεις στο npm](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
 [![Άδεια MIT](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
-[![Discord](https://img.shields.io/discord/1556595354999332884?logo=discord&logoColor=white&label=Discord&color=5865F2)](https://discord.gg/GkcryMnJDM)
+[![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
 
-<a href="https://trendshift.io/repositories/82054?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-82054" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/82054" alt="morluto%2Frea | Trendshift" width="250" height="55"/></a>
+<sub>[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md) · **Ελληνικά** · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · [বাংলা](README_bn.md)</sub>
 
-**[Ιστότοπος](https://rea.tools/) · [Οδηγοί](https://rea.tools/guides/) · [Μελέτες περίπτωσης](https://rea.tools/showcase/)**
-
-<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Έλα στην κοινότητα REA στο Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
-
-[Γρήγορη εκκίνηση](#γρήγορη-εκκίνηση) · [Πώς λειτουργεί το REA](#πώς-λειτουργεί-το-rea) · [Τι μπορείς να αναλύσεις](#τι-μπορείς-να-αναλύσεις) · [Μελέτες περίπτωσης](#μελέτες-περίπτωσης) · [Δημιουργία περιβαλλόντων RL](#build-rl-environments) · [Συχνές ερωτήσεις](#συχνές-ερωτήσεις) · [Τεκμηρίωση](#τεκμηρίωση)
-
-<code>npx rea-agents setup</code>
-
-</div>
-
-> [!IMPORTANT]
-> Κατέβασε το REA από το [morluto/rea](https://github.com/morluto/rea),
-> το [rea.tools](https://rea.tools/) ή το [πακέτο rea-agents στο npm](https://www.npmjs.com/package/rea-agents).
-> Ακολούθησε τους συνδέσμους εγκατάστασης και εκδόσεων από αυτές τις επίσημες πηγές.
-> Ένα παρόμοιο όνομα αποθετηρίου ή ένα αντιγραμμένο README δεν αποδεικνύει ότι
-> ένα αρχείο προς λήψη προέρχεται από επίσημη πηγή.
-
-<div align="center">
+<a href="https://rea.tools/el/get-started/"><img alt="Ξεκίνα" src="https://img.shields.io/badge/Get%20started-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.gg/GkcryMnJDM"><img alt="Έλα μαζί μας στο Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="Ακολούθησε το REA στο X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 <br />
 
-<img src="../assets/rea-hopper-analysis.png" alt="Το REA ξεκινά τη γέφυρα ανάλυσής του μέσα στο Hopper κατά την εξέταση ενός δυαδικού αρχείου με κώδικα μηχανής" width="1200" />
+<img src="../assets/readme/hero.jpg" alt="Ο agent σου ρωτά το REA τι κάνει το /usr/bin/true. Το REA το ανοίγει στο Hopper, βρίσκει το σημείο εισόδου στο 0x100000368 και δείχνει τις δύο εντολές: mov w0, #0x0 και ret. Το πρόγραμμα αναφέρει επιτυχία και τερματίζει." width="1000" />
 
-<br /><br />
-
-<table aria-label="Κοινότητα REA">
-<tr>
-<td align="center" width="360">
-  <a href="https://discord.gg/GkcryMnJDM">
-    <img src="../assets/discord.svg" height="42" alt="Discord" /><br />
-    <strong>Έλα στην κοινότητα αντίστροφης μηχανικής</strong>
-  </a><br />
-  <sub>Discord · Ερωτήσεις και απαντήσεις · Παρουσίαση έργων</sub>
-</td>
-</tr>
-</table>
-
-<br />
+<sub>Το REA ανοίγει ένα πραγματικό πρόγραμμα στο Hopper για έναν agent. Η απάντηση συνοδεύεται από τις εντολές στις οποίες βασίζεται.</sub>
 
 </div>
 
----
+## Τι κάνει το REA
 
-Είδες σε μια εφαρμογή μια λειτουργία που θα ήθελες στο δικό σου προϊόν; Ζήτησε από τον πράκτορά σου (agent) να τη διερευνήσει με το REA. Μπορεί να εξετάσει την εφαρμογή χωρίς τον πηγαίο κώδικά της, να εξηγήσει πώς λειτουργεί η συγκεκριμένη δυνατότητα, να παρουσιάσει τα τεκμήρια και να υλοποιήσει μια αντίστοιχη έκδοση για το έργο σου.
+Είδες σε μια εφαρμογή μια λειτουργία που θα ήθελες στο δικό σου προϊόν; Ζήτησε
+από τον agent σου να τη διερευνήσει με το REA. Μπορεί να εξετάσει την εφαρμογή
+χωρίς τον πηγαίο κώδικά της, να εξηγήσει πώς λειτουργεί η δυνατότητα, να δείξει
+τα τεκμήρια και να φτιάξει μια εκδοχή της για το έργο σου.
 
-Το REA συνδέει τον πράκτορά σου με εργαλεία εξέτασης δυαδικών αρχείων με κώδικα μηχανής, εφαρμογών JavaScript και Electron, assemblies .NET και ιστοτόπων. Μπορείς να χρησιμοποιήσεις τα ίδια εργαλεία και από το τερματικό. Η ανάλυση εκτελείται τοπικά και τα αποτελέσματα περιλαμβάνουν τα τεκμήρια και τους περιορισμούς στους οποίους βασίζεται κάθε συμπέρασμα.
+Το REA συνδέει τον agent σου με εργαλεία εξέτασης δυαδικών αρχείων με κώδικα
+μηχανής, εφαρμογών JavaScript και Electron, assemblies .NET και ιστοτόπων.
+Μπορείς να χρησιμοποιήσεις τα ίδια εργαλεία και από το τερματικό σου. Η ανάλυση
+γίνεται στον υπολογιστή σου και τα αποτελέσματα περιλαμβάνουν τα τεκμήρια και
+τους περιορισμούς πίσω από κάθε συμπέρασμα.
 
-Η διαδικασία εγκατάστασης καταχωρίζει το REA στον agent σου και εγκαθιστά τις αντίστοιχες οδηγίες εργασίας. Για ανάλυση κώδικα μηχανής μπορείς να χρησιμοποιήσεις μια υπάρχουσα εγκατάσταση του Hopper, του Ghidra, του IDA ή του Kuna. Η διαδικασία εγκατάστασης μπορεί επίσης να εγκαταστήσει το Hopper, εφόσον το εγκρίνεις. Η στατική ανάλυση JavaScript δεν χρειάζεται μηχανή ανάλυσης κώδικα μηχανής.
+## Ξεκίνα
 
-> **[Επισκέψου τον ιστότοπο του REA](https://rea.tools/)** για οδηγίες εγκατάστασης, εικονογραφημένους οδηγούς και πραγματικές μελέτες περίπτωσης.
+**[Ακολούθησε τον οδηγό εγκατάστασης στο rea.tools](https://rea.tools/el/get-started/)**.
+Σε καθοδηγεί βήμα βήμα για τον υπολογιστή και τον agent σου, και σου δίνει ένα
+μήνυμα που μπορείς να επικολλήσεις ώστε ο agent σου να εγκαταστήσει το REA για
+σένα.
 
-## Γρήγορη εκκίνηση
+Δεν έχετε χρησιμοποιήσει ποτέ βοηθό ΤΝ; Ξεκινήστε με τον [οδηγό για αρχάριους](https://rea.tools/el/guides/new-to-ai-agents/). Ο όρος σάς είναι καινούργιος; Διαβάστε [τι είναι η αντίστροφη μηχανική](https://rea.tools/el/guides/what-is-reverse-engineering/).
 
-Στο Linux, η εκκίνηση Ghidra, JADX και εργαλείων firmware και η στατική ανάλυση JavaScript/Electron απαιτούν `ps` συμβατό με procps στο `PATH` του REA για έλεγχο ιδιοκτησίας διεργασιών. Δες την προϋπόθεση Linux.
-
-### Ρύθμιση του agent σου
-
-Αφού εγκαταστήσεις το Node.js και το npm, εκτέλεσε:
+Αφού εγκαταστήσεις το [Node.js](https://rea.tools/el/get-started/#install-node),
+εκτέλεσε αυτή την εντολή από έναν έμπιστο φάκελο έξω από το έργο που θέλεις να
+αναλύσεις:
 
 ```bash
 npx rea-agents setup
 ```
 
-Επίλεξε τους agents σου, έλεγξε τις προτεινόμενες αλλαγές και ενέκρινέ τες. Η διαδικασία προσθέτει τον MCP server του REA και τις αντίστοιχες οδηγίες εργασίας, κρατώντας αντίγραφα ασφαλείας των υφιστάμενων ρυθμίσεων. Στη συνέχεια, επανεκκίνησε τον agent σου.
+Διάλεξε τον agent σου, ενέκρινε το σχέδιο εγκατάστασης και μετά επανεκκίνησε τον
+agent σου. Η εγκατάσταση κρατά πρώτα αντίγραφο ασφαλείας των υπαρχουσών ρυθμίσεών
+σου. Η ανάλυση κώδικα μηχανής μπορεί να χρησιμοποιήσει το Hopper, το Ghidra, το
+IDA ή το Kuna αν έχεις κάποιο από αυτά· η εγκατάσταση μπορεί να εγκαταστήσει το
+Hopper για σένα, αφού σε ρωτήσει. Μετά δοκίμασε
+[την πρώτη σου διερεύνηση](https://rea.tools/el/first-investigation/).
 
-Υποστηρίζονται τα Claude Code, Codex, Cursor, Gemini CLI, Grok Build και [άλλοι agents](../getting-started/installation.md#supported-agents). Για τη ρύθμιση των παρόχων ανάλυσης και τη μη αυτόματη καταχώριση MCP, δες τον οδηγό [εγκατάστασης και ρύθμισης](../getting-started/installation.md).
+Για να ενημερώσεις αργότερα, εκτέλεσε ξανά `npx rea-agents@latest setup` ή ζήτησε
+από τον agent σου να ενημερώσει το REA. Κατέβασε το REA μόνο από αυτό το
+αποθετήριο, το [rea.tools](https://rea.tools/el/) ή το
+[πακέτο rea-agents στο npm](https://www.npmjs.com/package/rea-agents).
 
-Το MCP χρησιμοποιεί συμπαγή σχήματα εισόδου από προεπιλογή. Για πλήρεις οδηγίες πεδίων και ένθετης επικύρωσης, όρισε `REA_MCP_INPUT_SCHEMA_PROFILE=full` στην καταχώριση MCP. Και τα δύο προφίλ διατηρούν όλα τα εργαλεία και την ίδια κανονική επικύρωση διακομιστή· δες τον οδηγό συμβολαίων MCP.
+Η εγκατάσταση λειτουργεί με τους [υποστηριζόμενους agents](../getting-started/installation.md#supported-agents)·
+άλλοι agents που υποστηρίζουν τοπικούς MCP servers μπορούν να χρησιμοποιήσουν τη
+[μη αυτόματη καταχώριση](../getting-started/installation.md#mcp-registry). Ο
+[οδηγός εγκατάστασης](../getting-started/installation.md) καλύπτει επίσης τις
+ενημερώσεις και την αντιμετώπιση προβλημάτων.
 
-Η εγκατάσταση καταχωρίζει απευθείας τον επιλεγμένο runtime και το αρχικό script του REA. Αν χρησιμοποιείς package runner, διατήρησε την καταχώριση cache και τον runtime· απόκτησε το πακέτο από έμπιστο κατάλογο έξω από το έργο-στόχο. Δες τον οδηγό εγκατάστασης.
+## Παραδείγματα
 
-Τα πλήρη σχήματα εξόδου ανακοινώνονται από προεπιλογή. Αν ο client περιορίζει το `tools/list`, όρισε `REA_MCP_OUTPUT_SCHEMA_PROFILE=compact` ή `off` στην καταχώριση MCP. Η επικύρωση του διακομιστή και τα δομημένα αποτελέσματα παραμένουν πλήρη. Δες το «Output schemas» στον οδηγό συμβάσεων MCP.
+Κάθε παράδειγμα ξεκινά με μία ερώτηση προς έναν agent. Διάβασε τη μελέτη
+περίπτωσης για να δεις τα τεκμήρια που επέστρεψε το REA και πώς ελέγχθηκε το
+αποτέλεσμα.
 
-### Ζήτησε από τον agent σου
+### Παιχνίδι με τον δεινόσαυρο: άλλαξε πόσο γρήγορα τρέχει
 
-```text
-Διερεύνησε πώς λειτουργεί η αναζήτηση στην εφαρμογή Notes, δείξε μου τα τεκμήρια και υλοποίησε μια παρόμοια λειτουργία για το έργο μου.
-```
+<a href="https://rea.tools/el/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Το ανακατασκευασμένο παιχνίδι με τον δεινόσαυρο στη μέση ενός άλματος, με ρυθμιστικό ταχύτητας, δίπλα στην απάντηση του agent: η ταχύτητα ξεκινά από 6 και αυξάνεται κατά 0,001 σε κάθε ενημέρωση, όσο είναι κάτω από 13." width="800" /></a>
 
-Αντικατάστησε το Notes με την εφαρμογή που θέλεις να εξετάσεις και προσδιόρισε τη λειτουργία που θέλεις να κατανοήσεις.
+Βρες τον κανόνα που κάνει το παιχνίδι να επιταχύνει και μετά φτιάξ' το ξανά με
+ρυθμιστικό ταχύτητας.
+[Παίξε το ανακατασκευασμένο παιχνίδι](https://rea.tools/el/examples/dino-lab/)
 
-### Χρήση από το τερματικό
+### Notion: ακολούθησε μια αντιγραφή από τη σελίδα μέχρι το πρόχειρο
 
-Εξέτασε τον αποσυμπιεσμένο φάκελο μιας εφαρμογής JavaScript/Electron ή ένα αρχείο ASAR:
+<a href="https://rea.tools/el/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="Η διαδρομή της ενέργειας αντιγραφής του Notion, από τη σελίδα μέσω του preload και της κύριας διεργασίας μέχρι το πρόχειρο του Electron, συνδεδεμένη μέσω του καναλιού notion:clipboard:write." width="800" /></a>
 
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
+Δες βήμα βήμα πώς η εφαρμογή υπολογιστή του Notion αντιγράφει κείμενο και HTML,
+με τον κώδικα σε κάθε βήμα.
+[Διάβασε τη μελέτη περίπτωσης](https://rea.tools/el/showcase/notion/)
 
-Το αποτέλεσμα περιλαμβάνει modules, εισαγωγές, τα όρια μεταξύ των μερών της εφαρμογής Electron και τα αντίστοιχα τεκμήρια. Αντικατάστησε τη διαδρομή με τη δική σου, για παράδειγμα `"D:/apps/example"` στα Windows.
+### Aegis: ξαναφτιάξε τους κωδικούς σύνδεσης μιας εφαρμογής Android
 
-Για να εγκαταστήσεις την εντολή `rea` για τακτική χρήση:
+<a href="https://rea.tools/el/showcase/aegis/"><img src="../assets/readme/aegis.jpg" alt="Μια επίδειξη που μετατρέπει μια ώρα του ρολογιού σε διάστημα 30 δευτερολέπτων και σε εξαψήφιο κωδικό, δίπλα στην απάντηση του agent: η εφαρμογή συνδυάζει τον αριθμό του διαστήματος με το κλειδί του λογαριασμού." width="800" /></a>
 
-```bash
-npm install --global rea-agents
-rea --help
-```
+Βρες πώς η εφαρμογή ταυτοποίησης Aegis δημιουργεί τους εξαψήφιους κωδικούς
+σύνδεσης και μετά ξαναφτιάξε τον υπολογισμό με ένα ρολόι που μπορείς να
+μετακινήσεις. [Διάβασε τη μελέτη περίπτωσης](https://rea.tools/el/showcase/aegis/)
 
-Για ανάλυση κώδικα μηχανής, ρύθμισε πρώτα έναν πάροχο ανάλυσης. Ο [οδηγός CLI και Evidence](../getting-started/cli.md) περιγράφει τις σχετικές εντολές, την επιλογή παρόχου, τα στιγμιότυπα και τη χρήση σε scripts.
+### DX-Ball: ανάκτησε τη στερεοφωνική θέση του ήχου ενός παιχνιδιού
 
-### Ενημέρωση του REA
+<a href="https://rea.tools/el/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="Ο υπολογισμός της στερεοφωνικής θέσης ήχου του DX-Ball, από τη συνάρτηση στο 0x00406400 μέχρι συντηρούμενο κώδικα C, ελεγμένο σε 3.205 αρχικές περιπτώσεις." width="800" /></a>
 
-Το REA εξελίσσεται γρήγορα και οι νέες εκδόσεις περιλαμβάνουν συχνές διορθώσεις σφαλμάτων. Διατήρησε την εγκατάστασή σου ενημερωμένη.
+Ανάκτησε πώς η θέση ενός τούβλου καθορίζει από πού ακούς το χτύπημα και έλεγξε
+τον ανακατασκευασμένο κώδικα C απέναντι στο πρωτότυπο σε 3.205 περιπτώσεις.
+[Διάβασε τη μελέτη περίπτωσης](https://rea.tools/el/showcase/dx-ball/) ·
+[Αποθετήριο ανακατασκευής](https://github.com/N0zoM1z0/dx-ball)
 
-Για CLI εγκατεστημένο με `npm install --global` ή `bun add --global`:
+### CTF: λύσε έναν έλεγχο flag
 
-```bash
-rea update
-```
+<a href="https://rea.tools/el/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="Μία από τις μάσκες του ελέγχου flag που επιλέγει μία μόνο θέση, δίπλα στην απάντηση του agent: 26 μάσκες δίνουν 26 εξισώσεις και η λύση τους δίνει το flag." width="800" /></a>
 
-Το `rea --update` είναι συνώνυμο του `rea update` με τις ίδιες καθολικές επιλογές εξόδου. Οι εντολές ενημέρωσης διατηρούν συνολικά έως 4 MiB stdout/stderr. Υπερμεγέθη μεταδεδομένα απορρίπτονται μετά την έξοδο· οι αναλυτικές εγκαταστάσεις κρατούν περιορισμένα διαγνωστικά. Η πρόοδος σέβεται την αντίθλιψη του τερματικού και περιμένει τις υποβληθείσες εγγραφές.
+Βρες τους ελέγχους στην πρόκληση masked squares του DownUnderCTF, μετάτρεψέ τους
+σε εξισώσεις και επιβεβαίωσε το flag με το αρχικό πρόγραμμα.
+[Διάβασε τη μελέτη περίπτωσης](https://rea.tools/el/showcase/ctf/)
 
-Οι ενημερώσεις καθολικής εγκατάστασης με Bun απαιτούν Bun 1.2.17 ή νεότερο. Αν χρησιμοποιείς παλαιότερη έκδοση, αναβάθμισε το Bun χειροκίνητα πριν εκτελέσεις το `rea update`.
+### TH04: ανάκτησε τους δακτυλίους βλημάτων ενός παιχνιδιού DOS
 
-Για να ανανεώσεις τις καταχωρίσεις των agents και το skill, εκτέλεσε την εντολή ρύθμισης που εμφανίζει η ενημέρωση.
+<a href="https://rea.tools/el/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="Δύο δακτύλιοι των 16 βλημάτων, ένας σταθερός και ένας που στοχεύει τον παίκτη, με απόσταση 16 μονάδων γωνίας μεταξύ τους." width="800" /></a>
 
-Αν χρησιμοποιείς `npx`, ενημέρωσε τη ρύθμιση του agent με:
+Βρες πώς το παιχνίδι PC-98 τοποθετεί σε απόσταση έναν δακτύλιο βλημάτων και τον
+στρέφει προς τον παίκτη.
+[Διάβασε τη μελέτη περίπτωσης](https://rea.tools/el/showcase/th04/) ·
+[Αποθετήριο ανακατασκευής](https://github.com/N0zoM1z0/th04)
 
-```bash
-npx rea-agents@latest setup
-```
+[Δείτε όλες τις μελέτες περίπτωσης](https://rea.tools/el/showcase/)
 
-Έλεγξε τις αλλαγές και επανεκκίνησε τον agent σου. Για μεμονωμένες εντολές CLI, χρησιμοποίησε `npx rea-agents@latest` και στη συνέχεια την εντολή που θέλεις. Με Bun, χρησιμοποίησε `bunx rea-agents@latest` αντί για `npx rea-agents@latest`.
+Χρησιμοποίησες το REA σε κάτι ενδιαφέρον; Μοιράσου το σε ένα
+[issue](https://github.com/morluto/rea/issues) ή ένα
+[pull request](https://github.com/morluto/rea/pulls) με τον στόχο, την ερώτησή
+σου και τι ανακάλυψες.
 
 ## Πώς λειτουργεί το REA
 
-Ο agent σου καλεί το REA μέσω MCP για να εξετάσει τον στόχο και να ακολουθήσει τον σχετικό κώδικα. Το REA επιστρέφει ευρήματα μαζί με τα τεκμήριά τους. Ο agent τα χρησιμοποιεί για να θέσει πρόσθετες ερωτήσεις, να εξηγήσει τη συμπεριφορά ή να γράψει και να δοκιμάσει μια υλοποίηση. Οι εντολές CLI χρησιμοποιούν τις ίδιες ροές εργασίας.
+1. **Ρωτάς** τον agent σου για μια εφαρμογή, ένα παιχνίδι ή έναν ιστότοπο στον
+   υπολογιστή σου.
+2. **Το REA κοιτάζει μέσα** για λογαριασμό του agent σου, με εργαλεία όπως το
+   Hopper, το Ghidra ή το IDA, και βρίσκει τον κώδικα πίσω από τη λειτουργία.
+3. **Ο agent σου διαβάζει τα τεκμήρια**: τον κώδικα, πού χρησιμοποιείται και τι
+   παραμένει άγνωστο. Μπορεί να κάνει στο REA συμπληρωματικές ερωτήσεις.
+4. **Ο agent σου αξιοποιεί όσα έμαθε** για να εξηγήσει τη λειτουργία ή για να
+   φτιάξει και να δοκιμάσει μια εκδοχή της για το έργο σου.
 
-![Ροή διερεύνησης του REA: ο agent σου θέτει ένα ερώτημα για έναν τοπικό στόχο, το REA τον εξετάζει και ακολουθεί τον κώδικά του με εργαλεία ανάλυσης, και ο agent χρησιμοποιεί τον κώδικα, τις αναφορές και τα άγνωστα στοιχεία που επιστρέφονται για να εξηγήσει, να υλοποιήσει και να δοκιμάσει.](../../website/public/assets/figures/rea-investigation-flow.svg)
-
-[Άνοιγμα του διαγράμματος σε πλήρες μέγεθος](../../website/public/assets/figures/rea-investigation-flow.svg).
+Οι agents συνδέονται με το REA μέσω MCP, και το εργαλείο γραμμής εντολών εκτελεί
+τα ίδια βήματα.
 
 <a id="current-status"></a>
 
 ## Τι μπορείς να αναλύσεις
 
-Το REA απαιτεί Node.js 22.x (>=22.23.4), 24.x (>=24.22.1) ή 26+ (>=26.12.1), καθώς και npm. Τα πρόσθετα εργαλεία και τα υποστηριζόμενα συστήματα εξαρτώνται από τον στόχο:
-
-| Στόχος                                 | Τι επιστρέφει το REA                                                                                                        | Απαιτήσεις και οδηγός                                                                                                                                         |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Δυαδικά αρχεία με κώδικα μηχανής       | Ψευδοκώδικα, κώδικα assembly, συμβολοσειρές, σύμβολα, κλήσεις και αναφορές                                                  | Hopper, Ghidra, IDA ή Kuna· [ανάλυση κώδικα μηχανής](../guides/native/native-investigation.md)                                                                |
-| Δομή ELF χωρίς εκτέλεση                | Ενότητες, τμήματα, αρχικά σύμβολα/εγγραφές μετεγκατάστασης και ενδείξεις πιθανών μέτρων προστασίας από στατική ανάλυση      | pwntools που παρέχει ο χρήστης σε Linux x64· [διαγνωστικά δυαδικών αρχείων](../guides/native/binary-diagnostics.md)                                           |
-| Δυαδικά αρχεία Go                      | Ενσωματωμένη έκδοση μεταγλωττιστή, modules, αντικαταστάσεις και ρυθμίσεις μεταγλώττισης                                     | Ενσωματωμένη στατική εξέταση ELF/PE/thin Mach-O· δεν απαιτείται εγκατάσταση του Go                                                                            |
-| Δυαδικά αρχεία Rust                    | Ενσωματωμένα ονόματα, εκδόσεις, πηγές και σχέσεις εξάρτησης των crates από το cargo-auditable                               | Ενσωματωμένη στατική εξέταση ELF/PE/thin Mach-O· [δυαδικά αρχεία Rust](../rust-binaries.md)                                                                   |
-| PE certificates                        | Authenticode WIN_CERTIFICATE entries and PKCS#7 signer/X.509 identity fields                                                | Built-in static PE inspection; [PE certificates](../pe-certificates.md)                                                                                       |
-| PE imports                             | Import and delay-load DLL names, ordinals, IAT RVAs and pefile import hash                                                  | Built-in static PE inspection; [PE imports](../pe-imports.md)                                                                                                 |
-| Windows shortcuts                      | Shell Link target, arguments, working dir, ExtraData and Tracker droid facts                                                | Built-in static LNK inspection; [Windows shortcuts](../guides/native/windows-shortcut.md)                                                                     |
-| ELF notes                              | PT_NOTE/SHT_NOTE owners, types, GNU build-id and ABI-tag fields                                                             | Built-in static ELF inspection; [ELF notes](../elf-notes.md)                                                                                                  |
-| Binary hardening                       | PIE, NX, RELRO, CFG and related header flags for ELF, PE and Mach-O                                                         | Built-in static header inspection; [binary hardening](../binary-hardening.md)                                                                                 |
-| Apple IPS crashes                      | .ips metadata, threads, images, registers and crash classes                                                                 | Built-in static JSON inspection; [Apple IPS](../apple-ips.md)                                                                                                 |
-| Linux kernel modules                   | .modinfo keys, __versions CRCs, this_module presence, and signature trailer                                                 | Built-in static ELF inspection; [kernel modules](../kernel-modules.md)                                                                                        |
-| Erlang BEAM                            | IFF chunks, atoms, exports, and tables                                                                                      | Built-in static BEAM inspection; [Erlang BEAM](../erlang-beam.md)                                                                                             |
-| Αρχείο WASM                            | Έλεγχο εγκυρότητας, ενότητες, ακριβείς μορφές εισαγωγών/εξαγωγών σε WAT και αποκωδικοποιημένο WAT                           | WABT 1.0.42 που παρέχει ο χρήστης· `inspect_wasm_artifact`                                                                                                    |
-| Bytecode EVM                           | Selectors επιλογής συνάρτησης, μετατοπίσεις σε bytes, εκτιμώμενα ορίσματα και δυνατότητα μεταβολής της κατάστασης           | Τοπική είσοδος σε ακατέργαστα bytes ή δεκαεξαδική μορφή σε Linux x64· [οδηγός EVM χωρίς εκτέλεση](../guides/evm/evm-bytecode.md)                              |
-| Βάσεις δεδομένων SQLite                | Πίνακες, στήλες, ευρετήρια, όψεις, triggers και επιλεγμένες γραμμές κανονικών πινάκων                                       | Τοπικό στιγμιότυπο βάσης δεδομένων/WAL· Node.js 24.x >=24.15 ή 26+ με εγγενή όρια SQLite                                                                      |
-| Καταγεγραμμένες καταρρεύσεις στο Linux | Ακατέργαστες εγγραφές notes, καταχωρητές/σήματα κάθε καταγεγραμμένου νήματος και προαιρετικές πιθανές αντιστοιχίσεις μνήμης | pwntools που παρέχει ο χρήστης σε Linux x64· προαιρετικά GDB/pwndbg· [καταγεγραμμένες καταρρεύσεις](../guides/native/recorded-crashes.md)                     |
-| Εγκαταστάσεις επιφάνειας εργασίας      | Υποψήφια περιβάλλοντα εκτέλεσης, αρχεία τεκμηρίωσης, στοιχεία και επόμενα βήματα                                            | Περιορισμένη επιθεώρηση καταλόγων και κεφαλίδων；[Εφαρμογές επιφάνειας εργασίας](../desktop-applications.md)                                                  |
-| JavaScript / Electron                  | Modules, εισαγωγές, source maps, διαδρομές, IPC και σχέσεις με πρόσθετα κώδικα μηχανής                                      | Node.js και npm· [ανάλυση εφαρμογών](../guides/javascript/javascript-application-workflows.md); Linux: procps `ps`                                            |
-| Ιστότοποι                              | Δομή σελίδων, scripts, παρατηρήσεις δικτύου και ζητούμενα στιγμιότυπα οθόνης                                                | Πρόγραμμα περιήγησης της οικογένειας Chrome· [ανάλυση μέσω προγράμματος περιήγησης](../guides/web/browser-observation.md)                                     |
-| Αποθηκευμένες καταγραφές δικτύου       | Αιτήματα, αποκρίσεις, διαθέσιμα δεδομένα φορτίου και θέσεις στην πηγή                                                       | HAR ή SAZ του Fiddler Everywhere· mitmdump σε Linux για την εγγενή μορφή mitmproxy· [οδηγός καταγραφών](../guides/web/web-network-captures.md)                |
-| Assemblies .NET                        | Μεταδεδομένα, εντολές CIL, δηλωμένες εξαρτήσεις από κώδικα μηχανής και συγκρίσεις builds                                    | Καμία πρόσθετη απαίτηση (μόνο στατική ανάλυση)· [οδηγός διαχειριζόμενου κώδικα](../guides/managed/managed-code-analysis.md)                                   |
-| PyInstaller                            | CArchive, PYZ, Python bytecode                                                                                              | Static inspection; [Python packaged applications](../python-packaged-applications.md)                                                                         |
-| Deno compile binaries                  | Virtual files, entry point, recorded options, npm snapshot length                                                           | Static inspection; [Deno compile executables](../deno-standalone.md)                                                                                          |
-| APK Android                            | Δηλώσεις manifest, κλάσεις, απομεταγλωττισμένες μέθοδοι και αναφορές                                                        | JADX χωρίς γραφικό περιβάλλον και πλήρες JDK σε Linux/macOS/Windows x64· [οδηγός Android](../guides/android/android-analysis.md)                              |
-| Συσκευές Android                       | Συσκευές, πακέτα, διεργασίες, logs, dumps, στιγμιότυπα οθόνης και μεταφορές APK/αρχείων                                     | adb που παρέχει ο χρήστης (εξομοιωτής ή φυσική συσκευή)· [οδηγός ADB](../guides/android/adb-device-analysis.md)                                               |
-| Έργα JEB                               | Μονάδες έργου από τη μηχανή ανάλυσης, ψηφιακά αποτυπώματα αρχείων και ψευδοκώδικα τύπων/μεθόδων                             | Client JEB που έχει ξεκινήσει ο χρήστης και παρέχει MCP, επιλεγμένος μέσω REA_JEB_MCP_URL· [οδηγός JEB](../providers/jeb-analysis.md)                         |
-| Πόροι Android                          | Αποκωδικοποιημένο manifest, πίνακες συμβολοσειρών, τοπικές ρυθμίσεις και στοιχεία έκδοσης                                   | Launcher του Apktool που παρέχει ο χρήστης· [οδηγός πόρων](../guides/android/apktool-resource-analysis.md)                                                    |
-| Εφαρμογές Flutter                      | Hash του στιγμιότυπου Dart, ψηφιακά αποτυπώματα βιβλιοθηκών ανά ABI και στοιχεία προέλευσης του build της μηχανής           | Καμία πρόσθετη απαίτηση (στατική ανάλυση APK)· [οδηγός Flutter](../guides/android/flutter-analysis.md)                                                        |
-| Firmware                               | Περιοχές, αποτελέσματα εξαγωγής και παραπομπές για ανάλυση κώδικα μηχανής                                                   | Binwalk / Unblob σε Linux· [οδηγός firmware](../guides/firmware/firmware-analysis.md)                                                                         |
-| Καταγεγραμμένα πακέτα                  | Επιλεγμένα πεδία, επαναλαμβανόμενες τιμές, φίλτρα και κανόνες decode-as                                                     | Linux: TShark 4.x + prlimit· [οδηγός καταγραφών](../guides/data/packet-captures.md)                                                                           |
-| Σύνοψη πακέτων                         | Τερματικά σημεία, DNS, TLS SNI, κατανομή πρωτοκόλλων και αιτήματα HTTP                                                      | tshark και capinfos που παρέχει ο χρήστης (επαληθευμένα σε Linux)· [οδηγός pcap](../guides/data/pcap-analysis.md)                                             |
-| Καταγεγραμμένα λογικά σήματα           | Σχολιασμούς αποκωδικοποιητή, εύρη δειγμάτων και διαγνωστικά                                                                 | Linux: sigrok-cli 0.7.2 + prlimit· [καταγραφές σημάτων](../guides/signals/signal-recordings.md)                                                               |
-| Πακέτα και πόροι                       | Καταλόγους αρχείων, ψηφιακά αποτυπώματα, plists, δομή bundles της Apple και εξαγόμενους πόρους                              | [Οδηγός αρχείων και JavaScript](../guides/javascript/javascript-artifact-reconstruction.md), [εφαρμογές Apple](../guides/apple/apple-application-analysis.md) |
-| Συμπεριφορά διεργασιών                 | Έξοδο τερματικού, αλληλεπιδράσεις, παρατηρήσεις τερματισμού και συστήματος αρχείων, καθώς και συγκρίσεις εκτελέσεων         | Linux/macOS με εγγενές PTY· [καταγραφή διεργασιών](../guides/runtime/process-capture.md)                                                                      |
-| Αντικείμενα κώδικα GPU                 | Στόχοι CUDA/HIP, παράμετροι και πόροι επιλεγμένων kernels, διατηρημένο κείμενο PTX                                          | Ενσωματωμένη στατική επιθεώρηση ELF/PE/fatbin/CUBIN/PTX; [GPU](../gpu-code-objects.md)                                                                        |
-| Αρχεία μοντέλων                        | Μεταδεδομένα GGUF / safetensors, δηλώσεις tensors και παράγωγα σύνολα                                                       | Επιθεώρηση κεφαλίδων· προαιρετικό hash ολόκληρου αρχείου; [GGUF / safetensors](../model-artifacts.md)                                                         |
-| Μεταδεδομένα IL2CPP                    | Εικόνες assemblies Unity global-metadata.dat, ονόματα τύπων/μεθόδων και εύρη δεικτών                                        | Στατική αποκωδικοποίηση εκδόσεων 24, 27, 29, 31, 39· χωρίς Unity                                                                                              |
-| Godot PCK                              | Απογραφή και εξαγωγή αρχείου, αρχικές κεφαλίδες/κατάλογοι και ταυτότητες επιλεγμένου περιεχομένου                           | Στατικές μορφές 2, 3, 4· χωρίς Godot                                                                                                                          |
-| Υπογραφές APK                          | Υπογράφοντες v1/v2/v3/v3.1, αποτυπώματα πιστοποιητικών, εναλλαγή κλειδιών και εσωτερική συνέπεια digests                    | Ενσωματωμένη στατική επιθεώρηση; `inspect_apk_signature`                                                                                                      |
-
-Για εξέταση δυαδικών αρχείων με κώδικα μηχανής χωρίς εκτέλεση, το REA υποστηρίζει
-επίσης GNU objdump και Rizin που παρέχει ο χρήστης. Δες τον
-[οδηγό εργαλείων αντίστροφης μηχανικής](../reverse-engineering-tools.md)
-για τη ρύθμιση των παρόχων, τις εντολές CLI και τους περιορισμούς των Evidence.
-Το REA δεν εγκαθιστά ούτε ενημερώνει κανέναν από τους δύο παρόχους.
-
-Η στατική εξέταση JavaScript και .NET διαβάζει τα αρχεία που παρέχονται χωρίς να εκτελεί την εφαρμογή. Η καταγραφή κατά την εκτέλεση εκτελεί τον επιλεγμένο στόχο ή αλληλεπιδρά μαζί του με τα δικαιώματα του χρήστη σου. Κάθε σχετικός οδηγός περιγράφει τις επιπτώσεις της.
+Το REA καλύπτει δυαδικά αρχεία με κώδικα μηχανής, εφαρμογές JavaScript και
+Electron, ιστοτόπους, assemblies .NET, εφαρμογές Android, firmware, καθώς και
+καταγεγραμμένη δραστηριότητα εκτέλεσης και δικτύου. Δες τους
+[υποστηριζόμενους στόχους και τις απαιτήσεις](../reference/supported-targets.md)
+και τους [οδηγούς](https://rea.tools/el/guides/).
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-Οι μορφές κώδικα μηχανής και τα υποστηριζόμενα συστήματα διαφέρουν ανά πάροχο ανάλυσης. Δες τη [ρύθμιση Hopper και Ghidra](../getting-started/installation.md#hopper), τον [οδηγό IDA](../providers/ida-provider.md) (που περιλαμβάνει προαιρετική γέφυρα MCP για κώδικα μηχανής), [Kuna](../kuna-provider.md) και την [πειραματική υποστήριξη Ghidra στα Windows](../providers/windows-ghidra-p0.md). Το Ghidra υποστηρίζει επίσης [ανάλυση DOS 16 bit](../providers/ghidra-dos.md). Για μεγάλα δυαδικά αρχεία, αύξησε το χρονικό όριο εκκίνησης του παρόχου με `REA_GHIDRA_STARTUP_TIMEOUT_MS` ή `REA_HOPPER_STARTUP_TIMEOUT_MS`. Για την επιλογή παρόχου, δες τον [οδηγό CLI](../getting-started/cli.md#choose-a-provider). Έλεγξε τη [διαθεσιμότητα ανά έκδοση](../getting-started/installation.md#released-package-and-main) για λειτουργίες που προστέθηκαν μετά την τελευταία έκδοση στο npm.
+Για αποσυμπίληση κώδικα μηχανής, διάλεξε έναν πάροχο που υποστηρίζει τη μορφή
+του στόχου σου και το λειτουργικό σύστημα του υπολογιστή σου. Δες την
+[επιλογή παρόχου εις βάθος ανάλυσης](../reference/supported-targets.md#choosing-a-deep-analysis-provider). Χρησιμοποιείτε ήδη Ghidra ή IDA; Δείτε [Ghidra ή IDA με βοηθό ΤΝ](https://rea.tools/el/guides/ghidra-ida-ai-agent/).
 
-## Μελέτες περίπτωσης
+## Επίσης περιλαμβάνονται
 
-<a href="https://rea.tools/showcase/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/rea-showcases-dark.svg" />
-    <img alt="Εικονογραφήσεις των μελετών περίπτωσης για τη στερεοφωνική τοποθέτηση ήχου στο DX-Ball, τη γέφυρα προχείρου του Notion και τον δακτύλιο βλημάτων του TH04" src="../assets/rea-showcases.svg" />
-  </picture>
-</a>
+- **Ένα εργαλείο γραμμής εντολών.** Εκτέλεσε την ίδια ανάλυση από το τερματικό
+  σου, για παράδειγμα
+  `npx -y rea-agents@latest analyze-javascript-application /path/to/app --json`.
+  Δες τον [οδηγό CLI και Evidence](../getting-started/cli.md).
+- **Περιβάλλοντα εξάσκησης για agents.** Φτιάξε ένα τοπικό αντίγραφο μιας
+  καταγεγραμμένης συνεδρίας ιστού ή μιας εφαρμογής επιφάνειας εργασίας Linux,
+  ώστε ένας agent να εξασκηθεί σε μια εργασία και να ελέγξει το αποτέλεσμά του.
+  Δες το [Δημιουργία περιβάλλοντος RL](https://rea.tools/el/guides/rl-environments/).
 
-### DX-Ball: ανακατασκευή υπολογισμού στερεοφωνικής τοποθέτησης ήχου
+## Ερωτήσεις
 
-Ακολούθησε μια κλήση ήχου μέχρι τη βοηθητική συνάρτηση που μετατρέπει τη θέση σε στερεοφωνική τοποθέτηση, εξέτασε τις εντολές και μετέτρεψε τον ελλιπή ψευδοκώδικα σε C. Η ανακατασκευή περνά 3.205 δοκιμές με τον αρχικό κώδικα x86 και αναπαράγει και τα 63 bytes της μεταγλωττισμένης συνάρτησης.
-
-[Διάβασε τη μελέτη περίπτωσης](https://rea.tools/showcase/dx-ball/) · [Αποθετήριο ανακατασκευής](https://github.com/N0zoM1z0/dx-ball)
-
-### Notion: ιχνηλάτηση της γέφυρας προχείρου στο Electron
-
-Βρες το API προχείρου του renderer, ακολούθησέ το μέσω του preload και του IPC μέχρι την κύρια διεργασία και εξέτασε τη μορφή εμπλουτισμένου περιεχομένου του προχείρου.
-
-[Διάβασε τη μελέτη περίπτωσης](https://rea.tools/showcase/notion/)
-
-### TH04: ανάκτηση υπολογισμού δακτυλίου βλημάτων σε DOS
-
-Εξέτασε τις εντολές 16 bit του αρχικού παιχνιδιού για PC-98, ανέκτησε τους υπολογισμούς σταθερών γωνιών και γωνιών στόχευσης και σύγκρινε τον ανακατασκευασμένο κώδικα C++ με την έξοδο του μεταγλωττιστή της εποχής.
-
-[Διάβασε τη μελέτη περίπτωσης](https://rea.tools/showcase/th04/) · [Αποθετήριο ανακατασκευής](https://github.com/N0zoM1z0/th04)
-
-### Δημιουργία περιβαλλόντων RL με το REA
-
-Καταγράψτε μια συνεδρία εφαρμογής ιστού, μετατρέψτε το API της σε εργαλεία και εξαγάγετε ένα περιβάλλον για πράκτορα AI. Εκτελέστε το με το AgentEnv και προσθέστε εργασίες και ελέγχους ανταμοιβής για εκπαίδευση RL ή αξιολόγηση.
-
-[Οδηγός δημιουργίας περιβάλλοντος](https://rea.tools/guides/rl-environments/) ·
-[Δείτε το demo στο X](https://x.com/reatools/status/2112574822584918075?s=20)
-
-Αν χρησιμοποίησες το REA για κάτι ενδιαφέρον, θα θέλαμε να το δούμε. Μοιράσου τη μελέτη σου σε ένα [issue](https://github.com/morluto/rea/issues) ή [pull request](https://github.com/morluto/rea/pulls), αναφέροντας τον στόχο, το ερώτημά σου, πώς βοήθησε το REA και τι ανακάλυψες.
-
-<a id="build-rl-environments"></a>
-
-## Δημιουργία περιβαλλόντων RL
-
-Δημιουργήστε ένα τοπικό περιβάλλον όπου ένας πράκτορας AI εξασκείται σε εργασίες όπως η εύρεση ενός issue ή η δημιουργία φακέλου, χωρίς να εκτελείται η αρχική εφαρμογή. Χρησιμοποιήστε το για ενισχυτική μάθηση (RL) ή για να ελέγξετε πόσο καλά ολοκληρώνει εργασίες ο πράκτορας.
-
-Το REA μετατρέπει καταγεγραμμένα αιτήματα και απαντήσεις API σε εργαλεία που μπορεί να καλεί ο πράκτορας. Το περιβάλλον χρησιμοποιεί τα καταγεγραμμένα δεδομένα και υποστηρίζει αλλαγές μόνο όταν η καταγραφή επιβεβαιώνει τα αποτελέσματά τους.
-
-Ρυθμίστε το REA στον πράκτορά σας και προσαρμόστε το URL και τις εργασίες φακέλων του παραδείγματος:
-
-```text
-Χρησιμοποίησε το REA για να δημιουργήσεις περιβάλλον RL από τη δοκιμαστική εφαρμογή μου:
-http://127.0.0.1:3000
-Κάλυψε προβολή, δημιουργία, μετονομασία και διαγραφή φακέλων. Μπορείς να δημιουργείς
-και να αφαιρείς δοκιμαστικούς φακέλους, αλλά μην αλλάξεις τα υπάρχοντα δεδομένα.
-Αποθήκευσέ το σε φάκελο my-env, έλεγξε τις διαθέσιμες λειτουργίες και πες μου πώς εκτελείται.
-```
-
-<details>
-<summary>Χρήση της γραμμής εντολών</summary>
-
-Χρησιμοποιήστε αυτές τις εντολές αν έχετε ήδη αρχείο με τα καταγεγραμμένα αιτήματα και τις απαντήσεις της εφαρμογής στο πρόγραμμα περιήγησης. Η εκτέλεση χρειάζεται επίσης AgentEnv και Docker.
-
-```sh
-rea environment-build ./session.har ./my-env --name my-env --json
-agent-env run ./my-env
-```
-
-</details>
-
-Το REA εξάγει ένα εκτελέσιμο περιβάλλον με μια βασική δοκιμή εκκίνησης και απόκρισης. Συνδέστε το στο πλαίσιο RL για να ορίσετε στόχους, να προσθέσετε ελέγχους ανταμοιβής και να εκτελέσετε εκπαίδευση.
-
-[Οδηγός δημιουργίας περιβάλλοντος](https://rea.tools/guides/rl-environments/) ·
-[Αναφορά περιβαλλόντων](../agent-environments.md) ·
-[Δείτε το demo στο X](https://x.com/reatools/status/2112574822584918075?s=20)
-
-### Περιβάλλοντα εφαρμογών επιφάνειας εργασίας
-
-Το REA μπορεί επίσης να δημιουργήσει περιβάλλον για μια εφαρμογή επιφάνειας εργασίας Linux, την οποία ο πράκτορας χρησιμοποιεί μέσω στιγμιότυπων οθόνης, ποντικιού και πληκτρολογίου. Από ένα αίτημα μίας γραμμής, όπως «Φτιάξε μου ένα περιβάλλον Gnote όπου ο πράκτορας προσθέτει ελαιόλαδο στη σημείωση με τη λίστα αγορών», ο πράκτοράς σας εγκαθιστά την εφαρμογή σε έναν τοπικό υπολογιστή κατασκευής, γράφει την εργασία, εξάγει το περιβάλλον και ελέγχει την εργασία σε έναν νέο υπολογιστή. Ο υπολογιστής που το κατασκευάζει χρειάζεται Linux σε amd64 ή arm64, Docker και την έκδοση του πλαισίου agentenv που ορίζει ο οδηγός.
-
-[Ρύθμιση περιβαλλόντων εφαρμογών επιφάνειας εργασίας](../desktop-build-computer.md)
-
-## Συχνές ερωτήσεις
-
-<details>
-<summary><strong>Ποιοι agents μπορούν να χρησιμοποιήσουν το REA;</strong></summary>
-
-Κάθε agent που υποστηρίζει τοπικούς MCP servers. Η διαδικασία εγκατάστασης ρυθμίζει τους [υποστηριζόμενους agents](../getting-started/installation.md#supported-agents). Οι υπόλοιποι clients μπορούν να χρησιμοποιήσουν τη [μη αυτόματη καταχώριση MCP](../getting-started/installation.md#mcp-registry).
-
-</details>
-
-<details>
-<summary><strong>Χρειάζομαι Hopper, Ghidra, IDA ή Kuna;</strong></summary>
-
-Η εις βάθος ανάλυση κώδικα μηχανής χρησιμοποιεί ένα από αυτά. Η στατική εξέταση JavaScript και .NET λειτουργεί χωρίς μηχανή ανάλυσης κώδικα μηχανής. Η διαδικασία εγκατάστασης μπορεί να εγκαταστήσει το Hopper μετά την έγκρισή σου· το Ghidra, το IDA και το Kuna χρησιμοποιούν τις υπάρχουσες εγκαταστάσεις σου. Δες τη [ρύθμιση παρόχων ανάλυσης](../getting-started/installation.md#hopper).
-
-</details>
-
-<details>
-<summary><strong>Πρέπει να ξεκινήσω πρώτα το Hopper;</strong></summary>
-
-Το REA ξεκινά το Hopper όταν το χρειάζεται κάποια λειτουργία. Στο macOS, κατά την πρώτη εκκίνηση μπορεί να εμφανιστεί παράθυρο που ζητά να επιλέξεις τη δοκιμαστική λειτουργία ή να ενεργοποιήσεις την άδειά σου. Ολοκλήρωσε αυτό το βήμα στην ίδια συνεδρία χρήστη πριν από την πρώτη λειτουργία CLI/MCP ή εργασία χωρίς επίβλεψη. Άνοιξε το Hopper χειροκίνητα αν χρειαστεί. Δες την [εκκίνηση και αντιμετώπιση προβλημάτων του Hopper](../getting-started/installation.md#launcher-paths-and-troubleshooting).
-
-</details>
-
-<details>
-<summary><strong>Τι προσφέρει η εγκατάσταση του skill από το skills.sh;</strong></summary>
-
-Το skill παρέχει οδηγίες διερεύνησης για τον agent σου. Χρησιμοποίησε `npx rea-agents setup` για να καταχωρίσεις τον MCP server του REA και να εγκαταστήσεις τις αντίστοιχες οδηγίες. Στη συνέχεια, επανεκκίνησε τον agent σου. Δες την [εγκατάσταση μόνο του skill](../getting-started/installation.md#skill-only-installation).
-
-</details>
-
-<details>
-<summary><strong>Τι κώδικα επιστρέφει το REA;</strong></summary>
-
-Η ανάλυση κώδικα μηχανής επιστρέφει ψευδοκώδικα και assembly. Η ανάλυση JavaScript/Electron ανακτά modules και τις σχέσεις τους. Ο agent σου χρησιμοποιεί αυτά τα ευρήματα για να γράψει και να δοκιμάσει μια υλοποίηση. Οι [μελέτες περίπτωσης](#μελέτες-περίπτωσης) παρουσιάζουν ολοκληρωμένα παραδείγματα.
-
-</details>
-
-<details>
-<summary><strong>Το REA ανεβάζει την εφαρμογή μου στο διαδίκτυο;</strong></summary>
-
-Το REA αναλύει τους στόχους τοπικά. Ο agent σου λαμβάνει τα αποτελέσματα των εργαλείων και ο πάροχος του μοντέλου του έχει τη δική του πολιτική δεδομένων.
-
-</details>
-
-<details>
-<summary><strong>Τι να κάνω αν συναντήσω κάποιο σφάλμα;</strong></summary>
-
-Κάνε πρώτα ενημέρωση· μια πρόσφατη έκδοση μπορεί να το έχει ήδη διορθώσει.
-
-Για CLI εγκατεστημένο με `npm install --global` ή `bun add --global`:
-
-```bash
-rea update
-```
-
-Για ρύθμιση agent μέσω `npx`:
-
-```bash
-npx rea-agents@latest setup
-```
-
-Αν χρησιμοποιείς agent, ολοκλήρωσε την [ανανέωση της ρύθμισης](#ενημέρωση-του-rea) και επανεκκίνησέ τον. Δοκίμασε ξανά την ίδια εργασία. Αν το πρόβλημα παραμένει, [άνοιξε ένα issue](https://github.com/morluto/rea/issues) με την έκδοση του REA, τον τύπο του στόχου, τα βήματα αναπαραγωγής και την έξοδο του σφάλματος.
-
-</details>
+Αναρωτιέσαι αν χρειάζεσαι το Hopper, αν η εφαρμογή σου ανεβαίνει κάπου ή τι να
+κάνεις όταν κάτι χαλάσει; Οι [Συχνές ερωτήσεις](https://rea.tools/el/faq/) έχουν
+απαντήσεις, και είσαι πάντα ευπρόσδεκτος να ρωτήσεις στο
+[Discord](https://discord.gg/GkcryMnJDM).
 
 ## Τεκμηρίωση
 
-Ξεκίνα από τους [οδηγούς με ολοκληρωμένα παραδείγματα](https://rea.tools/guides/) στον ιστότοπο. Για τις ακριβείς επιλογές, τις προϋποθέσεις και τις προδιαγραφές των αποτελεσμάτων:
+Ξεκίνα από τους [οδηγούς με ολοκληρωμένα παραδείγματα](https://rea.tools/el/guides/)
+στον ιστότοπο. Για τις ακριβείς επιλογές, τις προϋποθέσεις και τις προδιαγραφές
+των αποτελεσμάτων:
 
 - [Εγκατάσταση και ρύθμιση](../getting-started/installation.md): καταχώριση agents, ρύθμιση παρόχων ανάλυσης, ενημερώσεις και απεγκατάσταση.
 - [Έλεγχος ετοιμότητας και αντιμετώπιση προβλημάτων](../getting-started/installation.md#check-readiness-for-your-task): διάγνωση ενός agent ή μιας μηχανής ανάλυσης.
 - [CLI και Evidence](../getting-started/cli.md): εντολές, επιλογή παρόχου, στιγμιότυπα, εισαγωγή/εξαγωγή και κωδικοί εξόδου.
 - [Προδιαγραφές MCP](../reference/mcp-contracts.md) και [prompts για agents](../getting-started/mcp-prompts.md): αποτελέσματα εργαλείων, συνεδρίες και καθοδηγούμενες διερευνήσεις.
 - [Κατάλογος εργαλείων](../reference/mcp-contracts.md#generated-catalog): αυτόματα παραγόμενος κατάλογος εργαλείων, παρόχων και εντολών CLI.
-- [Οδικός χάρτης](../development/roadmap.md): προγραμματισμένες εργασίες και παρακολούθηση της ανάπτυξης δυνατοτήτων.
 
 Ανάφερε ευπάθειες ακολουθώντας το [SECURITY.md](../../SECURITY.md).
 
-## Ιστορικό αστεριών
+## Κοινότητα
 
-🎉 **400.000 αστέρια στο GitHub — σας ευχαριστούμε!**
+- **[Discord](https://discord.gg/GkcryMnJDM)**: κάνε ερωτήσεις και μοιράσου τι διερευνάς.
+- **[X (@reatools)](https://x.com/reatools)**: νέες εκδόσεις και νέα παραδείγματα.
+- **[GitHub issues](https://github.com/morluto/rea/issues)**: ανάφερε ένα σφάλμα ή ζήτησε μια λειτουργία ή υποστήριξη για μια μορφή αρχείου.
 
-Ευχαριστούμε όλους όσοι χρησιμοποιούν το REA, αναφέρουν σφάλματα, ζητούν νέες λειτουργίες, δοκιμάζουν builds και συνεισφέρουν διορθώσεις.
+## Συνεισφορά
+
+Θα χαρούμε να βοηθήσεις στο REA! [Άνοιξε ένα issue](https://github.com/morluto/rea/issues)
+για να αναφέρεις ένα σφάλμα ή να προτείνεις μια λειτουργία, ή
+[στείλε ένα pull request](https://github.com/morluto/rea/pulls) για να
+βελτιώσεις τον κώδικα ή την τεκμηρίωση. Δες το [CONTRIBUTING.md](../../CONTRIBUTING.md)
+για τη ρύθμιση του περιβάλλοντος ανάπτυξης και τους ελέγχους, και τον
+[οδηγό δοκιμών](../development/testing.md) για τις διαδικασίες επαλήθευσης.
+
+Ευχαριστούμε όλους όσοι χρησιμοποιούν το REA, αναφέρουν σφάλματα, δοκιμάζουν
+builds και συνεισφέρουν διορθώσεις.
+
+<a href="https://rea.tools/el/contributors/">
+  <img src="../../website/public/contributors/avatars.png" alt="Όσοι συνεισφέρουν στο REA" />
+</a>
 
 <a href="https://www.star-history.com/?repos=morluto%2Frea&amp;type=date">
   <picture>
@@ -383,20 +233,30 @@ npx rea-agents@latest setup
 
 Δες το [DISCLAIMER.md](../../DISCLAIMER.md) για οδηγίες υπεύθυνης χρήσης.
 
-Η θέση του έργου σχετικά με την παράνομη ή μη εξουσιοδοτημένη χρήση ισχύει για όλες τις εκδόσεις του REA, τα κανάλια διανομής και τις πλατφόρμες. Κάθε αντίγραφο διατηρεί τις άδειες που το διέπουν.
+Η θέση του έργου σχετικά με την παράνομη ή μη εξουσιοδοτημένη χρήση ισχύει για
+όλες τις εκδόσεις του REA, τα κανάλια διανομής και τις πλατφόρμες. Κάθε
+αντίγραφο διατηρεί τις άδειες που το διέπουν.
 
-Το REA προορίζεται για νόμιμη έρευνα, εκπαίδευση, διαλειτουργικότητα, διατήρηση λογισμικού και ανάλυση λογισμικού που σου ανήκει ή για το οποίο έχεις άδεια εξέτασης.
-
-## Συνεισφορά
-
-Θα χαρούμε να βοηθήσεις στο REA! [Άνοιξε ένα issue](https://github.com/morluto/rea/issues) για να αναφέρεις ένα σφάλμα ή να προτείνεις μια λειτουργία, ή [στείλε ένα pull request](https://github.com/morluto/rea/pulls) για να βελτιώσεις τον κώδικα ή την τεκμηρίωση.
-
-Δες το [CONTRIBUTING.md](../../CONTRIBUTING.md) για τη ρύθμιση του περιβάλλοντος ανάπτυξης και τους ελέγχους, τον [οδηγό δοκιμών](../development/testing.md) για τις διαδικασίες επαλήθευσης και τον [χάρτη αρχιτεκτονικής](../architecture/architecture.mermaid) για τη δομή του έργου.
+Το REA προορίζεται για νόμιμη έρευνα, εκπαίδευση, διαλειτουργικότητα, διατήρηση
+λογισμικού και ανάλυση λογισμικού που σου ανήκει ή για το οποίο έχεις άδεια
+εξέτασης.
 
 ## Άδεια χρήσης
 
 [MIT](../../LICENSE)
 
-Ο κώδικας που έχει δημιουργηθεί για το REA διατίθεται με την άδεια MIT. Το υλικό τρίτων διατηρεί τις δικές του άδειες και δηλώσεις πνευματικών δικαιωμάτων. Δες τις [δηλώσεις για υλικό τρίτων](../../THIRD_PARTY_NOTICES.md) για τον κατάλογο εξαρτήσεων, τα διατηρημένα κείμενα αδειών και τους όρους των εξωτερικών εργαλείων.
+Ο κώδικας που έχει δημιουργηθεί για το REA διατίθεται με την άδεια MIT. Το υλικό
+τρίτων διατηρεί τις δικές του άδειες και δηλώσεις πνευματικών δικαιωμάτων. Δες
+τις [δηλώσεις για υλικό τρίτων](../../THIRD_PARTY_NOTICES.md) για τον κατάλογο
+εξαρτήσεων, τα διατηρημένα κείμενα αδειών και τους όρους των εξωτερικών
+εργαλείων.
 
-**Πρέπει να αποκτήσεις νόμιμα τα εμπορικά εργαλεία και να έχεις δικαίωμα χρήσης τους**, συμπεριλαμβανομένων των IDA Pro / Hex-Rays decompilers, Hopper και JEB, σύμφωνα με τις αντίστοιχες άδειές τους. Το REA δεν παρέχει άδεια εργαλείου, κλειδί ή δικαίωμα ενεργοποίησης. Οι δοκιμαστικές εκδόσεις και τα demos εξακολουθούν να υπόκεινται στους όρους του προμηθευτή, συμπεριλαμβανομένων των περιορισμών χρήστη, λειτουργιών, αυτοματοποίησης και κοινοποίησης αποτελεσμάτων. Δεν επιτρέπονται σπασμένες εκδόσεις, κλεμμένα κλειδιά, μη εξουσιοδοτημένη κοινοποίηση κλειδιών ή παράκαμψη περιορισμών αδειοδότησης. Αυτές οι οδηγίες δεν τροποποιούν την άδεια MIT ή τις άδειες τρίτων.
+**Πρέπει να αποκτήσεις νόμιμα τα εμπορικά εργαλεία και να έχεις δικαίωμα χρήσης
+τους**, συμπεριλαμβανομένων των IDA Pro / Hex-Rays decompilers, Hopper και JEB,
+σύμφωνα με τις αντίστοιχες άδειές τους. Το REA δεν παρέχει άδεια εργαλείου,
+κλειδί ή δικαίωμα ενεργοποίησης. Οι δοκιμαστικές εκδόσεις και τα demos
+εξακολουθούν να υπόκεινται στους όρους του προμηθευτή, συμπεριλαμβανομένων των
+περιορισμών χρήστη, λειτουργιών, αυτοματοποίησης και κοινοποίησης αποτελεσμάτων.
+Δεν επιτρέπονται σπασμένες εκδόσεις, κλεμμένα κλειδιά, μη εξουσιοδοτημένη
+κοινοποίηση κλειδιών ή παράκαμψη περιορισμών αδειοδότησης. Αυτές οι οδηγίες δεν
+τροποποιούν την άδεια MIT ή τις άδειες τρίτων.

@@ -5,16 +5,29 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 import { build, buildBinary, type PlistValue } from "plist";
-import { estimateBinaryPlistExpansion } from "./PropertyListDecodeBudget.js";
+import { AnalysisTargetFailureError } from "../../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
+import {
+  estimateBinaryPlistExpansion,
+  isPlistDecodeBudgetFailure,
+} from "../../domain/apple/propertyListDecodeBudget.js";
+import { scanBinaryPlistScalars } from "../../domain/apple/plistScalars.js";
 import {
   decodeKeyedArchiveBytes,
   inspectBundleKeyedArchive,
 } from "./KeyedArchiveReader.js";
 import { PlistNestingLimitError } from "../../domain/apple/plistValue.js";
-import { deeplyNestedXmlPlist } from "../../../tests/fixtures/keyedArchiveXmlNesting.js";
+import { ParseFailureError } from "../../domain/parseFailure.js";
+import { XML_ELEMENT_DEPTH_LIMIT } from "../../domain/xmlDocument.js";
+import {
+  deepestDictionaryValue,
+  deeplyNestedXmlPlist,
+} from "../../../tests/fixtures/keyedArchiveXmlNesting.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { embedSubmillisecondDateInWideIntegerPayload } from "../../../tests/fixtures/binaryPlistScalarAlias.js";
 import {
+  binaryPlistFromObjects,
+  binaryPlistUid,
   readBinaryPlistObjectOffset,
   readBinaryPlistObjectTableLayout,
   writeBinaryPlistObjectOffset,
@@ -290,7 +303,15 @@ describe("inert keyed archive decoding", () => {
         offset: 0,
         limit: 1,
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "ParseFailureError",
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "plist",
+        }),
+      }),
+    );
     expect(() =>
       decodeKeyedArchiveBytes(Buffer.from(build({ ...archive, $top: {} })), {
         offset: 0,
@@ -302,7 +323,7 @@ describe("inert keyed archive decoding", () => {
         offset: 0,
         limit: 1,
       }),
-    ).toThrow("NSKeyedArchiver");
+    ).toThrow("not a keyed archive");
     expect(() =>
       decodeKeyedArchiveBytes(Buffer.from(buildBinary(archive)), {
         root: "missing",
@@ -421,9 +442,13 @@ describe("binary plist reference preflight", () => {
     expect(() =>
       decodeKeyedArchiveBytes(keyedRoot([plistArray([8])]), selection),
     ).toThrow(
-      new TypeError(
-        "binary plist object references form a cycle, which a property list cannot represent",
-      ),
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "malformed",
+          detail:
+            "binary plist object references form a cycle, which a property list cannot represent",
+        }),
+      }),
     );
   });
 
@@ -437,7 +462,14 @@ describe("binary plist reference preflight", () => {
         keyedRoot([...levels, plistString("x")]),
         selection,
       ),
-    ).toThrow(RangeError);
+    ).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "limit",
+          limit: { name: "plist-decode-bytes", maximum: 512 * 1024 * 1024 },
+        }),
+      }),
+    );
   });
 
   it("decodes shared leaf references", () => {
@@ -577,6 +609,17 @@ const mutateCanonicalDate = (
   return bytes;
 };
 
+/** Move the last offset-table entry into the trailer's unused first byte. */
+const runOffsetTableIntoTrailer = (bytes: Buffer): Buffer => {
+  const trailer = bytes.length - 32;
+  const shifted = Buffer.concat([
+    bytes.subarray(0, trailer - 1),
+    bytes.subarray(trailer),
+  ]);
+  shifted[shifted.length - 32] = bytes[trailer - 1] ?? 0;
+  return shifted;
+};
+
 const dateScalar = (iso8601: string | null) => ({
   id: 1,
   kind: "scalar" as const,
@@ -586,6 +629,37 @@ const dateScalar = (iso8601: string | null) => ({
 
 const oneUnknownDate = /\b1 date value.*could not represent.*timestamps/iu;
 const twoUnknownDates = /\b2 date value.*could not represent.*timestamps/iu;
+
+describe("binary keyed archive UID facts", () => {
+  it("keeps the reader's binary-plist UID facts on the target failure", async () => {
+    const bytes = binaryPlistFromObjects([
+      binaryPlistUid(8, BigInt(Number.MAX_SAFE_INTEGER) + 1n),
+    ]);
+    const root = await createTestTempDirectory("rea-keyed-oversized-uid-");
+    await writeFile(join(root, "archive.plist"), bytes);
+    const rejected = await inspectBundleKeyedArchive({
+      bundlePath: root,
+      targetSha256: createHash("sha256").update(bytes).digest("hex"),
+      parameters: { path: "archive.plist" },
+    }).catch((cause: unknown) => cause);
+    expect(rejected).toBeInstanceOf(AnalysisTargetFailureError);
+    if (!(rejected instanceof AnalysisTargetFailureError))
+      throw new Error("expected a target failure");
+    expect(rejected.failure).toMatchObject({
+      kind: "unsupported",
+      format: "binary-plist",
+      field: "uid",
+      undecodedContent: true,
+    });
+    expect(projectAnalysisError(rejected).details).toMatchObject({
+      operation: "inspect_keyed_archive",
+      path: join(root, "archive.plist"),
+      failure_kind: "unsupported",
+      format: "binary-plist",
+      field: "uid",
+    });
+  });
+});
 
 describe("binary keyed archive dates", () => {
   const selection = { offset: 0, limit: 10 };
@@ -646,7 +720,8 @@ describe("binary keyed archive invalid dates", () => {
       } catch (cause: unknown) {
         decodeFailure = cause;
       }
-      expect(decodeFailure).toBeInstanceOf(TypeError);
+      expect(decodeFailure).toBeInstanceOf(ParseFailureError);
+      expect(decodeFailure).toMatchObject({ kind: "malformed" });
       if (!(decodeFailure instanceof Error))
         throw new Error("Expected invalid date marker to fail");
       expect(decodeFailure.message).toContain(`0x${marker.toString(16)}`);
@@ -667,7 +742,7 @@ describe("binary keyed archive invalid dates", () => {
         }),
       ).rejects.toMatchObject({
         name: "ArtifactReaderFailure",
-        reason: "format",
+        reason: "malformed",
         message: expect.stringContaining(decodeFailure.message),
       });
       expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
@@ -856,6 +931,143 @@ describe("binary plist date object region", () => {
       decodeKeyedArchiveBytes(bytes, { offset: 0, limit: 1 }),
     ).toThrow(/date.*truncated/iu);
   });
+
+  it("keeps a sub-millisecond instant unknown when the offset table runs into the trailer", () => {
+    const submillisecond = mutateCanonicalDate((offset, copy) => {
+      copy.writeDoubleBE(0.1005, offset + 1);
+    });
+    // Decoder bounds admit this table.
+    const overlapping = runOffsetTableIntoTrailer(submillisecond);
+    const original = Buffer.from(overlapping);
+
+    const graph = decodeKeyedArchiveBytes(overlapping, {
+      offset: 0,
+      limit: 10,
+    });
+
+    expect(graph.objects[1]).toMatchObject(dateScalar(null));
+    expect(graph.limitations).toContainEqual(
+      expect.stringMatching(oneUnknownDate),
+    );
+    expect(graph.limitations).not.toContainEqual(
+      expect.stringMatching(/number metadata.*could not.*observed/iu),
+    );
+    expect(Buffer.compare(overlapping, original)).toBe(0);
+  });
+
+  it("rebuilds a complete trailer when isolating an overlapping date whose table runs into the trailer", () => {
+    // Isolating the sub-millisecond date clones it and rebuilds the offset
+    // table; only the old table's bytes before the trailer are replaced.
+    const bytes = runOffsetTableIntoTrailer(binaryArchiveWithOverlappingDate());
+    const original = Buffer.from(bytes);
+
+    const graph = decodeKeyedArchiveBytes(bytes, {
+      root: "root",
+      offset: 0,
+      limit: 4,
+    });
+
+    expect(graph.objects).toContainEqual(
+      expect.objectContaining({
+        id: 1,
+        value: { $plist_type: "date", iso8601: null },
+      }),
+    );
+    expect(graph.objects).toContainEqual(
+      expect.objectContaining({
+        id: 2,
+        value: { $plist_type: "data", base64: "" },
+      }),
+    );
+    expect(Buffer.compare(bytes, original)).toBe(0);
+  });
+});
+
+describe("binary plist clone rewrite", () => {
+  /** A sub-millisecond date overlapped by an empty data object, plus data <07>. */
+  const overlappingDateWithSpareObject = () => {
+    const bytes = Buffer.from(
+      buildBinary({
+        ...archive,
+        $objects: [
+          "$null",
+          new Date("2001-01-01T00:00:00.000Z"),
+          Buffer.alloc(0),
+          Buffer.from([7]),
+        ],
+        $top: { root: { UID: 1 } },
+      }),
+    );
+    const date = scanBinaryPlistScalars(bytes).dates[0];
+    if (date === undefined) throw new Error("fixture lost its date");
+    // 0.0005 s encodes 0x40 as its second payload byte: an empty data record.
+    bytes.writeDoubleBE(0.0005, date.payloadOffset);
+    const table = readBinaryPlistObjectTableLayout(bytes);
+    const objectWith = (record: readonly number[]) => {
+      for (let objectId = 0; objectId < table.objectCount; objectId += 1) {
+        const offset = readBinaryPlistObjectOffset(bytes, table, objectId);
+        if (record.every((byte, index) => bytes[offset + index] === byte))
+          return objectId;
+      }
+      throw new Error("fixture lost an object");
+    };
+    const empty = objectWith([0x40]);
+    const spare = objectWith([0x41, 7]);
+    writeBinaryPlistObjectOffset(bytes, table, empty, date.payloadOffset + 1);
+    return { bytes, spare };
+  };
+
+  it("keeps an object stored in the trailer's spare bytes when isolating an overlapping date", () => {
+    const fixture = overlappingDateWithSpareObject();
+    // Run the table into the trailer, then move data <07> into the trailer's
+    // spare bytes after the table. Decoder bounds admit both placements.
+    const bytes = runOffsetTableIntoTrailer(fixture.bytes);
+    const trailer = bytes.length - 32;
+    bytes.set([0x41, 7], trailer + 1);
+    writeBinaryPlistObjectOffset(
+      bytes,
+      readBinaryPlistObjectTableLayout(bytes),
+      fixture.spare,
+      trailer + 1,
+    );
+    const original = Buffer.from(bytes);
+
+    const graph = decodeKeyedArchiveBytes(bytes, {
+      root: "root",
+      offset: 0,
+      limit: 5,
+    });
+
+    expect(graph.objects.map(({ id, value }) => [id, value])).toEqual([
+      [0, "$null"],
+      [1, { $plist_type: "date", iso8601: null }],
+      [2, { $plist_type: "data", base64: "" }],
+      [3, { $plist_type: "data", base64: "Bw==" }],
+    ]);
+    expect(Buffer.compare(bytes, original)).toBe(0);
+  });
+
+  it("leaves the trailer intact when a reachable date's payload runs into it", () => {
+    // Root array <0x200> at 0x100. The date at trailer - 1 stores its
+    // payload in the trailer, ending with the offset and reference widths.
+    // The 8-byte offset table at trailer + 9 reads the object count and top
+    // object fields, each shifted by one byte: 0x200 and 0x100.
+    const bytes = Buffer.alloc(545);
+    bytes.write("bplist00", 0, "latin1");
+    const trailer = bytes.length - 32;
+    bytes.set([0xa1, 0], 0x100);
+    bytes[trailer - 1] = 0x33;
+    bytes.set([0x3f, 0xb9, 0x99, 0x99, 0x99, 0x99, 8, 1], trailer);
+    bytes.writeBigUInt64BE(2n, trailer + 8);
+    bytes.writeBigUInt64BE(1n, trailer + 16);
+    bytes.writeBigUInt64BE(BigInt(trailer + 9), trailer + 24);
+    const original = Buffer.from(bytes);
+
+    expect(() =>
+      decodeKeyedArchiveBytes(bytes, { offset: 0, limit: 1 }),
+    ).toThrow("not a keyed archive");
+    expect(Buffer.compare(bytes, original)).toBe(0);
+  });
 });
 
 describe("XML plist nesting preflight", () => {
@@ -875,21 +1087,8 @@ describe("XML plist nesting preflight", () => {
     );
   };
 
-  /** Follow the single-member chain of a decoded object to its deepest value. */
-  const deepestValue = (value: unknown): unknown => {
-    let cursor = value;
-    while (
-      cursor !== null &&
-      typeof cursor === "object" &&
-      !Array.isArray(cursor) &&
-      "k" in cursor
-    ) {
-      cursor = (cursor as Record<string, unknown>).k;
-    }
-    return cursor;
-  };
-
-  it.each([129, 4000])(
+  // XML_ELEMENT_DEPTH_LIMIT - 2 leaves room for the plist envelope and the string.
+  it.each([129, XML_ELEMENT_DEPTH_LIMIT - 2])(
     "rejects %i-level XML nesting as the documented resource limit",
     (depth) => {
       // Recursive decoding exceeds the call stack before the projection limit
@@ -904,6 +1103,28 @@ describe("XML plist nesting preflight", () => {
     },
   );
 
+  it("rejects XML past the syntax depth ceiling before the plist walk", () => {
+    let failure: unknown;
+    try {
+      decodeKeyedArchiveBytes(
+        Buffer.from(deeplyNestedXmlPlist(XML_ELEMENT_DEPTH_LIMIT)),
+        selection,
+      );
+    } catch (cause: unknown) {
+      failure = cause;
+    }
+    expect(failure).toMatchObject({
+      kind: "limit",
+      failure: {
+        format: "xml",
+        limit: {
+          name: "xml-element-depth",
+          maximum: XML_ELEMENT_DEPTH_LIMIT,
+        },
+      },
+    });
+  });
+
   it("decodes a valid XML keyed archive exactly at the nesting limit", () => {
     const graph = decodeKeyedArchiveBytes(deeplyNestedArchive(126), {
       root: "root",
@@ -911,13 +1132,66 @@ describe("XML plist nesting preflight", () => {
       limit: 1,
     });
     expect(graph.objects).toHaveLength(1);
-    expect(deepestValue(graph.objects[0]?.value)).toBe("leaf");
+    expect(deepestDictionaryValue(graph.objects[0]?.value)).toBe("leaf");
   });
 
   it("rejects one nesting level past the limit before decoding", () => {
     expect(() =>
       decodeKeyedArchiveBytes(deeplyNestedArchive(127), selection),
     ).toThrow(new PlistNestingLimitError(128));
+  });
+});
+
+describe("XML plist decode budget", () => {
+  it("refuses an XML document whose decoded representation exceeds the budget", () => {
+    // `<e/>` is 4 bytes. With number projection the preflight charges 4
+    // bytes of text per source byte plus 1,536 bytes per element. 346_000
+    // elements pass the 512 MiB budget, eight times the 64 MiB input cap.
+    const xml = Buffer.from("<e/>".repeat(346_000));
+    let failure: unknown;
+    try {
+      decodeKeyedArchiveBytes(xml, { offset: 0, limit: 1 });
+    } catch (cause: unknown) {
+      failure = cause;
+    }
+    expect(isPlistDecodeBudgetFailure(failure)).toBe(true);
+    expect(failure).toMatchObject({
+      failure: {
+        format: "plist",
+        detail: expect.stringMatching(/keyed archive decode budget/u),
+        limit: {
+          name: "plist-decode-bytes",
+          maximum: 8 * 64 * 1024 * 1024,
+        },
+      },
+    });
+  });
+
+  it("decodes an OpenStep archive whose strings contain XML markup", () => {
+    const openStep = `{
+      $archiver = NSKeyedArchiver;
+      $version = 100000;
+      $objects = (
+        "$null",
+        {
+          $class = { CF$UID = 2; };
+          label = "<!DOCTYPE plist [<!ELEMENT plist ANY>]>";
+        },
+        {
+          $classes = ( "NSMutableDictionary", "NSDictionary", "NSObject" );
+          $classname = NSMutableDictionary;
+        }
+      );
+      $top = { root = { CF$UID = 1; }; };
+    }`;
+    const graph = decodeKeyedArchiveBytes(Buffer.from(openStep), {
+      offset: 0,
+      limit: 4,
+    });
+    expect(graph.archive_format).toBe("xml-plist");
+    expect(JSON.stringify(graph.objects)).toContain(
+      "<!DOCTYPE plist [<!ELEMENT plist ANY>]>",
+    );
   });
 });
 

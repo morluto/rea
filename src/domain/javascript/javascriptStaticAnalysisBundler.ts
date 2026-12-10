@@ -1,8 +1,10 @@
+import { isIntrinsicGlobalReference } from "./javascriptSemanticGlobalReference.js";
+import { intrinsicPrototypeMemberMayHaveChanged } from "./javascriptSemanticIntrinsicInstances.js";
 import * as t from "@babel/types";
 import { runtimeFunctionParameters } from "./javascriptAstValues.js";
 import { javascriptBootstrapAt } from "./javascriptBootstrap.js";
 import {
-  resolveSemanticBindingState,
+  identifierBindingId,
   type JavaScriptSemanticAnalysisState,
   type JavaScriptBindingIndex,
 } from "./javascriptSemanticState.js";
@@ -15,19 +17,19 @@ import {
   collectJavaScriptExports,
   fingerprintJavaScriptAst,
 } from "./javascriptAstFingerprint.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { addFindingOnce } from "./javascriptStaticAnalysisFindings.js";
 import {
   argumentValue,
   calleeName,
   chunkRuntime,
-  moduleFactory,
-  modulePropertyName,
+  moduleTableEntries,
   range,
   registrationKey,
-  sha256Text,
   sourceSlice,
   staticArrayValues,
+  type ModuleTableEntry,
 } from "./javascriptStaticAnalysisHelpers.js";
 import type { JavaScriptAnalysisAccumulator as AnalysisAccumulator } from "./javascriptStaticAnalysisState.js";
 import type {
@@ -35,6 +37,27 @@ import type {
   JavaScriptBundlerRegistration,
 } from "./javascriptStaticAnalysisTypes.js";
 import { JAVASCRIPT_AST_FINGERPRINT_ALGORITHM } from "./javascriptStaticAnalysisTypes.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
+
+const retainRegistration = (
+  accumulator: AnalysisAccumulator,
+  call: t.CallExpression,
+  modules: JavaScriptBundlerModule[],
+  facts: Omit<JavaScriptBundlerRegistration, "modules" | "location">,
+): void => {
+  const registration: JavaScriptBundlerRegistration = {
+    ...facts,
+    modules: modules.sort((left, right) =>
+      compareUnicodeCodePoints(left.module_key, right.module_key),
+    ),
+    location: range(call),
+  };
+  addFindingOnce(
+    accumulator,
+    `registration\0${registrationKey(registration)}`,
+    () => accumulator.registrations.push(registration),
+  );
+};
 
 /** Inspect a bundler registration call and recover its module table. */
 export const inspectBundlerRegistration = (
@@ -48,13 +71,34 @@ export const inspectBundlerRegistration = (
   if (runtime === undefined || !t.isArrayExpression(entry)) return;
   const chunkIds = entry.elements[0];
   const table = entry.elements[1];
-  if (!t.isArrayExpression(chunkIds) || !t.isObjectExpression(table)) return;
+  const tableEntries = moduleTableEntries(table, (expression) => {
+    const member = expression.callee;
+    return (
+      t.isMemberExpression(member) &&
+      t.isCallExpression(member.object) &&
+      isIntrinsicGlobalReference(
+        member.object.callee,
+        bindings,
+        "Array",
+        member.object,
+      ) &&
+      // Concat materializes inherited slots, including the leading holes.
+      !bindings.arrayIterationUnknown &&
+      !intrinsicPrototypeMemberMayHaveChanged(
+        bindings,
+        "Array",
+        "concat",
+        member,
+      )
+    );
+  });
+  if (!t.isArrayExpression(chunkIds) || tableEntries === undefined) return;
   const runtimeValue = runtimeMetadata(
     entry.elements[2],
     bindings,
     accumulator,
   );
-  const recovered = recoverBundlerModules(source, table, accumulator, {
+  const recovered = recoverBundlerModules(source, tableEntries, accumulator, {
     runtime,
     bindings,
   });
@@ -68,7 +112,7 @@ export const inspectBundlerRegistration = (
     ...runtimeValue.asyncChunkKeys,
     ...recovered.asyncChunkKeys,
   ]);
-  const registration: JavaScriptBundlerRegistration = {
+  retainRegistration(accumulator, call, recovered.modules, {
     bundler: runtime.toLowerCase().includes("rspack")
       ? ("rspack" as const)
       : ("webpack" as const),
@@ -85,16 +129,7 @@ export const inspectBundlerRegistration = (
     async_chunk_keys: asyncChunkKeys.values,
     unknown_async_chunk_keys:
       runtimeValue.unknownAsyncChunkKeys + recovered.unknownAsyncChunkKeys,
-    modules: recovered.modules.sort((left, right) =>
-      compareUnicodeCodePoints(left.module_key, right.module_key),
-    ),
-    location: range(call),
-  };
-  addFindingOnce(
-    accumulator,
-    `registration\0${registrationKey(registration)}`,
-    () => accumulator.registrations.push(registration),
-  );
+  });
 };
 
 /** Recover standalone Webpack tables whose factories are called by a local loader. */
@@ -109,7 +144,7 @@ export const inspectBundlerBootstrap = (
   const runtime = `webpack-bootstrap@${String(call.start ?? 0)}`;
   const recovered = recoverBundlerModules(
     source,
-    bootstrap.table,
+    moduleTableEntries(bootstrap.table) ?? [],
     accumulator,
     { runtime, bindings },
   );
@@ -121,8 +156,7 @@ export const inspectBundlerBootstrap = (
         !t.isCallExpression(node) ||
         ancestors().some((node) => t.isFunction(node)) ||
         !t.isIdentifier(node.callee) ||
-        resolveSemanticBindingState(bindings, node.callee, node.callee.name)
-          ?.bindingId !== bootstrap.loaderBindingId
+        identifierBindingId(bindings, node.callee) !== bootstrap.loaderBindingId
       )
         return;
       const value = argumentValue(node.arguments[0]);
@@ -130,7 +164,9 @@ export const inspectBundlerBootstrap = (
       else entries.push(value);
     },
   });
-  const registration: JavaScriptBundlerRegistration = {
+  accumulator.unknownFindings +=
+    unknownEntries + recovered.unknownAsyncChunkKeys;
+  retainRegistration(accumulator, call, recovered.modules, {
     bundler: "webpack",
     runtime,
     chunk_keys: [`bootstrap@${String(call.start ?? 0)}`],
@@ -141,18 +177,7 @@ export const inspectBundlerBootstrap = (
     unknown_entry_module_keys: unknownEntries,
     async_chunk_keys: recovered.asyncChunkKeys,
     unknown_async_chunk_keys: recovered.unknownAsyncChunkKeys,
-    modules: recovered.modules.sort((left, right) =>
-      compareUnicodeCodePoints(left.module_key, right.module_key),
-    ),
-    location: range(call),
-  };
-  accumulator.unknownFindings +=
-    unknownEntries + recovered.unknownAsyncChunkKeys;
-  addFindingOnce(
-    accumulator,
-    `registration\0${registrationKey(registration)}`,
-    () => accumulator.registrations.push(registration),
-  );
+  });
 };
 
 /** Inspect esbuild helper wrappers and recover their literal module tables. */
@@ -172,13 +197,15 @@ export const inspectEsbuildWrapper = (
   const table = call.arguments[0];
   if (wrapperKind === null || !t.isObjectExpression(table)) return;
   const runtime = `esbuild-${wrapperKind}`;
-  const recovered = recoverBundlerModules(source, table, accumulator, {
-    runtime,
-    bindings,
-  });
+  const recovered = recoverBundlerModules(
+    source,
+    moduleTableEntries(table) ?? [],
+    accumulator,
+    { runtime, bindings },
+  );
   if (recovered.modules.length === 0) return;
   accumulator.unknownFindings += recovered.unknownAsyncChunkKeys;
-  const registration: JavaScriptBundlerRegistration = {
+  retainRegistration(accumulator, call, recovered.modules, {
     bundler: "esbuild",
     runtime,
     chunk_keys: [`${wrapperKind}@${String(call.start ?? 0)}`],
@@ -189,16 +216,7 @@ export const inspectEsbuildWrapper = (
     unknown_entry_module_keys: 0,
     async_chunk_keys: recovered.asyncChunkKeys,
     unknown_async_chunk_keys: recovered.unknownAsyncChunkKeys,
-    modules: recovered.modules.sort((left, right) =>
-      compareUnicodeCodePoints(left.module_key, right.module_key),
-    ),
-    location: range(call),
-  };
-  addFindingOnce(
-    accumulator,
-    `registration\0${registrationKey(registration)}`,
-    () => accumulator.registrations.push(registration),
-  );
+  });
 };
 
 interface RecoveredBundlerModules {
@@ -214,23 +232,18 @@ interface BundlerRecoveryContext {
 
 const recoverBundlerModules = (
   source: string,
-  table: t.ObjectExpression,
+  entries: readonly ModuleTableEntry[],
   accumulator: AnalysisAccumulator,
   context: BundlerRecoveryContext,
 ): RecoveredBundlerModules => {
   const modules: JavaScriptBundlerModule[] = [];
   const asyncChunkKeys: string[] = [];
   let unknownAsyncChunkKeys = 0;
-  for (const property of table.properties) {
-    const recovered = recoverBundlerModule(
-      source,
-      property,
-      accumulator,
-      context,
-    );
+  for (const entry of entries) {
+    const recovered = recoverBundlerModule(source, entry, accumulator, context);
     if (recovered === null) continue;
     modules.push(recovered.module);
-    asyncChunkKeys.push(...recovered.asyncChunkKeys);
+    for (const key of recovered.asyncChunkKeys) asyncChunkKeys.push(key);
     unknownAsyncChunkKeys += recovered.unknownAsyncChunkKeys;
   }
   return {
@@ -242,7 +255,7 @@ const recoverBundlerModules = (
 
 const recoverBundlerModule = (
   source: string,
-  property: t.ObjectMethod | t.ObjectProperty | t.SpreadElement,
+  { key, factory }: ModuleTableEntry,
   accumulator: AnalysisAccumulator,
   context: BundlerRecoveryContext,
 ): {
@@ -251,9 +264,7 @@ const recoverBundlerModule = (
   readonly unknownAsyncChunkKeys: number;
 } | null => {
   const { runtime, bindings } = context;
-  const factory = moduleFactory(property);
   if (factory === undefined) return null;
-  const key = modulePropertyName(property);
   if (key.startsWith("[computed@") || key.startsWith("[unknown@"))
     accumulator.unknownFindings += 1;
   const fingerprint = fingerprintJavaScriptAst(factory);
@@ -271,8 +282,7 @@ const recoverBundlerModule = (
   const requireBindingId =
     loader === undefined
       ? null
-      : (resolveSemanticBindingState(bindings, loader, loader.name)
-          ?.bindingId ?? null);
+      : (identifierBindingId(bindings, loader) ?? null);
   if (requireBindingId !== null)
     accumulator.factoryRequireBindingIds.add(requireBindingId);
   const asyncChunks = collectBundlerAsyncChunkKeys(
@@ -295,7 +305,7 @@ const recoverBundlerModule = (
     module: {
       module_key: key,
       factory_require_name: requireName,
-      source_sha256: sha256Text(sourceSlice(source, factory)),
+      source_sha256: sha256Hex(sourceSlice(source, factory)),
       structural_fingerprint_sha256: fingerprint,
       structural_fingerprint_algorithm: JAVASCRIPT_AST_FINGERPRINT_ALGORITHM,
       exports,
@@ -340,8 +350,7 @@ const runtimeMetadata = (
   const parameter = runtimeFunctionParameters(node)[0];
   const requireName = t.isIdentifier(parameter) ? parameter.name : null;
   const requireBindingId = t.isIdentifier(parameter)
-    ? (resolveSemanticBindingState(bindings, parameter, parameter.name)
-        ?.bindingId ?? null)
+    ? (identifierBindingId(bindings, parameter) ?? null)
     : null;
   if (requireBindingId !== null)
     accumulator.factoryRequireBindingIds.add(requireBindingId);
@@ -433,13 +442,13 @@ const isBundlerFunction = (
   t.isArrowFunctionExpression(node) ||
   t.isObjectMethod(node);
 
-const uniqueValues = (values: readonly string[], unknown = 0): StaticValues => {
-  const unique = [...new Set(values)].sort(compareUnicodeCodePoints);
-  return {
-    values: unique,
-    unknown,
-  };
-};
+const uniqueValues = (
+  values: readonly string[],
+  unknown = 0,
+): StaticValues => ({
+  values: uniqueSorted(values),
+  unknown,
+});
 
 /** Complete factory exports once the shared alias-aware write index is ready. */
 export const finishBundlerExports = (

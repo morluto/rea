@@ -2,25 +2,30 @@
 
 An analysis Evidence packet is a derivation, not a ground truth. When a claim
 matters — a reconstruction reproduces a stripped binary's behavior, or two
-models of the same code agree — the strongest available falsifier is an
+models of the same code agree — one practical check is an
 **external, pre-sealed differential oracle**: a corpus that was produced against
-the real binary *before* the claim was made, compared at byte level with zero
+the real binary _before_ the claim was made, compared at byte level with zero
 tolerance. This guide shows how to apply that pattern to a native binary after
 using REA's analysis workflow, using a public, MIT-licensed worked example.
 
 It does **not** certify any analysis, prove correctness of any tool, or replace
 REA's own verification discipline. The example targets GNU coreutils 9.10 on
-Linux x64 and is self-contained: you only need `gcc`, `sha256sum` and the
-oracle files from this package.
+Linux x64. The standalone harness requires `gcc`, `sha256sum` and the pinned
+oracle files; the REA steps also require [REA](../../getting-started/installation.md)
+and a configured [Ghidra provider](../../providers/ghidra-provider.md).
+
+The measurements below are the author's historical reports, not independent
+maintainer verification. The public corpus supports repeatable checks of the
+stated cases; agreement on those cases does not prove general equivalence.
 
 ## The example artifacts
 
-Public package `rxre-cleanroom` (MIT, commit `fe3c6f7`):
+Public package `rxre-cleanroom` (MIT, commit
+`fe3c6f70af5381edd640278ce45670da87721de9`):
 https://github.com/LexLuthorPrimero/rxre-cleanroom
 
-It contains two sealed reconstructions of functions inside real stripped
-binaries, verified against the native binaries used only as read-only runtime
-oracles:
+The author reports two reconstructions checked against native binaries used
+as runtime oracles:
 
 - `filenvercmp` — the version-aware filename comparator inside `/usr/bin/ls`
   (GNU coreutils 9.10): `filenvercmp` @ vaddr `0x4fa0`, `verrevcmp` @ `0x4b60`,
@@ -45,25 +50,27 @@ native binary is used read-only at oracle time.
 Hash the target before any analysis and pin the observation:
 
 ```sh
-/usr/bin/wc     # sha256 81d614595c717be908fce809713702efd35ce5a56f5ab7cbc497d1a61eb1a38f
 sha256sum /usr/bin/wc /usr/bin/ls
 ```
+
+Compare those hashes with the archived targets below. A different binary is
+a different target; the reported results do not transfer to it.
 
 Then obtain REA's composed overview (Linux x64, Ghidra 12.1.4), observed
 2026-11-13 on the hashes above:
 
 ```sh
-rea analyze /usr/bin/wc --format json
-rea analyze /usr/bin/ls --format json
+rea analyze /usr/bin/wc --provider ghidra --detail complete --json
+rea analyze /usr/bin/ls --provider ghidra --detail complete --json
 ```
 
-Observed output (your counts may differ by Ghidra version; they are evidence,
+Author-reported output (your counts may differ by Ghidra version; they are evidence,
 not a contract):
 
-| Target | Evidence | procedure_count | string_count | segments |
-|---|---|---|---|---|
-| `/usr/bin/wc` (`81d61459…`) | `ev_31489fcb17927efbd6c2be6f2657206bd838e4283293962d589ec442d9d92e5b` | 265 | 219 | 34 |
-| `/usr/bin/ls` (`54e936d3…`) | `ev_549e4736d70dbc2429d1dbe0a5a105c822516be30d696e5020cf9471ab2d0e31` | 529 | 525 | 34 |
+| Target                      | Evidence                                                              | procedure_count | string_count | segments |
+| --------------------------- | --------------------------------------------------------------------- | --------------- | ------------ | -------- |
+| `/usr/bin/wc` (`81d61459…`) | `ev_31489fcb17927efbd6c2be6f2657206bd838e4283293962d589ec442d9d92e5b` | 265             | 219          | 34       |
+| `/usr/bin/ls` (`54e936d3…`) | `ev_549e4736d70dbc2429d1dbe0a5a105c822516be30d696e5020cf9471ab2d0e31` | 529             | 525          | 34       |
 
 Both Evidence packets report provider `rea-workflow` with an underlying
 `ghidra 12.1.4` profile (import mode `ephemeral-source-immutable`), image base
@@ -82,9 +89,10 @@ Ghidra's default analyzer recovered; it is a starting inventory, not a verdict.
 Do not trust the report; refute it where it is cheap to refute:
 
 ```sh
-git clone https://github.com/LexLuthorPrimero/rxre-cleanroom
+git clone --no-checkout https://github.com/LexLuthorPrimero/rxre-cleanroom
 cd rxre-cleanroom
-sha256sum -c SHA256SUMS          # whole package integrity
+git checkout --detach fe3c6f70af5381edd640278ce45670da87721de9
+sha256sum -c SHA256SUMS          # compare files with this revision's manifest
 gcc -std=c11 -O2 -o verify_wc wc/src/wc_count.c wc/harness/verify_wc.c
 ./verify_wc wc/corpus/cases_seed20261114.txt wc/corpus/matrix_native_wc.txt C
 #   total=4899 mismatches=0
@@ -115,7 +123,7 @@ The reusable pattern, whatever the claim:
 ## What is established, and what is not
 
 - Established by direct observation on the author's host: the REA runs above.
-- Established by this public package (MIT): differential agreement between the
+- Reported by the author for this public package (MIT): differential agreement between the
   reconstructed C code and the native binaries over the sealed corpora, in the
   stated locales — with the limits stated there (no CJK wide-char modeling;
   `-m` ≡ `-c` observed only in `LC_ALL=C`; no third-party verification yet).
@@ -128,7 +136,7 @@ The reusable pattern, whatever the claim:
 
 ## References
 
-- Package: https://github.com/LexLuthorPrimero/rxre-cleanroom @ `fe3c6f7` (MIT)
+- Package: [rxre-cleanroom at the pinned revision](https://github.com/LexLuthorPrimero/rxre-cleanroom/tree/fe3c6f70af5381edd640278ce45670da87721de9) (MIT)
 - Blind verification call: https://github.com/LexLuthorPrimero/rxre-cleanroom/issues/1
 - Local REA profile observed for this guide: Linux x64, Ghidra 12.1.4 via
   `rea analyze` (2026-11-13), shipped Evidence `ev_31489fcb…` and `ev_549e4736…`

@@ -1,3 +1,4 @@
+import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
 import {
@@ -13,9 +14,13 @@ import {
   isViewStateName,
   rankAttributes,
 } from "./attributeRank.js";
-import { escapeToken, isXmlElement, resolvePointer } from "./viewPointer.js";
+import { isXmlElement, resolvePointer } from "./viewPointer.js";
 import { spellCondition } from "./viewSelector.js";
-import { checkFits, type AddedContext } from "./appTaskDraftAdded.js";
+import {
+  checkFits,
+  likeMembers,
+  type AddedContext,
+} from "./appTaskDraftAdded.js";
 
 type Element = Record<string, JsonValue> & {
   name: string;
@@ -27,24 +32,23 @@ type Element = Record<string, JsonValue> & {
 const MAX_NESTED_CHECKS = 6;
 const MAX_PER_RECORD = 3;
 
-/** Whether an element is a record of attributes alone, as KMyMoney's `<SPLIT value="-1749/20" account="A000001" …/>`: no element or text of its own. */
-const attributesOnly = (item: JsonValue): item is Element =>
-  isXmlElement(item) &&
-  Object.keys(item.attributes).length > 0 &&
-  item.children.every(
-    (child) => typeof child === "string" && child.trim() === "",
-  );
-
 /** The records of attributes alone among an element's children, when they are all one tag; empty otherwise. */
 const recordsIn = (element: JsonValue | undefined): Element[] => {
-  const items = isXmlElement(element)
-    ? element.children.filter(isXmlElement)
-    : [];
-  const records = items.filter(attributesOnly);
-  return records.length === items.length &&
-    records.every((record) => record.name === records[0]?.name)
-    ? records
-    : [];
+  if (!isXmlElement(element)) return [];
+  const records: Element[] = [];
+  for (const child of element.children) {
+    if (!isXmlElement(child)) continue;
+    if (
+      (records[0] !== undefined && child.name !== records[0].name) ||
+      Object.keys(child.attributes).length === 0 ||
+      child.children.some(
+        (value) => typeof value !== "string" || value.trim() !== "",
+      )
+    )
+      return [];
+    records.push(child);
+  }
+  return records;
 };
 
 /** A list of records of attributes alone in an element: the steps from it to the element holding them, none for its own or a child's tag for a child's, as a transaction's `<SPLITS>`, and the records. */
@@ -67,11 +71,15 @@ export const recordListsOf = (element: JsonValue): RecordList[] => {
   const tags = new Map<string, number>();
   for (const { name } of children) tags.set(name, (tags.get(name) ?? 0) + 1);
   return children.flatMap((child) => {
+    if (tags.get(child.name) !== 1 || /[=[\]]/u.test(child.name)) return [];
     const records = recordsIn(child);
-    return records.length > 0 &&
-      tags.get(child.name) === 1 &&
-      !/[=[\]]/u.test(child.name)
-      ? [{ steps: ["children", escapeToken(`[name=${child.name}]`)], records }]
+    return records.length > 0
+      ? [
+          {
+            steps: ["children", escapeJsonPointerToken(`[name=${child.name}]`)],
+            records,
+          },
+        ]
       : [];
   });
 };
@@ -138,7 +146,7 @@ const recordKey = (
     ? undefined
     : {
         key: best.key,
-        segment: escapeToken(
+        segment: escapeJsonPointerToken(
           `[name=${record.name}]${spellCondition({ prefix: "@", ...best })}`,
         ),
       };
@@ -203,40 +211,42 @@ export const nestedRecordChecks = (
   element: JsonValue,
 ): DesktopTaskCheckInput[] => {
   if (!isXmlElement(element)) return [];
-  const list = resolvePointer(
-    context.final,
-    pointer.replace(/\/[^/]+$/u, ""),
-    "xml",
-  );
-  const likes = (Array.isArray(list) ? list : []).filter(
-    (item) =>
-      item !== element && isXmlElement(item) && item.name === element.name,
-  );
+  const likes = likeMembers(context.final, pointer, element.name, element);
   if (likes.length === 0) return [];
-  return recordListsOf(element)
-    .flatMap(({ steps, records }) => {
-      const cousins = cousinsOf(likes, steps, records[0]?.name ?? "");
-      return records.flatMap((record) => {
-        const key = recordKey(record, records, cousins, context.chars);
-        if (key === undefined) return [];
-        const at = [pointer, ...steps, "children", key.segment].join("/");
-        return checkedKeys(record, [...records, ...cousins], key.key)
-          .filter((name) => {
-            const value = record.attributes[name];
-            return (
-              typeof value === "string" &&
-              checkFits(context, `${at}/attributes/${escapeToken(name)}`, value)
-            );
-          })
-          .slice(0, MAX_PER_RECORD)
-          .flatMap((name) => {
-            const field = `${at}/attributes/${escapeToken(name)}`;
-            const value = record.attributes[name];
-            return context.named(field) && typeof value === "string"
-              ? [valueEqualsCheck(context.file, field, value)]
-              : [];
-          });
-      });
-    })
-    .slice(0, MAX_NESTED_CHECKS);
+  return (
+    recordListsOf(element)
+      .flatMap(({ steps, records }) => {
+        const cousins = cousinsOf(likes, steps, records[0]?.name ?? "");
+        return records.flatMap((record) => {
+          const key = recordKey(record, records, cousins, context.chars);
+          if (key === undefined) return [];
+          const at = [pointer, ...steps, "children", key.segment].join("/");
+          return (
+            checkedKeys(record, [...records, ...cousins], key.key)
+              .filter((name) => {
+                const value = record.attributes[name];
+                return (
+                  typeof value === "string" &&
+                  checkFits(
+                    context,
+                    `${at}/attributes/${escapeJsonPointerToken(name)}`,
+                    value,
+                  )
+                );
+              })
+              // generation-cap: suggested checks per nested record
+              .slice(0, MAX_PER_RECORD)
+              .flatMap((name) => {
+                const field = `${at}/attributes/${escapeJsonPointerToken(name)}`;
+                const value = record.attributes[name];
+                return context.named(field) && typeof value === "string"
+                  ? [valueEqualsCheck(context.file, field, value)]
+                  : [];
+              })
+          );
+        });
+      })
+      // generation-cap: suggested nested checks
+      .slice(0, MAX_NESTED_CHECKS)
+  );
 };

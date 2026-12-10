@@ -1,9 +1,9 @@
+import { coverageStatusSchema, type CoverageStatus } from "../coverage.js";
 import { z } from "zod";
 import { javascriptSourceRangeSchema } from "./javascriptSourceCoordinates.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
+import { nonEmptyTextSchema } from "../textSchemas.js";
 
-const boundedTextSchema = z.string().min(1);
-const boundedKeySchema = z.string().min(1);
 const unsafePathSegments = new Set(["", ".", ".."]);
 const isSafeRelativePath = (path: string): boolean => {
   if (path.startsWith("/")) return false;
@@ -63,7 +63,7 @@ const applicationUnavailableReasonSchema = z.enum([
 const unavailableFactSchema = z.strictObject({
   available: z.literal(false),
   reason: applicationUnavailableReasonSchema,
-  detail: boundedTextSchema,
+  detail: nonEmptyTextSchema,
 });
 
 const availableArtifactSchema = z
@@ -89,7 +89,7 @@ const applicationArtifactReferenceSchema = z.discriminatedUnion("available", [
 
 const sourceRangeSchema = javascriptSourceRangeSchema.safeExtend({
   kind: z.literal("source-range"),
-  source: boundedTextSchema,
+  source: nonEmptyTextSchema,
 });
 
 const fileOffsetRangeSchema = z
@@ -122,19 +122,19 @@ const applicationLocationSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("runtime"),
     capture_sha256: digestSchema,
-    target_key: boundedKeySchema,
-    frame_key: boundedKeySchema.nullable(),
-    script_key: boundedKeySchema.nullable(),
+    target_key: nonEmptyTextSchema,
+    frame_key: nonEmptyTextSchema.nullable(),
+    script_key: nonEmptyTextSchema.nullable(),
   }),
   z.strictObject({
     kind: z.literal("native-address"),
-    address: boundedKeySchema,
-    symbol: boundedTextSchema.nullable(),
+    address: nonEmptyTextSchema,
+    symbol: nonEmptyTextSchema.nullable(),
   }),
   z.strictObject({
     kind: z.literal("package-export"),
-    package_name: boundedKeySchema,
-    export_path: boundedTextSchema,
+    package_name: nonEmptyTextSchema,
+    export_path: nonEmptyTextSchema,
   }),
 ]);
 
@@ -204,6 +204,20 @@ export const applicationCoverageSchema = z.union([
 ]);
 export type ApplicationCoverage = z.infer<typeof applicationCoverageSchema>;
 
+/**
+ * An application graph's coverage status: the shared coverage vocabulary plus
+ * `unavailable`, for a graph whose producer could not run.
+ */
+export const applicationCoverageStatusSchema = z.enum([
+  ...coverageStatusSchema.options,
+  "unavailable",
+]);
+
+/** What an application graph's coverage says about its inputs: a graph whose producer could not run cannot tell. */
+export const applicationCoverageKnowledge = (
+  status: z.infer<typeof applicationCoverageStatusSchema>,
+): CoverageStatus => (status === "unavailable" ? "unknown" : status);
+
 /** Construct complete bounded coverage under the stated configured limits. */
 export const completeApplicationCoverage = (
   limits: ApplicationCoverage["limits"] = [],
@@ -247,7 +261,7 @@ const applicationGraphEvidenceBaseSchema = z.strictObject({
   location: applicationGraphEvidenceLocationSchema,
   extractor: applicationExtractorSchema,
   coverage: applicationCoverageSchema,
-  limitations: z.array(boundedTextSchema),
+  limitations: z.array(nonEmptyTextSchema),
   evidence_ids: z.array(prefixedDigestSchema("ev")),
 });
 
@@ -256,37 +270,33 @@ export const applicationGraphEvidenceContextSchema =
   applicationGraphEvidenceBaseSchema.omit({ location: true });
 
 type EvidenceValue = z.infer<typeof applicationGraphEvidenceBaseSchema>;
+type EvidenceIssueSink = {
+  addIssue(issue: {
+    readonly code: "custom";
+    readonly path?: PropertyKey[];
+    readonly message: string;
+  }): void;
+};
+
+const inferredAuthorityLabels = new Map<
+  ApplicationGraphEvidenceContext["authority"],
+  string
+>([
+  ["static-relationship-inference", "Static relationship"],
+  ["cross-layer-reconciliation", "Cross-layer reconciliation"],
+  ["cross-version-comparison", "Cross-version comparison"],
+]);
 
 const checkAuthorityState = (
-  evidence: EvidenceValue,
-  context: z.RefinementCtx,
+  evidence: ApplicationGraphEvidenceContext,
+  context: EvidenceIssueSink,
 ): void => {
-  if (
-    evidence.authority === "static-relationship-inference" &&
-    evidence.state !== "inferred"
-  )
+  const label = inferredAuthorityLabels.get(evidence.authority);
+  if (label !== undefined && evidence.state !== "inferred")
     context.addIssue({
       code: "custom",
       path: ["state"],
-      message: "Static relationship authority must remain inferred",
-    });
-  if (
-    evidence.authority === "cross-layer-reconciliation" &&
-    evidence.state !== "inferred"
-  )
-    context.addIssue({
-      code: "custom",
-      path: ["state"],
-      message: "Cross-layer reconciliation authority must remain inferred",
-    });
-  if (
-    evidence.authority === "cross-version-comparison" &&
-    evidence.state !== "inferred"
-  )
-    context.addIssue({
-      code: "custom",
-      path: ["state"],
-      message: "Cross-version comparison authority must remain inferred",
+      message: `${label} authority must remain inferred`,
     });
   if (
     evidence.authority === "unknown" &&
@@ -300,8 +310,8 @@ const checkAuthorityState = (
 };
 
 const checkStateConfidence = (
-  evidence: EvidenceValue,
-  context: z.RefinementCtx,
+  evidence: ApplicationGraphEvidenceContext,
+  context: EvidenceIssueSink,
 ): void => {
   if (
     ["unknown", "unavailable"].includes(evidence.state) &&
@@ -335,16 +345,10 @@ const checkStateConfidence = (
     });
 };
 
-const checkTraceability = (
-  evidence: EvidenceValue,
-  context: z.RefinementCtx,
+const checkContextTraceability = (
+  evidence: ApplicationGraphEvidenceContext,
+  context: EvidenceIssueSink,
 ): void => {
-  if (evidence.state === "observed" && !evidence.location.available)
-    context.addIssue({
-      code: "custom",
-      path: ["location"],
-      message: "Observed facts require an actionable location",
-    });
   if (evidence.state === "inferred" && evidence.limitations.length === 0)
     context.addIssue({
       code: "custom",
@@ -362,9 +366,30 @@ const checkTraceability = (
     });
 };
 
-const checkArtifactBacking = (
+/** Whether a validated evidence context permits the fact's source location. */
+export const isCompatibleApplicationGraphEvidenceLocation = (
+  evidence: Pick<ApplicationGraphEvidenceContext, "state">,
+  location: z.infer<typeof applicationGraphEvidenceLocationSchema>,
+): boolean => evidence.state !== "observed" || location.available;
+
+const checkTraceability = (
   evidence: EvidenceValue,
-  context: z.RefinementCtx,
+  context: EvidenceIssueSink,
+): void => {
+  if (
+    !isCompatibleApplicationGraphEvidenceLocation(evidence, evidence.location)
+  )
+    context.addIssue({
+      code: "custom",
+      path: ["location"],
+      message: "Observed facts require an actionable location",
+    });
+  checkContextTraceability(evidence, context);
+};
+
+const checkArtifactBacking = (
+  evidence: ApplicationGraphEvidenceContext,
+  context: EvidenceIssueSink,
 ): void => {
   const artifactBacked = [
     "artifact-bytes",
@@ -383,6 +408,23 @@ const checkArtifactBacking = (
       path: ["artifact"],
       message: "Artifact-backed facts require a content digest",
     });
+};
+
+/** Whether shared non-location provenance satisfies all context-level invariants. */
+export const isValidApplicationGraphEvidenceContext = (
+  evidence: ApplicationGraphEvidenceContext,
+): boolean => {
+  let valid = true;
+  const sink: EvidenceIssueSink = {
+    addIssue: () => {
+      valid = false;
+    },
+  };
+  checkAuthorityState(evidence, sink);
+  checkStateConfidence(evidence, sink);
+  checkContextTraceability(evidence, sink);
+  checkArtifactBacking(evidence, sink);
+  return valid;
 };
 
 /** Provenance, authority, uncertainty, and bounds for one graph fact. */
@@ -439,7 +481,7 @@ export const applicationNodeIdentitySchema = z.discriminatedUnion("strategy", [
     strategy: z.literal("artifact-local-key"),
     stability: z.literal("artifact-version"),
     artifact_sha256: digestSchema,
-    namespace: boundedKeySchema,
+    namespace: nonEmptyTextSchema,
     // The exact artifact-local value, such as `""` from `fetch("")`.
     key: z.string(),
   }),
@@ -448,13 +490,13 @@ export const applicationNodeIdentitySchema = z.discriminatedUnion("strategy", [
     stability: z.literal("capture-only"),
     capture_evidence_id: prefixedDigestSchema("ev"),
     capture_sha256: digestSchema,
-    runtime_key: boundedTextSchema,
+    runtime_key: nonEmptyTextSchema,
   }),
   z.strictObject({
     strategy: z.literal("observation-fingerprint"),
     stability: z.literal("observation-only"),
     observation_sha256: digestSchema,
-    scope: boundedTextSchema,
+    scope: nonEmptyTextSchema,
   }),
 ]);
 
@@ -472,3 +514,20 @@ export type ApplicationGraphEvidenceContext = z.infer<
 export type ApplicationNodeIdentity = z.infer<
   typeof applicationNodeIdentitySchema
 >;
+
+/** Qualify a source interpretation while preserving its location and artifact identity. */
+export const qualifyJavaScriptLoaderEvidence = (
+  evidence: ApplicationGraphEvidence,
+  condition: string,
+): ApplicationGraphEvidence => ({
+  ...evidence,
+  confidence:
+    evidence.confidence === "exact" || evidence.confidence === "high"
+      ? "medium"
+      : evidence.confidence,
+  coverage:
+    evidence.coverage.status === "complete"
+      ? { ...evidence.coverage, status: "partial" }
+      : evidence.coverage,
+  limitations: [...evidence.limitations, condition],
+});

@@ -2,22 +2,19 @@ import { WEB_MODULE_TRACE_PROVIDER } from "../domain/webTraceProviders.js";
 import { closeOwnedWebResources } from "./closeOwnedWebResources.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
-  primaryAnalysisError,
-  type AnalysisError,
-} from "../domain/analysisErrorBase.js";
-import {
-  AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisOutputError,
+  cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
 import { jsonObjectSchema } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   collectWebModuleImports,
-  matchCapturedModules,
+  createCapturedModuleMatcher,
 } from "../domain/webModuleImports.js";
 import {
   webModuleTraceInputSchema,
@@ -25,6 +22,7 @@ import {
   webModuleResolutionBatchSchema,
   webModuleResolutionObservationSchema,
   type WebModuleResolutionBatch,
+  type WebModuleResolutionObservation,
   webModuleTraceResultSchema,
   type WebModuleResolution,
   type WebModuleTraceResult,
@@ -32,13 +30,14 @@ import {
 import { selectedWebScriptArtifactsSchema } from "../domain/webScriptArtifacts.js";
 import {
   capturedWebManifestIdentity,
+  retainIncompleteWebTraceObservation,
   validateSelectedWebScript,
 } from "./ValidateSelectedWebScript.js";
-import type { ExecutionOptions } from "./AnalysisProvider.js";
+import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type {
   WebModuleArtifactPort,
   WebModuleResolutionPort,
-} from "./WebModulePorts.js";
+} from "../ports/WebModulePorts.js";
 
 import { completeProviderEvidence } from "./ProviderOperationExecution.js";
 import { parseAnalysisInput } from "./AnalysisInput.js";
@@ -126,24 +125,16 @@ export class WebModuleTraceService {
     const bound = validateSelectedWebScript(input, data, OPERATION);
     if (!bound.ok) return bound;
     const selected = bound.value;
-    const incomplete = (error: AnalysisError): Result<never, AnalysisError> => {
-      const resolverObservation =
-        webModuleResolutionObservationSchema.safeParse(
-          error.partialObservation,
-        );
-      error.partialObservation = {
-        ...(resolverObservation.success
-          ? { resolver_observation: resolverObservation.data }
-          : {}),
-        kind: "web-trace-observation",
-        analysis: "incomplete",
-        manifest: data.manifestFile,
-        source: data.sourceFile,
+    const incomplete = (
+      error: AnalysisError,
+      resolverObservation?: WebModuleResolutionObservation,
+    ) =>
+      retainIncompleteWebTraceObservation(error, data, {
+        ...(resolverObservation === undefined
+          ? {}
+          : { resolver_observation: resolverObservation }),
         ...(data.importMap === null ? {} : { import_map: data.importMap.file }),
-      };
-      primaryAnalysisError(error).partialObservation = error.partialObservation;
-      return err(error);
-    };
+      });
     const importerUrl = input.importer_url ?? selected.url;
     if (input.importer_url === undefined) {
       const importerAdmission = admitContext(importerUrl);
@@ -157,11 +148,7 @@ export class WebModuleTraceService {
     let resolutionFailure: AnalysisError | undefined;
     if (literals.length > 0) {
       if (options?.signal?.aborted)
-        return incomplete(
-          new AnalysisCancelledError(OPERATION, {
-            cause: options.signal.reason,
-          }),
-        );
+        return incomplete(cancelledBy(OPERATION, options.signal));
       const request = {
         importerUrl,
         importMap:
@@ -189,14 +176,14 @@ export class WebModuleTraceService {
       } else {
         const observation = webModuleResolutionObservationSchema.safeParse(
           execution.error.partialObservation,
-        );
+        ).data;
         if (
-          !observation.success ||
-          !isDeepStrictEqual(observation.data.request, request) ||
-          observation.data.batch.resolutions.length !== literals.length
+          observation === undefined ||
+          !isDeepStrictEqual(observation.request, request) ||
+          observation.batch.resolutions.length !== literals.length
         )
-          return incomplete(execution.error);
-        resolution = observation.data.batch;
+          return incomplete(execution.error, observation);
+        resolution = observation.batch;
         resolutionFailure = execution.error;
       }
       if (resolution.resolutions.length !== literals.length)
@@ -208,6 +195,7 @@ export class WebModuleTraceService {
         );
     }
     let literalIndex = 0;
+    const matchCaptured = createCapturedModuleMatcher(data.manifest.scripts);
     const imports: WebModuleTraceResult["imports"] = [];
     for (const reference of syntax.imports) {
       let resolved:
@@ -230,9 +218,7 @@ export class WebModuleTraceService {
         ...reference,
         resolution: resolved,
         captured_candidates:
-          resolved.state === "resolved"
-            ? matchCapturedModules(resolved.url, data.manifest.scripts)
-            : [],
+          resolved.state === "resolved" ? matchCaptured(resolved.url) : [],
         execution: "unknown",
       });
     }

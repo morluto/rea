@@ -1,29 +1,26 @@
+import { createArtifactProducerFaults } from "../../support/process/artifactProducerFaults.js";
+import { createCommandCli } from "../../support/cli/commandCli.js";
 import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
 } from "../../../src/domain/analysisErrorCore.js";
 import { signalDecodersSchema } from "../../../src/domain/signals/signalDecoders.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
-import { OwnedCommandFailure } from "../../../src/process/OwnedCommand.js";
+import { runWithAnalysisOperationSnapshot } from "../../../src/domain/analysisOperationSnapshot.js";
 import { it, expect, onTestFinished } from "vitest";
 import { writeFile, readFile, readdir, chmod, symlink } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
-import { readStableArtifact } from "../../../src/artifacts/readStableArtifact.js";
 import { SigrokRecordingProvider } from "../../../src/signals/SigrokRecordingProvider.js";
 import { SignalRecordingService } from "../../../src/application/signals/SignalRecordingService.js";
 import {
   decodeSignalRecordingInputSchema,
   signalRecordingSchema,
 } from "../../../src/domain/signals/signalRecording.js";
-import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
-import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
 import { analysisErrorRemediationAction } from "../../../src/domain/analysisErrorPresentation.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { Cli } from "incur";
 import { registerSignalCommands } from "../../../src/cli/signalCommands.js";
 import { silentLogger } from "../../../src/logger.js";
 
@@ -60,7 +57,7 @@ else if (${JSON.stringify(mode)} === 'invalid-catalog-stdout' && process.argv.in
 else if (${JSON.stringify(mode)} === 'invalid-help-stdout' && process.argv.includes('--show')) process.stdout.write(Buffer.concat([Buffer.from('ID: uart\\nOptions:\\n'), Buffer.from([0xfe])]));
 else if (${JSON.stringify(mode)} === 'malformed-copy') { chmodSync(snapshotName, 0o600); writeFileSync(snapshotName, 'changed'); }
 else if (${JSON.stringify(mode)} === 'oversized-copy') { chmodSync(snapshotName, 0o600); truncateSync(snapshotName, 32 * 1024 * 1024 + 1); }
-else if (${JSON.stringify(mode)} === 'line-budget') process.stdout.write('ID: uart' + '\\n'.repeat(65536));
+else if (${JSON.stringify(mode)} === 'long-help') process.stdout.write('ID: uart' + '\\n'.repeat(65540));
 else if (${JSON.stringify(mode)} === 'overflow') process.stdout.write('x'.repeat(5 * 1024 * 1024));
 else if (${JSON.stringify(mode)} === 'wait') { console.log('ready'); setInterval(() => {}, 1000); }
 else if (${JSON.stringify(mode)} === 'many') process.stdout.write(Array.from({length:90},(_,i)=>'line '+(i+1)+'\\r\\n').join(''));
@@ -77,6 +74,7 @@ const fixture = async (
   mode = "ok",
   failCleanup = false,
   recordingName?: string,
+  launchEnvironment: Readonly<Record<string, string>> = {},
 ) => {
   const directory = await createTestTempDirectory("rea-signal-test-");
   const path = join(
@@ -104,86 +102,32 @@ const fixture = async (
     );
     await chmod(limiter, 0o700);
   }
-  const controller = new AbortController();
-  let calls = 0;
-  let mayClean = !failCleanup;
-  const acquired = createDeferred<void>();
-  const release = createDeferred<void>();
+  const faults = createArtifactProducerFaults({
+    mode,
+    failCleanup,
+    directory,
+    script,
+    launchScript: mode === "limiter-refused" ? limiter : script,
+    snapshot: { name: snapshotName, contents: "already exists" },
+    diskFullMessage: "fixture disk full",
+  });
   const provider = new SigrokRecordingProvider(
     {
       ...process.env,
+      ...launchEnvironment,
       REA_SIGROK_COMMAND: configuredCommand,
       REA_SIGROK_PRLIMIT_COMMAND:
         mode === "limiter-refused" ? limiter : configuredCommand,
     },
-    async (input) => {
-      calls++;
-      if (mode === "launch-failure" && !input.arguments.includes("--version"))
-        throw Object.assign(new Error("spawn E2BIG"), { code: "E2BIG" });
-      if (mode === "file-limit" && !input.arguments.includes("--version")) {
-        const stdout = { text: "", bytes: 0, observedBytes: 0 };
-        const stderr = {
-          text: "before file limit\n",
-          bytes: 18,
-          observedBytes: 18,
-        };
-        throw new OwnedCommandFailure("process", "Synthetic SIGXFSZ snapshot", {
-          stdout,
-          stderr,
-          exitCode: null,
-          signal: "SIGXFSZ",
-        });
-      }
-      const spawned = await spawnOwnedProviderProcess({
-        ...input,
-        command: process.execPath,
-        arguments: [
-          mode === "limiter-refused" ? limiter : script,
-          ...input.arguments,
-        ],
-        expectedCommand: process.execPath,
-      });
-      if (mode === "wait" && !input.arguments.includes("--version"))
-        spawned.process.stdout?.once("data", () => controller.abort());
-      return spawned;
-    },
-    async () => {
-      if (mode === "workspace-full")
-        throw Object.assign(new Error("fixture disk full"), { code: "ENOSPC" });
-      const root = await PrivateRuntimeRoot.create({
-        parent: directory,
-        prefix: "decoder-",
-      });
-      if (mode === "gated") {
-        acquired.resolve();
-        await release.promise;
-      }
-      if (mode === "snapshot-write-failure")
-        await writeFile(join(root.path, snapshotName), "already exists");
-      return {
-        path: root.path,
-        close: async () => {
-          if (mode === "close-abort")
-            controller.abort({ request: "cancel during workspace close" });
-          if (!mayClean) throw new Error("cleanup fixture failure");
-          await root.close();
-        },
-      };
-    },
+    faults.launcher,
+    faults.createRuntime,
     "linux",
-    async (...args) => {
-      if (mode === "oversized-tool" && calls === 2 && args[0] === script) {
-        const { truncate } = await import("node:fs/promises");
-        await truncate(script, 64 * 1024 * 1024 + 1);
-      }
-      if (mode === "post-run-abort" && calls === 2) controller.abort();
-      return readStableArtifact(...args);
-    },
+    faults.readArtifact,
     async (limits) => ({ ...limits, file_bytes: 1048576 }),
   );
   onTestFinished(async () => {
-    release.resolve();
-    mayClean = true;
+    faults.controls.release();
+    faults.controls.allowCleanup();
     await provider.close();
   });
   const service = new SignalRecordingService(provider);
@@ -191,13 +135,7 @@ const fixture = async (
     service,
     directory,
     path,
-    controller,
-    calls: () => calls,
-    acquired: acquired.promise,
-    release: () => release.resolve(),
-    allowCleanup: () => {
-      mayClean = true;
-    },
+    ...faults.controls,
   };
 };
 
@@ -566,7 +504,7 @@ it.each([
       "fixture: selected input format was not forwarded",
     );
 
-    const cli = Cli.create("signal-input-format-refusal-test", { sync: false });
+    const cli = createCommandCli();
     registerSignalCommands(cli, silentLogger, {}, f.service);
     let stdout = "";
     let commandExitCode: typeof process.exitCode;
@@ -730,7 +668,7 @@ it("projects sigrok's zero-exit missing-channel refusal through CLI and MCP with
   const previousExitCode = process.exitCode;
   process.exitCode = 0;
   try {
-    const cli = Cli.create("signal-channel-refusal-test", { sync: false });
+    const cli = createCommandCli();
     registerSignalCommands(cli, silentLogger, {}, f.service);
     let stdout = "";
     await cli.serve(
@@ -780,7 +718,7 @@ it("projects a missing bare channel target as invalid decoder input through the 
   const previousExitCode = process.exitCode;
   process.exitCode = 0;
   try {
-    const cli = Cli.create("signal-channel-target-test", { sync: false });
+    const cli = createCommandCli();
     registerSignalCommands(cli, silentLogger, {}, f.service);
     let stdout = "";
     await cli.serve(
@@ -943,7 +881,7 @@ it("reports an unknown decoder help selection as CLI invalid input", async () =>
   const previousExitCode = process.exitCode;
   process.exitCode = 0;
   try {
-    const cli = Cli.create("signal-refusal-test", { sync: false });
+    const cli = createCommandCli();
     registerSignalCommands(cli, silentLogger, {}, f.service);
     let stdout = "";
     await cli.serve(
@@ -1010,7 +948,13 @@ it.each(["decode", "discovery"] as const)(
         : await f.service.inspectDecoders({});
     if (result.ok) throw new Error("Expected launch failure");
     expect(f.calls()).toBe(2);
-    expect(result.error.message).toContain("spawn E2BIG");
+    // A launch failure is not tool output: the shared owner reports the
+    // oversized argument list as a resource constraint.
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      resource: "transport",
+      reportedLimits: { spawn_error: "E2BIG" },
+    });
     expect(result.error.capturedOutput).toBeUndefined();
   },
 );
@@ -1031,6 +975,27 @@ it("retains a completed observation and cleanup ownership for retry", async () =
   expect(
     (await readdir(f.directory)).filter((name) => name.startsWith("decoder-")),
   ).toEqual([]);
+});
+
+it("releases a retained decoder process cleanup before the next decode completes", async () => {
+  const f = await fixture("process-cleanup");
+  const input = { path: f.path, decoders: "uart" };
+  const first = await f.service.decode(input);
+  if (first.ok) throw new Error("Expected retained process cleanup");
+  expect(first.error.cleanupIncomplete).toBe(true);
+  expect(first.error.cleanupResources).toContainEqual(
+    expect.stringMatching(/^process-group:\d+$/),
+  );
+  const launches = f.calls();
+  const blocked = await f.service.decode(input);
+  if (blocked.ok) throw new Error("Expected the retained owner to block");
+  expect(blocked.error.cleanupIncomplete).toBe(true);
+  expect(f.calls()).toBe(launches);
+  f.allowCleanup();
+  const retried = await f.service.decode(input);
+  expect(retried.ok).toBe(true);
+  expect(first.error.cleanupIncomplete).toBe(false);
+  expect(f.calls()).toBeGreaterThan(launches);
 });
 
 it("rejects cancelled and invalid requests before any provider work", async () => {
@@ -1133,6 +1098,12 @@ it("refuses unsupported hosts before launching or allocating a workspace", async
     _tag: "AnalysisCapabilityUnavailableError",
     reason: expect.stringContaining("Linux"),
   });
+  // The host is the limit: recovery must not ask for a sigrok command that this
+  // host cannot use, which is what the tool-path branch is for.
+  const unavailable = result.error as { remediationAction?: string };
+  expect(unavailable.remediationAction).toBeDefined();
+  expect(unavailable.remediationAction).toContain("Linux");
+  expect(unavailable.remediationAction).not.toContain("REA_SIGROK_COMMAND");
 });
 
 it("preserves complete Evidence when aborted during post-run integrity checks", async () => {
@@ -1318,52 +1289,162 @@ it("attributes discovery admission failures to discovery while sharing the decod
   });
 });
 
-it.each([
-  "bad-version",
-  "nonzero",
-  "overflow",
-  "line-budget",
-  "wait",
-  "oversized-tool",
-])("preserves discovery failure diagnostics: %s", async (mode) => {
-  const f = await fixture(mode);
-  const result = await f.service.inspectDecoders(
-    {},
-    { signal: f.controller.signal },
-  );
-  if (result.ok) throw new Error("Expected failure");
-  expect(result.error).toMatchObject({
-    operation: "inspect_signal_decoders",
+it.each(["bad-version", "nonzero", "overflow", "wait", "oversized-tool"])(
+  "preserves discovery failure diagnostics: %s",
+  async (mode) => {
+    const f = await fixture(mode);
+    const result = await f.service.inspectDecoders(
+      {},
+      { signal: f.controller.signal },
+    );
+    if (result.ok) throw new Error("Expected failure");
+    expect(result.error).toMatchObject({
+      operation: "inspect_signal_decoders",
+    });
+    if (mode === "bad-version")
+      expect(result.error.capturedOutput).toMatchObject({
+        stdout: "sigrok-cli 0.7.1\n",
+        stderr: "version warning\n",
+      });
+    if (mode === "overflow") {
+      expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+      if (!(result.error instanceof AnalysisResourceConstraintError))
+        throw new Error("Expected command-output allowance refusal");
+      expect(result.error).toMatchObject({
+        resource: "memory",
+        reportedLimits: { output_bytes: 4194304 },
+        retryable: false,
+      });
+      // The per-call field is backed by the session setting.
+      expect(projectAnalysisError(result.error).details?.limit).toMatchObject({
+        setting: "producer.output_bytes",
+        parameter: "producer_limits.output_bytes",
+        effective_value: 4194304,
+        source: "default",
+        update_mode: "runtime",
+        minimum: 1,
+        maximum: Number.MAX_SAFE_INTEGER,
+      });
+      expect(projectAnalysisError(result.error).details?.refusal).toMatchObject(
+        {
+          kind: "adjustable_budget",
+          control: "producer_limits.output_bytes",
+          setting: "producer.output_bytes",
+          effective_value: 4194304,
+          source: "default",
+        },
+      );
+    }
+  },
+);
+
+it("applies a runtime producer.output_bytes override below the per-call field", async () => {
+  const f = await fixture("overflow");
+  const snapshot = (value: number) => ({
+    revision: 1,
+    overrides: { "producer.output_bytes": value },
   });
-  if (mode === "line-budget") {
-    expect(result.error).toMatchObject({
-      _tag: "AnalysisResourceConstraintError",
-    });
-    expect(result.error.capturedOutput?.stdout).toBe(
-      "ID: uart" + "\n".repeat(65536),
-    );
-  }
-  if (mode === "bad-version")
-    expect(result.error.capturedOutput).toMatchObject({
-      stdout: "sigrok-cli 0.7.1\n",
-      stderr: "version warning\n",
-    });
-  if (mode === "overflow") {
-    expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
-    if (!(result.error instanceof AnalysisResourceConstraintError))
-      throw new Error("Expected command-output allowance refusal");
-    expect(result.error).toMatchObject({
-      resource: "memory",
-      reportedLimits: { output_bytes: 4194304 },
-      retryable: false,
-    });
-    expect(analysisErrorRemediationAction(result.error)).toContain(
-      "producer_limits.output_bytes",
-    );
-    expect(analysisErrorRemediationAction(result.error)).not.toMatch(
-      /Review the reported worker memory limits/u,
-    );
-  }
+  // A lower session value refuses the 5 MiB output and reports its source.
+  const lowered = await runWithAnalysisOperationSnapshot(snapshot(1024), () =>
+    f.service.inspectDecoders({}),
+  );
+  if (lowered.ok) throw new Error("Expected the lowered output refusal");
+  expect(projectAnalysisError(lowered.error).details?.limit).toMatchObject({
+    setting: "producer.output_bytes",
+    effective_value: 1024,
+    source: "runtime",
+  });
+  // A higher session value admits the output; it then fails only on grammar.
+  const raised = await runWithAnalysisOperationSnapshot(
+    snapshot(8 * 1024 * 1024),
+    () => f.service.inspectDecoders({}),
+  );
+  if (raised.ok) throw new Error("Expected the malformed catalog");
+  // The whole output was admitted; only the catalog grammar refused it.
+  expect(raised.error).toBeInstanceOf(AnalysisOutputError);
+  expect(raised.error.capturedOutput?.stdout).toHaveLength(5 * 1024 * 1024);
+  // An explicit per-call field still wins over the session value.
+  const request = await runWithAnalysisOperationSnapshot(
+    snapshot(8 * 1024 * 1024),
+    () =>
+      f.service.inspectDecoders({ producer_limits: { output_bytes: 2048 } }),
+  );
+  if (request.ok) throw new Error("Expected the per-call output refusal");
+  expect(projectAnalysisError(request.error).details?.limit).toMatchObject({
+    setting: "producer.output_bytes",
+    effective_value: 2048,
+    source: "request",
+    update_mode: "parameter",
+  });
+  await f.service.close();
+});
+
+it("seeds producer.output_bytes from REA_PRODUCER_OUTPUT_BYTES and refuses an invalid seed until a runtime value repairs it", async () => {
+  const seeded = await fixture("overflow", false, undefined, {
+    REA_PRODUCER_OUTPUT_BYTES: "1024",
+  });
+  const refused = await seeded.service.inspectDecoders({});
+  if (refused.ok) throw new Error("Expected the seeded output refusal");
+  expect(projectAnalysisError(refused.error).details?.limit).toMatchObject({
+    setting: "producer.output_bytes",
+    effective_value: 1024,
+    source: "setting",
+  });
+  await seeded.service.close();
+
+  const invalid = await fixture("overflow", false, undefined, {
+    REA_PRODUCER_OUTPUT_BYTES: "0",
+  });
+  const rejected = await invalid.service.inspectDecoders({});
+  if (rejected.ok) throw new Error("Expected the invalid seed refusal");
+  expect(rejected.error).toMatchObject({ _tag: "ConfigurationError" });
+  // A runtime value repairs the session without editing the seed.
+  const repaired = await runWithAnalysisOperationSnapshot(
+    { revision: 1, overrides: { "producer.output_bytes": 2048 } },
+    () => invalid.service.inspectDecoders({}),
+  );
+  if (repaired.ok) throw new Error("Expected the repaired output refusal");
+  expect(projectAnalysisError(repaired.error).details?.limit).toMatchObject({
+    effective_value: 2048,
+    source: "runtime",
+  });
+  // Resetting the override exposes the invalid seed again.
+  const reset = await invalid.service.inspectDecoders({});
+  if (reset.ok) throw new Error("Expected the invalid seed refusal again");
+  expect(reset.error).toMatchObject({ _tag: "ConfigurationError" });
+  await invalid.service.close();
+});
+
+it("pages help output longer than one page record budget instead of refusing it", async () => {
+  const f = await fixture("long-help");
+  const result = await f.service.inspectDecoders({
+    decoder: "uart",
+    limit: null,
+  });
+  if (!result.ok) throw result.error;
+  expect(result.value.normalized_result).toMatchObject({
+    output_window: {
+      unit: "help-lines",
+      examined: 65540,
+      returned: 65536,
+      has_more: true,
+      record_budget_reached: true,
+    },
+  });
+  const later = await f.service.inspectDecoders({
+    decoder: "uart",
+    offset: 65536,
+    limit: null,
+  });
+  if (!later.ok) throw later.error;
+  expect(later.value.normalized_result).toMatchObject({
+    output_window: {
+      returned: 4,
+      has_more: false,
+      record_budget_reached: false,
+    },
+  });
+  await f.service.close();
 });
 
 it("retains completed discovery when cleanup fails, then retries before accepting work", async () => {

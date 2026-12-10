@@ -2,12 +2,12 @@ import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   ArtifactResourceScope,
   ArtifactResourceRetryFailure,
-} from "../../artifacts/ArtifactResourceScope.js";
-import { bindArtifactFileCleanup } from "../../artifacts/ArtifactFileOperation.js";
+  bindArtifactFileCleanup,
+} from "../../resources/index.js";
 import type { BuildSource } from "../../domain/desktop/appBuild.js";
 import {
-  AnalysisCancelledError,
   AnalysisInputError,
+  cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import {
   buildSecretHandleSchema,
@@ -25,7 +25,7 @@ import type {
   AgentEnvComputer,
   DriverResult,
 } from "../../desktop/AgentEnvComputer.js";
-import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvComputerHelper.js";
+import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvProviderIdentity.js";
 import {
   listBuildSecretHandles,
   readBuildSecretFile,
@@ -97,6 +97,14 @@ export class DesktopBuildSecrets {
 
   /** Keep a withheld file's bytes, in base64, for a witness to supply, as a secret of their own: `handle`, or the first `handle-<n>` that holds no other value, never replacing one; the handle that keeps them. */
   async keep(handle: string, bytes: Buffer): Promise<string> {
+    // The handle comes from the computer's export report; refuse one that
+    // cannot name a file here rather than reporting that none is free.
+    if (!buildSecretHandleSchema.safeParse(handle).success)
+      throw new ProviderAdapterError(AGENTENV_PROVIDER, "build_secret_file", {
+        userMessage: `The computer named ${JSON.stringify(handle)} as a withheld file's handle, which is not a secret's handle; REA kept nothing.`,
+        remediationAction:
+          "Export again; a handle is lowercase letters, digits, dot, dash and underscore, at most 63 characters.",
+      });
     const value = bytes.toString("base64");
     for (let count = 1; count <= MAX_KEPT_HANDLES; count += 1) {
       const candidate = count === 1 ? handle : `${handle}-${String(count)}`;
@@ -169,10 +177,7 @@ export class DesktopBuildSecrets {
 
   /** Every secret no bundle may hold: each value typed or kept here, then each the folder holds now, readable by others or not. */
   async all(signal?: AbortSignal): Promise<KnownSecret[]> {
-    if (signal?.aborted)
-      throw new AnalysisCancelledError("export_build_environment", {
-        cause: signal.reason,
-      });
+    if (signal?.aborted) throw cancelledBy("export_build_environment", signal);
     let handles: string[];
     try {
       handles = await listBuildSecretHandles(this.directory);
@@ -199,10 +204,7 @@ export class DesktopBuildSecrets {
           }),
         ),
       });
-    if (signal?.aborted)
-      throw new AnalysisCancelledError("export_build_environment", {
-        cause: signal.reason,
-      });
+    if (signal?.aborted) throw cancelledBy("export_build_environment", signal);
     const refused = read.find(({ file }) => !file.ok);
     if (refused !== undefined && !refused.file.ok)
       throw new AnalysisInputError("export_build_environment", {
@@ -230,7 +232,7 @@ export class DesktopBuildSecrets {
 /** Why a secret was not typed, in REA's words and without its cause: the computer's own could quote the secret. */
 const notTyped = (handle: string, signal: AbortSignal): AnalysisError =>
   signal.aborted
-    ? new AnalysisCancelledError(ACT, { cause: signal.reason })
+    ? cancelledBy(ACT, signal)
     : new ProviderAdapterError(AGENTENV_PROVIDER, ACT, {
         userMessage: `The computer did not type the secret ${handle}; REA does not show its answer, which could quote the secret.`,
         remediationAction:

@@ -59,6 +59,7 @@ const NATIVE_AOT_SIMPLE_REASON_CODES = [
   "no_rtr_directory",
   "ambiguous_rtr_directory",
   "dehydrated_section_count",
+  "ambiguous_frozen_object_region",
 ] as const;
 
 const nativeAotHydrationFactsSchema = z.strictObject({
@@ -131,29 +132,26 @@ export class NativeAotAdmissionError extends Error {
   }
 }
 
+const isBudgetHydrationDetail = (detail: NativeAotHydrationDetail): boolean =>
+  detail === "work_budget" || detail === "working_memory_budget";
+
 /** Hydration detail carried on a reason without copying an Error message. */
 export const nativeAotHydrationFacts = (
   detail: NativeAotHydrationDetail,
   command?: number,
 ): NativeAotHydrationFacts => {
-  const budget =
-    detail === "work_budget" || detail === "working_memory_budget"
-      ? { runtime_override: false as const }
-      : {};
+  const budget = isBudgetHydrationDetail(detail)
+    ? { runtime_override: false as const }
+    : {};
   return command === undefined
     ? { detail, ...budget }
     : { detail, command, ...budget };
 };
 
-const BUDGET_HYDRATION_DETAILS = new Set<NativeAotHydrationDetail>([
-  "work_budget",
-  "working_memory_budget",
-]);
-
 /** Reason for a hydration failure, including the no-override fact for parser budgets. */
 export const nativeAotHydrationReason = (
   facts: NativeAotHydrationFacts,
 ): NativeAotReason =>
-  BUDGET_HYDRATION_DETAILS.has(facts.detail)
+  isBudgetHydrationDetail(facts.detail)
     ? { code: "hydration_failed", ...facts, runtime_override: false }
     : { code: "hydration_failed", ...facts };

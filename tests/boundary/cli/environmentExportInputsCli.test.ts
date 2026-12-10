@@ -12,7 +12,10 @@ import { expect } from "vitest";
 import { z } from "zod";
 
 import { nativeJsonParseRequiredBytes } from "../../../src/application/JsonInputFile.js";
-import { writeEnvironmentServeFiles } from "../../fixtures/environmentServe.js";
+import {
+  environmentExportArguments,
+  writeEnvironmentServeFiles,
+} from "../../fixtures/environmentServe.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -32,21 +35,13 @@ for (const role of ["manifest", "evidence"] as const) {
       const marker = join(root, "read-marker");
       const directory = join(root, "bundle");
       const result = await cli.run({
-        arguments: [
-          "environment-export",
-          files.manifestPath,
-          "--evidence",
-          files.capturePath,
-          directory,
-          "--json",
-        ],
+        arguments: environmentExportArguments(files, directory),
         environment: {
           NODE_OPTIONS: `--import=${probe} --max-old-space-size=256`,
           REA_TEST_EXPORT_INPUT: input,
           REA_TEST_EXPORT_READ_MARKER: marker,
           REA_TEST_EXPORT_READ_ACTION: "append",
         },
-        timeoutMs: 30_000,
       });
       expect(await readFile(marker, "utf8")).toBe("read");
       expect(
@@ -108,21 +103,13 @@ cliTest(
         );
       }
       const result = await cli.run({
-        arguments: [
-          "environment-export",
-          files.manifestPath,
-          "--evidence",
-          files.capturePath,
-          directory,
-          "--json",
-        ],
+        arguments: environmentExportArguments(files, directory),
         environment: {
           NODE_OPTIONS: `--import=${probe} --max-old-space-size=256`,
           REA_TEST_EXPORT_INPUT: files.manifestPath,
           REA_TEST_EXPORT_READ_MARKER: marker,
           REA_TEST_EXPORT_READ_ACTION: "record",
         },
-        timeoutMs: 30_000,
       });
       expect(result.exitCode, result.stderr).toBe(1);
       const limits = heapRefusalSchema.parse(result.json).details
@@ -162,23 +149,18 @@ cliTest(
     const marker = join(root, "read-marker");
     const directory = join(root, "bundle");
     const result = await cli.run({
-      arguments: [
-        "environment-export",
-        files.manifestPath,
-        "--evidence",
-        files.capturePath,
+      arguments: environmentExportArguments(
+        files,
         directory,
         "--package-tarball",
         tarball,
-        "--json",
-      ],
+      ),
       environment: {
         NODE_OPTIONS: `--import=${probe} --max-old-space-size=256`,
         REA_TEST_EXPORT_INPUT: tarball,
         REA_TEST_EXPORT_READ_MARKER: marker,
         REA_TEST_EXPORT_READ_ACTION: "fail-copy",
       },
-      timeoutMs: 30_000,
     });
     expect(await readFile(marker, "utf8")).toBe("copy");
     expect(await readFile(tarball, "utf8")).toBe("admitted package");

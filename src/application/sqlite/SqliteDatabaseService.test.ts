@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { SqliteDatabaseService } from "./SqliteDatabaseService.js";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
 import { err, ok } from "../../domain/result.js";
-import { createAnalysisExecution } from "../AnalysisProvider.js";
+import { createAnalysisExecution } from "../../ports/AnalysisProvider.js";
 import { sqliteDatabaseSchema } from "../../domain/sqlite/sqliteDatabase.js";
 import { createAnalysisProfile } from "../../domain/analysisProfile.js";
 
@@ -92,6 +92,12 @@ it.each([
 );
 
 it("accepts sqlite_schema rows without requiring a fabricated declaration", async () => {
+  const selectedTable = (table: string) => ({
+    path: "/selected.db",
+    table,
+    columns: ["name", "type"],
+    schema_scope: "selected_table" as const,
+  });
   const report = {
     ...fixture(),
     schema: {
@@ -129,12 +135,7 @@ it("accepts sqlite_schema rows without requiring a fabricated declaration", asyn
   const service = new SqliteDatabaseService({
     inspect: async () => ok(execution(report)),
   });
-  const result = await service.inspect({
-    path: "/selected.db",
-    table: "sqlite_schema",
-    columns: ["name", "type"],
-    schema_scope: "selected_table",
-  });
+  const result = await service.inspect(selectedTable("sqlite_schema"));
   expect(result.ok).toBe(true);
 
   const foreign = {
@@ -159,28 +160,38 @@ it("accepts sqlite_schema rows without requiring a fabricated declaration", asyn
     inspect: async () => ok(execution(foreign)),
   });
   expect(
-    await foreignService.inspect({
-      path: "/selected.db",
-      table: "sqlite_schema",
-      columns: ["name", "type"],
-      schema_scope: "selected_table",
-    }),
+    await foreignService.inspect(selectedTable("sqlite_schema")),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
 
+  // The documented `sqlite_master` alias reaches the same admission decision, so a caller that
+  // names the catalog that way is not refused at the result boundary.
+  const aliasRows = {
+    ...report,
+    rows: { ...report.rows, table: "sqlite_master" },
+  };
+  const aliasService = new SqliteDatabaseService({
+    inspect: async () => ok(execution(aliasRows)),
+  });
   expect(
-    await service.inspect({
-      path: "/selected.db",
-      table: "missing",
-      columns: ["name", "type"],
-      schema_scope: "selected_table",
-    }),
+    await aliasService.inspect(selectedTable("sqlite_master")),
+  ).toMatchObject({ ok: true });
+  expect(
+    await new SqliteDatabaseService({
+      inspect: async () => ok(execution({ ...foreign, rows: aliasRows.rows })),
+    }).inspect(selectedTable("sqlite_master")),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+
+  expect(await service.inspect(selectedTable("missing"))).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisOutputError" },
+  });
 });
 
-it("parses historical report omissions as unknown without supplying a default", () => {
+// Evidence format 1 requires the reported worker deadline; a report from an
+// earlier format is refused rather than read as unknown.
+it("refuses a report without its worker deadline", () => {
   const { worker_timeout_ms: _default, ...historical } = fixture();
-  const parsed = sqliteDatabaseSchema.parse(historical);
-  expect(parsed).not.toHaveProperty("worker_timeout_ms");
+  expect(sqliteDatabaseSchema.safeParse(historical).success).toBe(false);
 });
 
 it("preserves producer failures and rejects pre-cancelled requests before effects", async () => {
@@ -251,6 +262,7 @@ it.each([false, true])(
     const relationshipCoverage = {
       status: "unknown",
       reason: "Relationships were not inspected",
+      limited_directions: ["callers", "callees"] as ["callers", "callees"],
     } as const;
     const completed = {
       ...observed,
@@ -282,7 +294,7 @@ it.each([false, true])(
       confidence: "observed",
       subject: {
         local_path: "/selected.db",
-        digest: { sha256: "a".repeat(64) },
+        identity: { sha256: "a".repeat(64) },
       },
       normalized_result: value,
       analysis_profile: profile,

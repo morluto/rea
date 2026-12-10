@@ -1,8 +1,15 @@
+import { hexWord as hex32 } from "../../kernel/hexWord.js";
+import { boundedList, describeBoundedList } from "../boundedList.js";
 import { crc32 } from "node:zlib";
 
-import type { DfuSeMetadata } from "../artifactFormatMetadata.js";
+import type { DfuSeMetadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
-import type { RegionDecodeFailure, RegionDecoder } from "./regionDecoder.js";
+import {
+  createBufferedRegionDecoder,
+  regionFileSizeLimit,
+  type RegionDecodeFailure,
+  type RegionDecoder,
+} from "./regionDecoder.js";
 
 /** "DfuSe", bVersion, DFUImageSize and bTargets (ST UM0391). */
 const PREFIX_BYTES = 11;
@@ -63,9 +70,6 @@ const startsWith = (
   signature: readonly number[],
 ): boolean => signature.every((byte, index) => bytes[offset + index] === byte);
 
-const hex32 = (value: number): string =>
-  `0x${value.toString(16).padStart(8, "0")}`;
-
 /** Whether the leading bytes begin a DfuSe version 1 image. */
 export const hasDfuSePrefix = (prefix: Uint8Array): boolean =>
   startsWith(prefix, 0, SIGNATURE) && prefix[5] === DFUSE_VERSION;
@@ -94,55 +98,27 @@ export const isDfuSeFile = (
 export const createDfuSeDecoder = (
   fileBytes: number,
 ): Result<RegionDecoder<DfuSeImage>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= DFUSE_MAX_FILE_BYTES
-    ? ok(new RetainingDfuSeDecoder(fileBytes))
-    : err({
-        kind: "limit",
-        boundary: "file-size",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(DFUSE_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
-      });
+  regionFileSizeLimit(fileBytes, DFUSE_MAX_FILE_BYTES) ??
+  ok(createBufferedRegionDecoder(fileBytes, parseDfuSe));
 
 /** The DFU suffix CRC: CRC-32 without the final inversion, over every byte before dwCRC. */
 const dfuCrc = (bytes: Uint8Array): number => ~crc32(bytes) >>> 0;
 
-const formatFailure = (
+const malformedAt = (
   offset: number,
   detail: string,
-): RegionDecodeFailure => ({
-  kind: "format",
-  message: `byte offset ${String(offset)}: ${detail}`,
-});
+): Result<never, RegionDecodeFailure> =>
+  err({
+    kind: "malformed",
+    message: `byte offset ${String(offset)}: ${detail}`,
+  });
 
 /** At most NAMED_ELEMENTS descriptions, then a count of the rest of `total`. */
 const named = (items: readonly string[], total = items.length): string =>
-  `${items.slice(0, NAMED_ELEMENTS).join("; ")}${total > NAMED_ELEMENTS ? `; and ${String(total - NAMED_ELEMENTS)} more` : ""}`;
-
-class RetainingDfuSeDecoder implements RegionDecoder<DfuSeImage> {
-  readonly #bytes: Uint8Array;
-  #length = 0;
-
-  constructor(fileBytes: number) {
-    this.#bytes = new Uint8Array(fileBytes);
-  }
-
-  write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
-    if (this.#length + chunk.length > this.#bytes.length)
-      return err({
-        kind: "limit",
-        boundary: "file-size",
-        message: "file grew beyond its admitted size while being read",
-      });
-    this.#bytes.set(chunk, this.#length);
-    this.#length += chunk.length;
-    return ok(undefined);
-  }
-
-  finish(): Result<DfuSeImage, RegionDecodeFailure> {
-    return parseDfuSe(this.#bytes.subarray(0, this.#length));
-  }
-}
+  describeBoundedList(
+    boundedList(items, NAMED_ELEMENTS, total - items.length),
+    "; ",
+  );
 
 const parseDfuSe = (
   bytes: Uint8Array,
@@ -153,11 +129,9 @@ const parseDfuSe = (
     !hasDfuSePrefix(bytes) ||
     !hasDfuSeSuffix(bytes.subarray(suffixStart))
   )
-    return err(
-      formatFailure(
-        0,
-        "the file does not begin with a DfuSe prefix and end with a DFU 1.1a suffix",
-      ),
+    return malformedAt(
+      0,
+      "the file does not begin with a DfuSe prefix and end with a DFU 1.1a suffix",
     );
   // UM0391 calls DFUImageSize the file length, which dfu-util's dfuse-pack.py
   // writes since ee6b393d (2020-10-08). Earlier dfuse-pack.py and MicroPython's
@@ -166,11 +140,9 @@ const parseDfuSe = (
   const suffixCrc = readUint32(bytes, suffixStart + 12);
   const computedCrc = dfuCrc(bytes.subarray(0, bytes.length - 4));
   if (imageSize !== suffixStart && imageSize !== bytes.length)
-    return err(
-      formatFailure(
-        6,
-        `DFUImageSize declares ${String(imageSize)} bytes, but the DFU suffix begins at byte ${String(suffixStart)} and the file holds ${String(bytes.length)} bytes; the suffix CRC ${suffixCrc === computedCrc ? "matches" : "does not match"} the file`,
-      ),
+    return malformedAt(
+      6,
+      `DFUImageSize declares ${String(imageSize)} bytes, but the DFU suffix begins at byte ${String(suffixStart)} and the file holds ${String(bytes.length)} bytes; the suffix CRC ${suffixCrc === computedCrc ? "matches" : "does not match"} the file`,
     );
   const targetCount = bytes[10] ?? 0;
   const walk = new TargetWalk(bytes, suffixStart);
@@ -181,11 +153,9 @@ const parseDfuSe = (
     offset = next.value;
   }
   if (offset !== suffixStart)
-    return err(
-      formatFailure(
-        offset,
-        `${String(targetCount)} target(s) end at byte ${String(offset)}, but the DFU suffix begins at byte ${String(suffixStart)}`,
-      ),
+    return malformedAt(
+      offset,
+      `${String(targetCount)} target(s) end at byte ${String(offset)}, but the DFU suffix begins at byte ${String(suffixStart)}`,
     );
   const { elements } = walk;
   const overlaps = overlappingElements(elements);
@@ -196,7 +166,7 @@ const parseDfuSe = (
       target_count: targetCount,
       element_count: walk.elementCount,
       empty_element_count: walk.emptyElements,
-      overlapping_element_count: overlaps.length,
+      overlapping_element_count: overlaps.count,
       data_bytes: elements.reduce(
         (sum, element) => sum + element.bytes.length,
         0,
@@ -209,10 +179,10 @@ const parseDfuSe = (
     },
     elements,
     limitations: [
-      ...(overlaps.length === 0
+      ...(overlaps.count === 0
         ? []
         : [
-            `${String(overlaps.length)} DfuSe element(s) overlap an element earlier in address order within the same alternate setting; each stays a separate entry and no bytes were merged: ${named(overlaps)}.`,
+            `${String(overlaps.count)} DfuSe element(s) overlap an element earlier in address order within the same alternate setting; each stays a separate entry and no bytes were merged: ${named(overlaps.descriptions, overlaps.count)}.`,
           ]),
       ...(walk.unlistedCount === 0
         ? []
@@ -248,29 +218,23 @@ class TargetWalk {
   ): Result<number, RegionDecodeFailure> {
     const { bytes } = this;
     if (offset + TARGET_PREFIX_BYTES > this.suffixStart)
-      return err(
-        formatFailure(
-          offset,
-          `target ${String(targetIndex)} prefix needs ${String(TARGET_PREFIX_BYTES)} bytes, but the image ends at byte ${String(this.suffixStart)}`,
-        ),
+      return malformedAt(
+        offset,
+        `target ${String(targetIndex)} prefix needs ${String(TARGET_PREFIX_BYTES)} bytes, but the image ends at byte ${String(this.suffixStart)}`,
       );
     if (!startsWith(bytes, offset, TARGET_SIGNATURE))
-      return err(
-        formatFailure(
-          offset,
-          `target ${String(targetIndex)} does not begin with the "Target" signature`,
-        ),
+      return malformedAt(
+        offset,
+        `target ${String(targetIndex)} does not begin with the "Target" signature`,
       );
     const targetSize = readUint32(bytes, offset + 266);
     const declaredElements = readUint32(bytes, offset + 270);
     const bodyStart = offset + TARGET_PREFIX_BYTES;
     const bodyEnd = bodyStart + targetSize;
     if (bodyEnd > this.suffixStart)
-      return err(
-        formatFailure(
-          offset + 266,
-          `target ${String(targetIndex)} declares ${String(targetSize)} bytes, but the image ends at byte ${String(this.suffixStart)}`,
-        ),
+      return malformedAt(
+        offset + 266,
+        `target ${String(targetIndex)} declares ${String(targetSize)} bytes, but the image ends at byte ${String(this.suffixStart)}`,
       );
     const target = {
       targetIndex,
@@ -298,11 +262,9 @@ class TargetWalk {
     }
     return position === bodyEnd
       ? ok(bodyEnd)
-      : err(
-          formatFailure(
-            position,
-            `target ${String(targetIndex)} declares ${String(targetSize)} bytes, but its ${String(declaredElements)} element(s) end ${String(bodyEnd - position)} bytes earlier`,
-          ),
+      : malformedAt(
+          position,
+          `target ${String(targetIndex)} declares ${String(targetSize)} bytes, but its ${String(declaredElements)} element(s) end ${String(bodyEnd - position)} bytes earlier`,
         );
   }
 
@@ -317,28 +279,22 @@ class TargetWalk {
   ): Result<number, RegionDecodeFailure> {
     const name = `target ${String(target.targetIndex)} element ${String(elementIndex)}`;
     if (position + ELEMENT_HEADER_BYTES > bodyEnd)
-      return err(
-        formatFailure(
-          position,
-          `${name} header lies beyond the target's end at byte ${String(bodyEnd)}`,
-        ),
+      return malformedAt(
+        position,
+        `${name} header lies beyond the target's end at byte ${String(bodyEnd)}`,
       );
     const address = readUint32(this.bytes, position);
     const size = readUint32(this.bytes, position + 4);
     const dataOffset = position + ELEMENT_HEADER_BYTES;
     if (dataOffset + size > bodyEnd)
-      return err(
-        formatFailure(
-          position + 4,
-          `${name} declares ${String(size)} bytes, but its target ends at byte ${String(bodyEnd)}`,
-        ),
+      return malformedAt(
+        position + 4,
+        `${name} declares ${String(size)} bytes, but its target ends at byte ${String(bodyEnd)}`,
       );
     if (address + size > ADDRESS_SPACE)
-      return err(
-        formatFailure(
-          position,
-          `${name} at ${hex32(address)} with ${String(size)} bytes wraps past 0xffffffff`,
-        ),
+      return malformedAt(
+        position,
+        `${name} at ${hex32(address)} with ${String(size)} bytes wraps past 0xffffffff`,
       );
     if (size > 0 && this.elements.length >= DFUSE_MAX_ELEMENTS)
       return err({
@@ -382,31 +338,33 @@ const latin1UntilNul = (field: Uint8Array): string => {
 const elementText = (element: DfuSeElement): string =>
   `target ${String(element.targetIndex)} element ${String(element.elementIndex)} (${hex32(element.address)}-${hex32(element.address + element.bytes.length - 1)})`;
 
-/** Elements that overlap an earlier one in address order within one alternate setting. */
-const overlappingElements = (elements: readonly DfuSeElement[]): string[] => {
+/** Count every overlap within an alternate setting and describe only the preview. */
+const overlappingElements = (elements: readonly DfuSeElement[]) => {
   const ordered = [...elements].sort(
     (left, right) =>
       left.alternateSetting - right.alternateSetting ||
       left.address - right.address,
   );
-  const overlaps: string[] = [];
+  let count = 0;
+  const descriptions: string[] = [];
   let reach: DfuSeElement | undefined;
   for (const element of ordered) {
     if (
-      reach !== undefined &&
-      reach.alternateSetting === element.alternateSetting &&
-      element.address < reach.address + reach.bytes.length
-    )
-      overlaps.push(
-        `${elementText(element)} overlaps ${elementText(reach)} in alternate setting ${String(element.alternateSetting)}`,
-      );
-    if (
       reach === undefined ||
-      reach.alternateSetting !== element.alternateSetting ||
-      element.address + element.bytes.length >
-        reach.address + reach.bytes.length
-    )
+      reach.alternateSetting !== element.alternateSetting
+    ) {
       reach = element;
+      continue;
+    }
+    const reachEnd = reach.address + reach.bytes.length;
+    if (element.address < reachEnd) {
+      count += 1;
+      if (descriptions.length < NAMED_ELEMENTS)
+        descriptions.push(
+          `${elementText(element)} overlaps ${elementText(reach)} in alternate setting ${String(element.alternateSetting)}`,
+        );
+    }
+    if (element.address + element.bytes.length > reachEnd) reach = element;
   }
-  return overlaps;
+  return { count, descriptions };
 };

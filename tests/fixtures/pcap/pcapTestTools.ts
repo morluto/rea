@@ -93,6 +93,8 @@ export const TSHARK_DNS_JSON = JSON.stringify([
 export interface PcapStubToolsOptions {
   readonly failCapinfos?: boolean;
   readonly malformedDnsJson?: boolean;
+  /** The DNS wire pass exits 5 with a stderr diagnostic. */
+  readonly failDnsPass?: boolean;
   readonly dnsJson?: string;
   readonly tsharkJson?: string;
   readonly capinfosText?: string;
@@ -105,6 +107,19 @@ export interface PcapStubToolsOptions {
   readonly literalReplacement?: boolean;
   readonly literalTsharkVersion?: boolean;
 }
+
+export const pcapStubEnvironment = (
+  root: string,
+  tools: { readonly tshark: string; readonly capinfos: string },
+) => ({
+  HOME: root,
+  USERPROFILE: root,
+  XDG_CONFIG_HOME: root,
+  XDG_CACHE_HOME: root,
+  REA_LOG_LEVEL: "silent",
+  REA_TSHARK_COMMAND: tools.tshark,
+  REA_CAPINFOS_COMMAND: tools.capinfos,
+});
 
 /** Write caller-selected POSIX tool stubs for pcap provider and adapter tests. */
 export const writeStubTools = async (
@@ -143,6 +158,7 @@ case " $* " in
     case " $* " in *" --no-duplicate-keys "*) ;; *) exit 2 ;; esac
     case " $* " in *" -J frame dns mdns llmnr "*) ;; *) exit 2 ;; esac
     case " $* " in *" -Y dns || mdns || llmnr "*) ;; *) exit 2 ;; esac
+    ${options.failDnsPass ? `printf 'dns pass failed' >&2; exit 5` : ""}
     printf '%s' '${(options.malformedDnsJson ? "{" : (options.dnsJson ?? TSHARK_DNS_JSON)).replace(/'/gu, "'\\''")}'
     exit 0
     ;;

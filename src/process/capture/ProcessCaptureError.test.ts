@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
-import { AnalysisCleanupLease } from "../../artifacts/AnalysisCleanupLease.js";
+import { AnalysisCleanupLease } from "../../resources/AnalysisCleanupLease.js";
 import { ProcessCaptureReadFailure } from "./ProcessCaptureRead.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
+import { analysisErrorWithCleanupFailure } from "../../domain/analysisErrorCleanup.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { DarwinProcessOwnershipInspectionError } from "../DarwinProcessRunTokenReader.js";
 import {
@@ -13,6 +14,7 @@ import {
   type ProcessCaptureCleanupOutcome,
 } from "./ProcessCaptureLifecycle.js";
 import type { ProcessCaptureCleanupReport } from "../../domain/process/processCapture.js";
+import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
 const cleanupReport = {
   owned_process_group: { state: "not_required" as const, reason: null },
@@ -71,7 +73,7 @@ it("preserves the compiler output and live cleanup owner at capture normalizatio
   expect(projectAnalysisError(error)).toMatchObject({
     code: "cleanup_incomplete",
   });
-  cleanup.resolveCleanup();
+  releaseOwnedCleanup(cleanup);
   expect(error.cleanupIncomplete).toBe(false);
   expect(error.capturedOutput?.exit_code).toBe(7);
 });
@@ -100,7 +102,24 @@ it("marks a timed-out Darwin compiler inspection as retryable", () => {
   });
   if (!(normalized instanceof ProcessCaptureError))
     throw new Error("Expected normalized capture failure");
-  expect(projectAnalysisError(normalized)).toMatchObject({ retryable: true });
+  expect(projectAnalysisError(normalized)).toMatchObject({
+    retryable: true,
+    retry_class: "same_call",
+  });
+});
+
+it("keeps a retryable capture's choice while its cleanup is pending", () => {
+  const error = new ProcessCaptureError("compiler timed out", {
+    reason: "cleanup_incomplete",
+    retryable: true,
+  });
+  expect(error.retryable).toBe(true);
+  // Settle cleanup, then retry: not the same call now, and not never.
+  expect(projectAnalysisError(error)).toMatchObject({
+    code: "cleanup_incomplete",
+    retryable: false,
+    retry_class: "change_first",
+  });
 });
 
 it("retains compiler facts and cleanup dependency through capture finalization", () => {
@@ -121,13 +140,13 @@ it("retains compiler facts and cleanup dependency through capture finalization",
     capturedOutput: { stderr: "controlled compiler diagnostic", exit_code: 7 },
     cleanupReport,
   });
-  cleanup.resolveCleanup();
+  releaseOwnedCleanup(cleanup);
   expect(finalized).toMatchObject({ cleanupIncomplete: false });
 });
 
 it("does not recreate unresolved cleanup after the exact owner already confirmed retry", () => {
   const { cleanup, compiler } = fixture();
-  cleanup.resolveCleanup();
+  releaseOwnedCleanup(cleanup);
   const normalized = normalizeCaptureFailure(compiler);
   expect(normalized).toMatchObject({
     cleanupIncomplete: false,
@@ -161,7 +180,7 @@ it("keeps later capture cleanup unresolved after compiler cleanup succeeds", () 
       "temporary_root",
     ]),
   });
-  cleanup.resolveCleanup();
+  releaseOwnedCleanup(cleanup);
   expect(finalized).toMatchObject({ cleanupIncomplete: true });
 });
 
@@ -180,9 +199,9 @@ it.each(["compiler first", "capture first"] as const)(
     });
     const first = order === "compiler first" ? cleanup : captureCleanup;
     const second = order === "compiler first" ? captureCleanup : cleanup;
-    first.resolveCleanup();
+    releaseOwnedCleanup(first);
     expect(finalized.cleanupIncomplete).toBe(true);
-    second.resolveCleanup();
+    releaseOwnedCleanup(second);
     expect(finalized.cleanupIncomplete).toBe(false);
     expect(finalized.capturedOutput?.exit_code).toBe(7);
   },
@@ -268,4 +287,26 @@ it("inherits primary diagnostics without duplicating finalization history", asyn
     cleanup_report: cleanupReport,
   });
   expect(projected.details).not.toHaveProperty("cleanup_history");
+});
+
+it("keeps the primary's own execution failure when cleanup stays incomplete", () => {
+  const composed = analysisErrorWithCleanupFailure(
+    new ProcessCaptureError("read failed", {
+      executionFailure: "metadata read failed",
+    }),
+    new ProviderCleanupError(
+      "process",
+      ["/tmp/capture-root"],
+      { reason: "remove failed" },
+      { operation: "capture_process" },
+    ),
+    "capture_process",
+  );
+  const projected = projectAnalysisError(composed);
+  expect(projected.code).toBe("cleanup_incomplete");
+  expect(projected.details).toMatchObject({
+    cleanup: "incomplete",
+    execution_failure: "metadata read failed",
+  });
+  releaseOwnedCleanup(composed);
 });

@@ -1,4 +1,8 @@
-import { functionSnapshotFixture } from "./functionDossierEvidence.fixture.js";
+import {
+  functionDossierFixture,
+  functionProcedureFixture as procedure,
+  functionSnapshotFixture,
+} from "./functionDossierEvidence.fixture.js";
 import { describe, expect, it } from "vitest";
 
 import { FUNCTION_COMPARISON_EXAMPLE } from "../contracts/functionComparisonExample.js";
@@ -6,73 +10,54 @@ import { enhancedInputSchemas } from "../contracts/enhancedInputs.js";
 import { functionComparisonResultSchema } from "./functionComparisonSchemas.js";
 import { createFunctionCoordinateContext } from "./native/functionCoordinateContext.js";
 import { createAnalysisProfile } from "./analysisProfile.js";
-import { createEvidence, type Evidence } from "./evidence.js";
+import {
+  createEvidence,
+  type Evidence,
+  type EvidenceSubjectTarget,
+} from "./evidence.js";
 import { functionDossierSchema } from "./native/functionDossier.js";
 import { canonicalJson } from "./comparisonSemantics.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { jsonValueSchema } from "./jsonValue.js";
+import { functionCfgDossier } from "../../tests/fixtures/functionCfgDossier.js";
 
 import { compareFunctions } from "./functionComparison.js";
 import type { RelationshipCoverage } from "./relationshipCoverage.js";
-const procedure = (address: string, name: string) => ({
-  address,
-  name,
-  symbol: {
-    primary: true,
-    dynamic: false,
-    external: false,
-    type: "function",
-    source: "imported" as const,
-  },
-  classification: null,
-  body: {
-    available: false as const,
-    reason:
-      "Hopper's public Python API does not expose complete function body ranges",
-  },
-});
+const compareFixtureEvidence = (left: unknown, right: unknown) =>
+  compareFunctions(
+    functionSnapshotFixture(left),
+    functionSnapshotFixture(right),
+  );
+
 const dossier = (
   text: string,
   base: "0x1000" | "0x2000",
   successors: readonly string[] = [],
-) =>
-  functionDossierSchema.parse({
-    procedure: {
-      ...procedure(base, "main"),
-      signature: "int main(void)",
-      locals: [],
-    },
-    pseudocode: text,
-    assembly: ["ret"],
-    comments: [],
-    callers: [],
-    callees: [],
-    incoming_references: [],
-    outgoing_references: [],
-    referenced_strings: [],
-    referenced_names: [],
-    native_api: null,
-    native_value_flow: null,
-    facet_availability: {
-      pseudocode: { available: true },
-      assembly: { available: true },
-      comments: { available: true },
-      callers: { available: true },
-      callees: { available: true },
-      references: { available: true },
-      strings_names: { available: true },
-      cfg: { available: true },
-    },
-    basic_blocks: [
-      {
-        start: base,
-        end: base === "0x1000" ? "0x1001" : "0x2001",
-        successors,
-      },
-    ],
-    limitations: [],
-  });
+) => functionDossierFixture(text, base, ["ret"], successors);
+
+const availableReferenceKind = (
+  kind: "call" | "data",
+  provenance: string,
+  operandIndex: number,
+) => ({
+  available: true as const,
+  provenance,
+  type: kind === "call" ? "UNCONDITIONAL_CALL" : "READ",
+  flow: kind === "call",
+  call: kind === "call",
+  jump: false,
+  data: kind === "data",
+  read: kind === "data",
+  write: false,
+  indirect: false,
+  computed: false,
+  conditional: false,
+  terminal: false,
+  primary: true,
+  operand_index: operandIndex,
+  external: false,
+});
 
 const dossierWithReference = (
   base: "0x1000" | "0x2000",
@@ -90,24 +75,7 @@ const dossierWithReference = (
         kind:
           kind === "unavailable"
             ? { available: false, reason: "provider has no kind authority" }
-            : {
-                available: true,
-                provenance: "ghidra-reference-manager",
-                type: kind === "call" ? "UNCONDITIONAL_CALL" : "READ",
-                flow: kind === "call",
-                call: kind === "call",
-                jump: false,
-                data: kind === "data",
-                read: kind === "data",
-                write: false,
-                indirect: false,
-                computed: false,
-                conditional: false,
-                terminal: false,
-                primary: true,
-                operand_index: 0,
-                external: false,
-              },
+            : availableReferenceKind(kind, "ghidra-reference-manager", 0),
       },
     ],
   });
@@ -124,14 +92,15 @@ const observe = (
       callees: { status: "complete" },
     },
   },
+  target: EvidenceSubjectTarget = {
+    path: `/tmp/function-${digit}`,
+    sha256: digit.repeat(64),
+    format: "mach-o",
+    architecture: "arm64",
+  },
 ): Evidence =>
   createEvidence(
-    {
-      path: `/tmp/function-${digit}`,
-      sha256: digit.repeat(64),
-      format: "mach-o",
-      architecture: "arm64",
-    },
+    target,
     { id: providerId, name: providerId, version: "1" },
     {
       operation: "analyze_function",
@@ -198,10 +167,7 @@ it.each(["imported", null] as const)(
     });
     const left = observe("a", before);
     const right = observe("a", after);
-    const result = compareFunctions(
-      functionSnapshotFixture(left),
-      functionSnapshotFixture(right),
-    );
+    const result = compareFixtureEvidence(left, right);
     expect(result.function_match).toMatchObject({
       status: "matched",
       method: "same-entry",
@@ -271,10 +237,9 @@ describe("function comparison normalized identity", () => {
     };
     delete value.facet_availability;
     const legacy = observe("a", functionDossierSchema.parse(value), "ida");
-    const calls = compareFunctions(
-      functionSnapshotFixture(legacy),
-      functionSnapshotFixture(legacy),
-    ).dimensions.find(({ dimension }) => dimension === "calls");
+    const calls = compareFixtureEvidence(legacy, legacy).dimensions.find(
+      ({ dimension }) => dimension === "calls",
+    );
     expect(calls).toMatchObject({
       status: "unknown",
       limitations: expect.arrayContaining([
@@ -290,10 +255,7 @@ describe("function comparison normalized identity", () => {
     };
     delete value.facet_availability;
     const legacy = observe("a", functionDossierSchema.parse(value), "ida");
-    const result = compareFunctions(
-      functionSnapshotFixture(legacy),
-      functionSnapshotFixture(legacy),
-    );
+    const result = compareFixtureEvidence(legacy, legacy);
     for (const dimension of [
       "comments",
       "references",
@@ -321,10 +283,9 @@ describe("function comparison normalized identity", () => {
     );
     const right = observe("b", dossier("return 0;", "0x2000"));
     expect(
-      compareFunctions(
-        functionSnapshotFixture(left),
-        functionSnapshotFixture(right),
-      ).dimensions.find(({ dimension }) => dimension === "comments"),
+      compareFixtureEvidence(left, right).dimensions.find(
+        ({ dimension }) => dimension === "comments",
+      ),
     ).toMatchObject({ status: "unknown", left_count: null, right_count: null });
   });
   it(
@@ -479,6 +440,7 @@ describe("function call relationship coverage", () => {
       coverage: {
         status: "partial",
         limitations: ["Call graph stopped at the read limit."],
+        limited_directions: ["callers", "callees"],
       },
       limitation: "Call graph stopped at the read limit.",
     },
@@ -493,10 +455,7 @@ describe("function call relationship coverage", () => {
         "rea-workflow",
         coverage,
       );
-      const result = compareFunctions(
-        functionSnapshotFixture(left),
-        functionSnapshotFixture(right),
-      );
+      const result = compareFixtureEvidence(left, right);
       const calls = result.dimensions.find(
         ({ dimension }) => dimension === "calls",
       );
@@ -511,31 +470,6 @@ describe("function call relationship coverage", () => {
     },
   );
 
-  it("retains complete observations with execution diagnostics as comparable", () => {
-    const coverage = {
-      status: "complete" as const,
-      diagnostics: ["Provider reported a non-call xref warning."],
-    };
-    const left = observe(
-      "c",
-      dossier("return 0;", "0x1000"),
-      "rea-workflow",
-      coverage,
-    );
-    const right = observe(
-      "d",
-      dossier("return 0;", "0x2000"),
-      "rea-workflow",
-      coverage,
-    );
-    expect(
-      compareFunctions(
-        functionSnapshotFixture(left),
-        functionSnapshotFixture(right),
-      ).dimensions.find(({ dimension }) => dimension === "calls"),
-    ).toMatchObject({ status: "unchanged", left_count: 0, right_count: 0 });
-  });
-
   it("keeps unresolved call sites unknown despite complete resolved-set coverage", () => {
     const left = observe("e", dossier("return 0;", "0x1000"));
     const rightDossier = functionDossierSchema.parse({
@@ -549,10 +483,9 @@ describe("function call relationship coverage", () => {
     });
     const right = observe("f", rightDossier);
     expect(
-      compareFunctions(
-        functionSnapshotFixture(left),
-        functionSnapshotFixture(right),
-      ).dimensions.find(({ dimension }) => dimension === "calls"),
+      compareFixtureEvidence(left, right).dimensions.find(
+        ({ dimension }) => dimension === "calls",
+      ),
     ).toMatchObject({
       status: "unknown",
       limitations: [
@@ -654,48 +587,14 @@ describe("function comparison ordering controls", () => {
           target_address: endpoint,
           source_procedure: null,
           target_procedure: procedure(endpoint, "caf\u00e9"),
-          kind: {
-            available: true,
-            provenance: "provider-reference-manager",
-            type: "UNCONDITIONAL_CALL",
-            flow: true,
-            call: true,
-            jump: false,
-            data: false,
-            read: false,
-            write: false,
-            indirect: false,
-            computed: false,
-            conditional: false,
-            terminal: false,
-            primary: true,
-            operand_index: 0,
-            external: false,
-          },
+          kind: availableReferenceKind("call", "provider-reference-manager", 0),
         },
         {
           source_address: base,
           target_address: endpoint,
           source_procedure: procedure(base, "dispatch"),
           target_procedure: null,
-          kind: {
-            available: true,
-            provenance: "provider-reference-manager",
-            type: "READ",
-            flow: false,
-            call: false,
-            jump: false,
-            data: true,
-            read: true,
-            write: false,
-            indirect: false,
-            computed: false,
-            conditional: false,
-            terminal: false,
-            primary: true,
-            operand_index: 1,
-            external: false,
-          },
+          kind: availableReferenceKind("data", "provider-reference-manager", 1),
         },
       ];
       const strings = [
@@ -755,6 +654,58 @@ describe("function comparison ordering controls", () => {
     });
     expect(comparison.status).toBe("unknown");
   });
+});
+
+it.each([
+  { entryOffset: 0n, status: "unchanged" },
+  { entryOffset: 0x10n, status: "changed" },
+])(
+  "retains the CFG entry after relocation: $status",
+  ({ entryOffset, status }) => {
+    const left = observe("a", functionCfgDossier());
+    const rightValue = functionCfgDossier(0x2000n, entryOffset);
+    rightValue.procedure.address = rightValue.procedure.address.replace(
+      "0x",
+      "0X00",
+    );
+    rightValue.basic_blocks.reverse();
+    const right = observe("b", rightValue);
+    const result = compareFixtureEvidence(left, right);
+    expect(result.status).toBe(status);
+    expect(
+      result.dimensions.find(({ dimension }) => dimension === "cfg"),
+    ).toMatchObject({ status, left_count: 3, right_count: 3 });
+    expect(
+      result.dimensions
+        .filter(({ dimension }) => dimension !== "cfg")
+        .every(({ status: value }) => value === "unchanged"),
+    ).toBe(true);
+  },
+);
+
+it.each(["0x1001", "0x1030", "ram:0x1000", "not-an-address"])(
+  "keeps CFG entry coordinates outside known block starts unknown: %s",
+  (entry) => {
+    const value = functionCfgDossier();
+    value.procedure.address = entry;
+    const source = functionSnapshotFixture(observe("a", value));
+    expect(
+      compareFunctions(source, source).dimensions.find(
+        ({ dimension }) => dimension === "cfg",
+      ),
+    ).toMatchObject({ status: "unknown", left_count: 3, right_count: 3 });
+  },
+);
+
+it("keeps a declared but empty CFG without an observed entry block unknown", () => {
+  const value = functionCfgDossier();
+  value.basic_blocks = [];
+  const source = functionSnapshotFixture(observe("a", value));
+  expect(
+    compareFunctions(source, source).dimensions.find(
+      ({ dimension }) => dimension === "cfg",
+    ),
+  ).toMatchObject({ status: "unknown", left_count: 0, right_count: 0 });
 });
 
 describe("function comparison CFG address normalization", () => {
@@ -875,10 +826,7 @@ describe("function comparison unresolved text", () => {
         assembly: ["0x2000 call FUN_00002010", "0x2004 ret"],
       }),
     );
-    const comparison = compareFunctions(
-      functionSnapshotFixture(left),
-      functionSnapshotFixture(right),
-    );
+    const comparison = compareFixtureEvidence(left, right);
     for (const name of ["pseudocode", "assembly"]) {
       const dimension = comparison.dimensions.find(
         ({ dimension }) => dimension === name,
@@ -900,13 +848,21 @@ describe("function comparison unresolved text", () => {
   it("counts Unicode text consistently for unresolved provider comparisons", () => {
     const left = observe("b", dossier("return '😀';", "0x1000"), "provider-a");
     const right = observe("c", dossier("return '😀';", "0x2000"), "provider-b");
-    const comparison = compareFunctions(
-      functionSnapshotFixture(left),
-      functionSnapshotFixture(right),
-    );
+    const comparison = compareFixtureEvidence(left, right);
     expect(
       comparison.dimensions.find(({ dimension }) => dimension === "pseudocode"),
-    ).toMatchObject({ status: "unknown", left_count: 11, right_count: 11 });
+    ).toMatchObject({
+      status: "unknown",
+      left_count: 11,
+      right_count: 11,
+      left_digest: null,
+      right_digest: null,
+      text_delta: null,
+    });
+    expect(comparison.changes.map(({ dimension }) => dimension)).toEqual([
+      "pseudocode",
+      "assembly",
+    ]);
     expect(comparison.summary).toEqual({
       unchanged: 6,
       changed: 0,
@@ -922,53 +878,74 @@ describe("function comparison unresolved text", () => {
 });
 
 describe("function comparison", () => {
-  it("retains complete call coverage diagnostics without blocking observed-set equality", () => {
-    const diagnostic = "Indirect calls remain unresolved.";
-    const left = observe("a", dossier("return 0;", "0x1000"), "rea-workflow", {
-      status: "complete",
-      diagnostics: [diagnostic],
-      discovery: {
-        callers: { status: "complete" },
-        callees: { status: "complete" },
-      },
-    });
-    const right = observe("b", dossier("return 0;", "0x2000"), "rea-workflow", {
-      status: "complete",
-      diagnostics: [diagnostic],
-      discovery: {
-        callers: { status: "complete" },
-        callees: { status: "complete" },
-      },
-    });
-    const comparison = compareFunctions(
-      functionSnapshotFixture(left),
-      functionSnapshotFixture(right),
-    );
-    expect(
-      comparison.dimensions.find(({ dimension }) => dimension === "calls"),
-    ).toMatchObject({
-      status: "unchanged",
-      limitations: [`Left: ${diagnostic}`, `Right: ${diagnostic}`],
-    });
-  });
+  it.each(["legacy", "discovery"] as const)(
+    "retains complete call coverage diagnostics for %s observations",
+    (coverageKind) => {
+      const diagnostic = "Indirect calls remain unresolved.";
+      const coverage: RelationshipCoverage = {
+        status: "complete",
+        diagnostics: [diagnostic],
+        ...(coverageKind === "legacy"
+          ? {}
+          : {
+              discovery: {
+                callers: { status: "complete" },
+                callees: { status: "complete" },
+              },
+            }),
+      };
+      const left = observe(
+        "a",
+        dossier("return 0;", "0x1000"),
+        "rea-workflow",
+        coverage,
+      );
+      const right = observe(
+        "b",
+        dossier("return 0;", "0x2000"),
+        "rea-workflow",
+        coverage,
+      );
+      const comparison = compareFixtureEvidence(left, right);
+      expect(
+        comparison.dimensions.find(({ dimension }) => dimension === "calls"),
+      ).toMatchObject({
+        status: "unchanged",
+        left_count: 0,
+        right_count: 0,
+        discovery_status: coverageKind === "legacy" ? "unknown" : "complete",
+        limitations: [
+          `Left: ${diagnostic}`,
+          `Right: ${diagnostic}`,
+          ...(coverageKind === "legacy"
+            ? [
+                "Left: Static direct-call discovery is not established for callers and callees.",
+                "Right: Static direct-call discovery is not established for callers and callees.",
+              ]
+            : []),
+        ],
+      });
+    },
+  );
 
   it("retains diagnostics alongside incomplete call coverage blockers", () => {
     const diagnostic = "Indirect calls remain unresolved.";
     const left = observe("c", dossier("return 0;", "0x1000"), "rea-workflow", {
       status: "partial",
       limitations: ["Provider read limit reached."],
+      limited_directions: ["callers", "callees"],
       diagnostics: [diagnostic],
     });
     const right = observe("d", dossier("return 0;", "0x2000"), "rea-workflow", {
       status: "partial",
       limitations: ["Provider read limit reached."],
+      limited_directions: ["callers", "callees"],
       diagnostics: [diagnostic],
     });
     expect(
-      compareFunctions(
-        functionSnapshotFixture(left),
-        functionSnapshotFixture(right),
-      ).dimensions.find(({ dimension }) => dimension === "calls"),
+      compareFixtureEvidence(left, right).dimensions.find(
+        ({ dimension }) => dimension === "calls",
+      ),
     ).toMatchObject({
       status: "unknown",
       limitations: expect.arrayContaining([
@@ -1006,12 +983,9 @@ describe("function comparison", () => {
 
 describe("function comparison normalization and provenance", () => {
   it("normalizes CFG relocation but preserves changed edges and constants", () => {
-    const left = observe("2", dossier("return 0x10;", "0x1000"));
-    const relocated = observe("3", dossier("return 0x10;", "0x2000"));
-    const same = compareFunctions(
-      functionSnapshotFixture(left),
-      functionSnapshotFixture(relocated),
-    );
+    const left = observe("2", dossier("return 0x10; /* 🎨 */", "0x1000"));
+    const relocated = observe("3", dossier("return 0x10; /* 🎨 */", "0x2000"));
+    const same = compareFixtureEvidence(left, relocated);
     expect(
       same.dimensions.find(({ dimension }) => dimension === "cfg"),
     ).toMatchObject({
@@ -1019,13 +993,18 @@ describe("function comparison normalization and provenance", () => {
     });
     expect(
       same.dimensions.find(({ dimension }) => dimension === "pseudocode"),
-    ).toMatchObject({ status: "unchanged" });
+    ).toMatchObject({
+      status: "unchanged",
+      left_count: 20,
+      right_count: 20,
+      text_delta: { added_lines: 0, removed_lines: 0, hunks: 0 },
+    });
 
-    const changed = observe("4", dossier("return 0x20;", "0x2000", ["0x2000"]));
-    const comparison = compareFunctions(
-      functionSnapshotFixture(left),
-      functionSnapshotFixture(changed),
+    const changed = observe(
+      "4",
+      dossier("return 0x20; /* 🎨 */", "0x2000", ["0x2000"]),
     );
+    const comparison = compareFixtureEvidence(left, changed);
     expect(
       comparison.dimensions.find(({ dimension }) => dimension === "cfg"),
     ).toMatchObject({ status: "changed" });
@@ -1034,32 +1013,38 @@ describe("function comparison normalization and provenance", () => {
     ).toMatchObject({ status: "changed" });
   });
 
-  it("treats provider-specific text as unknown and validates Evidence", () => {
-    const left = observe("5", dossier("return 0;", "0x1000"), "provider-a");
-    const right = observe("6", dossier("return 1;", "0x2000"), "provider-b");
-    const comparison = compareFunctions(
-      functionSnapshotFixture(left),
-      functionSnapshotFixture(right),
-    );
+  it("matches entries by address only within the same opened target", () => {
+    const raw = (entryPoint: string): EvidenceSubjectTarget => ({
+      path: "/tmp/function.bin",
+      sha256: "9".repeat(64),
+      format: "raw-binary",
+      architecture: "arm64",
+      selection: { kind: "entry-point", entry_point: entryPoint },
+    });
+    const at = (entryPoint: string, body: string) =>
+      functionSnapshotFixture(
+        observe(
+          "9",
+          dossier(body, "0x1000"),
+          "rea-workflow",
+          undefined,
+          raw(entryPoint),
+        ),
+      );
+    const left = at("0x0", "return 0;\n");
     expect(
-      comparison.dimensions.find(({ dimension }) => dimension === "pseudocode"),
-    ).toMatchObject({ status: "unknown" });
-    expect(comparison.changes).toHaveLength(2);
-    expect(() =>
-      compareFunctions(
-        functionSnapshotFixture({ ...left, operation: "binary_overview" }),
-        functionSnapshotFixture(right),
-      ),
-    ).toThrow(/identifier/u);
+      compareFunctions(left, at("0x0", "return 1;\n")).function_match,
+    ).toMatchObject({ status: "matched", method: "same-entry" });
+    // The same bytes opened at another entry point do not share coordinates.
+    expect(
+      compareFunctions(left, at("0x100", "return 1;\n")).function_match.method,
+    ).not.toBe("same-entry");
   });
 
   it("reports fully observed identical dossiers as unchanged", () => {
     const left = observe("7", dossier("return 0;\n", "0x1000"));
     const right = observe("8", dossier("return 0;\n", "0x2000"));
-    const comparison = compareFunctions(
-      functionSnapshotFixture(left),
-      functionSnapshotFixture(right),
-    );
+    const comparison = compareFixtureEvidence(left, right);
     expect(comparison.status).toBe("unchanged");
     expect(
       comparison.dimensions.every(({ status }) => status === "unchanged"),
@@ -1070,18 +1055,16 @@ describe("function comparison normalization and provenance", () => {
     const left = observe("d", dossierWithReference("0x1000", "call"));
     const same = observe("e", dossierWithReference("0x2000", "call"));
     expect(
-      compareFunctions(
-        functionSnapshotFixture(left),
-        functionSnapshotFixture(same),
-      ).dimensions.find(({ dimension }) => dimension === "references"),
+      compareFixtureEvidence(left, same).dimensions.find(
+        ({ dimension }) => dimension === "references",
+      ),
     ).toMatchObject({ status: "unchanged" });
 
     const changed = observe("f", dossierWithReference("0x2000", "data"));
     expect(
-      compareFunctions(
-        functionSnapshotFixture(left),
-        functionSnapshotFixture(changed),
-      ).dimensions.find(({ dimension }) => dimension === "references"),
+      compareFixtureEvidence(left, changed).dimensions.find(
+        ({ dimension }) => dimension === "references",
+      ),
     ).toMatchObject({ status: "changed" });
 
     const unavailable = observe(
@@ -1089,14 +1072,88 @@ describe("function comparison normalization and provenance", () => {
       dossierWithReference("0x2000", "unavailable"),
     );
     expect(
-      compareFunctions(
-        functionSnapshotFixture(left),
-        functionSnapshotFixture(unavailable),
-      ).dimensions.find(({ dimension }) => dimension === "references"),
+      compareFixtureEvidence(left, unavailable).dimensions.find(
+        ({ dimension }) => dimension === "references",
+      ),
     ).toMatchObject({
       status: "unknown",
       limitations: [expect.stringContaining("did not expose reference kinds")],
     });
+  });
+});
+
+describe("function comparison raw-load coordinates", () => {
+  it("matches M-profile loads by base, however each chose its entry", () => {
+    const load = (
+      base: string,
+      entry: {
+        address: string;
+        role: "entry" | "reset";
+        basis: "caller" | "vector-table";
+      },
+    ): EvidenceSubjectTarget => ({
+      path: "/tmp/firmware.bin",
+      sha256: "9".repeat(64),
+      format: "raw-binary",
+      architecture: "arm",
+      selection: {
+        kind: "entry-point",
+        entry_point: entry.address,
+        raw_load: {
+          version: 1,
+          base_address: base,
+          architecture_variant: "armv7-m",
+          ...(entry.basis === "vector-table"
+            ? { vector_table_address: base }
+            : {}),
+          entries: [{ ...entry, isa_mode: "thumb" }],
+        },
+      },
+    });
+    const at = (target: EvidenceSubjectTarget, body: string) =>
+      functionSnapshotFixture(
+        observe(
+          "9",
+          dossier(body, "0x1000"),
+          "rea-workflow",
+          undefined,
+          target,
+        ),
+      );
+    const reset = load("0x8000000", {
+      address: "0x80001c4",
+      role: "reset",
+      basis: "vector-table",
+    });
+    const left = at(reset, "return 0;\n");
+    // Reset read from the vector table and an entry the caller named load the
+    // same bytes at the same base, so their addresses agree.
+    expect(
+      compareFunctions(
+        left,
+        at(
+          load("0x8000000", {
+            address: "0x8000200",
+            role: "entry",
+            basis: "caller",
+          }),
+          "return 1;\n",
+        ),
+      ).function_match,
+    ).toMatchObject({ status: "matched", method: "same-entry" });
+    expect(
+      compareFunctions(
+        left,
+        at(
+          load("0x8100000", {
+            address: "0x81001c4",
+            role: "reset",
+            basis: "vector-table",
+          }),
+          "return 1;\n",
+        ),
+      ).function_match.method,
+    ).not.toBe("same-entry");
   });
 });
 
@@ -1258,6 +1315,26 @@ describe("function comparison Swift string literals", () => {
     expect(
       stringsDimension("7", withLiterals("0x1000", []), "8", named),
     ).toMatchObject({ status: "changed" });
+  });
+
+  it("leaves a side's count unknown when its names cannot be placed in the function", () => {
+    const withString = (base: "0x1000" | "0x2000", value: string) =>
+      functionDossierSchema.parse({
+        ...dossier("return 0;", base),
+        referenced_strings: [
+          { address: "0x9000", source_address: base, value },
+        ],
+      });
+    // A name read from below the procedure start has no function offset.
+    const unplaced = functionDossierSchema.parse({
+      ...withString("0x1000", "before"),
+      referenced_names: [
+        { address: "0x3000", value: "helper", source_address: "0x0800" },
+      ],
+    });
+    expect(
+      stringsDimension("9", unplaced, "a", withString("0x2000", "after")),
+    ).toMatchObject({ status: "changed", left_count: null, right_count: 1 });
   });
 });
 
@@ -1540,9 +1617,7 @@ it.each([
           {
             path: ["status"],
             code: "custom",
-            message: expect.stringMatching(
-              /status contradicts.*dimensions or function match/i,
-            ),
+            params: { constraint: "status-matches-dimensions" },
           },
         ]);
     }
@@ -1672,23 +1747,29 @@ describe("function call endpoint identity", () => {
 });
 
 describe("function comparison unnamed reference endpoints", () => {
+  const unnamed = (kind: "call" | "data", target?: string) => {
+    const dossier = dossierWithReference("0x1000", kind);
+    const edge = dossier.outgoing_references[0]!;
+    return functionDossierSchema.parse({
+      ...dossier,
+      outgoing_references: [
+        {
+          ...edge,
+          target_address: target ?? edge.target_address,
+          target_procedure: null,
+        },
+      ],
+    });
+  };
+
   it("distinguishes unnamed reference targets by address within one artifact", () => {
-    const unnamedTarget = (target: string) =>
-      functionDossierSchema.parse({
-        ...dossierWithReference("0x1000", "call"),
-        outgoing_references: [
-          {
-            ...dossierWithReference("0x1000", "call").outgoing_references[0],
-            target_address: target,
-            target_procedure: null,
-          },
-        ],
-      });
     const reference = (left: string, right: string, digits = ["a", "a"]) =>
       compareFunctions(
-        functionSnapshotFixture(observe(digits[0] ?? "a", unnamedTarget(left))),
         functionSnapshotFixture(
-          observe(digits[1] ?? "a", unnamedTarget(right)),
+          observe(digits[0] ?? "a", unnamed("call", left)),
+        ),
+        functionSnapshotFixture(
+          observe(digits[1] ?? "a", unnamed("call", right)),
         ),
       ).dimensions.find(({ dimension }) => dimension === "references");
     expect(reference("0x1010", "0x1020")).toMatchObject({ status: "changed" });
@@ -1702,13 +1783,6 @@ describe("function comparison unnamed reference endpoints", () => {
   });
 
   it("keeps known reference-kind changes beside unnamed endpoints", () => {
-    const unnamed = (kind: "call" | "data") => {
-      const edge = dossierWithReference("0x1000", kind).outgoing_references[0];
-      return functionDossierSchema.parse({
-        ...dossierWithReference("0x1000", kind),
-        outgoing_references: [{ ...edge, target_procedure: null }],
-      });
-    };
     expect(
       compareFunctions(
         functionSnapshotFixture(observe("a", unnamed("call"))),

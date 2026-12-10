@@ -1,4 +1,7 @@
+import { QueuedProviderClose } from "../../providers/QueuedProviderClose.js";
+import { toolSetupRemediation } from "../../domain/toolSetupRemediation.js";
 import { snapshotEnvironment } from "../../process/snapshotEnvironment.js";
+import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import {
   chromiumLaunchRemediation,
   chromiumSandboxEnabled,
@@ -12,26 +15,26 @@ import type {
   ConsoleMessage,
   LaunchOptions,
 } from "playwright-core";
-import type { ExecutionOptions } from "../../application/AnalysisProvider.js";
-import type { WebModuleResolutionPort } from "../../application/WebModulePorts.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
+import type { WebModuleResolutionPort } from "../../ports/WebModulePorts.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupFailure } from "../../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
 import {
-  AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
   AnalysisTimeoutError,
+  cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import { BrowserObservationError } from "../../domain/browserObservationError.js";
-import { jsonObjectSchema } from "../../domain/jsonValue.js";
+import { ownedJsonObjectSchema } from "../../domain/jsonValue.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
-} from "../../artifacts/AnalysisCleanupLease.js";
+} from "../../resources/index.js";
 import type {
   WebModuleResolutionBatch,
   WebModuleResolutionObservation,
@@ -39,6 +42,7 @@ import type {
 import { webModuleResolutionSchema } from "../../domain/webModuleTrace.js";
 import { ProviderStartupDeadline } from "../../process/ProviderDeadline.js";
 import { importMapForTrustedResolver } from "./importMapForTrustedResolver.js";
+import { errorMessage } from "../../kernel/errorMessage.js";
 
 const OPERATION = "trace_web_module_imports";
 const TIMEOUT_MS = 20000;
@@ -88,15 +92,14 @@ const moduleResolverFailure = (
     ...(remediationAction === undefined ? {} : { remediationAction }),
     diagnostics: {
       executable,
-      error_message: cause instanceof Error ? cause.message : String(cause),
+      error_message: errorMessage(cause),
     },
   });
 
 /** Use native import.meta.resolve in an owned context with locally fulfilled requests. */
 export class NativeModuleResolver implements WebModuleResolutionPort {
   #tail: Promise<void> = Promise.resolve();
-  #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeState = new QueuedProviderClose();
   #pendingCleanup: AnalysisCleanupLease | undefined;
 
   readonly environment: Readonly<Record<string, string | undefined>>;
@@ -104,17 +107,22 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
   constructor(
     environment: Readonly<Record<string, string | undefined>>,
     readonly launcher: ModuleResolverLauncher = launch,
+    // The host Chromium launches on; defaults to the running host.
+    private readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
   ) {
-    this.environment = snapshotEnvironment(environment);
+    this.environment = snapshotEnvironment(environment, platform);
   }
 
   resolve(
     input: Parameters<WebModuleResolutionPort["resolve"]>[0],
     options?: ExecutionOptions,
   ): ReturnType<WebModuleResolutionPort["resolve"]> {
-    if (this.#closing) return Promise.resolve(err(this.#closedError()));
+    if (this.#closeState.requested)
+      return Promise.resolve(err(this.#closedError()));
     const operation = this.#tail.then(() =>
-      this.#closing ? err(this.#closedError()) : this.#resolve(input, options),
+      this.#closeState.requested
+        ? err(this.#closedError())
+        : this.#resolve(input, options),
     );
     this.#tail = operation.then(
       () => undefined,
@@ -128,9 +136,7 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
     options?: ExecutionOptions,
   ): ReturnType<WebModuleResolutionPort["resolve"]> {
     if (options?.signal?.aborted === true)
-      return err(
-        new AnalysisCancelledError(OPERATION, { cause: options.signal.reason }),
-      );
+      return err(cancelledBy(OPERATION, options.signal));
     const pending = await this.#retryCleanup();
     if (pending !== undefined) return err(pending);
     const executable = this.environment.REA_BROWSER_EXECUTABLE;
@@ -145,13 +151,20 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
           {
             userMessage:
               "Provide an absolute REA_BROWSER_EXECUTABLE for a caller-supplied Chromium browser supporting import.meta.resolve. REA installs no browser.",
+            remediationAction: toolSetupRemediation(
+              "chromium",
+              "Set REA_BROWSER_EXECUTABLE to the absolute path of a Chromium-based browser that supports import.meta.resolve.",
+            ),
             ...(executable === undefined
               ? {}
               : { diagnostics: { executable } }),
           },
         ),
       );
-    const chromiumSandbox = chromiumSandboxEnabled(this.environment);
+    const chromiumSandbox = chromiumSandboxEnabled(
+      this.environment,
+      this.platform,
+    );
     const deadline = new ProviderStartupDeadline(TIMEOUT_MS, options?.signal);
     let activeCall:
       | { settled: boolean; interruption?: AnalysisError }
@@ -159,9 +172,7 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
     let interruption: AnalysisError | undefined;
     const interrupted = (): AnalysisError =>
       deadline.interruption === "cancelled"
-        ? new AnalysisCancelledError(OPERATION, {
-            cause: deadline.signal.reason,
-          })
+        ? cancelledBy(OPERATION, deadline.signal)
         : new AnalysisTimeoutError(OPERATION, TIMEOUT_MS);
     const assertActive = (): void => {
       if (!deadline.signal.aborted) return;
@@ -288,42 +299,33 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
       result = err(
         analysisErrorWithCancellation(
           result.ok ? undefined : result.error,
-          new AnalysisCancelledError(OPERATION, {
-            cause: options.signal.reason,
-            ...(result.ok
+          cancelledBy(
+            OPERATION,
+            options.signal,
+            result.ok
               ? {
                   partialObservation: completedObservation(input, result.value),
                 }
-              : {}),
-          }),
+              : {},
+          ),
         ),
       );
     if (cleanupError !== undefined)
       return err(
         result.ok
           ? cleanupError
-          : analysisErrorWithCleanupFailure(
+          : analysisErrorWithCleanupDependencies(
               result.error,
               cleanupError,
               OPERATION,
-            ).bindCleanupDependencies([result.error, cleanupError]),
+            ),
       );
 
     return result;
   }
 
   async close(): Promise<void> {
-    this.#closing = true;
-    this.#closePromise ??= this.#tail
-      .then(async () => {
-        const failure = await this.#retryCleanup();
-        if (failure !== undefined) throw failure;
-      })
-      .catch((cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      });
-    return this.#closePromise;
+    return this.#closeState.closeAfter(this.#tail, () => this.#retryCleanup());
   }
 
   #closedError(): AnalysisError {
@@ -423,7 +425,9 @@ const resolveInBrowser = async (
           resource_type: request.resourceType(),
           effect: "blocked",
         });
-        await route.abort();
+        // Playwright's default network error code, named so the abort-reason
+        // guard sees an argument rather than a bare AbortController abort.
+        await route.abort("failed");
       }
     }),
   );
@@ -500,7 +504,7 @@ const resolveInBrowser = async (
     engine,
     resolutions: parsed.data.entries.map((entry) => entry.resolution),
     diagnostics,
-    rawResult: jsonObjectSchema.parse({
+    rawResult: ownedJsonObjectSchema.parse({
       native_report: parsed.data,
       requests,
       diagnostics,
@@ -527,7 +531,7 @@ const cleanupFailure = (
     "native-module-resolver",
     ["chromium-browser"],
     {
-      reason: cause instanceof Error ? cause.message : String(cause),
+      reason: errorMessage(cause),
     },
     {
       cause,

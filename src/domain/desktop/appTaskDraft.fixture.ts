@@ -1,3 +1,4 @@
+import { zipEntry, zipView } from "./zipView.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
 import { evaluateTaskChecks } from "./appTaskChecks.js";
@@ -15,6 +16,7 @@ export const statePath = (
   format: Format,
   before: JsonValue | null,
   after: JsonValue | null,
+  checkpoints: readonly [string, string] = ["seed", "end"],
 ): DesktopStatePath => ({
   path: "/home/ada/x",
   home_path: "x",
@@ -23,7 +25,7 @@ export const statePath = (
   format,
   versions: [before, after].map((view, index) => ({
     checkpoint_index: index,
-    checkpoint: index === 0 ? "seed" : "end",
+    checkpoint: index === 0 ? checkpoints[0] : checkpoints[1],
     present: view !== null,
     sha256: view === null ? null : String(index).repeat(64),
     format: view === null ? null : format,
@@ -69,17 +71,37 @@ export const xmlDraft = (
   return drafted;
 };
 
-/** Which checks pass on one XML view of a file, in order. */
+/** Which checks pass on a file view, in order. */
 export const passing = (
   file: string,
   view: JsonValue,
   checks: readonly DesktopTaskCheckInput[],
+  format: Format = "xml",
 ): boolean[] =>
   evaluateTaskChecks(
     checks.map((check, index) => ({ ...check, id: `c${String(index)}` })),
-    new Map([[file, { format: "xml" as const, view }]]),
+    new Map([[file, { format, view }]]),
   ).map(({ passed }) => passed);
 
 /** The pointer a check reads, when it reads one. */
 export const pointerOf = (check: DesktopTaskCheckInput): string | undefined =>
   "pointer" in check ? check.pointer : undefined;
+
+export const jsonStateArchive = (value: unknown) => {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  return zipView(
+    [
+      zipEntry(
+        {
+          name: "state.json",
+          size: bytes.length,
+          compressedSize: bytes.length,
+          method: 8,
+          encrypted: false,
+        },
+        bytes,
+      ),
+    ],
+    1,
+  );
+};

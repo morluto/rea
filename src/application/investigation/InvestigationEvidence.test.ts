@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import { analysisErrorProjectionSchema } from "../../contracts/errorSchemas.js";
+import { analysisErrorProjectionSchema } from "../../domain/analysisErrorProjectionSchema.js";
 import { InvestigationRecords } from "./InvestigationRecords.js";
 import {
   createInvestigationEvidenceClosureChecker,
@@ -180,4 +180,25 @@ it("collects other reachable sources after a missing ancestor", () => {
   expect(result.records.map((record) => record.evidence_id).sort()).toEqual(
     [first.evidence_id, incomplete.evidence_id].sort(),
   );
+});
+
+it("keeps the first missing dependency in reverse traversal order when it is also a seed", () => {
+  const missingFirst = `ev_${"f".repeat(64)}`;
+  const missingSecond = `ev_${"0".repeat(64)}`;
+  const source = observation("/reconvergent", [missingSecond, missingFirst]);
+  const records = new InvestigationRecords();
+  const added = records.recordEvidence(source);
+  if (!added.ok) throw added.error;
+  const seeds = [missingFirst, source.evidence_id];
+  const expectedFailure = {
+    ok: false,
+    error: { reason: "missing", evidenceId: missingFirst },
+  };
+
+  expect(resolveInvestigationEvidenceClosure(records, seeds)).toMatchObject(
+    expectedFailure,
+  );
+  const collected = collectInvestigationEvidenceClosure(records, seeds);
+  expect(collected.result).toMatchObject(expectedFailure);
+  expect(collected.records).toEqual([source]);
 });

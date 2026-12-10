@@ -1,11 +1,18 @@
+import {
+  unknownTarget,
+  type NonFileTargetIdentity,
+} from "../domain/targetIdentity.js";
 import { isDeepStrictEqual } from "node:util";
-import type { ProviderIdentity } from "./AnalysisProvider.js";
+import type { ProviderIdentity } from "../ports/AnalysisProvider.js";
 import {
   createEvidence,
   type Evidence,
   type EvidenceObservation,
 } from "../domain/evidence.js";
-import { sanitizeBrowserUrl } from "../domain/browserObservation.js";
+import {
+  browserUrlTargetIdentity,
+  sanitizeBrowserUrl,
+} from "../domain/browserObservation.js";
 import type {
   InspectWebPageInput,
   ListBrowserTargetsInput,
@@ -46,6 +53,8 @@ import type { JsonValue } from "../domain/jsonValue.js";
 export interface BrowserEvidenceReport {
   readonly source: JsonValue;
   readonly facts: BrowserEvidenceResult;
+  /** Retained Evidence a comparison read its captures from. */
+  readonly evidenceLinks?: readonly string[];
 }
 
 type BrowserEvidenceInput =
@@ -67,15 +76,18 @@ type BrowserEvidenceResult =
   | BrowserCaptureComparison
   | WebScreenshot
   | WebScreenshotDiff;
-type BrowserEvidenceOperation =
-  | "list_browser_targets"
-  | "inspect_web_page"
-  | "analyze_web_bundle"
-  | "observe_web_session"
-  | "discover_webmcp_tools"
-  | "compare_web_captures"
-  | "capture_web_screenshot"
-  | "compare_web_screenshots";
+const browserPredicates = {
+  list_browser_targets: "rea.browser-target-list",
+  inspect_web_page: "rea.web-page-inspection",
+  analyze_web_bundle: "rea.web-bundle-analysis",
+  observe_web_session: "rea.web-observation-session",
+  discover_webmcp_tools: "rea.webmcp-discovery",
+  compare_web_captures: "rea.web-capture-diff",
+  capture_web_screenshot: "rea.web-screenshot",
+  compare_web_screenshots: "rea.web-screenshot-diff",
+} as const;
+
+type BrowserEvidenceOperation = keyof typeof browserPredicates;
 
 const isBundleAcquisition = (
   result: BrowserEvidenceResult,
@@ -95,9 +107,10 @@ export const createBrowserEvidence = (
   const comparison =
     operation === "compare_web_captures" ||
     operation === "compare_web_screenshots";
-  return createEvidence(undefined, provider, {
-    predicateType: browserPredicate(operation),
+  return createEvidence(browserSubject(operation, observed), provider, {
+    predicateType: browserPredicates[operation],
     operation,
+    evidenceLinks: report.evidenceLinks ?? [],
     parameters: {
       ...browserParameters(input, result),
       ...(comparison
@@ -134,6 +147,44 @@ export const createBrowserEvidence = (
   });
 };
 
+/**
+ * The document one page observation is about: the URL the provider reported
+ * for it. Target lists and comparisons observe no single document.
+ */
+const browserSubject = (
+  operation: BrowserEvidenceOperation,
+  observed: Exclude<
+    BrowserEvidenceResult,
+    WebBundleAcquisitionPartialObservation
+  >,
+): NonFileTargetIdentity => {
+  switch (operation) {
+    case "list_browser_targets":
+    case "compare_web_captures":
+    case "compare_web_screenshots":
+      return unknownTarget("not-observed");
+    case "analyze_web_bundle":
+      // A completed analysis reports its captured page; an acquisition that
+      // stopped before analysis reports the page inspection itself.
+      if ("capture" in observed && "target_url" in observed.capture)
+        return browserUrlTargetIdentity(observed.capture.target_url);
+      if ("target" in observed && "url" in observed.target)
+        return browserUrlTargetIdentity(observed.target.url);
+      break;
+    case "observe_web_session":
+      if ("target" in observed && "initial_url" in observed.target)
+        return browserUrlTargetIdentity(observed.target.initial_url);
+      break;
+    case "inspect_web_page":
+    case "discover_webmcp_tools":
+    case "capture_web_screenshot":
+      if ("target" in observed && "url" in observed.target)
+        return browserUrlTargetIdentity(observed.target.url);
+      break;
+  }
+  throw new Error(`Browser ${operation} result does not report its document`);
+};
+
 const browserParameters = (
   input: BrowserEvidenceInput,
   result: BrowserEvidenceResult,
@@ -163,6 +214,10 @@ const browserParameters = (
         before_artifact_sha256: input.before.sha256,
         after_artifact_sha256: input.after.sha256,
         channel_threshold: input.channel_threshold,
+        ...(input.regions === undefined ? {} : { regions: input.regions }),
+        ...(input.max_region_pixel_visits === undefined
+          ? {}
+          : { max_region_pixel_visits: input.max_region_pixel_visits }),
       };
     throw new Error("Browser comparison input did not match a comparison type");
   }
@@ -189,6 +244,10 @@ const browserParameters = (
     target_id: input.target_id,
     ...("observation_ms" in input
       ? { observation_ms: input.observation_ms }
+      : {}),
+    ...("timeline_retained_bytes" in input &&
+    input.timeline_retained_bytes !== undefined
+      ? { timeline_retained_bytes: input.timeline_retained_bytes }
       : {}),
     ...("include_accessibility_text" in input
       ? {
@@ -245,8 +304,7 @@ const browserResultTargetOrigin = (
     typeof result.inspection.target.origin === "string"
   )
     return result.inspection.target.origin;
-  if ("capture" in result && "target_origin" in result.capture)
-    return result.capture.target_origin ?? undefined;
+  if ("capture" in result) return result.capture.target_origin ?? undefined;
   if (!("target" in result)) return undefined;
   if ("origin" in result.target) return result.target.origin;
   if ("initial_url" in result.target)
@@ -257,24 +315,3 @@ const browserResultTargetOrigin = (
 const isScreenshotComparison = (
   input: BrowserEvidenceInput,
 ): input is CompareWebScreenshotsInput => "channel_threshold" in input;
-
-const browserPredicate = (operation: BrowserEvidenceOperation): string => {
-  switch (operation) {
-    case "list_browser_targets":
-      return "rea.browser-target-list";
-    case "inspect_web_page":
-      return "rea.web-page-inspection";
-    case "analyze_web_bundle":
-      return "rea.web-bundle-analysis";
-    case "observe_web_session":
-      return "rea.web-observation-session";
-    case "discover_webmcp_tools":
-      return "rea.webmcp-discovery";
-    case "compare_web_captures":
-      return "rea.web-capture-diff";
-    case "capture_web_screenshot":
-      return "rea.web-screenshot";
-    case "compare_web_screenshots":
-      return "rea.web-screenshot-diff";
-  }
-};

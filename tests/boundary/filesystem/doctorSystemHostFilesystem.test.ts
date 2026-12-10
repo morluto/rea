@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { commandOutput } from "../../fixtures/commandOutput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { systemDoctorHost } from "../../../src/application/Doctor.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
@@ -31,27 +32,9 @@ it("threads the selected host and environment into system diagnostics", async ()
         signal: expect.any(AbortSignal),
       });
       calls.push({ command, arguments: arguments_, environment: options?.env });
-      if (command === "/usr/bin/sw_vers")
-        return {
-          stdout: "15.0\n",
-          stderr: "",
-          stdoutBytes: 5,
-          stderrBytes: 0,
-        };
-      if (command === "ldd")
-        return {
-          stdout: "linux-vdso.so.1",
-          stderr: "",
-          stdoutBytes: Buffer.byteLength("linux-vdso.so.1"),
-          stderrBytes: 0,
-        };
-      if (command === "which")
-        return {
-          stdout: "/selected/bin/rea\n",
-          stderr: "",
-          stdoutBytes: 18,
-          stderrBytes: 0,
-        };
+      if (command === "/usr/bin/sw_vers") return commandOutput("15.0\n");
+      if (command === "ldd") return commandOutput("linux-vdso.so.1");
+      if (command === "which") return commandOutput("/selected/bin/rea\n");
       throw new Error(`Unexpected diagnostic command: ${command}`);
     },
   });
@@ -59,9 +42,14 @@ it("threads the selected host and environment into system diagnostics", async ()
   expect(host.homeDirectory).toBe("/selected/home");
   expect(host.platform).toBe("linux");
   expect(host.architecture).toBe("x64");
-  await host.installationPaths?.();
+  await host.installationLaunchers?.();
   expect(await host.macosVersion()).toBe("15.0");
-  await host.executable(process.execPath);
+  expect(await host.executable(process.execPath)).toBe(true);
+  expect(calls.map(({ command }) => command)).toEqual([
+    "which",
+    "/usr/bin/sw_vers",
+  ]);
+  await host.linuxHopperLinkerCheck?.(process.execPath);
 
   expect(calls.map(({ command }) => command)).toEqual([
     "which",
@@ -75,9 +63,9 @@ it("threads the selected host and environment into system diagnostics", async ()
 
 it.each([
   "macosVersion",
-  "installationPaths",
+  "installationLaunchers",
   "brewHopperPath",
-  "executable",
+  "linuxHopperLinkerCheck",
   "ilspyCmdVersion",
 ] as const)(
   "preserves cancellation through the %s fallback",
@@ -124,7 +112,7 @@ it.each(["complete", "failed"] as const)(
       },
     });
     try {
-      const pending = host.installationPaths?.();
+      const pending = host.installationLaunchers?.();
       if (outcome === "failed") await expect(pending).resolves.toEqual([]);
       else
         await expect(pending).rejects.toMatchObject({
@@ -169,7 +157,7 @@ fs.writeFileSync(${JSON.stringify(started)}, "ready");
       environment: { HOME: home, PATH: home },
       signal: controller.signal,
     });
-    const pending = host.installationPaths!().then(
+    const pending = host.installationLaunchers!().then(
       (value) => value,
       (cause: unknown) => cause,
     );
@@ -207,7 +195,7 @@ it.skipIf(process.platform === "win32")(
       signal: controller.signal,
     });
     try {
-      await expect(host.installationPaths?.()).rejects.toMatchObject({
+      await expect(host.installationLaunchers?.()).rejects.toMatchObject({
         _tag: "AnalysisCancelledError",
         cause: reason,
       });
@@ -258,12 +246,7 @@ it.each([
       environment: { HOME: join(root, "home") },
       execFileOutput: async (_command, arguments_) => {
         calls.push(arguments_);
-        return {
-          stdout: `${caskroom}\n`,
-          stderr: "",
-          stdoutBytes: Buffer.byteLength(`${caskroom}\n`),
-          stderrBytes: 0,
-        };
+        return commandOutput(`${caskroom}\n`);
       },
     });
 
@@ -302,12 +285,7 @@ it.skipIf(process.platform === "win32").each(["absolute", "home"])(
     const host = systemDoctorHost({
       platform: "darwin",
       environment: { HOME: home },
-      execFileOutput: async () => ({
-        stdout: `${caskroom}\n`,
-        stderr: "",
-        stdoutBytes: Buffer.byteLength(`${caskroom}\n`),
-        stderrBytes: 0,
-      }),
+      execFileOutput: async () => commandOutput(`${caskroom}\n`),
     });
     const discovered = await host.brewHopperPath();
     expect(discovered).toBe(`${home}/apps/../${suffix}`);
@@ -323,12 +301,7 @@ it("reports no Homebrew Hopper when the cask has no receipt", async () => {
     environment: { HOME: caskroom },
     execFileOutput: async (_command, arguments_) => {
       calls.push(arguments_);
-      return {
-        stdout: `${caskroom}\n`,
-        stderr: "",
-        stdoutBytes: Buffer.byteLength(`${caskroom}\n`),
-        stderrBytes: 0,
-      };
+      return commandOutput(`${caskroom}\n`);
     },
   });
 
@@ -337,3 +310,60 @@ it("reports no Homebrew Hopper when the cask has no receipt", async () => {
     new Set(["--caskroom"]),
   );
 });
+
+it("groups the Windows npm shims `where` lists under one installation", async () => {
+  const npm = "C:\\Users\\user\\AppData\\Roaming\\npm";
+  const other = "D:\\tools\\rea";
+  const listed = [
+    `${npm}\\rea`,
+    `${npm}\\rea.cmd`,
+    `${npm}\\REA.ps1`,
+    `${other}\\rea.cmd`,
+  ];
+  const host = systemDoctorHost({
+    platform: "win32",
+    architecture: "x64",
+    environment: { PATH: "C:\\Windows" },
+    execFileOutput: async (command) => {
+      if (command !== "where")
+        throw new Error(`Unexpected diagnostic command: ${command}`);
+      const stdout = `${listed.join("\r\n")}\r\n`;
+      return commandOutput(stdout);
+    },
+  });
+  const launchers = (await host.installationLaunchers?.()) ?? [];
+  // Every listed launcher stays visible; identity groups them by directory.
+  expect(launchers.map(({ path }) => path)).toEqual(listed);
+  expect(new Set(launchers.map(({ installation }) => installation)).size).toBe(
+    2,
+  );
+});
+
+it.skipIf(process.platform === "win32")(
+  "resolves POSIX launchers that reach one package through symlinks",
+  async () => {
+    const root = await createTestTempDirectory("rea-doctor-launchers-");
+    const scripts = join(root, "lib/node_modules/rea-agents/scripts");
+    await mkdir(scripts, { recursive: true });
+    await writeFile(join(scripts, "rea.mjs"), "", { mode: 0o755 });
+    const launchers = [join(root, "bin/rea"), join(root, "home/bin/rea")];
+    for (const launcher of launchers) {
+      await mkdir(dirname(launcher), { recursive: true });
+      await symlink(join(scripts, "rea.mjs"), launcher);
+    }
+    const host = systemDoctorHost({
+      platform: "linux",
+      architecture: "x64",
+      environment: { PATH: "/selected/bin" },
+      execFileOutput: async () => {
+        const stdout = `${launchers.join("\n")}\n`;
+        return commandOutput(stdout);
+      },
+    });
+    const resolved = (await host.installationLaunchers?.()) ?? [];
+    expect(resolved.map(({ path }) => path)).toEqual(launchers);
+    expect(new Set(resolved.map(({ installation }) => installation)).size).toBe(
+      1,
+    );
+  },
+);

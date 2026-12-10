@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { declaredCheckedPattern } from "./schemaConstraints.js";
 
 import {
   browserDiscoveryTimeoutSchema,
@@ -9,6 +10,14 @@ import {
   parseRecordedTransportUrl,
   parseUrlQueryParameterNames,
 } from "./recordedTransportUrl.js";
+import {
+  unknownTarget,
+  type UnknownTargetIdentity,
+  type UrlTargetIdentity,
+} from "./targetIdentity.js";
+
+/** Retain observed three-digit statuses, including nonstandard values above 599. */
+export const browserResponseStatusSchema = z.int().min(100).max(999);
 
 const parseExactOrigin = (value: string): string | undefined => {
   let url: URL;
@@ -64,18 +73,28 @@ export const isLiteralLoopbackHostname = (hostname: string): boolean =>
   hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1";
 
 const HTTP_ENDPOINT_MESSAGE =
-  "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1";
+  "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1; ws://127.0.0.1:PORT/devtools/browser/ID is accepted by inspect_web_page and related observation tools, not by observe_web_execution or Electron tools";
 const BROWSER_SOCKET_PATH = "/devtools/browser/";
+/** The refusal names both accepted endpoint forms; the value is not echoed. */
+const BROWSER_OBSERVATION_ENDPOINT_MESSAGE =
+  "CDP endpoint must be a literal loopback URL: http://127.0.0.1:PORT, or ws://127.0.0.1:PORT/devtools/browser/ID";
 const REDACTED_BROWSER_SOCKET_PATH = `${BROWSER_SOCKET_PATH}[REDACTED]`;
+
+/**
+ * The raw text of every accepted endpoint: a scheme, `//` and an authority
+ * ending in an explicit port. Read before URL parsing, which erases a default
+ * port. The endpoint schemas declare it as their pattern, so a client sees
+ * the shape; loopback and path rules stay in the transform.
+ */
+const EXPLICIT_PORT_ENDPOINT_PATTERN =
+  /^[A-Za-z][A-Za-z0-9+.\x2d]*:\x2f\x2f[^\x2f?#\x5c]*:([0-9]+)(?:[\x2f?#\x5c]|$)/u;
 
 /** Retain an explicit default port, which URL.port and URL.origin erase. */
 const explicitEndpointAuthority = (
   value: string,
   url: URL,
 ): string | undefined => {
-  const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/?#\\]*)/iu.exec(value)?.[1];
-  const port =
-    authority === undefined ? undefined : /:([0-9]+)$/u.exec(authority)?.[1];
+  const port = EXPLICIT_PORT_ENDPOINT_PATTERN.exec(value)?.[1];
   return port === undefined
     ? undefined
     : `${url.protocol}//${url.hostname}:${String(Number(port))}`;
@@ -111,20 +130,20 @@ const browserSocketAuthority = (
 };
 
 /** Loopback-only HTTP endpoint accepted for a user-owned CDP browser. */
-export const browserEndpointSchema = z
-  .string()
-  .min(1)
-  .transform((value, context) => {
-    const url = URL.parse(value);
-    const origin = url === null ? undefined : httpDiscoveryOrigin(value, url);
-    if (origin !== undefined) return origin;
-    context.addIssue({
-      code: "custom",
-      message:
-        url === null ? "Invalid CDP endpoint URL" : HTTP_ENDPOINT_MESSAGE,
-    });
-    return z.NEVER;
+export const browserEndpointSchema = declaredCheckedPattern(
+  z.string().min(1),
+  EXPLICIT_PORT_ENDPOINT_PATTERN,
+).transform((value, context) => {
+  const url = URL.parse(value);
+  const origin = url === null ? undefined : httpDiscoveryOrigin(value, url);
+  if (origin !== undefined) return origin;
+  context.addIssue({
+    code: "custom",
+    // The rule names the one accepted form, whether or not the value parsed.
+    message: HTTP_ENDPOINT_MESSAGE,
   });
+  return z.NEVER;
+});
 
 /**
  * Caller-selected endpoint for passive browser observation. A browser socket
@@ -137,16 +156,20 @@ export interface BrowserObservationEndpoint {
 }
 
 /** Loopback CDP HTTP discovery origin or browser WebSocket URL. */
-export const browserObservationEndpointSchema = z
-  .string()
-  .min(1)
+export const browserObservationEndpointSchema = declaredCheckedPattern(
+  z.string().min(1),
+  EXPLICIT_PORT_ENDPOINT_PATTERN,
+)
   .describe(
     "Literal loopback CDP endpoint: http://127.0.0.1:PORT, or ws://127.0.0.1:PORT/devtools/browser/ID.",
   )
   .transform((value, context): BrowserObservationEndpoint => {
     const url = URL.parse(value);
     if (url === null) {
-      context.addIssue({ code: "custom", message: "Invalid CDP endpoint URL" });
+      context.addIssue({
+        code: "custom",
+        message: BROWSER_OBSERVATION_ENDPOINT_MESSAGE,
+      });
       return z.NEVER;
     }
     const origin = httpDiscoveryOrigin(value, url);
@@ -222,9 +245,9 @@ const inspectWebPageInputFacts = {
   include_storage_fingerprints: z.boolean().default(false),
 } as const;
 
-const inspectWebPageWithoutSourceSchema = z.strictObject({
+export const inspectWebPageShapeSchema = z.strictObject({
   ...inspectWebPageInputFacts,
-  include_script_sources: z.literal(false).optional().default(false),
+  include_script_sources: z.boolean().default(false),
 });
 
 const inspectWebPageWithSourceShapeSchema = z.strictObject({
@@ -232,11 +255,9 @@ const inspectWebPageWithSourceShapeSchema = z.strictObject({
   include_script_sources: z.literal(true).default(true),
 });
 
-type InspectWebPageShape =
-  | z.output<typeof inspectWebPageWithoutSourceSchema>
-  | z.output<typeof inspectWebPageWithSourceShapeSchema>;
+type InspectWebPageShape = z.output<typeof inspectWebPageShapeSchema>;
 
-const refineInspectWebPageInput = (
+export const refineInspectWebPageInput = (
   input: InspectWebPageShape,
   context: z.RefinementCtx,
 ): void => {
@@ -253,16 +274,8 @@ export const inspectWebPageWithSourceInputSchema =
   inspectWebPageWithSourceShapeSchema.superRefine(refineInspectWebPageInput);
 
 /** Caller-visible schema for one passive inspection. */
-export const inspectWebPageInputSchema = z.discriminatedUnion(
-  "include_script_sources",
-  [
-    inspectWebPageWithoutSourceSchema.superRefine(refineInspectWebPageInput),
-    inspectWebPageWithSourceShapeSchema
-      .extend({
-        include_script_sources: z.literal(true),
-      })
-      .superRefine(refineInspectWebPageInput),
-  ],
+export const inspectWebPageInputSchema = inspectWebPageShapeSchema.superRefine(
+  refineInspectWebPageInput,
 );
 
 export type ListBrowserTargetsInput = z.infer<
@@ -334,6 +347,25 @@ const credentialFreeHref = (parsed: URL): string => {
   parsed.username = "";
   parsed.password = "";
   return parsed.href;
+};
+
+/**
+ * The target identity of the live document URL a browser provider reported:
+ * the URL without userinfo, and its origin. A value that is not a URL, such
+ * as the placeholder for a document outside the selected origins, does not
+ * identify the document.
+ */
+export const browserUrlTargetIdentity = (
+  value: string,
+): UrlTargetIdentity | UnknownTargetIdentity => {
+  const observation = observeBrowserUrl(value);
+  return observation.kind === "parsed"
+    ? {
+        kind: "url",
+        url: observation.sanitized.url,
+        origin: observation.sanitized.origin,
+      }
+    : unknownTarget("not-observed");
 };
 
 /** Normalize endpoint candidates without discarding local query or fragment data. */

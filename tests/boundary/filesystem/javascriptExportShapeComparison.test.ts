@@ -1,3 +1,4 @@
+import { defaultParserExportComparison } from "../../fixtures/javascriptExportComparison.js";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -5,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import { analyzeJavaScriptFixture } from "../../support/javascriptApplicationScope.js";
 import { parseApplicationGraphEvidence } from "../../../src/application/javascript/JavaScriptApplicationEvidenceGraph.js";
 import { compareJavaScriptExportShapesEvidence } from "../../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
 import { compareJavaScriptExportShapes } from "../../../src/domain/javascript/javascriptExportShapeComparison.js";
@@ -17,6 +18,10 @@ import {
   createJavaScriptApplicationGraph,
   createJavaScriptApplicationNode,
 } from "../../../src/domain/javascript/javascriptApplicationGraph.js";
+
+const expectedSummary = (
+  counts: Partial<ReturnType<typeof compare>["summary"]> = {},
+) => ({ added: 0, removed: 0, changed: 0, unknown: 0, ...counts });
 
 const registerImplicitInvocationComparisonTests = (): void => {
   it("preserves accessor-effect uncertainty through analyzed Evidence and export comparison", async () => {
@@ -30,14 +35,9 @@ const registerImplicitInvocationComparisonTests = (): void => {
         return { type: "event", value: 2, stable: "kept" };
       }`,
     });
-    const execution = compareJavaScriptExportShapesEvidence({
-      left: left.evidence,
-      right: right.evidence,
-      left_module_path: "parser.mjs",
-      left_export_name: "default",
-      right_module_path: "parser.mjs",
-      right_export_name: "default",
-    });
+    const execution = compareJavaScriptExportShapesEvidence(
+      defaultParserExportComparison(left.evidence, right.evidence),
+    );
     if (!execution.ok) throw execution.error;
     expect(execution.value.result.changes).toEqual([
       expect.objectContaining({
@@ -95,14 +95,9 @@ describe("JavaScript export return-shape comparison", () => {
       right:
         'export default () => ({kind: "result", value: other(), options: {}, stable: 1});',
     });
-    const execution = compareJavaScriptExportShapesEvidence({
-      left: left.evidence,
-      right: right.evidence,
-      left_module_path: "parser.mjs",
-      left_export_name: "default",
-      right_module_path: "parser.mjs",
-      right_export_name: "default",
-    });
+    const execution = compareJavaScriptExportShapesEvidence(
+      defaultParserExportComparison(left.evidence, right.evidence),
+    );
     if (!execution.ok) throw execution.error;
     const result = execution.value.result;
     expect(execution.value.sources[0]).toBe(left.evidence);
@@ -121,12 +116,7 @@ describe("JavaScript export return-shape comparison", () => {
         right: expect.objectContaining({ availability: "unknown" }),
       }),
     ]);
-    expect(result.summary).toEqual({
-      added: 0,
-      removed: 0,
-      changed: 0,
-      unknown: 1,
-    });
+    expect(result.summary).toEqual(expectedSummary({ unknown: 1 }));
     expect(result.coverage.status).toBe("partial");
     expect(inventoryProperties(result, "left", 0)).toEqual(
       expect.arrayContaining(["/kind", "/value", "/options", "/stable"]),
@@ -140,18 +130,8 @@ describe("JavaScript export return-shape comparison", () => {
     });
     const forward = compare(left, right),
       reverse = compare(right, left);
-    expect(forward.summary).toEqual({
-      added: 2,
-      removed: 0,
-      changed: 0,
-      unknown: 0,
-    });
-    expect(reverse.summary).toEqual({
-      added: 0,
-      removed: 2,
-      changed: 0,
-      unknown: 0,
-    });
+    expect(forward.summary).toEqual(expectedSummary({ added: 2 }));
+    expect(reverse.summary).toEqual(expectedSummary({ removed: 2 }));
     expect(forward.changes).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -180,35 +160,13 @@ describe("JavaScript export return-shape comparison", () => {
 
 describe("JavaScript export source-owned parser comparison", () => {
   it("reports the heading depth addition and unresolved text from source-owned parser fixtures", async () => {
-    const root = await temporaryRoot();
-    const leftRoot = join(root, "left");
-    const rightRoot = join(root, "right");
-    await Promise.all([mkdir(leftRoot), mkdir(rightRoot)]);
-    await Promise.all([
-      copyFile(
-        resolve("tests/fixtures/replay/parser.mjs"),
-        join(leftRoot, "parser.mjs"),
-      ),
-      copyFile(
-        resolve("tests/fixtures/replay/parser-v2.mjs"),
-        join(rightRoot, "parser.mjs"),
-      ),
-    ]);
-    const [left, right] = await Promise.all([
-      analyzeGraph(leftRoot),
-      analyzeGraph(rightRoot),
-    ]);
+    const [left, right] = await sourceOwnedParsers();
 
     const first = compare(left, right);
     const second = compare(left, right);
-    const execution = compareJavaScriptExportShapesEvidence({
-      left: left.evidence,
-      right: right.evidence,
-      left_module_path: "parser.mjs",
-      left_export_name: "default",
-      right_module_path: "parser.mjs",
-      right_export_name: "default",
-    });
+    const execution = compareJavaScriptExportShapesEvidence(
+      defaultParserExportComparison(left.evidence, right.evidence),
+    );
     if (!execution.ok) throw execution.error;
     expect(execution.value.result).toEqual(first);
     expect(execution.value.sources[0]).toBe(left.evidence);
@@ -218,12 +176,7 @@ describe("JavaScript export source-owned parser comparison", () => {
     expect(() =>
       javaScriptExportShapeComparisonResultSchema.parse(first),
     ).not.toThrow();
-    expect(first.summary).toEqual({
-      added: 1,
-      removed: 0,
-      changed: 0,
-      unknown: 3,
-    });
+    expect(first.summary).toEqual(expectedSummary({ added: 1, unknown: 3 }));
     expect(first.changes.filter(({ status }) => status !== "unknown")).toEqual([
       expect.objectContaining({
         status: "added",
@@ -298,6 +251,103 @@ describe("JavaScript export return-shape value uncertainty", () => {
     );
     expect(first.changes).toEqual(second.changes);
     expect(first.comparison_id).toBe(second.comparison_id);
+  });
+});
+
+describe("JavaScript export comparison source-graph coverage", () => {
+  it.each(["unknown", "unavailable"] as const)(
+    "reports unknown, not partial, when a source graph's coverage is %s",
+    async (status) => {
+      const [left, right] = await analyzeSources({
+        left: 'export default () => ({kind:"result"});',
+        right: 'export default () => ({kind:"result",total:1});',
+      });
+      expect(compare(left, right).coverage.status).toBe(
+        "complete-within-inputs",
+      );
+      const { graph_id: _graphId, ...input } = right.graph;
+      const graph = createJavaScriptApplicationGraph({
+        ...input,
+        coverage: { status, truncated: false, omitted_count: null, limits: [] },
+        limitations: ["Fixture graph coverage cannot be established."],
+      });
+      const result = javaScriptExportShapeComparisonResultSchema.parse(
+        compare(left, { ...right, graph }),
+      );
+      expect(result.coverage).toMatchObject({
+        status: "unknown",
+        right_graph_status: status,
+      });
+      expect(result.limitations).toContain(
+        "At least one source graph's coverage is unknown or unavailable, so the comparison's coverage is unknown.",
+      );
+    },
+  );
+});
+
+describe("JavaScript export comparison mixed source coverage", () => {
+  it("keeps unknown source-graph coverage beside a truncated return-shape projection, with its omission counts", async () => {
+    const [left, right] = await analyzeSources({
+      left: 'export default () => ({kind:"result"});',
+      right: 'export default () => ({kind:"result",total:1});',
+    });
+    // Left: a known projection limit (two omitted fields).
+    const truncatedLeft = createJavaScriptApplicationGraph({
+      schema: "JavaScriptApplicationGraph",
+      root_node_ids: left.graph.root_node_ids,
+      edges: left.graph.edges,
+      coverage: left.graph.coverage,
+      limitations: left.graph.limitations,
+      nodes: left.graph.nodes.map((node) =>
+        createJavaScriptApplicationNode({
+          kind: node.kind,
+          identity: node.identity,
+          observations: node.observations.map(
+            ({ label, properties, evidence }) => ({
+              label,
+              evidence,
+              properties:
+                properties.semantic_role !== "export-return-shapes"
+                  ? properties
+                  : {
+                      ...properties,
+                      return_shape_coverage: {
+                        ...projectedExportReturnShapesSchema.parse(properties)
+                          .return_shape_coverage,
+                        omitted_fields: 2,
+                        projection_complete: false,
+                      },
+                    },
+            }),
+          ),
+        }),
+      ),
+    });
+    expect(
+      compare({ ...left, graph: truncatedLeft }, right).coverage.status,
+    ).toBe("truncated");
+    // Right: a source graph that cannot tell its coverage.
+    const { graph_id: _graphId, ...input } = right.graph;
+    const unknownRight = createJavaScriptApplicationGraph({
+      ...input,
+      coverage: {
+        status: "unknown",
+        truncated: false,
+        omitted_count: null,
+        limits: [],
+      },
+      limitations: ["Fixture graph coverage cannot be established."],
+    });
+    expect(
+      compare(
+        { ...left, graph: truncatedLeft },
+        { ...right, graph: unknownRight },
+      ).coverage,
+    ).toMatchObject({
+      status: "unknown",
+      left_omitted_fields: 2,
+      right_graph_status: "unknown",
+    });
   });
 });
 
@@ -408,12 +458,7 @@ describe("JavaScript export return-shape pairing limits", () => {
         discriminant: null,
       }),
     ]);
-    expect(result.summary).toEqual({
-      added: 0,
-      removed: 0,
-      changed: 0,
-      unknown: 2,
-    });
+    expect(result.summary).toEqual(expectedSummary({ unknown: 2 }));
     expect(result.coverage).toMatchObject({
       status: "partial",
       paired_variants: 0,
@@ -725,12 +770,7 @@ describe("JavaScript export matching uncertain projections", () => {
           right: expect.objectContaining({ availability: "unknown" }),
         }),
       ]);
-      expect(result.summary).toEqual({
-        added: 0,
-        removed: 0,
-        changed: 0,
-        unknown: 1,
-      });
+      expect(result.summary).toEqual(expectedSummary({ unknown: 1 }));
       expect(result.coverage.status).toBe("partial");
       expect(
         result.property_inventories.every(
@@ -818,12 +858,7 @@ describe("JavaScript export localized mutation uncertainty", () => {
           }),
         ]),
       );
-      expect(result.summary).toEqual({
-        added: 1,
-        removed: 0,
-        changed: 0,
-        unknown: 1,
-      });
+      expect(result.summary).toEqual(expectedSummary({ added: 1, unknown: 1 }));
     },
   );
 });
@@ -962,12 +997,7 @@ describe("JavaScript export return-shape property presence", () => {
       unpaired_left_variants: 1,
       unpaired_right_variants: 1,
     });
-    expect(first.summary).toEqual({
-      added: 0,
-      removed: 0,
-      changed: 0,
-      unknown: 2,
-    });
+    expect(first.summary).toEqual(expectedSummary({ unknown: 2 }));
     expect(
       first.changes.every(({ discriminant }) => discriminant === null),
     ).toBe(true);
@@ -1148,6 +1178,19 @@ describe("JavaScript export return-shape selection", () => {
         expect.objectContaining({ export_name: "third" }),
       ]),
     });
+    // The missing side recovered no return shapes, so its source omission
+    // counts are unknown, not zero; the selected side keeps its counts.
+    expect(missing.coverage).toMatchObject({
+      left_source_omitted_variants: null,
+      left_omitted_fields: null,
+      left_omitted_property_coverage: null,
+      right_source_omitted_variants: 0,
+      right_omitted_fields: 0,
+      right_omitted_property_coverage: 0,
+    });
+    expect(missing.limitations).toContain(
+      "The left export has no return-shape projection because the export selection is missing, so its source omission counts are null (unknown), not zero.",
+    );
 
     const parsers = await sourceOwnedParsers();
     const variants = compare(parsers[0], parsers[1]);
@@ -1276,12 +1319,7 @@ describe("JavaScript export return-shape projection", () => {
       expect([...inventory.properties].sort()).toEqual(paths);
     }
     expect(result.changes).toEqual([]);
-    expect(result.summary).toEqual({
-      added: 0,
-      removed: 0,
-      changed: 0,
-      unknown: 0,
-    });
+    expect(result.summary).toEqual(expectedSummary());
   });
 });
 
@@ -1379,11 +1417,8 @@ const compare = (
   });
 
 const analyzeGraph = async (root: string) => {
-  const result = await analyzeJavaScriptApplication({
-    input_path: root,
-  });
-  if (!result.ok) throw result.error;
-  const parsed = parseApplicationGraphEvidence(result.value);
+  const result = await analyzeJavaScriptFixture(root);
+  const parsed = parseApplicationGraphEvidence(result);
   if (!parsed.ok) throw new Error("Analysis Evidence must parse");
   return parsed.value;
 };

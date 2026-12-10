@@ -3,19 +3,8 @@ import { z } from "zod";
 
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
+import { webBundleContainmentSource } from "../../fixtures/webBundleAnalysis.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-
-const capturedSource = `
-  fetch("/api/orders");
-  navigator.modelContext.registerTool({
-    name: "search_orders",
-    description: "Search orders",
-    inputSchema: {
-      type: "object",
-      properties: { query: { type: "string" } }
-    }
-  });
-`;
 
 cliTest(
   "retains an aggregate web-analysis timeout and analyzes the next CLI request",
@@ -23,7 +12,7 @@ cliTest(
     const browser = await startFakeCdpBrowser({
       commandResult: ({ method }) =>
         method === "Debugger.getScriptSource"
-          ? { scriptSource: capturedSource }
+          ? { scriptSource: webBundleContainmentSource }
           : undefined,
     });
     const baseArguments = [
@@ -47,7 +36,6 @@ cliTest(
           "--total-analysis-timeout-ms",
           "1",
         ],
-        timeoutMs: 30_000,
       });
       expect(
         interrupted.exitCode,
@@ -59,6 +47,16 @@ cliTest(
           details: z.object({ partial_observation: z.unknown() }),
         })
         .parse(interrupted.json);
+      // The analyzer names the deadline field; the CLI adds its flag.
+      expect(interrupted.json).toMatchObject({
+        details: {
+          limit: {
+            control_kind: "parameter",
+            parameter: "total_analysis_timeout_ms",
+            cli_flag: "--total-analysis-timeout-ms",
+          },
+        },
+      });
       const partial = parseEvidence(timeout.details.partial_observation);
       expect(partial.parameters).toMatchObject({
         max_heap_mb: 128,
@@ -74,7 +72,6 @@ cliTest(
 
       const recovered = await cli.run({
         arguments: baseArguments,
-        timeoutMs: 30_000,
       });
       expect(recovered.exitCode, recovered.stdout + recovered.stderr).toBe(0);
       expect(recovered.json).toMatchObject({

@@ -1,3 +1,10 @@
+import { evidenceResult } from "../../support/mcp/toolResult.js";
+import { agentBudgetDelivery } from "../../../src/domain/agentResultBudget.js";
+import {
+  canonicalInputSchema,
+  canonicalOutputSchema,
+  withCanonicalOutputSchema,
+} from "../../fixtures/canonicalOutputSchema.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { API_SURFACE_EXAMPLE } from "../../../src/contracts/analysisViewApiSurfaceExample.js";
@@ -17,6 +24,10 @@ import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { afterAll, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 
+import { BinarySession } from "../../../src/application/binary/BinarySession.js";
+import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
+import { SessionProviderRouter } from "../../../src/application/binary/SessionProviderRouter.js";
+import { InvestigationRecords } from "../../../src/application/investigation/InvestigationRecords.js";
 import { BinaryLayoutService } from "../../../src/application/binaryDiagnostics/BinaryLayoutService.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
@@ -59,17 +70,99 @@ import {
 import {
   analysisViewResultSchema,
   il2cppMetadataSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisView.js";
+} from "../../../src/domain/analysisView/analysisViewResult.js";
 import {
   BINARY_LAYOUT_TEST_PROVIDER,
   binaryLayoutFixture,
 } from "../../fixtures/binaryDiagnostics/layout.js";
+import { inspectionTestProvider } from "../../fixtures/binaryDiagnostics/inspectionProvider.js";
 import { wasmArtifactFixture } from "../../fixtures/wasm/artifact.js";
 import { evmInterfaceFixture } from "../../fixtures/evm/interface.js";
 import type { RelationshipCoverage } from "../../../src/domain/relationshipCoverage.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
+
+it.each(["ordinary", "oversized-singleton"] as const)(
+  "preserves retained layout symbol bytes across %s pages",
+  async (kind) => {
+    const layout = analysisViewLayoutFixture();
+    const template = layout.symbols[0]!;
+    const lengths =
+      kind === "ordinary" ? Array<number>(16).fill(20_000) : [4, 250_000, 4];
+    let offset = 512;
+    const originals = lengths.map((length, index) =>
+      Buffer.from(`${index}:` + "é".repeat(length), "utf8"),
+    );
+    layout.symbols = originals.map((bytes, index) => {
+      const location = {
+        offset: `0x${offset.toString(16)}`,
+        bytes: `0x${(bytes.length + 1).toString(16)}`,
+      };
+      offset += bytes.length + 1;
+      return {
+        ...template,
+        entry_index: index,
+        name_offset: location.offset,
+        name: {
+          ...template.name,
+          display: bytes.toString("utf8"),
+          bytes_base64: bytes.toString("base64"),
+          location,
+        },
+      };
+    });
+    layout.artifact.bytes = offset;
+    const { client, session } = await connect();
+    const parent = analysisViewLayoutEvidence(layout);
+    expect(session.recordEvidence(parent).ok).toBe(true);
+    const rows: typeof layout.symbols = [];
+    const offsets: Array<number | null> = [];
+    let next: number | null = 0;
+    while (next !== null) {
+      const reply = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: parent.evidence_id,
+          },
+          view: {
+            kind: "page",
+            collection: "symbols",
+            offset: next,
+            limit: layout.symbols.length,
+          },
+        },
+      });
+      expect(reply.isError).not.toBe(true);
+      const page = analysisViewResultSchema.parse(
+        parseEvidence(reply.structuredContent).normalized_result,
+      );
+      if (page.kind !== "page" || page.view.collection !== "symbols")
+        throw new Error("Expected a symbol page");
+      expect(page.parent_evidence_id).toBe(parent.evidence_id);
+      expect(page.coverage.total).toBe(layout.symbols.length);
+      expect(page.items.length).toBeGreaterThan(0);
+      if (kind === "ordinary")
+        expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+          1_048_576,
+        );
+      rows.push(...(page.items as typeof layout.symbols));
+      next = page.coverage.next_offset;
+      offsets.push(next);
+      expect(offsets.length).toBeLessThanOrEqual(layout.symbols.length);
+    }
+    if (kind === "oversized-singleton") expect(offsets).toEqual([1, 2, null]);
+    else expect(offsets.length).toBeGreaterThan(1);
+    expect(rows).toEqual(layout.symbols);
+    expect(
+      rows.map((row, index) =>
+        Buffer.from(row.name.bytes_base64!, "base64").equals(originals[index]!),
+      ),
+    ).toEqual(originals.map(() => true));
+  },
+);
 
 const connect = async (
   binaryLayout?: BinaryLayoutService,
@@ -87,7 +180,6 @@ const connect = async (
       // These schema conformance cases exercise full nested constraints.
       environment: {
         ...process.env,
-        REA_MCP_INPUT_SCHEMA_PROFILE: "full",
         REA_MCP_MAX_INPUT_ELEMENTS:
           maximumInputElements === undefined
             ? process.env.REA_MCP_MAX_INPUT_ELEMENTS
@@ -111,9 +203,9 @@ it("selects every IL2CPP native type reference by rendered name with stable row 
       name: "inspect_il2cpp_metadata",
       arguments: { path, binary_path: binaryPath },
     });
-    expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
-    const summary = il2cppMetadataSummaryViewResultSchema.parse(
-      parseEvidence(inspected.structuredContent).normalized_result,
+    const summary = evidenceResult(
+      inspected,
+      il2cppMetadataSummaryViewResultSchema,
     );
     return {
       kind: "retained-evidence",
@@ -132,10 +224,7 @@ it("selects every IL2CPP native type reference by rendered name with stable row 
         view: { kind: "il2cpp-metadata", collection, ...filters },
       },
     });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const page = analysisViewResultSchema.parse(
-      parseEvidence(response.structuredContent).normalized_result,
-    );
+    const page = evidenceResult(response, analysisViewResultSchema);
     if (page.kind !== "il2cpp-metadata")
       throw new Error("Expected IL2CPP page");
     return page;
@@ -210,7 +299,7 @@ it("selects every IL2CPP native type reference by rendered name with stable row 
 
 it("preserves native relationship coverage through inline and retained MCP views", async () => {
   const { client, session } = await connect();
-  const { ajv, outputSchema } = await advertisedMcpToolSchemas(
+  const { toolDefinition } = await advertisedMcpToolSchemas(
     client,
     "inspect_analysis_view",
     schemaValidation.assertions,
@@ -222,7 +311,11 @@ it("preserves native relationship coverage through inline and retained MCP views
       limitations: ["Callees: fixture read limit"],
       diagnostics: ["Fixture relationship diagnostic"],
     },
-    { status: "partial", limitations: ["Historical read limit"] },
+    {
+      status: "partial",
+      limited_directions: ["callers", "callees"],
+      limitations: ["Historical read limit"],
+    },
     {
       status: "unknown",
       limited_directions: ["callees"],
@@ -246,18 +339,17 @@ it("preserves native relationship coverage through inline and retained MCP views
       { kind: "inline", evidence: parent },
       { kind: "retained-evidence", evidence_id: parent.evidence_id },
     ]) {
-      const response = await client.callTool({
-        name: "inspect_analysis_view",
-        arguments: {
-          source,
-          view: { kind: "native", facet: "callees", offset: 0, limit: 1 },
+      const response = await client.callTool(
+        {
+          name: "inspect_analysis_view",
+          arguments: {
+            source,
+            view: { kind: "native", facet: "callees", offset: 0, limit: 1 },
+          },
         },
-      });
+        { toolDefinition },
+      );
       expect(response.isError).not.toBe(true);
-      expect(
-        ajv.validate(outputSchema, response.structuredContent),
-        JSON.stringify(ajv.errors),
-      ).toBe(true);
       const evidence = parseEvidence(response.structuredContent);
       expect(evidence.relationship_coverage).toEqual(
         parent.relationship_coverage,
@@ -275,11 +367,10 @@ it("preserves native relationship coverage through inline and retained MCP views
   }
 });
 
-it("directs unsupported parent views to the original Evidence", async () => {
+it("directs unsupported parent views to the evidence-json view", async () => {
   const { client, session } = await connect();
   const root = await createTestTempDirectory("rea-unsupported-view-mcp-");
   const file = join(root, "evidence.json");
-  const bundle = join(root, "bundle.json");
   const parent = createEvidence(
     { path: "/fixtures/native.exe", format: "pe", sha256: "a".repeat(64) },
     { id: "fixture", name: "Fixture", version: "1" },
@@ -306,35 +397,145 @@ it("directs unsupported parent views to the original Evidence", async () => {
     const { error } = parseMcpToolError(response);
     expect(schemaValidation.assertions.validate(errorSchema, error)).toBe(true);
     expect(error).toMatchObject({
-      code: "unsupported_target",
-      retryable: false,
+      code: "invalid_request",
+      retry_class: "change_first",
+      message:
+        'Parent Evidence operation "inspect_recorded_crash" does not support the "summary" analysis view.',
+      remediation: {
+        action: expect.stringContaining('view {"kind": "evidence-json"}'),
+      },
       details: {
-        operation: "inspect_analysis_view",
-        reason: expect.stringContaining(
-          'Parent Evidence operation "inspect_recorded_crash"',
-        ),
+        issues: [{ path: ["view", "kind"], reason: "invalid_value" }],
       },
     });
-    expect(error.remediation.action).toContain("original complete Evidence");
-    expect(error.remediation.action).toContain("get_evidence_bundle");
-    expect(error.remediation.action).toContain("export_evidence_bundle");
-    expect(error.remediation.action).not.toContain("target format");
+    expect(error).not.toHaveProperty("recovery");
+    const page = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: { source, view: { kind: "evidence-json" } },
+    });
+    expect(page.isError, JSON.stringify(page.content)).not.toBe(true);
+    const { normalized_result: view } = parseEvidence(page.structuredContent);
+    expect(view).toMatchObject({
+      kind: "evidence-json",
+      coverage: { exhausted: true },
+    });
+    expect(JSON.parse((view as { text: string }).text)).toEqual(parent);
   }
-  const complete = await client.callTool({
-    name: "get_evidence_bundle",
-    arguments: { detail: "complete" },
+});
+
+it("reads all JSON pages from retained Evidence without spending investigation storage", async () => {
+  const parent = createEvidence(
+    {
+      path: "/fixtures/large.bin",
+      format: "raw-binary",
+      sha256: "a".repeat(64),
+    },
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "paging_fixture",
+      parameters: {},
+      result: { text: "x".repeat(512 * 1024) },
+    },
+  );
+  const baseline = new InvestigationRecords();
+  expect(baseline.recordEvidence(parent).ok).toBe(true);
+  const records = new InvestigationRecords({
+    maximumRepresentationBytes:
+      baseline.statistics().retainedRepresentationBytes + 130_000,
   });
-  expect(complete.isError).not.toBe(true);
-  expect(complete.structuredContent).toMatchObject({
-    result: { records: expect.arrayContaining([parent]) },
+  const session = new BinarySession(
+    SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
+    records,
+  );
+  const { client } = await createApplicationMcpHarness({
+    session,
+    testDelivery: "budgeted",
+    serverOptions: { environment: {} },
   });
-  const exported = await client.callTool({
-    name: "export_evidence_bundle",
-    arguments: { path: bundle },
-  });
-  expect(exported.isError).not.toBe(true);
-  const saved = JSON.parse(await readFile(bundle, "utf8"));
-  expect(saved.records).toContainEqual(parent);
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const source = { kind: "retained-evidence", evidence_id: parent.evidence_id };
+  const read = (offset: number, retainPage?: boolean) =>
+    client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source,
+        view: { kind: "evidence-json", offset },
+        ...(retainPage === undefined ? {} : { retain_page: retainPage }),
+      },
+    });
+  const page = (result: Awaited<ReturnType<typeof read>>) => {
+    expect(
+      result.isError,
+      JSON.stringify(result.content).slice(0, 1000),
+    ).not.toBe(true);
+    const evidence = parseEvidence(result.structuredContent);
+    const view = analysisViewResultSchema.parse(evidence.normalized_result);
+    if (view.kind !== "evidence-json") throw new Error("Expected a JSON page");
+    expect(view.parent_evidence_id).toBe(parent.evidence_id);
+    return { evidence, view };
+  };
+
+  const before = records.statistics();
+  for (const args of [
+    {
+      source: { kind: "inline", evidence: parent },
+      view: { kind: "evidence-json" },
+    },
+    {
+      source: { kind: "evidence-file", path: "/fixtures/unused.json" },
+      view: { kind: "evidence-json" },
+    },
+    { source, view: { kind: "summary" } },
+  ]) {
+    const rejected = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: { ...args, retain_page: false },
+    });
+    expect(parseMcpToolError(rejected).error).toMatchObject({
+      code: "invalid_request",
+    });
+    expect(records.statistics()).toEqual(before);
+  }
+  const saved = page(await read(0, true));
+  expect(session.evidenceById(saved.evidence.evidence_id)).toBeDefined();
+  const retained = records.statistics();
+  const next = saved.view.coverage.next_offset;
+  if (next === null) throw new Error("Expected more than one JSON page");
+  expect(parseMcpToolError(await read(next)).error.code).toBe(
+    "resource_constraint",
+  );
+
+  const recovery = agentBudgetDelivery({
+    operation: parent.operation,
+    evidenceId: parent.evidence_id,
+    completeBytes: 512 * 1024,
+    budget: { bytes: 128 * 1024, source: "runtime" },
+    recovery: { kind: "session" },
+  }).next;
+  if (recovery === undefined) throw new Error("Expected a recovery call");
+  expect(recovery.arguments.retain_page).toBe(false);
+
+  let offset: number | null = 0;
+  const chunks: string[] = [];
+  do {
+    const { evidence, view } = page(
+      await client.callTool({
+        name: recovery.operation,
+        arguments: {
+          ...recovery.arguments,
+          view: { ...recovery.arguments.view, offset },
+        },
+      }),
+    );
+    if (offset === 0)
+      expect(evidence.evidence_id).toBe(saved.evidence.evidence_id);
+    else expect(session.evidenceById(evidence.evidence_id)).toBeUndefined();
+    chunks.push(view.text);
+    expect(view.coverage.next_offset ?? Infinity).toBeGreaterThan(offset);
+    offset = view.coverage.next_offset;
+  } while (offset !== null);
+  expect(chunks.join("")).toBe(JSON.stringify(parent));
+  expect(records.statistics()).toEqual(retained);
 });
 
 it("advertises typed module references and preserves portable/retained Evidence parity", async () => {
@@ -344,7 +545,11 @@ it("advertises typed module references and preserves portable/retained Evidence 
   );
   const recorded = session.recordEvidence(parent);
   if (!recorded.ok) throw recorded.error;
-  const { ajv, inputSchema, outputSchema } = await advertisedMcpToolSchemas(
+  const {
+    ajv,
+    canonicalInputSchema: inputSchema,
+    toolDefinition,
+  } = await advertisedMcpToolSchemas(
     client,
     "inspect_analysis_view",
     schemaValidation.assertions,
@@ -368,15 +573,11 @@ it("advertises typed module references and preserves portable/retained Evidence 
         view: { ...view, where: { glob: "*" } },
       }),
     ).toBe(false);
-    const response = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: { source, view },
-    });
+    const response = await client.callTool(
+      { name: "inspect_analysis_view", arguments: { source, view } },
+      { toolDefinition },
+    );
     expect(response.isError).not.toBe(true);
-    expect(
-      ajv.validate(outputSchema, response.structuredContent),
-      JSON.stringify(ajv.errors),
-    ).toBe(true);
     const evidence = parseEvidence(response.structuredContent);
     expect(evidence).toMatchObject({
       evidence_links: [parent.evidence_id],
@@ -588,15 +789,17 @@ it("discovers an oversized native dossier by exact metadata and reads its retain
 
 it("advertises exact schemas and projects one layout section from retained Evidence", async () => {
   const layout = analysisViewLayoutFixture();
-  const service = new BinaryLayoutService({
-    inspectAndClose(input, options) {
-      return this.inspect(input, options);
-    },
-    identity: BINARY_LAYOUT_TEST_PROVIDER,
-    inspect: () => Promise.resolve(ok(layout)),
-  });
+  const service = new BinaryLayoutService(
+    inspectionTestProvider(BINARY_LAYOUT_TEST_PROVIDER, () =>
+      Promise.resolve(ok(layout)),
+    ),
+  );
   const { client, session } = await connect(service);
-  const { ajv, inputSchema, outputSchema } = await advertisedMcpToolSchemas(
+  const {
+    ajv,
+    canonicalInputSchema: inputSchema,
+    toolDefinition,
+  } = await advertisedMcpToolSchemas(
     client,
     "inspect_analysis_view",
     schemaValidation.assertions,
@@ -630,25 +833,24 @@ it("advertises exact schemas and projects one layout section from retained Evide
   const parent = toolContract("inspect_binary_layout").outputSchema.parse(
     inspected.structuredContent,
   );
-  const response = await client.callTool({
-    name: "inspect_analysis_view",
-    arguments: {
-      source: {
-        kind: "retained-evidence",
-        evidence_id: parent.evidence_id,
-      },
-      view: {
-        kind: "item",
-        collection: "sections",
-        selector: { name: ".data" },
+  const response = await client.callTool(
+    {
+      name: "inspect_analysis_view",
+      arguments: {
+        source: {
+          kind: "retained-evidence",
+          evidence_id: parent.evidence_id,
+        },
+        view: {
+          kind: "item",
+          collection: "sections",
+          selector: { name: ".data" },
+        },
       },
     },
-  });
+    { toolDefinition },
+  );
   expect(response.isError).not.toBe(true);
-  expect(
-    ajv.validate(outputSchema, response.structuredContent),
-    JSON.stringify(ajv.errors),
-  ).toBe(true);
   const parsed = toolContract("inspect_analysis_view").outputSchema.parse(
     response.structuredContent,
   );
@@ -982,11 +1184,12 @@ it("delivers a bounded native dossier view over MCP without a Ghidra provider or
   const advertised = (await client.listTools()).tools.find(
     (tool) => tool.name === "inspect_analysis_view",
   );
-  if (advertised?.outputSchema === undefined)
-    throw new Error("missing view schemas");
+  if (advertised === undefined) throw new Error("missing view schemas");
   const ajv = schemaValidation.assertions;
-  const inputSchema: Record<string, unknown> = advertised.inputSchema;
-  const outputSchema: Record<string, unknown> = advertised.outputSchema;
+  const inputSchema = canonicalInputSchema(advertised.name);
+  const outputSchema: Record<string, unknown> = canonicalOutputSchema(
+    advertised.name,
+  );
   const arguments_ = {
     source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
     view: { kind: "native", facet: "pseudocode", offset: 0, limit: 500 },
@@ -997,15 +1200,11 @@ it("delivers a bounded native dossier view over MCP without a Ghidra provider or
     ajv.validate(inputSchema, arguments_),
     JSON.stringify(ajv.errors),
   ).toBe(true);
-  const response = await client.callTool({
-    name: "inspect_analysis_view",
-    arguments: arguments_,
-  });
+  const response = await client.callTool(
+    { name: "inspect_analysis_view", arguments: arguments_ },
+    { toolDefinition: withCanonicalOutputSchema(advertised) },
+  );
   expect(response.isError).not.toBe(true);
-  expect(
-    ajv.validate(outputSchema, response.structuredContent),
-    JSON.stringify(ajv.errors),
-  ).toBe(true);
   const parsed = toolContract("inspect_analysis_view").outputSchema.parse(
     response.structuredContent,
   );
@@ -1256,7 +1455,7 @@ it("reads successive native source pages directly from a completed-result transp
   expect(calls).toEqual(["analyze_function"]);
 });
 
-it("returns a JavaScript summary without graph payloads from a retained reference", async () => {
+it("returns matching JavaScript summaries without graph payloads from inline and retained sources", async () => {
   const { client, session } = await connect();
   const parent = analysisViewJavaScriptEvidence();
   expect(session.recordEvidence(parent).ok).toBe(true);
@@ -1276,10 +1475,23 @@ it("returns a JavaScript summary without graph payloads from a retained referenc
   );
   expect(parsed.normalized_result).toMatchObject({
     kind: "summary",
+    parent_evidence_id: parent.evidence_id,
     parent_operation: "analyze_javascript_application",
     summary: { format: "directory" },
   });
-  expect(parsed.normalized_result).not.toHaveProperty("summary.semantic_graph");
+  for (const field of ["graph", "semantic_graph"])
+    expect(response.structuredContent).not.toHaveProperty(
+      `normalized_result.summary.${field}`,
+    );
+  const inline = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: { kind: "inline", evidence: parent },
+      view: { kind: "summary" },
+    },
+  });
+  expect(inline.isError).not.toBe(true);
+  expect(inline.structuredContent).toEqual(response.structuredContent);
   const stale = await client.callTool({
     name: "inspect_analysis_view",
     arguments: {
@@ -1542,7 +1754,7 @@ it.each([false, true])(
 
 it("advertises unserved learned clock rules when a retained capture has no global clock", async () => {
   const { client, session } = await connect();
-  const { ajv, outputSchema } = await advertisedMcpToolSchemas(
+  const { toolDefinition } = await advertisedMcpToolSchemas(
     client,
     "inspect_analysis_view",
     schemaValidation.assertions,
@@ -1558,18 +1770,20 @@ it("advertises unserved learned clock rules when a retained capture has no globa
   for (const parent of parents) {
     const original = structuredClone(parent);
     expect(session.recordEvidence(parent).ok).toBe(true);
-    const response = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view: { kind: "environment-state" },
+    const response = await client.callTool(
+      {
+        name: "inspect_analysis_view",
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: parent.evidence_id,
+          },
+          view: { kind: "environment-state" },
+        },
       },
-    });
+      { toolDefinition },
+    );
     expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-    expect(
-      ajv.validate(outputSchema, response.structuredContent),
-      JSON.stringify(ajv.errors),
-    ).toBe(true);
     const state = analysisViewResultSchema.parse(
       parseEvidence(response.structuredContent).normalized_result,
     );
@@ -1605,7 +1819,7 @@ it("advertises unserved learned clock rules when a retained capture has no globa
 
 it("advertises Mach-O pages whose selected facet owns their exact rows", async () => {
   const { client, session } = await connect();
-  const { ajv, outputSchema } = await advertisedMcpToolSchemas(
+  const { ajv, outputSchema, toolDefinition } = await advertisedMcpToolSchemas(
     client,
     "inspect_analysis_view",
     schemaValidation.assertions,
@@ -1618,6 +1832,7 @@ it("advertises Mach-O pages whose selected facet owns their exact rows", async (
   });
   const symbol = {
     name: "_entry",
+    runtime_name: "entry",
     address: null,
     weak: null,
     reexport: null,
@@ -1640,6 +1855,7 @@ it("advertises Mach-O pages whose selected facet owns their exact rows", async (
       {
         ...symbol,
         name: null,
+        runtime_name: null,
         raw_name: "_entry+0x4",
         name_status: "ambiguous",
         addend: null,
@@ -1664,20 +1880,13 @@ it("advertises Mach-O pages whose selected facet owns their exact rows", async (
     provenance: [],
     limitations: [],
   });
-  const { malformed_kind: _unrecorded, ...recordedEncryption } =
-    report.encryption.items[0]!;
-  const historicalEncryption = {
-    ...recordedEncryption,
-    status: "malformed" as const,
-    reason: "slice has 3 encryption load commands",
-  };
   const parent = createEvidence(
     { path: "/fixtures/tool", format: "mach-o", sha256: "a".repeat(64) },
     { id: "native", name: "Native fixture", version: "1" },
     {
       operation: "inspect_macho",
       parameters: {},
-      result: { ...report, encryption: coverage([historicalEncryption]) },
+      result: report,
     },
   );
   const original = structuredClone(parent);
@@ -1690,29 +1899,24 @@ it("advertises Mach-O pages whose selected facet owns their exact rows", async (
     "encryption",
   ] as const) {
     for (const offset of [0, 999]) {
-      const response = await client.callTool({
-        name: "inspect_analysis_view",
-        arguments: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: parent.evidence_id,
+      const response = await client.callTool(
+        {
+          name: "inspect_analysis_view",
+          arguments: {
+            source: {
+              kind: "retained-evidence",
+              evidence_id: parent.evidence_id,
+            },
+            view: { kind: "macho", facet, offset, limit: 64 },
           },
-          view: { kind: "macho", facet, offset, limit: 64 },
         },
-      });
+        { toolDefinition },
+      );
       expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-      expect(
-        ajv.validate(outputSchema, response.structuredContent),
-        JSON.stringify(ajv.errors),
-      ).toBe(true);
       const delivered = parseEvidence(response.structuredContent);
       const page = analysisViewResultSchema.parse(delivered.normalized_result);
       if (page.kind !== "macho") throw new Error("Expected Mach-O page");
-      const rows =
-        facet === "encryption"
-          ? [{ ...historicalEncryption, malformed_kind: "unrecorded" }]
-          : report[facet].items;
-      expect(page.item).toEqual(rows.slice(offset, offset + 64));
+      expect(page.item).toEqual(report[facet].items.slice(offset, offset + 64));
       if (page.item.length > 0) {
         const mismatched = {
           ...delivered,
@@ -1744,7 +1948,11 @@ it("advertises Mach-O pages whose selected facet owns their exact rows", async (
 it("extracts an environment state identically from retained, portable and file MCP Evidence", async () => {
   // Full inline capture conformance explicitly selects its transport allowance.
   const { client, session } = await connect(undefined, undefined, 8_192);
-  const { ajv, inputSchema, outputSchema } = await advertisedMcpToolSchemas(
+  const {
+    ajv,
+    canonicalInputSchema: inputSchema,
+    toolDefinition,
+  } = await advertisedMcpToolSchemas(
     client,
     "inspect_analysis_view",
     schemaValidation.assertions,
@@ -1768,15 +1976,14 @@ it("extracts an environment state identically from retained, portable and file M
     { kind: "evidence-file", path: evidencePath },
   ]) {
     expect(ajv.validate(inputSchema, { source, view })).toBe(true);
-    const response = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: { source, view },
-    });
+    const response = await client.callTool(
+      {
+        name: "inspect_analysis_view",
+        arguments: { source, view },
+      },
+      { toolDefinition },
+    );
     expect(response.isError).not.toBe(true);
-    expect(
-      ajv.validate(outputSchema, response.structuredContent),
-      JSON.stringify(ajv.errors),
-    ).toBe(true);
     const evidence = parseEvidence(response.structuredContent);
     expect(evidence.confidence).toBe("inferred");
     expect(evidence.normalized_result).toMatchObject({
@@ -1793,36 +2000,32 @@ it("extracts an environment state identically from retained, portable and file M
   }
   expect(outputs[0]).toEqual(outputs[1]);
   expect(outputs[2]).toEqual(outputs[0]);
-  const hidden = createEvidence(
-    {
-      path: capture.artifact.path,
-      sha256: capture.artifact.sha256!,
-      format: "file",
-    },
-    { id: "fixture", name: "fixture", version: "1" },
-    {
-      operation: "inspect_web_network_capture",
-      parameters: { sensitive_value_count: 1 },
-      result: capture,
-      confidence: "observed",
-    },
-  );
+  const hidden = analysisViewCaptureEvidence(capture, 1);
   const refused = await client.callTool({
     name: "inspect_analysis_view",
     arguments: { source: { kind: "inline", evidence: hidden }, view },
   });
   const hiddenError = parseMcpToolError(refused).error;
-  expect(hiddenError.code).toBe("unsupported_target");
-  expect(hiddenError.remediation.action).toContain("sensitivity declarations");
-  expect(hiddenError.remediation.action).toContain("capture or summary view");
-  expect(hiddenError.remediation.action).not.toContain("target format");
+  expect(hiddenError).toMatchObject({
+    code: "unsupported_target",
+    retry_class: "never",
+    details: {
+      failure_kind: "unsupported",
+      format: "evidence",
+      field: "sensitive_value_count",
+    },
+  });
   expect(JSON.stringify(refused)).not.toContain("probe folder");
   await client.ping();
 });
 
 it("reports environment coverage identically from retained, portable and file MCP Evidence", async () => {
   const { client, session } = await connect(undefined, undefined, 8_192);
-  const { ajv, inputSchema, outputSchema } = await advertisedMcpToolSchemas(
+  const {
+    ajv,
+    canonicalInputSchema: inputSchema,
+    toolDefinition,
+  } = await advertisedMcpToolSchemas(
     client,
     "inspect_analysis_view",
     schemaValidation.assertions,
@@ -1843,15 +2046,14 @@ it("reports environment coverage identically from retained, portable and file MC
   ]) {
     const view = { kind: "environment-coverage", template_rules: rules };
     expect(ajv.validate(inputSchema, { source, view })).toBe(true);
-    const response = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: { source, view },
-    });
+    const response = await client.callTool(
+      {
+        name: "inspect_analysis_view",
+        arguments: { source, view },
+      },
+      { toolDefinition },
+    );
     expect(response.isError).not.toBe(true);
-    expect(
-      ajv.validate(outputSchema, response.structuredContent),
-      JSON.stringify(ajv.errors),
-    ).toBe(true);
     const evidence = parseEvidence(response.structuredContent);
     expect(evidence.confidence).toBe("inferred");
     expect(evidence.normalized_result).toMatchObject({
@@ -1868,7 +2070,7 @@ it("reports environment coverage identically from retained, portable and file MC
 
 it("accounts for every safe HTTP method in environment state and coverage", async () => {
   const { client } = await connect();
-  const { ajv, outputSchema } = await advertisedMcpToolSchemas(
+  const { toolDefinition } = await advertisedMcpToolSchemas(
     client,
     "inspect_analysis_view",
     schemaValidation.assertions,
@@ -1896,18 +2098,17 @@ it("accounts for every safe HTTP method in environment state and coverage", asyn
     "environment-state",
     "environment-coverage",
   ]) {
-    const response = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "inline", evidence: parent },
-        view: { kind, template_rules: [] },
+    const response = await client.callTool(
+      {
+        name: "inspect_analysis_view",
+        arguments: {
+          source: { kind: "inline", evidence: parent },
+          view: { kind, template_rules: [] },
+        },
       },
-    });
+      { toolDefinition },
+    );
     expect(response.isError).not.toBe(true);
-    expect(
-      ajv.validate(outputSchema, response.structuredContent),
-      JSON.stringify(ajv.errors),
-    ).toBe(true);
     results.push(parseEvidence(response.structuredContent).normalized_result);
   }
   expect(results[0]).toMatchObject({
@@ -1934,7 +2135,11 @@ it("accounts for every safe HTTP method in environment state and coverage", asyn
 
 it("projects an environment manifest identically from retained, portable and file MCP Evidence", async () => {
   const { client, session } = await connect(undefined, undefined, 8_192);
-  const { ajv, inputSchema, outputSchema } = await advertisedMcpToolSchemas(
+  const {
+    ajv,
+    canonicalInputSchema: inputSchema,
+    toolDefinition,
+  } = await advertisedMcpToolSchemas(
     client,
     "inspect_analysis_view",
     schemaValidation.assertions,
@@ -1971,15 +2176,14 @@ it("projects an environment manifest identically from retained, portable and fil
         view: { ...view, template_rules: ["glob"] },
       }),
     ).toBe(false);
-    const response = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: { source, view },
-    });
+    const response = await client.callTool(
+      {
+        name: "inspect_analysis_view",
+        arguments: { source, view },
+      },
+      { toolDefinition },
+    );
     expect(response.isError).not.toBe(true);
-    expect(
-      ajv.validate(outputSchema, response.structuredContent),
-      JSON.stringify(ajv.errors),
-    ).toBe(true);
     const evidence = parseEvidence(response.structuredContent);
     expect(evidence.confidence).toBe("inferred");
     expect(evidence.normalized_result).toMatchObject({
@@ -2047,29 +2251,21 @@ it("projects an environment manifest identically from retained, portable and fil
       ]),
     },
   });
-  const hidden = createEvidence(
-    {
-      path: capture.artifact.path,
-      sha256: capture.artifact.sha256!,
-      format: "file",
-    },
-    { id: "fixture", name: "fixture", version: "1" },
-    {
-      operation: "inspect_web_network_capture",
-      parameters: { sensitive_value_count: 1 },
-      result: capture,
-      confidence: "observed",
-    },
-  );
+  const hidden = analysisViewCaptureEvidence(capture, 1);
   const refused = await client.callTool({
     name: "inspect_analysis_view",
     arguments: { source: { kind: "inline", evidence: hidden }, view },
   });
   const hiddenError = parseMcpToolError(refused).error;
-  expect(hiddenError.code).toBe("unsupported_target");
-  expect(hiddenError.remediation.action).toContain("sensitivity declarations");
-  expect(hiddenError.remediation.action).toContain("capture or summary view");
-  expect(hiddenError.remediation.action).not.toContain("target format");
+  expect(hiddenError).toMatchObject({
+    code: "unsupported_target",
+    retry_class: "never",
+    details: {
+      failure_kind: "unsupported",
+      format: "evidence",
+      field: "sensitive_value_count",
+    },
+  });
   expect(JSON.stringify(refused)).toContain("sensitive_values_unretained");
   expect(JSON.stringify(refused)).not.toContain("/api/folders");
   await client.ping();
@@ -2167,7 +2363,7 @@ it.each([
   "pages a recorded row when its parent parameters do not fit",
   async ({ queryBytes, rowBytes }) => {
     const { client, session } = await connect();
-    const { ajv, outputSchema } = await advertisedMcpToolSchemas(
+    const { toolDefinition } = await advertisedMcpToolSchemas(
       client,
       "inspect_analysis_view",
       schemaValidation.assertions,
@@ -2189,18 +2385,25 @@ it.each([
       },
     );
     expect(session.recordEvidence(parent).ok).toBe(true);
-    const response = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view: { kind: "recorded-array", path: ["values"], offset: 0, limit: 1 },
+    const response = await client.callTool(
+      {
+        name: "inspect_analysis_view",
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: parent.evidence_id,
+          },
+          view: {
+            kind: "recorded-array",
+            path: ["values"],
+            offset: 0,
+            limit: 1,
+          },
+        },
       },
-    });
+      { toolDefinition },
+    );
     expect(response.isError).not.toBe(true);
-    expect(
-      ajv.validate(outputSchema, response.structuredContent),
-      JSON.stringify(ajv.errors),
-    ).toBe(true);
     const parsed = toolContract("inspect_analysis_view").outputSchema.parse(
       response.structuredContent,
     );

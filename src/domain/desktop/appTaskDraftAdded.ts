@@ -1,3 +1,4 @@
+import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { collapseWhitespace, type DesktopTaskCheckInput } from "./appTask.js";
 import {
@@ -8,7 +9,11 @@ import {
   isVolatileValue,
 } from "./appTaskDraftNoise.js";
 import { valueEqualsCheck } from "./appTaskDraftScalars.js";
-import { holdsFields, isRecordAt, wholeTextCheck } from "./appTaskDraftText.js";
+import {
+  isFieldRecordList,
+  isRecordAt,
+  wholeTextCheck,
+} from "./appTaskDraftText.js";
 import {
   isIdentifyingAttribute,
   isPlaceholder,
@@ -18,11 +23,12 @@ import {
 import { pairMembers } from "./memberPairing.js";
 import {
   elementText,
-  escapeToken,
   isXmlElement,
+  lastSelectorOf,
   resolvePointer,
+  xmlParentPointer,
 } from "./viewPointer.js";
-import { selectorOf } from "./viewSelector.js";
+import { isRecord } from "../../kernel/isRecord.js";
 
 type Suggestion = DesktopTaskCheckInput;
 
@@ -69,25 +75,28 @@ type Element = Extract<JsonValue, Record<string, JsonValue>> & {
   readonly children: JsonValue[];
 };
 
-const isRecord = (
-  value: JsonValue | undefined,
-): value is Record<string, JsonValue> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const attributesOf = (element: Element) =>
-  isRecord(element.attributes) ? element.attributes : {};
-
-const listOf = (pointer: string) => pointer.replace(/\/[^/]+$/u, "");
-const parentElementOf = (pointer: string): string | undefined =>
-  /^(?<parent>.+)\/children\/[^/]+$/u.exec(pointer)?.groups?.parent;
-
-/** How many elements with a tag the list a member sits in holds, in a view. */
-const likeCount = (view: JsonValue | null, pointer: string, tag: string) => {
-  const list = resolvePointer(view, listOf(pointer), "xml");
-  return Array.isArray(list)
-    ? list.filter((item) => isXmlElement(item) && item.name === tag).length
-    : 0;
+type XmlMember = Element & {
+  readonly attributes: Record<string, JsonValue>;
 };
+
+const memberList = (view: JsonValue | null, pointer: string): JsonValue[] => {
+  const list = resolvePointer(view, pointer.replace(/\/[^/]+$/u, ""), "xml");
+  return Array.isArray(list) ? list : [];
+};
+
+const sameTag = (item: JsonValue, tag: string): item is XmlMember =>
+  isXmlElement(item) && item.name === tag;
+
+/** Find same-tag members in document order, optionally excluding the current element. */
+export const likeMembers = (
+  view: JsonValue | null,
+  pointer: string,
+  tag: string,
+  omit?: Element,
+) =>
+  memberList(view, pointer).filter(
+    (item): item is XmlMember => item !== omit && sameTag(item, tag),
+  );
 
 /** Whether a like sibling at either end holds every one of the attributes as they are, so they are the app's defaults for a new member rather than what the user entered. */
 const copiesSibling = (
@@ -97,21 +106,14 @@ const copiesSibling = (
   attributes: readonly { readonly key: string; readonly value: string }[],
 ) =>
   attributes.length >= MIN_COPIED &&
-  [ends.baseline, ends.final].some((view) => {
-    const list = resolvePointer(view, listOf(pointer), "xml");
-    return (
-      Array.isArray(list) &&
-      list.some(
-        (item) =>
-          item !== element &&
-          isXmlElement(item) &&
-          item.name === element.name &&
-          attributes.every(
-            ({ key, value }) => attributesOf(item)[key] === value,
-          ),
-      )
-    );
-  });
+  [ends.baseline, ends.final].some((view) =>
+    memberList(view, pointer).some(
+      (item) =>
+        item !== element &&
+        sameTag(item, element.name) &&
+        attributes.every(({ key, value }) => item.attributes[key] === value),
+    ),
+  );
 
 /** The values of the `id`, `xmi:id` and `key` attributes of the elements in a view, outside a view the app keeps of it: what another element's attribute may refer to. */
 const idsIn = (roots: readonly JsonValue[]): ReadonlySet<string> => {
@@ -135,16 +137,12 @@ const idsIn = (roots: readonly JsonValue[]): ReadonlySet<string> => {
 };
 
 /** The attribute keys the last segment of a pointer selects by. */
-const selectorKeys = (pointer: string): ReadonlySet<string> => {
-  const segment = (pointer.split("/").at(-1) ?? "")
-    .replaceAll("~1", "/")
-    .replaceAll("~0", "~");
-  return new Set(
-    [...segment.matchAll(/\[@(?<key>[^=\]]+)=/gu)].map(
-      (match) => match.groups?.key ?? "",
-    ),
+const selectorKeys = (pointer: string): ReadonlySet<string> =>
+  new Set(
+    lastSelectorOf(pointer)
+      .filter(({ prefix }) => prefix === "@")
+      .map(({ key }) => key),
   );
-};
 
 /**
  * A `value_equals` per attribute of an element added whole to a list, as
@@ -164,8 +162,8 @@ export const attributeChecks = (
 ): Suggestion[] => {
   const { ends, file } = context;
   if (
-    likeCount(ends.final, pointer, element.name) < 2 &&
-    likeCount(ends.baseline, pointer, element.name) === 0
+    likeMembers(ends.final, pointer, element.name).length < 2 &&
+    likeMembers(ends.baseline, pointer, element.name).length === 0
   )
     return [];
   const selected = selectorKeys(pointer);
@@ -189,15 +187,9 @@ export const attributeChecks = (
   }
   // A record's data is in its fields; an attribute every like record holds alike, as GnuCash's `version`, is its format's.
   const nested = element.children.some(isXmlElement);
-  const list = resolvePointer(ends.final, listOf(pointer), "xml");
-  const likes = (Array.isArray(list) ? list : []).filter(
-    (item) =>
-      item !== element && isXmlElement(item) && item.name === element.name,
-  );
+  const likes = likeMembers(ends.final, pointer, element.name, element);
   const everywhere = (key: string, value: string) =>
-    likes.every(
-      (item) => isXmlElement(item) && attributesOf(item)[key] === value,
-    );
+    likes.every((item) => item.attributes[key] === value);
   // A value two or more like siblings all hold, as Grisbi's `Cu="1"`, is a default: it comes after what varies.
   const usual = (key: string, value: string) =>
     likes.length > 1 && everywhere(key, value) ? 1 : 0;
@@ -212,23 +204,30 @@ export const attributeChecks = (
       ) &&
       !isViewStateName(key),
   );
-  return rankAttributes(
-    eligible.filter(({ key, value }) =>
-      checkFits(context, `${pointer}/attributes/${escapeToken(key)}`, value),
-    ),
-  )
-    .toSorted(
-      (left, right) =>
-        usual(left.key, left.value) - usual(right.key, right.value),
-    )
-    .slice(0, MAX_ATTRIBUTE_CHECKS)
-    .map(({ key, value }) =>
-      valueEqualsCheck(
-        file,
-        `${pointer}/attributes/${escapeToken(key)}`,
-        value,
+  return (
+    rankAttributes(
+      eligible.filter(({ key, value }) =>
+        checkFits(
+          context,
+          `${pointer}/attributes/${escapeJsonPointerToken(key)}`,
+          value,
+        ),
       ),
-    );
+    )
+      .toSorted(
+        (left, right) =>
+          usual(left.key, left.value) - usual(right.key, right.value),
+      )
+      // generation-cap: suggested attribute checks
+      .slice(0, MAX_ATTRIBUTE_CHECKS)
+      .map(({ key, value }) =>
+        valueEqualsCheck(
+          file,
+          `${pointer}/attributes/${escapeJsonPointerToken(key)}`,
+          value,
+        ),
+      )
+  );
 };
 
 /**
@@ -263,33 +262,20 @@ const keptFieldPieces = (node: JsonValue, bookkeeping = false): string[] => {
   return pieces;
 };
 
-/** An element's text with save-time leaves removed, in document order. */
-const plainText = (node: JsonValue | null, bookkeeping = false): string => {
-  if (typeof node === "string")
-    return isStamp(node) || isVolatileValue(node.trim(), bookkeeping)
-      ? ""
-      : node;
-  if (!isXmlElement(node)) return "";
-  if (isStamp(elementText(node))) return "";
-  return node.children
-    .map((child) => plainText(child, bookkeeping || isBookkeeping(node)))
-    .join("");
-};
-
 /** The nearest ancestor both ends hold that a check names without a step by position. */
 const keptNamedAncestor = (context: AddedContext, pointer: string) => {
   const { ends } = context;
   for (
-    let at = parentElementOf(pointer);
+    let at = xmlParentPointer(pointer);
     at !== undefined;
-    at = parentElementOf(at)
-  )
-    if (
-      context.named(ends.final, at) &&
-      isXmlElement(resolvePointer(ends.baseline, at, "xml")) &&
-      isXmlElement(resolvePointer(ends.final, at, "xml"))
-    )
-      return at;
+    at = xmlParentPointer(at)
+  ) {
+    if (!context.named(ends.final, at)) continue;
+    const before = resolvePointer(ends.baseline, at, "xml");
+    if (!isXmlElement(before)) continue;
+    const holder = resolvePointer(ends.final, at, "xml");
+    if (isXmlElement(holder)) return { at, before, holder };
+  }
   return undefined;
 };
 
@@ -313,23 +299,22 @@ export const fieldChecks = (
   const { ends, file } = context;
   if (
     !isRecordAt(ends.final, pointer, element) ||
-    likeCount(ends.final, pointer, element.name) < 2
+    likeMembers(ends.final, pointer, element.name).length < 2
   )
     return [];
-  const at = keptNamedAncestor(context, pointer);
-  if (at === undefined) return [];
+  const ancestor = keptNamedAncestor(context, pointer);
+  if (ancestor === undefined) return [];
+  const { at, before, holder } = ancestor;
   // The record's own selector. Words already in another record still have to be here.
   const onRecord = context.named(ends.final, pointer);
-  const seen = onRecord
-    ? ""
-    : elementText(resolvePointer(ends.baseline, at, "xml") ?? null);
+  const seen = onRecord ? "" : elementText(before);
   const { keys } = pairMembers(element.children, [], undefined, "xml").newer;
   const texts: string[] = [];
   let alreadySeen = false;
   element.children.forEach((field, index) => {
     if (!isXmlElement(field)) return;
     const key = keys[index] ?? String(index);
-    const fieldAt = `${pointer}/children/${key.startsWith("[") ? escapeToken(key) : key}`;
+    const fieldAt = `${pointer}/children/${key.startsWith("[") ? escapeJsonPointerToken(key) : key}`;
     if (
       ID_FIELD.test(field.name) ||
       inSplitDate(ends.final, fieldAt) ||
@@ -349,14 +334,12 @@ export const fieldChecks = (
         alreadySeen = true;
         continue;
       }
-      if (value.length > context.chars) {
-        context.long?.push(fieldAt);
-        continue;
-      }
+      if (!checkFits(context, fieldAt, value)) continue;
       texts.push(text);
     }
   });
   if (texts.length > 0)
+    // generation-cap: suggested field checks
     return [...new Set(texts)].slice(0, MAX_FIELD_CHECKS).map((value) => ({
       kind: "text_contains" as const,
       file,
@@ -365,11 +348,9 @@ export const fieldChecks = (
     }));
   if (onRecord) return [];
   // Every new field repeats text the seed already has. The list's text shows the record was added, when it fits and holds no save time. A save time stays out of the check: the new record's own text has to be there, and the seed's text has to remain.
-  const holder = resolvePointer(ends.final, at, "xml");
-  const before = resolvePointer(ends.baseline, at, "xml");
-  const now = elementText(holder ?? null);
-  const plain = plainText(holder ?? null);
-  const seedPlain = plainText(before ?? null);
+  const now = elementText(holder);
+  const plain = keptFieldPieces(holder).join("");
+  const seedPlain = keptFieldPieces(before).join("");
   if (
     !alreadySeen ||
     plain === seedPlain ||
@@ -379,8 +360,8 @@ export const fieldChecks = (
     return [];
   if (plain === now)
     return [{ kind: "text_equals", file, pointer: at, value: now }];
-  const addedPlain = plainText(element);
-  const seed = elementText(before ?? null);
+  const addedPlain = keptFieldPieces(element).join("");
+  const seed = elementText(before);
   // The seed's own text already passes, so it is not a check. Only text the new record adds, which the seed does not hold, shows that the record is there.
   return addedPlain.length >= MIN_FIELD_CHARS &&
     now.includes(addedPlain) &&
@@ -395,15 +376,11 @@ const sharedFields = (
   pointer: string,
   element: Element,
 ) => {
-  const list = resolvePointer(ends.final, listOf(pointer), "xml");
-  const likes = (Array.isArray(list) ? list : []).filter(
-    (item) =>
-      item !== element && isXmlElement(item) && item.name === element.name,
-  );
+  const likes = likeMembers(ends.final, pointer, element.name, element);
   const fields = likes.map(
     (item) =>
       new Set(
-        (isXmlElement(item) ? item.children : []).flatMap((field) =>
+        item.children.flatMap((field) =>
           isXmlElement(field)
             ? [`${field.name}\u0000${elementText(field)}`]
             : [],
@@ -415,20 +392,6 @@ const sharedFields = (
     [...(first ?? [])].filter((field) => rest.every((own) => own.has(field))),
   );
 };
-
-/** The child fields a pointer's last selector names its member by, `[>first_name=Delphine]`, as tag NUL text. */
-const selectorFields = (pointer: string): ReadonlySet<string> =>
-  new Set(
-    (
-      selectorOf(
-        (pointer.split("/").at(-1) ?? "")
-          .replaceAll("~1", "/")
-          .replaceAll("~0", "~"),
-      ) ?? []
-    )
-      .filter(({ prefix }) => prefix === ">")
-      .map(({ key, value }) => `${key}\u0000${value}`),
-  );
 
 /**
  * A check per field of a record added whole to a list that a selector names,
@@ -449,17 +412,21 @@ export const recordChecks = (
   const { ends } = context;
   if (
     !isRecordAt(ends.final, pointer, element) ||
-    (likeCount(ends.final, pointer, element.name) < 2 &&
-      likeCount(ends.baseline, pointer, element.name) === 0)
+    (likeMembers(ends.final, pointer, element.name).length < 2 &&
+      likeMembers(ends.baseline, pointer, element.name).length === 0)
   )
     return [];
   const fields = fieldsOf(context, pointer, element, { nested: true });
   // A record whose one field is the one its selector names it by, as a VYM branch its heading, is checked by that field.
   return (
-    fields.length > 0
-      ? fields
-      : fieldsOf(context, pointer, element, { nested: true, selector: true })
-  ).slice(0, MAX_FIELD_CHECKS);
+    (
+      fields.length > 0
+        ? fields
+        : fieldsOf(context, pointer, element, { nested: true, selector: true })
+    )
+      // generation-cap: suggested field checks
+      .slice(0, MAX_FIELD_CHECKS)
+  );
 };
 
 /** Whether an element holds an identifier of its own among its descendants, as GnuCash's `<trn:splits>` holds each split's `<split:id>`, so its whole text holds ids a later save makes anew. */
@@ -468,17 +435,6 @@ const holdsIds = (element: Element): boolean =>
     (child) =>
       isXmlElement(child) && (ID_FIELD.test(child.name) || holdsIds(child)),
   );
-
-/** Whether a field is a list of records of one tag, as `<trn:splits>` of `<trn:split>`, whose records are checked field by field instead. */
-const recordList = (field: Element): boolean => {
-  const records = field.children.filter(isXmlElement);
-  return (
-    records.length > 0 &&
-    records.every(
-      (record) => record.name === records[0]?.name && holdsFields(record),
-    )
-  );
-};
 
 /** The checks of a record's fields, as `recordChecks` says; a field that lists records, with `nested`, gives its records' own instead, and with `selector` the field its selector names it by is checked too. */
 const fieldsOf = (
@@ -489,13 +445,13 @@ const fieldsOf = (
 ): Suggestion[] => {
   const { ends, file } = context;
   const { keys } = pairMembers(element.children, [], undefined, "xml").newer;
-  const skipped = new Set([
-    ...sharedFields(context, pointer, element),
-    ...(selector ? [] : selectorFields(pointer)),
-  ]);
+  const skipped = sharedFields(context, pointer, element);
+  if (!selector)
+    for (const { prefix, key, value } of lastSelectorOf(pointer))
+      if (prefix === ">") skipped.add(`${key}\u0000${value}`);
   return element.children.flatMap((field, index): Suggestion[] => {
     const key = keys[index] ?? "";
-    const at = `${pointer}/children/${escapeToken(key)}`;
+    const at = `${pointer}/children/${escapeJsonPointerToken(key)}`;
     if (
       !isXmlElement(field) ||
       !key.startsWith("[") ||
@@ -508,14 +464,14 @@ const fieldsOf = (
       !context.named(ends.final, at)
     )
       return [];
-    if (nested && recordList(field)) {
+    if (nested && isFieldRecordList(field.children)) {
       const records = pairMembers(field.children, [], undefined, "xml").newer
         .keys;
       return field.children.flatMap((record, place) =>
         isXmlElement(record)
           ? fieldsOf(
               context,
-              `${at}/children/${escapeToken(records[place] ?? "")}`,
+              `${at}/children/${escapeJsonPointerToken(records[place] ?? "")}`,
               record,
               { nested: false },
             )
@@ -533,18 +489,14 @@ const fieldsOf = (
     if (pieces.length === 0 || holdsIds(field)) return [];
     // The evaluator reads the field's text as saved, including the line breaks around it.
     const whole = elementText(field);
-    if (pieces.length === 1 && pieces[0]?.trim() === whole.trim()) {
-      const value = whole;
-      if (value.length > context.chars) {
-        context.long?.push(at);
-        return [];
-      }
-      return [wholeTextCheck(file, at, value, undefined)];
-    }
+    if (pieces.length === 1 && pieces[0]?.trim() === whole.trim())
+      return checkFits(context, at, whole)
+        ? [wholeTextCheck(file, at, whole, undefined)]
+        : [];
     return pieces.flatMap((value) =>
-      value.length > context.chars
-        ? []
-        : [{ kind: "text_contains" as const, file, pointer: at, value }],
+      checkFits(context, at, value)
+        ? [{ kind: "text_contains" as const, file, pointer: at, value }]
+        : [],
     ) satisfies Suggestion[];
   });
 };

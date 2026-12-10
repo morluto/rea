@@ -1,32 +1,26 @@
-import { readArtifactFileChunks } from "../artifacts/readArtifactFileChunks.js";
 import {
+  readArtifactFileChunks,
   ArtifactReaderFailure,
   type ArtifactTraversalOptions,
-} from "../artifacts/ArtifactReader.js";
-import { createHash } from "node:crypto";
-import { chmod, open } from "node:fs/promises";
-import { join } from "node:path";
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
-import { DirectoryArtifactReader } from "../artifacts/DirectoryArtifactReader.js";
-import {
+  ArtifactResourceScope,
   assertArtifactReadActive,
-  artifactSelectedPathErrno,
   mapArtifactFileFailure,
   withArtifactFileHandle,
   withArtifactRegularFile,
-} from "../artifacts/ArtifactFileOperation.js";
+  DirectoryArtifactReader,
+  projectSelectedArtifactFileFailure,
+} from "../resources/index.js";
+import { createHash } from "node:crypto";
+import { chmod, open } from "node:fs/promises";
+import { join } from "node:path";
 import {
-  AnalysisInputError,
-  AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   AnalysisProtocolError,
 } from "../domain/analysisErrorCore.js";
-import {
-  NonRegularFileReadError,
-  sameRegularFileState,
-} from "../filesystem/RegularFile.js";
+import { sameRegularFileState } from "../filesystem/RegularFile.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import type { ApktoolCommandCleanup } from "./ApktoolCommandCleanup.js";
+import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 
 /** One decode's descriptors and root; removal follows confirmed child cleanup. */
 export class ApktoolWorkspace {
@@ -138,25 +132,15 @@ export class ApktoolWorkspace {
     } catch (cause) {
       throw mapArtifactFileFailure(cause, (physical) => {
         if (admitted) return physical;
-        if (
-          physical instanceof Error &&
-          "code" in physical &&
-          (physical.code === "EACCES" || physical.code === "EPERM")
-        )
-          return new AnalysisAccessDeniedError(operation, path, physical.code, {
-            cause: physical,
-          });
-        if (
-          physical instanceof NonRegularFileReadError ||
-          artifactSelectedPathErrno(physical) !== undefined
-        )
-          return new AnalysisInputError(operation, { cause: physical }, [
-            {
-              path: ["path"],
-              reason: "invalid_value",
-              message: "APK input must resolve to an accessible regular file",
-            },
-          ]);
+        // Access refusals and a missing or non-regular selected APK are the
+        // shared selected-file refusal, as for every other reader.
+        const selected = projectSelectedArtifactFileFailure(
+          physical,
+          operation,
+          path,
+          "APK",
+        );
+        if (selected !== undefined) return selected;
         return physical;
       });
     }
@@ -203,7 +187,7 @@ export class ApktoolWorkspace {
           const sourceBytes = Math.min(length, budget);
           try {
             return {
-              text: new TextDecoder("utf-8", { fatal: true }).decode(
+              text: strictUtf8Decoder("strip-signature").decode(
                 bytes.subarray(0, sourceBytes),
                 { stream: truncated },
               ),

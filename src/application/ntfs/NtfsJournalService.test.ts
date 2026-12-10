@@ -4,12 +4,13 @@ import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
 
-import { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
-import * as stableArtifact from "../../artifacts/readStableArtifact.js";
+import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
+import * as stableArtifact from "../../resources/readStableArtifact.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { inspectNtfsJournalEvidence } from "./NtfsJournalService.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { emptyJournalMftRecord } from "../../../tests/fixtures/ntfsMftExtension.js";
 
 it.each([
   ["EACCES", "access_denied"],
@@ -73,19 +74,48 @@ it("preserves the completed file identity when MFT interpretation fails", async 
   }
 });
 
+it("refuses an oversized acquisition at max_file_bytes, not host memory", async () => {
+  const resources = new ArtifactResourceScope();
+  const directory = await createTestTempDirectory("rea-ntfs-oversized-");
+  const mftPath = join(directory, "mft");
+  const file = await open(mftPath, "w");
+  await file.truncate(64 * 1024 * 1024 + 1);
+  await file.close();
+  try {
+    const result = await inspectNtfsJournalEvidence(
+      { mft_path: mftPath, journal_path: "/fixture/journal" },
+      resources,
+    );
+    if (result.ok) throw new Error("expected a size refusal");
+    const projected = projectAnalysisError(result.error);
+    expect(projected).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_file_bytes",
+          effective_value: 64 * 1024 * 1024,
+          unit: "bytes",
+        },
+      },
+    });
+    expect(projected.details?.refusal).toMatchObject({
+      kind: "adjustable_budget",
+      control: "max_file_bytes",
+    });
+    // Recovery names the per-call control, not host-memory advice.
+    expect(projected.remediation.action).toContain("max_file_bytes");
+  } finally {
+    await resources.close();
+  }
+});
+
 it("retains both acquisitions through a failed journal close and cleanup retry", async () => {
   const directory = await createTestTempDirectory("rea-ntfs-partial-");
   const mftPath = join(directory, "mft");
   const journalPath = join(directory, "journal");
-  const mft = Buffer.alloc(1024);
-  mft.write("FILE");
-  mft.writeUInt16LE(48, 4);
-  mft.writeUInt16LE(3, 6);
-  mft.writeUInt16LE(56, 20);
-  mft.writeUInt32LE(64, 24);
-  mft.writeUInt32LE(1024, 28);
-  mft.writeUInt32LE(0xffffffff, 56);
-  for (const offset of [48, 510, 1022]) mft.writeUInt16LE(1, offset);
+  const mft = emptyJournalMftRecord(0);
   const journal = Buffer.from("acquired journal bytes");
   await writeFile(mftPath, mft);
   await writeFile(journalPath, journal);

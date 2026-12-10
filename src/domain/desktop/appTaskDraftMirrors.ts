@@ -1,3 +1,5 @@
+import { appendToMapList } from "../appendToMapList.js";
+import { unescapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { isNameLikeKey } from "./attributeRank.js";
 import type { DesktopStateDifference } from "./stateChanges.js";
@@ -19,11 +21,9 @@ const documentAt = (view: JsonValue | null, pointer: string) => {
 
 /** The value of the name-like attribute a pointer's last step names its element by, as `label` for `[name=elementInformation][@name=label]`. */
 const fieldKeyOf = (element: string) =>
-  selectorOf(
-    (element.split("/").at(-1) ?? "")
-      .replaceAll("~1", "/")
-      .replaceAll("~0", "~"),
-  )?.find(({ prefix, key }) => prefix === "@" && isNameLikeKey(key))?.value;
+  selectorOf(unescapeJsonPointerToken(element.split("/").at(-1) ?? ""))?.find(
+    ({ prefix, key }) => prefix === "@" && isNameLikeKey(key),
+  )?.value;
 
 /**
  * Text an app shows of another field it keeps, which changed alike: a text
@@ -37,42 +37,33 @@ export const mirrorsOf = (
   change: Pick<DesktopStateDifference, "changed">,
   ends: Ends,
 ) => {
-  const texts = change.changed.flatMap((pointer) => {
-    const [before, after] = [ends.baseline, ends.final].map((view) =>
-      resolvePointer(view, pointer, "xml"),
-    );
-    const element = pointer.replace(/\/children\/\d+$/u, "");
-    return element !== pointer &&
-      typeof before === "string" &&
-      typeof after === "string"
-      ? [
-          {
-            pointer,
-            element,
-            before,
-            after,
-            document: documentAt(ends.final, pointer),
-          },
-        ]
-      : [];
-  });
   // The keys of the changed texts' elements, by what each was and became.
   const keys = new Map<
     string,
     { pointer: string; key: string; document: ReturnType<typeof documentAt> }[]
   >();
-  for (const { pointer, element, before, after, document } of texts) {
-    const key = fieldKeyOf(element);
+  const texts = change.changed.flatMap((pointer) => {
+    const [before, after] = [ends.baseline, ends.final].map((view) =>
+      resolvePointer(view, pointer, "xml"),
+    );
+    const element = pointer.replace(/\/children\/\d+$/u, "");
+    if (
+      element === pointer ||
+      typeof before !== "string" ||
+      typeof after !== "string"
+    )
+      return [];
+    const document = documentAt(ends.final, pointer);
     const alike = JSON.stringify([before, after]);
-    if (key === undefined) continue;
-    const group = keys.get(alike) ?? [];
-    group.push({ pointer, key, document });
-    keys.set(alike, group);
-  }
+    const key = fieldKeyOf(element);
+    if (key !== undefined)
+      appendToMapList(keys, alike, { pointer, key, document });
+    return [{ pointer, element, alike, document }];
+  });
   const mirrored = new Set(
     texts.flatMap((mirror) => {
       const sources = keys
-        .get(JSON.stringify([mirror.before, mirror.after]))
+        .get(mirror.alike)
         ?.filter(({ document }) => document === mirror.document);
       const record = sources?.some(({ pointer }) => pointer !== mirror.pointer)
         ? resolvePointer(

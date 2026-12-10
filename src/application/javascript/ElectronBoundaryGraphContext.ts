@@ -1,24 +1,18 @@
 import type { ApplicationNode } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
-import { sha256Text } from "../../domain/javascript/javascriptStaticAnalysisHelpers.js";
-import type { JavaScriptSourceRange } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import {
   sourceNodeFor,
   type JavaScriptArtifactGraphContext,
-  type JavaScriptArtifactGraphCoverage,
+  type AstEdgeInput,
 } from "./JavaScriptArtifactGraphContext.js";
 import {
   astObservationEvidence,
   staticInferenceEvidence,
 } from "./JavaScriptArtifactGraphEvidence.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 /** Values for one Electron syntax relationship retained in the graph. */
-export interface ElectronGraphEdgeInput {
-  readonly source: ApplicationNode;
-  readonly target: ApplicationNode;
-  readonly file: JavaScriptArtifactFile;
-  readonly range: JavaScriptSourceRange;
-  readonly coverage: JavaScriptArtifactGraphCoverage;
+export interface ElectronGraphEdgeInput extends AstEdgeInput {
   readonly relation:
     | "contains"
     | "loads"
@@ -30,7 +24,6 @@ export interface ElectronGraphEdgeInput {
     | "calls"
     | "handles";
   readonly operation: string;
-  readonly properties: Readonly<Record<string, unknown>>;
   readonly confidence?: "high" | "medium" | "low";
   readonly limitations?: readonly string[];
   readonly loaderAuthority?: "candidate" | undefined;
@@ -43,29 +36,38 @@ export const ELECTRON_CANDIDATE_LIMITATION =
 /** Preserve syntax with uncertainty when its Electron receiver is unproven. */
 export const electronFindingEvidence = (
   input: Parameters<typeof astObservationEvidence>[0],
-  loaderAuthority: "candidate" | undefined,
-) =>
-  loaderAuthority === "candidate"
-    ? staticInferenceEvidence({
-        ...input,
-        confidence: "low",
-        limitations: [
-          ...(input.limitations ?? []),
-          ELECTRON_CANDIDATE_LIMITATION,
-        ],
-      })
-    : astObservationEvidence(input);
+  loaderAuthority: ElectronGraphEdgeInput["loaderAuthority"],
+  kind: "observation" | "inference" = "observation",
+) => {
+  if (loaderAuthority === "candidate")
+    return staticInferenceEvidence({
+      ...input,
+      confidence: "low",
+      limitations: [
+        ...(input.limitations ?? []),
+        ELECTRON_CANDIDATE_LIMITATION,
+      ],
+    });
+  return kind === "observation"
+    ? astObservationEvidence(input)
+    : staticInferenceEvidence(input);
+};
 
 /** Resolve the file or recovered bundle module that owns one finding. */
 export const electronFindingSourceNode = (
   context: JavaScriptArtifactGraphContext,
   file: JavaScriptArtifactFile,
-  moduleKey: string | null,
-  runtime?: string,
+  {
+    module_key: moduleKey,
+    module_runtime: runtime,
+  }: {
+    readonly module_key: string | null;
+    readonly module_runtime?: string | null | undefined;
+  },
 ): ApplicationNode | undefined =>
   moduleKey === null
     ? (context.assetNodes.get(file.path) ?? context.fileNodes.get(file.path))
-    : sourceNodeFor(context, file.path, moduleKey, runtime);
+    : sourceNodeFor(context, file.path, moduleKey, runtime ?? undefined);
 
 /** Observation-scoped identity shared safely across different artifact files. */
 export const electronObservationIdentity = (
@@ -75,16 +77,16 @@ export const electronObservationIdentity = (
 ) => ({
   strategy: "observation-fingerprint" as const,
   stability: "observation-only" as const,
-  observation_sha256: sha256Text(
+  observation_sha256: sha256Hex(
     `${context.snapshot.manifest.root_sha256}\0${scope}\0${key}`,
   ),
   scope,
 });
 
-/** Add a direct AST syntax relationship. */
-export const addElectronAstEdge = (
+const addElectronEdge = (
   context: JavaScriptArtifactGraphContext,
   input: ElectronGraphEdgeInput,
+  kind: "observation" | "inference",
 ): void => {
   context.accumulator.addEdge({
     source_node_id: input.source.node_id,
@@ -103,51 +105,27 @@ export const addElectronAstEdge = (
         range: input.range,
         operation: input.operation,
         coverage: input.coverage,
+        ...(kind === "inference" && input.confidence !== undefined
+          ? { confidence: input.confidence }
+          : {}),
         ...(input.limitations === undefined
           ? {}
           : { limitations: input.limitations }),
       },
       input.loaderAuthority,
+      kind,
     ),
   });
 };
+
+/** Add a direct AST syntax relationship. */
+export const addElectronAstEdge = (
+  context: JavaScriptArtifactGraphContext,
+  input: ElectronGraphEdgeInput,
+): void => addElectronEdge(context, input, "observation");
 
 /** Add an Electron relationship that static syntax suggests but cannot prove. */
 export const addElectronInferenceEdge = (
   context: JavaScriptArtifactGraphContext,
   input: ElectronGraphEdgeInput,
-): void => {
-  context.accumulator.addEdge({
-    source_node_id: input.source.node_id,
-    target_node_id: input.target.node_id,
-    relation: input.relation,
-    properties: {
-      ...input.properties,
-      ...(input.loaderAuthority === "candidate"
-        ? { loader_authority: "candidate" }
-        : {}),
-    },
-    evidence: staticInferenceEvidence({
-      sha256: input.file.sha256,
-      path: input.file.path,
-      range: input.range,
-      operation: input.operation,
-      coverage: input.coverage,
-      ...(input.loaderAuthority === "candidate"
-        ? { confidence: "low" as const }
-        : input.confidence === undefined
-          ? {}
-          : { confidence: input.confidence }),
-      ...(input.loaderAuthority === "candidate"
-        ? {
-            limitations: [
-              ...(input.limitations ?? []),
-              ELECTRON_CANDIDATE_LIMITATION,
-            ],
-          }
-        : input.limitations === undefined
-          ? {}
-          : { limitations: input.limitations }),
-    }),
-  });
-};
+): void => addElectronEdge(context, input, "inference");

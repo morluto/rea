@@ -1,3 +1,4 @@
+import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { collapseWhitespace, type DesktopTaskCheckInput } from "./appTask.js";
 import {
@@ -41,25 +42,16 @@ import {
   type DesktopStateDifference,
 } from "./stateChanges.js";
 import { pairMembers, pairedAtSeed } from "./memberPairing.js";
-import {
-  escapeToken,
-  isXmlElement,
-  locatePointer,
-  resolvePointer,
-} from "./viewPointer.js";
+import { isXmlElement, locatePointer, resolvePointer } from "./viewPointer.js";
 import {
   ARCHIVE,
   referenceRoots,
   valueFormat,
   type CheckTree,
 } from "./appTaskDraftTree.js";
+import { isRecord } from "../../kernel/isRecord.js";
 
 type Suggestion = DesktopTaskCheckInput;
-
-const isRecord = (
-  value: JsonValue | null | undefined,
-): value is Record<string, JsonValue> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Pointers without a listed descendant: a container listed with its members is suggested through them. */
 export const innermost = (pointers: readonly string[]): readonly string[] =>
@@ -242,6 +234,14 @@ const take = (
 };
 
 /** A check that a scalar, or an empty container, holds its final value. */
+const resolveEndValue = (
+  tree: CheckTree,
+  ends: AddedContext["ends"],
+  side: "baseline" | "final",
+  pointer: string,
+) =>
+  resolvePointer(ends[side], pointer, valueFormat(tree, ends[side], pointer));
+
 const equals = (
   collected: Collected,
   pointer: string,
@@ -250,11 +250,7 @@ const equals = (
   const { file, ends, tree, texts, noise } = collected.context;
   const list =
     noise(pointer) === undefined ? collected.values : collected.noise.values;
-  const before = resolvePointer(
-    ends.baseline,
-    pointer,
-    valueFormat(tree, ends.baseline, pointer),
-  );
+  const before = resolveEndValue(tree, ends, "baseline", pointer);
   // Text whose whitespace alone changed, as a formula moved to a line of its own, holds what the seed did.
   const relaid =
     typeof value === "string" &&
@@ -388,13 +384,13 @@ const addedChecks = (
     value.forEach((item, index) =>
       addedChecks(
         collected,
-        `${pointer}/${escapeToken(keys[index] ?? String(index))}`,
+        `${pointer}/${escapeJsonPointerToken(keys[index] ?? String(index))}`,
         item,
       ),
     );
   } else if (isRecord(value) && Object.keys(value).length > 0)
     for (const [key, item] of Object.entries(value))
-      addedChecks(collected, `${pointer}/${escapeToken(key)}`, item);
+      addedChecks(collected, `${pointer}/${escapeJsonPointerToken(key)}`, item);
   // A scalar, or an empty array or object, is checked as it is.
   else equals(collected, pointer, value);
 };
@@ -402,11 +398,7 @@ const addedChecks = (
 /** A check that a value is gone, only where the entry still has a view to lack it in. */
 const removedCheck = (collected: Collected, pointer: string) => {
   const { file, ends, tree, texts } = collected.context;
-  const before = resolvePointer(
-    ends.baseline,
-    pointer,
-    valueFormat(tree, ends.baseline, pointer),
-  );
+  const before = resolveEndValue(tree, ends, "baseline", pointer);
   if (
     texts.covers(pointer) ||
     isLayoutText(tree, ends.baseline, pointer, before) ||
@@ -452,7 +444,7 @@ const renamedFrom = (collected: Collected, pointer: string) => {
     old.includes("][")
   )
     return;
-  const at = `${list}/${escapeToken(`[name=${before.name}][@${key}=${old}]`)}`;
+  const at = `${list}/${escapeJsonPointerToken(`[name=${before.name}][@${key}=${old}]`)}`;
   const seed = locatePointer(ends.baseline, at, "xml");
   if (
     seed.kind === "value" &&
@@ -483,26 +475,14 @@ const collectChecks = (
   for (const pointer of change.added.filter((at) => !runs(at, ends.final))) {
     const root = tree.root(ends.final, pointer);
     if (root !== undefined)
-      addedChecks(
-        collected,
-        root,
-        resolvePointer(ends.final, root, valueFormat(tree, ends.final, root)),
-      );
+      addedChecks(collected, root, resolveEndValue(tree, ends, "final", root));
   }
   for (const pointer of innermost(change.changed))
     if (
       tree.root(ends.final, pointer) === pointer &&
       !runs(pointer, ends.final)
     ) {
-      equals(
-        collected,
-        pointer,
-        resolvePointer(
-          ends.final,
-          pointer,
-          valueFormat(tree, ends.final, pointer),
-        ),
-      );
+      equals(collected, pointer, resolveEndValue(tree, ends, "final", pointer));
       // An id the app renumbered, or other noise, renamed nothing.
       if (context.noise(pointer) === undefined) renamedFrom(collected, pointer);
     }
@@ -662,7 +642,7 @@ export const namedDraft = (
     edited
       ? clean
       : options.document
-        ? flaggable.slice(0, MAX_FLAGGED)
+        ? flaggable.slice(0, MAX_FLAGGED) // generation-cap: suggested checks of flagged values
         : flaggable
   ).slice(0, options.limit.suggestions);
   const listed = [...change.added, ...change.changed, ...change.removed];
@@ -691,6 +671,7 @@ export const namedDraft = (
           ),
         ),
       ]
+        // generation-cap: suggested guards
         .slice(0, MAX_GUARDS)
         .concat(counts.guards)
     : [];

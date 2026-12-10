@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
+import { z } from "zod";
 
 import {
   AnalysisCancelledError,
   AnalysisOutputError,
 } from "../../domain/analysisErrorCore.js";
+import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import {
@@ -14,7 +16,7 @@ import {
 import { emptyElectronPageCoverage } from "../../domain/javascript/electronPageInspection.fixture.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { err, ok } from "../../domain/result.js";
-import type { ElectronObservationPort } from "./ElectronObservationPort.js";
+import type { ElectronObservationPort } from "../../ports/javascript/ElectronObservationPort.js";
 import {
   inspectElectronPage,
   listElectronTargets,
@@ -402,4 +404,27 @@ it("does not duplicate unchanged passive Electron source JSON", async () => {
   );
   if (!result.ok) throw result.error;
   expect(result.value.raw_result).toBeNull();
+});
+
+it("projects a single object input schema without spurious include_script_sources issues on a bad endpoint", () => {
+  const raw = {
+    cdp_endpoint: "https://example.com:9222",
+    target_id: "electron-page",
+  };
+  const parsed = inspectElectronPageInputSchema.safeParse(raw);
+  expect(parsed.success).toBe(false);
+  if (parsed.success) return;
+  const projected = analysisInputErrorFromIssues(
+    "inspect_electron_page",
+    parsed.error.issues,
+    raw,
+  );
+  expect(projected.issues).toEqual([
+    expect.objectContaining({ path: ["cdp_endpoint"] }),
+  ]);
+  const jsonSchema = z.toJSONSchema(inspectElectronPageInputSchema, {
+    io: "input",
+  });
+  expect(jsonSchema).not.toHaveProperty("anyOf");
+  expect(jsonSchema).not.toHaveProperty("oneOf");
 });

@@ -1,15 +1,15 @@
 import {
   selectedSourceMapLimits,
+  sourceMapBudgetLimit,
   sourceMapLimitRecovery,
 } from "../../domain/sourceMapLimits.js";
-import type { WebSourceLocationArtifactPort } from "../../application/WebSourceLocationPorts.js";
-import type { WebScriptArtifactPort } from "../../application/WebScriptArtifactPort.js";
-import type { ExecutionOptions } from "../../application/AnalysisProvider.js";
-import { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
+import type { WebSourceLocationArtifactPort } from "../../ports/WebSourceLocationPorts.js";
+import type { WebScriptArtifactPort } from "../../ports/WebScriptArtifactPort.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
+import type { ArtifactResourceScope } from "../../resources/index.js";
 import type { WebSourceLocationInput } from "../../domain/webSourceLocation.js";
 import { err, ok } from "../../domain/result.js";
 import { WebArtifactCleanup } from "../WebArtifactCleanup.js";
-import { LocalWebScriptArtifacts } from "./LocalWebScriptArtifacts.js";
 import {
   decodeWebArtifact,
   WebArtifactAcquisition,
@@ -19,24 +19,18 @@ import {
 /** Read one verified capture source and the caller-selected map, without fetching. */
 export class LocalWebSourceLocationArtifacts implements WebSourceLocationArtifactPort {
   readonly scripts: WebScriptArtifactPort;
-  readonly #resources: ArtifactResourceScope;
   readonly #cleanup: WebArtifactCleanup;
 
   constructor(
     scripts?: WebScriptArtifactPort,
-    resources = scripts instanceof LocalWebScriptArtifacts
-      ? scripts.resources
-      : new ArtifactResourceScope(),
+    resources?: ArtifactResourceScope,
   ) {
-    this.#resources = resources;
-    this.scripts =
-      scripts ??
-      new LocalWebScriptArtifacts("trace_web_source_location", resources);
     this.#cleanup = new WebArtifactCleanup(
       "web-source-location-artifacts",
       resources,
-      this.scripts,
+      scripts,
     );
+    this.scripts = this.#cleanup.scripts;
   }
 
   async close(): Promise<void> {
@@ -47,10 +41,11 @@ export class LocalWebSourceLocationArtifacts implements WebSourceLocationArtifac
   async load(input: WebSourceLocationInput, options?: ExecutionOptions) {
     const acquisition = new WebArtifactAcquisition();
     try {
-      return await this.#resources.run(() =>
+      return await this.#cleanup.resources.run(() =>
         this.#load(input, acquisition, options),
       );
     } catch (cause: unknown) {
+      const { mapBytes } = selectedSourceMapLimits(input.source_map_limits);
       return err(
         acquisition.retain(
           webArtifactReadError(
@@ -60,10 +55,18 @@ export class LocalWebSourceLocationArtifacts implements WebSourceLocationArtifac
               field: ["source_map", "path"],
               targetPath: input.source_map.path,
               callerSelected: true,
-              limitRecovery: sourceMapLimitRecovery(
-                "map_bytes",
-                selectedSourceMapLimits(input.source_map_limits).mapBytes,
-              ),
+              limitRecovery: sourceMapLimitRecovery("map_bytes", mapBytes),
+              limit: (failure) =>
+                failure.boundary === "file-size"
+                  ? sourceMapBudgetLimit(
+                      "map_bytes",
+                      mapBytes,
+                      failure.observedBytes !== undefined &&
+                        failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
+                        ? Number(failure.observedBytes)
+                        : undefined,
+                    )
+                  : undefined,
             },
             options?.signal,
           ),
@@ -90,7 +93,7 @@ export class LocalWebSourceLocationArtifacts implements WebSourceLocationArtifac
       input.source_map.path,
       selectedSourceMapLimits(input.source_map_limits).mapBytes,
       options?.signal,
-      this.#resources,
+      this.#cleanup.resources,
     );
     return ok({
       ...loaded.value,

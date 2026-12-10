@@ -1,3 +1,7 @@
+import {
+  canonicalInputSchema,
+  canonicalOutputSchema,
+} from "../../fixtures/canonicalOutputSchema.js";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
@@ -6,7 +10,10 @@ import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import {
+  analyzeJavaScriptApplication,
+  analyzeJavaScriptFixture,
+} from "../../support/javascriptApplicationScope.js";
 import { compareJavaScriptExportShapesEvidence } from "../../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -14,7 +21,7 @@ import { APPLICATION_TOOL_CONTRACTS } from "../../../src/contracts/applicationTo
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE } from "../../../src/contracts/javascript/javascriptExportShapeComparisonExample.js";
 
-it("executes the advertised export presence example with matching analyzed Evidence", async () => {
+it("executes the contract export presence example with matching analyzed Evidence", async () => {
   const contract = APPLICATION_TOOL_CONTRACTS.find(
     ({ name }) => name === "compare_javascript_export_shapes",
   );
@@ -24,18 +31,18 @@ it("executes the advertised export presence example with matching analyzed Evide
       "Report observed return-property presence when static values stay unknown",
   );
   if (example === undefined)
-    throw new Error("Missing advertised presence example");
+    throw new Error("Missing contract presence example");
   const { client, close } = await createApplicationMcpHarness({
     serverOptions: {
-      environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: "full" },
+      environment: { ...process.env },
     },
   });
   onTestFinished(close);
-  const listing = await client.listTools();
-  const advertised = listing.tools.find(
-    ({ name }) => name === "compare_javascript_export_shapes",
-  );
-  const examples = z.array(z.unknown()).parse(advertised?.inputSchema.examples);
+  // The canonical contract's examples are distinct. The served schema does
+  // not carry them yet (#15311).
+  const examples = z
+    .array(z.unknown())
+    .parse(canonicalInputSchema("compare_javascript_export_shapes").examples);
   expect(new Set(examples.map((input) => JSON.stringify(input))).size).toBe(
     examples.length,
   );
@@ -220,16 +227,14 @@ describe("application workflow MCP parity", () => {
       const advertised = (await client.listTools()).tools.find(
         ({ name }) => name === "compare_javascript_export_shapes",
       );
-      if (advertised?.outputSchema === undefined)
+      if (advertised === undefined)
         throw new Error("Missing advertised export-shape output schema");
       const validate = new Ajv2020({
         strict: false,
         validateFormats: false,
         inlineRefs: false,
         code: { optimize: false },
-      }).compile(
-        z.record(z.string(), z.unknown()).parse(advertised.outputSchema),
-      );
+      }).compile(canonicalOutputSchema(advertised.name));
       expect(validate(full.structuredContent)).toBe(true);
       expect(session.exportEvidenceBundle().records).toEqual(
         expect.arrayContaining([
@@ -474,15 +479,13 @@ ${returnSites}
       left_omitted_fields: 0,
       right_omitted_fields: 0,
     });
-  }, 30_000);
+  });
 });
 
 const analyzeSourceEvidence = async (source: string) => {
   const root = await createTestTempDirectory("rea-export-shape-inventory-");
   await writeFile(join(root, "parser.mjs"), source);
-  const analyzed = await analyzeJavaScriptApplication({ input_path: root });
-  if (!analyzed.ok) throw analyzed.error;
-  return analyzed.value;
+  return analyzeJavaScriptFixture(root);
 };
 
 const compareEvidence = (

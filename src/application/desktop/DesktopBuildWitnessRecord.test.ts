@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { AnalysisCleanupLease } from "../../artifacts/AnalysisCleanupLease.js";
+import { AnalysisCleanupLease } from "../../resources/AnalysisCleanupLease.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { retryPublishedCleanup } from "./DesktopBuildWitness.js";
 
@@ -87,7 +87,7 @@ describe("writeWitnessRecord", () => {
     expect(first.error.userMessage).toContain("recording busy");
     await expect(
       access(join(ended.directory, "witness.json")),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
 
     const second = await writeWitnessRecord(computer, ended, log, { signal });
     expect(second.kind).toBe("saved");
@@ -113,7 +113,7 @@ describe("writeWitnessRecord", () => {
     expect(first.manifest).toEqual(manifest);
     await expect(
       access(join(ended.directory, "witness.json")),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
 
     const second = await writeWitnessRecord(computer, ended, log, {
       signal,

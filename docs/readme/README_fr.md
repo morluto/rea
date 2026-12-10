@@ -1,370 +1,220 @@
 <div align="center">
 
-[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · **Français** · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md)
-· [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md)
+<img src="../assets/rea-logo.png" alt="Logo de REA : rétro-ingénierie de tout" width="200">
 
 # REA : rétro-ingénierie de tout
 
-### Un seul MCP pour la rétro-ingénierie des binaires, des applications et du comportement à l'exécution.
-
 **Repérez une fonctionnalité qui vous plaît. Comprenez son fonctionnement, jusqu'au niveau du binaire.**
 
-[![npm version](https://img.shields.io/npm/v/rea-agents?style=flat-square&color=cb3837)](https://www.npmjs.com/package/rea-agents)
-[![MCP tool catalog](https://img.shields.io/badge/MCP-tool_catalog-5c4ee5?style=flat-square)](../reference/mcp-contracts.md#generated-catalog)
-[![Node.js requirements](https://img.shields.io/badge/Node.js-requirements-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#current-status)
+Interrogez votre agent de code sur une application, un jeu ou un site web. REA lui permet de regarder à l'intérieur,<br />
+d'expliquer comment fonctionne une fonctionnalité, de montrer les preuves et d'en créer une version pour votre projet.
+
+[![Étoiles GitHub](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
+[![Téléchargements npm mensuels](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
+[![Licence MIT](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
 [![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
-[![MIT license](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
-[![Discord](https://img.shields.io/discord/1556595354999332884?logo=discord&logoColor=white&label=Discord&color=5865F2)](https://discord.gg/GkcryMnJDM)
 
-<a href="https://trendshift.io/repositories/82054?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-82054" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/82054" alt="morluto%2Frea | Trendshift" width="250" height="55"/></a>
+<sub>[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · **Français** · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md) · [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · [বাংলা](README_bn.md)</sub>
 
-**[Site web](https://rea.tools/fr/) · [Guides](https://rea.tools/fr/guides/) · [Études de cas](https://rea.tools/fr/showcase/)**
-
-<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Rejoignez la communauté REA sur Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
-
-[Démarrage rapide](#démarrage-rapide) · [Comment fonctionne REA](#comment-fonctionne-rea) · [Ce que vous pouvez analyser](#ce-que-vous-pouvez-analyser) · [Études de cas](#études-de-cas) · [Créer des environnements RL](#build-rl-environments) · [Questions fréquentes](#questions-fréquentes) · [Documentation](#documentation)
-
-<code>npx rea-agents setup</code>
-
-</div>
-
-> [!IMPORTANT]
-> Sources officielles de REA : [morluto/rea](https://github.com/morluto/rea), [rea.tools](https://rea.tools/), [rea-agents](https://www.npmjs.com/package/rea-agents) (npm).
-> Utilisez les liens d’installation et de publication de ces sources officielles. Un nom de dépôt similaire ou un README copié ne prouve pas qu’un téléchargement est officiel.
-
-<div align="center">
+<a href="https://rea.tools/fr/get-started/"><img alt="Commencer" src="https://img.shields.io/badge/Get%20started-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.gg/GkcryMnJDM"><img alt="Rejoignez-nous sur Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="Suivez REA sur X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 <br />
 
-<img src="../assets/rea-hopper-analysis.png" alt="REA lance son pont d'analyse dans Hopper pendant l'inspection d'un binaire natif" width="1200" />
+<img src="../assets/readme/hero.jpg" alt="Votre agent de code demande à REA ce que fait /usr/bin/true. REA l'ouvre dans Hopper, trouve le point d'entrée à 0x100000368 et montre les deux instructions : mov w0, #0x0 et ret. Le programme signale une réussite et se termine." width="1000" />
 
-<br /><br />
-
-<table aria-label="REA community">
-<tr>
-<td align="center" width="360">
-  <a href="https://discord.gg/GkcryMnJDM">
-    <img src="../assets/discord.svg" height="42" alt="Discord" /><br />
-    <strong>Rejoignez la communauté de rétro-ingénierie</strong>
-  </a><br />
-  <sub>Discord · Questions et réponses · Partage de projets</sub>
-</td>
-</tr>
-</table>
-
-<br />
+<sub>REA ouvre un vrai programme dans Hopper pour un agent. La réponse s'accompagne des instructions qui la justifient.</sub>
 
 </div>
 
----
+## Ce que fait REA
 
-Vous avez repéré dans une application une fonctionnalité que vous aimeriez avoir dans votre propre produit ? Demandez à votre agent de l'étudier avec REA. Il peut inspecter l'application sans son code source, expliquer le fonctionnement de la fonctionnalité, présenter les preuves et en construire une version pour votre projet.
+Vous avez repéré dans une application une fonctionnalité que vous aimeriez dans
+votre propre produit ? Demandez à votre agent de l'étudier avec REA. Il peut
+inspecter l'application sans son code source, expliquer comment fonctionne la
+fonctionnalité, montrer les preuves et en créer une version pour votre projet.
 
-REA connecte votre agent à des outils d'inspection de binaires natifs, d'applications JavaScript et Electron, d'assemblys .NET et de sites web. Les mêmes outils sont aussi disponibles depuis votre terminal. L'analyse s'exécute localement, et chaque conclusion s'accompagne des preuves et des limites sur lesquelles elle repose.
+REA relie votre agent à des outils capables d'inspecter des binaires natifs, des
+applications JavaScript et Electron, des assemblys .NET et des sites web. Vous
+pouvez aussi utiliser ces mêmes outils depuis votre terminal. L'analyse se fait
+sur votre ordinateur, et les résultats indiquent les preuves et les limites qui
+fondent chaque conclusion.
 
-Setup enregistre REA auprès de votre agent et installe les instructions de workflow correspondantes. L'analyse native peut utiliser une installation existante de Hopper, de Ghidra, d'IDA ou de Kuna ; Setup peut aussi installer Hopper après votre accord. L'analyse statique JavaScript ne nécessite aucun moteur d'analyse natif.
+## Commencer
 
-> **[Visitez le site web de REA](https://rea.tools/fr/)** pour les instructions d'installation, des guides illustrés et des études de cas réelles.
+**[Suivez le guide d'installation sur rea.tools](https://rea.tools/fr/get-started/)**.
+Il vous accompagne étape par étape selon votre ordinateur et votre agent, et
+vous donne un texte à coller pour que votre agent installe REA à votre place.
 
-## Démarrage rapide
+Vous n'avez jamais utilisé d'agent IA ? Commencez par le [guide pour débutants](https://rea.tools/fr/guides/new-to-ai-agents/). Le terme est nouveau pour vous ? Lisez [ce qu'est la rétro-ingénierie](https://rea.tools/fr/guides/what-is-reverse-engineering/).
 
-Sous Linux, les lancements de Ghidra, JADX et des outils de firmware, ainsi que l’analyse statique JavaScript/Electron, nécessitent un `ps` compatible procps dans le `PATH` de REA pour vérifier la propriété des processus. Voir le prérequis Linux.
-
-### Configurer votre agent
-
-Une fois Node.js et npm installés, exécutez :
+Une fois [Node.js](https://rea.tools/fr/get-started/#install-node) installé,
+lancez cette commande depuis un dossier de confiance, en dehors du projet que
+vous voulez analyser :
 
 ```bash
 npx rea-agents setup
 ```
 
-Choisissez vos agents, vérifiez les modifications proposées et approuvez-les. Setup ajoute le serveur MCP de REA et les instructions de workflow correspondantes, et sauvegarde la configuration existante. Redémarrez ensuite votre agent.
+Choisissez votre agent, approuvez le plan d'installation, puis redémarrez votre
+agent. L'installation sauvegarde d'abord votre configuration existante.
+L'analyse native peut utiliser Hopper, Ghidra, IDA ou Kuna si vous en avez un ;
+l'installation peut installer Hopper pour vous après vous l'avoir demandé.
+Essayez ensuite [votre première investigation](https://rea.tools/fr/first-investigation/).
 
-Setup prend en charge Claude Code, Codex, Cursor, Gemini CLI, Grok Build et [d'autres agents](../getting-started/installation.md#supported-agents). Consultez [Installation et configuration](../getting-started/installation.md) pour la configuration des fournisseurs et l'enregistrement MCP manuel.
+Pour mettre à jour plus tard, relancez `npx rea-agents@latest setup`, ou
+demandez à votre agent de mettre REA à jour. Procurez-vous REA uniquement depuis
+ce dépôt, [rea.tools](https://rea.tools/fr/) ou le
+[paquet npm rea-agents](https://www.npmjs.com/package/rea-agents).
 
-MCP utilise par défaut des schémas d’entrée compacts. Pour les descriptions complètes des champs et de la validation imbriquée, définissez `REA_MCP_INPUT_SCHEMA_PROFILE=full` dans l’enregistrement MCP. Les deux profils conservent tous les outils et la même validation canonique du serveur ; voir le guide des contrats MCP.
+L'installation fonctionne avec les [agents pris en charge](../getting-started/installation.md#supported-agents) ;
+les autres agents compatibles avec les serveurs MCP locaux peuvent utiliser
+l'[enregistrement manuel](../getting-started/installation.md#mcp-registry). Le
+[guide d'installation](../getting-started/installation.md) explique aussi les
+mises à jour et le dépannage.
 
-La configuration enregistre directement le runtime choisi et le script d’entrée de REA. Avec un exécuteur de paquets, conservez son entrée de cache et le runtime ; récupérez le paquet depuis un répertoire de confiance hors du projet cible. Consultez le guide d’installation.
+## Études de cas
 
-Les schémas de sortie complets sont annoncés par défaut. Si votre client limite `tools/list`, définissez `REA_MCP_OUTPUT_SCHEMA_PROFILE=compact` ou `off` dans l’enregistrement MCP. La validation du serveur et les résultats structurés restent complets. Consultez « Output schemas » dans le guide des contrats MCP.
+Chaque exemple part d'une seule question posée à un agent. Lisez l'étude de cas
+pour voir les preuves renvoyées par REA et la façon dont le résultat a été
+vérifié.
 
-### Interroger votre agent
+### Jeu du dinosaure : changer sa vitesse
 
-```text
-Comprends comment fonctionne la recherche dans l'app Notes, montre-moi les preuves
-et construis une fonctionnalité similaire pour mon projet.
-```
+<a href="https://rea.tools/fr/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Le jeu du dinosaure reconstruit, en plein saut, avec un curseur de vitesse, à côté de la réponse de l'agent : la vitesse commence à 6 et augmente de 0,001 à chaque mise à jour, tant qu'elle reste sous 13." width="800" /></a>
 
-Remplacez Notes par votre application cible et la fonctionnalité que vous voulez comprendre.
+Trouvez la règle qui fait accélérer le jeu, puis reconstruisez-le avec un
+curseur de vitesse. [Jouer au jeu reconstruit](https://rea.tools/fr/examples/dino-lab/)
 
-### Utiliser le terminal
+### Notion : suivre une copie de la page jusqu'au presse-papiers
 
-Inspectez le répertoire extrait ou l'archive ASAR d'une application JavaScript/Electron :
+<a href="https://rea.tools/fr/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="Le trajet de l'action de copie de Notion, de la page au presse-papiers d'Electron en passant par le preload et le processus principal, reliés par le canal notion:clipboard:write." width="800" /></a>
 
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
+Suivez pas à pas la façon dont l'application de bureau Notion copie du texte et
+du HTML, avec le code de chaque étape. [Lire l'étude de cas](https://rea.tools/fr/showcase/notion/)
 
-Le résultat comprend les modules, les imports, les frontières Electron et les preuves associées. Remplacez le chemin par votre cible, par exemple `"D:/apps/example"` sous Windows.
+### Aegis : reconstruire les codes de connexion d'une application Android
 
-Pour installer la commande `rea` pour un usage régulier :
+<a href="https://rea.tools/fr/showcase/aegis/"><img src="../assets/readme/aegis.jpg" alt="Une démo qui transforme une heure en un bloc de 30 secondes et un code à six chiffres, à côté de la réponse de l'agent : l'application combine le numéro du bloc avec la clé du compte." width="800" /></a>
 
-```bash
-npm install --global rea-agents
-rea --help
-```
+Découvrez comment l'authentificateur Aegis fabrique ses codes de connexion à six
+chiffres, puis reconstruisez le calcul avec une horloge que vous pouvez
+déplacer. [Lire l'étude de cas](https://rea.tools/fr/showcase/aegis/)
 
-Pour l'analyse native, configurez d'abord un fournisseur. Consultez le [guide CLI et Evidence](../getting-started/cli.md) pour les commandes natives, le choix du fournisseur, les snapshots et l'utilisation dans des scripts.
+### DX-Ball : retrouver la spatialisation du son d'un jeu
 
-### Mettre à jour REA
+<a href="https://rea.tools/fr/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="Le calcul de spatialisation du son de DX-Ball, de la fonction à 0x00406400 jusqu'à du code C maintenu et vérifié sur 3 205 cas d'origine." width="800" /></a>
 
-REA évolue rapidement, et les nouvelles versions apportent fréquemment des corrections de bugs. Maintenez votre installation à jour.
+Retrouvez comment la position d'une brique détermine l'endroit où vous entendez
+l'impact, et comparez le C reconstruit à l'original sur 3 205 cas.
+[Lire l'étude de cas](https://rea.tools/fr/showcase/dx-ball/) ·
+[Dépôt de la reconstruction](https://github.com/N0zoM1z0/dx-ball)
 
-Pour une CLI installée avec `npm install --global` ou `bun add --global` :
+### CTF : résoudre un vérificateur de flag
 
-```bash
-rea update
-```
+<a href="https://rea.tools/fr/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="L'un des masques du vérificateur de flag sélectionnant une seule position, à côté de la réponse de l'agent : 26 masques donnent 26 équations, et leur résolution donne le flag." width="800" /></a>
 
-`rea --update` est un alias de `rea update` avec les mêmes options globales de sortie. Les commandes de mise à jour conservent au plus 4 MiB de stdout/stderr au total. Les réponses de métadonnées trop grandes sont refusées à la fin ; les installations détaillées gardent des diagnostics bornés. La progression respecte la contre-pression du terminal et attend la fin des écritures soumises.
+Trouvez les vérifications du défi masked squares de DownUnderCTF,
+transformez-les en équations, puis confirmez le flag avec le programme
+d'origine. [Lire l'étude de cas](https://rea.tools/fr/showcase/ctf/)
 
-Les mises à jour globales avec Bun nécessitent Bun 1.2.17 ou une version ultérieure. Avec une version plus ancienne de Bun, mettez à jour Bun manuellement avant d'exécuter `rea update`.
+### TH04 : retrouver les anneaux de projectiles d'un jeu DOS
 
-Pour actualiser les enregistrements de vos agents et le skill, exécutez la commande setup affichée par la mise à jour.
+<a href="https://rea.tools/fr/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="Deux anneaux de 16 projectiles, l'un fixe et l'autre visant le joueur, espacés de 16 unités d'angle." width="800" /></a>
 
-Si vous utilisez `npx`, mettez à jour la configuration de votre agent avec :
+Découvrez comment le jeu PC-98 espace un anneau de projectiles et le dirige vers
+le joueur. [Lire l'étude de cas](https://rea.tools/fr/showcase/th04/) ·
+[Dépôt de la reconstruction](https://github.com/N0zoM1z0/th04)
 
-```bash
-npx rea-agents@latest setup
-```
+[Voir toutes les études de cas](https://rea.tools/fr/showcase/)
 
-Vérifiez les modifications proposées par Setup et redémarrez votre agent. Pour des commandes CLI ponctuelles, utilisez `npx rea-agents@latest` suivi de la commande. Avec Bun, utilisez `bunx rea-agents@latest` à la place de `npx rea-agents@latest`.
+Vous avez utilisé REA sur un sujet intéressant ? Partagez-le dans une
+[issue](https://github.com/morluto/rea/issues) ou une
+[pull request](https://github.com/morluto/rea/pulls) en indiquant la cible,
+votre question et ce que vous avez trouvé.
 
 ## Comment fonctionne REA
 
-Votre agent appelle REA via MCP pour inspecter la cible et suivre le code pertinent. REA renvoie ses constatations avec les preuves correspondantes. L'agent s'en sert pour poser des questions complémentaires, expliquer le comportement, ou écrire et tester une implémentation. Les commandes CLI utilisent les mêmes workflows.
+1. **Vous posez une question** à votre agent sur une application, un jeu ou un
+   site web présent sur votre ordinateur.
+2. **REA regarde à l'intérieur** pour votre agent, avec des outils comme Hopper,
+   Ghidra ou IDA, et trouve le code derrière la fonctionnalité.
+3. **Votre agent lit les preuves** : le code, les endroits où il est utilisé et
+   ce qui reste inconnu. Il peut poser d'autres questions à REA.
+4. **Votre agent utilise ce qu'il a appris** pour expliquer la fonctionnalité,
+   ou pour créer et tester une version pour votre projet.
 
-![Flux d'investigation de REA : votre agent pose une question sur une cible locale, REA l'inspecte et la trace avec des outils d'analyse, et l'agent utilise le code, les références et les inconnues renvoyés pour expliquer, implémenter et tester.](../../website/public/assets/figures/rea-investigation-flow.svg)
-
-[Ouvrir la figure en taille réelle](../../website/public/assets/figures/rea-investigation-flow.svg).
+Les agents se connectent à REA via MCP, et l'outil en ligne de commande suit les
+mêmes étapes.
 
 <a id="current-status"></a>
 
 ## Ce que vous pouvez analyser
 
-REA nécessite Node.js 22.x (>=22.23.4), 24.x (>=24.22.1) ou 26+ (>=26.12.1), ainsi que npm. Les outils supplémentaires et les hôtes pris en charge dépendent de la cible :
-
-| Cible                        | Ce que REA renvoie                                                                                          | Prérequis et guide                                                                                                                                               |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Binaires natifs              | Pseudo-code, assembleur, chaînes, symboles, appels et références                                            | Hopper, Ghidra, IDA ou Kuna ; [analyse native](../guides/native/native-investigation.md)                                                                         |
-| Structure ELF hors ligne     | Sections, segments, symboles et relocations d'origine, et protections statiques candidates                  | pwntools fourni par l'utilisateur sous Linux x64 ; [diagnostics binaires](../guides/native/binary-diagnostics.md)                                                |
-| PE certificates              | Authenticode WIN_CERTIFICATE entries and PKCS#7 signer/X.509 identity fields                                | Built-in static PE inspection; [PE certificates](../pe-certificates.md)                                                                                          |
-| PE imports                   | Import and delay-load DLL names, ordinals, IAT RVAs and pefile import hash                                  | Built-in static PE inspection; [PE imports](../pe-imports.md)                                                                                                    |
-| Windows shortcuts            | Shell Link target, arguments, working dir, ExtraData and Tracker droid facts                                | Built-in static LNK inspection; [Windows shortcuts](../guides/native/windows-shortcut.md)                                                                        |
-| Artefact WASM                | Validation, sections, formes WAT exactes d'import/export et WAT décodé                                      | WABT 1.0.42 fourni par l'utilisateur ; `inspect_wasm_artifact`                                                                                                   |
-| Bytecode EVM                 | Sélecteurs de dispatch, offsets en octets, arguments inférés et mutabilité                                  | Fichier local brut ou hexadécimal sous Linux x64 ; [guide EVM hors ligne](../guides/evm/evm-bytecode.md)                                                         |
-| Rust binaries                | Embedded cargo-auditable dependency list                                                                    | [Rust binaries](../rust-binaries.md)                                                                                                                             |
-| ELF notes                    | PT_NOTE/SHT_NOTE owners, types, GNU build-id and ABI-tag fields                                             | Built-in static ELF inspection; [ELF notes](../elf-notes.md)                                                                                                     |
-| Binary hardening             | PIE, NX, RELRO, CFG and related header flags for ELF, PE and Mach-O                                         | Built-in static header inspection; [binary hardening](../binary-hardening.md)                                                                                    |
-| Linux kernel modules         | .modinfo keys, __versions CRCs, this_module presence, and signature trailer                                 | Built-in static ELF inspection; [kernel modules](../kernel-modules.md)                                                                                           |
-| Erlang BEAM                  | IFF chunks, atoms, exports, and tables                                                                      | Built-in static BEAM inspection; [Erlang BEAM](../erlang-beam.md)                                                                                                |
-| Apple IPS crashes            | .ips metadata, threads, images, registers and crash classes                                                 | Built-in static JSON inspection; [Apple IPS](../apple-ips.md)                                                                                                    |
-| Crashs Linux enregistrés     | Notes brutes, registres et signaux de chaque thread enregistré, et correspondances de mappings facultatives | pwntools fourni par l'utilisateur sous Linux x64 ; GDB/pwndbg en option ; [crashs enregistrés](../guides/native/recorded-crashes.md)                             |
-| Installations de bureau      | Environnements candidats, fichiers justificatifs, composants et étapes suivantes                            | Inspection bornée des répertoires et en-têtes；[Applications de bureau](../desktop-applications.md)                                                              |
-| JavaScript / Electron        | Modules, imports, source maps, routes, IPC et relations avec les modules natifs                             | Node.js et npm ; [analyse d'applications](../guides/javascript/javascript-application-workflows.md); Linux: procps `ps`                                          |
-| Sites web                    | Structure des pages, scripts, observations réseau et captures d'écran demandées                             | Un navigateur de la famille Chrome ; [analyse du navigateur](../guides/web/browser-observation.md)                                                               |
-| Captures réseau enregistrées | Requêtes, réponses, payloads exposés et emplacements dans le code source                                    | HAR / Fiddler Everywhere SAZ ; mitmdump sous Linux pour les captures mitmproxy natives ; [guide des captures](../guides/web/web-network-captures.md)             |
-| Captures de paquets          | Points de terminaison, DNS, TLS SNI, distribution des protocoles et requêtes HTTP                           | tshark et capinfos fournis par l'appelant ; [guide pcap](../guides/data/pcap-analysis.md)                                                                        |
-| Assemblys .NET               | Métadonnées, instructions CIL, dépendances natives déclarées et comparaisons de builds                      | Inspection statique ; [guide du code managé](../guides/managed/managed-code-analysis.md)                                                                         |
-| PyInstaller                  | CArchive, PYZ, Python bytecode                                                                              | Static inspection; [Python packaged applications](../python-packaged-applications.md)                                                                            |
-| Deno compile binaries        | Virtual files, entry point, recorded options, npm snapshot length                                           | Static inspection; [Deno compile executables](../deno-standalone.md)                                                                                             |
-| APK Android                  | Déclarations du manifeste, classes, méthodes décompilées et références                                      | JADX headless et un JDK complet sous Linux/macOS/Windows x64 ; [guide Android](../guides/android/android-analysis.md)                                            |
-| Appareils Android            | Appareils, paquets, processus, journaux, dumps, captures d'écran et transferts d'APK/fichiers               | adb fourni par l'appelant (émulateur ou appareil) ; [guide ADB](../guides/android/adb-device-analysis.md)                                                        |
-| Projets JEB                  | Unités de projet fournies par le moteur, condensés d'artefacts et pseudo-code de types/méthodes             | Un client JEB démarré par l'appelant servant MCP, sélectionné via REA_JEB_MCP_URL ; [guide JEB](../providers/jeb-analysis.md)                                    |
-| Ressources Android           | Manifeste décodé, tables de chaînes, langues et faits de version                                            | Lanceur Apktool fourni par l'appelant ; [guide des ressources](../guides/android/apktool-resource-analysis.md)                                                   |
-| Applications Flutter         | Empreinte de snapshot Dart, condensés de bibliothèques par ABI et provenance de build du moteur             | Aucune (analyse APK statique) ; [guide Flutter](../guides/android/flutter-analysis.md)                                                                           |
-| Firmware                     | Régions, résultats d'extraction et passage de relais vers l'analyse native                                  | Binwalk / Unblob sous Linux ; [guide firmware](../guides/firmware/firmware-analysis.md)                                                                          |
-| Paquets enregistrés          | Champs sélectionnés, valeurs répétées, filtres et règles de décodage                                        | Linux: TShark 4.x + prlimit; [guide des captures](../guides/data/packet-captures.md)                                                                             |
-| Signaux logiques enregistrés | Annotations du décodeur, plages d’échantillons et diagnostics                                               | Linux: sigrok-cli 0.7.2 + prlimit; [guide des signaux](../guides/signals/signal-recordings.md)                                                                   |
-| Paquets et ressources        | Inventaires de fichiers, empreintes, plists, anatomie des bundles Apple et ressources extraites             | [Guide artefacts et JavaScript](../guides/javascript/javascript-artifact-reconstruction.md), [applications Apple](../guides/apple/apple-application-analysis.md) |
-| Comportement des processus   | Sortie du terminal, interactions, code de sortie, observations du système de fichiers et comparaisons       | Linux/macOS avec un PTY natif ; [capture de processus](../guides/runtime/process-capture.md)                                                                     |
-| Binaires Go                  | Version du compilateur embarquée, modules, remplacements et paramètres de compilation                       | Inspection statique intégrée ELF/PE/thin Mach-O; Aucune installation de Go nécessaire                                                                            |
-| Bases SQLite                 | Tables, colonnes, index, vues, déclencheurs et lignes sélectionnées de tables ordinaires                    | Instantané local base/WAL ; Node.js 24.x >=24.15 ou 26+ avec limites SQLite natives                                                                              |
-| Objets de code GPU           | Cibles CUDA/HIP, paramètres et ressources de noyaux sélectionnés, texte PTX conservé                        | Inspection statique intégrée ELF/PE/fatbin/CUBIN/PTX; [GPU](../gpu-code-objects.md)                                                                              |
-| Fichiers de modèles          | Métadonnées GGUF / safetensors, déclarations de tenseurs et totaux dérivés                                  | Lecture des en-têtes ; empreinte complète facultative; [GGUF / safetensors](../model-artifacts.md)                                                               |
-| Métadonnées IL2CPP           | Images d’assemblages Unity global-metadata.dat, noms de types/méthodes et plages d’index                    | Décodage statique des versions 24, 27, 29, 31, 39 ; sans Unity                                                                                                   |
-| Godot PCK                    | Inventaire et extraction d’archive, en-têtes/répertoires originaux et identités des contenus sélectionnés   | Formats statiques 2, 3, 4 ; sans Godot                                                                                                                           |
-| Signatures APK               | Signataires v1/v2/v3/v3.1, empreintes de certificats, rotation des clés et cohérence interne des condensats | Inspection statique intégrée; `inspect_apk_signature`                                                                                                            |
-
-L'inspection statique JavaScript et .NET lit les fichiers fournis sans exécuter l'application. La capture à l'exécution lance la cible choisie ou interagit avec elle avec vos permissions utilisateur ; chaque guide d'exécution décrit ses effets.
-
-Pour inspecter les binaires natifs hors ligne, REA prend aussi en charge GNU objdump et Rizin, que vous devez fournir vous-même. Le [guide des outils de rétro-ingénierie](../reverse-engineering-tools.md) décrit la configuration des fournisseurs, les commandes CLI et les limites des Evidence. REA n’installe ni ne met à jour ces deux fournisseurs.
+REA couvre les binaires natifs, les applications JavaScript et Electron, les
+sites web, les assemblys .NET, les applications Android, les firmwares, ainsi
+que l'activité d'exécution et réseau enregistrée. Consultez les
+[cibles prises en charge et prérequis](../reference/supported-targets.md) et les
+[guides](https://rea.tools/fr/guides/).
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-Les formats natifs et les hôtes pris en charge varient selon le fournisseur. Consultez [la configuration de Hopper et Ghidra](../getting-started/installation.md#hopper), le [guide IDA](../providers/ida-provider.md), [Kuna](../kuna-provider.md) et [la prise en charge expérimentale de Ghidra sous Windows](../providers/windows-ghidra-p0.md). Ghidra prend aussi en charge [l'analyse DOS 16 bits](../providers/ghidra-dos.md). Pour les gros binaires, augmentez son délai de démarrage avec `REA_GHIDRA_STARTUP_TIMEOUT_MS` / `REA_HOPPER_STARTUP_TIMEOUT_MS`. Pour le choix du fournisseur, consultez le [guide CLI](../getting-started/cli.md#choose-a-provider). Vérifiez la [disponibilité dans les versions publiées](../getting-started/installation.md#released-package-and-main) pour les fonctionnalités ajoutées depuis la dernière version npm.
+Pour la décompilation native, choisissez un moteur compatible avec le format de
+votre cible et votre système d'exploitation. Consultez
+[choisir un moteur d'analyse approfondie](../reference/supported-targets.md#choosing-a-deep-analysis-provider). Vous utilisez déjà Ghidra ou IDA ? Consultez [utiliser Ghidra ou IDA avec un agent IA](https://rea.tools/fr/guides/ghidra-ida-ai-agent/).
 
-## Études de cas
+## Également inclus
 
-<a href="https://rea.tools/fr/showcase/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/rea-showcases-dark.svg" />
-    <img alt="Illustrations des études sur la spatialisation sonore de DX-Ball, le pont du presse-papiers de Notion et le cercle de projectiles de TH04" src="../assets/rea-showcases.svg" />
-  </picture>
-</a>
+- **Un outil en ligne de commande.** Lancez la même analyse depuis votre
+  terminal, par exemple
+  `npx -y rea-agents@latest analyze-javascript-application /path/to/app --json`.
+  Consultez le [guide CLI et Evidence](../getting-started/cli.md).
+- **Des environnements d'entraînement pour agents.** Créez une copie locale
+  d'une session web enregistrée ou d'une application de bureau Linux pour qu'un
+  agent puisse s'exercer à une tâche et vérifier son résultat. Consultez
+  [Créer un environnement RL](https://rea.tools/fr/guides/rl-environments/).
 
-### DX-Ball : reconstruire un calcul de panoramique sonore
+## Questions
 
-Suivez un appel sonore jusqu'à la fonction qui convertit une position en panoramique, inspectez ses instructions et transformez un pseudo-code incomplet en C. La reconstruction réussit 3 205 cas issus du x86 d'origine et reproduit à l'identique les 63 octets de la fonction compilée.
-
-[Lire l'étude de cas](https://rea.tools/fr/showcase/dx-ball/) · [Dépôt de la reconstruction](https://github.com/N0zoM1z0/dx-ball)
-
-### Notion : suivre le pont du presse-papiers d'Electron
-
-Trouvez l'API de presse-papiers du renderer, suivez-la à travers le preload et l'IPC jusqu'au processus principal, puis inspectez le format de presse-papiers enrichi.
-
-[Lire l'étude de cas](https://rea.tools/fr/showcase/notion/)
-
-### TH04 : retrouver un calcul d'anneau de projectiles sous DOS
-
-Inspectez les instructions 16 bits du jeu PC-98 d'origine, retrouvez les calculs d'angles fixes et visés, et comparez le C++ reconstruit avec la sortie du compilateur d'époque.
-
-[Lire l'étude de cas](https://rea.tools/fr/showcase/th04/) · [Dépôt de la reconstruction](https://github.com/N0zoM1z0/th04)
-
-### Créer des environnements RL avec REA
-
-Enregistrez une session d’application web, transformez son API en outils et exportez un environnement utilisable par un agent IA. Exécutez-le avec AgentEnv, puis ajoutez des tâches et des vérifications de récompense pour l’entraînement RL ou l’évaluation.
-
-[Guide de création d’un environnement](https://rea.tools/guides/rl-environments/) ·
-[Voir la démo sur X](https://x.com/reatools/status/2112574822584918075?s=20)
-
-Si vous avez utilisé REA sur un projet intéressant, nous serions ravis de le découvrir. Partagez votre cas dans une [issue](https://github.com/morluto/rea/issues) ou une [pull request](https://github.com/morluto/rea/pulls), en précisant la cible, votre question, la manière dont REA vous a aidé et ce que vous avez découvert.
-
-<a id="build-rl-environments"></a>
-
-## Créer des environnements RL
-
-Créez un environnement local où un agent IA peut s’exercer à des tâches comme trouver un ticket ou créer un dossier, sans exécuter l’application d’origine. Utilisez-le pour l’apprentissage par renforcement (RL) ou pour tester la capacité d’un agent à accomplir des tâches.
-
-REA transforme les requêtes et réponses API enregistrées en outils que l’agent peut appeler. L’environnement utilise les données enregistrées et ne prend en charge des modifications que si l’enregistrement confirme leurs effets.
-
-Configurez REA dans votre agent, puis adaptez l’URL et les tâches sur les dossiers à votre application :
-
-```text
-Utilise REA pour créer un environnement RL à partir de mon application web de test à
-http://127.0.0.1:3000.
-Couvre la liste, la création, le renommage et la suppression de dossiers.
-Tu peux créer et supprimer des dossiers de test. Ne modifie pas les données existantes.
-Enregistre-le dans un dossier nommé my-env, vérifie les opérations disponibles et explique-moi comment le lancer.
-```
-
-<details>
-<summary>Utiliser la ligne de commande</summary>
-
-Utilisez ces commandes si vous disposez déjà d’un fichier contenant les requêtes et réponses de l’application enregistrées dans le navigateur. L’exécution du résultat nécessite aussi AgentEnv et Docker.
-
-```sh
-rea environment-build ./session.har ./my-env --name my-env --json
-agent-env run ./my-env
-```
-
-</details>
-
-REA exporte un environnement exécutable avec un test de base qui vérifie qu’il démarre et répond. Utilisez-le avec votre framework RL pour définir les objectifs, ajouter les vérifications de récompense et lancer l’entraînement.
-
-[Guide de création d’un environnement](https://rea.tools/guides/rl-environments/) ·
-[Référence des environnements](../agent-environments.md) ·
-[Voir la démo sur X](https://x.com/reatools/status/2112574822584918075?s=20)
-
-### Environnements d’applications de bureau
-
-REA peut aussi créer un environnement pour une application de bureau Linux, qu’un agent utilise par captures d’écran, souris et clavier. À partir d’une demande d’une ligne, comme « Crée-moi un environnement Gnote où l’agent ajoute de l’huile d’olive à la note de liste de courses », votre agent installe l’application sur un ordinateur de construction local, rédige la tâche, exporte l’environnement et vérifie la tâche sur un ordinateur neuf. La machine qui le construit a besoin de Linux sur amd64 ou arm64, de Docker et de la version du framework agentenv fixée par le guide.
-
-[Configurer les environnements d’applications de bureau](../desktop-build-computer.md)
-
-## Questions fréquentes
-
-<details>
-<summary><strong>Quels agents peuvent utiliser REA ?</strong></summary>
-
-Tout agent compatible avec les serveurs MCP locaux. Setup configure les [agents pris en charge](../getting-started/installation.md#supported-agents) ; les autres clients peuvent utiliser [l'enregistrement MCP manuel](../getting-started/installation.md#mcp-registry).
-
-</details>
-
-<details>
-<summary><strong>Ai-je besoin de Hopper, Ghidra, IDA ou Kuna ?</strong></summary>
-
-L'analyse native approfondie utilise l'un d'eux. L'inspection statique JavaScript et .NET fonctionne sans moteur d'analyse native. Setup peut installer Hopper après votre accord ; Ghidra, IDA et Kuna utilisent vos installations existantes. Consultez [la configuration des fournisseurs](../getting-started/installation.md#hopper).
-
-</details>
-
-<details>
-<summary><strong>Dois-je lancer Hopper au préalable ?</strong></summary>
-
-REA lance Hopper lorsqu'une opération en a besoin. Sous macOS, une boîte de dialogue de premier lancement peut vous demander de choisir le mode démo ou d'activer votre licence. Consultez [Démarrage et dépannage de Hopper](../getting-started/installation.md#launcher-paths-and-troubleshooting).
-
-</details>
-
-<details>
-<summary><strong>Que fait l'installation du skill depuis skills.sh ?</strong></summary>
-
-Le skill fournit des instructions d'investigation à votre agent. Utilisez `npx rea-agents setup` pour enregistrer le serveur MCP de REA et installer les instructions correspondantes, puis redémarrez votre agent. Consultez [l'installation du skill seul](../getting-started/installation.md#skill-only-installation).
-
-</details>
-
-<details>
-<summary><strong>Quel code REA renvoie-t-il ?</strong></summary>
-
-L'analyse native renvoie du pseudo-code et de l'assembleur. L'analyse JavaScript/Electron récupère les modules et leurs relations. Votre agent s'appuie sur ces résultats pour écrire et tester une implémentation ; les [études de cas](#études-de-cas) en donnent des exemples concrets.
-
-</details>
-
-<details>
-<summary><strong>REA envoie-t-il mon application en ligne ?</strong></summary>
-
-REA analyse les cibles localement. Votre agent reçoit les résultats des outils, et son fournisseur de modèle applique sa propre politique de données.
-
-</details>
-
-<details>
-<summary><strong>Que faire si je rencontre un bug ?</strong></summary>
-
-Commencez par mettre à jour ; une version récente l'a peut-être déjà corrigé.
-
-Pour une CLI installée avec `npm install --global` ou `bun add --global` :
-
-```bash
-rea update
-```
-
-Pour une configuration d'agent via `npx` :
-
-```bash
-npx rea-agents@latest setup
-```
-
-Si vous utilisez un agent, terminez l'[actualisation de la configuration](#mettre-à-jour-rea) et redémarrez-le. Relancez la même tâche. Si le problème persiste, [ouvrez une issue](https://github.com/morluto/rea/issues) en indiquant votre version de REA, le type de cible, les étapes pour reproduire le problème et la sortie d'erreur.
-
-</details>
+Vous vous demandez si vous avez besoin de Hopper, si votre application est
+envoyée quelque part, ou quoi faire en cas de problème ? La
+[FAQ](https://rea.tools/fr/faq/) a les réponses, et vous êtes toujours les
+bienvenus pour poser vos questions sur [Discord](https://discord.gg/GkcryMnJDM).
 
 ## Documentation
 
-Commencez par les [guides pas à pas](https://rea.tools/fr/guides/) du site web. Pour les options exactes, les prérequis et les contrats de résultats :
+Commencez par les [guides pas à pas](https://rea.tools/fr/guides/) du site web.
+Pour les options exactes, les prérequis et les contrats de résultats :
 
 - [Installation et configuration](../getting-started/installation.md) : enregistrement des agents, configuration des fournisseurs, mises à jour et désinstallation.
 - [Vérification et dépannage](../getting-started/installation.md#check-readiness-for-your-task) : diagnostiquer un agent ou un moteur d'analyse donné.
 - [CLI et Evidence](../getting-started/cli.md) : commandes, choix du fournisseur, snapshots, import/export et codes de sortie.
 - [Contrats MCP](../reference/mcp-contracts.md) et [prompts pour agents](../getting-started/mcp-prompts.md) : résultats des outils, sessions et investigations guidées.
-- [Catalogue des outils](../reference/mcp-contracts.md#generated-catalog) : inventaire des outils, fournisseurs et commandes CLI, généré lors du build.
-- [Feuille de route](../development/roadmap.md) : travaux prévus et suivi des capacités.
+- [Catalogue des outils](../reference/mcp-contracts.md#generated-catalog) : inventaire généré des outils, fournisseurs et commandes CLI.
 
 Signalez les vulnérabilités via [SECURITY.md](../../SECURITY.md).
 
-## Historique des étoiles
+## Communauté
 
-🎉 **400 000 étoiles GitHub — merci !**
+- **[Discord](https://discord.gg/GkcryMnJDM)** : posez vos questions et partagez ce que vous étudiez.
+- **[X (@reatools)](https://x.com/reatools)** : nouvelles versions et nouvelles études de cas.
+- **[Issues GitHub](https://github.com/morluto/rea/issues)** : signalez un bug ou demandez une fonctionnalité ou un format de fichier.
 
-Merci à toutes les personnes qui utilisent REA, signalent des bugs, proposent des fonctionnalités, testent les builds et contribuent des correctifs.
+## Contribuer
+
+Votre aide sur REA est la bienvenue ! [Ouvrez une issue](https://github.com/morluto/rea/issues)
+pour signaler un bug ou proposer une fonctionnalité, ou
+[envoyez une pull request](https://github.com/morluto/rea/pulls) pour améliorer
+le code ou la documentation. Consultez [CONTRIBUTING.md](../../CONTRIBUTING.md)
+pour l'environnement de développement et les vérifications, et le
+[guide des tests](../development/testing.md) pour les procédures de
+vérification.
+
+Merci à toutes les personnes qui utilisent REA, signalent des bugs, testent les
+builds et contribuent des correctifs.
+
+<a href="https://rea.tools/fr/contributors/">
+  <img src="../../website/public/contributors/avatars.png" alt="Personnes ayant contribué à REA" />
+</a>
 
 <a href="https://www.star-history.com/?repos=morluto%2Frea&amp;type=date">
   <picture>
@@ -376,32 +226,33 @@ Merci à toutes les personnes qui utilisent REA, signalent des bugs, proposent d
 
 ## Avertissement
 
-Consultez [DISCLAIMER.md](../../DISCLAIMER.md) pour les consignes d'utilisation responsable.
+Consultez [DISCLAIMER.md](../../DISCLAIMER.md) pour les consignes d'utilisation
+responsable.
 
-REA est destiné à la recherche, à l’éducation, à l’interopérabilité, à la préservation logicielle et à l’analyse de logiciels que vous possédez ou êtes autorisé à examiner, dans le respect de la loi.
+La position du projet sur l'utilisation illégale ou non autorisée couvre toutes
+les versions, tous les canaux de distribution et toutes les plateformes de REA ;
+chaque copie conserve les licences qui s'y appliquent.
 
-The project's position on illegal or unauthorized use covers all REA
-versions, distribution channels, and platforms; each copy retains its
-applicable licenses.
-
-## Contribuer
-
-Votre aide sur REA est la bienvenue ! [Ouvrez une issue](https://github.com/morluto/rea/issues) pour signaler un bug ou proposer une fonctionnalité, ou [envoyez une pull request](https://github.com/morluto/rea/pulls) pour améliorer le code ou la documentation.
-
-Consultez [CONTRIBUTING.md](../../CONTRIBUTING.md) pour l'environnement de développement et les vérifications, la page [tests](../development/testing.md) pour les procédures de vérification, et la [carte de l'architecture](../architecture/architecture.mermaid) pour la structure du projet.
+REA est destiné à la recherche, à l'éducation, à l'interopérabilité, à la
+préservation logicielle et à l'analyse de logiciels que vous possédez ou êtes
+autorisé à examiner, dans le respect de la loi.
 
 ## Licence
 
 [MIT](../../LICENSE)
 
-REA-authored code is licensed under MIT. Third-party material retains its own
-licenses and copyright notices; see [Third-party notices](../../THIRD_PARTY_NOTICES.md)
-for the dependency inventory, preserved license texts, and external-tool terms.
+Le code écrit pour REA est distribué sous licence MIT. Les éléments tiers
+conservent leurs propres licences et mentions de droits d'auteur ; consultez les
+[mentions relatives aux tiers](../../THIRD_PARTY_NOTICES.md) pour l'inventaire
+des dépendances, les textes de licence conservés et les conditions des outils
+externes.
 
-**You must legally obtain and be authorized to use commercial tools**, including
-IDA Pro / Hex-Rays decompilers, Hopper, and JEB, under their applicable licenses.
-REA grants no tool license, key, or activation entitlement. Trials and demos
-remain subject to vendor terms, including user, feature, automation, and output
-sharing restrictions. Cracked copies, stolen keys, unauthorized key sharing,
-and bypassing license restrictions are not authorized. This guidance does not
-amend MIT or third-party licenses.
+**Vous devez obtenir légalement les outils commerciaux et être autorisé à les
+utiliser**, notamment IDA Pro / les décompilateurs Hex-Rays, Hopper et JEB,
+conformément à leurs licences. REA n'accorde aucune licence, clé ni droit
+d'activation pour ces outils. Les versions d'essai et de démonstration restent
+soumises aux conditions de leurs éditeurs, y compris les restrictions portant
+sur les utilisateurs, les fonctionnalités, l'automatisation et le partage des
+résultats. Les copies piratées, les clés volées, le partage non autorisé de clés
+et le contournement des restrictions de licence ne sont pas autorisés. Ces
+consignes ne modifient ni la licence MIT ni les licences tierces.

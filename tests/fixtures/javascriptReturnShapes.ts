@@ -1,3 +1,4 @@
+import { javascriptDirectoryCliArguments } from "../support/cli/javascriptApplication.js";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -9,7 +10,7 @@ import { toolContract } from "../../src/contracts/toolContracts.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { projectedExportReturnShapesSchema } from "../../src/domain/javascript/javascriptExportShapeComparisonSchemas.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
-import { runFileCli, type TestCli } from "../support/cli/cliFixture.js";
+import type { TestCli } from "../support/cli/cliFixture.js";
 import { createMcpSchemaValidation } from "./mcpSchemaValidation.js";
 
 const exportedReturnFields = (value: unknown) => {
@@ -46,14 +47,8 @@ const analyzeReturnShapesThroughCli = async (
 ) => {
   const root = await createTestTempDirectory("rea-return-shapes-");
   await writeFile(join(root, fileName), source);
-  const cliResponse = await runFileCli(cli, {
-    arguments: [
-      "analyze-javascript-application",
-      root,
-      "--artifact-format",
-      "directory",
-      "--json",
-    ],
+  const cliResponse = await cli.run({
+    arguments: javascriptDirectoryCliArguments(root),
   });
   expect(cliResponse.exitCode).toBe(0);
   const contract = toolContract("analyze_javascript_application");
@@ -101,7 +96,7 @@ export const verifyJavaScriptReturnShapes = async (
     await client.connect(transport);
     const response = await client.callTool({
       name: "analyze_javascript_application",
-      arguments: { input_path: root, format: "directory" },
+      arguments: { detail: "complete", input_path: root, format: "directory" },
     });
     expect(response.isError).not.toBe(true);
     const evidence = contract.outputSchema.parse(response.structuredContent);

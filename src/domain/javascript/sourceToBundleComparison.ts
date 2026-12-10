@@ -1,9 +1,12 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { absenceClaimable } from "../comparisonSemantics.js";
+import { joinCoverageStatus } from "../coverage.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 
-import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js";
+import { applicationCoverageKnowledge } from "./javascriptApplicationEvidenceSchemas.js";
+import type { ApplicationGraphComparisonSource } from "./javascriptApplicationGraph.js";
 import type { HistoricalSourceGraph } from "../referenceSourceGraph.js";
 import {
   SOURCE_TO_BUNDLE_SIGNAL_WEIGHTS,
@@ -25,18 +28,14 @@ import {
 
 interface SourceToBundleComparisonInput {
   readonly reference: HistoricalSourceGraph;
-  readonly application: {
-    readonly evidenceId: string;
-    readonly rootArtifactSha256: string;
-    readonly graph: JavaScriptApplicationGraph;
-  };
+  readonly application: ApplicationGraphComparisonSource;
 }
 
 interface ClassifiedMapping {
   readonly status: SourceToBundleComparisonItem["status"];
   readonly confidence: SourceToBundleComparisonItem["confidence"];
   readonly currentNodeIds: string[];
-  readonly limitations: string[];
+  readonly limitation: string;
 }
 
 interface ComparisonProjection {
@@ -44,7 +43,6 @@ interface ComparisonProjection {
   readonly currentNodes: ReturnType<typeof sourceBearingNodes>;
   readonly index: SourceToBundleCandidateIndex;
   readonly absenceComplete: boolean;
-  readonly factors: CoverageFactors;
 }
 
 interface MappingProjection {
@@ -58,14 +56,12 @@ export const compareSourceToBundle = (
 ): SourceToBundleComparisonResult => {
   const projection = projectComparison(input);
   const mappings = compareMappings(input, projection);
-  const factors = {
-    ...projection.factors,
-  };
   const mappedCurrentIds = new Set(
     mappings.items.flatMap(({ current_node_ids: nodeIds, candidates }) => [
       ...nodeIds,
       ...candidates
         .filter((candidate) => nodeIds.includes(candidate.current_node_id))
+        // optional-fact-default: omitted without occurrence provenance, when the only represented node is the candidate's own, already in nodeIds.
         .flatMap((candidate) => candidate.representation_node_ids ?? []),
     ]),
   );
@@ -86,9 +82,9 @@ export const compareSourceToBundle = (
     summary: comparisonSummary(mappings.items),
     items: mappings.items,
     unmapped_current_node_ids: unmappedCurrentNodeIds,
-    coverage: comparisonCoverage(projection, mappings, factors),
+    coverage: comparisonCoverage(projection, mappings, input),
     evidence_links: [input.application.evidenceId],
-    limitations: comparisonLimitations(factors),
+    limitations: comparisonLimitations(input),
   };
   return sourceToBundleComparisonResultSchema.parse({
     ...semanticResult,
@@ -99,10 +95,8 @@ export const compareSourceToBundle = (
 const projectComparison = (
   input: SourceToBundleComparisonInput,
 ): ComparisonProjection => {
-  const allSources = historicalSourceFiles(input.reference);
-  const allCurrentNodes = sourceBearingNodes(input.application.graph.nodes);
-  const sources = allSources;
-  const currentNodes = allCurrentNodes;
+  const sources = historicalSourceFiles(input.reference);
+  const currentNodes = sourceBearingNodes(input.application.graph.nodes);
   const index = buildSourceToBundleCandidateIndex(currentNodes);
   return {
     sources,
@@ -111,9 +105,6 @@ const projectComparison = (
     absenceComplete:
       input.reference.inventory_state === "complete" &&
       absenceClaimable(input.application.graph.coverage),
-    factors: {
-      input,
-    },
   };
 };
 
@@ -151,7 +142,7 @@ const compareMappings = (
       candidates: scored,
       limitations: uniqueSorted([
         ...source.limitations,
-        ...classification.limitations,
+        classification.limitation,
       ]),
     };
     provisionalItems.push({
@@ -168,11 +159,11 @@ const compareMappings = (
 const comparisonCoverage = (
   projection: ComparisonProjection,
   mappings: MappingProjection,
-  factors: CoverageFactors,
+  input: SourceToBundleComparisonInput,
 ): SourceToBundleComparisonResult["coverage"] => ({
-  status: coverageStatus(factors),
-  reference_inventory_state: factors.input.reference.inventory_state,
-  application_graph_status: factors.input.application.graph.coverage.status,
+  status: coverageStatus(input),
+  reference_inventory_state: input.reference.inventory_state,
+  application_graph_status: input.application.graph.coverage.status,
   retained_source_files: projection.sources.length,
   retained_application_nodes: projection.currentNodes.length,
   candidate_evaluations: mappings.candidateEvaluations,
@@ -200,9 +191,8 @@ const classifyMapping = (
       status: "unchanged",
       confidence: "exact",
       currentNodeIds: [exact[0]?.current_node_id ?? ""].filter(Boolean),
-      limitations: [
+      limitation:
         "Exact byte identity does not establish equivalent load context or runtime behavior.",
-      ],
     };
   if (exact.length > 1)
     return {
@@ -211,9 +201,8 @@ const classifyMapping = (
       currentNodeIds: uniqueSorted(
         exact.map(({ current_node_id: nodeId }) => nodeId),
       ),
-      limitations: [
+      limitation:
         "The same historical source digest occurs in multiple current source occurrences.",
-      ],
     };
   const pathCandidates = candidates.filter((candidate) =>
     candidate.signals.some(({ kind }) =>
@@ -236,18 +225,16 @@ const classifyMapping = (
         status: "modified",
         confidence: candidate.confidence === "high" ? "high" : "medium",
         currentNodeIds: [candidate.current_node_id],
-        limitations: [
+        limitation:
           "Location evidence links the source to the current node, but their source digests differ.",
-        ],
       };
     return {
       status: "unknown",
       confidence: "unknown",
       currentNodeIds:
         candidate === undefined ? [] : [candidate.current_node_id],
-      limitations: [
+      limitation:
         "Location evidence links the source to the current node, but comparable source digests are unavailable.",
-      ],
     };
   }
   if (topPathCandidates.length > 1)
@@ -257,39 +244,34 @@ const classifyMapping = (
       currentNodeIds: uniqueSorted(
         topPathCandidates.map(({ current_node_id: nodeId }) => nodeId),
       ),
-      limitations: [
+      limitation:
         "Multiple equally scored current source occurrences retain the historical source path; this is a static split inference, not runtime proof.",
-      ],
     };
   if (candidates.length > 0)
     return {
       status: "unknown",
       confidence: "unknown",
       currentNodeIds: [],
-      limitations: [
-        candidates.some((candidate) =>
-          hasSignal(candidate, "unicode-equivalent-path"),
-        )
-          ? "Unicode-equivalent paths are inferred candidates only; filesystem paths with distinct Unicode spellings may identify different files, so no mapping was forced."
-          : "Only weak basename or extension signals were available; no mapping was forced.",
-      ],
+      limitation: candidates.some((candidate) =>
+        hasSignal(candidate, "unicode-equivalent-path"),
+      )
+        ? "Unicode-equivalent paths are inferred candidates only; filesystem paths with distinct Unicode spellings may identify different files, so no mapping was forced."
+        : "Only weak basename or extension signals were available; no mapping was forced.",
     };
   return absenceComplete
     ? {
         status: "removed",
         confidence: "high",
         currentNodeIds: [],
-        limitations: [
+        limitation:
           "No retained current node matched exact digest or path signals within complete static inventories.",
-        ],
       }
     : {
         status: "unknown",
         confidence: "unknown",
         currentNodeIds: [],
-        limitations: [
+        limitation:
           "No candidate was observed, but incomplete input or graph coverage prevents a removal claim.",
-        ],
       };
 };
 
@@ -297,7 +279,7 @@ const markMergedMappings = (
   input: SourceToBundleComparisonInput,
   items: readonly SourceToBundleComparisonItem[],
 ): SourceToBundleComparisonItem[] => {
-  const sourcesByNode = new Map<string, SourceToBundleComparisonItem[]>();
+  const sourcesByNode = new Map<string, string[]>();
   for (const item of items) {
     if (item.status !== "unchanged" || item.current_node_ids.length !== 1)
       continue;
@@ -307,12 +289,10 @@ const markMergedMappings = (
     );
     if (candidate === undefined) continue;
     const key = sourceToBundleCandidateIdentity(candidate);
-    sourcesByNode.set(key, [...(sourcesByNode.get(key) ?? []), item]);
+    appendToMapList(sourcesByNode, key, item.source_path);
   }
   const mergedSources = new Set(
-    [...sourcesByNode.values()]
-      .filter((group) => group.length > 1)
-      .flatMap((group) => group.map(({ source_path: path }) => path)),
+    [...sourcesByNode.values()].filter((group) => group.length > 1).flat(),
   );
   return items.map((item) => {
     if (!mergedSources.has(item.source_path)) return item;
@@ -346,48 +326,47 @@ const mappingId = (
 
 const comparisonSummary = (
   items: readonly SourceToBundleComparisonItem[],
-): SourceToBundleComparisonResult["summary"] => ({
-  unchanged: countStatus(items, "unchanged"),
-  modified: countStatus(items, "modified"),
-  removed: countStatus(items, "removed"),
-  split: countStatus(items, "split"),
-  merged: countStatus(items, "merged"),
-  duplicated: countStatus(items, "duplicated"),
-  unknown: countStatus(items, "unknown"),
-});
-
-const countStatus = (
-  items: readonly SourceToBundleComparisonItem[],
-  status: SourceToBundleComparisonItem["status"],
-): number => items.filter((item) => item.status === status).length;
-
-interface CoverageFactors {
-  readonly input: SourceToBundleComparisonInput;
-}
-
-const coverageStatus = (
-  factors: CoverageFactors,
-): SourceToBundleComparisonResult["coverage"]["status"] => {
-  return factors.input.reference.inventory_state === "complete" &&
-    factors.input.application.graph.coverage.status === "complete"
-    ? "complete-within-inputs"
-    : "partial";
+): SourceToBundleComparisonResult["summary"] => {
+  const summary = {
+    unchanged: 0,
+    modified: 0,
+    removed: 0,
+    split: 0,
+    merged: 0,
+    duplicated: 0,
+    unknown: 0,
+  };
+  for (const { status } of items) summary[status] += 1;
+  return summary;
 };
 
-const comparisonLimitations = (factors: CoverageFactors): string[] =>
+/** Unknown or unavailable input coverage keeps the comparison unknown. */
+const coverageStatus = (
+  input: SourceToBundleComparisonInput,
+): SourceToBundleComparisonResult["coverage"]["status"] => {
+  const graph = applicationCoverageKnowledge(
+    input.application.graph.coverage.status,
+  );
+  const status = joinCoverageStatus([input.reference.inventory_state, graph]);
+  return status === "complete" ? "complete-within-inputs" : status;
+};
+
+const comparisonLimitations = (
+  input: SourceToBundleComparisonInput,
+): string[] =>
   uniqueSorted([
     "Static digest and location signals do not establish runtime behavior, semantic equivalence, or absence of dynamically generated modules.",
-    ...factors.input.reference.limitations,
-    ...factors.input.application.graph.limitations,
-    ...(factors.input.reference.inventory_state === "complete"
+    ...input.reference.limitations,
+    ...input.application.graph.limitations,
+    ...(input.reference.inventory_state === "complete"
       ? []
       : [
-          `Historical source inventory is ${factors.input.reference.inventory_state}; unmatched files remain unknown.`,
+          `Historical source inventory is ${input.reference.inventory_state}; unmatched files remain unknown.`,
         ]),
-    ...(factors.input.application.graph.coverage.status === "complete"
+    ...(input.application.graph.coverage.status === "complete"
       ? []
       : [
-          `Application graph coverage is ${factors.input.application.graph.coverage.status}; unmatched files remain unknown.`,
+          `Application graph coverage is ${input.application.graph.coverage.status}; unmatched files remain unknown.`,
         ]),
   ]);
 

@@ -1,11 +1,16 @@
+import { managedModuleRow } from "./managedModuleIdentity.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
+import { CoverageAccumulator } from "../coverageAccumulator.js";
 import type { Evidence } from "../evidence.js";
 import { machoRuntimeSymbolName } from "../native/machoSymbolName.js";
 import type {
   ManagedNativeObservationFacts,
   ManagedNativePlatform,
 } from "./managedNativeVerificationSource.js";
-import type { ManagedNativeBoundaryInspection } from "./managedArtifact.js";
+import {
+  managedInspectionCoverage,
+  type ManagedNativeBoundaryInspection,
+} from "./managedArtifact.js";
 import type {
   ManagedNativeVerificationResult,
   NativeSymbol,
@@ -13,9 +18,6 @@ import type {
 } from "./managedNativeVerificationSchemas.js";
 
 type PinvokeImport = ManagedNativeBoundaryInspection["pinvoke_imports"][number];
-type VerifiedPinvoke = {
-  readonly verification: PinvokeVerification;
-};
 
 export const collectNativeSymbols = (
   observations: readonly ManagedNativeObservationFacts[],
@@ -45,7 +47,7 @@ export const collectNativeSymbols = (
       unsupported += 1;
     } else {
       accepted += 1;
-      symbols.push(...observation.symbols);
+      for (const symbol of observation.symbols) symbols.push(symbol);
       if (observation.exportCoverage !== undefined) {
         if (!observation.exportCoverage.exhaustive) partialExports = true;
         for (const limitation of observation.exportCoverage.limitations)
@@ -160,41 +162,28 @@ const moduleValueCompatibility = (
   observed: string,
   platform: ManagedNativePlatform,
 ): ModuleCompatibility => {
-  const exactCandidates = moduleCandidates(expected, platform);
-  const expectedIsAbsolutePath = isAbsoluteModulePath(expected, platform);
-  if (expectedIsAbsolutePath) {
-    const observedIsAbsolutePath = isAbsoluteModulePath(observed, platform);
-    if (!observedIsAbsolutePath) {
-      const hasMatchingFilename = exactCandidates.some(
-        (candidate) =>
-          moduleFilename(candidate, platform !== "pe", platform) ===
-          moduleFilename(observed, platform !== "pe", platform),
-      );
-      return hasMatchingFilename ? "unknown" : "mismatch";
-    }
-    const fold = platform === "pe";
-    const normalize = (path: string) =>
-      fold ? path.replaceAll("\\", "/").toLowerCase() : path;
-    return exactCandidates.some(
-      (candidate) => normalize(candidate) === normalize(observed),
-    )
-      ? "match"
-      : platform !== "pe" &&
-          platform !== "elf" &&
-          exactCandidates.some(
-            (candidate) =>
-              normalize(candidate).toLowerCase() ===
-              normalize(observed).toLowerCase(),
-          )
+  const normalizePath = (path: string) =>
+    platform === "pe" ? path.replaceAll("\\", "/").toLowerCase() : path;
+  if (isAbsoluteModulePath(expected, platform)) {
+    if (!isAbsoluteModulePath(observed, platform)) {
+      const caseSensitive = platform !== "pe";
+      return moduleFilename(expected, caseSensitive, platform) ===
+        moduleFilename(observed, caseSensitive, platform)
         ? "unknown"
         : "mismatch";
+    }
+    if (normalizePath(expected) === normalizePath(observed)) return "match";
+    return platform !== "pe" &&
+      platform !== "elf" &&
+      expected.toLowerCase() === observed.toLowerCase()
+      ? "unknown"
+      : "mismatch";
   }
+  const exactCandidates = moduleCandidates(expected, platform);
   if (hasModulePathSeparator(expected, platform)) {
     const isObservedAbsolute = isAbsoluteModulePath(observed, platform);
     if (!isObservedAbsolute && exactCandidates.includes(observed))
       return "match";
-    const normalizePath = (path: string) =>
-      platform === "pe" ? path.replaceAll("\\", "/").toLowerCase() : path;
     if (
       !isObservedAbsolute &&
       platform === "pe" &&
@@ -309,10 +298,6 @@ type PinvokeMatch<
   ? Pick<Verification, PinvokeMatchField>
   : never;
 
-interface PinvokeCandidateMatch {
-  readonly match: PinvokeMatch;
-}
-
 const pinvokeCandidates = (
   managed: PinvokeImport,
   symbols: readonly NativeSymbol[],
@@ -336,7 +321,7 @@ const matchPinvoke = (
   symbols: readonly NativeSymbol[],
   supportedNativeEvidence: number,
   modulePlatformsByEvidenceId: ReadonlyMap<string, ManagedNativePlatform>,
-): PinvokeCandidateMatch => {
+): PinvokeMatch => {
   const allCandidates = pinvokeCandidates(
     managed,
     symbols,
@@ -345,54 +330,49 @@ const matchPinvoke = (
   const [first, ...remaining] = allCandidates;
   if (first === undefined)
     return {
-      match: {
-        status: "unresolved",
-        basis:
-          supportedNativeEvidence > 0
-            ? "no-native-candidate"
-            : "unsupported-native-evidence",
-        confidence: "unknown",
-        matched_native: null,
-        candidates: [],
-      },
+      status: "unresolved",
+      basis:
+        supportedNativeEvidence > 0
+          ? "no-native-candidate"
+          : "unsupported-native-evidence",
+      confidence: "unknown",
+      matched_native: null,
+      candidates: [],
     };
 
   const candidates: [NativeSymbol, ...NativeSymbol[]] = [first, ...remaining];
-  const moduleRelation = (symbol: NativeSymbol) =>
-    moduleCompatibility(
+  let exact: NativeSymbol | undefined;
+  let exactUnknownModule: NativeSymbol | undefined;
+  let firstUnknownModule: NativeSymbol | undefined;
+  let decorated: NativeSymbol | undefined;
+  for (const symbol of candidates) {
+    const relation = moduleCompatibility(
       managed.import_scope_name,
       symbol,
       modulePlatformsByEvidenceId.get(symbol.evidence_id) ?? null,
     );
-  const exact = candidates.find(
-    (symbol) =>
-      managed.import_name === lookupSymbolName(symbol) &&
-      moduleRelation(symbol) === "match",
-  );
-  const exactUnknownModule = candidates.find(
-    (symbol) =>
-      managed.import_name === lookupSymbolName(symbol) &&
-      moduleRelation(symbol) === "unknown",
-  );
-  const unknownModule =
-    exactUnknownModule ??
-    candidates.find((symbol) => moduleRelation(symbol) === "unknown");
-  const decorated = candidates.find(
-    (symbol) => moduleRelation(symbol) === "match",
-  );
+    const isExactName = managed.import_name === lookupSymbolName(symbol);
+    if (relation === "match") {
+      if (isExactName && exact === undefined) exact = symbol;
+      if (decorated === undefined) decorated = symbol;
+    } else if (relation === "unknown") {
+      if (isExactName && exactUnknownModule === undefined)
+        exactUnknownModule = symbol;
+      if (firstUnknownModule === undefined) firstUnknownModule = symbol;
+    }
+  }
+  const unknownModule = exactUnknownModule ?? firstUnknownModule;
   const selected = exact ?? decorated ?? first;
   if (exact !== undefined)
     return {
-      match: {
-        status: "verified",
-        basis:
-          selected.source === "macho-export"
-            ? "exact-export-name"
-            : "exact-function-name",
-        confidence: "observed",
-        matched_native: selected,
-        candidates,
-      },
+      status: "verified",
+      basis:
+        selected.source === "macho-export"
+          ? "exact-export-name"
+          : "exact-function-name",
+      confidence: "observed",
+      matched_native: selected,
+      candidates,
     };
   // Preserve an exact-name candidate's uncertainty, but an unrelated unknown
   // module must not displace an observed module match for a decorated name.
@@ -401,32 +381,26 @@ const matchPinvoke = (
     (exactUnknownModule !== undefined || decorated === undefined)
   )
     return {
-      match: {
-        status: "unresolved",
-        basis: "module-identity-unknown",
-        confidence: "unknown",
-        matched_native: unknownModule,
-        candidates,
-      },
+      status: "unresolved",
+      basis: "module-identity-unknown",
+      confidence: "unknown",
+      matched_native: unknownModule,
+      candidates,
     };
   if (decorated !== undefined)
     return {
-      match: {
-        basis: "decorated-name-candidate",
-        status: "inferred",
-        confidence: "inferred",
-        matched_native: selected,
-        candidates,
-      },
-    };
-  return {
-    match: {
-      status: "contradicted",
-      basis: "module-mismatch",
-      confidence: "unknown",
+      basis: "decorated-name-candidate",
+      status: "inferred",
+      confidence: "inferred",
       matched_native: selected,
       candidates,
-    },
+    };
+  return {
+    status: "contradicted",
+    basis: "module-mismatch",
+    confidence: "unknown",
+    matched_native: selected,
+    candidates,
   };
 };
 
@@ -481,7 +455,7 @@ export const verifyPinvoke = ({
   item,
   managedEvidenceId,
   native,
-}: VerifyPinvokeContext): VerifiedPinvoke => {
+}: VerifyPinvokeContext): PinvokeVerification => {
   const managed = {
     token: item.token,
     member_token: item.member_token,
@@ -499,7 +473,7 @@ export const verifyPinvoke = ({
     native.accepted,
     native.modulePlatformsByEvidenceId,
   );
-  const limitations = pinvokeLimitations(selection.match, item);
+  const limitations = pinvokeLimitations(selection, item);
   const context: PinvokeVerificationContext = {
     item_id: `mnv_pinvoke_${digestCanonicalValue(
       {
@@ -507,20 +481,18 @@ export const verifyPinvoke = ({
         token: item.token,
         importName: item.import_name,
         importScope: item.import_scope_name,
-        candidates: selection.match.candidates,
+        candidates: selection.candidates,
       },
       "Managed/native verification",
     )}`,
     managed,
     evidence_links: [
       managedEvidenceId,
-      ...new Set(selection.match.candidates.map(({ evidence_id: id }) => id)),
+      ...new Set(selection.candidates.map(({ evidence_id: id }) => id)),
     ],
     limitations,
   };
-  return {
-    verification: { ...context, ...selection.match },
-  };
+  return { ...context, ...selection };
 };
 
 const countStatuses = (
@@ -566,13 +538,19 @@ export const buildVerificationResult = ({
     ({ boundary_kind: kind }) =>
       kind !== "pinvoke" && kind !== "runtime-provided",
   ).length;
+  // An unavailable boundary inspection read no P/Invoke declarations, so the
+  // verification cannot tell what it would cover: unknown wins beside the
+  // known gaps of skipped native Evidence or non-exhaustive exports.
+  const coverageAcc = new CoverageAccumulator()
+    .merge(managedInspectionCoverage(managed.coverage.state))
+    .recordComplete();
+  if (native.unsupported !== 0)
+    coverageAcc.recordOmission("unsupported native observations were skipped");
+  if (native.partialExports)
+    coverageAcc.recordOmission("native exports are partial");
+  const status = coverageAcc.finalize().status;
   const coverage: ManagedNativeVerificationResult["coverage"] = {
-    status:
-      managed.coverage.state === "complete" &&
-      native.unsupported === 0 &&
-      !native.partialExports
-        ? "complete-within-inputs"
-        : "partial",
+    status: status === "complete" ? "complete-within-inputs" : status,
   };
   return {
     algorithm: {
@@ -584,7 +562,7 @@ export const buildVerificationResult = ({
       evidence_id: managedEvidence.evidence_id,
       artifact_sha256: managed.artifact.sha256,
       artifact_path: managed.artifact.path,
-      mvid: managed.module?.mvid ?? null,
+      mvid: managedModuleRow(managed)?.mvid ?? null,
       metadata_status: managed.metadata.status,
       pinvoke_imports_total: managed.pinvoke_imports.length,
       native_implementations_total: managed.native_implementations.length,

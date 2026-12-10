@@ -4,6 +4,7 @@ import type { Node } from "@xmldom/xmldom";
 import { readXmlPlistSource } from "./propertyListXmlSource.js";
 
 import { createPlistNumberCollector } from "./apple/plistNumbers.js";
+import { createPlistDuplicateKeyCollector } from "./apple/plistDuplicateKeys.js";
 import { UnknownPlistScalar } from "./apple/unknownPlistScalar.js";
 import { MAX_PLIST_DEPTH } from "./apple/plistValue.js";
 import {
@@ -23,6 +24,7 @@ export const decodeXmlPropertyList = (
   if (root?.nodeName !== "plist")
     throw new TypeError("malformed document. First element should be <plist>");
   const numbers = createPlistNumberCollector();
+  const duplicates = createPlistDuplicateKeyCollector();
   const textNode = (node: Node) => node.nodeType === node.TEXT_NODE;
   const characterNode = (node: Node) =>
     textNode(node) || node.nodeType === node.CDATA_SECTION_NODE;
@@ -92,6 +94,7 @@ export const decodeXmlPropertyList = (
         }
         if (key !== undefined)
           throw new TypeError("Missing value for key while parsing <dict/>");
+        duplicates.dictionary(entries.map(([name]) => name));
         // Dictionary names are data, including __proto__.
         const value = Object.fromEntries(entries);
         // XML archives use Foundation's CF$UID convention; a UID key is data.
@@ -114,57 +117,38 @@ export const decodeXmlPropertyList = (
       }
       case "string":
         return content(node, characterNode);
-      case "integer": {
+      case "integer":
+      case "real":
+      case "date": {
+        const kind = node.nodeName;
         const raw = source.scalarLiteral(node);
         if (!raw.ok) throw raw.error;
-        const unsupportedMarkup = hasUnsupportedMarkup(node, textNode);
-        const exact = !unsupportedMarkup
-          ? parseXmlPlistIntegerLiteral(raw.value)
-          : undefined;
-        if (exact === undefined)
-          return new UnknownPlistScalar(
-            "integer",
-            raw.value,
-            unsupportedMarkup ? "unsupported-markup" : "invalid-literal",
-          );
-        numbers.integer(exact);
-        const decoded = Number(exact);
-        // Arbitrary-precision integers are a REA extension to CF's range.
-        return Number.isFinite(decoded) ? decoded : exact;
-      }
-      case "real": {
-        const raw = source.scalarLiteral(node);
-        if (!raw.ok) throw raw.error;
-        if (hasUnsupportedMarkup(node, characterNode))
-          return new UnknownPlistScalar(
-            "real",
-            raw.value,
-            "unsupported-markup",
-          );
-        const value = parseXmlPlistRealLiteral(raw.value);
-        if (!value.ok)
-          return new UnknownPlistScalar("real", raw.value, value.error);
-        numbers.real(value.value);
-        return value.value;
+        if (
+          hasUnsupportedMarkup(node, kind === "real" ? characterNode : textNode)
+        )
+          return new UnknownPlistScalar(kind, raw.value, "unsupported-markup");
+        if (kind === "integer") {
+          const exact = parseXmlPlistIntegerLiteral(raw.value);
+          if (exact === undefined)
+            return new UnknownPlistScalar(kind, raw.value, "invalid-literal");
+          numbers.integer(exact);
+          const decoded = Number(exact);
+          // Arbitrary-precision integers are a REA extension to CF's range.
+          return Number.isFinite(decoded) ? decoded : exact;
+        }
+        const parsed =
+          kind === "real"
+            ? parseXmlPlistRealLiteral(raw.value)
+            : decodeXmlPlistDateLiteral(raw.value);
+        if (!parsed.ok)
+          return new UnknownPlistScalar(kind, raw.value, parsed.error);
+        if (typeof parsed.value === "number") numbers.real(parsed.value);
+        return parsed.value;
       }
       case "data": {
         const value = source.dataValue(node);
         if (!value.ok) throw value.error;
         return value.value;
-      }
-      case "date": {
-        const raw = source.scalarLiteral(node);
-        if (!raw.ok) throw raw.error;
-        if (hasUnsupportedMarkup(node, textNode))
-          return new UnknownPlistScalar(
-            "date",
-            raw.value,
-            "unsupported-markup",
-          );
-        const date = decodeXmlPlistDateLiteral(raw.value);
-        return date.ok
-          ? date.value
-          : new UnknownPlistScalar("date", raw.value, date.error);
       }
       case "null":
         return null;
@@ -190,5 +174,6 @@ export const decodeXmlPropertyList = (
   return {
     value: values.length === 1 ? values[0] : values,
     numberLiterals: numbers.result(),
+    duplicateKeys: duplicates.result(),
   };
 };

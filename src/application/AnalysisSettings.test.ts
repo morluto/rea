@@ -1,11 +1,21 @@
 import { expect, it } from "vitest";
 import { AnalysisSettings } from "./AnalysisSettings.js";
+import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import {
+  DEFAULT_ASAR_MAX_HEADER_BYTES,
+  DEFAULT_ASAR_MAX_LISTING_BYTES,
+  DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
+  DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
+  DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION,
+  DEFAULT_GHIDRA_VALUE_FLOW_MAX_OPERATIONS,
+  DEFAULT_REGEX_MATCHING_DEADLINE_MS,
+} from "../domain/analysisResourceLimits.js";
 import {
   applyWindowsChangeTimeSnapshot,
   resolveWindowsChangeTimeSettle,
 } from "../config/windowsChangeTimeSettle.js";
-import { pwntoolsInputBytes } from "../native/pwntools/PwntoolsInputLimit.js";
+import { pwntoolsInputBytes } from "../config/pwntoolsInputLimit.js";
 import { resolveCaptureDecoderHeap } from "../config/captureDecoderHeap.js";
 import { resolveRegexMatchingDeadline } from "../config/regexMatchingDeadline.js";
 import { resolveRegexWorkerHeapRequest } from "../config/regexWorkerHeapRequest.js";
@@ -16,6 +26,16 @@ import {
   runtimeCaptureDecoderHeap,
 } from "../config/runtimeAnalysisSettings.js";
 import { parseConfig } from "../config/parseConfig.js";
+
+/** The settings an inspection selects, failing the test on a refusal. */
+const inspected = (
+  store: AnalysisSettings,
+  input?: Parameters<AnalysisSettings["inspect"]>[0],
+) => {
+  const result = store.inspect(input);
+  if (!result.ok) throw result.error;
+  return result.value;
+};
 
 it.each([
   ["inspect_native_api", [64, 7]],
@@ -28,23 +48,22 @@ it.each([
       REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB: "64",
     });
     expect(
-      store
-        .inspect({
-          provider: "ghidra",
-          operation,
-          settings: [
-            "ghidra.decompile_max_payload_mib",
-            "ghidra.decompile_timeout_seconds",
-          ],
-        })
-        .settings.map(({ value }) => value),
+      inspected(store, {
+        provider: "ghidra",
+        operation,
+        settings: [
+          "ghidra.decompile_max_payload_mib",
+          "ghidra.decompile_timeout_seconds",
+        ],
+      }).settings.map(({ value }) => value),
     ).toEqual(values);
   },
 );
 
 it("updates atomically, restores launch values, and refuses stale or invalid writes", () => {
   const store = new AnalysisSettings({ REA_ASAR_MAX_HEADER_BYTES: "20000000" });
-  const inspect = () => store.inspect({ settings: ["asar.max_header_bytes"] });
+  const inspect = () =>
+    inspected(store, { settings: ["asar.max_header_bytes"] });
   expect(inspect().settings[0]).toMatchObject({
     value: 20000000,
     source: "setting",
@@ -95,7 +114,23 @@ it("updates atomically, restores launch values, and refuses stale or invalid wri
     ok: true,
     value: { revision: 2, settings: [{ value: 20000000, source: "setting" }] },
   });
-  expect(new AnalysisSettings({}).inspect().revision).toBe(0);
+  expect(inspected(new AnalysisSettings({})).revision).toBe(0);
+});
+
+it("refuses an unknown operation while keeping known tools with no settings", () => {
+  const store = new AnalysisSettings({});
+  const refused = store.inspect({ operation: "nonexistent" });
+  if (refused.ok) throw new Error("Expected an unknown operation refusal");
+  expect(refused.error).toBeInstanceOf(AnalysisInputError);
+  expect(refused.error.issues).toEqual([
+    expect.objectContaining({ path: ["operation"], reason: "invalid_value" }),
+  ]);
+  expect(
+    inspected(store, { operation: "trace_native_ui_action" }).settings,
+  ).toEqual([]);
+  expect(
+    inspected(store, { operation: "inventory_artifact" }).settings.length,
+  ).toBeGreaterThan(0);
 });
 
 it("keeps accepted operations and their typed provider views stable across concurrent updates", async () => {
@@ -110,13 +145,21 @@ it("keeps accepted operations and their typed provider views stable across concu
   });
   const pending = store.run(async () => {
     await barrier;
-    expect(asar.maximumBytes).toBe(16777216);
-    expect(asar.listing?.maximumBytes).toBe(67108864);
-    expect(live.ghidraValueFlowMaxOperations).toBe(3000);
-    expect(live.ghidraValueFlowMaxInputsPerOperation).toBe(64);
-    expect(live.ghidraValueFlowMaxEdges).toBe(12000);
-    expect(live.ghidraStartupTimeoutMs).toBe(330000);
-    expect(live.regexMatchingDeadline.deadlineMs).toBe(5000);
+    expect(asar.maximumBytes).toBe(DEFAULT_ASAR_MAX_HEADER_BYTES);
+    expect(asar.listing?.maximumBytes).toBe(DEFAULT_ASAR_MAX_LISTING_BYTES);
+    expect(live.ghidraValueFlowMaxOperations).toBe(
+      DEFAULT_GHIDRA_VALUE_FLOW_MAX_OPERATIONS,
+    );
+    expect(live.ghidraValueFlowMaxInputsPerOperation).toBe(
+      DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION,
+    );
+    expect(live.ghidraValueFlowMaxEdges).toBe(
+      DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
+    );
+    expect(live.ghidraStartupTimeoutMs).toBe(DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS);
+    expect(live.regexMatchingDeadline.deadlineMs).toBe(
+      DEFAULT_REGEX_MATCHING_DEADLINE_MS,
+    );
     expect(store.read().revision).toBe(0);
   });
   try {
@@ -156,6 +199,72 @@ it("keeps accepted operations and their typed provider views stable across concu
   });
 });
 
+it("lists artifact.member_count for the ZIP consumers outside artifact inventory", () => {
+  const store = new AnalysisSettings({});
+  for (const scope of [
+    { provider: "flutter", operation: "identify_flutter_build" },
+    { provider: "flutter", operation: "inspect_dart_aot" },
+    { provider: "rea-playwright-trace", operation: "inspect_playwright_trace" },
+    {
+      provider: "web-network-capture",
+      operation: "inspect_web_network_capture",
+    },
+    { provider: "jadx", operation: "inspect_android_jni_bindings" },
+  ] as const)
+    expect(
+      inspected(store, scope).settings.map(({ setting }) => setting),
+    ).toContain("artifact.member_count");
+});
+
+it("lists zstd.max_frames for every operation that enforces the cap", () => {
+  const store = new AnalysisSettings({});
+  for (const operation of [
+    "inspect_artifact",
+    "extract_artifact",
+    "inspect_gpu_code_objects",
+    "inspect_dwarf_units",
+    "identify_native_toolchain",
+    "inspect_elf_notes",
+    "inspect_binary_hardening",
+    "inspect_elf_unwind_ranges",
+    "inspect_native_exports",
+    "inspect_native_initializers",
+    "inspect_kernel_module",
+    "inspect_elf_debug_link",
+    "inspect_go_binary",
+    "inspect_rust_binary",
+    "inspect_il2cpp_metadata",
+    "inspect_android_jni_bindings",
+  ])
+    expect(
+      inspected(store, { operation }).settings.map(({ setting }) => setting),
+    ).toContain("zstd.max_frames");
+  for (const provider of [
+    "gpu-code-objects",
+    "rea-dwarf-units",
+    "rea-native-toolchain",
+    "rea-elf-notes",
+    "rea-binary-hardening",
+    "rea-elf-unwind-ranges",
+    "rea-native-exports",
+    "rea-native-initializers",
+    "rea-kernel-module",
+    "rea-elf-debug-link",
+    "go-build-info",
+    "rust-auditable",
+    "il2cpp-metadata",
+    "jadx",
+  ])
+    expect(
+      inspected(store, { provider }).settings.map(({ setting }) => setting),
+    ).toContain("zstd.max_frames");
+  expect(
+    inspected(store, { operation: "inspect_binary_layout" }).settings.map(
+      ({ setting }) => setting,
+    ),
+  ).not.toContain("zstd.max_frames");
+});
+
 it("exposes shared provider controls and preserves the explicit unbounded decompile value", () => {
   const environment = {
     REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS: "7",
@@ -164,9 +273,9 @@ it("exposes shared provider controls and preserves the explicit unbounded decomp
   const store = new AnalysisSettings(environment);
   for (const provider of ["ghidra", "hopper"] as const)
     expect(
-      store
-        .inspect({ provider, operation: "open_binary" })
-        .settings.map(({ setting }) => setting),
+      inspected(store, { provider, operation: "open_binary" }).settings.map(
+        ({ setting }) => setting,
+      ),
     ).toEqual(
       expect.arrayContaining([
         `${provider}.startup_timeout_ms`,
@@ -178,26 +287,33 @@ it("exposes shared provider controls and preserves the explicit unbounded decomp
   const config = runtimeAnalysisConfig(parsed.value, store.read);
   expect(config.ghidraDecompileMaxPayloadMiB).toBe(64);
   expect(
-    store
-      .inspect({ provider: "ghidra", operation: "search_strings" })
-      .settings.map(({ setting }) => setting),
-  ).toEqual(["ghidra.startup_timeout_ms", "bridge.max_request_bytes"]);
+    inspected(store, {
+      provider: "ghidra",
+      operation: "search_strings",
+    }).settings.map(({ setting }) => setting),
+  ).toEqual([
+    "ghidra.startup_timeout_ms",
+    "bridge.max_request_bytes",
+    "bridge.max_reply_bytes",
+  ]);
   for (const operation of ["list_cutter_sessions", "cutter_command"] as const)
     expect(
-      store
-        .inspect({ provider: "cutter", operation })
-        .settings.map(({ setting }) => setting),
+      inspected(store, { provider: "cutter", operation }).settings.map(
+        ({ setting }) => setting,
+      ),
     ).toContain("bridge.max_request_bytes");
   expect(
-    store
-      .inspect({ provider: "ida", operation: "search_strings" })
-      .settings.map(({ setting }) => setting),
+    inspected(store, {
+      provider: "ida",
+      operation: "search_strings",
+    }).settings.map(({ setting }) => setting),
   ).toEqual(["regex.matching_deadline_ms", "regex.worker_heap_request_mib"]);
   expect(
-    store
-      .inspect({ operation: "inventory_artifact" })
-      .settings.map(({ setting }) => setting),
+    inspected(store, { operation: "inventory_artifact" }).settings.map(
+      ({ setting }) => setting,
+    ),
   ).toEqual([
+    "artifact.member_count",
     "asar.max_listing_bytes",
     "asar.max_header_bytes",
     "windows.change_time_drift_ms",
@@ -212,7 +328,7 @@ it("exposes shared provider controls and preserves the explicit unbounded decomp
     "capture_process_scenario",
   ]) {
     expect(
-      store.inspect({ operation }).settings.map(({ setting }) => setting),
+      inspected(store, { operation }).settings.map(({ setting }) => setting),
     ).toEqual(
       expect.arrayContaining([
         "windows.change_time_drift_ms",
@@ -222,9 +338,10 @@ it("exposes shared provider controls and preserves the explicit unbounded decomp
     );
   }
   expect(
-    store
-      .inspect({ provider: "jadx", operation: "inspect_android_package" })
-      .settings.map(({ setting }) => setting),
+    inspected(store, {
+      provider: "jadx",
+      operation: "inspect_android_package",
+    }).settings.map(({ setting }) => setting),
   ).toEqual(
     expect.arrayContaining([
       "windows.change_time_drift_ms",
@@ -238,9 +355,9 @@ it("exposes shared provider controls and preserves the explicit unbounded decomp
     "analyze_function",
   ] as const)
     expect(
-      store
-        .inspect({ provider: "kuna", operation })
-        .settings.map(({ setting }) => setting),
+      inspected(store, { provider: "kuna", operation }).settings.map(
+        ({ setting }) => setting,
+      ),
     ).toContain("kuna.project_timeout_ms");
   expect(
     store.update({
@@ -261,7 +378,7 @@ it("exposes shared provider controls and preserves the explicit unbounded decomp
   expect(config.ghidraDecompileTimeoutSeconds).toBeUndefined();
   expect(config.ghidraDecompileMaxPayloadMiB).toBeUndefined();
   expect(
-    store.inspect({ settings: ["ghidra.decompile_timeout_seconds"] })
+    inspected(store, { settings: ["ghidra.decompile_timeout_seconds"] })
       .settings[0],
   ).toMatchObject({ value: null, launch_value: 7, source: "runtime" });
   for (const [setting, value] of [
@@ -279,7 +396,7 @@ it("exposes shared provider controls and preserves the explicit unbounded decomp
       store.update({ changes: [{ setting, action: "set", value }] }).ok,
     ).toBe(false);
   }
-  expect(store.inspect().revision).toBe(1);
+  expect(inspected(store).revision).toBe(1);
   expect(
     store.update({
       changes: [
@@ -493,4 +610,13 @@ it("retains an invalid capture heap seed through override and reset", () => {
     "REA_CAPTURE_DECODER_OLD_GENERATION_MIB",
   );
   expect(() => heap.source).toThrow("REA_CAPTURE_DECODER_OLD_GENERATION_MIB");
+});
+
+it("includes producer.output_bytes when filtering inspect_analysis_settings by sigrok-recording", () => {
+  const store = new AnalysisSettings({});
+  expect(
+    inspected(store, { provider: "sigrok-recording" }).settings.map(
+      ({ setting }) => setting,
+    ),
+  ).toContain("producer.output_bytes");
 });

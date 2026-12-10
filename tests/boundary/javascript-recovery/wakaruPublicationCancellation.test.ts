@@ -94,21 +94,9 @@ vi.mock(
       await importOriginal<
         typeof import("../../../src/javascript/recovery/WakaruCommand.js")
       >();
-    return {
-      ...actual,
-      resolveWakaruCommand: async () => ({
-        command: {
-          invocationPath: "/unused/wakaru",
-          resolvedPath: "/unused/wakaru",
-        },
-        limiter: {
-          invocationPath: "/unused/prlimit",
-          resolvedPath: "/unused/prlimit",
-        },
-        sha256: "a".repeat(64),
-        bytes: 1,
-      }),
-    };
+    const { unusedWakaruCommand } =
+      await import("../../fixtures/javascript-recovery/unusedWakaruCommand.js");
+    return { ...actual, resolveWakaruCommand: unusedWakaruCommand };
   },
 );
 
@@ -120,7 +108,7 @@ vi.mock(
         typeof import("../../../src/javascript/recovery/WakaruExecution.js")
       >();
     const { createAnalysisExecution } =
-      await import("../../../src/application/AnalysisProvider.js");
+      await import("../../../src/ports/AnalysisProvider.js");
     return {
       ...actual,
       prepareWakaruExecution: async (

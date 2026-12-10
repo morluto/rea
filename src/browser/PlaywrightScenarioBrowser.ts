@@ -1,22 +1,22 @@
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY } from "./providerIdentities.js";
 import {
   chromiumLaunchRemediation,
   chromiumSandboxEnabled,
 } from "./ChromiumSandbox.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import {
   AnalysisCleanupLeaseGroup,
   AnalysisCleanupLease,
-} from "../artifacts/AnalysisCleanupLease.js";
-import { chmod, mkdtemp, rm } from "node:fs/promises";
+} from "../resources/index.js";
+import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type {
   Browser,
   BrowserContext,
-  CDPSession,
   ConnectOverCDPOptions,
   Page,
   chromium,
@@ -37,10 +37,21 @@ import {
   settleScenarioCommand,
   withScenarioCommandDeadline,
 } from "./ScenarioCommandDeadline.js";
+import {
+  newPlaywrightCdpSession,
+  type PlaywrightCdpSession,
+} from "./PlaywrightCdpSession.js";
+import { CdpMalformedReply } from "./protocol/CdpCommands.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "capture_browser_scenario" as const;
 
-const throwIfScenarioCancelled = (signal: AbortSignal | undefined): void => {
+const defaultRemoveDirectory = (path: string): Promise<void> =>
+  rm(path, { recursive: true, force: true, maxRetries: 3 });
+
+export const throwIfScenarioCancelled = (
+  signal: AbortSignal | undefined,
+): void => {
   if (signal?.aborted === true)
     throw new BrowserObservationError(OPERATION, "cancelled", {
       cause: signal?.reason,
@@ -137,7 +148,7 @@ export class PlaywrightScenarioBrowserCleanupOwner {
       const failure = new BrowserObservationError(OPERATION, "cleanup_failed", {
         cause,
         cleanup: {
-          reason: cause instanceof Error ? cause.message : String(cause),
+          reason: errorMessage(cause),
           resources: this.cleanupResources,
         },
       });
@@ -342,8 +353,45 @@ const acquireAttachedScenario = (
   });
 };
 
+const trimTrailingSlashes = (value: string): string => {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+};
+
+const normalizedTermuxPrefix = (
+  environment: Readonly<Record<string, string | undefined>>,
+): string | undefined => {
+  const trimmed = environment.PREFIX?.trim();
+  if (trimmed === undefined || trimmed.length === 0) return undefined;
+  const normalized = trimTrailingSlashes(trimmed);
+  return normalized.length === 0 ? undefined : normalized;
+};
+
+const androidTempDirectory = (
+  environment: Readonly<Record<string, string | undefined>>,
+): string | undefined => {
+  const configured = environment.TMPDIR?.trim();
+  if (configured !== undefined && configured.length > 0) return configured;
+  const prefix = normalizedTermuxPrefix(environment);
+  return prefix === undefined ? undefined : `${prefix}/tmp`;
+};
+
+const createScenarioTempDirectory = async (
+  environment: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+  prefix: string,
+): Promise<string> => {
+  const base =
+    platform === "android"
+      ? (androidTempDirectory(environment) ?? tmpdir())
+      : tmpdir();
+  return mkdtemp(join(base, prefix));
+};
+
 const allowedBrowserEnvironment = (
   environment: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
 ): Record<string, string | undefined> => {
   const allowed = [
     "DBUS_SESSION_BUS_ADDRESS",
@@ -352,7 +400,9 @@ const allowedBrowserEnvironment = (
     "LANG",
     "LD_LIBRARY_PATH",
     "PATH",
-    "SystemRoot",
+    // Snapshot environments uppercase names on win32; match that spelling so
+    // the launched browser receives the Windows system root it needs.
+    platform === "win32" ? "SYSTEMROOT" : "SystemRoot",
     "TEMP",
     "TMP",
     "TMPDIR",
@@ -367,16 +417,22 @@ const allowedBrowserEnvironment = (
         (entry): entry is readonly [string, string] => entry[1] !== undefined,
       ),
   );
-  if (process.platform !== "android") return selected;
+  if (platform !== "android") return selected;
 
   // Android rejects execve() for binaries below Termux's application data
   // directory. Termux supplies an exec interceptor that rewrites those calls
   // through the system linker and removes itself for the launched program.
   // Playwright must retain it for its Chromium child process.
-  const prefix = environment.PREFIX;
-  if (prefix === undefined) return selected;
+  const androidTmp = androidTempDirectory(environment);
+  const { TMPDIR: _rawTmpdir, ...withoutRawTmpdir } = selected;
+  const withTmpdir =
+    androidTmp === undefined
+      ? withoutRawTmpdir
+      : { ...withoutRawTmpdir, TMPDIR: androidTmp };
+  const prefix = normalizedTermuxPrefix(environment);
+  if (prefix === undefined) return withTmpdir;
   return {
-    ...selected,
+    ...withTmpdir,
     LD_PRELOAD: `${prefix}/lib/libtermux-exec.so`,
     TERMUX_EXEC__PROC_SELF_EXE: process.execPath,
   };
@@ -403,10 +459,10 @@ const findConnectedPage = async (
 ): Promise<{ readonly context: BrowserContext; readonly page: Page }> => {
   for (const context of browser.contexts())
     for (const page of context.pages()) {
-      let session: CDPSession;
+      let session: PlaywrightCdpSession;
       try {
         session = await withScenarioCommandDeadline(
-          () => context.newCDPSession(page),
+          () => newPlaywrightCdpSession(context, page, OPERATION),
           commandTimeoutMs,
           "command",
           "Target.attachToTarget",
@@ -450,7 +506,7 @@ class AttachedScenarioEnvironmentOwner {
 
   private constructor(
     private readonly page: Page,
-    private readonly session: CDPSession,
+    private readonly session: PlaywrightCdpSession,
     private readonly commandTimeoutMs: number,
   ) {}
 
@@ -460,10 +516,10 @@ class AttachedScenarioEnvironmentOwner {
     commandTimeoutMs: number,
     retainCleanup: ((lease: AnalysisCleanupLease) => void) | undefined,
   ): Promise<AttachedScenarioEnvironmentOwner> {
-    let session: CDPSession;
+    let session: PlaywrightCdpSession;
     try {
       session = await withScenarioCommandDeadline(
-        () => context.newCDPSession(page),
+        () => newPlaywrightCdpSession(context, page, OPERATION),
         commandTimeoutMs,
         "command",
         "Target.attachToTarget",
@@ -512,6 +568,18 @@ class AttachedScenarioEnvironmentOwner {
     );
   }
 
+  /**
+   * Record a restore obligation once the browser answered the override. A
+   * success whose result fails its schema was still applied by the browser,
+   * so it keeps the obligation; only a rejected or unanswered command does not.
+   */
+  #override(command: Promise<unknown>, applied: () => void): Promise<void> {
+    return command.then(applied, (cause: unknown) => {
+      if (cause instanceof CdpMalformedReply) applied();
+      throw cause;
+    });
+  }
+
   async #applyEnvironment(
     environment: BrowserScenario["environment"],
     signal: AbortSignal | undefined,
@@ -532,41 +600,44 @@ class AttachedScenarioEnvironmentOwner {
     // setViewportSize also resizes the external browser window. CDP metrics
     // provide the scenario viewport without changing that caller-owned window.
     await this.#command(
-      this.session
-        .send("Emulation.setDeviceMetricsOverride", {
+      this.#override(
+        this.session.send("Emulation.setDeviceMetricsOverride", {
           width: environment.viewport.width,
           height: environment.viewport.height,
           deviceScaleFactor: environment.viewport.device_scale_factor,
           mobile: false,
           dontSetVisibleSize: true,
-        })
-        .then(() => {
-          this.#deviceMetricsOverride = true;
         }),
+        () => {
+          this.#deviceMetricsOverride = true;
+        },
+      ),
       "Emulation.setDeviceMetricsOverride",
     );
     throwIfScenarioCancelled(signal);
 
     await this.#command(
-      this.session
-        .send("Emulation.setLocaleOverride", {
+      this.#override(
+        this.session.send("Emulation.setLocaleOverride", {
           locale: environment.locale,
-        })
-        .then(() => {
-          this.#localeOverride = true;
         }),
+        () => {
+          this.#localeOverride = true;
+        },
+      ),
       "Emulation.setLocaleOverride",
     );
     throwIfScenarioCancelled(signal);
 
     await this.#command(
-      this.session
-        .send("Emulation.setTimezoneOverride", {
+      this.#override(
+        this.session.send("Emulation.setTimezoneOverride", {
           timezoneId: environment.timezone,
-        })
-        .then(() => {
-          this.#timezoneOverride = true;
         }),
+        () => {
+          this.#timezoneOverride = true;
+        },
+      ),
       "Emulation.setTimezoneOverride",
     );
     throwIfScenarioCancelled(signal);
@@ -574,11 +645,14 @@ class AttachedScenarioEnvironmentOwner {
     // Keep scenario actions usable in the selected background page without
     // Playwright's connection-wide focus override on unrelated pages.
     await this.#command(
-      this.session
-        .send("Emulation.setFocusEmulationEnabled", { enabled: true })
-        .then(() => {
-          this.#focusOverride = true;
+      this.#override(
+        this.session.send("Emulation.setFocusEmulationEnabled", {
+          enabled: true,
         }),
+        () => {
+          this.#focusOverride = true;
+        },
+      ),
       "Emulation.setFocusEmulationEnabled",
     );
     throwIfScenarioCancelled(signal);
@@ -678,16 +752,12 @@ export const failBrowserScenarioOperation = async (
     const failure = new BrowserObservationError(OPERATION, "cleanup_failed", {
       cause,
       cleanup: {
-        reason: cause instanceof Error ? cause.message : String(cause),
+        reason: errorMessage(cause),
         resources: cleanup.cleanupResources ?? [],
       },
     });
     new AnalysisCleanupLeaseGroup(failure, [cleanup]);
-    throw analysisErrorWithCleanupFailure(
-      primary,
-      failure,
-      OPERATION,
-    ).bindCleanupDependencies([primary, failure]);
+    throw analysisErrorWithCleanupDependencies(primary, failure, OPERATION);
   }
   throw primaryFailure;
 };
@@ -698,7 +768,10 @@ type ScenarioBrowserLauncher = Pick<
 > & {
   readonly connectOverCDP: (
     endpoint: string,
-    options?: Pick<ConnectOverCDPOptions, "timeout" | "noDefaults">,
+    options?: Pick<
+      ConnectOverCDPOptions,
+      "timeout" | "noDefaults" | "artifactsDir"
+    >,
   ) => Promise<Pick<Browser, "contexts" | "close" | "isConnected" | "version">>;
 };
 
@@ -710,18 +783,32 @@ type AttachedBrowserRequest = Extract<
 const openAttachedScenarioBrowser = async (
   browserRequest: AttachedBrowserRequest,
   environment: BrowserScenario["environment"],
+  hostEnvironment: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
   launcher: ScenarioBrowserLauncher,
   signal: AbortSignal | undefined,
   retainCleanup: ((lease: AnalysisCleanupLease) => void) | undefined,
   commandTimeoutMs: number,
+  removeDirectory: (path: string) => Promise<void>,
 ): Promise<OpenedScenarioBrowser> => {
   const lease = await acquireAttachedScenario(browserRequest, signal);
   let cleanupOwner: PlaywrightScenarioBrowserCleanupOwner | undefined;
   let environmentOwner: AttachedScenarioEnvironmentOwner | undefined;
+  let artifactsDir: string | undefined;
   try {
     const priorOwner = lease.admission.cleanupOwner;
     if (priorOwner !== undefined) await priorOwner.close();
     throwIfScenarioCancelled(signal);
+
+    if (platform === "android") {
+      artifactsDir = await createScenarioTempDirectory(
+        hostEnvironment,
+        platform,
+        "rea-browser-artifacts-",
+      );
+      await chmod(artifactsDir, 0o700);
+      throwIfScenarioCancelled(signal);
+    }
 
     const browser = await withScenarioCommandDeadline(
       () =>
@@ -731,6 +818,7 @@ const openAttachedScenarioBrowser = async (
           // Playwright defaults also mutate unrelated external pages and can
           // require context management on an otherwise usable CDP endpoint.
           noDefaults: true,
+          ...(artifactsDir === undefined ? {} : { artifactsDir }),
         }),
       commandTimeoutMs,
       "handshake",
@@ -779,7 +867,10 @@ const openAttachedScenarioBrowser = async (
             lease.admission.cleanupOwner = undefined;
           lease.release();
         },
-        removeProfile: undefined,
+        removeProfile:
+          artifactsDir === undefined
+            ? undefined
+            : () => removeDirectory(artifactsDir!),
       });
     cleanupOwner = cleanup;
     lease.admission.cleanupOwner = cleanup;
@@ -822,16 +913,58 @@ const openAttachedScenarioBrowser = async (
     };
   } catch (cause: unknown) {
     if (cleanupOwner === undefined) {
-      const owned = ownLateScenarioCommand(
-        cause,
-        retainCleanup,
-        "browser_transport",
-        async () => {
-          await releaseLateScenarioCommand(cause);
+      if (scenarioCommandPending(cause) !== undefined) {
+        let browserReleased = false;
+        let artifactsRemoved = artifactsDir === undefined;
+        let leaseReleased = false;
+        const releaseLeaseOnce = (): void => {
+          if (leaseReleased) return;
+          leaseReleased = true;
           lease.release();
-        },
-      );
-      if (!owned) lease.release();
+        };
+        const ownedArtifactsDir = artifactsDir;
+        const late = new AnalysisCleanupLease(
+          async () => {
+            if (!browserReleased) {
+              await releaseLateScenarioCommand(cause);
+              browserReleased = true;
+              releaseLeaseOnce();
+            }
+            if (!artifactsRemoved && ownedArtifactsDir !== undefined) {
+              await removeDirectory(ownedArtifactsDir);
+              artifactsRemoved = true;
+            }
+          },
+          {
+            get cleanupResources() {
+              return [
+                ...(!browserReleased ? ["browser_transport"] : []),
+                ...(!artifactsRemoved ? ["browser_profile"] : []),
+              ];
+            },
+          },
+        );
+        retainCleanup?.(late);
+        void late.release().catch(() => undefined);
+        throw cause;
+      }
+      // No browser transport was acquired; release the target admission lease
+      // before removing the independent artifacts directory so a directory
+      // removal failure cannot deadlock subsequent attaches to this target.
+      lease.release();
+      if (artifactsDir !== undefined) {
+        const ownedArtifactsDir = artifactsDir;
+        const cleanup = new AnalysisCleanupLease(
+          () => removeDirectory(ownedArtifactsDir),
+          ["browser_profile"],
+        );
+        try {
+          return await failBrowserScenarioOperation(cleanup, cause);
+        } catch (failure: unknown) {
+          if (failure !== cause) retainCleanup?.(cleanup);
+          throw failure;
+        }
+      }
       throw cause;
     }
     const cleanup = cleanupOwner;
@@ -853,9 +986,15 @@ export const openPlaywrightScenarioBrowser = async (
     readonly launcher?: ScenarioBrowserLauncher;
     readonly signal?: AbortSignal | undefined;
     readonly retainCleanup?: (lease: AnalysisCleanupLease) => void;
+    /** The host Chromium launches on; defaults to the running host. */
+    readonly platform?: NodeJS.Platform;
+    /** Override temporary directory removal in lifecycle tests. */
+    readonly removeDirectory?: (path: string) => Promise<void>;
   } = {},
 ): Promise<OpenedScenarioBrowser> => {
   throwIfScenarioCancelled(options.signal);
+  const platform = options.platform ?? HOST_PLATFORM.platform;
+  const removeDirectory = options.removeDirectory ?? defaultRemoveDirectory;
   // Load Playwright only when a scenario opens; MCP startup stays off its module graph.
   const launcher =
     options.launcher ?? (await import("playwright-core")).chromium;
@@ -864,21 +1003,30 @@ export const openPlaywrightScenarioBrowser = async (
     return openAttachedScenarioBrowser(
       scenario.browser,
       scenario.environment,
+      environment,
+      platform,
       launcher,
       options.signal,
       options.retainCleanup,
       commandTimeoutMs,
+      removeDirectory,
     );
 
   throwIfScenarioCancelled(options.signal);
-  const profilePath = await mkdtemp(join(tmpdir(), "rea-browser-scenario-"));
+  const profilePath = await createScenarioTempDirectory(
+    environment,
+    platform,
+    "rea-browser-scenario-",
+  );
+  const artifactsDir = join(profilePath, "playwright-artifacts");
   let context: BrowserContext;
   const executablePath = scenario.browser.executable_path;
   const headless = scenario.browser.headless;
-  const chromiumSandbox = chromiumSandboxEnabled(environment);
+  const chromiumSandbox = chromiumSandboxEnabled(environment, platform);
   let launchStarted = false;
   try {
     await chmod(profilePath, 0o700);
+    await mkdir(artifactsDir, { mode: 0o700 });
     throwIfScenarioCancelled(options.signal);
     launchStarted = true;
     context = await withScenarioCommandDeadline(
@@ -887,6 +1035,7 @@ export const openPlaywrightScenarioBrowser = async (
           executablePath,
           headless,
           acceptDownloads: false,
+          artifactsDir,
           viewport: {
             width: scenario.environment.viewport.width,
             height: scenario.environment.viewport.height,
@@ -897,16 +1046,18 @@ export const openPlaywrightScenarioBrowser = async (
           colorScheme: scenario.environment.color_scheme,
           reducedMotion: scenario.environment.reduced_motion,
           serviceWorkers: scenario.environment.service_workers,
-          env: allowedBrowserEnvironment(environment),
+          env: allowedBrowserEnvironment(environment, platform),
           handleSIGHUP: false,
           handleSIGINT: false,
           handleSIGTERM: false,
           timeout: commandTimeoutMs,
           chromiumSandbox,
           // Termux's Chromium cannot create its renderer process through Android's
-          // executable boundary. Single-process mode keeps the browser and page in
-          // the Termux-launched process so scenario navigation remains available.
-          args: process.platform === "android" ? ["--single-process"] : [],
+          // executable boundary and Android lacks a writable /dev/shm.
+          args:
+            platform === "android"
+              ? ["--single-process", "--disable-dev-shm-usage"]
+              : [],
         }),
       commandTimeoutMs,
       "launch",
@@ -916,7 +1067,7 @@ export const openPlaywrightScenarioBrowser = async (
   } catch (cause: unknown) {
     const cleanup = new AnalysisCleanupLease(async () => {
       await releaseLateScenarioCommand(cause);
-      await rm(profilePath, { recursive: true, force: true, maxRetries: 3 });
+      await removeDirectory(profilePath);
     }, ["browser_profile"]);
     // Preserve Playwright's launch diagnostics before the generic provider
     // boundary discards an untyped error. Keep the original cause for late
@@ -932,8 +1083,7 @@ export const openPlaywrightScenarioBrowser = async (
               remediationAction: chromiumLaunchRemediation(chromiumSandbox),
               diagnostics: {
                 executable_path: executablePath,
-                startup_error:
-                  cause instanceof Error ? cause.message : String(cause),
+                startup_error: errorMessage(cause),
               },
             },
           )
@@ -949,8 +1099,7 @@ export const openPlaywrightScenarioBrowser = async (
     closeBrowser: async (disconnectAtBoundary) => {
       await disconnectAtBoundary(() => context.close());
     },
-    removeProfile: () =>
-      rm(profilePath, { recursive: true, force: true, maxRetries: 3 }),
+    removeProfile: () => removeDirectory(profilePath),
   });
   try {
     throwIfScenarioCancelled(options.signal);

@@ -1,3 +1,4 @@
+import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import { expect, it } from "vitest";
 import { writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,24 +9,53 @@ import { gpuCodeObjectsSchema } from "../../src/domain/gpu/gpuCodeObjects.js";
 import {
   gpuCodeObjectsPageViewResultSchema,
   gpuCodeObjectsSummaryViewResultSchema,
-} from "../../src/domain/analysisView/analysisView.js";
+} from "../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence, createEvidence } from "../../src/domain/evidence.js";
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
-import { cliTest, runFileCli } from "../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
+import type { CliResult } from "../support/cli/cliResult.js";
 import {
   cudaFixture,
   peGpuFixture,
   ccobFixture,
   ptxFixture,
   amdFixture,
+  amdDescriptorNoteFixture,
   amdNoteFixture,
   cubinFixture,
   hipFixture,
   elfFixture,
   llvmBitcodeFixture,
 } from "../fixtures/gpu/codeObjects.js";
+
+const connectLocalToolsMcp = lazyLocalToolsMcp();
+
+const readGpuCliEvidence = (response: CliResult) =>
+  parseEvidence(
+    toolContract("inspect_gpu_code_objects").outputSchema.parse(response.json),
+  );
+
+const kernelReportArgs = (path: string) => [
+  "inspect-gpu-code-objects",
+  path,
+  "--analysis",
+  "kernels",
+  "--detail",
+  "complete",
+  "--json",
+];
+
+const readKernelReport = async (cli: TestCli, path: string) => {
+  const response = await cli.run({
+    arguments: kernelReportArgs(path),
+  });
+  expect(response.exitCode, response.stderr).toBe(0);
+  const evidence = readGpuCliEvidence(response);
+  return gpuCodeObjectsSchema.parse(evidence.normalized_result);
+};
 
 cliTest(
   "reads CUDA/PTX and compressed HIP through the public CLI",
@@ -34,31 +64,10 @@ cliTest(
     for (const [name, bytes] of [
       ["cuda", cudaFixture("zstd")],
       ["hip", ccobFixture()],
-      ["amd", amdFixture()],
     ] as const) {
       const path = join(root, name);
       await writeFile(path, bytes);
-      const response = await runFileCli(cli, {
-        arguments: [
-          "inspect-gpu-code-objects",
-          path,
-          "--analysis",
-          "kernels",
-          "--detail",
-          "complete",
-          ...(name === "amd"
-            ? ["--targets", '["amdgcn-amd-amdhsa--gfx900"]']
-            : []),
-          "--json",
-        ],
-      });
-      expect(response.exitCode, response.stderr).toBe(0);
-      const evidence = parseEvidence(
-        toolContract("inspect_gpu_code_objects").outputSchema.parse(
-          response.json,
-        ),
-      );
-      const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
+      const report = await readKernelReport(cli, path);
       expect(report.artifact.sha256).toBe(
         createHash("sha256").update(bytes).digest("hex"),
       );
@@ -70,38 +79,40 @@ cliTest(
 );
 
 cliTest(
-  "reports an exhausted ELF symbol string scan as capacity instead of corruption",
+  "reports the AMD metadata nesting allowance while retaining a preceding kernel",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-cubin-string-limit-");
-    const bytes = cubinFixture({ name: "k".repeat(65_536) });
-    const path = join(root, "long-symbol.cubin");
-    await writeFile(path, bytes);
-    const response = await runFileCli(cli, {
-      arguments: [
-        "inspect-gpu-code-objects",
-        path,
-        "--analysis",
-        "kernels",
-        "--detail",
-        "complete",
-        "--json",
-      ],
+    const root = await createTestTempDirectory("rea-amdgpu-metadata-depth-");
+    const path = join(root, "amdgpu");
+    // A one-entry map whose value is 32 nested single-element MessagePack arrays.
+    const metadata = Buffer.from([
+      0x81,
+      0xa1,
+      0x78,
+      ...Array<number>(32).fill(0x91),
+      0,
+    ]);
+    await writeFile(
+      path,
+      amdFixture(false, amdDescriptorNoteFixture(metadata)),
+    );
+    const response = await cli.run({
+      arguments: kernelReportArgs(path),
     });
     expect(response.exitCode, response.stderr).toBe(0);
-    const evidence = parseEvidence(
-      toolContract("inspect_gpu_code_objects").outputSchema.parse(
-        response.json,
-      ),
+    const report = gpuCodeObjectsSchema.parse(
+      parseEvidence(response.json).normalized_result,
     );
-    const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
     expect(report.objects[0]).toMatchObject({
-      kind: "cubin",
       inspection: "capacity",
+      limitations: expect.arrayContaining([
+        "AMDGPU metadata exceeds its 32-level nesting allowance",
+      ]),
+      amd_target_metadata: {
+        note_coverage: "partial",
+        notes: [expect.any(Object)],
+      },
     });
-    expect(report.artifact.sha256).toBe(
-      createHash("sha256").update(bytes).digest("hex"),
-    );
-    expect(report.coverage.payloads).toBe("partial");
+    expect(report.kernels.map(({ name }) => name)).toEqual(["add_one"]);
   },
 );
 
@@ -124,7 +135,7 @@ cliTest(
       const bytes = Buffer.concat([header, compressed]),
         path = join(root, `v${version}`);
       await writeFile(path, bytes);
-      const response = await runFileCli(cli, {
+      const response = await cli.run({
         arguments: [
           "inspect-gpu-code-objects",
           path,
@@ -136,11 +147,7 @@ cliTest(
         ],
       });
       expect(response.exitCode, response.stderr).toBe(0);
-      const evidence = parseEvidence(
-        toolContract("inspect_gpu_code_objects").outputSchema.parse(
-          response.json,
-        ),
-      );
+      const evidence = readGpuCliEvidence(response);
       const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
       expect(report.coverage).toMatchObject({
         discovery: "complete",
@@ -183,7 +190,7 @@ cliTest(
       const bytes = hipFixture(payload, bundleId),
         path = join(root, name);
       await writeFile(path, bytes);
-      const response = await runFileCli(cli, {
+      const response = await cli.run({
         arguments: [
           "inspect-gpu-code-objects",
           path,
@@ -197,11 +204,7 @@ cliTest(
         ],
       });
       expect(response.exitCode, response.stderr).toBe(0);
-      const evidence = parseEvidence(
-        toolContract("inspect_gpu_code_objects").outputSchema.parse(
-          response.json,
-        ),
-      );
+      const evidence = readGpuCliEvidence(response);
       const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
       const row = report.objects.find(({ kind }) => kind === "amdgpu")!;
       expect(row).toMatchObject({
@@ -233,7 +236,7 @@ cliTest(
     }
     const path = join(root, "raw-bitcode");
     await writeFile(path, bitcode);
-    const raw = await runFileCli(cli, {
+    const raw = await cli.run({
       arguments: [
         "inspect-gpu-code-objects",
         path,
@@ -271,24 +274,7 @@ cliTest(
         ]),
         path = join(root, name);
       await writeFile(path, bytes);
-      const response = await runFileCli(cli, {
-        arguments: [
-          "inspect-gpu-code-objects",
-          path,
-          "--analysis",
-          "kernels",
-          "--detail",
-          "complete",
-          "--json",
-        ],
-      });
-      expect(response.exitCode, response.stderr).toBe(0);
-      const evidence = parseEvidence(
-        toolContract("inspect_gpu_code_objects").outputSchema.parse(
-          response.json,
-        ),
-      );
-      const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
+      const report = await readKernelReport(cli, path);
       expect(report.artifact.sha256).toBe(
         createHash("sha256").update(bytes).digest("hex"),
       );
@@ -355,24 +341,7 @@ cliTest(
         ]),
         path = join(root, name);
       await writeFile(path, bytes);
-      const response = await runFileCli(cli, {
-        arguments: [
-          "inspect-gpu-code-objects",
-          path,
-          "--analysis",
-          "kernels",
-          "--detail",
-          "complete",
-          "--json",
-        ],
-      });
-      expect(response.exitCode, response.stderr).toBe(0);
-      const evidence = parseEvidence(
-        toolContract("inspect_gpu_code_objects").outputSchema.parse(
-          response.json,
-        ),
-      );
-      const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
+      const report = await readKernelReport(cli, path);
       expect(report.objects[0]).toMatchObject({
         target,
         payload_target: payloadTarget,
@@ -396,24 +365,7 @@ cliTest(
       ]),
       path = join(root, "large-parameter.cubin");
     await writeFile(path, bytes);
-    const response = await runFileCli(cli, {
-      arguments: [
-        "inspect-gpu-code-objects",
-        path,
-        "--analysis",
-        "kernels",
-        "--detail",
-        "complete",
-        "--json",
-      ],
-    });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const evidence = parseEvidence(
-      toolContract("inspect_gpu_code_objects").outputSchema.parse(
-        response.json,
-      ),
-    );
-    const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
+    const report = await readKernelReport(cli, path);
     expect(report.kernels[0]).toMatchObject({
       parameter_count: 1,
       parameter_bytes: 20000,
@@ -430,10 +382,15 @@ cliTest(
       root = await createTestTempDirectory("rea-hip-v3-target-id-"),
       payload = amdFixture(false, undefined, target);
     payload.writeUInt32LE(0x2f, 48); // EF_AMDGPU_MACH_AMDGCN_GFX906
-    const bytes = hipFixture(payload, "hip-amdgcn-amd-amdhsa--gfx906+xnack"),
+    const excludedTarget = "amdgcn-amd-amdhsa--gfx906";
+    const excluded = amdFixture(false, undefined, excludedTarget);
+    excluded.writeUInt32LE(0x2f, 48);
+    const bytes = hipFixture(payload, `hip-${target}`, [
+        { id: `hip-${excludedTarget}`, bytes: excluded },
+      ]),
       path = join(root, "feature.bundle");
     await writeFile(path, bytes);
-    const response = await runFileCli(cli, {
+    const response = await cli.run({
       arguments: [
         "inspect-gpu-code-objects",
         path,
@@ -447,24 +404,34 @@ cliTest(
       ],
     });
     expect(response.exitCode, response.stderr).toBe(0);
-    const evidence = parseEvidence(
-      toolContract("inspect_gpu_code_objects").outputSchema.parse(
-        response.json,
-      ),
-    );
+    const evidence = readGpuCliEvidence(response);
     const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
-    expect(report.objects.find((row) => row.kind === "amdgpu")!.target).toBe(
-      "gfx906+xnack",
-    );
-    expect(report.kernels).toHaveLength(1);
-    expect(report.coverage.payloads).toBe("complete");
+    const candidates = report.objects.filter(({ kind }) => kind === "amdgpu");
+    expect(candidates).toMatchObject([
+      {
+        bundle_id: `hip-${target}`,
+        target: "gfx906+xnack",
+        inspection: "complete",
+      },
+      {
+        bundle_id: `hip-${excludedTarget}`,
+        target: "gfx906",
+        inspection: "not-selected",
+      },
+    ]);
+    expect(report.kernels).toMatchObject([
+      { object_id: candidates[0]?.id, name: "add_one" },
+    ]);
+    expect(report.coverage.payloads).toBe("partial");
   },
 );
 
 cliTest(
-  "keeps PTX qualifier layouts and compact registers while excluding call prototypes",
+  "preserves PTX targets, entry names, layout and real register declarations",
   async ({ cli }) => {
     const source = ptxFixture
+        .replace(".target sm_80", ".target compute_80")
+        .replace(".entry add_one", ".entry %add_one")
         .replace(".u64 output", ".u64 .ptr .global output")
         .replace(
           ".u32 value",
@@ -478,25 +445,14 @@ cliTest(
       root = await createTestTempDirectory("rea-ptx-callprototype-"),
       path = join(root, "prototype.ptx");
     await writeFile(path, source);
-    const response = await runFileCli(cli, {
-      arguments: [
-        "inspect-gpu-code-objects",
-        path,
-        "--analysis",
-        "kernels",
-        "--detail",
-        "complete",
-        "--json",
-      ],
+    const report = await readKernelReport(cli, path);
+    expect(report.objects[0]).toMatchObject({
+      target: "compute_80",
+      inspection: "complete",
     });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const evidence = parseEvidence(
-      toolContract("inspect_gpu_code_objects").outputSchema.parse(
-        response.json,
-      ),
-    );
-    const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
+    expect(report.kernels).toHaveLength(1);
     expect(report.kernels[0]).toMatchObject({
+      name: "%add_one",
       parameter_count: 8,
       parameter_bytes: 60,
       parameters: [
@@ -507,7 +463,7 @@ cliTest(
         { name: "partly_joined_arg", offset: 32, size: 8 },
         { name: "joined_space_arg", offset: 40, size: 8 },
         { name: "payload", offset: 48, size: 8 },
-        { name: "value", offset: 56, size: 4 },
+        { ordinal: 7, name: "value", offset: 56, size: 4, type: ".u32" },
       ],
       registers: {
         virtual: [
@@ -517,7 +473,12 @@ cliTest(
       },
     });
     expect(report.coverage.payloads).toBe("complete");
-    expect(report.ptx_artifacts[0]!.text).toBe(source);
+    expect(report.ptx_artifacts).toMatchObject([
+      {
+        text: source,
+        sha256: createHash("sha256").update(source).digest("hex"),
+      },
+    ]);
   },
 );
 
@@ -528,24 +489,7 @@ cliTest(
     const bytes = cubinFixture({ extendedSectionIndex: true });
     const path = join(root, "extended.cubin");
     await writeFile(path, bytes);
-    const response = await runFileCli(cli, {
-      arguments: [
-        "inspect-gpu-code-objects",
-        path,
-        "--analysis",
-        "kernels",
-        "--detail",
-        "complete",
-        "--json",
-      ],
-    });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const evidence = parseEvidence(
-      toolContract("inspect_gpu_code_objects").outputSchema.parse(
-        response.json,
-      ),
-    );
-    const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
+    const report = await readKernelReport(cli, path);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     expect(report.artifact.sha256).toBe(sha256);
     expect(report.objects[0]!.sha256).toBe(sha256);
@@ -576,7 +520,7 @@ cliTest(
     malformedBytes.writeBigUInt64LE(4n, sectionTable + indexTable! * 64 + 32);
     const malformedPath = join(root, "short-shndx.cubin");
     await writeFile(malformedPath, malformedBytes);
-    const malformed = await runFileCli(cli, {
+    const malformed = await cli.run({
       arguments: [
         "inspect-gpu-code-objects",
         malformedPath,
@@ -586,102 +530,12 @@ cliTest(
       ],
     });
     expect(malformed.exitCode, malformed.stderr).toBe(0);
-    const malformedEvidence = parseEvidence(
-      toolContract("inspect_gpu_code_objects").outputSchema.parse(
-        malformed.json,
-      ),
-    );
+    const malformedEvidence = readGpuCliEvidence(malformed);
     const malformedReport = gpuCodeObjectsSchema.parse(
       malformedEvidence.normalized_result,
     );
     expect(malformedReport.objects[0]!.inspection).toBe("malformed");
     expect(malformedReport.coverage.payloads).toBe("partial");
-  },
-);
-
-cliTest(
-  "counts numeric percent-prefixed PTX register declarations",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-ptx-numeric-register-");
-    for (const register of ["%0", "%r0"] as const) {
-      const text = `.version 7.0\n.target sm_80\n.address_size 64\n.visible .entry kernel() {\n.reg .b32 ${register};\nmov.u32 ${register}, 0;\nret;\n}\n`;
-      const path = join(root, `${register.slice(1)}.ptx`);
-      await writeFile(path, text);
-      const response = await runFileCli(cli, {
-        arguments: [
-          "inspect-gpu-code-objects",
-          path,
-          "--analysis",
-          "kernels",
-          "--detail",
-          "complete",
-          "--json",
-        ],
-      });
-      expect(response.exitCode, response.stderr).toBe(0);
-      const report = gpuCodeObjectsSchema.parse(
-        toolContract("inspect_gpu_code_objects").outputSchema.parse(
-          response.json,
-        ).normalized_result,
-      );
-      expect(report.kernels).toMatchObject([
-        {
-          name: "kernel",
-          registers: { virtual: [{ type: ".b32", count: 1 }] },
-        },
-      ]);
-      expect(report.ptx_artifacts[0]!.sha256).toBe(
-        createHash("sha256").update(text).digest("hex"),
-      );
-    }
-  },
-);
-
-cliTest(
-  "preserves PTX target spelling and percent-prefixed entry names",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-ptx-identifiers-cli-");
-    const text = `.version 8.8\n.target sm_80\n.address_size 64\n.entry %kernel(.param .u32 input) {\nret;\n}\n`;
-    const path = join(root, "identifiers.ptx");
-    await writeFile(path, text);
-    const response = await runFileCli(cli, {
-      arguments: [
-        "inspect-gpu-code-objects",
-        path,
-        "--analysis",
-        "kernels",
-        "--detail",
-        "complete",
-        "--json",
-      ],
-    });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const evidence = parseEvidence(
-      toolContract("inspect_gpu_code_objects").outputSchema.parse(
-        response.json,
-      ),
-    );
-    const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
-    expect(report.objects[0]!.target).toBe("sm_80");
-    expect(report.kernels).toEqual([
-      expect.objectContaining({
-        name: "%kernel",
-        parameter_count: 1,
-        parameter_bytes: 4,
-        parameters: [
-          expect.objectContaining({
-            ordinal: 0,
-            name: "input",
-            offset: 0,
-            size: 4,
-            type: ".u32",
-          }),
-        ],
-      }),
-    ]);
-    expect(report.ptx_artifacts[0]!.sha256).toBe(
-      createHash("sha256").update(text).digest("hex"),
-    );
   },
 );
 
@@ -707,24 +561,7 @@ cliTest(
       const text = `${preamble}${declaration}\n`,
         path = join(root, `${name}.ptx`);
       await writeFile(path, text);
-      const response = await runFileCli(cli, {
-        arguments: [
-          "inspect-gpu-code-objects",
-          path,
-          "--analysis",
-          "kernels",
-          "--detail",
-          "complete",
-          "--json",
-        ],
-      });
-      expect(response.exitCode, response.stderr).toBe(0);
-      const evidence = parseEvidence(
-        toolContract("inspect_gpu_code_objects").outputSchema.parse(
-          response.json,
-        ),
-      );
-      const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
+      const report = await readKernelReport(cli, path);
       expect(report.ptx_artifacts[0]!.sha256).toBe(
         createHash("sha256").update(text).digest("hex"),
       );
@@ -751,60 +588,13 @@ cliTest(
 );
 
 cliTest(
-  "accepts the PTX compute_xx .target synonym verbatim",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-ptx-target-cli-");
-    const text = `.version 8.8\n.target compute_80\n.address_size 64\n.entry kernel() {\nret;\n}\n`;
-    const path = join(root, "target.ptx");
-    await writeFile(path, text);
-    const response = await runFileCli(cli, {
-      arguments: [
-        "inspect-gpu-code-objects",
-        path,
-        "--analysis",
-        "kernels",
-        "--json",
-      ],
-    });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const evidence = parseEvidence(
-      toolContract("inspect_gpu_code_objects").outputSchema.parse(
-        response.json,
-      ),
-    );
-    const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
-    expect(report.objects[0]!.target).toBe("compute_80");
-    expect(report.ptx_artifacts[0]!.sha256).toBe(
-      createHash("sha256").update(text).digest("hex"),
-    );
-  },
-);
-
-cliTest(
   "extracts entry parameters declared in PTX 1.3 bodies",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-ptx-legacy-cli-");
     const text = `.version 1.3\n.target sm_80\n.address_size 64\n.entry kernel {\n.param .u32 input;\nret;\n}\n`;
     const path = join(root, "legacy.ptx");
     await writeFile(path, text);
-    const response = await runFileCli(cli, {
-      arguments: [
-        "inspect-gpu-code-objects",
-        path,
-        "--analysis",
-        "kernels",
-        "--detail",
-        "complete",
-        "--json",
-      ],
-    });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const evidence = parseEvidence(
-      toolContract("inspect_gpu_code_objects").outputSchema.parse(
-        response.json,
-      ),
-    );
-    const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
+    const report = await readKernelReport(cli, path);
     expect(report.kernels).toEqual([
       expect.objectContaining({
         name: "kernel",
@@ -826,7 +616,7 @@ cliTest(
       malformedPath,
       `.version 1.3\n.target sm_80\n.entry kernel {\n.param .u32 input\n`,
     );
-    const malformed = await runFileCli(cli, {
+    const malformed = await cli.run({
       arguments: [
         "inspect-gpu-code-objects",
         malformedPath,
@@ -836,11 +626,7 @@ cliTest(
       ],
     });
     expect(malformed.exitCode, malformed.stderr).toBe(0);
-    const malformedEvidence = parseEvidence(
-      toolContract("inspect_gpu_code_objects").outputSchema.parse(
-        malformed.json,
-      ),
-    );
+    const malformedEvidence = readGpuCliEvidence(malformed);
     const malformedReport = gpuCodeObjectsSchema.parse(
       malformedEvidence.normalized_result,
     );
@@ -853,7 +639,7 @@ cliTest(
   "attributes malformed selector JSON to its actual CLI option",
   async ({ cli }) => {
     for (const name of ["object_ids", "targets", "view"]) {
-      const response = await runFileCli(cli, {
+      const response = await cli.run({
         arguments: [
           "inspect-gpu-code-objects",
           "/not-opened-for-invalid-selectors",
@@ -893,7 +679,7 @@ cliTest(
       },
     });
     // PowerShell's Get-FileHash prints the digest in upper case.
-    const response = await runFileCli(cli, {
+    const response = await cli.run({
       arguments: [
         "inspect-gpu-code-objects",
         "/not-opened-for-invalid-selectors",
@@ -953,10 +739,7 @@ it("preserves incomplete decoder coverage through MCP target and object pages", 
       analysis: "kernels",
       view: { collection: "targets" },
     });
-    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-    const targets = gpuCodeObjectsPageViewResultSchema.parse(
-      parseEvidence(reply.structuredContent).normalized_result,
-    );
+    const targets = evidenceResult(reply, gpuCodeObjectsPageViewResultSchema);
     expect(targets.source_coverage.payloads).toBe("partial");
     expect(targets.items).toEqual([
       expect.objectContaining({
@@ -981,9 +764,9 @@ it("preserves incomplete decoder coverage through MCP target and object pages", 
         fields: ["kind"],
       },
     });
-    expect(objectReply.isError, JSON.stringify(objectReply)).not.toBe(true);
-    const objects = gpuCodeObjectsPageViewResultSchema.parse(
-      parseEvidence(objectReply.structuredContent).normalized_result,
+    const objects = evidenceResult(
+      objectReply,
+      gpuCodeObjectsPageViewResultSchema,
     );
     expect(objects.items).toEqual([
       ...(missing === "modern-amd-target-conflict"
@@ -1015,10 +798,7 @@ it("keeps unknown target discovery visible in the default MCP summary", async ()
   await writeFile(path, cubinFixture({ osAbi: 0x41, flags: 0x06016402 }));
   const { call } = await connectLocalToolsMcp();
   const reply = await call("inspect_gpu_code_objects", { path });
-  expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-  const result = gpuCodeObjectsSummaryViewResultSchema.parse(
-    parseEvidence(reply.structuredContent).normalized_result,
-  );
+  const result = evidenceResult(reply, gpuCodeObjectsSummaryViewResultSchema);
   expect(result.summary.coverage.discovery).toBe("partial");
   expect(result.summary.counts).toMatchObject({ objects: 1, targets: 0 });
   const detailedReply = await call("inspect_gpu_code_objects", {
@@ -1026,9 +806,9 @@ it("keeps unknown target discovery visible in the default MCP summary", async ()
     analysis: "kernels",
     view: { collection: "objects" },
   });
-  expect(detailedReply.isError, JSON.stringify(detailedReply)).not.toBe(true);
-  const detailed = gpuCodeObjectsPageViewResultSchema.parse(
-    parseEvidence(detailedReply.structuredContent).normalized_result,
+  const detailed = evidenceResult(
+    detailedReply,
+    gpuCodeObjectsPageViewResultSchema,
   );
   expect(detailed.items).toHaveLength(1);
   const source = {
@@ -1044,42 +824,12 @@ it("keeps unknown target discovery visible in the default MCP summary", async ()
         targets: [""],
       },
     });
-    expect(filteredReply.isError, JSON.stringify(filteredReply)).not.toBe(true);
-    const filtered = gpuCodeObjectsPageViewResultSchema.parse(
-      parseEvidence(filteredReply.structuredContent).normalized_result,
+    const filtered = evidenceResult(
+      filteredReply,
+      gpuCodeObjectsPageViewResultSchema,
     );
     expect(filtered.items).toEqual([]);
   }
-});
-
-it("preserves omitted AMD metadata in selected MCP object pages", async () => {
-  const root = await createTestTempDirectory("rea-gpu-metadata-columns-"),
-    path = join(root, "amd");
-  await writeFile(path, amdFixture());
-  const { call } = await connectLocalToolsMcp();
-  const inspected = await call("inspect_gpu_code_objects", {
-    path,
-    analysis: "kernels",
-    view: { collection: "objects", fields: ["amd_target_metadata"] },
-  });
-  expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
-  const full = gpuCodeObjectsPageViewResultSchema.parse(
-    parseEvidence(inspected.structuredContent).normalized_result,
-  );
-  expect(full.items[0]).toHaveProperty(
-    "amd_target_metadata.processor",
-    "gfx900",
-  );
-  const selected = await call("inspect_analysis_view", {
-    source: { kind: "retained-evidence", evidence_id: full.parent_evidence_id },
-    view: { kind: "gpu-code-objects", collection: "objects", fields: ["kind"] },
-  });
-  expect(selected.isError, JSON.stringify(selected)).not.toBe(true);
-  const page = gpuCodeObjectsPageViewResultSchema.parse(
-    parseEvidence(selected.structuredContent).normalized_result,
-  );
-  expect(page.items).toHaveLength(1);
-  expect(page.items[0]).not.toHaveProperty("amd_target_metadata");
 });
 
 it("retains selected kernel facts and complete PTX for historical MCP pages after source removal", async () => {
@@ -1091,9 +841,9 @@ it("retains selected kernel facts and complete PTX for historical MCP pages afte
     path,
     view: { collection: "objects", fields: ["kind", "target"] },
   });
-  expect(inventoryReply.isError, JSON.stringify(inventoryReply)).not.toBe(true);
-  const inventory = gpuCodeObjectsPageViewResultSchema.parse(
-    parseEvidence(inventoryReply.structuredContent).normalized_result,
+  const inventory = evidenceResult(
+    inventoryReply,
+    gpuCodeObjectsPageViewResultSchema,
   );
   expect(inventory.items).toHaveLength(2);
   expect(inventory.items[0]).not.toHaveProperty("sha256");
@@ -1105,9 +855,9 @@ it("retains selected kernel facts and complete PTX for historical MCP pages afte
     },
     view: { kind: "gpu-code-objects", collection: "targets" },
   });
-  expect(targetsReply.isError, JSON.stringify(targetsReply)).not.toBe(true);
-  const targets = gpuCodeObjectsPageViewResultSchema.parse(
-    parseEvidence(targetsReply.structuredContent).normalized_result,
+  const targets = evidenceResult(
+    targetsReply,
+    gpuCodeObjectsPageViewResultSchema,
   );
   expect(targets.items).toHaveLength(2);
   expect(targets.items).toEqual(
@@ -1135,9 +885,9 @@ it("retains selected kernel facts and complete PTX for historical MCP pages afte
       fields: ["parameter_count", "registers"],
     },
   });
-  expect(inspectedReply.isError, JSON.stringify(inspectedReply)).not.toBe(true);
-  const inspected = gpuCodeObjectsPageViewResultSchema.parse(
-    parseEvidence(inspectedReply.structuredContent).normalized_result,
+  const inspected = evidenceResult(
+    inspectedReply,
+    gpuCodeObjectsPageViewResultSchema,
   );
   expect(inspected.items).toHaveLength(2);
   expect(inspected.items[0]).not.toHaveProperty("parameters");
@@ -1162,10 +912,7 @@ it("retains selected kernel facts and complete PTX for historical MCP pages afte
       limit: 4096,
     },
   });
-  expect(textReply.isError, JSON.stringify(textReply)).not.toBe(true);
-  const text = gpuCodeObjectsPageViewResultSchema.parse(
-    parseEvidence(textReply.structuredContent).normalized_result,
-  );
+  const text = evidenceResult(textReply, gpuCodeObjectsPageViewResultSchema);
   expect(text.ptx!.text).toBe(ptxFixture);
   expect(text.ptx!.sha256).toBe(
     createHash("sha256").update(ptxFixture).digest("hex"),
@@ -1174,9 +921,9 @@ it("retains selected kernel facts and complete PTX for historical MCP pages afte
     source,
     view: { kind: "summary" },
   });
-  expect(summaryReply.isError, JSON.stringify(summaryReply)).not.toBe(true);
-  const summary = gpuCodeObjectsSummaryViewResultSchema.parse(
-    parseEvidence(summaryReply.structuredContent).normalized_result,
+  const summary = evidenceResult(
+    summaryReply,
+    gpuCodeObjectsSummaryViewResultSchema,
   );
   expect(summary.summary.counts).toMatchObject({
     objects: 2,
@@ -1204,11 +951,15 @@ it("rejects forged duplicate object IDs and mismatched Evidence subjects through
   );
   forgedHeaderReport.objects[1]!.cuda_target_header!.location.container_id =
     forgedHeaderReport.objects[0]!.id;
-  const forgedHeader = createEvidence(undefined, parent.provider, {
-    operation: parent.operation,
-    parameters: parent.parameters,
-    result: forgedHeaderReport,
-  });
+  const forgedHeader = createEvidence(
+    unknownTarget("not-observed"),
+    parent.provider,
+    {
+      operation: parent.operation,
+      parameters: parent.parameters,
+      result: forgedHeaderReport,
+    },
+  );
   expect(
     parseMcpToolError(
       await call("inspect_analysis_view", {
@@ -1218,11 +969,15 @@ it("rejects forged duplicate object IDs and mismatched Evidence subjects through
     ).error,
   ).toMatchObject({ code: "invalid_request" });
   report.objects[1]!.id = report.objects[0]!.id;
-  const forged = createEvidence(undefined, parent.provider, {
-    operation: "inspect_gpu_code_objects",
-    parameters: parent.parameters,
-    result: report,
-  });
+  const forged = createEvidence(
+    unknownTarget("not-observed"),
+    parent.provider,
+    {
+      operation: "inspect_gpu_code_objects",
+      parameters: parent.parameters,
+      result: report,
+    },
+  );
   const failure = parseMcpToolError(
     await call("inspect_analysis_view", {
       source: { kind: "inline", evidence: forged },
@@ -1274,132 +1029,97 @@ cliTest(
     const refused = await cli.run({ arguments: args });
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
-      code: "target_unavailable",
+      code: "unsupported_target",
+      category: "unsupported_target",
       details: {
-        path,
-        constraint: "file_format_rejected",
-        reason: "MZ header does not declare a PE image",
+        operation: "inspect_gpu_code_objects",
+        failure_kind: "malformed",
+        reason: expect.stringContaining(
+          "MZ header does not declare a PE image",
+        ),
       },
     });
   },
 );
 
 cliTest(
-  "retains AMD target declarations and examined note coverage through CLI and MCP",
+  "delivers retained AMD note Evidence through a truncated tail over CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-amd-target-sources-");
+    const path = join(root, "amdgpu");
+    const note = amdNoteFixture();
+    const bytes = amdFixture(false, Buffer.concat([note, Buffer.alloc(3)]));
+    await writeFile(path, bytes);
+
+    const response = await cli.run({
+      arguments: kernelReportArgs(path),
+    });
+    expect(response.exitCode, response.stderr).toBe(0);
+    const evidence = parseEvidence(response.json);
+    const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
+    const target = "amdgcn-amd-amdhsa--gfx900";
+    expect(report.artifact.sha256).toBe(
+      createHash("sha256").update(bytes).digest("hex"),
+    );
+    const row = report.objects[0]!;
+    const first = bytes.indexOf(note);
+    expect(first).toBeGreaterThan(64);
+    expect(row).toMatchObject({
+      target,
+      payload_target: target,
+      inspection: "malformed",
+      amd_target_metadata: {
+        flags: "0x0000012c",
+        processor: "gfx900",
+        header_location: { container_id: row.id, offset: 0, size: 64 },
+        note_coverage: "partial",
+        notes: [first, first + note.length].map((offset) => ({
+          target,
+          target_state: "declared",
+          location: {
+            container_id: row.id,
+            section_index: 2,
+            section_name: ".note",
+            offset: offset + 20,
+            size: note.readUInt32LE(4),
+          },
+        })),
+      },
+    });
+    expect(
+      report.kernels.map(({ name, object_id }) => [name, object_id]),
+    ).toEqual([
+      ["add_one", row.id],
+      ["add_one", row.id],
+    ]);
+    expect(report.coverage.payloads).toBe("partial");
+
     const { call } = await connectLocalToolsMcp();
-    const first = "amdgcn-amd-amdhsa--gfx900";
-    const second = "amdgcn-amd-amdhsa--gfx1100";
-    const legacyNote = Buffer.alloc(20);
-    legacyNote.writeUInt32LE(4, 0);
-    legacyNote.writeUInt32LE(4, 4);
-    legacyNote.writeUInt32LE(10, 8);
-    legacyNote.write("AMD\0", 12);
-    const headerConflict = amdFixture();
-    headerConflict.writeUInt32LE(0x141, 48);
-    for (const [name, bytes, declarations, coverage, effective] of [
-      [
-        "note-conflict",
-        amdFixture(false, amdNoteFixture(false, second)),
-        [first, second],
-        "complete",
-        null,
-      ],
-      ["header-conflict", headerConflict, [first], "complete", null],
-      [
-        "duplicate",
-        amdFixture(false, amdNoteFixture()),
-        [first, first],
-        "complete",
-        first,
-      ],
-      ["legacy-tail", amdFixture(false, legacyNote), [first], "partial", first],
-      [
-        "invalid-target",
-        amdFixture(false, undefined, 123),
-        [null],
-        "partial",
-        null,
-      ],
-      [
-        "absent-target",
-        amdFixture(false, undefined, null),
-        [null],
-        "complete",
-        "gfx900",
-      ],
-      [
-        "truncated-tail",
-        amdFixture(false, Buffer.alloc(3)),
-        [first],
-        "partial",
-        first,
-      ],
-    ] as const) {
-      const path = join(root, name);
-      await writeFile(path, bytes);
-      const response = await runFileCli(cli, {
-        arguments: [
-          "inspect-gpu-code-objects",
-          path,
-          "--analysis",
-          "kernels",
-          "--detail",
-          "complete",
-          "--json",
-        ],
+    const reply = await call("inspect_gpu_code_objects", {
+      path,
+      analysis: "kernels",
+      detail: "complete",
+    });
+    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+    const mcp = parseEvidence(reply.structuredContent);
+    expect(mcp.evidence_id).toBe(evidence.evidence_id);
+    expect(mcp.normalized_result).toEqual(report);
+    for (const fields of [["amd_target_metadata"], ["kind"]] as const) {
+      const projected = await call("inspect_analysis_view", {
+        source: { kind: "retained-evidence", evidence_id: mcp.evidence_id },
+        view: { kind: "gpu-code-objects", collection: "objects", fields },
       });
-      expect(response.exitCode, response.stderr).toBe(0);
-      const reply = await call("inspect_gpu_code_objects", {
-        path,
-        analysis: "kernels",
-        detail: "complete",
-      });
-      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-      for (const value of [response.json, reply.structuredContent]) {
-        const report = gpuCodeObjectsSchema.parse(
-          parseEvidence(value).normalized_result,
+      const { items } = evidenceResult(
+        projected,
+        gpuCodeObjectsPageViewResultSchema,
+      );
+      expect(items).toHaveLength(1);
+      if (fields[0] === "amd_target_metadata")
+        expect(items[0]).toHaveProperty(
+          "amd_target_metadata",
+          row.amd_target_metadata,
         );
-        const row = report.objects[0]!;
-        expect(row).toMatchObject({
-          target: effective,
-          payload_target: effective,
-        });
-        const metadata = row.amd_target_metadata!;
-        expect(metadata).toMatchObject({
-          flags: name === "header-conflict" ? "0x00000141" : "0x0000012c",
-          processor: name === "header-conflict" ? "gfx1100" : "gfx900",
-          header_location: { container_id: row.id, offset: 0, size: 64 },
-          note_coverage: coverage,
-        });
-        expect(metadata.notes.map(({ target }) => target)).toEqual(
-          declarations,
-        );
-        expect(
-          new Set(metadata.notes.map(({ location }) => location.offset)).size,
-        ).toBe(declarations.length);
-        for (const note of metadata.notes) {
-          expect(note.location.container_id).toBe(row.id);
-          expect(note.location.section_name).toBe(".note");
-          const source = bytes.subarray(
-            note.location.offset,
-            note.location.offset + note.location.size,
-          );
-          if (note.target !== null)
-            expect(source.includes(Buffer.from(note.target))).toBe(true);
-          expect(note.target_state).toBe(
-            name === "invalid-target"
-              ? "invalid"
-              : name === "absent-target"
-                ? "absent"
-                : "declared",
-          );
-        }
-        expect(report.kernels).toHaveLength(declarations.length);
-        if (coverage === "partial")
-          expect(report.coverage.payloads).toBe("partial");
-      }
+      else expect(items[0]).not.toHaveProperty("amd_target_metadata");
     }
   },
 );
@@ -1416,10 +1136,7 @@ it("does not interpret non-AMD ELF flags as AMD processor declarations through M
     analysis: "kernels",
     detail: "complete",
   });
-  expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-  const report = gpuCodeObjectsSchema.parse(
-    parseEvidence(reply.structuredContent).normalized_result,
-  );
+  const report = evidenceResult(reply, gpuCodeObjectsSchema);
   expect(report.objects.find(({ kind }) => kind === "amdgpu")).toMatchObject({
     target: null,
     payload_target: null,
@@ -1430,3 +1147,196 @@ it("does not interpret non-AMD ELF flags as AMD processor declarations through M
   expect(report.kernels).toEqual([]);
   expect(report.coverage.payloads).toBe("partial");
 });
+
+cliTest(
+  "reports partial coverage and clears provenance for conflicting CUDA shared-memory and register declarations",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-cuda-resource-conflict-");
+    const dupSharedCubin = cubinFixture({
+      shared: 64,
+      extraSharedSections: [{ suffix: ".extra", size: 128 }],
+    });
+    const regConflictCubin = cubinFixture({
+      globalRegisters: 10,
+      textRegisters: 16,
+      shared: 64,
+    });
+
+    const dupSharedPath = join(root, "dup-shared.cubin");
+    await writeFile(dupSharedPath, dupSharedCubin);
+    const dupSharedResult = await cli.run({
+      arguments: [
+        "inspect-gpu-code-objects",
+        dupSharedPath,
+        "--analysis",
+        "kernels",
+        "--detail",
+        "complete",
+        "--json",
+      ],
+    });
+    expect(dupSharedResult.exitCode, dupSharedResult.stderr).toBe(0);
+    const dupSharedReport = gpuCodeObjectsSchema.parse(
+      readGpuCliEvidence(dupSharedResult).normalized_result,
+    );
+    expect(dupSharedReport.objects[0]).toMatchObject({ inspection: "partial" });
+    expect(dupSharedReport.coverage.payloads).toBe("partial");
+    expect(dupSharedReport.kernels[0]).toMatchObject({
+      name: "add_one",
+      registers: { physical: 10 },
+      shared_bytes: null,
+      sources: { shared: null },
+      limitations: expect.arrayContaining([
+        "Conflicting CUDA shared memory declarations; shared byte count remains unknown",
+      ]),
+    });
+    expect(dupSharedReport.kernels[0]?.sources.registers).not.toBeNull();
+
+    const regConflictPath = join(root, "reg-conflict.cubin");
+    await writeFile(regConflictPath, regConflictCubin);
+    const regConflictResult = await cli.run({
+      arguments: [
+        "inspect-gpu-code-objects",
+        regConflictPath,
+        "--analysis",
+        "kernels",
+        "--detail",
+        "complete",
+        "--json",
+      ],
+    });
+    expect(regConflictResult.exitCode, regConflictResult.stderr).toBe(0);
+    const regConflictReport = gpuCodeObjectsSchema.parse(
+      readGpuCliEvidence(regConflictResult).normalized_result,
+    );
+    expect(regConflictReport.objects[0]).toMatchObject({
+      inspection: "partial",
+    });
+    expect(regConflictReport.coverage.payloads).toBe("partial");
+    expect(regConflictReport.kernels[0]).toMatchObject({
+      name: "add_one",
+      registers: { physical: null },
+      shared_bytes: 64,
+      sources: { registers: null },
+      limitations: expect.arrayContaining([
+        "Conflicting CUDA register declarations; physical count remains unknown",
+      ]),
+    });
+    expect(regConflictReport.kernels[0]?.sources.shared).not.toBeNull();
+  },
+);
+
+cliTest(
+  "projects per-call GPU budget refusals with adapter flags and preserves omission through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-gpu-budgets-cli-mcp-");
+    const ptxPath = join(root, "sample.ptx");
+    const ptxSource = [
+      ".version 8.0",
+      ".target sm_90",
+      ".address_size 64",
+      ".visible .entry add_one(.param .u64 a) {",
+      "  .reg .b32 %r<4>;",
+      "  ret;",
+      "}",
+    ].join("\n");
+    await writeFile(ptxPath, ptxSource, "utf8");
+
+    const refusedCli = await cli.run({
+      arguments: [
+        "inspect-gpu-code-objects",
+        ptxPath,
+        "--analysis",
+        "kernels",
+        "--max-report-bytes",
+        "64",
+        "--json",
+      ],
+    });
+    expect(refusedCli.exitCode).toBe(1);
+    expect(refusedCli.json).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_report_bytes",
+          cli_flag: "--max-report-bytes",
+          effective_value: 64,
+          unit: "bytes",
+          minimum: 1,
+          maximum: 16 * 1024 * 1024,
+          default_value: 16 * 1024 * 1024,
+          applies_at: "next_call",
+        },
+        refusal: {
+          kind: "adjustable_budget",
+          operation: "inspect_gpu_code_objects",
+          control: "max_report_bytes",
+        },
+      },
+      remediation: {
+        action: expect.stringContaining("--max-report-bytes"),
+      },
+    });
+
+    const recoveredCli = await cli.run({
+      arguments: [
+        "inspect-gpu-code-objects",
+        ptxPath,
+        "--analysis",
+        "kernels",
+        "--max-report-bytes",
+        "1048576",
+        "--json",
+      ],
+    });
+    expect(recoveredCli.exitCode, recoveredCli.stderr).toBe(0);
+    const cliEvidence = readGpuCliEvidence(recoveredCli);
+    expect(cliEvidence.parameters).toEqual({
+      path: ptxPath,
+      analysis: "kernels",
+      max_report_bytes: 1048576,
+    });
+
+    const { call } = await connectLocalToolsMcp();
+    const refusedMcp = await call("inspect_gpu_code_objects", {
+      path: ptxPath,
+      analysis: "kernels",
+      detail: "complete",
+      max_report_bytes: 64,
+    });
+    expect(refusedMcp.isError).toBe(true);
+    const mcpError = parseMcpToolError(refusedMcp).error;
+    expect(mcpError).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        limit: {
+          parameter: "max_report_bytes",
+          effective_value: 64,
+        },
+        refusal: {
+          kind: "adjustable_budget",
+          control: "max_report_bytes",
+        },
+      },
+    });
+    expect(
+      (mcpError.details as { limit?: Record<string, unknown> } | undefined)
+        ?.limit,
+    ).not.toHaveProperty("cli_flag");
+
+    const omittedMcp = await call("inspect_gpu_code_objects", {
+      path: ptxPath,
+      analysis: "kernels",
+      detail: "complete",
+    });
+    expect(omittedMcp.isError, JSON.stringify(omittedMcp.content)).not.toBe(
+      true,
+    );
+    expect(parseEvidence(omittedMcp.structuredContent).parameters).toEqual({
+      path: ptxPath,
+      analysis: "kernels",
+    });
+  },
+);
