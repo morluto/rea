@@ -5,12 +5,11 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { z } from "zod";
-import type { AnalysisError } from "../analysisErrorBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { isMachOFormat } from "../binaryTargetTypes.js";
 import { machoSliceEncryptionViewSchema } from "../apple/machoEncryption.js";
 import { inspectMachoSchema } from "../native/nativeInspection.js";
-import { ok, type Result } from "../result.js";
+import { ok } from "../result.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -96,20 +95,6 @@ type MachoReport = z.output<typeof inspectMachoSchema>;
 
 const readMachoReport = createAnalysisViewResultReader(inspectMachoSchema);
 
-/** Admit a well-formed report whose recorded subject, if any, is a Mach-O. */
-const parseMachoReport = (
-  parent: AnalysisViewParent,
-): Result<MachoReport, AnalysisError> => {
-  const parsed = readMachoReport(parent);
-  if (!parsed.ok) return parsed;
-  const file = evidenceFileTarget(parent);
-  if (file !== undefined && !isMachOFormat(file.format))
-    return invalidAnalysisViewSubject(
-      "Mach-O parent Evidence subject must identify a thin or universal Mach-O.",
-    );
-  return ok(parsed.value);
-};
-
 /** Counts replace rows; every collection caveat stays in the limitations. */
 const summarizeMacho = (
   report: MachoReport,
@@ -162,8 +147,13 @@ export const projectMachoView = (
     return invalidAnalysisView(
       "Mach-O inspection supports summary and macho views.",
     );
-  const parsed = parseMachoReport(parent);
+  const parsed = readMachoReport(parent);
   if (!parsed.ok) return parsed;
+  const file = evidenceFileTarget(parent);
+  if (file !== undefined && !isMachOFormat(file.format))
+    return invalidAnalysisViewSubject(
+      "Mach-O parent Evidence subject must identify a thin or universal Mach-O.",
+    );
   const report = parsed.value;
   const incomplete = MACHO_COLLECTIONS.filter(
     (name) => !report[name].exhaustive,
@@ -181,7 +171,7 @@ export const projectMachoView = (
         : [
             `Inspection did not establish exhaustive ${incomplete.join(", ")}; page exhaustion does not establish absence of unreturned rows.`,
           ]),
-      ...(evidenceFileTarget(parent) === undefined
+      ...(file === undefined
         ? [
             "The parent has no recorded subject, so the inspected artifact path and SHA-256 are unknown.",
           ]
