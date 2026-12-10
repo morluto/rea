@@ -258,7 +258,7 @@ it("keeps the system files as separate layers under native replacement", async (
   expect(effective.value.document?.servers.rea).toEqual({
     type: "local",
     command,
-    enabled: true,
+    disabled: false,
   });
 });
 
