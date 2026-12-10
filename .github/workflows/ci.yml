@@ -1297,7 +1297,9 @@ jobs:
           node scripts/verify-portable-windows.mjs --directory "$portable" --powershell (Get-Command pwsh).Source
       - name: Verify portable runtime from a UNC share
         if: matrix.suite == 'package'
-        timeout-minutes: 10
+        # The SMB run reached final uninstall at 9m48s; retain room for owned cleanup.
+        # Individual verifier command deadlines still bound each child operation.
+        timeout-minutes: 15
         run: |
           $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
           $shareName = 'Rea-' + [Guid]::NewGuid().ToString('N')
