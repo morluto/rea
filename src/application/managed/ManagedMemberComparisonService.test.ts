@@ -42,6 +42,10 @@ it("reads the retained parent of a supplied managed-members summary", () => {
     lookup,
   );
   if (!compared.ok) throw compared.error;
+  expect(compared.value.evidence.parameters).toEqual({
+    left_evidence_id: left.evidence_id,
+    right_evidence_id: right.evidence_id,
+  });
   expect(compared.value.sources.map(({ evidence_id }) => evidence_id)).toEqual([
     left.evidence_id,
     right.evidence_id,
