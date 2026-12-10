@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Prevent Windows npm self-updates from replacing REA's running Node.js executable and verify updates through the regenerated Windows launcher.
+
 ## [7.0.0](https://github.com/morluto/rea/compare/rea-agents-6.10.1...rea-agents-7.0.0) (2026-11-30)
 
 ### Highlights

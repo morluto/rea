@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 import { err, ok, type Result } from "../domain/result.js";
 import { safeParseJson } from "../domain/safeJson.js";
@@ -115,5 +118,48 @@ describe("npm latest release metadata", () => {
       "--fetch-retries=0",
       "--fetch-timeout=10000",
     ]);
+  });
+});
+
+describe.skipIf(process.platform !== "win32")("Windows npm updates", () => {
+  it("refuses to replace the package holding the running Node executable", async () => {
+    const install = vi
+      .spyOn(UpdateCommandRunner.prototype, "runInstall")
+      .mockResolvedValue(ok(""));
+    const host = systemUpdateHost();
+    try {
+      const packageRoot = dirname(await realpath(process.execPath));
+      const result = await host.installVersion(
+        { manager: "npm", prefix: dirname(packageRoot), packageRoot },
+        "7.1.0",
+        "structured",
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("inside the package"),
+      });
+      expect(install).not.toHaveBeenCalled();
+    } finally {
+      await host.close?.();
+      install.mockRestore();
+    }
+  });
+
+  it("reads the version through the Windows launcher in the selected prefix", async () => {
+    const prefix = await mkdtemp(join(tmpdir(), "rea update "));
+    const host = systemUpdateHost();
+    try {
+      await writeFile(join(prefix, "rea.cmd"), "@echo off\r\necho 7.1.0\r\n");
+      await expect(
+        host.installedVersion({
+          manager: "npm",
+          prefix,
+          packageRoot: join(prefix, "node_modules", "rea-agents"),
+        }),
+      ).resolves.toEqual(ok("7.1.0"));
+    } finally {
+      await host.close?.();
+      await rm(prefix, { recursive: true, force: true });
+    }
   });
 });
