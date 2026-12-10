@@ -71,6 +71,7 @@ export const createObjcProtocolReader = (input: {
     onTruncated?: () => void,
   ): Generator<bigint, ObjcProtocolListResult, void> {
     const names: string[] = [];
+    const entryReasons: string[] = [];
     try {
       const address = read.pointer(field);
       if (address === 0n) return ok(names);
@@ -86,10 +87,37 @@ export const createObjcProtocolReader = (input: {
           onTruncated?.();
           break;
         }
-        const protocol = read.pointer(address + 8n + index * 8n);
-        names.push(name(protocol));
-        yield protocol;
+        const slot = address + 8n + index * 8n;
+        try {
+          const resolved = read.resolvePointer(slot);
+          if (resolved.kind === "bind") {
+            entryReasons.push(
+              `entry at 0x${slot.toString(16)} is bound to ${resolved.symbol}`,
+            );
+            continue;
+          }
+          if (resolved.kind === "unsupported" || resolved.kind === "unknown") {
+            entryReasons.push(
+              `entry at 0x${slot.toString(16)}: ${resolved.reason}`,
+            );
+            continue;
+          }
+          const protocol = resolved.target;
+          names.push(name(protocol));
+          yield protocol;
+        } catch (cause: unknown) {
+          if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
+          entryReasons.push(
+            `entry at 0x${slot.toString(16)}: ${errorMessage(cause)}`,
+          );
+        }
       }
+      if (entryReasons.length > 0)
+        return err({
+          _tag: "ProtocolListUnreadable",
+          names,
+          reason: entryReasons.join("; "),
+        });
       return ok(names);
     } catch (cause: unknown) {
       if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
