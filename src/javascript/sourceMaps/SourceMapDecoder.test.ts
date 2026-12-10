@@ -10,6 +10,8 @@ import {
   SourceMapCleanupFailure,
   type SourceMapDecoderDependencies,
 } from "./SourceMapCommand.js";
+import { traceSourceMap } from "./TraceSourceMap.js";
+import { selectedSourceMapLimits } from "../../domain/sourceMapLimits.js";
 import { parseSourceMapReply } from "./SourceMapReply.js";
 import { PrivateRuntimeRoot } from "../../process/PrivateRuntimeRoot.js";
 import { assertProcessOwnershipInspectionActive } from "../../process/ProcessInspectionCancellation.js";
@@ -645,5 +647,93 @@ it("reports details.limit for pre-spawn map_bytes, output_bytes, codec stdout ou
     expect(rejected.error._tag).toBe("AnalysisOutputError");
     expect(projectAnalysisError(rejected.error).code).toBe("unreadable_output");
     expect(projectAnalysisError(rejected.error).details?.limit).toBeUndefined();
+  }
+});
+
+const sessionReply = () => {
+  const report = traceSourceMap(
+    input.text,
+    input.url,
+    input.position,
+    selectedSourceMapLimits(),
+  );
+  return {
+    state: "success",
+    report: {
+      ...report,
+      runtime: { ...report.runtime, v8_heap_limit_bytes: 192 * 1024 * 1024 },
+    },
+  };
+};
+
+const launchSessionFixture = (
+  options: Parameters<typeof spawnOwnedProviderProcess>[0],
+) =>
+  spawnOwnedProviderProcess({
+    ...options,
+    arguments: [
+      "-e",
+      `
+    const { readFileSync } = require("node:fs");
+    const { createInterface } = require("node:readline");
+    createInterface({ input: process.stdin }).on("line", (line) => {
+      const { path } = JSON.parse(line);
+      const { text } = JSON.parse(readFileSync(path, "utf8"));
+      if (text === "{") process.exit(1);
+      process.stdout.write(JSON.stringify(${JSON.stringify(sessionReply())}) + "\\n");
+    });
+  `,
+    ],
+  });
+
+it("reuses the session codec and replaces it after a process exit", async () => {
+  let launches = 0;
+  const decoder = new SourceMapDecoder(
+    {
+      launcher: (options) => {
+        launches += 1;
+        return launchSessionFixture(options);
+      },
+    },
+    true,
+  );
+  try {
+    const expected = { ok: true, value: sessionReply().report };
+    expect(await decoder.trace(input)).toEqual(expected);
+    expect(await decoder.trace(input)).toEqual(expected);
+    expect(launches).toBe(1);
+
+    expect((await decoder.trace({ ...input, text: "{" })).ok).toBe(false);
+    expect(await decoder.trace(input)).toEqual(expected);
+    expect(launches).toBe(2);
+  } finally {
+    await decoder.close();
+  }
+});
+
+it("releases a session codec acquired after cancellation and can decode again", async () => {
+  const controller = new AbortController();
+  const reason = { caller: "cancel while the session codec is launching" };
+  let launches = 0;
+  const decoder = new SourceMapDecoder(
+    {
+      launcher: async (options) => {
+        const child = await launchSessionFixture(options);
+        launches += 1;
+        if (launches === 1) controller.abort(reason);
+        return child;
+      },
+    },
+    true,
+  );
+  try {
+    const cancelled = await decoder.trace(input, { signal: controller.signal });
+    if (cancelled.ok) throw new Error("expected cancellation");
+    expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(cancelled.error.cause).toBe(reason);
+    expect((await decoder.trace(input)).ok).toBe(true);
+    expect(launches).toBe(2);
+  } finally {
+    await decoder.close();
   }
 });

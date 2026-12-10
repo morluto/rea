@@ -1,3 +1,4 @@
+import { emptyBrowserScenarioEvents } from "../fixtures/browserScenarioEmptyEvents.mjs";
 import { createCommandCli } from "../support/cli/commandCli.js";
 import { EventEmitter } from "node:events";
 import { resolve } from "node:path";
@@ -108,16 +109,7 @@ class RetrySession implements BrowserScenarioSessionPort {
     return 0;
   }
   events() {
-    return {
-      retained: 0,
-      dropped: 0,
-      items: [],
-      omissions: {
-        by_kind: [],
-        network_transactions: [],
-        network_transaction_range: null,
-      },
-    };
+    return emptyBrowserScenarioEvents();
   }
   async perform(_action: BrowserScenarioAction) {}
   async capture(

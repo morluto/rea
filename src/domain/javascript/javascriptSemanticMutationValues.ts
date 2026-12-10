@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import type {
   JavaScriptSemanticProperty,
   JavaScriptSemanticValue,
@@ -65,16 +66,12 @@ export const invalidateSemanticMutationPaths = (
   const slots = base.status === "object" ? base.properties : base.items;
   const slotsByName = new Map<string, number[]>();
   slots.forEach((property, index) => {
-    const indexes = slotsByName.get(property.name) ?? [];
-    indexes.push(index);
-    slotsByName.set(property.name, indexes);
+    appendToMapList(slotsByName, property.name, index);
   });
   const slotPaths = new Map<number, JavaScriptSemanticPropertyPath[]>();
   const replacedSlots = new Set<number>();
   const select = (index: number, remaining: JavaScriptSemanticPropertyPath) => {
-    const selected = slotPaths.get(index) ?? [];
-    selected.push(remaining);
-    slotPaths.set(index, selected);
+    appendToMapList(slotPaths, index, remaining);
     if (remaining.length === 0) replacedSlots.add(index);
   };
   // An added slot is already unknown, so later paths that select it are inert.

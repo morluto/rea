@@ -255,11 +255,6 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
     classFactsOfReference(record(value).$class);
   const classNameOf = (value: unknown): string | null =>
     classFactsOfObject(value)?.name ?? null;
-  const hasClassSuperclass = (value: unknown, superclass: string): boolean =>
-    classFactsOfObject(value)?.superclasses.includes(superclass) ?? false;
-  /** The class and superclass names an object's descriptor declares in `$classes`. */
-  const classChainOf = (value: unknown): readonly string[] =>
-    classFactsOfObject(value)?.superclasses ?? [];
   /** The string an archived string object holds, if it is one. */
   const archivedString = (target: unknown): string | undefined => {
     if (typeof target === "string") return target;
@@ -316,65 +311,51 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
     const pending: { readonly value: unknown; readonly output: unknown[] }[] = [
       { value: start, output: root },
     ];
-    const appendNode = (
-      item: Record<string, unknown>,
-      uid: number,
-      output: unknown[],
-    ): void => {
-      const children: unknown[] = [];
-      output.push({ objectID: String(uid), children });
-      for (const [key, child] of Object.entries(item).reverse())
-        if (HIERARCHY_KEY.test(key))
-          pending.push({ value: child, output: children });
-    };
     while (pending.length > 0) {
       const entry = pending.pop();
       if (entry === undefined) break;
-      const { value, output } = entry;
-      const uid = archiveUid(value);
+      const { value: reference, output } = entry;
+      const uid = archiveUid(reference);
+      // UID0 is archived nil, not a missing hierarchy object.
+      if (uid === 0) continue;
+      const value = uid === undefined ? reference : objectTable[uid];
       if (uid !== undefined) {
-        // UID0 is archived nil, not a missing hierarchy object.
-        if (uid === 0) continue;
-        const target = objectTable[uid];
-        if (target === undefined) {
+        if (value === undefined) {
           omittedReferences += 1;
           continue;
         }
         if (visited.has(uid)) continue;
         visited.add(uid);
-        if (Array.isArray(target)) {
-          for (let index = target.length - 1; index >= 0; index -= 1) {
-            const child = target[index];
-            if (child !== undefined) pending.push({ value: child, output });
-          }
-          continue;
-        }
-        if (typeof target !== "object" || target === null) continue;
-        const item = record(target);
+      }
+      if (value === null || typeof value !== "object") continue;
+      let container: object = value;
+      if (uid !== undefined && !Array.isArray(value)) {
+        const item = record(value);
+        container = item;
         if (archivedArrayClass(item.$class)) {
           const members = item["NS.objects"];
-          if (Array.isArray(members))
-            for (let index = members.length - 1; index >= 0; index -= 1) {
-              const child = members[index];
-              if (child !== undefined) pending.push({ value: child, output });
-            }
-          continue;
+          if (!Array.isArray(members)) continue;
+          container = members;
         }
-        appendNode(item, uid, output);
-        continue;
       }
-      if (Array.isArray(value)) {
-        for (let index = value.length - 1; index >= 0; index -= 1) {
-          const child = value[index];
+      if (Array.isArray(container)) {
+        for (let index = container.length - 1; index >= 0; index -= 1) {
+          const child = container[index];
           if (child !== undefined) pending.push({ value: child, output });
         }
-      } else if (typeof value === "object" && value !== null) {
-        // Inline dictionaries have no object-table identity. Preserve any
-        // independently referenced children without inventing a parent ID.
-        omittedReferences += 1;
-        for (const [key, child] of Object.entries(value).reverse())
-          if (HIERARCHY_KEY.test(key)) pending.push({ value: child, output });
+        continue;
       }
+      let children = output;
+      if (uid === undefined) {
+        // Inline dictionaries forward referenced children without inventing a parent ID.
+        omittedReferences += 1;
+      } else {
+        children = [];
+        output.push({ objectID: String(uid), children });
+      }
+      for (const [key, child] of Object.entries(container).reverse())
+        if (HIERARCHY_KEY.test(key))
+          pending.push({ value: child, output: children });
     }
     return { items: root, omittedReferences };
   };
@@ -398,9 +379,7 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
   return {
     resolve,
     hierarchy,
-    classNameOf,
-    hasClassSuperclass,
-    classChainOf,
+    classFactsOfObject,
     classTable,
     objectReference,
   };
@@ -416,9 +395,7 @@ const parseKeyedArchive = (
   const {
     resolve,
     hierarchy: toHierarchy,
-    classNameOf,
-    hasClassSuperclass,
-    classChainOf,
+    classFactsOfObject,
     classTable,
     objectReference,
   } = keyedArchiveTable(objectTable);
@@ -430,7 +407,8 @@ const parseKeyedArchive = (
   for (const [index, raw] of objectTable.entries()) {
     if (index === 0) continue;
     const resolved = record(resolve(raw));
-    const archivedClassName = classNameOf(raw);
+    const classFacts = classFactsOfObject(raw);
+    const archivedClassName = classFacts?.name ?? null;
     // An archived object names its class with its own `$class` reference;
     // when that reference cannot be resolved the object is still observed,
     // with an unknown class. Scalars and class descriptors are not objects.
@@ -449,7 +427,7 @@ const parseKeyedArchive = (
     // Authored objectID, object-id, id and archiveUID fields are data. Only
     // the original table position identifies an archived object.
     const objectId = String(index);
-    const kind = classifyObject(className, classChainOf(raw));
+    const kind = classifyObject(className, classFacts?.superclasses ?? []);
     let safeAttributes: Record<string, JsonValue> | undefined;
     const getSafeAttributes = (): Record<string, JsonValue> => {
       safeAttributes ??= jsonSafeRecord(fields);
@@ -473,7 +451,7 @@ const parseKeyedArchive = (
     if (
       className !== null &&
       (isInterfaceBuilderConnectionClass(className) ||
-        hasClassSuperclass(raw, "NSNibConnector"))
+        (classFacts?.superclasses.includes("NSNibConnector") ?? false))
     ) {
       const controlAction = /ControlConnector/iu.test(className);
       const uiKit = isUIKitRuntimeConnectionClass(className);

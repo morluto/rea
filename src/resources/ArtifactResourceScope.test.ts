@@ -9,8 +9,10 @@ import {
 import {
   ArtifactResourceRetryFailure,
   ArtifactResourceScope,
+  type ArtifactResourceOwner,
 } from "./ArtifactResourceScope.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { expect, it } from "vitest";
 
 import { err, ok } from "../domain/result.js";
@@ -20,6 +22,30 @@ import {
   type ArtifactReader,
 } from "./ArtifactReader.js";
 import { translateArtifactFailure } from "./ArtifactOperationFailure.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import { artifactCloseFailureDialect } from "../providers/artifactCloseFailure.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+
+const translateArtifactCloseFailure = (
+  providerId: string,
+  operation: string,
+  cause: unknown,
+  resource: string,
+) =>
+  classifyProviderFailure(
+    cause,
+    artifactCloseFailureDialect(providerId, operation, resource),
+  );
+
+type LeaseOwner = Extract<ArtifactResourceOwner, { kind: "lease" }>;
+const leaseOwner = (
+  resource: string,
+  lease: LeaseOwner["lease"],
+): LeaseOwner => ({
+  kind: "lease",
+  resource,
+  lease,
+});
 
 it("waits for admitted operations and shares concurrent close", async () => {
   const scope = new ArtifactResourceScope();
@@ -56,26 +82,18 @@ it("does not report an owner released during drain after that drain attempt fail
   const scope = new ArtifactResourceScope();
   let owner1Attempt = 0;
   const owner1Failure = new Error("owner-1 still busy");
-  const owner1 = {
-    kind: "lease" as const,
-    resource: "owner-1",
-    lease: {
-      async release() {
-        owner1Attempt += 1;
-        if (owner1Attempt < 3) throw owner1Failure;
-      },
+  const owner1 = leaseOwner("owner-1", {
+    async release() {
+      owner1Attempt += 1;
+      if (owner1Attempt < 3) throw owner1Failure;
     },
-  };
+  });
   const owner2Gate = phaseGate();
-  const owner2 = {
-    kind: "lease" as const,
-    resource: "owner-2",
-    lease: {
-      async release() {
-        await owner2Gate.hold();
-      },
+  const owner2 = leaseOwner("owner-2", {
+    async release() {
+      await owner2Gate.hold();
     },
-  };
+  });
   expect(await scope.release(owner1)).toMatchObject({
     kind: "failed",
     cause: owner1Failure,
@@ -100,16 +118,12 @@ it("does not report an owner released during drain after that drain attempt fail
 it("stops a close hook even when retained cleanup is still failing", async () => {
   const scope = new ArtifactResourceScope();
   let releases = 0;
-  const owner = {
-    kind: "lease" as const,
-    resource: "stuck lease",
-    lease: {
-      async release() {
-        releases += 1;
-        if (releases < 3) throw new Error("still owned");
-      },
+  const owner = leaseOwner("stuck lease", {
+    async release() {
+      releases += 1;
+      if (releases < 3) throw new Error("still owned");
     },
-  };
+  });
   expect(await scope.release(owner)).toMatchObject({ kind: "failed" });
   let hookRuns = 0;
   scope.addCloseHook(async () => {
@@ -125,14 +139,18 @@ it("stops a close hook even when retained cleanup is still failing", async () =>
   );
   expect(closeFailure).toMatchObject({
     message: expect.stringContaining("stuck lease, close hook"),
-    failedOwners: [owner],
+    cleanupRejections: [
+      { cause: expect.objectContaining({ failedOwners: [owner] }) },
+      { cause: expect.any(Error) },
+    ],
     cleanup: {
       reason: "still owned; hook still stopping",
       resources: ["stuck lease", "close hook"],
     },
   });
-  expect(closeFailure).toBeInstanceOf(ArtifactResourceRetryFailure);
-  const causes = (closeFailure as ArtifactResourceRetryFailure).cause;
+  expect(closeFailure).toBeInstanceOf(ArtifactReaderFailure);
+  expect(closeFailure).not.toBeInstanceOf(ArtifactResourceRetryFailure);
+  const causes = (closeFailure as ArtifactReaderFailure).cause;
   expect(causes).toBeInstanceOf(AggregateError);
   expect(
     (causes as AggregateError).errors.map((error) =>
@@ -179,6 +197,218 @@ it("rejects a close hook's undefined reason and retries through the same scope",
   }
 });
 
+it.each(["artifact", "hook"] as const)(
+  "preserves typed close diagnostics when the %s owner recovers first",
+  async (first) => {
+    const scope = new ArtifactResourceScope();
+    let artifactDenied = true;
+    let hookDenied = true;
+    let hookReleased = false;
+    const owner = leaseOwner("artifact lease", {
+      async release() {
+        if (artifactDenied) throw new Error("artifact busy");
+      },
+    });
+    scope.retain(owner);
+    const inspection = {
+      capability: "process_table",
+      command: "/bin/ps",
+      system_code: "EPERM",
+    };
+    const hookFailure = new ProviderCleanupError(
+      "fixture",
+      ["worker"],
+      { inspection },
+      {
+        operation: "analyze_javascript_application",
+        remediationAction: "Run from a host context that permits /bin/ps.",
+      },
+    );
+    hookFailure.bindCleanupReleaseClaim({
+      get cleanupReleased() {
+        return hookReleased;
+      },
+    });
+    scope.addCloseHook(async () => {
+      if (hookDenied) throw hookFailure;
+      hookReleased = true;
+    });
+    try {
+      const cause = await scope.close().catch((failure: unknown) => failure);
+      expect(cause).toBeInstanceOf(ArtifactReaderFailure);
+      expect(cause).not.toBeInstanceOf(ArtifactResourceRetryFailure);
+      expect((cause as ArtifactReaderFailure).cleanupLeases).toBeUndefined();
+      const error = translateArtifactCloseFailure(
+        "fixture",
+        "analyze_javascript_application",
+        cause,
+        "resources",
+      );
+      expect(projectAnalysisError(error, "invocation")).toMatchObject({
+        code: "cleanup_incomplete",
+        details: {
+          resources: ["artifact lease", "worker"],
+          diagnostics: {
+            cleanup_error_2: {
+              details: { diagnostics: { inspection } },
+              remediation: {
+                action: "Run from a host context that permits /bin/ps.",
+              },
+            },
+          },
+        },
+      });
+      if (first === "artifact") {
+        artifactDenied = false;
+        await scope.release(owner);
+        expect(error.cleanupResources).toEqual(["worker"]);
+      } else {
+        hookDenied = false;
+        await expect(scope.close()).rejects.toBeInstanceOf(
+          ArtifactResourceRetryFailure,
+        );
+        expect(error.cleanupResources).toEqual(["artifact lease"]);
+      }
+      expect(error.cleanupIncomplete).toBe(true);
+      artifactDenied = false;
+      hookDenied = false;
+      await scope.close();
+      expect(error.cleanupIncomplete).toBe(false);
+      expect(error.cleanupResources).toEqual([]);
+    } finally {
+      artifactDenied = false;
+      hookDenied = false;
+      await scope.close();
+    }
+  },
+);
+
+it.each([undefined, new AnalysisOutputError("write", "hook output failed")])(
+  "keeps an unowned hook rejection unconfirmed after all retained artifact leases release (%s)",
+  async (rejection) => {
+    const scope = new ArtifactResourceScope();
+    let denied = true;
+    const owner = leaseOwner("artifact lease", {
+      async release() {
+        if (denied) throw new Error("artifact busy");
+      },
+    });
+    scope.retain(owner);
+    scope.addCloseHook(async () => {
+      if (denied) throw rejection;
+    });
+    try {
+      const cause = await scope.close().catch((failure: unknown) => failure);
+      const error = translateArtifactCloseFailure(
+        "fixture",
+        "close",
+        cause,
+        "resources",
+      );
+      denied = false;
+      await scope.release(owner);
+      expect(error.cleanupIncomplete).toBe(true);
+      expect(error.cleanupResources).toEqual(
+        rejection === undefined ? ["close hook"] : [],
+      );
+      await scope.close();
+      // An opaque rejection never supplied a release claim for this report.
+      expect(error.cleanupIncomplete).toBe(true);
+    } finally {
+      denied = false;
+      await scope.close();
+    }
+  },
+);
+
+it.each(["lease", "hook"] as const)(
+  "preserves wrapped close failures when the added %s recovers first",
+  async (first) => {
+    const scope = new ArtifactResourceScope();
+    let firstDenied = true;
+    let addedDenied = true;
+    let hookDenied = true;
+    let hookReleased = false;
+    const owner = leaseOwner("first lease", {
+      async release() {
+        if (firstDenied) throw new Error("first busy");
+      },
+    });
+    const added = leaseOwner("added lease", {
+      async release() {
+        if (addedDenied) throw new Error("added busy");
+      },
+    });
+    scope.retain(owner);
+    const inspection = { command: "/bin/ps", system_code: "EPERM" };
+    const hook = new ProviderCleanupError(
+      "fixture",
+      ["worker"],
+      { inspection },
+      { remediationAction: "Permit /bin/ps on this host." },
+    );
+    hook.bindCleanupReleaseClaim({
+      get cleanupReleased() {
+        return hookReleased;
+      },
+    });
+    scope.addCloseHook(async () => {
+      if (hookDenied) throw hook;
+      hookReleased = true;
+    });
+    try {
+      const original = await scope.close().catch((cause: unknown) => cause);
+      const failed = await scope.release(added);
+      if (failed.kind !== "failed")
+        throw new Error("expected added lease failure");
+      const wrapped = scope.cleanupFailure(
+        { kind: "failed", cause: original },
+        [failed],
+      );
+      expect(wrapped.cleanupRejections).toHaveLength(3);
+      const error = translateArtifactCloseFailure(
+        "fixture",
+        "close",
+        wrapped,
+        "resources",
+      );
+      expect(projectAnalysisError(error, "invocation")).toMatchObject({
+        details: {
+          diagnostics: {
+            cleanup_error_2: {
+              details: { diagnostics: { inspection } },
+              remediation: { action: "Permit /bin/ps on this host." },
+            },
+          },
+        },
+      });
+      firstDenied = false;
+      await scope.release(owner);
+      if (first === "lease") {
+        addedDenied = false;
+        await scope.release(added);
+        expect(error.cleanupResources).toEqual(["worker"]);
+      } else {
+        hookDenied = false;
+        await expect(scope.close()).rejects.toBeInstanceOf(
+          ArtifactResourceRetryFailure,
+        );
+        expect(error.cleanupResources).toEqual(["added lease"]);
+      }
+      expect(error.cleanupIncomplete).toBe(true);
+      addedDenied = false;
+      hookDenied = false;
+      await scope.close();
+      expect(error.cleanupIncomplete).toBe(false);
+    } finally {
+      firstDenied = false;
+      addedDenied = false;
+      hookDenied = false;
+      await scope.close();
+    }
+  },
+);
+
 it.each([
   { name: "null", reason: null },
   { name: "false", reason: false },
@@ -213,13 +443,17 @@ it("runs and retries all close hooks in order, preserving their exact failures",
 
   try {
     const failure = await scope.close().catch((cause: unknown) => cause);
-    if (!(failure instanceof AggregateError))
+    if (!(failure instanceof ArtifactReaderFailure))
       throw new Error("Expected all hook failures");
-    expect(failure.errors).toStrictEqual(reasons);
-    expect(failure.errors[2]).toBe(reasons[2]);
+    expect(failure.cleanupRejections?.map(({ cause }) => cause)).toStrictEqual(
+      reasons,
+    );
+    expect(failure.cleanupRejections?.[2]?.cause).toBe(reasons[2]);
     expect(attempted).toStrictEqual(reasons);
 
-    await expect(scope.close()).rejects.toMatchObject({ errors: reasons });
+    await expect(scope.close()).rejects.toMatchObject({
+      cleanupRejections: reasons.map((cause) => ({ cause })),
+    });
     expect(attempted).toStrictEqual([...reasons, ...reasons]);
   } finally {
     denied = false;
@@ -234,16 +468,12 @@ it("retains both a failed owner and an undefined hook failure until each recover
   let hookDenied = true;
   let releases = 0;
   let hookRuns = 0;
-  const owner = {
-    kind: "lease" as const,
-    resource: "retained lease",
-    lease: {
-      async release() {
-        releases += 1;
-        if (ownerDenied) throw ownerFailure;
-      },
+  const owner = leaseOwner("retained lease", {
+    async release() {
+      releases += 1;
+      if (ownerDenied) throw ownerFailure;
     },
-  };
+  });
   scope.addCloseHook(async () => {
     hookRuns += 1;
     if (hookDenied) throw undefined;
@@ -257,10 +487,8 @@ it("retains both a failed owner and an undefined hook failure until each recover
       (error: unknown) => err(error),
     );
     expect(outcome.ok).toBe(false);
-    if (outcome.ok || !(outcome.error instanceof ArtifactResourceRetryFailure))
+    if (outcome.ok || !(outcome.error instanceof ArtifactReaderFailure))
       throw new Error("Expected both retained cleanup failures");
-    expect(outcome.error.failedOwners).toEqual([owner]);
-    expect(outcome.error.failedOwners[0]).toBe(owner);
     expect(outcome.error.cleanup).toEqual({
       reason: "lease still owned; undefined",
       resources: ["retained lease", "close hook"],
@@ -329,26 +557,18 @@ it("reports only owners whose cleanup failed during a mixed retry", async () => 
   const scope = new ArtifactResourceScope();
   let firstAttempts = 0;
   let secondAttempts = 0;
-  const first = {
-    kind: "lease" as const,
-    resource: "first lease",
-    lease: {
-      async release() {
-        firstAttempts += 1;
-        if (firstAttempts === 1) throw new Error("first initial close");
-      },
+  const first = leaseOwner("first lease", {
+    async release() {
+      firstAttempts += 1;
+      if (firstAttempts === 1) throw new Error("first initial close");
     },
-  };
-  const second = {
-    kind: "lease" as const,
-    resource: "second lease",
-    lease: {
-      async release() {
-        secondAttempts += 1;
-        if (secondAttempts < 3) throw new Error("second close still denied");
-      },
+  });
+  const second = leaseOwner("second lease", {
+    async release() {
+      secondAttempts += 1;
+      if (secondAttempts < 3) throw new Error("second close still denied");
     },
-  };
+  });
   expect(await scope.release(first)).toMatchObject({ kind: "failed" });
   expect(await scope.release(second)).toMatchObject({ kind: "failed" });
   expect(scope.cleanupResources).toEqual(["first lease", "second lease"]);
@@ -415,16 +635,12 @@ it("retains a canonical retry lease for a plain cleanup capability", async () =>
   const scope = new ArtifactResourceScope();
   let denied = true;
   let closes = 0;
-  const owner = {
-    kind: "lease",
-    resource: "plain cleanup owner",
-    lease: {
-      release: async () => {
-        closes++;
-        if (denied) throw new Error("close denied");
-      },
+  const owner = leaseOwner("plain cleanup owner", {
+    release: async () => {
+      closes++;
+      if (denied) throw new Error("close denied");
     },
-  } as const;
+  });
   try {
     expect(await scope.release(owner)).toMatchObject({ kind: "failed" });
     const retry: unknown = await scope
@@ -453,24 +669,16 @@ it("binds initial mixed cleanup to only its unresolved owners", async () => {
   const scope = new ArtifactResourceScope();
   let denyFirst = true,
     denySecond = true;
-  const first = {
-    kind: "lease" as const,
-    resource: "first",
-    lease: {
-      async release() {
-        if (denyFirst) throw new Error("first denied");
-      },
+  const first = leaseOwner("first", {
+    async release() {
+      if (denyFirst) throw new Error("first denied");
     },
-  };
-  const second = {
-    kind: "lease" as const,
-    resource: "second",
-    lease: {
-      async release() {
-        if (denySecond) throw new Error("second denied");
-      },
+  });
+  const second = leaseOwner("second", {
+    async release() {
+      if (denySecond) throw new Error("second denied");
     },
-  };
+  });
   try {
     const a = await scope.release(first),
       b = await scope.release(second);
@@ -510,15 +718,11 @@ it.each(["owned-close", "independent-primary"] as const)(
     const unknown = new ArtifactReaderFailure("io", "unknown cleanup", {
       cleanup: { resources: ["unverified"], reason: "no capability" },
     });
-    const owner = {
-      kind: "lease" as const,
-      resource: "known owner",
-      lease: {
-        async release() {
-          if (denied) throw unknown;
-        },
+    const owner = leaseOwner("known owner", {
+      async release() {
+        if (denied) throw unknown;
       },
-    };
+    });
     try {
       const attempt = await scope.release(owner);
       if (attempt.kind !== "failed") throw new Error("Expected owned failure");
@@ -552,15 +756,11 @@ it.each([undefined, null, { reason: "opaque reason" }])(
   async (reason) => {
     const scope = new ArtifactResourceScope();
     let denied = true;
-    const owner = {
-      kind: "lease" as const,
-      resource: "cancelled reader",
-      lease: {
-        async release() {
-          if (denied) throw new Error("denied");
-        },
+    const owner = leaseOwner("cancelled reader", {
+      async release() {
+        if (denied) throw new Error("denied");
       },
-    };
+    });
     try {
       const attempt = await scope.release(owner);
       if (attempt.kind !== "failed") throw new Error("Expected owned failure");
@@ -597,15 +797,11 @@ it("does not clear independent domain cleanup when a new scope owner releases", 
   const primary = new ProviderCleanupError("independent", ["other resource"], {
     reason: "unknown authority",
   });
-  const owner = {
-    kind: "lease" as const,
-    resource: "new owner",
-    lease: {
-      async release() {
-        if (denied) throw new Error("denied");
-      },
+  const owner = leaseOwner("new owner", {
+    async release() {
+      if (denied) throw new Error("denied");
     },
-  };
+  });
   try {
     const attempt = await scope.release(owner);
     if (attempt.kind !== "failed") throw new Error("Expected owned failure");
@@ -691,23 +887,19 @@ it.each(["artifact", "domain"] as const)(
   async (kind) => {
     const scope = new ArtifactResourceScope();
     let children = ["first child", "second child"];
-    const owner = {
-      kind: "lease" as const,
-      resource: "composite owner",
-      lease: {
-        async release() {
-          if (children.length > 0) {
-            if (kind === "domain")
-              throw new ProviderCleanupError("composite", [...children], {
-                reason: "held children",
-              });
-            throw new ArtifactReaderFailure("io", "child close denied", {
-              cleanup: { reason: "held children", resources: [...children] },
+    const owner = leaseOwner("composite owner", {
+      async release() {
+        if (children.length > 0) {
+          if (kind === "domain")
+            throw new ProviderCleanupError("composite", [...children], {
+              reason: "held children",
             });
-          }
-        },
+          throw new ArtifactReaderFailure("io", "child close denied", {
+            cleanup: { reason: "held children", resources: [...children] },
+          });
+        }
       },
-    };
+    });
     try {
       const attempt = await scope.release(owner);
       if (attempt.kind !== "failed")
@@ -719,8 +911,18 @@ it.each(["artifact", "domain"] as const)(
       );
       expect(error.cleanupResources).toEqual(children);
       children = ["second child"];
-      await expect(scope.retryCleanup()).rejects.toMatchObject({
+      const retry = await scope.retryCleanup().catch((cause: unknown) => cause);
+      expect(retry).toBeInstanceOf(ArtifactResourceRetryFailure);
+      expect(retry).not.toBeInstanceOf(AnalysisError);
+      expect(retry).toMatchObject({
         cleanupLeases: [attempt.lease],
+        cleanup: {
+          reason:
+            kind === "domain"
+              ? "Provider composite adapter failed during close_binary"
+              : "held children",
+          resources: children,
+        },
       });
       expect(error.cleanupIncomplete).toBe(true);
       expect(error.cleanupResources).toEqual(children);
@@ -739,29 +941,25 @@ it.each(["artifact", "domain"] as const)(
 it("tracks diagnostic work outside admission and joins it before a cleanup retry", async () => {
   const scope = new ArtifactResourceScope();
   let earlierReleased = false;
-  scope.retain({
-    kind: "lease",
-    resource: "earlier",
-    lease: {
+  scope.retain(
+    leaseOwner("earlier", {
       release: async () => {
         if (!earlierReleased) throw new Error("earlier close denied");
       },
-    },
-  });
+    }),
+  );
   const tracked = phaseGate();
   let lateReleases = 0;
   // A pending owner neither delays nor fails tracked work.
   const sample = scope.track(async () => {
     await tracked.hold();
-    scope.retain({
-      kind: "lease",
-      resource: "sampled",
-      lease: {
+    scope.retain(
+      leaseOwner("sampled", {
         release: async () => {
           lateReleases += 1;
         },
-      },
-    });
+      }),
+    );
     return "sample";
   });
   try {
@@ -789,15 +987,13 @@ it("tracks diagnostic work outside admission and joins it before a cleanup retry
 it("joins diagnostic work admitted while a cleanup retry releases an earlier owner", async () => {
   const scope = new ArtifactResourceScope();
   const earlierRelease = phaseGate();
-  scope.retain({
-    kind: "lease",
-    resource: "earlier",
-    lease: {
+  scope.retain(
+    leaseOwner("earlier", {
       release: async () => {
         await earlierRelease.hold();
       },
-    },
-  });
+    }),
+  );
   let lateReleases = 0;
   const tracked = phaseGate();
   let retried = false;
@@ -810,15 +1006,13 @@ it("joins diagnostic work admitted while a cleanup retry releases an earlier own
     // Admitted after the drain already found no active work.
     sample = scope.track(async () => {
       await tracked.hold();
-      scope.retain({
-        kind: "lease",
-        resource: "sampled",
-        lease: {
+      scope.retain(
+        leaseOwner("sampled", {
           release: async () => {
             lateReleases += 1;
           },
-        },
-      });
+        }),
+      );
       return "sample";
     });
     await tracked.reached(sample, "tracked work");

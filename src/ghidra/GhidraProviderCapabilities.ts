@@ -81,7 +81,7 @@ export const ghidraHealthLimitations = (
     : source === "owned-checkpoint"
       ? [
           "Ghidra Program checkpoint mode is enabled (REA_GHIDRA_CHECKPOINT_DIR). Opening the same target/profile automatically restores saved analysis, names, comments and types; no separate save or restore tool is needed. Restored analysis is retained state, not a fresh discovery.",
-          "REA saves initial completed analysis and metadata changes on normal close (close_binary in MCP). A failed save retains the live session for close retry. Cancellation or process failure can lose changes after the last successful save; unfinished initial auto-analysis is not resumable.",
+          "REA saves initial completed analysis and metadata changes on normal close (close_binary in MCP). A failed save retains the live session for close retry. Sessions can share a target; a save is refused when another session saved first, and its edits must be reapplied after reopening. Cancellation or process failure can lose changes after the last successful save; unfinished initial auto-analysis is not resumable.",
           "The live project is a temporary working copy. Checkpoints persist in REA_GHIDRA_CHECKPOINT_DIR; source executables and caller-selected source projects are not modified.",
         ]
       : healthLimitations(cancelGrace);
@@ -198,8 +198,8 @@ export const ghidraOperationLimitations = (
       ];
     case "define_native_data_types":
       return [
-        "Definitions are parsed by Ghidra's C parser and stored in category /rea_caller_defined; inspect_native_data_type reports them with source caller-defined. They are the caller's assertions about layout, not observations of the target. Layout follows the program's data organization. Applied as written: #pragma pack (including push and pop), bit-fields, flexible and zero-length array members (stored with size 0), enum values and several typedef declarators. const, volatile, restrict, __unaligned and __w64 have no Ghidra representation and are not recorded; dropped_qualifiers lists each one with its line and column.",
-        "Refused with nothing stored: a type name the database already holds in any category, unless it is an equivalent caller-defined type, which reports unchanged; a member type name the database holds as different types; attributes (including packed, aligned and [[...]]), __declspec, __readableTo, _Alignas and asm labels; __ptr32, __ptr64, __near and __far; __pragma, _Static_assert and Objective-C @ blocks; storage-class specifiers; variable declarations and any statement that is not a struct, union, enum or typedef definition; preprocessor directives other than #pragma pack in a form Ghidra applies; string and character literals; function declarations and function-pointer members; structs, unions or enums without members, including the empty enum Ghidra invents for an undefined tag; repeated member names; unnamed struct, union or enum definitions other than a typedef of an unnamed struct or union; an enum value, array size or bit-field width other than one decimal or hex integer literal within int, optionally negated (Ghidra evaluates expressions differently from C; write the computed value); a type chained more than 256 levels deep; and text Ghidra's parser reports a diagnostic for, such as a repeated enumerator name. Ghidra's C parser cannot be cancelled: declarations_max_utf16 (default 4096, range 16..8192) bounds the text's length, and a parenthesis is refused, since Ghidra stores no parenthesized form in a definition as written; split larger sets across calls.",
+        "Definitions are parsed by Ghidra's C parser and stored in category /rea_caller_defined; inspect_native_data_type reports them with source caller-defined. They are the caller's assertions about layout, not observations of the target. Layout follows the program's data organization. Applied as written: #pragma pack (including push and pop), bit-fields, flexible and zero-length array members (stored with size 0), enum values, several typedef declarators, and function-pointer members and typedefs of the form ret (*name)(parameters), including (**name) and (*name[N]) and a calling convention written before the parenthesis. Each function-pointer type is stored as owner.member, or typedef.target for a typedef, and inspect_native_data_type reports its prototype as function_definition. const, volatile, restrict, __unaligned and __w64 have no Ghidra representation and are not recorded; dropped_qualifiers lists each one with its line and column.",
+        "Refused with nothing stored: a type name the database already holds in any category, unless it is an equivalent caller-defined type, which reports unchanged; a member type name the database holds as different types; attributes (including packed, aligned and [[...]]), __declspec, __readableTo, _Alignas and asm labels; __ptr32, __ptr64, __near and __far; __pragma, _Static_assert and Objective-C @ blocks; storage-class specifiers; variable declarations and any statement that is not a struct, union, enum or typedef definition; preprocessor directives other than #pragma pack in a form Ghidra applies; string and character literals; function declarations and function types; in a function pointer, an empty parameter list (write (void)), a calling convention inside the parenthesis, _Noreturn, a parameter without a known type and a nested function-pointer parameter (typedef it instead); structs, unions or enums without members, including the empty enum Ghidra invents for an undefined tag; repeated member names; unnamed struct, union or enum definitions other than a typedef of an unnamed struct or union; an enum value, array size or bit-field width other than one decimal or hex integer literal within int, optionally negated (Ghidra evaluates expressions differently from C; write the computed value); a type chained more than 256 levels deep; and text Ghidra's parser reports a diagnostic for, such as a repeated enumerator name. Ghidra's C parser cannot be cancelled: declarations_max_utf16 (default 4096, range 16..8192) bounds the text's length, and a parenthesis outside a function-pointer declarator is refused, since Ghidra stores no other parenthesized form in a definition as written; split larger sets across calls.",
         source === "owned-checkpoint"
           ? "Metadata edits invalidate immutable analysis snapshots. Normal close saves edits to the owned checkpoint; cancellation or process failure can lose edits after the last successful save."
           : "Metadata edits invalidate immutable analysis snapshots and are discarded on close; this is not a saved Ghidra project.",
@@ -224,6 +224,12 @@ export const ghidraOperationLimitations = (
     case "search_bytes":
       return [
         "Searches contiguous eligible initialized loader-adjusted memory in provider address order, including across adjacent blocks. Bounds and page coverage ends are inclusive. Unbounded searches separately list skipped unloaded blocks and loaded overlays; use an overlay address-space bound to search it. Uninitialized blocks are listed separately and break search runs. Overlapping matches are included. A cursor resumes the same target, profile and query; it does not pin match metadata. Procedure names and other match metadata are read live on each page, so a rename in this session between pages appears on later pages. Cancellation discards the active search and returns no successful partial page.",
+      ];
+    case "search_instructions":
+      return [
+        "Searches instructions in Ghidra's Listing in address order; bytes that auto-analysis did not disassemble are not searched, so an empty result does not establish that a constant or instruction is absent. Scalars come from decoded immediate operand objects; constants built across several instructions (for example movz/movk or lui/addi pairs) or loaded from data are not reconstructed. The decompiler is not used.",
+        "Each page examines at most ghidra.instruction_search_max_instructions instructions (REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS, default 1000000). A page that reaches it returns its matches with truncated true and a next_cursor; continue with that cursor or raise the setting with update_analysis_settings. A cursor resumes the same target, profile, query and scope; procedure names are read live on each page.",
+        "An unbounded search covers loaded, initialized, non-overlay memory and lists skipped blocks; start/end select any address space, including an overlay. Regex mode uses Java Pattern semantics.",
       ];
     case "address_to_file_offset":
       return [
@@ -312,8 +318,8 @@ export const CAPABILITIES: readonly CapabilityDescriptor[] = Object.freeze(
         : {}),
       available: true,
       reason: null,
-      // Dossier projections consume runtime budgets. Reobserve even an imported
-      // snapshot so a raised or lowered budget cannot replay stale flow coverage.
+      // Dossier projections and instruction-search pages consume runtime
+      // budgets. Reobserve even an imported snapshot so a raised or lowered budget cannot replay stale flow coverage.
       // The Java bridge keeps completed decompilations of the current Program
       // state, so reobserving does not run the native decompiler again.
       ...(GHIDRA_MUTATING_OPERATIONS.has(operation) ||
@@ -321,7 +327,8 @@ export const CAPABILITIES: readonly CapabilityDescriptor[] = Object.freeze(
         ? {}
         : {
             cachePolicy:
-              operation === "analyze_function"
+              operation === "analyze_function" ||
+              operation === "search_instructions"
                 ? ("live" as const)
                 : ("snapshot" as const),
           }),
@@ -396,6 +403,8 @@ export const windowsP0Capabilities = (
           available: false,
           reason: "Windows Ghidra P0 does not admit database mutation.",
           availabilityCode: "unsupported_host",
+          remediation:
+            "Windows Ghidra P0 is read-only. No configuration flag enables database edits. Continue read-only analysis here, or run a separate REA session inside WSL2/Linux with Linux Ghidra and a supported Linux JDK, then reopen the target as a fresh import for annotations. Run the MCP server inside that runtime too; changing the Windows registration does not enable mutation.",
           limitations,
         });
       return readiness.available

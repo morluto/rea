@@ -132,12 +132,19 @@ export const runCliCommand = async (
     throw new Error("Admitted CLI output has no output owner");
   output.begin(controls);
   const started = performance.now();
-  const human = process.stdout.isTTY === true && !controls.formatExplicit;
-  const update = human
-    ? availableUpdate(cli.name, PRODUCT_IDENTITY.packageVersion, environment)
-    : undefined;
+  const stdoutIsTerminal = output.isTerminal;
+  const structuredOutput = structuredOutputRequested(controls);
+  const human = stdoutIsTerminal && !structuredOutput;
+  // Terminal notices may accompany an implicit full envelope.
+  const update =
+    stdoutIsTerminal &&
+    !structuredOutputRequested({ ...controls, fullOutput: false })
+      ? availableUpdate(cli.name, PRODUCT_IDENTITY.packageVersion, environment)
+      : undefined;
   const cta =
-    update === undefined ? undefined : updateNoticeCta(cli.name, update);
+    update === undefined
+      ? undefined
+      : updateNoticeCta(cli.name, update, environment);
   const sensitive =
     entry.definition.options?.shape.sensitiveValue === undefined
       ? []
@@ -148,7 +155,7 @@ export const runCliCommand = async (
         cli: cli.name,
         entry,
         duration: `${Math.round(performance.now() - started)}ms`,
-        stdoutIsTerminal: process.stdout.isTTY === true,
+        stdoutIsTerminal,
         controls,
         cta,
       }),
@@ -176,7 +183,8 @@ export const runCliCommand = async (
             () =>
               entry.definition.run({
                 ...parsed.value,
-                structuredOutput: structuredOutputRequested(controls),
+                structuredOutput,
+                stdoutIsTerminal,
               }),
           );
           const value = projectCliCommandOutput(rawValue, projection);

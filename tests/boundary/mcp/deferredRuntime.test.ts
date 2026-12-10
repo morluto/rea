@@ -20,6 +20,7 @@ import {
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { PROMPT_CONTRACTS } from "../../../src/contracts/promptContracts.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { evidenceSchema } from "../../../src/domain/evidence.js";
@@ -331,10 +332,7 @@ it.each([
     let discovery = await client.listTools();
     await client.listPrompts();
     if (environment.REA_MCP_TOOL_CATALOG_PROFILE === "hot-cold") {
-      await client.callTool({
-        name: "discover_tools",
-        arguments: { names: ["list_unknowns"] },
-      });
+      await callOk(client, "discover_tools", { names: ["list_unknowns"] });
       discovery = await client.listTools();
     }
     expect(await loadedModules()).toEqual(

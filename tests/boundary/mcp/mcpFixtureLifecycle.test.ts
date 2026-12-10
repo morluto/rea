@@ -225,7 +225,7 @@ it.each(["server handshake", "client transport startup"] as const)(
       expect(fixture.clientCloses).toHaveBeenCalledTimes(1);
       await expect(
         pair[1].send({ jsonrpc: "2.0", method: "probe" }),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ code: "NOT_CONNECTED" });
       await fixture.mcp.close();
       expect(serverClose).toHaveBeenCalledTimes(1);
       expect(fixture.clientCloses).toHaveBeenCalledTimes(1);

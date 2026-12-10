@@ -1,3 +1,4 @@
+import { readLeb128, ULEB32 } from "../domain/leb128.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { WabtAdmissionError } from "./WabtAdmissionError.js";
 import { parseWabtInterface } from "./WabtInterface.js";
@@ -19,15 +20,11 @@ const moduleNames = (
   const names: string[] = [];
   let offset = 0;
   const uint32 = (end: number): number => {
-    let value = 0;
-    for (let shift = 0; shift <= 28 && offset < end; shift += 7) {
-      const byte = bytes[offset++];
-      if (byte === undefined) break;
-      if (shift === 28 && byte > 15) break;
-      value += (byte & 127) * 2 ** shift;
-      if (byte < 128) return value;
-    }
-    throw new WabtAdmissionError("incomplete_name_metadata");
+    const read = readLeb128(bytes, offset, end, ULEB32);
+    if ("failure" in read)
+      throw new WabtAdmissionError("incomplete_name_metadata");
+    offset = read.next;
+    return Number(read.value);
   };
   try {
     let previousType = -1;

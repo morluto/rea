@@ -383,6 +383,27 @@ const isSafeName = (name: string): boolean =>
  */
 export const NDS_LIMITATION_EXAMPLES = 8;
 
+/** Give each distinct declared start an exclusive range in the name table. */
+const fntSubtableEnds = (
+  fnt: Uint8Array,
+  mainTableBytes: number,
+  directories: number,
+): ReadonlyMap<number, number> => {
+  const starts = new Map<number, number>();
+  for (let index = 0; index < directories; index++) {
+    const start = readUint32At(fnt, index * FNT_MAIN_ENTRY_BYTES, true);
+    if (start >= mainTableBytes && start < fnt.length)
+      starts.set(start, (starts.get(start) ?? 0) + 1);
+  }
+  const ordered = [...starts.keys()].sort((left, right) => left - right);
+  const ends = new Map<number, number>();
+  for (const [index, start] of ordered.entries()) {
+    if (starts.get(start) === 1)
+      ends.set(start, ordered[index + 1] ?? fnt.length);
+  }
+  return ends;
+};
+
 /**
  * Interpret the FAT, the FNT directory tree and both overlay tables, and
  * list every byte range. Ranges that fall outside the file, unreadable names,
@@ -400,30 +421,21 @@ export const parseNdsLayout = (
     limits?.maxDirectoryDepth ?? NDS_MAX_DIRECTORY_DEPTH;
   const maxPathBytes = limits?.maxPathBytes ?? NDS_MAX_PATH_BYTES;
   const pathBudget = new Budget(maxPathBytes);
+  const pathLimitFailure = (required: number) =>
+    decodeLimit(
+      NDS_FORMAT,
+      `DS ROM expanded member paths exceed the ${String(maxPathBytes)}-byte allowance.`,
+      { name: NDS_PATH_BYTES_LIMIT, maximum: maxPathBytes, required },
+      { field: "fnt" },
+    );
   const chargePath = (pathBytes: number): void => {
     pathBudget.charge(pathBytes, () =>
-      decodeLimit(
-        NDS_FORMAT,
-        `DS ROM expanded member paths exceed the ${String(maxPathBytes)}-byte allowance.`,
-        {
-          name: NDS_PATH_BYTES_LIMIT,
-          maximum: maxPathBytes,
-          required: pathBudget.used + pathBytes,
-        },
-        { field: "fnt" },
-      ),
+      pathLimitFailure(pathBudget.used + pathBytes),
     );
   };
   const limitations = [...header.limitations, ...tableLimitations];
-  // A failed header checksum, or a table left unread, is already a limitation.
-  let complete = limitations.length === 0;
-  const incomplete = (message: string) => {
-    limitations.push(message);
-    complete = false;
-  };
   const repeated = new Map<string, number>();
   const note = (kind: string, message: string) => {
-    complete = false;
     const count = (repeated.get(kind) ?? 0) + 1;
     repeated.set(kind, count);
     if (count <= NDS_LIMITATION_EXAMPLES) limitations.push(message);
@@ -436,7 +448,7 @@ export const parseNdsLayout = (
     ["arm7", metadata.arm7],
   ] as const) {
     if (binary.rom_offset + binary.size > fileSize) {
-      incomplete(
+      limitations.push(
         `DS ${role.toUpperCase()} binary at ${String(binary.rom_offset)} (${String(binary.size)} bytes) ends past the ${String(fileSize)}-byte file; it is not listed.`,
       );
       continue;
@@ -462,7 +474,7 @@ export const parseNdsLayout = (
   const fat: (FatRange | undefined)[] = [];
   if (tables.fat !== undefined) {
     if (tables.fat.length % FAT_ENTRY_BYTES !== 0)
-      incomplete(
+      limitations.push(
         `DS FAT is ${String(tables.fat.length)} bytes, not a multiple of ${String(FAT_ENTRY_BYTES)}; the trailing bytes were ignored.`,
       );
     for (
@@ -517,7 +529,7 @@ export const parseNdsLayout = (
   ] as const) {
     if (bytes === undefined) continue;
     if (bytes.length % OVERLAY_ENTRY_BYTES !== 0)
-      incomplete(
+      limitations.push(
         `DS ${cpu.toUpperCase()} overlay table is ${String(bytes.length)} bytes, not a multiple of ${String(OVERLAY_ENTRY_BYTES)}; the trailing bytes were ignored.`,
       );
     const seen = new Set<number>();
@@ -563,14 +575,13 @@ export const parseNdsLayout = (
     }
   }
 
-  // FNT: walk the directory tree from the root, refusing revisits. Valid
-  // subtables are disjoint, so scanning more bytes than the table holds means
-  // directories share or overlap subtables; the walk stops there.
+  // FNT: walk from the root, refusing revisits and keeping each directory
+  // inside the range established by its main-table row.
   let directoryCount = 0;
   const fnt = tables.fnt;
   if (fnt !== undefined && fnt.length > 0) {
     if (fnt.length < FNT_MAIN_ENTRY_BYTES)
-      incomplete(
+      limitations.push(
         "DS FNT is shorter than its root directory entry; no names were read.",
       );
     else {
@@ -579,7 +590,7 @@ export const parseNdsLayout = (
       const presentDirectories = Math.floor(fnt.length / FNT_MAIN_ENTRY_BYTES);
       if (mainTableBytes > fnt.length) {
         const missingDirectories = declaredDirectories - presentDirectories;
-        incomplete(
+        limitations.push(
           `DS FNT main table is missing ${String(missingDirectories)} of its ${String(declaredDirectories)} declared directory rows.`,
         );
       }
@@ -597,8 +608,12 @@ export const parseNdsLayout = (
       const pending: { id: number; path: string; depth: number }[] = [
         { id: FIRST_DIRECTORY_ID, path: "", depth: 0 },
       ];
-      let scanned = 0;
-      walk: while (pending.length > 0) {
+      const subtableEnds = fntSubtableEnds(
+        fnt,
+        mainTableBytes,
+        walkableDirectories,
+      );
+      while (pending.length > 0) {
         const { id, path, depth } = pending.pop()!;
         const index = id - FIRST_DIRECTORY_ID;
         if (visited.has(id)) {
@@ -616,16 +631,24 @@ export const parseNdsLayout = (
           );
           continue;
         }
-        const main = index * FNT_MAIN_ENTRY_BYTES;
         directoryCount += 1;
+        const main = index * FNT_MAIN_ENTRY_BYTES;
         let at = readUint32At(fnt, main, true);
+        const subtableEnd = subtableEnds.get(at);
+        if (subtableEnd === undefined) {
+          note(
+            "FNT subtable",
+            `DS FNT subtables overlap or have an unusable start: directory ${String(id)} starts at byte ${String(at)}; its names are not listed.`,
+          );
+          continue;
+        }
         let fileId = readUint16At(fnt, main + 4, true);
         const names = new Set<string>();
         for (;;) {
-          if (at >= fnt.length) {
+          if (at >= subtableEnd) {
             note(
               "FNT subtable",
-              `DS FNT subtable for directory ${String(id)} runs past the table; its remaining names are not listed.`,
+              `DS FNT subtable for directory ${String(id)} runs past its subtable bounds; its remaining names are not listed.`,
             );
             break;
           }
@@ -634,13 +657,6 @@ export const parseNdsLayout = (
           const isDirectory = type > 0x80;
           const end =
             type === 0 ? at + 1 : at + 1 + length + (isDirectory ? 2 : 0);
-          scanned += end - at;
-          if (scanned > fnt.length) {
-            incomplete(
-              `DS FNT subtables overlap: walking them reads more than the ${String(fnt.length)}-byte table; directories after ${String(directoryCount)} are not listed.`,
-            );
-            break walk;
-          }
           if (type === 0) break;
           if (type === 0x80) {
             note(
@@ -649,10 +665,10 @@ export const parseNdsLayout = (
             );
             break;
           }
-          if (end > fnt.length) {
+          if (end > subtableEnd) {
             note(
               "FNT subtable",
-              `DS FNT entry in directory ${String(id)} runs past the table; its remaining names are not listed.`,
+              `DS FNT entry in directory ${String(id)} runs past its subtable bounds; its remaining names are not listed.`,
             );
             break;
           }
@@ -691,16 +707,7 @@ export const parseNdsLayout = (
                 );
               // Bound a single directory prefix before allocating it.
               if (5 + childBytes > maxPathBytes)
-                throw decodeLimit(
-                  NDS_FORMAT,
-                  `DS ROM expanded member paths exceed the ${String(maxPathBytes)}-byte allowance.`,
-                  {
-                    name: NDS_PATH_BYTES_LIMIT,
-                    maximum: maxPathBytes,
-                    required: 5 + childBytes,
-                  },
-                  { field: "fnt" },
-                );
+                throw pathLimitFailure(5 + childBytes);
               pending.push({
                 id: childId,
                 path: path === "" ? name : `${path}/${name}`,
@@ -733,6 +740,11 @@ export const parseNdsLayout = (
           at = end;
         }
       }
+      const unreachableDirectories = walkableDirectories - directoryCount;
+      if (unreachableDirectories > 0)
+        limitations.push(
+          `DS FNT has ${String(unreachableDirectories)} declared directory row(s) not reached from the root.`,
+        );
     }
   }
 
@@ -760,6 +772,6 @@ export const parseNdsLayout = (
     },
     regions,
     limitations,
-    complete,
+    complete: limitations.length === 0,
   };
 };

@@ -4,16 +4,19 @@ import { join } from "node:path";
 
 import { expect } from "vitest";
 
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
+import { readArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
+import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import {
   buildProductArchive,
+  buildXar,
+  appleDoubleHardLinkMembers,
+  appleDoubleResourceFork,
+  gzipCpio,
   truncatedPkgHeader,
 } from "../../src/artifacts/macosPkg/MacosPkg.fixture.js";
 
@@ -27,13 +30,7 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("pkg");
     expect(graph.coverage.status).toBe("complete");
     expect(
@@ -56,10 +53,7 @@ cliTest(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: root, TMP: root, TEMP: root },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
+    const result = readArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
     const payload = Buffer.from("hello from payload\n");
     expect(
@@ -94,5 +88,43 @@ cliTest(
       kind: "macos-pkg",
       refusals: [expect.objectContaining({ code: "truncated-header" })],
     });
+  },
+);
+
+cliTest(
+  "extracts macOS package hard-link aliases without AppleDouble mix-ups",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-macos-pkg-hardlinks-");
+    const source = join(root, "hardlinks.pkg");
+    const metadata = appleDoubleResourceFork();
+    await writeFile(
+      source,
+      buildXar({
+        files: [
+          {
+            path: "Payload",
+            bytes: gzipCpio(appleDoubleHardLinkMembers(metadata)),
+          },
+        ],
+      }),
+    );
+    const extracted = await cli.run({
+      arguments: ["extract-artifact", source, "--json"],
+      environment: { TMPDIR: root, TMP: root, TEMP: root },
+    });
+    const result = readArtifactExtraction(extracted);
+    for (const [path, expected] of Object.entries({
+      ordinary: Buffer.from("A"),
+      "._ordinary": Buffer.from("A"),
+      "._base": metadata,
+      base: Buffer.from("C"),
+      alias: Buffer.from("C"),
+      "._alias": Buffer.alloc(0),
+    })) {
+      const contents = await readFile(
+        join(result.output_root, "Payload", path),
+      );
+      expect(contents.equals(expected), path).toBe(true);
+    }
   },
 );

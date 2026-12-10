@@ -366,7 +366,7 @@ it("reports a $MFT stream that shrinks during decoding as a changed file, not ma
       ),
     ).toMatchObject({
       code: "artifact_changed",
-      retry: "backoff",
+      retry_class: "same_call",
       retryable: true,
       details: { failure_kind: "changed" },
     });

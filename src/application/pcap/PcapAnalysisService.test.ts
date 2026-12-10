@@ -1,3 +1,4 @@
+import { emptyPcapCaptureFields } from "../../../tests/fixtures/pcap/emptyPcapCaptureFields.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { expect, it } from "vitest";
 
@@ -58,28 +59,7 @@ const client = {
 const capture = {
   client,
   target,
-  file_type: "pcap",
-  encapsulation: "Ethernet",
-  packet_count: 0,
-  capture_start: null,
-  capture_end: null,
-  capture_duration_seconds: null,
-  snapshot_length: null,
-  endpoints: [],
-  endpoint_count: 0,
-  dns_queries: [],
-  dns_query_count: 0,
-  tls_sni_values: [],
-  tls_sni_count: 0,
-  protocol_distribution: [],
-  protocol_count: 0,
-  http_request_uris: [],
-  http_request_uri_count: 0,
-  http_uri_redaction_count: 0,
-  unattributed_dns_addresses: [],
-  unattributed_dns_address_count: 0,
-  unattributed_dns_packet_count: 0,
-  coverage: "complete",
+  ...emptyPcapCaptureFields(),
 };
 
 it.each(["inspect_pcap_client", "inspect_pcap_capture"] as const)(

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { playwrightTraceViewRequestSchema } from "../../playwrightTrace/playwrightTraceQuery.js";
 import {
-  summaryViewResultBase,
+  producerSummarySchema,
   viewResultBaseFields,
 } from "../analysisViewBase.js";
 import {
@@ -9,11 +9,10 @@ import {
   playwrightTraceViewItemsSchema,
 } from "../playwrightTraceView.js";
 
-export const playwrightTraceSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("inspect_playwright_trace"),
-  summary: playwrightTraceViewContextSchema,
-});
+export const playwrightTraceSummaryViewResultSchema = producerSummarySchema(
+  "inspect_playwright_trace",
+  playwrightTraceViewContextSchema,
+);
 
 export const playwrightTracePageViewResultSchema = z.strictObject({
   ...viewResultBaseFields,

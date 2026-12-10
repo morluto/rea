@@ -301,17 +301,23 @@ const isTraceableFixture = (path) =>
   explicitTestOwners(path).length === 0;
 const isNonModuleFixture = (path) =>
   isTraceableFixture(path) && !isModule(path);
+// The error classification owns the code, category and retry class every
+// CLI/MCP refusal reports. Boundary tests pin those values without importing
+// it, so a change to it cannot be traced to the tests it affects.
+const ERROR_CLASSIFICATION = /^src\/domain\/analysisError/u;
 /** Why a changed path cannot be traced to tests, if it cannot. */
 const untracedInput = (path) =>
   !isTest(path) && SHARED_BOUNDARY.test(path)
     ? `Shared boundary: ${path}`
-    : !isModule(path) &&
-        !isProse(path) &&
-        !isCheckerInput(path) &&
-        !isNonModuleFixture(path) &&
-        explicitTestOwners(path).length === 0
-      ? `Input is not traced to tests: ${path}`
-      : undefined;
+    : !isTest(path) && ERROR_CLASSIFICATION.test(path)
+      ? `Error classification: ${path}`
+      : !isModule(path) &&
+          !isProse(path) &&
+          !isCheckerInput(path) &&
+          !isNonModuleFixture(path) &&
+          explicitTestOwners(path).length === 0
+        ? `Input is not traced to tests: ${path}`
+        : undefined;
 
 // Static and literal dynamic imports, mocks, and module URLs such as the
 // `new URL("./x.mts", import.meta.url)` that `importVerifierSource` loads

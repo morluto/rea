@@ -155,8 +155,10 @@ it.skipIf(process.platform === "win32")(
       expect(Buffer.byteLength(view.socket)).toBeLessThan(
         process.platform === "darwin" ? 104 : 108,
       );
-      await expect(access(owned)).rejects.toThrow();
-      await expect(access(view.socket)).rejects.toThrow();
+      await expect(access(owned)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(access(view.socket)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
       expect(await readdir(inherited)).toEqual([]);
       expect(await readFile(source, "utf8")).toBe("original document");
     } finally {
@@ -191,8 +193,10 @@ it.skipIf(process.platform === "win32")(
         JSON.stringify(lease),
       ]);
     }
-    await expect(access(report.scratch)).rejects.toThrow();
-    await expect(access(lease.path)).rejects.toThrow();
+    await expect(access(report.scratch)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(access(lease.path)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 

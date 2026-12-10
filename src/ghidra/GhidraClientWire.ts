@@ -134,11 +134,25 @@ export class GhidraWire {
         ),
       );
     const timeoutMs = options.timeoutMs;
+    const limits =
+      options.limits === undefined ? this.admitLimits() : ok(options.limits);
+    if (!limits.ok) return limits;
+    const { requestLimit, replyLimit } = limits.value;
     const payloadValue = {
       id,
       token,
       method,
-      params,
+      params:
+        method === "list_procedures" &&
+        params !== null &&
+        typeof params === "object" &&
+        !Array.isArray(params) &&
+        params.export_body_metadata === true
+          ? {
+              ...params,
+              export_body_metadata: replyLimit.maximumBytes,
+            }
+          : params,
       ...(options.decompileTimeoutSeconds === undefined
         ? {}
         : { decompile_timeout_seconds: options.decompileTimeoutSeconds }),
@@ -152,10 +166,6 @@ export class GhidraWire {
         ? {}
         : { decompile_read_ahead: [...options.decompileReadAhead] }),
     };
-    const limits =
-      options.limits === undefined ? this.admitLimits() : ok(options.limits);
-    if (!limits.ok) return limits;
-    const { requestLimit, replyLimit } = limits.value;
     const payloadBytes = jsonValueByteLength(
       payloadValue,
       requestLimit.maximumBytes,
@@ -174,6 +184,10 @@ export class GhidraWire {
       );
     }
     const payload = JSON.stringify(payloadValue);
+    // Ownership of background work moves only with a frame that passed
+    // admission. An oversized hint never reaches the socket and must not
+    // replace the previous owner.
+    options.onAdmitted?.();
     // Only the request being written owns the next reply's ceiling; a
     // refused or still-queued request never changes it.
     this.#replyLimit = replyLimit;
@@ -233,6 +247,25 @@ export class GhidraWire {
     );
     return result;
   }
+
+  /**
+   * Stop read-ahead workers without waiting for the Program request ahead of
+   * them. Like cancel, this frame has no reply.
+   */
+  abandonReadAhead(): void {
+    const socket = this.#options.getSocket();
+    const token = this.#options.getToken();
+    if (socket === undefined || socket.destroyed || token === undefined) return;
+    socket.write(
+      `${JSON.stringify({
+        id: this.#options.nextId(),
+        token,
+        method: "abandon_decompile_read_ahead",
+        params: {},
+      })}\n`,
+    );
+  }
+
   #cancelled(signal: AbortSignal | undefined): GhidraSessionError {
     return this.#options.failure(
       "cancelled",

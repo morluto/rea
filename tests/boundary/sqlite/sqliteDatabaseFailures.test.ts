@@ -1,3 +1,4 @@
+import { v8HeapExhaustionFailure } from "../../fixtures/providerProcess.js";
 import { SqliteDatabaseProvider } from "../../../src/sqlite/SqliteDatabaseProvider.js";
 import { createSqliteDatabaseFixture } from "../../fixtures/sqlite/database.js";
 import { spawnFailure } from "../../support/process/spawnFailure.js";
@@ -145,25 +146,7 @@ it.each(["/selected.db", "./Database files/another.db"])(
   (path) => {
     const stderr =
       "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory";
-    const cause = new OwnedCommandFailure("process", "Worker exited.", {
-      stdout: { text: "", bytes: 0, observedBytes: 0 },
-      stderr: {
-        text: stderr,
-        bytes: Buffer.byteLength(stderr),
-        observedBytes: Buffer.byteLength(stderr),
-      },
-      exitCode: null,
-      signal: "SIGABRT",
-      runtimeExhaustion: {
-        runtime: "v8",
-        area: "heap",
-        stream: "stderr",
-        line: stderr.trim(),
-        lineComplete: true,
-        truncated: false,
-        invalidUtf8: false,
-      },
-    });
+    const cause = v8HeapExhaustionFailure("Worker exited.", stderr);
     const failure = classifyProviderFailure(
       cause,
       sqliteDatabaseDialect(path, "worker"),

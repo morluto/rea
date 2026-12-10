@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { z } from "zod";
 import {
   readFile,
   unlink,
@@ -14,6 +14,8 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   protobufCaptureDescriptor,
   protobufHar,
+  protobufHarRecordCliArguments,
+  protobufHarRecordMcpArguments,
   protobufFrame,
   protobufCaptureBody,
 } from "../../fixtures/protobufCapture.js";
@@ -26,7 +28,10 @@ import {
 import { readEvidenceBundle } from "../../../src/application/EvidenceBundleFiles.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  parseMcpToolError,
+  retainedEvidenceDetailsSchema,
+} from "../../fixtures/mcpToolError.js";
 
 type CaptureRequest = z.input<typeof inspectWebNetworkCaptureInputSchema>;
 
@@ -51,13 +56,6 @@ const captureTest = cliTest.extend<{
   ],
 });
 
-const retainedCaptureDetailsSchema = z.object({
-  partial_observation: z.strictObject({
-    kind: z.literal("retained-evidence"),
-    evidence_id: z.string(),
-  }),
-});
-
 async function prepareMcpCapture(
   call: Awaited<ReturnType<typeof connectLocalToolsMcp>>["call"],
 ) {
@@ -66,17 +64,11 @@ async function prepareMcpCapture(
   const descriptor = join(root, "capture.pb");
   await writeFile(capture, protobufHar());
   await writeFile(descriptor, protobufCaptureDescriptor());
-  const args: CaptureRequest = {
-    capture_path: capture,
-    format: "har",
-    record_ordinals: [0],
-    protobuf: {
-      schema: {
-        descriptor_set_path: descriptor,
-        message_type: "capture.Message",
-      },
-    },
-  };
+  const args: CaptureRequest = protobufHarRecordMcpArguments(
+    capture,
+    descriptor,
+    "capture.Message",
+  );
   return { call, args, root, capture, descriptor };
 }
 
@@ -173,7 +165,7 @@ captureTest(
         },
       ],
     });
-    const retainedSource = retainedCaptureDetailsSchema.parse(
+    const retainedSource = retainedEvidenceDetailsSchema.parse(
       missingError.details,
     ).partial_observation;
     const retainedSummary = await call("inspect_analysis_view", {
@@ -227,7 +219,7 @@ captureTest(
       },
       remediation: { action: expect.stringContaining("max_reply_bytes") },
     });
-    const capacitySource = retainedCaptureDetailsSchema.parse(
+    const capacitySource = retainedEvidenceDetailsSchema.parse(
       capacityError.details,
     ).partial_observation;
     const capacitySummary = await call("inspect_analysis_view", {
@@ -337,7 +329,7 @@ captureTest(
       expect(error.code).toBe(
         schema === undefined ? "resource_constraint" : "invalid_request",
       );
-      const source = retainedCaptureDetailsSchema.parse(
+      const source = retainedEvidenceDetailsSchema.parse(
         error.details,
       ).partial_observation;
       const retained = await call("inspect_analysis_view", {
@@ -413,7 +405,7 @@ captureTest(
           }),
         ]);
       expect(
-        retainedCaptureDetailsSchema.parse(error.details).partial_observation
+        retainedEvidenceDetailsSchema.parse(error.details).partial_observation
           .kind,
       ).toBe("retained-evidence");
     }
@@ -525,18 +517,11 @@ captureTest(
       mcp.call,
     );
     const cliResult = await cli.run({
-      arguments: [
-        "inspect-web-network-capture",
+      arguments: protobufHarRecordCliArguments(
         capture,
-        "har",
-        "--record",
-        "0",
-        "--protobuf-schema",
         descriptor,
-        "--protobuf-message",
         "capture.Message",
-        "--json",
-      ],
+      ),
     });
     expect(cliResult.exitCode, cliResult.stdout + cliResult.stderr).toBe(0);
     const redacted = await call("inspect_web_network_capture", {

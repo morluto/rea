@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { numberedUuid as RENEW_ID } from "../../../tests/fixtures/numberedUuid.js";
 import type { JsonValue } from "../jsonValue.js";
 import { err, ok } from "../result.js";
 import type { JsonObject, StateEntity } from "./environmentStateRules.js";
@@ -620,9 +621,6 @@ it("learns own stored JSON member kinds without inheriting prototype members", (
   ]);
   expect(storedKinds(["constructor", "toString"], {}, {})).toEqual([]);
 });
-
-const RENEW_ID = (n: number): string =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 it("renews the UUIDs at the renewed pointers alone, and keeps every other value", () => {
   const renewed = renewUuids(

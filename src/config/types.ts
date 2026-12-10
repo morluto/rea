@@ -5,11 +5,13 @@ import type { ReferenceSourcePolicy } from "../domain/referenceSourcePolicy.js";
 import type { AnalysisProviderSelector } from "../domain/providerSelection.js";
 
 import type { GhidraLanguageOverride } from "./ghidraLanguageOverride.js";
+import type { GhidraAnalyzerOption } from "./ghidraAnalyzerOptions.js";
 import type { McpToolCatalogProfile } from "./mcpToolCatalogProfile.js";
 import type { McpToolsListPageBudget } from "./mcpToolsListPageBudget.js";
 import type { BridgeMaxRequestBytes } from "./bridgeMaxRequestBytes.js";
 import type { BridgeMaxReplyBytes } from "./bridgeMaxReplyBytes.js";
 import type { GhidraCancelGrace } from "./ghidraCancelGrace.js";
+import type { GhidraCheckpointSaveWait } from "./ghidraCheckpointSaveWait.js";
 import type { Result } from "../domain/result.js";
 import type { RegexMatchingDeadline } from "./regexMatchingDeadline.js";
 import type { RegexWorkerHeapRequest } from "./regexWorkerHeapRequest.js";
@@ -43,12 +45,24 @@ export interface AppConfig {
   readonly ghidraValueFlowMaxOperations?: number;
   readonly ghidraValueFlowMaxInputsPerOperation?: number;
   readonly ghidraValueFlowMaxEdges?: number;
+  readonly ghidraInstructionSearchMaxInstructions?: number;
   readonly ghidraLanguageOverride?: GhidraLanguageOverride;
   readonly ghidraDisabledAnalyzers?: readonly string[];
+  /** Analyzer option overrides applied before auto-analysis of a fresh import. */
+  readonly ghidraAnalyzerOptions?: readonly GhidraAnalyzerOption[];
   readonly ghidraSeedFile?: string;
   readonly ghidraExistingProject?: GhidraProjectSelection;
   /** Opt-in storage for checkpoints of REA-owned Ghidra Programs. */
   readonly ghidraCheckpointDirectory?: string;
+  /**
+   * Launch-only bound on a checkpoint save's wait for another session's
+   * publication; absent keeps the default. A refused launch value stays a
+   * failure for the sessions that would apply it, never the default.
+   */
+  readonly ghidraCheckpointSaveWait?: Result<
+    GhidraCheckpointSaveWait,
+    ConfigurationError
+  >;
   readonly ghidraNativeAotJar?: string;
   readonly ilspyCmdPath: string | undefined;
   /**

@@ -21,15 +21,25 @@ import {
 } from "../javascript/javascriptRouteInventory.js";
 import { javaScriptRouteMechanismSchema } from "../javascript/javascriptRouteFacts.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { filterSet } from "./selectViewRows.js";
-import { assertOwnedView, type AdmittedView } from "./analysisViewShape.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import { filterSet, pickFields } from "./selectViewRows.js";
+import {
+  completeDelivery,
+  summaryDelivery,
+  assertOwnedView,
+  type AdmittedView,
+} from "./analysisViewShape.js";
 import {
   ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
   analysisViewPageTooLarge,
   analysisViewInputError,
 } from "./analysisViewErrors.js";
 import {
-  boundedViewMessages,
+  viewPageBytesWithDigest,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
+import {
+  boundedViewLimitations,
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -114,22 +124,14 @@ export const javaScriptRoutesViewRequestSchema = z.discriminatedUnion(
   ],
 );
 /** Select retained delivery explicitly; complete delivery never silently drops facts. */
-export const javaScriptRoutesCompleteDeliveryShape = {
-  // Optional input participates in discriminator dispatch before its default.
-  detail: z.literal("complete").optional().default("complete"),
-  view: z.never().exactOptional(),
-};
-export const javaScriptRoutesSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  view: javaScriptRoutesViewRequestSchema.exactOptional(),
-};
-export const webRoutesSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  // Omitted, the summary view of the retained analysis is returned.
-  view: z
-    .union([javaScriptRoutesViewRequestSchema, webBundleViewRequestSchema])
-    .exactOptional(),
-};
+export const javaScriptRoutesCompleteDeliveryShape = completeDelivery();
+export const javaScriptRoutesSummaryDeliveryShape = summaryDelivery(
+  javaScriptRoutesViewRequestSchema,
+);
+// Omitted, the summary view of the retained analysis is returned.
+export const webRoutesSummaryDeliveryShape = summaryDelivery(
+  z.union([javaScriptRoutesViewRequestSchema, webBundleViewRequestSchema]),
+);
 export const javaScriptRouteProvenanceSchema = z.strictObject({
   source_id: javaScriptRouteInventorySourceSchema.shape.id,
   occurrence_id: javaScriptRouteOccurrenceSchema.shape.id.nullable(),
@@ -279,23 +281,11 @@ const candidates = <T extends { id: string }>(
   entries.sort((a, b) => a.index - b.index);
   return entries.map((entry) => entry.row);
 };
-const choose = (
-  row: Record<string, JsonValue>,
-  fields: readonly string[],
-): Record<string, JsonValue> =>
-  Object.fromEntries(
-    [...new Set(fields)]
-      .filter((field) => Object.hasOwn(row, field))
-      .map((field) => [field, row[field]!]),
-  );
 const matches = (
   values: ReadonlySet<string> | undefined,
   value: string | null,
 ): boolean => values === undefined || (value !== null && values.has(value));
 const ranks = { low: 0, medium: 1, high: 2 };
-// Sealing appends this field to a nonempty JSON object after projection.
-const DIGEST_BYTES = jsonValueByteLength({ view_digest: "0".repeat(64) }) - 1;
-const PROJECTION_BYTES = PAGE_BYTES - DIGEST_BYTES;
 const appIdentity = z.object({
   input_path: z.string().min(1),
   root_artifact_sha256: digestSchema,
@@ -362,11 +352,7 @@ export const projectJavaScriptRoutesView = (
   const shared = {
     kind: "javascript-routes" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: operation as
-      | "analyze_javascript_application"
-      | "analyze_web_bundle",
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, operation),
     artifact,
     capture_url,
     inventory_id: inventory.inventory_id,
@@ -374,11 +360,7 @@ export const projectJavaScriptRoutesView = (
     source_coverage: { ...inventory.coverage },
     inventory_capacity:
       inventory.capacity === null ? null : { ...inventory.capacity },
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...inventory.limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, inventory.limitations),
     unknowns: [
       "The complete application route set, reachability and runtime permissions remain unknown.",
       ...(inventory.coverage.candidate_enumeration === "partial"
@@ -410,7 +392,7 @@ export const projectJavaScriptRoutesView = (
       byte_limited: false,
       coverage: completeWithinViewCoverage(inventory.routes.length),
     };
-    return jsonValueByteLength(summary, PROJECTION_BYTES) > PROJECTION_BYTES
+    return viewPageBytesWithDigest(summary) > PAGE_BYTES
       ? tooLarge()
       : ok(summary);
   }
@@ -439,25 +421,14 @@ export const projectJavaScriptRoutesView = (
       refs = new Map<string, JavaScriptRouteInventorySource>();
     // Count the fixed envelope once. Counter widths and status text reserve the
     // largest representation, so growing a page never rescans earlier sources.
-    let bytes =
-        DIGEST_BYTES +
-        jsonValueByteLength(
-          {
-            ...shared,
-            items: [],
-            sources: [],
-            summary: null,
-            byte_limited: false,
-            coverage: {
-              status: "complete-within-view",
-              examined: Number.MAX_SAFE_INTEGER,
-              total: Number.MAX_SAFE_INTEGER,
-              next_offset: Number.MAX_SAFE_INTEGER,
-              exhausted: false,
-            },
-          },
-          PROJECTION_BYTES,
-        ),
+    let bytes = viewPageBytesWithDigest({
+        ...shared,
+        items: [],
+        sources: [],
+        summary: null,
+        byte_limited: false,
+        coverage: WIDEST_VIEW_PAGE_COVERAGE,
+      }),
       byte_limited = false;
     if (bytes > PAGE_BYTES) return tooLarge();
     let total = 0;
@@ -504,8 +475,7 @@ export const projectJavaScriptRoutesView = (
       byte_limited,
       coverage: pageViewCoverage(page.offset, items.length, total),
     };
-    return jsonValueByteLength({ ...result, items }, PROJECTION_BYTES) >
-      PROJECTION_BYTES
+    return viewPageBytesWithDigest({ ...result, items }) > PAGE_BYTES
       ? tooLarge()
       : ok(result);
   };
@@ -545,7 +515,7 @@ export const projectJavaScriptRoutesView = (
         )!.row;
         return {
           item: {
-            ...choose(row, fields),
+            ...pickFields(row, fields),
             id: row.id,
             provenance: proof(occurrence),
           },
@@ -579,7 +549,7 @@ export const projectJavaScriptRoutesView = (
         matches(filters.mechanisms, row.mechanism),
       (row) => ({
         item: {
-          ...choose(row, fields),
+          ...pickFields(row, fields),
           id: row.id,
           route_id: row.route_id,
           source_id: row.source_id,
@@ -610,7 +580,7 @@ export const projectJavaScriptRoutesView = (
         matches(filters.keys, row.key) && matches(filters.statuses, row.status),
       (row) => ({
         item: {
-          ...choose(row, fields),
+          ...pickFields(row, fields),
           id: row.id,
           key: row.key,
           sha256: row.sha256,
@@ -634,7 +604,7 @@ export const projectJavaScriptRoutesView = (
       matches(filters.kinds, row.kind),
     (row) => ({
       item: {
-        ...choose(row, fields),
+        ...pickFields(row, fields),
         id: row.id,
         source_id: row.source_id,
         kind: row.kind,

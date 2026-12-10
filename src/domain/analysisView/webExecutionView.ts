@@ -1,3 +1,5 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
 import {
@@ -5,19 +7,15 @@ import {
   type WebExecutionObservation,
 } from "../webExecution.js";
 import { webRuntimeSourceMetadataSchema } from "../webRuntime.js";
-import { err, ok } from "../result.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { ok } from "../result.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
-  boundedViewMessages,
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
-import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -257,17 +255,11 @@ const sourceTextPage = (
     (row) => row.script_id === view.script_id,
   )?.source;
   if (captured?.state !== "captured")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "script_id"],
-          reason: "invalid_value",
-          message:
-            captured === undefined
-              ? "No source with this script_id was observed; list sources first."
-              : `Source text was not captured: ${captured.reason}`,
-        },
-      ]),
+    return invalidAnalysisView(
+      captured === undefined
+        ? "No source with this script_id was observed; list sources first."
+        : `Source text was not captured: ${captured.reason}`,
+      "script_id",
     );
   return analysisTextPage(captured.text, view.offset, view.limit, "Source");
 };
@@ -275,68 +267,42 @@ const sourceTextPage = (
 /** Project a retained execution observation's summary or one page. */
 export const projectWebExecutionView = (
   parent: AnalysisViewParent,
-  admitted: AdmittedView,
+  request: AdmittedView,
 ) => {
-  if (admitted.kind !== "web-execution" && admitted.kind !== "summary")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "kind"],
-          reason: "invalid_value",
-          message: "Select a web-execution or summary view.",
-        },
-      ]),
-    );
-  assertOwnedView<SummaryAnalysisView | WebExecutionView>(
-    admitted,
+  const admitted = ownedView<SummaryAnalysisView | WebExecutionView>(
+    request,
     "summary",
     "web-execution",
   );
+  if (admitted === undefined)
+    return invalidAnalysisView(
+      "Select a web-execution or summary view.",
+      "kind",
+    );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: WEB_EXECUTION_OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, WEB_EXECUTION_OPERATION),
     artifact: parent.artifact ?? null,
     target_url: report.target.initial_url,
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...report.limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: [
       "Execution outside the armed window, in workers, or caused by UI actions remains unknown.",
     ],
   };
   if (admitted.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: admitted,
-      summary: summarize(report),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, admitted, summarize(report));
   const view = admitted;
   const pageContext = { ...shared, ...pageContextOf(report) };
-  const page = <View extends WebExecutionView, Row>(
-    selection: View,
-    items: Row[],
-    total: number,
-  ) =>
-    ok({
-      ...pageContext,
-      kind: "web-execution" as const,
-      view: selection,
-      items,
-      coverage: pageViewCoverage(selection.offset, items.length, total),
-    });
   switch (view.collection) {
-    case "functions": {
-      const rows = selectFunctionRows(report, view);
-      return page(view, rows.rows, rows.total);
-    }
+    case "functions":
+      return selectedReportView(
+        pageContext,
+        view,
+        {},
+        selectFunctionRows(report, view),
+      );
     case "requests": {
       const methods = filterSet(view.methods);
       const rows = selectViewRows(
@@ -345,7 +311,7 @@ export const projectWebExecutionView = (
         methods === undefined ? undefined : (row) => methods.has(row.method),
         (row) => row,
       );
-      return page(view, rows.rows, rows.total);
+      return selectedReportView(pageContext, view, {}, rows);
     }
     case "sources": {
       const ids = filterSet(view.script_ids);
@@ -355,7 +321,7 @@ export const projectWebExecutionView = (
         ids === undefined ? undefined : (row) => ids.has(row.script_id),
         sourceRow,
       );
-      return page(view, rows.rows, rows.total);
+      return selectedReportView(pageContext, view, {}, rows);
     }
     case "source-text": {
       const text = sourceTextPage(report, view);

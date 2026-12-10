@@ -1,3 +1,4 @@
+import { zstdByteFrame } from "../../../tests/fixtures/zstandardByteFrame.js";
 import { deflateSync, zstdCompressSync } from "node:zlib";
 import { ConfigurationError } from "../configurationErrors.js";
 import { ZSTD_MAX_FRAMES_ENVIRONMENT } from "../compression/zstandardFrameAllowance.js";
@@ -197,9 +198,6 @@ describe("ELF compressed section payloads", () => {
   });
 });
 
-const zstdFrame = (byte: number): Buffer =>
-  Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x01, 0x09, 0x00, 0x00, byte]);
-
 it("accepts a Zstandard skippable suffix and rejects a trailing byte", () => {
   const payload = zstdCompressSync(plain);
   const skip = Buffer.alloc(8);
@@ -256,7 +254,7 @@ it("keeps an invalid frame allowance out of the malformed path", () => {
 });
 
 it("refuses a Zstandard section that exceeds zstd.max_frames", () => {
-  const body = Buffer.concat([zstdFrame(0x61), zstdFrame(0x62)]);
+  const body = Buffer.concat([zstdByteFrame(0x61), zstdByteFrame(0x62)]);
   const bytes = Buffer.concat([chdr(64, true, 2, 2), body]);
   const decode = () =>
     decodeElfCompressedSection(

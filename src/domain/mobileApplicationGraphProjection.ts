@@ -63,6 +63,26 @@ export const readApplicationInventoryProjection = (
   }
 };
 
+export const invalidInventoryRootFormat = (
+  operation: string,
+  message: string,
+): Result<never, AnalysisInputError> =>
+  err(
+    new AnalysisInputError(operation, {}, [
+      {
+        path: [
+          "inventory_evidence",
+          0,
+          "normalized_result",
+          "manifest",
+          "root_format",
+        ],
+        reason: "invalid_value",
+        message,
+      },
+    ]),
+  );
+
 /** One authenticated inventory entry retained by application graph projections. */
 export const projectedComponentSchema = z.strictObject({
   path: projectionPathSchema,
@@ -166,12 +186,13 @@ export const projectedInventoryEntries = (
   inventory: ParsedInventorySet["inventory"],
 ): {
   readonly entries: ProjectedInventoryEntry[];
-  readonly limitations: string[];
+  readonly fileComponents: ProjectedComponent[];
+  readonly unresolved: string[];
 } => {
   const nodes = new Map(
     inventory.nodes.map((node) => [node.artifact_id, node]),
   );
-  const limitations: string[] = [];
+  const unresolved: string[] = [];
   const entries = inventory.occurrences
     .filter(({ logical_path }) => logical_path !== ".")
     .map((occurrence): ProjectedInventoryEntry => {
@@ -198,7 +219,7 @@ export const projectedInventoryEntries = (
         };
       const node = nodes.get(occurrence.artifact_id);
       if (node === undefined) {
-        limitations.push(
+        unresolved.push(
           `Inventory occurrence ${JSON.stringify(path)} references ${occurrence.artifact_id} (${occurrence.artifact_format}), whose node is outside the supplied pages. Its content SHA-256 and component classification remain unknown; the source Evidence retains the occurrence.`,
         );
         return { ...identity, component: undefined, unavailable: undefined };
@@ -214,7 +235,8 @@ export const projectedInventoryEntries = (
         unavailable: undefined,
       };
     });
-  return { entries, limitations };
+  const fileComponents = projectedFileComponents(entries);
+  return { entries, fileComponents, unresolved };
 };
 
 /** Directory trees and links retain inventory identity but are not file components. */

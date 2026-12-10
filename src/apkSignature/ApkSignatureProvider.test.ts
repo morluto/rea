@@ -414,7 +414,7 @@ const registerSignatureInputAdmissionCases = () => {
     if (result.ok) return;
     expect(result.error._tag).toBe("AnalysisInputError");
     const text = JSON.stringify(result.error);
-    expect(text).toContain("No regular file can be read");
+    expect(text).toContain("Selected APK could not be read (ENOENT)");
     expect(text).not.toContain("no such file or directory, lstat");
   });
 
@@ -427,7 +427,7 @@ const registerSignatureInputAdmissionCases = () => {
     expect(result.error._tag).toBe("AnalysisTargetFailureError");
   });
 
-  it("reports a damaged supported Zip64 end record as input failure while accepting the intact and restored controls", async () => {
+  it("reports a damaged supported Zip64 end record as a malformed target while accepting the intact and restored controls", async () => {
     const classic = Buffer.from(await zipOf(["entry.txt"]));
     const endOffset = classic.length - 22;
     expect(classic.readUInt32LE(endOffset)).toBe(0x06054b50);
@@ -482,7 +482,7 @@ const registerSignatureInputAdmissionCases = () => {
     });
     expect(damaged.ok).toBe(false);
     if (!damaged.ok) {
-      expect(damaged.error._tag).toBe("AnalysisInputError");
+      expect(damaged.error._tag).toBe("AnalysisTargetFailureError");
       expect(JSON.stringify(damaged.error)).toContain(
         "invalid Zip64 EOCD signature",
       );
@@ -491,7 +491,7 @@ const registerSignatureInputAdmissionCases = () => {
 };
 
 const registerSigningStructureFailureCases = () => {
-  it("reports a malformed signing block as an input error", async () => {
+  it("reports a malformed signing block as a malformed target", async () => {
     const result = await provider.inspect({
       path: await write(
         "bad.apk",
@@ -502,7 +502,7 @@ const registerSigningStructureFailureCases = () => {
     });
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisInputError");
+    expect(result.error._tag).toBe("AnalysisTargetFailureError");
   });
 
   it("reports a malformed declared lineage instead of dropping it", async () => {
@@ -545,7 +545,7 @@ const registerSigningStructureFailureCases = () => {
     });
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisInputError");
+    expect(result.error._tag).toBe("AnalysisTargetFailureError");
     expect(JSON.stringify(result.error)).toContain(
       "Malformed ZIP central directory",
     );
@@ -566,7 +566,7 @@ const registerSigningStructureFailureCases = () => {
     });
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisInputError");
+    expect(result.error._tag).toBe("AnalysisTargetFailureError");
   });
 
   it("says why the digest was not recomputed when the EOCD does not follow the directory", async () => {

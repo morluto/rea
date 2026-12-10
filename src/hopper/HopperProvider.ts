@@ -27,7 +27,10 @@ import type {
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
 import type { AppConfig } from "../config/types.js";
 import type { LinuxHopperLauncherVerification } from "../ports/LinuxHopperLauncherVerification.js";
-import { selectedHopperLauncherPath } from "../hopperPaths/HopperLauncherDiscovery.js";
+import {
+  hopperHostSupported,
+  selectedHopperLauncherPath,
+} from "../hopperPaths/HopperLauncherDiscovery.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { Logger } from "pino";
@@ -67,7 +70,10 @@ import {
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 
 import { hopperCapabilities } from "./HopperProviderCapabilities.js";
-import { HOPPER_PROVIDER_IDENTITY } from "./HopperProviderMetadata.js";
+import {
+  HOPPER_LAUNCHER_MISSING_REMEDIATION,
+  HOPPER_PROVIDER_IDENTITY,
+} from "./HopperProviderMetadata.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 /** Concrete analysis provider backed by REA's private Hopper bridge. */
@@ -122,7 +128,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
       launcher_path: this.#launcherSpelling,
       platform: this.platform,
     };
-    if (this.platform !== "darwin" && this.platform !== "linux")
+    if (!hopperHostSupported(this.platform))
       return {
         status: "unavailable",
         code: "unsupported_host",
@@ -149,8 +155,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
         status: "unavailable",
         code: "executable_missing",
         reason: `Hopper launcher is missing or not executable: ${this.#launcherSpelling}`,
-        remediation:
-          "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH to an executable Hopper launcher in the environment that starts REA, then restart REA.",
+        remediation: HOPPER_LAUNCHER_MISSING_REMEDIATION,
         diagnostics,
       };
     }
