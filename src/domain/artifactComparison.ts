@@ -13,6 +13,7 @@ import { AnalysisInputError } from "./analysisErrorCore.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import {
   ArtifactInventoryCarrierError,
+  declaresCompleteInventory,
   hasCompleteInventoryCoverage,
   parseArtifactInventoryEvidence,
   type InventorySet,
@@ -245,19 +246,14 @@ const comparisonCoverage = (left: InventorySet, right: InventorySet) => {
   const sameScope = left.coverage.scope === right.coverage.scope;
   const rootCoverageComplete =
     sameScope &&
-    left.complete &&
-    right.complete &&
-    left.coverage.status === "complete" &&
-    right.coverage.status === "complete";
+    declaresCompleteInventory(left) &&
+    declaresCompleteInventory(right);
   const entryCoverageComplete =
     rootCoverageComplete && left.coverage.scope === "container-entries";
   const fullyCovered =
-    sameScope &&
-    hasCompleteInventoryCoverage(left, left.coverage.scope) &&
-    hasCompleteInventoryCoverage(right, right.coverage.scope) &&
+    rootCoverageComplete &&
     (entryCoverageComplete ||
-      (rootCoverageComplete &&
-        left.manifest.occurrence_count === 1 &&
+      (left.manifest.occurrence_count === 1 &&
         right.manifest.occurrence_count === 1));
   return {
     sameScope,
