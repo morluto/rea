@@ -86,13 +86,18 @@ and identify the bundled Node version; external provider readiness is outside
 this selected scope. The registered MCP command must point to the included Node
 and REA entry point. Children use an
 isolated user directory, with no npm or system Node on PATH. A Node preload
-rejects socket connections; this is not an OS-level network sandbox. Optional
-external providers and a live agent connection remain separate checks.
+rejects direct child socket connections; production analysis workers strip that
+preload. This checks the selected static workflows without installing or fetching
+dependencies. It does not establish process-family or OS-level network isolation.
+The worker inherits the running bundled Node through production
+`process.execPath`; the verifier does not independently observe its executable.
+Optional external providers and a live agent connection remain separate checks.
 
 The PowerShell checks include relative paths after `Set-Location`, captured and
 piped JSON output, literal arguments, and live stdio MCP. Windows PowerShell 5.1
 is the default; pass `--powershell <path-to-pwsh.exe>` to check PowerShell 7.
-The Windows CI lane runs both.
+The Windows CI lane moves the complete prepared directory, verifies that the old
+path is absent, then runs both against the relocated bundle.
 
 For a Windows path regression check, extract the same archive into a directory
 containing spaces, Unicode, `&`, and literal `%PATH%` / `!NAME!`, then run from PowerShell:

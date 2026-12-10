@@ -1269,9 +1269,12 @@ jobs:
         timeout-minutes: 5
         run: |
           $runtime = Split-Path -Parent (Get-Command node).Source
+          $prepared = Join-Path $env:RUNNER_TEMP 'rea-portable-prepared'
           $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
-          npm run package:portable:windows -- --node-directory "$runtime" --output-directory "$portable"
+          npm run package:portable:windows -- --node-directory "$runtime" --output-directory "$prepared"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Move-Item -LiteralPath $prepared -Destination $portable
+          if (Test-Path -LiteralPath $prepared) { throw 'Prepared bundle still exists at its old path' }
       - name: Verify portable runtime with Windows PowerShell 5.1
         # Hosted 5.1 verification reached MCP after almost five minutes; leave
         # room for handshake, parity and uninstall while child calls stay bounded.

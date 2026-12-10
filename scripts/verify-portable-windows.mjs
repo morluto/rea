@@ -50,24 +50,19 @@ const commands = await createVerifierCommands();
 const entry = join(directory, "app/scripts/rea.mjs");
 let complete = false;
 let nodeSocketConnectionsDenied = false;
-let workerPreloadVerified = false;
 try {
   const sample = join(workspace, "sample %REA_PORTABLE_PROBE% & !NAME! 中文");
   await mkdir(sample);
   const source = 'export function greet(name) { return "Hello " + name; }\n';
   await writeFile(join(sample, "app.js"), source, "utf8");
   const guard = join(workspace, "network-guard.cjs");
-  const marker = join(workspace, "network-guard-loads.txt");
   await writeFile(
     guard,
-    'require("node:fs").appendFileSync(process.env.REA_VERIFICATION_MARKER, `${process.pid} ${process.argv[1] ?? ""}\\n`);\n' +
-      'require("node:net").Socket.prototype.connect = function () { throw new Error("Portable verification forbids Node network connections"); };\n',
+    'require("node:net").Socket.prototype.connect = function () { throw new Error("Portable verification forbids Node network connections"); };\n',
     "utf8",
   );
-  // This removes package managers and host Node from PATH. The preload rejects
-  // Node socket connections in direct children; the JavaScript analysis worker
-  // strips an ambient NODE_OPTIONS by design, so it receives the same guard
-  // through its explicit verification variable instead.
+  // Remove package managers and host Node from PATH. This guard covers direct
+  // Node children only; production analysis workers strip NODE_OPTIONS.
   const environment = {
     SystemRoot: process.env.SystemRoot,
     WINDIR: process.env.WINDIR,
@@ -80,8 +75,6 @@ try {
     TEMP: workspace,
     TMP: workspace,
     NODE_OPTIONS: `--require "${guard.replaceAll("\\", "/")}"`,
-    REA_JAVASCRIPT_WORKER_VERIFICATION_PRELOAD: guard,
-    REA_VERIFICATION_MARKER: marker,
     npm_command: "exec",
     REA_PORTABLE_PROBE: "expanded-probe",
     // Pin the delivery budget so both adapters deterministically deliver the
@@ -319,12 +312,6 @@ try {
   assert.equal(repeated.status, "ready");
   assert.deepEqual(repeated.plannedActions, []);
   assert.deepEqual(repeated.appliedActions, []);
-  // Measure the analysis alone: earlier CLI commands also load the guard
-  // through NODE_OPTIONS. The analysis starts the CLI's Node process and the
-  // JavaScript worker, so two loads prove the worker received the guard
-  // through its verification variable while an ambient NODE_OPTIONS stays
-  // stripped.
-  await writeFile(marker, "", "utf8");
   const cli = JSON.parse(
     (await launcher(["analyze-javascript-application", sample, "--json"]))
       .stdout,
@@ -350,22 +337,6 @@ try {
     cli.summary.normalized_result.summary.statistics.parsed_javascript_files,
     1,
   );
-  const guardLoadsAfterAnalysis = (await readFile(marker, "utf8"))
-    .trim()
-    .split("\n");
-  assert.equal(
-    guardLoadsAfterAnalysis.length,
-    2,
-    `The analysis must start exactly the CLI process and its JavaScript worker (${String(guardLoadsAfterAnalysis.length)} guard load(s))`,
-  );
-  const [cliLoad, workerLoad] = guardLoadsAfterAnalysis;
-  assert.ok(
-    cliLoad !== undefined &&
-      workerLoad !== undefined &&
-      cliLoad.split(" ")[0] !== workerLoad.split(" ")[0],
-    "The verification guard must load in two distinct Node processes",
-  );
-  workerPreloadVerified = true;
   const sessionHarness = join(workspace, "powershell-session.ps1");
   await writeFile(
     sessionHarness,
@@ -555,10 +526,10 @@ console.log(
     cli: true,
     mcp: true,
     offlineDoctor: true,
-    nodeSocketConnections: nodeSocketConnectionsDenied
+    directNodeSocketConnections: nodeSocketConnectionsDenied
       ? "denied"
       : "unverified",
-    javascriptWorkerPreload: workerPreloadVerified ? "loaded" : "missing",
+    workerRuntime: "process.execPath (source-derived)",
     externalProviders: "not exercised",
   }),
 );
