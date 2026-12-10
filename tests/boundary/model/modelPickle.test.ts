@@ -479,6 +479,39 @@ it("resumes a constructor shape check after an incomplete pair is filled", async
   expect(report.tensors).toMatchObject([{ name: "w", json_pointer: "/w" }]);
 });
 
+it.each([0, 40000])(
+  "completes 40000 shared constructor owners with %i pair appends",
+  async (appends) => {
+    const owner = pickle(
+      op.binget(0),
+      pairList(op.binget(2)),
+      op.tuple1,
+      op.reduce,
+      Buffer.from("0"),
+    );
+    const report = await inspected(
+      pickle(
+        op.proto(2),
+        op.global("collections", "OrderedDict"),
+        op.binput(0),
+        Buffer.from("0"),
+        pairList(op.unicode("w"), op.none),
+        op.binput(2),
+        Buffer.from("0"),
+        Buffer.concat(Array.from({ length: 40000 }, () => owner)),
+        op.binget(2),
+        Buffer.from("Na".repeat(appends), "latin1"),
+        Buffer.from("0N."),
+      ),
+    );
+    expect(report.format).toBe("pickle");
+    expect(report.tensors).toEqual([]);
+    expect(report.pickle?.streams).toMatchObject([
+      { opcode_count: 320015 + 2 * appends, trailing_values: 0 },
+    ]);
+  },
+);
+
 it.each([
   [
     "a foreign callable",

@@ -639,9 +639,11 @@ export class PickleWalker {
     // A loop, not a spread: one APPENDS may carry more values than a call accepts.
     if (target.kind === "list" || target.kind === "call") {
       for (const item of items) target.items.push(item);
-      if (items.length > 0)
+      if (items.length > 0) {
         for (const state of this.#pairOwners.get(target) ?? [])
           state.invalid = true;
+        this.#pairOwners.delete(target);
+      }
     } else
       throw this.malformed(`Pickle ${opcode} target is not a list or object`);
   }
