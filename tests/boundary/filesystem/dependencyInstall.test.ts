@@ -291,3 +291,23 @@ const run = (
       resolve({ status: status ?? 1, stdout, stderr }),
     );
   });
+
+it("detects a changed locked archive at the same direct dependency version", async () => {
+  const root = await fixture();
+  for (const [file, integrity] of [
+    ["package-lock.json", "sha512-YWJj"],
+    ["node_modules/.package-lock.json", "sha512-ZGVm"],
+  ] as const) {
+    const path = join(root, file);
+    const lock = JSON.parse(await readFile(path, "utf8"));
+    lock.packages["node_modules/alpha"].integrity = integrity;
+    await writeFile(path, JSON.stringify(lock));
+  }
+  const result = spawnSync(process.execPath, [script], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("alpha");
+  expect(result.stderr).toContain("npm ci");
+});
