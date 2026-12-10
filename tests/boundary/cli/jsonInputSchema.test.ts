@@ -1,5 +1,6 @@
 import { EVIDENCE_FORMAT_REVISION } from "../../../src/domain/evidenceFormat.js";
 import { beforeAll, expect, it } from "vitest";
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { AnySchema } from "ajv";
 import { z } from "zod";
@@ -114,7 +115,10 @@ const documents: readonly {
   {
     command: cliCommandFor("inspect_analysis_view"),
     schema: inspectAnalysisViewInputSchema,
-    callerPaths: [["source", "path"]],
+    callerPaths: [
+      ["source", "path"],
+      ["view", "artifact_path"],
+    ],
   },
   {
     command: cliCommandFor("capture_electron_scenario"),
@@ -201,21 +205,6 @@ beforeAll(() => {
   cli = createCli({});
 });
 
-const serve = async (argv: readonly string[]) => {
-  let stdout = "";
-  let exitCode = 0;
-  await cli.serve([...argv], {
-    env: {},
-    exit: (code) => {
-      exitCode = code;
-    },
-    stdout: (text) => {
-      stdout += text;
-    },
-  });
-  return { stdout, exitCode };
-};
-
 const advertisedInput = (stdout: string): InputJsonSchema => {
   const document = JSON.parse(stdout) as {
     args?: {
@@ -278,13 +267,16 @@ const admitRelativePath = (
   };
 };
 
+const serveJsonSchema = (command: string) =>
+  serveInProcessCli(cli, [command, "--schema", "--json"]);
+
 it("advertises the parsed document for every JSON-input command", async () => {
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   expect(jsonInputCommands(cli).sort()).toEqual(
     documents.map(({ command }) => command).sort(),
   );
   for (const { command, schema, callerPaths = [] } of documents) {
-    const served = await serve([command, "--schema", "--json"]);
+    const served = await serveJsonSchema(command);
     expect(served.exitCode, served.stdout).toBe(0);
     const inputJson = advertisedInput(served.stdout);
     expect(inputJson.contentSchema, command).toBeDefined();
@@ -304,13 +296,7 @@ it("advertises the parsed document for every JSON-input command", async () => {
 
 it("advertises caller paths as local spellings the CLI resolves, not URLs", async () => {
   const input = advertisedInput(
-    (
-      await serve([
-        cliCommandFor("compare_source_to_bundle"),
-        "--schema",
-        "--json",
-      ])
-    ).stdout,
+    (await serveJsonSchema(cliCommandFor("compare_source_to_bundle"))).stdout,
   );
   const validate = new Ajv2020({
     strict: false,
@@ -344,13 +330,8 @@ it("advertises caller paths as local spellings the CLI resolves, not URLs", asyn
 
 it("advertises coverage input that admits a complete document and checks its boundary", async () => {
   const input = advertisedInput(
-    (
-      await serve([
-        cliCommandFor("evaluate_reconstruction_coverage"),
-        "--schema",
-        "--json",
-      ])
-    ).stdout,
+    (await serveJsonSchema(cliCommandFor("evaluate_reconstruction_coverage")))
+      .stdout,
   );
   const validate = new Ajv2020({
     strict: false,
@@ -404,13 +385,7 @@ it("advertises coverage input that admits a complete document and checks its bou
 
 it("names the feature-trace, semantic-query, and browser-scenario fields", async () => {
   const trace = advertisedInput(
-    (
-      await serve([
-        cliCommandFor("trace_application_feature"),
-        "--schema",
-        "--json",
-      ])
-    ).stdout,
+    (await serveJsonSchema(cliCommandFor("trace_application_feature"))).stdout,
   );
   expect(trace.description).toBe("Inline workflow JSON or JSON file path");
   expect(Object.keys(trace.contentSchema?.properties ?? {})).toEqual([
@@ -423,13 +398,7 @@ it("names the feature-trace, semantic-query, and browser-scenario fields", async
   expect(trace.contentSchema?.required).toEqual(["seed", "application"]);
 
   const semantic = advertisedInput(
-    (
-      await serve([
-        cliCommandFor("trace_javascript_semantics"),
-        "--schema",
-        "--json",
-      ])
-    ).stdout,
+    (await serveJsonSchema(cliCommandFor("trace_javascript_semantics"))).stdout,
   );
   expect(Object.keys(semantic.contentSchema?.properties ?? {})).toEqual([
     "application",
@@ -438,13 +407,7 @@ it("names the feature-trace, semantic-query, and browser-scenario fields", async
   expect(semantic.contentSchema?.required).toEqual(["application", "query"]);
 
   const browser = advertisedInput(
-    (
-      await serve([
-        cliCommandFor("capture_browser_scenario"),
-        "--schema",
-        "--json",
-      ])
-    ).stdout,
+    (await serveJsonSchema(cliCommandFor("capture_browser_scenario"))).stdout,
   );
   expect(browser.description).toBe(
     "Inline browser scenario JSON, JSON file path, or '-' for stdin",
@@ -464,11 +427,9 @@ it("names the feature-trace, semantic-query, and browser-scenario fields", async
 it("advertises the reconstruction obligation ledger its reader admits", async () => {
   const ledger = advertisedInput(
     (
-      await serve([
+      await serveJsonSchema(
         cliCommandFor("build_reconstruction_obligation_ledger"),
-        "--schema",
-        "--json",
-      ])
+      )
     ).stdout,
   );
   expect(ledger.contentSchema?.properties?.evidence_bundle).toMatchObject({
@@ -485,7 +446,7 @@ it("advertises the reconstruction obligation ledger its reader admits", async ()
 });
 
 it("prints the nested document in the default schema format", async () => {
-  const served = await serve([
+  const served = await serveInProcessCli(cli, [
     cliCommandFor("trace_application_feature"),
     "--schema",
   ]);

@@ -1,16 +1,17 @@
-import { insideArtifact } from "./artifactRange.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeCertificatesPort } from "../../ports/binaryDiagnostics/PeCertificatesPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import {
   inspectPeCertificatesInputSchema,
   peCertificatesSchema,
   type PeCertificates,
+  type InspectPeCertificatesInput,
 } from "../../domain/native/peCertificates.js";
-import { peSubjectArchitecture } from "../../domain/peMachine.js";
+import { observedPeEvidence } from "./observedPeEvidence.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_pe_certificates";
 
@@ -26,7 +27,7 @@ export class PeCertificatesService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectPeCertificatesInputSchema,
@@ -34,50 +35,17 @@ export class PeCertificatesService {
         provider: this.provider,
         invalidOutputMessage:
           "PE certificate provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(
-            report,
-            parameters.max_entries,
-            parameters.max_file_bytes,
-          ),
-        buildEvidence: (value, identity, parameters) => {
-          const architecture = peSubjectArchitecture(
-            value.machine,
-            value.format,
-          );
-          const locations = [
-            { kind: "artifact-path" as const, path: value.artifact.path },
-            ...(value.table === null
-              ? []
-              : [
-                  {
-                    kind: "file-offset-range" as const,
-                    start: value.table.location.offset,
-                    end:
-                      value.table.location.offset + value.table.location.bytes,
-                  },
-                ]),
-          ];
-          return createEvidence(
-            {
-              path: value.artifact.path,
-              format: "pe",
-              sha256: value.artifact.sha256,
-              ...(architecture === undefined ? {} : { architecture }),
-            },
+        validateReport: inspection.reportAtPath(validReport),
+        buildEvidence: (value, identity, parameters) =>
+          observedPeEvidence(
+            value,
             identity,
-            {
-              operation: OPERATION,
-              parameters,
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations,
-            },
-          );
-        },
+            OPERATION,
+            parameters,
+            value.table === null
+              ? []
+              : [artifactRangeLocation(value.table.location)],
+          ),
       },
       rawInput,
       options,
@@ -87,13 +55,11 @@ export class PeCertificatesService {
 
 const validReport = (
   report: PeCertificates,
-  maxEntries: number,
-  maxBytes: number,
+  { max_entries }: InspectPeCertificatesInput,
 ): boolean => {
   const inside = insideArtifact(report.artifact.bytes);
   if (
-    report.artifact.bytes > maxBytes ||
-    report.coverage.examined_entries > maxEntries ||
+    report.coverage.examined_entries > max_entries ||
     report.coverage.examined_entries !== report.entries.length ||
     report.coverage.certificates !==
       report.entries.reduce(

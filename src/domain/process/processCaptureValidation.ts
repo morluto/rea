@@ -1,4 +1,4 @@
-import canonicalize from "canonicalize";
+import { sameJsonValue } from "../comparisonSemantics.js";
 
 import {
   digestProcessCommitment,
@@ -21,11 +21,6 @@ type RequireInvariant = (
   path: string,
   message: string,
 ) => void;
-
-const sameJsonValue = (left: unknown, right: unknown): boolean => {
-  const encoded = canonicalize(left);
-  return encoded !== undefined && encoded === canonicalize(right);
-};
 
 const orderedTimestamps = (values: readonly number[]): boolean =>
   values.every((value, index) => {

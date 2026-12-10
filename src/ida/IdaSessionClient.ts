@@ -20,6 +20,10 @@ import {
   isAborted,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import {
+  withDelegatedCleanupOwner,
+  analysisErrorWithCleanupDependencies,
+} from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
@@ -82,7 +86,6 @@ import {
 } from "../resources/index.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import {
   analysisClientFailureContext,
   analysisClientFailureForOperation,
@@ -256,24 +259,25 @@ const idaAttribution = (
       diagnostics: cause.diagnostics,
     });
   if (cause instanceof AnalysisCancelledError)
-    return cancelledBy(
-      operation,
-      carriedReason(
-        cause.cause === undefined ? options?.signal?.reason : cause.cause,
+    return withDelegatedCleanupOwner(
+      cancelledBy(
+        operation,
+        carriedReason(
+          cause.cause === undefined ? options?.signal?.reason : cause.cause,
+        ),
+        {
+          capturedOutput: cause.capturedOutput,
+          diagnostics: { ...cause.diagnostics, ...endpoint },
+          partialObservation: cause.partialObservation,
+          cleanup:
+            cause.cleanup ??
+            (cause.cleanupIncomplete
+              ? { reason: cause.message, resources: cause.cleanupResources }
+              : undefined),
+        },
       ),
-      {
-        capturedOutput: cause.capturedOutput,
-        diagnostics: { ...cause.diagnostics, ...endpoint },
-        partialObservation: cause.partialObservation,
-        cleanup:
-          cause.cleanup ??
-          (cause.cleanupIncomplete
-            ? { reason: cause.message, resources: cause.cleanupResources }
-            : undefined),
-      },
-    )
-      .bindCleanupDependencies([cause])
-      .bindCleanupResourceOwner(cause);
+      cause,
+    );
   if (
     cause instanceof AnalysisTimeoutError ||
     cause instanceof AnalysisResourceConstraintError
@@ -1024,7 +1028,12 @@ export class IdaSessionClient implements AnalysisClient {
             ? "IDA auto-analysis is incomplete."
             : "IDA auto-analysis readiness is unknown.",
           {
-            retryable: metadata.auto_analysis_ready === false,
+            // Incomplete analysis finishes by itself; unknown readiness
+            // needs the worker inspected first.
+            retry:
+              metadata.auto_analysis_ready === false
+                ? "same_call"
+                : "change_first",
             remediationAction:
               metadata.auto_analysis_ready === false
                 ? "Wait for IDA auto-analysis to complete, then retry the request."

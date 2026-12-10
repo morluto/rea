@@ -1,3 +1,4 @@
+import { isSuccessfulHttpStatus } from "../httpResponseStatus.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { jsonValueType, parseJsonObject } from "../jsonShape.js";
 import { ok, type Result } from "../result.js";
@@ -28,6 +29,7 @@ import {
   toolNameRegistry,
 } from "./environmentManifestNames.js";
 import {
+  countOriginRecord,
   primaryOrigin,
   type OriginStats,
 } from "./environmentManifestOrigin.js";
@@ -108,8 +110,7 @@ const manifestResponseIsEmpty = (record: WebNetworkCaptureRecord): boolean => {
 };
 /** A write group every response of which had no body, at least one of them a success. */
 const answeredEmpty = (group: GroupState): boolean =>
-  group.bodiless &&
-  [...group.statuses].some((status) => status >= 200 && status < 300);
+  group.bodiless && [...group.statuses].some(isSuccessfulHttpStatus);
 const ASSET_ESSENCES = new Set([
   "text/html",
   "application/xhtml+xml",
@@ -358,8 +359,7 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
       ENTRY_BYTES * 2 +
       textBytes(line.path.length) +
       textBytes(line.method.length);
-    const origin = this.#origins.get(line.origin);
-    if (origin === undefined)
+    if (!this.#origins.has(line.origin))
       bytes += ENTRY_BYTES * 2 + textBytes(line.origin.length);
     if (group === undefined) {
       bytes +=
@@ -402,10 +402,7 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
         contentType: mime,
       });
       const jsonLike = isJsonLike(mime);
-      const stats = origin ?? { records: 0, jsonLike: 0 };
-      stats.records += 1;
-      if (jsonLike) stats.jsonLike += 1;
-      this.#origins.set(line.origin, stats);
+      countOriginRecord(this.#origins, line.origin, jsonLike);
       if (group === undefined) {
         group = {
           method: line.method,

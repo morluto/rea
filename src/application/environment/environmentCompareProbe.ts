@@ -6,6 +6,7 @@ import {
   mediaTypeEssence,
 } from "../../domain/analysisView/recordedMediaType.js";
 import {
+  countOriginRecord,
   primaryOrigin,
   type OriginStats,
 } from "../../domain/analysisView/environmentManifestOrigin.js";
@@ -93,10 +94,11 @@ const probeOrigin = (
   const origins = new Map<string, OriginStats>();
   for (const line of lines.values()) {
     if (line?.kind !== "line") continue;
-    const stats = origins.get(line.origin) ?? { records: 0, jsonLike: 0 };
-    stats.records += 1;
-    if (isJsonLike(mediaTypeEssence(line.rawMime))) stats.jsonLike += 1;
-    origins.set(line.origin, stats);
+    countOriginRecord(
+      origins,
+      line.origin,
+      isJsonLike(mediaTypeEssence(line.rawMime)),
+    );
   }
   return primaryOrigin(origins);
 };

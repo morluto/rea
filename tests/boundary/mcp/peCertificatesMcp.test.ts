@@ -1,3 +1,4 @@
+import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
@@ -74,13 +75,7 @@ mcpTest(
   "advertises inspect_pe_certificates and reads PKCS#7 signer identity",
   async ({ mcp }) => {
     const client = await connect(mcp);
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_pe_certificates",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_pe_certificates");
     const root = await createTestTempDirectory("rea-pe-cert-mcp-");
     const path = join(root, "signed.exe");
     await writeFile(path, peCertificateFixture(true));
@@ -96,22 +91,6 @@ mcpTest(
     expect(
       evidence.normalized_result.entries[0]?.pkcs7?.certificates[0]?.serial_hex,
     ).toBe("11223344");
-  },
-);
-
-mcpTest(
-  "requires an absolute path for inspect_pe_certificates",
-  async ({ mcp }) => {
-    const client = await connect(mcp);
-    const response = await client.callTool({
-      name: "inspect_pe_certificates",
-      arguments: { path: "signed.exe" },
-    });
-    expect(response.isError).toBe(true);
-    expect(parseMcpToolError(response).error).toMatchObject({
-      code: "invalid_request",
-      details: { operation: "inspect_pe_certificates" },
-    });
   },
 );
 

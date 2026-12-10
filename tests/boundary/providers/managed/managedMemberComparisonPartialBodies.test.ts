@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { fatMethodBody } from "../../../../scripts/fixtures/managed/pe.mjs";
+import { sha256 as hash } from "../../../support/sha256.js";
 
 import { describe, expect, it } from "vitest";
 import { buildManagedPeFixture as buildMethodRows } from "../../../../scripts/fixtures/managed/pe.mjs";
@@ -15,9 +16,6 @@ const inspect = (bytes: Buffer, path: string) => {
   const result = inspectManagedMembersBytes(bytes, target);
   return { result, evidenceId: `ev_${hash(Buffer.from(path))}` };
 };
-
-const hash = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");
 
 describe("managed member partial body comparison", () => {
   it.each(["max_stack", "init_locals"] as const)(
@@ -128,12 +126,7 @@ describe("managed member partial body comparison", () => {
 describe("managed locals signature comparison", () => {
   it("compares observed presence but not build-local tokens", () => {
     const inspectWithLocals = (token: number, path: string) => {
-      const body = Buffer.alloc(13);
-      body.writeUInt16LE(0x3003, 0);
-      body.writeUInt16LE(8, 2);
-      body.writeUInt32LE(1, 4);
-      body.writeUInt32LE(token, 8);
-      body[12] = 0x2a;
+      const body = fatMethodBody(Buffer.of(0x2a), { localVarSigToken: token });
       const standaloneSignatures = Array.from(
         { length: token & 0x00ff_ffff },
         () => Buffer.from([0x07, 0x01, 0x08]),

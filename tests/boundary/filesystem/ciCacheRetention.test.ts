@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -29,6 +28,28 @@ const cache = (
   created_at: created,
   last_accessed_at: accessed,
   size_in_bytes: size,
+});
+
+it("keeps restorable generations across cache versions on the same ref", () => {
+  const prefix = "rea-static-v1-Linux-X64-";
+  const olderVersion = "a".repeat(64);
+  const newerVersion = "b".repeat(64);
+  const entries = [olderVersion, newerVersion].flatMap((version, index) =>
+    [1, 2, 3].map((hour) => {
+      const id = index * 3 + hour;
+      return cache(
+        id,
+        `${prefix}${id}`,
+        `2026-10-20T0${id}:00:00Z`,
+        undefined,
+        100,
+        version,
+      );
+    }),
+  );
+  expect(
+    selectPrefixDeletions(entries, { prefix }).map((entry) => entry.id),
+  ).toEqual([1, 4]);
 });
 
 describe("Turbo snapshot retention", () => {
@@ -188,29 +209,12 @@ describe("Turbo snapshot retention", () => {
 });
 
 describe("npm download duplicate retention", () => {
+  const key = "npm-download-Linux-x64-lock";
+
   it("deletes only an older copy of the same key, version, and ref", () => {
-    const key = "npm-download-Linux-x64-lock";
-    const version = "a".repeat(64);
-    const ref = "refs/heads/main";
     const deletions = selectNpmDownloadDuplicateDeletions([
-      cache(
-        1,
-        key,
-        "2026-10-20T01:00:00Z",
-        "2026-10-20T02:00:00Z",
-        179,
-        version,
-        ref,
-      ),
-      cache(
-        2,
-        key,
-        "2026-10-20T01:05:00Z",
-        "2026-10-20T03:00:00Z",
-        199,
-        version,
-        ref,
-      ),
+      cache(1, key, "2026-10-20T01:00:00Z", "2026-10-20T02:00:00Z", 179),
+      cache(2, key, "2026-10-20T01:05:00Z", "2026-10-20T03:00:00Z", 199),
       cache(
         3,
         "npm-download-Windows-x64-lock",
@@ -223,7 +227,6 @@ describe("npm download duplicate retention", () => {
   });
 
   it("keeps records that share a key but differ by version or ref", () => {
-    const key = "npm-download-Linux-x64-lock";
     const version = "a".repeat(64);
     const otherVersion = "b".repeat(64);
     const deletions = selectNpmDownloadDuplicateDeletions([
@@ -259,7 +262,6 @@ describe("npm download duplicate retention", () => {
   });
 
   it("refuses a download record without a version or ref", () => {
-    const key = "npm-download-Linux-x64-lock";
     const { version: _version, ...withoutVersion } = cache(
       1,
       key,
@@ -275,34 +277,14 @@ describe("npm download duplicate retention", () => {
   });
 
   it("does not delete the only copy when pagination repeats its id", () => {
-    const key = "npm-download-Linux-x64-lock";
-    const version = "a".repeat(64);
-    const ref = "refs/heads/main";
     const deletions = selectNpmDownloadDuplicateDeletions([
-      cache(
-        5,
-        key,
-        "2026-10-20T01:00:00Z",
-        "2026-10-20T02:00:00Z",
-        179,
-        version,
-        ref,
-      ),
-      cache(
-        5,
-        key,
-        "2026-10-20T01:00:00Z",
-        "2026-10-20T04:00:00Z",
-        179,
-        version,
-        ref,
-      ),
+      cache(5, key, "2026-10-20T01:00:00Z", "2026-10-20T02:00:00Z", 179),
+      cache(5, key, "2026-10-20T01:00:00Z", "2026-10-20T04:00:00Z", 179),
     ]);
     expect(deletions).toEqual([]);
   });
 
   it("aborts when the same id is listed with a different version", () => {
-    const key = "npm-download-Linux-x64-lock";
     expect(() =>
       selectNpmDownloadDuplicateDeletions([
         cache(5, key, "2026-10-20T01:00:00Z", undefined, 179, "a".repeat(64)),

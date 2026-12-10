@@ -6,16 +6,20 @@ import type { BinarySessionPort } from "../application/binary/BinarySessionPort.
 import { ProcessCaptureResourceScope } from "../process/capture/ProcessCaptureLifecycle.js";
 import { ProcessCaptureError } from "../process/capture/ProcessCaptureError.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { err, ok, type Result } from "../domain/result.js";
+import { err, ok } from "../domain/result.js";
 import type { Logger } from "pino";
 import type { ProviderAvailability } from "../ports/AnalysisProvider.js";
 import { registerServiceTools } from "./serviceToolBindings.js";
 import type { SessionLifecycleOptions } from "./sessionLifecycle.js";
 import type { SessionStatusToolOptions } from "./sessionStatusTool.js";
 import { sessionAvailabilityPolicy } from "./sessionAvailabilityPolicy.js";
-import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
+import {
+  type AvailabilityPolicy,
+  UNCONFIGURED_JADX_REMEDIATION,
+} from "../application/CapabilityInventory.js";
 import { withAdmittedAnalysis } from "./analysisAdmission.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import type { ArtifactPathInspectionDependencies } from "../application/artifacts/ArtifactPathInspection.js";
 
 /** What the lifecycle and status tools of one session need. */
 interface LifecycleToolRegistration
@@ -41,6 +45,8 @@ export interface SessionToolOptions extends Partial<CapabilityAvailabilityProbes
   readonly platform: NodeJS.Platform;
   readonly startedAt?: string;
   readonly availabilityPolicy?: () => AvailabilityPolicy;
+  /** Inventories compare_artifacts path sources. */
+  readonly createArtifactPathInspection?: () => Promise<ArtifactPathInspectionDependencies>;
 }
 
 export const registerSessionTools = (
@@ -112,7 +118,11 @@ export const registerSessionTools = (
         platform: options.platform,
         resources: processResources,
       },
-      sessionDerived: { session, resources: options.artifactResources },
+      sessionDerived: {
+        session,
+        resources: options.artifactResources,
+        createArtifactPathInspection: options.createArtifactPathInspection,
+      },
       sessionRecords: { session, resources: options.artifactResources },
     },
     {
@@ -145,9 +155,6 @@ const missingAndroidAvailability = async (): Promise<ProviderAvailability> => ({
   status: "unavailable",
   code: "not_configured",
   reason: "No Android JADX analysis provider is configured.",
-  // The Android boundary owns the versioned remediation; this composition
-  // default names no release so it cannot drift from the pinned engine.
-  remediation:
-    "Set REA_JADX_MCP_JAR to a caller-supplied jadx-headless-mcp JAR (rea doctor --provider jadx names its download URL and SHA-256) and provide a full JDK on Linux, macOS, or Windows x64 with its matching bundled native controls.",
+  remediation: UNCONFIGURED_JADX_REMEDIATION,
   diagnostics: { configured: false },
 });

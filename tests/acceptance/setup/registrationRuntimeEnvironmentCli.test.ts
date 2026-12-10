@@ -1,3 +1,4 @@
+import { expectResultValue } from "../../support/expectResultValue.js";
 import {
   access,
   mkdir,
@@ -81,6 +82,7 @@ const selectedProviderEnvironment = (home: string) => ({
   REA_BROWSER_NO_SANDBOX: "false",
   REA_PWNTOOLS_PYTHON: join(home, "offline-python"),
   REA_PWNTOOLS_MAX_INPUT_BYTES: "67108864",
+  REA_PRODUCER_OUTPUT_BYTES: "8388608",
   REA_PWNDBG_GDB: join(home, "pwndbg-gdb"),
   REA_PWNDBG_GDBINIT: join(home, "pwndbg-gdbinit"),
   REA_PWNDBG_VENV_PATH: join(home, "pwndbg-venv"),
@@ -141,7 +143,7 @@ cliTest(
     expect(configured).not.toContain("do not copy");
     expect(
       effectiveClientServer(
-        parseClientConfiguration(configured, "json"),
+        expectResultValue(parseClientConfiguration(configured, "json")),
         "rea",
       ),
     ).toHaveProperty("env", selected);
@@ -168,7 +170,7 @@ cliTest(
     expect(updated.exitCode, updated.stdout).toBe(0);
     const saved = await readFile(config, "utf8");
     expect(saved).not.toContain("do not copy");
-    const parsed = parseClientConfiguration(saved, "json");
+    const parsed = expectResultValue(parseClientConfiguration(saved, "json"));
     expect(effectiveClientServer(parsed, "foreign")).toEqual(foreign);
     expect(effectiveClientServer(parsed, "rea")).toHaveProperty("env", {
       ...changed,
@@ -532,7 +534,9 @@ for (const scenario of scenarios)
       ]);
       expect(configured.exitCode, configured.stdout).toBe(0);
       const text = await readFile(config, "utf8");
-      const parsed = parseClientConfiguration(text, scenario.format);
+      const parsed = expectResultValue(
+        parseClientConfiguration(text, scenario.format),
+      );
       expect(effectiveClientServer(parsed, "rea")).toMatchObject({
         env: {
           CALLER_SETTING: "keep exactly",
@@ -708,7 +712,7 @@ cliTest(
         "codex",
         join(codexHome, "config.toml"),
         "toml",
-        { tool_timeout_sec: 3021 },
+        { tool_timeout_sec: 3021n },
       ],
       [
         "kimi",
@@ -729,7 +733,7 @@ cliTest(
       const text = await readFile(config, "utf8");
       expect(text).not.toContain("REA_UNRELATED_MARKER");
       const registration = effectiveClientServer(
-        parseClientConfiguration(text, format),
+        expectResultValue(parseClientConfiguration(text, format)),
         "rea",
       );
       expect(registration).toMatchObject(timeout);
@@ -927,11 +931,13 @@ XDG_CONFIG_HOME = ${JSON.stringify(clientRoot)}
       ],
     });
     const registration = effectiveClientServer(
-      parseClientConfiguration(await readFile(codex, "utf8"), "toml"),
+      expectResultValue(
+        parseClientConfiguration(await readFile(codex, "utf8"), "toml"),
+      ),
       "rea",
     );
     expect(registration).toMatchObject({
-      tool_timeout_sec: 1920,
+      tool_timeout_sec: 1920n,
       env: { XDG_CONFIG_HOME: clientRoot },
     });
     expect((await run(["doctor"])).json).toMatchObject({
@@ -993,14 +999,16 @@ cliTest(
     const setup = await run(["setup", "--yes"], configHome);
     expect(setup.exitCode, setup.stdout).toBe(0);
     const registration = effectiveClientServer(
-      parseClientConfiguration(
-        await readFile(join(codexHome, "config.toml"), "utf8"),
-        "toml",
+      expectResultValue(
+        parseClientConfiguration(
+          await readFile(join(codexHome, "config.toml"), "utf8"),
+          "toml",
+        ),
       ),
       "rea",
     );
     expect.soft(registration).toMatchObject({
-      tool_timeout_sec: 1020,
+      tool_timeout_sec: 1020n,
       env: { XDG_CONFIG_HOME: configHome },
     });
     const launcher = z
@@ -1016,15 +1024,15 @@ cliTest(
     const replacement = join(home, "replacement-ida.json");
     await saveIdaSetting(replacement, 1_200_000);
     const doctor = await run(["doctor"], undefined);
-    expect(doctor.exitCode, doctor.stdout).toBe(0);
+    expect(doctor.exitCode, doctor.stdout).toBe(1);
     expect(doctor.json).toMatchObject({
       identity: {
         registrations: [
           expect.objectContaining({
             client: "codex",
-            state: "aligned",
+            state: "stale",
             advisory: expect.stringContaining(
-              "tool_timeout_sec = 1320 seconds",
+              "Setup writes tool_timeout_sec = 1320;",
             ),
           }),
         ],
@@ -1040,9 +1048,9 @@ cliTest(
         registrations: [
           expect.objectContaining({
             client: "codex",
-            state: "aligned",
+            state: "stale",
             advisory: expect.stringContaining(
-              "tool_timeout_sec = 1920 seconds",
+              "Setup writes tool_timeout_sec = 1920;",
             ),
           }),
         ],
@@ -1127,12 +1135,17 @@ for (const [client, provider] of [
       const text = await readFile(config, "utf8");
       expect(
         effectiveClientServer(
-          parseClientConfiguration(text, client === "codex" ? "toml" : "kimi"),
+          expectResultValue(
+            parseClientConfiguration(
+              text,
+              client === "codex" ? "toml" : "kimi",
+            ),
+          ),
           "rea",
         ),
       ).toMatchObject({
         ...(client === "codex"
-          ? { tool_timeout_sec: 1921 }
+          ? { tool_timeout_sec: 1921n }
           : { toolTimeoutMs: 1_920_001 }),
         env: { REA_ANALYSIS_PROVIDER: provider, REA_IDA_MCP_CONFIG: idaConfig },
       });
@@ -1145,19 +1158,21 @@ for (const [client, provider] of [
 
       // Only the stored client's provider path identifies this changed budget;
       // the doctor/setup process has no IDA configuration in its environment.
+      // A longer budget makes the registered deadline too short: doctor reports
+      // it stale and setup raises it.
       await writeRegistration(2_400_001);
       const doctor = await run(["doctor", "--client", client, "--json"]);
-      expect(doctor.exitCode, doctor.stdout).toBe(0);
+      expect(doctor.exitCode, doctor.stdout).toBe(1);
       expect(doctor.json).toMatchObject({
         identity: {
           registrations: expect.arrayContaining([
             expect.objectContaining({
               client,
-              state: "aligned",
+              state: "stale",
               advisory: expect.stringContaining(
                 client === "codex"
-                  ? "tool_timeout_sec = 2521 seconds"
-                  : "toolTimeoutMs = 2520001 ms",
+                  ? "Setup writes tool_timeout_sec = 2521;"
+                  : "Setup writes toolTimeoutMs = 2520001;",
               ),
             }),
           ]),
@@ -1167,13 +1182,27 @@ for (const [client, provider] of [
       expect(repeated.exitCode, repeated.stdout).toBe(0);
       expect(repeated.json).toMatchObject({
         status: "ready",
-        plannedActions: [],
-        appliedActions: [],
+        appliedActions: [`configured_${client}`],
       });
-      expect(await readFile(config, "utf8")).toBe(text);
-      await expect(access(`${config}.rea.backup`)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
+      const raised = await readFile(config, "utf8");
+      expect(
+        effectiveClientServer(
+          expectResultValue(
+            parseClientConfiguration(
+              raised,
+              client === "codex" ? "toml" : "kimi",
+            ),
+          ),
+          "rea",
+        ),
+      ).toMatchObject(
+        client === "codex"
+          ? { tool_timeout_sec: 2521n }
+          : { toolTimeoutMs: 2_520_001 },
+      );
+      expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(text);
+      const realigned = await run(["doctor", "--client", client, "--json"]);
+      expect(realigned.exitCode, realigned.stdout).toBe(0);
       if (provider === "ida") {
         await writeRegistration(0);
         const invalidDoctor = await run([
@@ -1197,10 +1226,8 @@ for (const [client, provider] of [
         const invalidSetup = await run(setupArguments);
         expect(invalidSetup.exitCode).toBe(1);
         expect(invalidSetup.stdout).toContain("REA_IDA_MCP_CONFIG");
-        expect(await readFile(config, "utf8")).toBe(text);
-        await expect(access(`${config}.rea.backup`)).rejects.toMatchObject({
-          code: "ENOENT",
-        });
+        expect(await readFile(config, "utf8")).toBe(raised);
+        expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(text);
       }
     },
   );

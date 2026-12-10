@@ -1,3 +1,5 @@
+import { addToMapSet } from "./addToMapSet.js";
+import { appendToMapList } from "./appendToMapList.js";
 import { InvalidResidualUnknownGraphError } from "./residualUnknownGraphError.js";
 import { withEvidenceSubjectDeclaration } from "./evidenceSubject.js";
 import { digestSchema } from "./digests.js";
@@ -10,7 +12,8 @@ import { err, ok, type Result } from "./result.js";
 import { describeValidationFailure } from "./validationFailure.js";
 import { equalJsonText } from "./jsonSerialization.js";
 import { z } from "zod";
-import canonicalize from "canonicalize";
+import { canonicalJsonSerializer } from "./canonicalDigest.js";
+import { uniqueSortedBy } from "./canonicalOrdering.js";
 
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
@@ -20,6 +23,7 @@ import {
   evidenceFileTarget,
   evidenceSchema,
   immutableEvidence,
+  indexEvidenceById,
   parseEvidence,
   providerSchema,
   type Evidence,
@@ -130,7 +134,7 @@ export const createEvidenceBundle = (
   );
   return {
     evidence_format: EVIDENCE_FORMAT_REVISION,
-    artifacts: uniqueSorted(
+    artifacts: uniqueSortedBy(
       sortedRecords.flatMap((record) => {
         const file = evidenceFileTarget(record);
         return file === undefined
@@ -143,12 +147,17 @@ export const createEvidenceBundle = (
               }),
             ];
       }),
+      JSON.stringify,
     ),
-    providers: uniqueSorted(sortedRecords.map(({ provider }) => provider)),
-    environments: uniqueSorted(
+    providers: uniqueSortedBy(
+      sortedRecords.map(({ provider }) => provider),
+      JSON.stringify,
+    ),
+    environments: uniqueSortedBy(
       sortedRecords.flatMap(({ environment }) =>
         environment === null ? [] : [environment],
       ),
+      JSON.stringify,
     ),
     scenarios: sortedRecords.flatMap((evidence) =>
       evidence.authority === "controlled-replay"
@@ -180,20 +189,21 @@ export const createEvidenceBundle = (
   };
 };
 
+/** Group every unknown revision by ID in encounter order. */
+export const groupUnknownHistories = (unknowns: readonly ResidualUnknown[]) => {
+  const groups = new Map<string, ResidualUnknown[]>();
+  for (const unknown of unknowns)
+    appendToMapList(groups, unknown.unknown_id, unknown);
+  return groups;
+};
+
 /** Retain target records, their linked sources, and eligible complete unknown histories. */
 export const evidenceBundleForTarget = (
   bundle: EvidenceBundle,
   sha256: string,
 ): EvidenceBundle => {
-  const recordsById = new Map(
-    bundle.records.map((record) => [record.evidence_id, record]),
-  );
-  const histories = new Map<string, ResidualUnknown[]>();
-  for (const unknown of bundle.unknowns) {
-    const history = histories.get(unknown.unknown_id) ?? [];
-    history.push(unknown);
-    histories.set(unknown.unknown_id, history);
-  }
+  const recordsById = indexEvidenceById(bundle.records);
+  const histories = groupUnknownHistories(bundle.unknowns);
   const retained = new Set<string>();
   const dependents = new Map<string, Set<string>>();
   const relationships = new Map<string, Set<string>>();
@@ -221,11 +231,7 @@ export const evidenceBundleForTarget = (
       ),
     );
     relationships.set(id, relatedIds);
-    for (const relatedId of relatedIds) {
-      const references = dependents.get(relatedId) ?? new Set<string>();
-      references.add(id);
-      dependents.set(relatedId, references);
-    }
+    for (const relatedId of relatedIds) addToMapSet(dependents, relatedId, id);
   }
   const pending: string[] = [];
   for (const [id, relatedIds] of relationships)
@@ -480,15 +486,8 @@ const validateUnknownGraph = (
   unknowns: readonly ResidualUnknown[],
   records: readonly Evidence[],
 ): void => {
-  const evidenceById = new Map(
-    records.map((record) => [record.evidence_id, record]),
-  );
-  const histories = new Map<string, ResidualUnknown[]>();
-  for (const unknown of unknowns) {
-    const history = histories.get(unknown.unknown_id) ?? [];
-    history.push(unknown);
-    histories.set(unknown.unknown_id, history);
-  }
+  const evidenceById = indexEvidenceById(records);
+  const histories = groupUnknownHistories(unknowns);
   const unknownById = new Map<string, ResidualUnknown>();
   for (const [id, unordered] of histories) {
     const history = [...unordered].sort(
@@ -731,23 +730,11 @@ const rejectDependencyCycles = (
 };
 
 /** Encode an already-authenticated bundle as byte-stable RFC 8785 canonical JSON. */
-export const serializeValidatedEvidenceBundle = (
-  bundle: EvidenceBundle,
-): string => {
-  const serialized = canonicalize(bundle);
-  if (serialized === undefined)
-    throw new TypeError("Evidence bundle canonicalization failed");
-  return serialized;
-};
+export const serializeValidatedEvidenceBundle =
+  canonicalJsonSerializer<EvidenceBundle>(
+    "Evidence bundle canonicalization failed",
+  );
 
 /** Encode a validated bundle as byte-stable RFC 8785 canonical JSON. */
 export const serializeEvidenceBundle = (bundle: EvidenceBundle): string =>
   serializeValidatedEvidenceBundle(parseEvidenceBundle(bundle));
-
-const uniqueSorted = <Value>(values: readonly Value[]): Value[] => {
-  const unique = new Map<string, Value>();
-  for (const value of values) unique.set(JSON.stringify(value), value);
-  return [...unique.entries()]
-    .sort(([left], [right]) => compareUnicodeCodePoints(left, right))
-    .map(([, value]) => value);
-};

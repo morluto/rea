@@ -1,7 +1,6 @@
 import {
   createGdbFixtureOwner,
   expectNoUnmodeledGdbCommands,
-  FAKE_GDB_SESSION_REPLIES,
   fakeGdbModeledReplies,
   fakeGdbStartupPreamble,
 } from "./gdbTestHelpers.js";
@@ -160,12 +159,13 @@ process.stdin.on("data", (chunk) => {
         parameters: {
           command: "-gdb-set auto-load off",
         },
-        raw_result: {
+        normalized_result: {
           process_exit_code: 7,
           process_exit_observed: true,
           records: expect.arrayContaining([diagnostic]),
           completion_status: "unknown",
         },
+        raw_result: null,
       });
       expect(started.error.capturedOutput).toMatchObject({
         stderr: "GDB startup stderr diagnostic\n",
@@ -202,7 +202,7 @@ process.stdin.on("data", (chunk) => {
       stopProcess: async (session) => {
         detachChecked = true;
         await session.detachInferior?.();
-        return { status: "stopped" };
+        return { status: "stopped", inferior: { state: "none_observed" } };
       },
     });
     managers.push(manager);
@@ -219,7 +219,7 @@ process.stdin.on("data", (chunk) => {
     if (!started.ok)
       expect(started.error.partialObservation).toMatchObject({
         predicate_type: "rea.debugger.startup-observation",
-        raw_result: {
+        normalized_result: {
           records: expect.arrayContaining([
             '~"automatic loading rejected',
             '"',
@@ -227,6 +227,7 @@ process.stdin.on("data", (chunk) => {
           ]),
           completion_status: "unknown",
         },
+        raw_result: null,
       });
     expect(detachChecked).toBe(true);
   },
@@ -279,11 +280,11 @@ process.stdin.on("data", (chunk) => {
     if (!started.ok) {
       expect(started.error.cleanupIncomplete).toBe(true);
       expect(started.error.partialObservation).toMatchObject({
-        normalized_result: { output_invalid_utf8: true },
-        raw_result: {
+        normalized_result: {
           output_invalid_utf8: true,
           process_exit_observed: true,
         },
+        raw_result: null,
         limitations: expect.arrayContaining([
           expect.stringContaining("invalid UTF-8 bytes"),
         ]),
@@ -407,7 +408,14 @@ process.stdin.on("data", (chunk) => {
     expect(first.ok).toBe(true);
     const secondStart = manager.start();
     await secondSpawnEntered;
-    const third = await manager.start();
+    let third: Awaited<ReturnType<GdbSessionManager["start"]>>;
+    try {
+      third = await manager.start();
+    } finally {
+      // A failed assertion must not leave the second start gated, or the
+      // manager cleanup that drains starts waits for the test timeout.
+      releaseSecondSpawn?.();
+    }
     expect(third).toMatchObject({
       ok: false,
       error: {
@@ -419,7 +427,6 @@ process.stdin.on("data", (chunk) => {
       },
     });
     expect(spawnCalls).toBe(2);
-    releaseSecondSpawn?.();
     const second = await secondStart;
     expect(second.ok).toBe(true);
   },
@@ -690,7 +697,7 @@ setTimeout(() => process.exit(0), 250);
         },
         partialObservation: {
           predicate_type: "rea.debugger.console-observation",
-          raw_result: {
+          normalized_result: {
             records: [
               '~"partial console record',
               '"',
@@ -699,6 +706,7 @@ setTimeout(() => process.exit(0), 250);
             ],
             completion_status: "unknown",
           },
+          raw_result: null,
         },
       });
     }
@@ -757,7 +765,7 @@ process.stdin.on("data", (chunk) => {
           completion_status: "unknown",
           records,
         },
-        raw_result: { records },
+        raw_result: null,
       },
     );
     expect(manager.status(started.value.session_id)).toMatchObject({
@@ -818,7 +826,7 @@ process.stdin.on("data", (chunk) => {
       expect(result.error.partialObservation).toMatchObject({
         predicate_type: "rea.debugger.console-observation",
         parameters: { command: "shell sleep 600" },
-        raw_result: {
+        normalized_result: {
           command: "shell sleep 600",
           records: [
             '~"partial before cancellation',
@@ -827,6 +835,7 @@ process.stdin.on("data", (chunk) => {
           ],
           completion_status: "unknown",
         },
+        raw_result: null,
       });
     }
     expect(manager.status(started.value.session_id)?.state).toBe("closed");
@@ -884,7 +893,9 @@ setTimeout(() => process.exit(0), 500);
     const closed = await manager.close(started.value.session_id);
 
     expect(closed.ok).toBe(false);
-    await expect(readFile(detachPath, "utf8")).rejects.toThrow();
+    await expect(readFile(detachPath, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   },
 );
 
@@ -1007,7 +1018,9 @@ setInterval(() => {}, 1000);
         expect(closed.error.cleanupIncomplete).toBe(true);
       }
       expect(manager.status(sessionId)?.state).toBe("closed");
-      await expect(manager.closeAll()).rejects.toThrow();
+      await expect(manager.closeAll()).rejects.toMatchObject({
+        errors: [expect.objectContaining({ code: "stop-failed" })],
+      });
       expect(manager.status(sessionId)?.state).toBe("closed");
     } finally {
       if (ownedLaunch !== undefined) {
@@ -1124,11 +1137,7 @@ process.stdin.on("data", (chunk) => {
           ],
           completion_status: "unknown",
         },
-        raw_result: {
-          command: "second command",
-          records: expect.not.arrayContaining(["~first-command-only"]),
-          completion_status: "unknown",
-        },
+        raw_result: null,
         limitations: expect.arrayContaining([
           expect.stringContaining(
             "only records retained for the active command",

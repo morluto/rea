@@ -2,7 +2,22 @@ import type { z } from "zod";
 
 import { recordedControlSchemas } from "../domain/analysisSettingDefinitions.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import {
+  MCP_TARGET_FAILURE_SPELLING,
+  renderTargetFailureRecovery,
+  TARGET_FAILURE_KINDS,
+  type TargetFailureKind,
+  type TargetFailureRecoveryFacts,
+  type TargetFailureSpelling,
+} from "../domain/targetFailure.js";
+import {
+  MCP_INPUT_SCHEMA_SPELLING,
+  renderInputSchemaRemediation,
+  type InputSchemaRemediationSpelling,
+} from "../domain/analysisErrorPresentation.js";
+import type { AnalysisRefusalSpelling } from "../domain/analysisRefusalSpelling.js";
 import type { Result } from "../domain/result.js";
+import { isRecord } from "../kernel/isRecord.js";
 import {
   cliCommandForOperation,
   type CliCommandEntry,
@@ -30,15 +45,21 @@ export interface CliCommandOutputProjectionContext {
   readonly recordedCommands?: Readonly<Record<string, string>> | undefined;
 }
 
+const projectedCommand = (
+  context: CliCommandOutputProjectionContext,
+  operation: string,
+): string | undefined =>
+  cliCommandForOperation(
+    operation,
+    context.commands,
+    context.cliName ?? "rea",
+    context.recordedCommands,
+  );
+
 /** Flatten a finalized outcome only when returning the command's JSON output. */
 export const projectCliAnalysisResult = <Value>(
   result: Result<Value, JsonValue>,
 ): Value | JsonValue => (result.ok ? result.value : result.error);
-
-export const isObject = (
-  value: JsonValue | undefined,
-): value is Record<string, JsonValue> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
 
 const orderedOperations = (
   operations: readonly CliCommandOperation[],
@@ -52,6 +73,26 @@ const orderedOperations = (
     ...matching,
     ...operations.filter(({ name }) => name !== errorOperation),
   ];
+};
+
+const withProjectedErrorDetails = (
+  error: Record<string, JsonValue>,
+  fields: Record<string, JsonValue | undefined>,
+  remediation: Record<string, JsonValue> | undefined,
+  details?: Record<string, JsonValue>,
+): Record<string, JsonValue> => {
+  let patch: Record<string, JsonValue> | undefined;
+  for (const [name, value] of Object.entries(fields))
+    if (value !== undefined) (patch ??= {})[name] = value;
+  if (patch === undefined && remediation === undefined) return error;
+  return {
+    ...error,
+    ...(remediation === undefined ? {} : { remediation }),
+    details: {
+      ...(details ?? (error.details as Record<string, JsonValue>)),
+      ...patch,
+    },
+  };
 };
 
 /**
@@ -70,9 +111,9 @@ export const projectCliInputFields = <Output>(
 ): Output => {
   const error = output as JsonValue;
   if (
-    !isObject(error) ||
+    !isRecord(error) ||
     typeof error.code !== "string" ||
-    !isObject(error.details)
+    !isRecord(error.details)
   )
     return output;
   const operations =
@@ -80,25 +121,19 @@ export const projectCliInputFields = <Output>(
       ? [{ name: binding.operation, flags: binding.flags }]
       : orderedOperations(binding.operations, error.details.operation);
   const issues = renamedIssues(error, error.details, binding);
+  const remediation = cliConflictRemediation(error, error.details, binding);
+  const inputs = renamedTargetInputs(error.details, binding);
   const limit = flaggedLimit(error.details.limit, operations);
   const relatedFlags =
     binding.operations === undefined &&
     error.details.operation !== binding.operation
       ? undefined
       : relatedCliFlagsFromOperations(error.details, operations);
-  if (issues === undefined && limit === undefined && relatedFlags === undefined)
-    return output;
-  return {
-    ...error,
-    details: {
-      ...error.details,
-      ...(issues === undefined ? {} : { issues }),
-      ...(limit === undefined ? {} : { limit }),
-      ...(relatedFlags === undefined
-        ? {}
-        : { related_cli_flags: relatedFlags }),
-    },
-  } as Output;
+  return withProjectedErrorDetails(
+    error,
+    { issues, inputs, limit, related_cli_flags: relatedFlags },
+    remediation,
+  ) as Output;
 };
 
 /**
@@ -112,13 +147,13 @@ export const projectCliCommandOutput = <Output>(
   context: CliCommandOutputProjectionContext,
 ): Output => {
   const candidate = output as JsonValue;
-  if (!isObject(candidate)) return output;
-  if (typeof candidate.code === "string" && isObject(candidate.details))
+  if (!isRecord(candidate)) return output;
+  if (typeof candidate.code === "string" && isRecord(candidate.details))
     return projectErrorRecord(candidate, context) as Output;
   if (
-    isObject(candidate.error) &&
+    isRecord(candidate.error) &&
     typeof candidate.error.code === "string" &&
-    isObject(candidate.error.details)
+    isRecord(candidate.error.details)
   ) {
     const nested = projectErrorRecord(candidate.error, context);
     return nested === candidate.error
@@ -133,10 +168,10 @@ const projectErrorRecord = (
   context: CliCommandOutputProjectionContext,
 ): Record<string, JsonValue> => {
   const { details } = error;
-  if (!isObject(details)) return error;
+  if (!isRecord(details)) return error;
   const operations = orderedOperations(context.operations, details.operation);
   const limit =
-    isObject(details.limit) && Object.hasOwn(details.limit, "cli_flag")
+    isRecord(details.limit) && Object.hasOwn(details.limit, "cli_flag")
       ? undefined
       : flaggedLimit(details.limit, operations);
   const relatedFlags = Object.hasOwn(details, "related_cli_flags")
@@ -149,29 +184,196 @@ const projectErrorRecord = (
     details.secondary_failures,
     context,
   );
+  const remediation =
+    cliTargetFailureRemediation(error, details, context) ??
+    cliInputSchemaRemediation(error, details, context);
+  return withProjectedErrorDetails(
+    error,
+    {
+      limit,
+      related_cli_flags: relatedFlags,
+      related_cli_commands: relatedCommands,
+      secondary_failures: secondaryFailures,
+    },
+    remediation,
+    details,
+  );
+};
+
+const stringList = (value: JsonValue | undefined): string[] =>
+  Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+
+const isTargetFailureKind = (
+  value: JsonValue | undefined,
+): value is TargetFailureKind =>
+  typeof value === "string" &&
+  (TARGET_FAILURE_KINDS as readonly string[]).includes(value);
+
+const targetInputFields = (details: Record<string, JsonValue>): string[] =>
+  Array.isArray(details.inputs)
+    ? details.inputs.flatMap((input) =>
+        isRecord(input) && typeof input.field === "string" ? [input.field] : [],
+      )
+    : [];
+
+/**
+ * Rewrite a conflict failure's recovery text with CLI input spellings before
+ * `renamedTargetInputs` replaces the source field names in `details.inputs`.
+ */
+const cliConflictRemediation = (
+  error: Record<string, JsonValue>,
+  details: Record<string, JsonValue>,
+  binding: CliInputFieldBinding,
+): Record<string, JsonValue> | undefined => {
+  const { remediation } = error;
   if (
-    limit === undefined &&
-    relatedFlags === undefined &&
-    relatedCommands === undefined &&
-    secondaryFailures === undefined
+    details.operation !== binding.operation ||
+    details.failure_kind !== "conflict" ||
+    typeof details.format !== "string" ||
+    !isRecord(remediation) ||
+    typeof remediation.action !== "string"
   )
-    return error;
-  return {
-    ...error,
-    details: {
-      ...details,
-      ...(limit === undefined ? {} : { limit }),
-      ...(relatedFlags === undefined
-        ? {}
-        : { related_cli_flags: relatedFlags }),
-      ...(relatedCommands === undefined
-        ? {}
-        : { related_cli_commands: relatedCommands }),
-      ...(secondaryFailures === undefined
-        ? {}
-        : { secondary_failures: secondaryFailures }),
+    return undefined;
+  const inputFields = targetInputFields(details);
+  if (inputFields.length === 0) return undefined;
+  const mcpFacts: TargetFailureRecoveryFacts = {
+    operation: binding.operation,
+    kind: "conflict",
+    format: details.format,
+    inputFields,
+  };
+  const mcp = renderTargetFailureRecovery(
+    mcpFacts,
+    MCP_TARGET_FAILURE_SPELLING,
+  );
+  if (!remediation.action.startsWith(mcp)) return undefined;
+  const cliInputFields = inputFields.map((field) => {
+    const flag = cliFlagFor(field, binding);
+    if (flag !== undefined) return flag;
+    return Object.hasOwn(binding.fields, field)
+      ? (binding.fields[field] ?? field)
+      : field;
+  });
+  const cli = renderTargetFailureRecovery(
+    { ...mcpFacts, inputFields: cliInputFields },
+    MCP_TARGET_FAILURE_SPELLING,
+  );
+  return cli === mcp
+    ? undefined
+    : {
+        ...remediation,
+        action: `${cli}${remediation.action.slice(mcp.length)}`,
+      };
+};
+
+/**
+ * A target failure's recovery in CLI spelling: the projection table renders
+ * the same facts with commands and options in place of MCP tool names. Only
+ * the table's own MCP text is replaced, so appended guidance survives.
+ */
+const cliTargetFailureRemediation = (
+  error: Record<string, JsonValue>,
+  details: Record<string, JsonValue>,
+  context: CliCommandOutputProjectionContext,
+): Record<string, JsonValue> | undefined => {
+  const { remediation, retry_class: retryClass } = error;
+  // `io` is the only kind whose table text depends on the retry class. A
+  // cleanup_incomplete error keeps the target recovery but its retry class
+  // is the cleanup's, so its `io` text is left as produced; the other kinds
+  // still rewrite when the action starts with that table text.
+  if (
+    !isRecord(remediation) ||
+    typeof remediation.action !== "string" ||
+    !isTargetFailureKind(details.failure_kind) ||
+    typeof details.format !== "string" ||
+    typeof details.operation !== "string" ||
+    (details.failure_kind === "io" &&
+      (error.code === "cleanup_incomplete" || typeof retryClass !== "string"))
+  )
+    return undefined;
+  const inputFields = targetInputFields(details);
+  const facts: TargetFailureRecoveryFacts = {
+    operation: details.operation,
+    kind: details.failure_kind,
+    format: details.format,
+    inputFields,
+    transient: retryClass === "same_call",
+    alternatives: {
+      operations: stringList(details.related_operations),
+      providers: stringList(details.related_providers),
     },
   };
+  const mcp = renderTargetFailureRecovery(facts, MCP_TARGET_FAILURE_SPELLING);
+  if (!remediation.action.startsWith(mcp)) return undefined;
+  const spelling: TargetFailureSpelling = {
+    operation: (operation) => projectedCommand(context, operation) ?? operation,
+    provider: (providerId) => `--provider ${providerId}`,
+  };
+  const operations = orderedOperations(context.operations, details.operation);
+  const cliInputFields = inputFields.map(
+    (field) => cliFlagForOperations(field, operations) ?? field,
+  );
+  const cliOperations = facts.alternatives?.operations?.filter(
+    (operation) => projectedCommand(context, operation) !== undefined,
+  );
+  const cliProviders = facts.alternatives?.providers;
+  const cliFacts: TargetFailureRecoveryFacts = {
+    ...facts,
+    inputFields: cliInputFields,
+    alternatives: {
+      ...(cliOperations === undefined ? {} : { operations: cliOperations }),
+      ...(cliProviders === undefined ? {} : { providers: cliProviders }),
+    },
+  };
+  const cli = renderTargetFailureRecovery(cliFacts, spelling);
+  return cli === mcp
+    ? undefined
+    : {
+        ...remediation,
+        action: `${cli}${remediation.action.slice(mcp.length)}`,
+      };
+};
+
+/**
+ * An input refusal's recovery in CLI spelling. Presentation renders the MCP
+ * sentence from the same facts; this replaces that rendering with the command
+ * and drops the catalog-refresh clause. A prefixed argument hint stays ahead
+ * of the sentence.
+ */
+const cliInputSchemaRemediation = (
+  error: Record<string, JsonValue>,
+  details: Record<string, JsonValue>,
+  context: CliCommandOutputProjectionContext,
+): Record<string, JsonValue> | undefined => {
+  const { remediation } = error;
+  if (
+    typeof details.operation !== "string" ||
+    !isRecord(remediation) ||
+    typeof remediation.action !== "string"
+  )
+    return undefined;
+  const operation = details.operation;
+  const mcp = renderInputSchemaRemediation(
+    operation,
+    MCP_INPUT_SCHEMA_SPELLING,
+  );
+  const index = remediation.action.indexOf(mcp);
+  if (index < 0) return undefined;
+  const command = projectedCommand(context, operation);
+  if (command === undefined) return undefined;
+  const spelling: InputSchemaRemediationSpelling = {
+    subject: () => command,
+    includeCatalogRefresh: false,
+  };
+  const cli = renderInputSchemaRemediation(operation, spelling);
+  return cli === mcp
+    ? undefined
+    : {
+        ...remediation,
+        action: `${remediation.action.slice(0, index)}${cli}${remediation.action.slice(index + mcp.length)}`,
+      };
 };
 
 const projectedSecondaryFailures = (
@@ -181,7 +383,7 @@ const projectedSecondaryFailures = (
   if (!Array.isArray(secondary) || secondary.length === 0) return undefined;
   let changed = false;
   const mapped = secondary.map((item) => {
-    if (!isObject(item) || typeof item.code !== "string") return item;
+    if (!isRecord(item) || typeof item.code !== "string") return item;
     const next = projectErrorRecord(item, context);
     if (next !== item) changed = true;
     return next;
@@ -213,16 +415,10 @@ const relatedCliCommands = (
   context: CliCommandOutputProjectionContext,
 ): Record<string, JsonValue> | undefined => {
   if (!Array.isArray(details.related_operations)) return undefined;
-  const cliName = context.cliName ?? "rea";
   const commands: Record<string, JsonValue> = {};
   for (const operation of details.related_operations) {
     if (typeof operation !== "string") continue;
-    const command = cliCommandForOperation(
-      operation,
-      context.commands,
-      cliName,
-      context.recordedCommands,
-    );
+    const command = projectedCommand(context, operation);
     if (command !== undefined) commands[operation] = command;
   }
   return Object.keys(commands).length === 0 ? undefined : commands;
@@ -246,7 +442,7 @@ const renamedIssues = (
     return undefined;
   let changed = false;
   const issues = details.issues.map((issue) => {
-    if (!isObject(issue) || !Array.isArray(issue.path)) return issue;
+    if (!isRecord(issue) || !Array.isArray(issue.path)) return issue;
     const field = issue.path[0];
     if (typeof field !== "string" || !Object.hasOwn(binding.fields, field))
       return issue;
@@ -261,12 +457,35 @@ const renamedIssues = (
 };
 
 /**
+ * A target conflict's inputs, each named by the request field that selected
+ * it, take this command's CLI spelling of that field.
+ */
+const renamedTargetInputs = (
+  details: Record<string, JsonValue>,
+  binding: CliInputFieldBinding,
+): JsonValue[] | undefined => {
+  if (details.operation !== binding.operation || !Array.isArray(details.inputs))
+    return undefined;
+  let changed = false;
+  const inputs = details.inputs.map((input) => {
+    if (!isRecord(input) || typeof input.field !== "string") return input;
+    const alias = Object.hasOwn(binding.fields, input.field)
+      ? binding.fields[input.field]
+      : undefined;
+    if (alias === undefined || alias === input.field) return input;
+    changed = true;
+    return { ...input, field: alias };
+  });
+  return changed ? inputs : undefined;
+};
+
+/**
  * The request parameter a limit names, when a caller selects it per call: a
  * parameter control, or a registered setting a request argument can also
  * select.
  */
 const limitParameter = (limit: JsonValue | undefined): string | undefined =>
-  isObject(limit) &&
+  isRecord(limit) &&
   typeof limit.parameter === "string" &&
   (limit.control_kind === "parameter" || typeof limit.setting === "string")
     ? limit.parameter
@@ -278,9 +497,9 @@ const limitParameter = (limit: JsonValue | undefined): string | undefined =>
  * parameter path names the flag: a flattened member option, else the option
  * of the whole field (such as `--producer-limits` JSON).
  */
-const cliFlagForFlags = (
+const cliFlagFor = (
   parameter: string,
-  flags: Readonly<Record<string, string>>,
+  { flags }: Pick<CliInputFieldBinding, "flags">,
 ): string | undefined => {
   const segments = parameter.split(".");
   for (let length = segments.length; length > 0; length -= 1) {
@@ -290,21 +509,42 @@ const cliFlagForFlags = (
   return undefined;
 };
 
-const cliFlagFor = (
-  parameter: string,
-  binding: Pick<CliInputFieldBinding, "flags">,
-): string | undefined => cliFlagForFlags(parameter, binding.flags);
-
 const cliFlagForOperations = (
   parameter: string,
   operations: readonly CliCommandOperation[],
 ): string | undefined => {
   for (const operation of operations) {
-    const flag = cliFlagForFlags(parameter, operation.flags);
+    const flag = cliFlagFor(parameter, operation);
     if (flag !== undefined) return flag;
   }
   return undefined;
 };
+
+/**
+ * How this command names a refusal's per-call control and next request: the
+ * option that sets the control, or the whole field's JSON option that carries
+ * a member, and the command that runs the operation. A CLI caller's runtime
+ * ends with the invocation, so a setting's route is its launch environment.
+ */
+export const cliRefusalSpelling = (
+  context: CliCommandOutputProjectionContext,
+): AnalysisRefusalSpelling => ({
+  callerLifetime: "invocation",
+  control: (parameter, operation) => {
+    const operations = orderedOperations(context.operations, operation);
+    const flag = cliFlagForOperations(parameter, operations);
+    if (flag === undefined) return parameter;
+    return operations.some(({ flags }) => flags[parameter] === flag)
+      ? flag
+      : `${parameter} (in ${flag})`;
+  },
+  call: (operation) => {
+    const command = projectedCommand(context, operation);
+    return command === undefined
+      ? `the next ${operation} call`
+      : `the next ${command} run`;
+  },
+});
 
 /** The reported per-call control with the flag that sets it. */
 const flaggedLimit = (
@@ -316,7 +556,7 @@ const flaggedLimit = (
     parameter === undefined
       ? undefined
       : cliFlagForOperations(parameter, operations);
-  return flag === undefined || !isObject(limit)
+  return flag === undefined || !isRecord(limit)
     ? undefined
     : { ...limit, cli_flag: flag };
 };
@@ -498,9 +738,9 @@ export const failurePartialObservation = (
   operation: string,
 ): Record<string, JsonValue> | undefined => {
   const failure = output as JsonValue;
-  if (!isObject(failure) || !isObject(failure.details)) return undefined;
+  if (!isRecord(failure) || !isRecord(failure.details)) return undefined;
   const partial = failure.details.partial_observation;
-  return isObject(partial) && partial.operation === operation
+  return isRecord(partial) && partial.operation === operation
     ? partial
     : undefined;
 };

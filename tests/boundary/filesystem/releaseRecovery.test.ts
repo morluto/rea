@@ -183,19 +183,43 @@ it.each(["duplicate", "running"])(
   },
 );
 
-it("refuses foreign runs, unrelated workflows and unpublished releases", () => {
-  const foreign = selection();
-  foreign.run.head_repository.full_name = "outside/rea";
-  expect(() => selectRecoveryRelease(foreign)).toThrow();
-  const unrelated = selection();
-  unrelated.run.path = ".github/workflows/ci.yml";
-  expect(() => selectRecoveryRelease(unrelated)).toThrow();
-  const draft = selection();
-  draft.release.draft = true;
-  expect(() => selectRecoveryRelease(draft)).toThrow();
-  const wrongTag = selection();
-  wrongTag.release.tag_name = "rea-agents-6.6.0";
-  expect(() => selectRecoveryRelease(wrongTag)).toThrow();
+it.each([
+  {
+    name: "a foreign run",
+    change: (input: ReturnType<typeof selection>) => {
+      input.run.head_repository.full_name = "outside/rea";
+    },
+    path: ["head_repository", "full_name"],
+  },
+  {
+    name: "an unrelated workflow",
+    change: (input: ReturnType<typeof selection>) => {
+      input.run.path = ".github/workflows/ci.yml";
+    },
+    path: ["path"],
+  },
+  {
+    name: "a draft release",
+    change: (input: ReturnType<typeof selection>) => {
+      input.release.draft = true;
+    },
+    path: ["draft"],
+  },
+  {
+    name: "another release tag",
+    change: (input: ReturnType<typeof selection>) => {
+      input.release.tag_name = "rea-agents-6.6.0";
+    },
+    path: ["tag_name"],
+  },
+])("refuses $name", ({ change, path }) => {
+  const input = selection();
+  change(input);
+  expect(() => selectRecoveryRelease(input)).toThrow(
+    expect.objectContaining({
+      issues: [expect.objectContaining({ code: "invalid_value", path })],
+    }),
+  );
 });
 
 it.each([1, 2])(
@@ -302,15 +326,26 @@ it("limits recovery to verification and dependent MCP publication from the relea
   expect(digest).toBeGreaterThanOrEqual(0);
   expect(rehearsal).toBeGreaterThan(digest);
   expect(canary).toBeGreaterThan(rehearsal);
+  expect(steps[canary]?.run).toBe(
+    'node scripts/verify-published-package.mjs "$RECOVERY_VERSION" --recovery',
+  );
   const publisher = workflow.jobs["publish-mcp"];
   const tag = workflow.jobs["tag-release"];
   expect(tag.needs).toBe("verify");
   expect(tag.if).toContain("github_published == 'false'");
-  expect(
-    tag.steps.some(({ uses }) =>
-      uses?.startsWith("googleapis/release-please-action@"),
-    ),
-  ).toBe(true);
+  const tagIndex = tag.steps.findIndex(({ uses }) =>
+    uses?.startsWith("googleapis/release-please-action@"),
+  );
+  const notesIndex = tag.steps.findIndex(({ run }) =>
+    run?.includes("release-notes.mjs publication"),
+  );
+  expect(notesIndex).toBeGreaterThanOrEqual(0);
+  expect(tagIndex).toBeGreaterThan(notesIndex);
+  expect(tag.steps[tagIndex]?.with?.["target-branch"]).toBe("main");
+  expect(tag.steps[notesIndex]?.run).toContain("--target-branch main");
+  expect(tag.steps[notesIndex]?.run).toContain(
+    '--source "$RELEASE_SOURCE" --pr "$RELEASE_PR"',
+  );
   expect(tag.steps.at(-1)?.run).toBe(
     "node scripts/ci/release-attempt.mjs verify-github",
   );

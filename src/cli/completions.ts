@@ -9,7 +9,7 @@ import {
   parseCliGlobalArguments,
   type CliGlobalArguments,
 } from "../cliBuiltinArguments.js";
-import { CLI_OUTPUT_FORMATS, readCliOutputArguments } from "../cliOutput.js";
+import { CLI_OUTPUT_FORMATS, readCliOutputArguments } from "./cliOutput.js";
 import {
   bashCompletionInput,
   completeWords,
@@ -21,7 +21,7 @@ import { cliCommands } from "./commandRegistry.js";
 import { COMPLETIONS_DESCRIPTION, MCP_GROUP_DESCRIPTION } from "./discovery.js";
 import { MCP_SUBCOMMANDS } from "./mcpBuiltinCommands.js";
 import type { CliInstance } from "./types.js";
-import { MCP_DOCTOR_ALIAS, MCP_DOCTOR_OPTIONS } from "../mcpDoctorOptions.js";
+import { MCP_DOCTOR_ALIAS, MCP_DOCTOR_OPTIONS } from "./mcpDoctorOptions.js";
 
 type ServeOptions = NonNullable<Parameters<CliInstance["serve"]>[1]>;
 const ROOT_FLAGS = new Set(["--mcp", "--update", "--version"]);
@@ -42,22 +42,19 @@ export const completionHelpNote = (
       ))
   )
     return undefined;
-  const values = new Set(global.outputValues.map(({ index }) => index));
-  const flags = global.arguments.filter((_, index) => !values.has(index));
+  const { flags } = global;
   if (
-    flags.some((word) =>
-      [
-        "--schema",
-        "--llms",
-        "--llms-full",
-        "--mcp",
-        "--update",
-        "--version",
-      ].includes(word),
-    )
+    [
+      "--schema",
+      "--llms",
+      "--llms-full",
+      "--mcp",
+      "--update",
+      "--version",
+    ].some((flag) => flags.has(flag))
   )
     return undefined;
-  if (rest.length > 0 && !flags.includes("--help") && !flags.includes("-h"))
+  if (rest.length > 0 && !flags.has("--help") && !flags.has("-h"))
     return undefined;
   return "Zsh: initialize completion with `autoload -Uz compinit; compinit` before evaluating the zsh hook. If your shell already runs compinit, place the hook after it.\n";
 };
@@ -205,17 +202,13 @@ export const createCliCompletions = (
     )
       return false;
     // Help, manifests and server controls precede a completion script.
-    const values = new Set(global.outputValues.map(({ index }) => index));
-    if (
-      global.arguments.some(
-        (token, index) =>
-          !values.has(index) &&
-          CLI_BUILTIN_FLAGS.has(token) &&
-          token !== "--schema" &&
-          !OUTPUT_SWITCHES.has(token),
+    for (const flag of global.flags)
+      if (
+        CLI_BUILTIN_FLAGS.has(flag) &&
+        flag !== "--schema" &&
+        !OUTPUT_SWITCHES.has(flag)
       )
-    )
-      return false;
+        return false;
     if (!readCliOutputArguments(global).validation.ok) return false;
     writer(options)(`${script(selected)}\n`);
     return true;

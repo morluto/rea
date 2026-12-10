@@ -13,6 +13,7 @@ import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { elfDependencyFixture } from "../../../src/native/elf/ElfDependencies.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
 
 const dependenciesContract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
@@ -112,13 +113,7 @@ cliTest(
       coverage: { examined: 1, total: 2, next_offset: null, exhausted: true },
     });
     const offline = await run({
-      arguments: [
-        "inspect-analysis-view",
-        JSON.stringify(request),
-        "--evidence-bundle",
-        bundle,
-        "--json",
-      ],
+      arguments: inspectViewBundleArgs(request, bundle),
     });
     expect(offline.exitCode, offline.stderr).toBe(0);
     expect(viewContract.outputSchema.parse(offline.json)).toEqual(page);
@@ -146,6 +141,26 @@ cliTest(
           version: { name: "GLIBC_2.34", file: "libc.so.6" },
         },
       ],
+    });
+    const prefixed = await call("inspect_analysis_view", {
+      ...request,
+      view: {
+        ...request.view,
+        collection: "imports",
+        names: undefined,
+        name_prefixes: ["pri"],
+        fields: ["name"],
+        offset: 0,
+        limit: 1,
+      },
+    });
+    expect(prefixed.isError, JSON.stringify(prefixed.content)).not.toBe(true);
+    expect(
+      viewContract.outputSchema.parse(prefixed.structuredContent)
+        .normalized_result,
+    ).toMatchObject({
+      items: [{ source_index: 0, name: "printf" }],
+      coverage: { examined: 1, total: 1 },
     });
     const { view_digest, ...content } = projectedView;
     expect(view_digest).toBe(digestCanonicalValue(content, "Analysis view"));

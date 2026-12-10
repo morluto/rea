@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { inspectModuleBoundaries } from "../../scripts/lib/module-boundaries.mjs";
 import { projectForTest } from "../../scripts/lib/test-projects.mjs";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { writeRepositoryOxlintConfiguration } from "../fixtures/oxlintConfiguration.js";
+import { lintRepositoryProject } from "../fixtures/oxlintConfiguration.js";
 
 describe("process capture implementation ownership", () => {
   it.each([
@@ -540,30 +540,13 @@ describe("test lane import boundaries", () => {
   ];
 
   it("checks the test-lane import matrix in one lint invocation", async () => {
-    const temporary = await createTestTempDirectory("rea-test-lane-");
-    const config = await writeRepositoryOxlintConfiguration(temporary);
-    for (const [file, dependency] of cases) {
-      await mkdir(dirname(join(temporary, file)), { recursive: true });
-      await writeFile(
-        join(temporary, file),
+    const result = await lintRepositoryProject(
+      "rea-test-lane-",
+      cases.map(([file, dependency]) => [
+        file,
         `import { value } from ${JSON.stringify(dependency)}; export { value };\n`,
-      );
-    }
-    const result = spawnSync(
-      process.execPath,
-      [
-        resolve("node_modules/oxlint/bin/oxlint"),
-        "-c",
-        config,
-        "--threads",
-        "1",
-        "--format",
-        "json",
-        ...cases.map(([file]) => file),
-      ],
-      { cwd: temporary, encoding: "utf8" },
+      ]),
     );
-    if (result.error !== undefined) throw result.error;
     expect(
       result.stdout.trimStart().startsWith("{"),
       `oxlint exited ${String(result.status)} (${String(result.signal)}): ${result.stdout}\n${result.stderr}`,

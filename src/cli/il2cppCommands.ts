@@ -9,7 +9,7 @@ import { err } from "../domain/result.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
-import { deliverWithService } from "./contractCommandRunners.js";
+import { deliverCompleteWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
 /**
@@ -83,6 +83,10 @@ export const registerIl2cppCommands = (
           description:
             "Also link generic method instances (Type<Args>$$Method<Args>) and include them in --ghidra-seeds; needs --binary",
         },
+        max_native_index_bytes: {
+          description:
+            "Estimated bytes for an ELF --binary's relocated-pointer index (default 1073741824); raise when linking stops at this allowance; needs --binary",
+        },
       },
       cliOptions: {
         ghidraSeeds: localPathStringSchema
@@ -105,12 +109,10 @@ export const registerIl2cppCommands = (
     },
     (input, context) => {
       const { ghidraSeeds, seedBase } = context.cliOptions;
-      // The CLI delivers the summary itself, so the service returns complete
-      // Evidence; the contract's own default would retain a summary instead.
-      return deliverWithService(
+      return deliverCompleteWithService(
         () => il2cppService(ghidraSeeds, seedBase),
         "il2cpp-metadata",
-      )({ ...input, detail: "complete" }, context);
+      )(input, context);
     },
   );
 };

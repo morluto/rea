@@ -10,7 +10,10 @@ import { Deadline } from "../domain/deadline.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import { isCanonicalBase64 } from "../domain/stringPatterns.js";
 import { StructuredContentMcpClient } from "../providers/StructuredContentMcpClient.js";
-import { validateMcpHttpResponse } from "../providers/Utf8McpResponse.js";
+import {
+  MCP_HTTP_MAX_MESSAGE_BYTES,
+  validateMcpHttpResponse,
+} from "../providers/Utf8McpResponse.js";
 import type { ComputerHelper } from "./AgentEnvComputerHelper.js";
 import type { ComputerRelease } from "../domain/desktop/computerRelease.js";
 import type {
@@ -309,9 +312,16 @@ const connectDriver = async (
     new StreamableHTTPClientTransport(new URL(mcpUrl), {
       requestInit: { redirect: "error" },
       fetch: async (input, init) =>
-        validateMcpHttpResponse(await fetch(input, init), () => {
-          void transport.close().catch(() => undefined);
-        }),
+        validateMcpHttpResponse(
+          await fetch(input, init),
+          () => {
+            void transport.close().catch(() => undefined);
+          },
+          {
+            label: "agentenv driver MCP",
+            maxMessageBytes: MCP_HTTP_MAX_MESSAGE_BYTES,
+          },
+        ),
     });
   await client.connect(transport, { timeout: REQUEST_TIMEOUT_MS, signal });
   return client;

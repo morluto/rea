@@ -5,7 +5,11 @@ import {
   type HopperRequestFailure,
 } from "./HopperDownload.js";
 import { HOPPER_LINUX_PRIMARY_FINGERPRINT } from "./HopperReleaseFeed.js";
-import type { LinuxPackageInstallFailure } from "./LinuxHopper.js";
+import {
+  unsupportedLinuxHopperSetupRemediation,
+  type LinuxDistribution,
+  type LinuxPackageInstallFailure,
+} from "./LinuxHopper.js";
 
 export type SetupFailureCode =
   | "unsupported_host"
@@ -78,6 +82,17 @@ const normalizePackageOutput = (output: string): string =>
     .replace(/\s+/gu, " ")
     .trim();
 
+export const setupInstallerDiagnostic = (
+  value: string | undefined,
+): string | undefined => {
+  if (value === undefined) return undefined;
+  const normalized = normalizePackageOutput(value);
+  if (normalized === "") return undefined;
+  return normalized.length <= 400
+    ? normalized
+    : `${normalized.slice(0, 397).trimEnd()}...`;
+};
+
 const packageOutputExcerpt = (
   failure: LinuxPackageInstallFailure,
   limit = 400,
@@ -125,12 +140,14 @@ export const setupInstallFailure = (
     readonly packageFailure?: LinuxPackageInstallFailure | undefined;
     readonly platform?: NodeJS.Platform;
     readonly download?: HopperRequestFailure | undefined;
+    readonly distribution?: LinuxDistribution | undefined;
   } = {},
 ): SetupHopperInstallFailure => {
   const failure = stageFailure(
     reason,
     context.packageFailure,
     context.platform ?? "darwin",
+    context.distribution,
   );
   return context.download === undefined
     ? failure
@@ -145,13 +162,17 @@ const stageFailure = (
   reason: HopperInstallFailureReason,
   packageFailure: LinuxPackageInstallFailure | undefined,
   platform: NodeJS.Platform,
+  distribution: LinuxDistribution | undefined,
 ): SetupHopperInstallFailure => {
   switch (reason) {
     case "unsupported_host":
       return {
         status: "failed",
         code: "unsupported_host",
-        remediation: "Use a supported host, then rerun rea setup.",
+        remediation:
+          platform === "linux"
+            ? unsupportedLinuxHopperSetupRemediation(distribution)
+            : "Use a supported host, then rerun rea setup.",
       };
     case "incompatible_host_version":
       return {

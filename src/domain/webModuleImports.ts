@@ -1,5 +1,7 @@
+import { lowerBoundNumber } from "../kernel/lowerBoundNumber.js";
+import { appendToMapList } from "./appendToMapList.js";
 import type { Node } from "@babel/types";
-import { readExactJavaScriptLiteral } from "./javascript/javascriptAstValues.js";
+import { stringValue } from "./javascript/javascriptAstValues.js";
 import { traverseJavaScriptAst } from "./javascript/javascriptSemanticTraversal.js";
 import {
   javaScriptSourceLoaderCondition,
@@ -52,14 +54,8 @@ const rangeContainsKeyword = (
   start: number,
   end: number,
 ): boolean => {
-  let lo = 0;
-  let hi = offsets.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (offsets[mid]! < start) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo < offsets.length && offsets[lo]! < end;
+  const index = lowerBoundNumber(offsets, start);
+  return index < offsets.length && offsets[index]! < end;
 };
 
 const addImportedReference = (
@@ -77,14 +73,10 @@ const addImportedReference = (
     expression.loc === undefined
   )
     return;
-  let specifier: string | null;
-  if (expression.type === "StringLiteral") {
-    specifier = expression.value;
-  } else {
-    const literal = readExactJavaScriptLiteral(expression);
-    specifier =
-      literal.found && typeof literal.value === "string" ? literal.value : null;
-  }
+  const specifier =
+    expression.type === "StringLiteral"
+      ? expression.value
+      : (stringValue(expression) ?? null);
   imports.push({
     kind,
     specifier,
@@ -181,6 +173,9 @@ const traverseModuleImports = (
         case "ImportExpression":
           record("dynamic-import", node.source);
           break;
+        default:
+          // Other AST nodes declare no module import.
+          break;
       }
     },
   });
@@ -235,19 +230,6 @@ interface CapturedModuleIndex {
   readonly responseByUrl: Map<string, number[]>;
 }
 
-const pushIndex = (
-  map: Map<string, number[]>,
-  key: string,
-  index: number,
-): void => {
-  let bucket = map.get(key);
-  if (bucket === undefined) {
-    bucket = [];
-    map.set(key, bucket);
-  }
-  bucket.push(index);
-};
-
 const buildCapturedModuleIndex = (
   scripts: readonly ExportedWebScript[],
 ): CapturedModuleIndex => {
@@ -255,9 +237,9 @@ const buildCapturedModuleIndex = (
   const responseByUrl = new Map<string, number[]>();
   for (let i = 0; i < scripts.length; i += 1) {
     const script = scripts[i]!;
-    pushIndex(byUrl, script.url, i);
+    appendToMapList(byUrl, script.url, i);
     if (script.source.kind === "scenario-response")
-      pushIndex(responseByUrl, script.url, i);
+      appendToMapList(responseByUrl, script.url, i);
   }
   return { byUrl, responseByUrl };
 };
@@ -297,6 +279,16 @@ const matchLinear = (
   return candidates;
 };
 
+const indexedCandidate = (
+  scripts: readonly ExportedWebScript[],
+  script_index: number,
+  match: CapturedModuleCandidate["match"],
+): CapturedModuleCandidate => ({
+  script_index,
+  match,
+  script: scripts[script_index]!,
+});
+
 const matchIndexed = (
   url: string,
   scripts: readonly ExportedWebScript[],
@@ -311,17 +303,13 @@ const matchIndexed = (
   }
   if (exactIndices === undefined && responseIndices === undefined) return [];
   if (responseIndices === undefined)
-    return exactIndices!.map((script_index) => ({
-      script_index,
-      match: "exact-reported-url",
-      script: scripts[script_index]!,
-    }));
+    return exactIndices!.map((script_index) =>
+      indexedCandidate(scripts, script_index, "exact-reported-url"),
+    );
   if (exactIndices === undefined)
-    return responseIndices.map((script_index) => ({
-      script_index,
-      match: "response-url-without-fragment",
-      script: scripts[script_index]!,
-    }));
+    return responseIndices.map((script_index) =>
+      indexedCandidate(scripts, script_index, "response-url-without-fragment"),
+    );
   const candidates: CapturedModuleCandidate[] = [];
   let ei = 0;
   let ri = 0;
@@ -329,36 +317,26 @@ const matchIndexed = (
     const eIdx = exactIndices[ei]!;
     const rIdx = responseIndices[ri]!;
     if (eIdx < rIdx) {
-      candidates.push({
-        script_index: eIdx,
-        match: "exact-reported-url",
-        script: scripts[eIdx]!,
-      });
+      candidates.push(indexedCandidate(scripts, eIdx, "exact-reported-url"));
       ei += 1;
     } else {
-      candidates.push({
-        script_index: rIdx,
-        match: "response-url-without-fragment",
-        script: scripts[rIdx]!,
-      });
+      candidates.push(
+        indexedCandidate(scripts, rIdx, "response-url-without-fragment"),
+      );
       ri += 1;
     }
   }
   while (ei < exactIndices.length) {
     const script_index = exactIndices[ei++]!;
-    candidates.push({
-      script_index,
-      match: "exact-reported-url",
-      script: scripts[script_index]!,
-    });
+    candidates.push(
+      indexedCandidate(scripts, script_index, "exact-reported-url"),
+    );
   }
   while (ri < responseIndices.length) {
     const script_index = responseIndices[ri++]!;
-    candidates.push({
-      script_index,
-      match: "response-url-without-fragment",
-      script: scripts[script_index]!,
-    });
+    candidates.push(
+      indexedCandidate(scripts, script_index, "response-url-without-fragment"),
+    );
   }
   return candidates;
 };
@@ -379,10 +357,3 @@ export const createCapturedModuleMatcher = (
     return matchIndexed(url, scripts, index);
   };
 };
-
-/** Match reported URLs without collapsing query or module fragment identity. */
-export const matchCapturedModules = (
-  url: string,
-  scripts: readonly ExportedWebScript[],
-): CapturedModuleCandidate[] =>
-  scripts.length === 0 ? [] : matchLinear(url, scripts);

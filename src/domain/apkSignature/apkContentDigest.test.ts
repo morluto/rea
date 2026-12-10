@@ -1,33 +1,18 @@
-import { createHash } from "node:crypto";
+import {
+  u16,
+  u32,
+  u64,
+} from "../../../tests/fixtures/apkSignature/integers.js";
+import { nodeSha2Hash } from "../../kernel/nodeSha2Hash.js";
 
 import { describe, expect, it } from "vitest";
 
 import {
   computeApkContentDigest,
   computeApkContentDigestStreaming,
-  type HashFactory,
 } from "./apkContentDigest.js";
 import { parseZipTailFromReader } from "./apkSigningBlock.js";
-import { apkFixtureReader } from "../../../tests/fixtures/apkSignature/randomAccess.js";
-
-const nodeHash: HashFactory = (algorithm) => {
-  const hash = createHash(algorithm);
-  return {
-    update: (data) => {
-      hash.update(data);
-    },
-    digest: () => new Uint8Array(hash.digest()),
-  };
-};
-
-const u16 = (v: number): number[] => [v & 0xff, (v >> 8) & 0xff];
-const u32 = (v: number): number[] => [
-  v & 0xff,
-  (v >> 8) & 0xff,
-  (v >> 16) & 0xff,
-  (v >>> 24) & 0xff,
-];
-const u64 = (v: number): number[] => [...u32(v), ...u32(0)];
+import { bufferByteSource } from "../byteSource.js";
 
 const eocd = (cdSize: number, cdOffset: number): number[] => [
   ...u32(0x06054b50),
@@ -84,12 +69,12 @@ const digestOf = async (
   blockStart: number,
   algorithm: "sha256" | "sha512" = "sha256",
 ): Promise<Uint8Array | null> => {
-  const tail = await parseZipTailFromReader(apkFixtureReader(bytes));
+  const tail = await parseZipTailFromReader(bufferByteSource(bytes, 4));
   if (!tail.ok) throw new Error("bad fixture");
   return computeApkContentDigest(
     bytes,
     { tail: tail.value.tail, blockStart, algorithm },
-    nodeHash,
+    nodeSha2Hash,
   );
 };
 
@@ -141,21 +126,21 @@ describe("computeApkContentDigest", () => {
 
   it("reports not-computed for a layout with a gap before the EOCD", async () => {
     const bytes = withBlock();
-    const tail = await parseZipTailFromReader(apkFixtureReader(bytes));
+    const tail = await parseZipTailFromReader(bufferByteSource(bytes, 4));
     if (!tail.ok) throw new Error("bad fixture");
     const gapped = { ...tail.value.tail, centralDirectorySize: 3 }; // CD no longer abuts EOCD
     expect(
       computeApkContentDigest(
         bytes,
         { tail: gapped, blockStart: ENTRIES.length, algorithm: "sha256" },
-        nodeHash,
+        nodeSha2Hash,
       ),
     ).toBeNull();
   });
 
   it("matches computeApkContentDigestStreaming across multiple 1 MiB chunks without buffering the file", async () => {
     const bytes = withBlock();
-    const tail = await parseZipTailFromReader(apkFixtureReader(bytes));
+    const tail = await parseZipTailFromReader(bufferByteSource(bytes, 4));
     if (!tail.ok) throw new Error("bad fixture");
     for (const algorithm of ["sha256", "sha512"] as const) {
       let maxReadLength = 0;
@@ -168,7 +153,7 @@ describe("computeApkContentDigest", () => {
           },
         },
         { tail: tail.value.tail, blockStart: ENTRIES.length, algorithm },
-        nodeHash,
+        nodeSha2Hash,
       );
       expect(streamed).toEqual(
         await digestOf(bytes, ENTRIES.length, algorithm),

@@ -1,6 +1,6 @@
+import { writeDatabaseFixture } from "../fixtures/sqlite/writeDatabase.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 
 import { expect } from "vitest";
 
@@ -125,14 +125,10 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-json-lines-sqlite-");
     const path = join(root, "config.sqlite");
-    const database = new DatabaseSync(path);
-    try {
-      database.exec(
-        "CREATE TABLE configInts(name TEXT PRIMARY KEY, value INTEGER); INSERT INTO configInts VALUES ('a', 1), ('b', 2);",
-      );
-    } finally {
-      database.close();
-    }
+    writeDatabaseFixture(
+      path,
+      "CREATE TABLE configInts(name TEXT PRIMARY KEY, value INTEGER); INSERT INTO configInts VALUES ('a', 1), ('b', 2);",
+    );
     const table = ["--table", "configInts", "--row-limit", "3"];
     const json = await cli.run({
       arguments: ["inspect-sqlite-database", path, ...table, "--json"],
@@ -217,7 +213,11 @@ for (const full of [false, true]) {
                   }),
                 ],
               }
-            : { code: "UNKNOWN", message: "Unknown flag: --zzz-bogus" };
+            : {
+                code: "PARSE_ERROR",
+                message: "Unknown flag: --zzz-bogus",
+                retryable: false,
+              };
         expect(JSON.parse(invalid.stdout)).toMatchObject({
           $rea: "jsonl/v1",
           type: "error",

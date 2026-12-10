@@ -591,7 +591,9 @@ describe("native Mach-O slice selection", () => {
       layoutFor(Buffer.from(mismatched), "arm64", fatSliceRange(mismatched, 0)),
     ).toThrow(/disagrees/u);
 
-    const unaligned = original.slice();
+    // One spare byte keeps the shifted slice inside the file.
+    const unaligned = new Uint8Array(original.length + 1);
+    unaligned.set(original);
     new DataView(unaligned.buffer).setUint32(16, 4097, false);
     expect(() =>
       layoutFor(Buffer.from(unaligned), "arm64", fatSliceRange(unaligned, 0)),
@@ -897,8 +899,11 @@ describe("native Mach-O fixup load command boundaries", () => {
           bytes.length,
         ),
       ).toMatchObject({
-        status: "malformed",
-        reason: expect.stringContaining("not UTF-8"),
+        status: "failed",
+        failure: expect.objectContaining({
+          kind: "malformed",
+          detail: expect.stringContaining("not UTF-8"),
+        }),
       });
     },
   );
@@ -922,8 +927,9 @@ it.each([0, 129])(
         ? {
             ok: false,
             error: {
-              kind: "malformed",
+              kind: "target",
               message: "FAT header declares no architectures",
+              failure: { kind: "malformed", format: "macho" },
             },
           }
         : { ok: true, value: { fileOffset: 0, selection: null } },

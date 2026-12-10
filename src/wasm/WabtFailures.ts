@@ -1,4 +1,8 @@
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
+import {
+  ASK_BEFORE_INSTALLING,
+  EXTERNAL_TOOL_ABOUT,
+} from "../domain/toolSetupRemediation.js";
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import {
   ArtifactReaderFailure,
@@ -28,12 +32,13 @@ import { WabtAdmissionError } from "./WabtAdmissionError.js";
 import type { AnalysisControlLimit } from "../domain/analysisSettings.js";
 import {
   DEFAULT_WASM_COMMAND_TIMEOUT_MS,
+  WABT_ACCEPTED_RANGE,
   WABT_VERSION,
   WASM_RESOURCE_DEFAULTS,
   WASM_RESOURCE_MAXIMUMS,
   type WasmResourceLimits,
 } from "../domain/wasm/wasmArtifact.js";
-import { WABT_ACCEPTED_RANGE, WABT_PROVIDER_IDENTITY } from "./WabtRelease.js";
+import { WABT_PROVIDER_IDENTITY } from "./WabtRelease.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 const OUTPUT_LIMIT_EXCERPT_BYTES = 4096;
 const OPERATION = "inspect_wasm_artifact";
@@ -112,7 +117,11 @@ export const wabtConfigurationRecoveryAction = (cause?: unknown): string => {
         : code === "ENOENT"
           ? "The reported configured tool is missing. "
           : "";
-  return `${action}Set absolute REA_WABT_BIN_DIRECTORY to a directory that contains wasm-validate, wasm-objdump and wasm2wat from one WABT installation; each --version must report ${WABT_ACCEPTED_RANGE} on stdout with empty stderr. Releases in that range other than ${WABT_VERSION} are admitted and reported as the observed banner. Correct the reported tool path, access or release before retrying, not the WASM input. Set this in the shell for the next CLI call, or in the MCP server launch environment and restart that server; a shell export does not update a running MCP server. Do not repeat the unchanged call or install tools implicitly.`;
+  const about =
+    code === undefined || code === "ENOENT"
+      ? `${EXTERNAL_TOOL_ABOUT.wabt} ${ASK_BEFORE_INSTALLING} `
+      : "";
+  return `${about}${action}Set absolute REA_WABT_BIN_DIRECTORY to a directory that contains wasm-validate, wasm-objdump and wasm2wat from one WABT installation; each --version must report ${WABT_ACCEPTED_RANGE} on stdout with empty stderr. Releases in that range other than ${WABT_VERSION} are admitted and reported as the observed banner. Correct the reported tool path, access or release before retrying, not the WASM input. Set this in the shell for the next CLI call, or in the MCP server launch environment and restart that server; a shell export does not update a running MCP server. Do not repeat the unchanged call or install tools implicitly.`;
 };
 /** The configured WABT installation cannot run this call. */
 const wabtUnavailable = (

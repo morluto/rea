@@ -6,7 +6,7 @@ import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisInputError,
-  AnalysisUnsupportedTargetError,
+  unsupportedTarget,
 } from "../../domain/analysisErrorCore.js";
 import {
   describeElectronFuseFindings,
@@ -33,6 +33,16 @@ import { ReleaseExposureService } from "./ReleaseExposureService.js";
 import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
 const SHA = "ab".repeat(32);
+
+const directoryTarget = (
+  selectedPath: string,
+  kind: "directory" | "app",
+): ReleaseExposureScan["target"] => ({
+  selected_path: selectedPath,
+  kind,
+  format: "directory",
+  sha256: null,
+});
 
 const scan = (
   overrides: Partial<ReleaseExposureScan> = {},
@@ -99,9 +109,10 @@ const owners = (
   const electronFuses = {
     inspect: vi.fn<OwnerInspect>(async () =>
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_electron_fuses",
           "/work/app",
+          "fixture",
           "unsupported",
         ),
       ),
@@ -111,9 +122,10 @@ const owners = (
   const goBinaries = {
     inspect: vi.fn<OwnerInspect>(async () =>
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_go_binary",
           "/work/app",
+          "fixture",
           "unsupported",
         ),
       ),
@@ -123,9 +135,10 @@ const owners = (
   const rustBinaries = {
     inspect: vi.fn<OwnerInspect>(async () =>
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_rust_binary",
           "/work/app",
+          "fixture",
           "unsupported",
         ),
       ),
@@ -157,12 +170,7 @@ describe("ReleaseExposureService", () => {
   it("keeps one owner failure on that check", async () => {
     const { service, desktop, goBinaries, rustBinaries } = owners(
       scan({
-        target: {
-          selected_path: "/work/tree",
-          kind: "directory",
-          format: "directory",
-          sha256: null,
-        },
+        target: directoryTarget("/work/tree", "directory"),
         subject: { path: "/work/tree", sha256: SHA, format: "directory" },
         native_images: [{ path: "/work/tree/app", format: "elf" }],
       }),
@@ -172,9 +180,10 @@ describe("ReleaseExposureService", () => {
     );
     goBinaries.inspect.mockResolvedValue(
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_go_binary",
           "/work/tree/app",
+          "fixture",
           "not a Go binary",
         ),
       ),
@@ -190,10 +199,12 @@ describe("ReleaseExposureService", () => {
         status: string;
         observation: { samples: string[] };
       }[];
+      coverage: { inapplicable_checks: string[] };
     };
+    expect(report.coverage.inapplicable_checks).toContain("go.build_paths");
     expect(
-      report.checks.find((check) => check.id === "go.build_paths")?.status,
-    ).toBe("not_applicable");
+      report.checks.find((check) => check.id === "go.build_paths"),
+    ).toBeUndefined();
     expect(
       report.checks.find((check) => check.id === "rust.dependency_metadata")
         ?.status,
@@ -519,12 +530,7 @@ describe("ReleaseExposureService unfinished owner cleanup", () => {
   it("returns a desktop failure with the partial audit", async () => {
     const { service, desktop, goBinaries } = owners(
       scan({
-        target: {
-          selected_path: "/work/app",
-          kind: "directory",
-          format: "directory",
-          sha256: null,
-        },
+        target: directoryTarget("/work/app", "directory"),
         subject: { path: "/work/app", sha256: SHA, format: "directory" },
         native_images: [{ path: "/work/app/app", format: "elf" }],
       }),
@@ -666,9 +672,10 @@ describe("ReleaseExposureService fuse image identity", () => {
       (input as { path: string }).path === "/work/app"
         ? ok(evidence(fuseReport([slice(0)])))
         : err(
-            new AnalysisUnsupportedTargetError(
+            unsupportedTarget(
               "inspect_electron_fuses",
               "/work/helper",
+              "fixture",
               "unsupported",
             ),
           ),
@@ -685,12 +692,7 @@ describe("ReleaseExposureService fuse image identity", () => {
   it("accepts an app bundle's fuse read when its file is an inventoried image", async () => {
     const framework = "/work/App.app/framework";
     const bundle = scan({
-      target: {
-        selected_path: "/work/App.app",
-        kind: "app",
-        format: "directory",
-        sha256: null,
-      },
+      target: directoryTarget("/work/App.app", "app"),
       fuse_candidates: [{ path: "/work/App.app", role: "app-bundle" }],
     });
     const status = async (sha256: string) => {
@@ -723,9 +725,13 @@ describe("ReleaseExposureService fuse slice coverage", () => {
     electronFuses.inspect.mockResolvedValue(ok(evidence(fuseReport(slices))));
     const result = await service.inspect({ path: "/work/app" });
     if (!result.ok) throw result.error;
-    return releaseExposureReportSchema
-      .parse(result.value.normalized_result)
-      .checks.find((item) => item.id === "electron.run_as_node")?.status;
+    const report = releaseExposureReportSchema.parse(
+      result.value.normalized_result,
+    );
+    return report.coverage.inapplicable_checks.includes("electron.run_as_node")
+      ? "inapplicable"
+      : report.checks.find((item) => item.id === "electron.run_as_node")
+          ?.status;
   };
 
   it("needs every slice to decide before a check is not observed", async () => {
@@ -749,7 +755,7 @@ describe("ReleaseExposureService fuse slice coverage", () => {
   });
 
   it("leaves a file with no sentinel without fuse implications", async () => {
-    expect(await status([slice(0, { sentinels: 0 })])).toBe("not_applicable");
+    expect(await status([slice(0, { sentinels: 0 })])).toBe("inapplicable");
   });
 });
 
@@ -757,12 +763,7 @@ describe("ReleaseExposureService fuse implications", () => {
   it("reads fuse implications from the owner report", async () => {
     const { service, electronFuses } = owners(
       scan({
-        target: {
-          selected_path: "/work/App.app",
-          kind: "app",
-          format: "directory",
-          sha256: null,
-        },
+        target: directoryTarget("/work/App.app", "app"),
         fuse_candidates: [{ path: "/work/App.app", role: "app-bundle" }],
       }),
     );
@@ -834,12 +835,7 @@ describe("ReleaseExposureService fuse sampling", () => {
     const { service, desktop, electronFuses, goBinaries, rustBinaries } =
       owners(
         scan({
-          target: {
-            selected_path: "/work/app",
-            kind: "directory",
-            format: "directory",
-            sha256: null,
-          },
+          target: directoryTarget("/work/app", "directory"),
           subject: { path: "/work/app", sha256: SHA, format: "directory" },
           native_images: images,
           fuse_candidates: images.map((image) => ({
@@ -851,9 +847,10 @@ describe("ReleaseExposureService fuse sampling", () => {
     desktop.inspect.mockResolvedValue(ok(evidence(electronDesktopReport())));
     const unsupported = (operation: string) =>
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           operation,
           "/work/app/MyApp.exe",
+          "fixture",
           "unsupported",
         ),
       );
@@ -881,12 +878,7 @@ describe("ReleaseExposureService fuse sampling", () => {
   it("keeps fuse checks unknown when a truncated desktop scan finds no Electron candidate", async () => {
     const { service, desktop } = owners(
       scan({
-        target: {
-          selected_path: "/work/app",
-          kind: "directory",
-          format: "directory",
-          sha256: null,
-        },
+        target: directoryTarget("/work/app", "directory"),
         subject: { path: "/work/app", sha256: SHA, format: "directory" },
       }),
     );
@@ -921,12 +913,7 @@ describe("ReleaseExposureService fuse sampling", () => {
 const directoryScan = (paths: readonly string[]) => {
   const images = paths.map((path) => ({ path, format: "elf" as const }));
   return scan({
-    target: {
-      selected_path: "/work/app",
-      kind: "directory",
-      format: "directory",
-      sha256: null,
-    },
+    target: directoryTarget("/work/app", "directory"),
     subject: { path: "/work/app", sha256: SHA, format: "directory" },
     native_images: images,
     fuse_candidates: images.map((image) => ({
@@ -942,9 +929,12 @@ const runAsNode = async (
 ) => {
   const result = await service.inspect({ path });
   if (!result.ok) throw result.error;
-  return releaseExposureReportSchema
-    .parse(result.value.normalized_result)
-    .checks.find((check) => check.id === "electron.run_as_node");
+  const report = releaseExposureReportSchema.parse(
+    result.value.normalized_result,
+  );
+  return report.coverage.inapplicable_checks.includes("electron.run_as_node")
+    ? { status: "inapplicable" as const }
+    : report.checks.find((check) => check.id === "electron.run_as_node");
 };
 
 describe("ReleaseExposureService packaged native images", () => {
@@ -1001,12 +991,20 @@ describe("ReleaseExposureService packaged native images", () => {
 });
 
 describe("ReleaseExposureService Electron discovery identity", () => {
-  it.each([
-    ["Windows", "C:\\ship\\App", "C:\\real\\App", "\\"],
-    ["POSIX", "/work/app", "/private/work/app", "/"],
-  ])(
-    "settles the named %s host under a canonical layout and a caller path with a trailing separator",
-    async (_, selected, canonical, separator) => {
+  it.each(
+    [
+      ["Windows", "C:\\ship\\App", "C:\\real\\App", "\\"],
+      ["POSIX", "/work/app", "/private/work/app", "/"],
+    ].flatMap(([platform, selected, canonical, separator]) =>
+      // An unpacked app folder, named by its manifest, is the same layout.
+      ["resources/app.asar", "resources/app/package.json"].map(
+        (basis) =>
+          [platform!, basis, selected!, canonical!, separator!] as const,
+      ),
+    ),
+  )(
+    "settles the named %s host of %s under a canonical layout and a caller path with a trailing separator",
+    async (_, basis, selected, canonical, separator) => {
       const path = `${selected}${separator}`;
       const host = `${path}App.exe`;
       const scanned = directoryScan([host, `${path}helper.exe`]);
@@ -1023,9 +1021,8 @@ describe("ReleaseExposureService Electron discovery identity", () => {
             files: [
               {
                 ...report.files[0],
-                local_path: [canonical, "resources", "app.asar"].join(
-                  separator,
-                ),
+                path: basis,
+                local_path: [canonical, ...basis.split("/")].join(separator),
               },
             ],
           }),
@@ -1048,6 +1045,40 @@ describe("ReleaseExposureService Electron discovery identity", () => {
       );
     },
   );
+
+  it("samples the host an unpacked resources/app layout names before its siblings", async () => {
+    const { service, desktop, electronFuses } = owners(
+      directoryScan([
+        "/work/app/one.exe",
+        "/work/app/two.exe",
+        "/work/app/three.exe",
+        "/work/app/four.exe",
+        "/work/app/App.exe",
+      ]),
+    );
+    const report = electronDesktopReport();
+    desktop.inspect.mockResolvedValue(
+      ok(
+        evidence({
+          ...report,
+          files: [
+            {
+              ...report.files[0],
+              path: "resources/app/package.json",
+              local_path: "/work/app/resources/app/package.json",
+            },
+          ],
+        }),
+      ),
+    );
+    electronFuses.inspect.mockResolvedValue(ok(evidence(fuseReport([]))));
+    await runAsNode(service);
+    expect(
+      electronFuses.inspect.mock.calls.map(
+        (call) => (call[0] as { path?: string }).path,
+      ),
+    ).toContain("/work/app/App.exe");
+  });
 
   it("keeps safe fuses unknown when discovery stopped after one layout", async () => {
     const { service, desktop, electronFuses } = owners(
@@ -1639,12 +1670,7 @@ describe("ReleaseExposureService nested app layouts", () => {
 });
 
 const appScan = scan({
-  target: {
-    selected_path: "/work/App.app",
-    kind: "app",
-    format: "directory",
-    sha256: null,
-  },
+  target: directoryTarget("/work/App.app", "app"),
   fuse_candidates: [{ path: "/work/App.app", role: "app-bundle" }],
 });
 
@@ -1714,7 +1740,9 @@ describe("ReleaseExposureService Electron applicability", () => {
       status: "unknown",
       observation: {
         samples: expect.arrayContaining([
-          expect.stringContaining("asar: false"),
+          expect.stringContaining(
+            "No resources/app.asar or resources/app Electron layout was found",
+          ),
         ]),
       },
     });
@@ -1725,7 +1753,7 @@ describe("ReleaseExposureService Electron applicability", () => {
       directoryScan(["/work/app/one", "/work/app/two"]),
     );
     electronFuses.inspect.mockResolvedValue(noSentinel);
-    expect((await runAsNode(service))?.status).toBe("not_applicable");
+    expect((await runAsNode(service))?.status).toBe("inapplicable");
   });
 
   it.each([
@@ -1775,14 +1803,17 @@ describe("ReleaseExposureService Electron applicability", () => {
       result.value.normalized_result,
     );
     expect(
-      report.checks
-        .filter(({ id }) => id.startsWith("electron."))
-        .map(({ status }) => status),
+      report.checks.filter(({ id }) => id.startsWith("electron.")),
+    ).toEqual([]);
+    expect(
+      report.coverage.inapplicable_checks.filter((id) =>
+        id.startsWith("electron."),
+      ),
     ).toEqual([
-      "not_applicable",
-      "not_applicable",
-      "not_applicable",
-      "not_applicable",
+      "electron.run_as_node",
+      "electron.asar_integrity",
+      "electron.only_load_from_asar",
+      "electron.node_cli_inspect",
     ]);
   });
 
@@ -1861,8 +1892,12 @@ describe("ReleaseExposureService app bundle with a sidecar", () => {
         : safeFramework,
     );
     const check = await runAsNode(service, "/work/App.app");
-    expect(check?.status).toBe("exposed");
-    expect(JSON.stringify(check?.locations)).toContain(SIDECAR);
+    expect(check).toMatchObject({
+      status: "exposed",
+      locations: expect.arrayContaining([
+        expect.objectContaining({ path: SIDECAR }),
+      ]),
+    });
     expect(readPaths(electronFuses.inspect)).toEqual([
       "/work/App.app",
       SIDECAR,
@@ -1874,9 +1909,10 @@ describe("ReleaseExposureService app bundle with a sidecar", () => {
     [
       "unsupported",
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_electron_fuses",
           "/work/App.app",
+          "fixture",
           "unsupported",
         ),
       ),
@@ -2261,6 +2297,7 @@ const nativeDesktopReport = () => ({
   candidates: [],
   components: [],
   next_probes: [],
+  deferred_probes: [],
   coverage: {
     status: "complete-within-scan",
     entries_examined: 1,
@@ -2393,9 +2430,10 @@ describe("ReleaseExposureService undecoded metadata", () => {
     ] as const)
       owner.inspect.mockResolvedValue(
         err(
-          new AnalysisUnsupportedTargetError(
+          unsupportedTarget(
             operation,
             "/work/app",
+            "fixture",
             "Compressed section",
             { undecodedContent },
           ),
@@ -2403,11 +2441,13 @@ describe("ReleaseExposureService undecoded metadata", () => {
       );
     const result = await service.inspect({ path: "/work/app" });
     if (!result.ok) throw result.error;
-    const { checks } = releaseExposureReportSchema.parse(
+    const { checks, coverage } = releaseExposureReportSchema.parse(
       result.value.normalized_result,
     );
-    return ["go.build_paths", "rust.dependency_metadata"].map(
-      (id) => checks.find((check) => check.id === id)?.status,
+    return (["go.build_paths", "rust.dependency_metadata"] as const).map((id) =>
+      coverage.inapplicable_checks.includes(id)
+        ? "inapplicable"
+        : checks.find((check) => check.id === id)?.status,
     );
   };
 
@@ -2416,7 +2456,7 @@ describe("ReleaseExposureService undecoded metadata", () => {
   });
 
   it("stays not applicable when the target itself is unsupported", async () => {
-    expect(await statuses(false)).toEqual(["not_applicable", "not_applicable"]);
+    expect(await statuses(false)).toEqual(["inapplicable", "inapplicable"]);
   });
 });
 

@@ -1,7 +1,7 @@
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { AppleIpsPort } from "../../ports/binaryDiagnostics/AppleIpsPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import {
   appleIpsSchema,
   appleIpsReportIntegerTextBytes,
@@ -9,7 +9,8 @@ import {
   type AppleIps,
 } from "../../domain/native/appleIps.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_apple_ips";
 
@@ -25,7 +26,7 @@ export class AppleIpsService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectAppleIpsInputSchema,
@@ -33,34 +34,16 @@ export class AppleIpsService {
         provider: this.provider,
         invalidOutputMessage:
           "Apple IPS provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
-          createEvidence(
-            {
-              path: value.artifact.path,
-              format: "file",
-              sha256: value.artifact.sha256,
-            },
+          observedFileEvidence(
+            value,
             identity,
-            {
-              operation: OPERATION,
-              parameters,
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations: [
-                { kind: "artifact-path", path: value.artifact.path },
-                ...(value.join === null ||
-                value.join.path === value.artifact.path
-                  ? []
-                  : [
-                      { kind: "artifact-path" as const, path: value.join.path },
-                    ]),
-              ],
-            },
+            OPERATION,
+            parameters,
+            value.join === null || value.join.path === value.artifact.path
+              ? []
+              : [{ kind: "artifact-path", path: value.join.path }],
           ),
       },
       rawInput,

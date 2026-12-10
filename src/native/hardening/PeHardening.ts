@@ -14,12 +14,22 @@ import {
 } from "../../domain/native/peLoadConfig.js";
 import {
   BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryResourceFailure,
 } from "../../domain/binaryContainer.js";
 import { peSubjectArchitecture } from "../../domain/peMachine.js";
+import { peImageBaseHex } from "../../domain/native/peAddressSpace.js";
 import type { PeDataDirectory } from "../../domain/peOptionalHeader.js";
-import { readPeImage } from "../../domain/native/peImage.js";
-import { parsePeLoadConfigFromImage } from "../pe/PeLoadConfigParser.js";
+import {
+  readPeImage,
+  readPeImageFromReader,
+  type PeImage,
+} from "../../domain/native/peImage.js";
+import { parsePeLoadConfigFromReader } from "../pe/PeLoadConfigParser.js";
+import {
+  readByteSourceSlice,
+  type ByteSource,
+} from "../../domain/byteSource.js";
 
 const IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA = 0x0020;
 const IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE = 0x0040;
@@ -29,10 +39,6 @@ const IMAGE_DLLCHARACTERISTICS_NO_SEH = 0x0400;
 const IMAGE_DLLCHARACTERISTICS_GUARD_CF = 0x4000;
 const CERTIFICATE_DIRECTORY = 4;
 const DEBUG_DIRECTORY = 6;
-
-function malformed(message: string): never {
-  throw new BinaryFormatFailure("malformed", message);
-}
 
 const row = (
   property: BinaryHardeningRow["property"],
@@ -60,7 +66,37 @@ export const readPeHardening = async (
   signal?: AbortSignal,
 ): Promise<BinaryHardeningImage> => {
   assertArtifactReadActive(signal);
-  const image = readPeImage(bytes);
+  return readPeHardeningCore(
+    (offset, length) =>
+      Promise.resolve(bytes.subarray(offset, offset + length)),
+    readPeImage(bytes),
+    artifact,
+    signal,
+  );
+};
+
+/** Same PE hardening read over a random-access handle without buffering the full image. */
+export const readPeHardeningFromHandle = async (
+  source: ByteSource,
+  artifact: PeLoadConfig["artifact"],
+  signal?: AbortSignal,
+): Promise<BinaryHardeningImage> => {
+  assertArtifactReadActive(signal);
+  const readBytes = readByteSourceSlice.bind(undefined, source);
+  const image = await readPeImageFromReader({
+    size: source.size,
+    prefix: source.prefix ?? Buffer.alloc(0),
+    readRange: source.readRange,
+  });
+  return readPeHardeningCore(readBytes, image, artifact, signal);
+};
+
+const readPeHardeningCore = async (
+  readBytes: (offset: number, length: number) => Promise<Buffer>,
+  image: PeImage,
+  artifact: PeLoadConfig["artifact"],
+  signal?: AbortSignal,
+): Promise<BinaryHardeningImage> => {
   const characteristics = image.dll_characteristics;
   const flagAt = image.dll_characteristics_file_offset;
   const bit = (
@@ -80,8 +116,8 @@ export const readPeHardening = async (
   let loadConfig: PeLoadConfig | undefined;
   let loadConfigFailure = "";
   try {
-    loadConfig = await parsePeLoadConfigFromImage(
-      bytes,
+    loadConfig = await parsePeLoadConfigFromReader(
+      readBytes,
       image,
       artifact,
       {
@@ -162,6 +198,7 @@ export const readPeHardening = async (
     bits: image.bits,
     byte_order: "little",
     machine: image.pe_machine,
+    image_base: peImageBaseHex(image.image_base),
     slice: null,
     rows,
   };

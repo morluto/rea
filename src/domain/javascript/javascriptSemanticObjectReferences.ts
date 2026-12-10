@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
 import { semanticKnownSymbolKey } from "./javascriptSemanticPropertyKeys.js";
 import {
@@ -5,6 +6,7 @@ import {
   type JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
 import {
+  isObjectPrototypeSetter,
   isRuntimeJavaScriptClassProperty,
   javaScriptExpressionWrapperTarget,
   semanticStaticPropertyKey,
@@ -366,11 +368,12 @@ const classPropertyReferences = (
 ): readonly JavaScriptSemanticObjectReference[] =>
   new ClassReferenceWalk(lookup, selection, state, context).run();
 
-const objectReceiverReference = (
+/** The binding whose initializer holds the receiver literal, if one owns it. */
+const objectReceiverOwner = (
   object: t.ObjectExpression,
   path: PropertyPath,
   state: JavaScriptSemanticAnalysisState,
-): readonly JavaScriptSemanticObjectReference[] => {
+): JavaScriptSemanticObjectReference | undefined => {
   // A literal's enclosing binding owns its slots. Returning the literal
   // itself would bypass invalidation of that binding's observed properties.
   let current: t.Node = object;
@@ -389,25 +392,21 @@ const objectReceiverReference = (
       parent.init === current &&
       t.isIdentifier(parent.id)
     )
-      return [
-        {
-          node: parent.id,
-          path: [...projection, ...path],
-          ownerInitializer: current,
-        },
-      ];
+      return {
+        node: parent.id,
+        path: [...projection, ...path],
+        ownerInitializer: current,
+      };
     if (
       t.isAssignmentExpression(parent, { operator: "=" }) &&
       parent.right === current &&
       t.isIdentifier(parent.left)
     )
-      return [
-        {
-          node: parent.left,
-          path: [...projection, ...path],
-          ownerInitializer: current,
-        },
-      ];
+      return {
+        node: parent.left,
+        path: [...projection, ...path],
+        ownerInitializer: current,
+      };
     if (t.isArrayExpression(parent)) {
       const slot = semanticArrayLiteralElementOwner(current, parent, state);
       if (slot === undefined) break;
@@ -427,7 +426,22 @@ const objectReceiverReference = (
     }
     break;
   }
-  return [{ node: object, path }];
+  return undefined;
+};
+
+// An unowned literal stands for itself. Deeper reads stay in the asking
+// query, or 'get a() { return this.a.b }' grows its path forever.
+const objectReceiverReferences = (
+  object: t.ObjectExpression,
+  path: PropertyPath,
+  query: SemanticGetterQuery,
+): readonly JavaScriptSemanticObjectReference[] => {
+  const owner = objectReceiverOwner(object, path, query.state);
+  if (owner !== undefined) return [owner];
+  // Its own slots cannot grow; callers resolve those by effect.
+  return path.length < 2
+    ? [{ node: object, path }]
+    : objectPropertyReferences(object, path, query);
 };
 
 // Getter return expressions use the receiver of the property read. Keep that
@@ -538,7 +552,7 @@ const expandGetterResult = (
     classReferences: (lookup, path, escapes) =>
       classPropertyReferences(lookup, path, state, { query, escapes }),
     objectReferences: (receiver, path) =>
-      objectReceiverReference(receiver, path, state),
+      objectReceiverReferences(receiver, path, query),
     privateReceiver: (receiver, owner, path, isStatic) =>
       privateReceiverProjection(receiver, owner, path, isStatic, state),
     bases: (node) => semanticClassCandidates(node, state),
@@ -546,18 +560,6 @@ const expandGetterResult = (
 };
 
 type ObjectLiteralMember = t.ObjectExpression["properties"][number];
-
-/** Only this colon-form definition selects an object literal's prototype. */
-const isObjectPrototypeSetter = (
-  property: ObjectLiteralMember,
-  name = t.isSpreadElement(property)
-    ? null
-    : semanticStaticPropertyKey(property.key, property.computed),
-): property is t.ObjectProperty =>
-  t.isObjectProperty(property) &&
-  !property.computed &&
-  !property.shorthand &&
-  name === "__proto__";
 
 /** Property positions grouped by whether an exact key can reach them. */
 interface ObjectPropertyIndex {
@@ -583,9 +585,7 @@ const objectPropertyIndex = (node: t.ObjectExpression): ObjectPropertyIndex => {
       keyIndependent.push(index);
       return;
     }
-    const positions = byName.get(name);
-    if (positions === undefined) byName.set(name, [index]);
-    else positions.push(index);
+    appendToMapList(byName, name, index);
   });
   const index = { keyIndependent, byName };
   propertyIndexes.set(node, index);
@@ -709,7 +709,11 @@ class ObjectReferenceWalk {
     property: t.ObjectMethod | t.ObjectProperty,
     name: string | null,
   ): boolean {
-    if (!isObjectPrototypeSetter(property, name)) return false;
+    if (
+      !t.isObjectProperty(property) ||
+      !isObjectPrototypeSetter(property, name)
+    )
+      return false;
     const selected = this.#key ?? null;
     if (this.accessor !== undefined && this.accessorLookup === "own")
       return true;
@@ -931,7 +935,8 @@ export const semanticNativePrototypeChain = (
   if (exact !== undefined && objectExpressionDefinedKeys(node).has(exact))
     return [];
   for (const property of node.properties) {
-    if (!isObjectPrototypeSetter(property)) continue;
+    if (!t.isObjectProperty(property) || !isObjectPrototypeSetter(property))
+      continue;
     const prototype = unwrapJavaScriptExpression(property.value).node;
     // Null removes the prototype. Objects select the explicitly retained
     // chain, while primitive values are ignored and unknowns may be primitive.

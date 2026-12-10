@@ -1,16 +1,13 @@
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
+import { renderedText } from "../../support/cli/renderedText.js";
 import { join } from "node:path";
-import { Writable } from "node:stream";
 import { expect, it } from "vitest";
 import { createMarkdownRenderer } from "vitepress";
-import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
+import { parseFragment } from "parse5";
 
-import {
-  parseCliOutputArguments,
-  renderCliDocument,
-} from "../../../src/cliOutput.js";
-import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
+import { renderCliDocument } from "../../../src/cli/cliOutput.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
@@ -29,16 +26,7 @@ it("keeps source keys literal in Markdown headings through CLI result output", a
   });
   const original = JSON.stringify(value);
   const args = ["facts", "--format", "md"];
-  const chunks: Buffer[] = [];
-  const output = createCliResultOutput(
-    parseCliOutputArguments(args),
-    new Writable({
-      write(chunk: Buffer, _encoding, callback) {
-        chunks.push(chunk);
-        callback();
-      },
-    }),
-  );
+  const { output, text } = captureResultOutput(args);
   if (output === undefined) throw new Error("Missing CLI result output owner");
   const cli = createCommandCli(output);
   registerCliCommand(cli, "facts", { run: () => value });
@@ -52,7 +40,7 @@ it("keeps source keys literal in Markdown headings through CLI result output", a
   expect(fallback).toBe("");
   expect(output.handled).toBe(true);
   expect(output.failed).toBe(false);
-  const markdown = Buffer.concat(chunks).toString("utf8");
+  const markdown = text();
   expect(markdown.match(/^## .+$/gmu)).toEqual([
     "## &lt;schema&gt;&amp;amp;",
     "## \\[link\\](target)",
@@ -81,18 +69,14 @@ it("retains nested facts in standalone Markdown table cells and mixed arrays", a
   const renderer = await createMarkdownRenderer(process.cwd(), {
     linkify: false,
   });
-  const text = (node: DefaultTreeAdapterTypes.Node): string =>
-    node.nodeName === "#text" && "value" in node
-      ? node.value
-      : "childNodes" in node
-        ? node.childNodes.map(text).join("")
-        : "";
-  const rendered = text(parseFragment(renderer.render(markdown)));
+  const rendered = renderedText(parseFragment(renderer.render(markdown)));
   expect(rendered).toContain('{"path":"alpha.txt"}');
   expect(rendered).toContain('[{"path":"sub/beta.txt"}]');
   const literal = "colon: :) ;-) x) #tag &#58;";
   const document = renderCliDocument({ [literal]: literal }, "md", false);
-  const renderedLiteral = text(parseFragment(renderer.render(document)));
+  const renderedLiteral = renderedText(
+    parseFragment(renderer.render(document)),
+  );
   expect(renderedLiteral.split(literal)).toHaveLength(3);
   expect(rendered).toContain("caller|value");
   expect(rendered).not.toContain("[object Object]");
@@ -101,7 +85,7 @@ it("retains nested facts in standalone Markdown table cells and mixed arrays", a
     "md",
     false,
   );
-  expect(text(parseFragment(renderer.render(mixed)))).toContain(
+  expect(renderedText(parseFragment(renderer.render(mixed)))).toContain(
     '{"path":"retained"}',
   );
   expect(JSON.parse(renderCliDocument(value, "json", false))).toEqual(value);

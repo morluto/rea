@@ -1,9 +1,14 @@
+import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+
+const [launcherCommand, ...launcherArgs] = currentClientRegistrationCommand({
+  entrypointPath: resolve("scripts/rea.mjs"),
+});
 
 cliTest(
   "registers Droid in its selected home and preserves peers and backups",
@@ -39,10 +44,19 @@ cliTest(
     const first = await run();
     expect(first.exitCode, first.stdout).toBe(0);
     const configured = await readFile(config, "utf8");
-    expect(JSON.parse(configured)).toMatchObject({
+    // Setup forwards the selected provider paths and nothing else.
+    expect(JSON.parse(configured)).toEqual({
       mcpServers: {
         peer: { command: "peer" },
-        rea: { args: expect.arrayContaining(["mcp"]) },
+        rea: {
+          command: launcherCommand,
+          args: launcherArgs,
+          env: {
+            HOPPER_LAUNCHER_PATH: join(home, "missing-hopper"),
+            GHIDRA_INSTALL_DIR: join(home, "missing-ghidra"),
+            JAVA_HOME: join(home, "missing-java"),
+          },
+        },
       },
     });
     expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);

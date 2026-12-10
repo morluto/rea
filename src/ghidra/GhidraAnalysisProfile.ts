@@ -8,16 +8,14 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
-import {
-  AnalysisUnsupportedTargetError,
-  cancelledBy,
-} from "../domain/analysisErrorCore.js";
+import { cancelledBy, unsupportedTarget } from "../domain/analysisErrorCore.js";
 import { resolveGhidraComImport } from "./GhidraComImport.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ghidraDisabledAnalyzerPreset } from "./GhidraDisabledAnalyzers.js";
+import type { GhidraAnalyzerOption } from "../config/ghidraAnalyzerOptions.js";
 import { ghidraProducerIdentity } from "./GhidraProducerIdentity.js";
 import type { GhidraInstallationInspection } from "./GhidraInstallation.js";
 import {
@@ -33,7 +31,12 @@ import {
   ghidraPowerPcLanguage,
   ghidraPowerPcProfileParameters,
 } from "./GhidraPowerPcProfile.js";
-import { ghidraRawBinaryLanguage } from "./GhidraRawBinaryLanguage.js";
+import {
+  GHIDRA_RAW_ENTRY_CONTEXT,
+  ghidraRawBinaryLanguage,
+  ghidraVariantProcessorLabels,
+} from "./GhidraRawBinaryLanguage.js";
+import { isLegacyRawLoad, rawLoadIdentity } from "../domain/rawBinary.js";
 import {
   GHIDRA_GAMECUBE_DOL_LANGUAGE,
   ghidraDolLanguage,
@@ -41,10 +44,8 @@ import {
   ghidraDolProfileParameters,
 } from "./GhidraDolProfile.js";
 
-import {
-  ghidraProcessorUnsupportedReason,
-  isGhidraPspTarget,
-} from "./GhidraPspProfile.js";
+import { ghidraProcessorUnsupportedReason } from "./GhidraProcessorAdmission.js";
+import { isGhidraPspTarget } from "./GhidraPspProfile.js";
 import { resolveGhidraPspExtension } from "./GhidraPspExtension.js";
 import {
   NATIVE_AOT_MAX_REPORT_BYTES,
@@ -131,7 +132,7 @@ export const resolveGhidraAnalysisProfile = async (
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
   languageOverride?: GhidraLanguageOverride,
-  disabledAnalyzers?: readonly string[],
+  analysis: GhidraAnalysisOverrides = {},
 ): Promise<Result<AnalysisProfileResolution, AnalysisError>> => {
   if (signal?.aborted === true)
     return Promise.resolve(err(cancelledBy("open_binary", signal)));
@@ -141,14 +142,15 @@ export const resolveGhidraAnalysisProfile = async (
     return Promise.resolve(
       err(new ProviderAdapterError(identity.id, "resolve_analysis_profile")),
     );
-  const mipsReason = ghidraProcessorUnsupportedReason(target);
-  if (mipsReason !== null)
+  const processorReason = ghidraProcessorUnsupportedReason(target);
+  if (processorReason !== null)
     return Promise.resolve(
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "resolve_analysis_profile",
           target.path,
-          mipsReason,
+          target.format,
+          processorReason,
         ),
       ),
     );
@@ -167,13 +169,7 @@ export const resolveGhidraAnalysisProfile = async (
   const provider = { ...identity, version: installation.providerVersion };
   const createProfile = (parameters: Readonly<Record<string, JsonValue>>) =>
     createGhidraProfile(provider, parameters, target);
-  const analyzerParameters =
-    disabledAnalyzers === undefined || disabledAnalyzers.length === 0
-      ? { analyzer_preset: "ghidra-default" }
-      : {
-          analyzer_preset: ghidraDisabledAnalyzerPreset(disabledAnalyzers),
-          analysis_options: { disabled_analyzers: [...disabledAnalyzers] },
-        };
+  const analyzerParameters = ghidraAnalyzerParameters(analysis);
   if (target.format === "gamecube-dol") {
     // The DOL admission owns the processor family; only a BE32 PowerPC variant may replace the stock language.
     const reason = ghidraDolLanguageUnsupportedReason(languageOverride);
@@ -216,7 +212,16 @@ export const resolveGhidraAnalysisProfile = async (
           ),
         ),
       );
-    const language = ghidraRawBinaryLanguage(target.architecture);
+    const { rawLoad } = target;
+    const language = ghidraRawBinaryLanguage(
+      target.architecture,
+      rawLoad.architectureVariant,
+    );
+    // A legacy-equivalent load commits exactly the parameters it always did.
+    const identity = rawLoadIdentity(rawLoad);
+    const processorLabels = ghidraVariantProcessorLabels(
+      rawLoad.architectureVariant,
+    );
     return Promise.resolve(
       ok({
         profile: createProfile({
@@ -225,7 +230,22 @@ export const resolveGhidraAnalysisProfile = async (
           language_id: language.languageId,
           compiler_spec_id: language.compilerSpecId,
           language_selection: "caller-supplied",
-          entry_point: target.entryPoint,
+          // A legacy load commits its entry, which is also its base; any other
+          // load commits raw_load, which holds both.
+          ...(identity === undefined
+            ? { entry_point: rawLoad.entryPoint }
+            : { raw_load: identity }),
+          // How Ghidra seeds the entry's instruction set; raw_load records only
+          // the mode.
+          ...(rawLoad.entryIsaMode === undefined
+            ? {}
+            : {
+                entry_context:
+                  GHIDRA_RAW_ENTRY_CONTEXT[rawLoad.entryIsaMode].commitment,
+              }),
+          ...(processorLabels === undefined
+            ? {}
+            : { processor_labels: processorLabels }),
           ...analyzerParameters,
         }),
       }),
@@ -408,6 +428,53 @@ export const ghidraProfilePinnedLanguage = (
     ? ghidraProfileLanguageOverride(parameters)
     : undefined;
 
+/** Caller-selected changes to Ghidra's default auto-analysis for a fresh import. */
+export interface GhidraAnalysisOverrides {
+  readonly disabledAnalyzers?: readonly string[];
+  readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
+}
+
+/** Commit every analysis override, so different overrides never share a profile. */
+const ghidraAnalyzerParameters = ({
+  disabledAnalyzers,
+  analyzerOptions,
+}: GhidraAnalysisOverrides): Readonly<Record<string, JsonValue>> => {
+  const disabled =
+    disabledAnalyzers === undefined || disabledAnalyzers.length === 0
+      ? undefined
+      : disabledAnalyzers;
+  const options =
+    analyzerOptions === undefined || analyzerOptions.length === 0
+      ? undefined
+      : analyzerOptions;
+  const preset = `${
+    disabled === undefined
+      ? "ghidra-default"
+      : ghidraDisabledAnalyzerPreset(disabled)
+  }${options === undefined ? "" : "+analyzer-options"}`;
+  return disabled === undefined && options === undefined
+    ? { analyzer_preset: preset }
+    : {
+        analyzer_preset: preset,
+        analysis_options: {
+          ...(disabled === undefined
+            ? {}
+            : { disabled_analyzers: [...disabled] }),
+          ...(options === undefined
+            ? {}
+            : {
+                analyzer_options: options.map(
+                  ({ analyzer, option, value }) => ({
+                    analyzer,
+                    option,
+                    value,
+                  }),
+                ),
+              }),
+        },
+      };
+};
+
 /** Whether a committed profile and the active configuration select the same language. */
 export const sameGhidraLanguageOverride = (
   left: GhidraLanguageOverride | undefined,
@@ -456,7 +523,17 @@ const createGhidraProfile = (
             compiler_spec_id: parameters.compiler_spec_id ?? null,
             load_segment: parameters.load_segment ?? null,
             address_coordinates: parameters.address_coordinates ?? null,
-            entry_point: parameters.entry_point ?? null,
+            // Resolved values only. A legacy raw load maps file offset 0 at its
+            // entry, so its entry is its base. Any other raw load maps at
+            // base_address, and its entry address and how it was chosen move
+            // no coordinates.
+            ...(target.format === "raw-binary" &&
+            !isLegacyRawLoad(target.rawLoad)
+              ? { base_address: target.rawLoad.baseAddress }
+              : { entry_point: parameters.entry_point ?? null }),
+            ...(parameters.entry_context === undefined
+              ? {}
+              : { entry_context: parameters.entry_context }),
           }),
         }
       : {}),

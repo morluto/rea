@@ -1,6 +1,9 @@
 import {
   readUniversalMachoImage,
+  readUniversalMachoImageFromReader,
   readUniversalMachoSlice,
+  validateUniversalMachoSliceFromReader,
+  type MachoImageSelectionFailure,
 } from "./machoImageSelection.js";
 import {
   readMachoHeaderPrefixFacts,
@@ -9,14 +12,20 @@ import {
 import {
   MACHO_CPU_TYPES,
   machoSliceFamily,
+  machoSliceNamesSubtypeOnly,
   machoSliceSubtypeSelector,
   type MachoSliceArchitecture,
   type MachoTargetSelection,
 } from "./machoTargetSelection.js";
-import { AnalysisInputError } from "../analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  AnalysisTargetFailureError,
+} from "../analysisErrorCore.js";
+import type { AnalysisError } from "../analysisErrorBase.js";
 import { err, ok, type Result } from "../result.js";
 import { MACHO_ARCHITECTURE_POLICIES } from "./machoArchitectureSelection.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import type { ByteSource } from "../byteSource.js";
 
 const cpuName = (cpuType: number, cpuSubtype: number): string => {
   const name = Object.entries(MACHO_CPU_TYPES).find(
@@ -40,19 +49,17 @@ export interface SelectedNativeImage {
 }
 
 /**
- * The caller's input fields and spellings for a slice selection. Messages name
- * selectors through `spelling`, and a selector without a spelling is never
- * offered as a choice.
+ * The caller's architecture field and spellings for a slice selection.
+ * Messages name selectors through `spelling`, and a selector without a
+ * spelling is never offered as a choice.
  */
 export interface SliceSelectionInput {
-  readonly pathField: string;
   readonly architectureField: string;
   readonly spelling: Readonly<Partial<Record<MachoSliceArchitecture, string>>>;
 }
 
-/** The shared `path` and `architecture` inputs, spelled as the selector values. */
+/** The shared `architecture` input, spelled as the selector values. */
 export const SHARED_SLICE_SELECTION_INPUT: SliceSelectionInput = {
-  pathField: "path",
   architectureField: "architecture",
   spelling: {
     x86: "x86",
@@ -60,6 +67,7 @@ export const SHARED_SLICE_SELECTION_INPUT: SliceSelectionInput = {
     arm: "arm",
     arm64: "arm64",
     arm64e: "arm64e",
+    "arm64e.x1": "arm64e.x1",
   },
 };
 
@@ -101,10 +109,49 @@ export interface MachoSliceSelectionRefusal {
   readonly message: string;
 }
 
-/** Why no image could be selected: a refused request, or a malformed container. */
+/**
+ * Why no image could be selected: a refused request, or the universal
+ * file's own format failure.
+ */
 export type MachoSliceSelectionFailure =
   | MachoSliceSelectionRefusal
-  | { readonly kind: "malformed"; readonly message: string };
+  | MachoImageSelectionFailure;
+
+/**
+ * The public refusal for a failed architecture selection. A refused request
+ * is the caller's `architecture` value; a format failure belongs to the
+ * selected file's bytes, so it is a malformed or unsupported target at
+ * `path`, never an invalid `path` argument.
+ */
+const selectionError = (
+  operation: string,
+  path: string,
+  failure: MachoSliceSelectionFailure,
+  input: SliceSelectionInput,
+): AnalysisError => {
+  // The selector is well formed; the file's slices decide whether it
+  // matches, so the refusal names the slices instead of the schema.
+  if (failure.kind !== "target")
+    return new AnalysisInputError(
+      operation,
+      {
+        userMessage: failure.message,
+        remediationAction:
+          failure.kind === "ambiguous_architecture"
+            ? `Retry with ${input.architectureField} set to one of the architectures this file lists.`
+            : `Retry with ${input.architectureField} naming a slice this file contains, or omit it for a file that is not a universal Mach-O.`,
+        conformsToInputContract: true,
+      },
+      [
+        {
+          path: [input.architectureField],
+          reason: "invalid_value",
+          message: failure.message,
+        },
+      ],
+    );
+  return new AnalysisTargetFailureError(operation, path, failure.failure);
+};
 
 interface FatSlice {
   readonly cpuType: number;
@@ -115,15 +162,15 @@ interface FatSlice {
 /** Whether a value names a subtype, not only a CPU family. */
 const namesSubtype = (architecture: MachoSliceArchitecture): boolean =>
   architecture === "arm64" ||
-  architecture === "arm64e" ||
-  architecture === "x86_64";
+  architecture === "x86_64" ||
+  machoSliceNamesSubtypeOnly(architecture);
 
 /** The architecture values that address slices of this value's CPU family. */
 const familyValues = (
   architecture: MachoSliceArchitecture,
 ): readonly MachoSliceArchitecture[] =>
-  architecture === "arm64" || architecture === "arm64e"
-    ? ["arm64", "arm64e"]
+  machoSliceFamily(architecture) === "arm64"
+    ? ["arm64", "arm64e", "arm64e.x1"]
     : [architecture];
 
 /**
@@ -134,7 +181,7 @@ const addressedSlices = <Slice extends FatSlice>(
   family: readonly Slice[],
   architecture: MachoSliceArchitecture,
 ): readonly Slice[] =>
-  architecture !== "arm64e" && family.length === 1
+  !machoSliceNamesSubtypeOnly(architecture) && family.length === 1
     ? family
     : family.filter(
         (slice) =>
@@ -229,6 +276,19 @@ const selectAdmittedSlice = (
   return selectedFatImage(bytes, fat, declared, []);
 };
 
+const fatSliceIdentity = (
+  slice: FatSliceDeclaration,
+  tableBytes: Uint8Array,
+): MachoTargetSelection => ({
+  kind: "macho-selected-image-v1",
+  container: "fat",
+  offset: slice.offset,
+  byte_length: slice.size,
+  cpu_type: slice.cpuType,
+  cpu_subtype: slice.cpuSubtype,
+  container_table_sha256: sha256Hex(tableBytes),
+});
+
 /** Read and validate one declared slice, binding its container identity. */
 const selectedFatImage = (
   bytes: Buffer,
@@ -241,15 +301,7 @@ const selectedFatImage = (
   return ok({
     bytes: selected.value,
     fileOffset: slice.offset,
-    selection: {
-      kind: "macho-selected-image-v1",
-      container: "fat",
-      offset: slice.offset,
-      byte_length: slice.size,
-      cpu_type: slice.cpuType,
-      cpu_subtype: slice.cpuSubtype,
-      container_table_sha256: sha256Hex(bytes.subarray(0, fat.tableEnd)),
-    },
+    selection: fatSliceIdentity(slice, bytes.subarray(0, fat.tableEnd)),
     limitations,
   });
 };
@@ -261,18 +313,27 @@ const selectedFatImage = (
  * preference. Any other file is returned whole and rejects an architecture
  * rather than ignoring it.
  */
-const selectArchitectureSlice = (
-  bytes: Buffer,
+function* selectArchitectureSliceSteps(
   fat: UniversalMachoHeader | null,
   architecture: MachoSliceArchitecture | undefined,
   input: SliceSelectionInput,
-): Result<SelectedNativeImage, MachoSliceSelectionFailure> => {
+): Generator<
+  FatSliceDeclaration,
+  Result<
+    {
+      readonly slice: FatSliceDeclaration | null;
+      readonly limitations: readonly string[];
+    },
+    MachoSliceSelectionFailure
+  >,
+  Result<unknown, { readonly message: string }>
+> {
   const field = input.architectureField;
   const spelled = (value: MachoSliceArchitecture): string =>
     input.spelling[value] ?? value;
   if (fat === null)
     return architecture === undefined
-      ? ok({ bytes, fileOffset: 0, selection: null, limitations: [] })
+      ? ok({ slice: null, limitations: [] })
       : err({
           kind: "architecture_not_present",
           message: `${field} ${spelled(architecture)} was selected, but the file is not a universal Mach-O; omit ${field}.`,
@@ -303,11 +364,9 @@ const selectArchitectureSlice = (
       : [{ value, declared }];
   });
   if (slice === undefined || matches.length > 1) {
-    const choices = alternatives
-      .filter(
-        ({ declared }) => readUniversalMachoSlice(bytes, fat, declared).ok,
-      )
-      .map(({ value }) => value);
+    const choices: MachoSliceArchitecture[] = [];
+    for (const { value, declared } of alternatives)
+      if ((yield declared).ok) choices.push(value);
     const select =
       choices.length === 0
         ? ""
@@ -329,7 +388,7 @@ const selectArchitectureSlice = (
   for (const other of sameFamily) {
     if (other === slice) continue;
     const place = `${cpuName(other.cpuType, other.cpuSubtype)} at file offset ${String(other.offset)}`;
-    const read = readUniversalMachoSlice(bytes, fat, other);
+    const read = yield other;
     if (!read.ok) {
       unread.push(
         `${place} (unverified: ${read.error.message}; no ${field} value reads it)`,
@@ -343,22 +402,121 @@ const selectArchitectureSlice = (
       `${place} (${selector === undefined ? `no ${field} value selects it` : `${field} ${spelled(selector)} selects it`})`,
     );
   }
-  return selectedFatImage(
-    bytes,
+  return ok({
+    slice,
+    limitations:
+      unread.length === 0
+        ? []
+        : [
+            `Only the selected ${spelled(architecture)} slice (${cpuName(slice.cpuType, slice.cpuSubtype)} at file offset ${String(slice.offset)}) was read; this universal Mach-O also holds ${unread.join(", ")}.`,
+          ],
+  });
+}
+
+const selectArchitectureSlice = (
+  bytes: Buffer,
+  fat: UniversalMachoHeader | null,
+  architecture: MachoSliceArchitecture | undefined,
+  input: SliceSelectionInput,
+): Result<SelectedNativeImage, MachoSliceSelectionFailure> => {
+  const steps = selectArchitectureSliceSteps(fat, architecture, input);
+  let next = steps.next();
+  while (!next.done)
+    next = steps.next(readUniversalMachoSlice(bytes, fat!, next.value));
+  if (!next.value.ok) return next.value;
+  const { slice, limitations } = next.value.value;
+  return slice === null
+    ? ok({ bytes, fileOffset: 0, selection: null, limitations })
+    : selectedFatImage(bytes, fat!, slice, limitations);
+};
+
+/** The one thin image an inspector reads over a random-access handle, and where it lies in the selected file. */
+export interface SelectedNativeImageSource {
+  readonly source: ByteSource;
+  /** File offset of `source`; add it to image-relative offsets to locate them in the file. */
+  readonly fileOffset: number;
+  /** Selected universal slice identity; null when the file is not a universal Mach-O. */
+  readonly selection: MachoTargetSelection | null;
+  /** Other slices of the selected CPU family that this inspection does not read, and how to select each. */
+  readonly limitations: readonly string[];
+}
+
+const sliceByteSource = (
+  source: ByteSource,
+  sliceOffset: number,
+  sliceSize: number,
+): ByteSource => ({
+  size: sliceSize,
+  ...(source.prefix !== undefined && sliceOffset < source.prefix.length
+    ? {
+        prefix: source.prefix.subarray(
+          sliceOffset,
+          Math.min(source.prefix.length, sliceOffset + sliceSize),
+        ),
+      }
+    : {}),
+  readRange: (offset, length) => {
+    if (offset < 0 || length <= 0 || offset >= sliceSize)
+      return Promise.resolve(Buffer.alloc(0));
+    const clamped = Math.min(length, sliceSize - offset);
+    return source.readRange(sliceOffset + offset, clamped);
+  },
+});
+
+/**
+ * Same architecture selection as {@link requireSelectedNativeImage}, reading only
+ * the universal header and 16-byte slice prefixes without buffering the full image.
+ */
+export const requireSelectedNativeImageFromReader = async (
+  operation: string,
+  path: string,
+  source: ByteSource,
+  architecture: MachoSliceArchitecture | undefined,
+  input: SliceSelectionInput = SHARED_SLICE_SELECTION_INPUT,
+): Promise<SelectedNativeImageSource> => {
+  const failSelection = (failure: MachoSliceSelectionFailure): never => {
+    throw selectionError(operation, path, failure, input);
+  };
+  const container = await readUniversalMachoImageFromReader(source);
+  if (!container.ok) return failSelection(container.error);
+  const parsed = container.value;
+  const steps = selectArchitectureSliceSteps(
+    parsed?.header ?? null,
+    architecture,
+    input,
+  );
+  let next = steps.next();
+  while (!next.done)
+    next = steps.next(
+      await validateUniversalMachoSliceFromReader(
+        source,
+        parsed!.header,
+        next.value,
+      ),
+    );
+  if (!next.value.ok) return failSelection(next.value.error);
+  const { slice, limitations } = next.value.value;
+  if (slice === null || parsed === null)
+    return { source, fileOffset: 0, selection: null, limitations };
+  const { header: fat, tableBytes } = parsed;
+  const validated = await validateUniversalMachoSliceFromReader(
+    source,
     fat,
     slice,
-    unread.length === 0
-      ? []
-      : [
-          `Only the selected ${spelled(architecture)} slice (${cpuName(slice.cpuType, slice.cpuSubtype)} at file offset ${String(slice.offset)}) was read; this universal Mach-O also holds ${unread.join(", ")}.`,
-        ],
   );
+  if (!validated.ok) return failSelection(validated.error);
+  return {
+    source: sliceByteSource(source, slice.offset, slice.size),
+    fileOffset: slice.offset,
+    selection: fatSliceIdentity(slice, tableBytes),
+    limitations,
+  };
 };
 
 /**
- * Select the image for one inspection, or fail with the input to correct:
- * the architecture field for a missing or mismatched selection, the path field
- * for a malformed universal container.
+ * Select the image for one inspection, or fail: the architecture field for a
+ * missing or mismatched selection, and a malformed, truncated or unsupported
+ * target at `path` for the universal file's own format failure.
  */
 export const requireSelectedNativeImage = (
   operation: string,
@@ -373,14 +531,5 @@ export const requireSelectedNativeImage = (
     input,
   });
   if (selected.ok) return selected.value;
-  const { kind, message } = selected.error;
-  throw new AnalysisInputError(operation, undefined, [
-    kind !== "malformed"
-      ? { path: [input.architectureField], reason: "invalid_value", message }
-      : {
-          path: [input.pathField],
-          reason: "invalid_format",
-          message: `Selected artifact ${path}: ${message}`,
-        },
-  ]);
+  throw selectionError(operation, path, selected.error, input);
 };
