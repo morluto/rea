@@ -256,3 +256,57 @@ it("keeps empty and past-end pages empty and exhausted", () => {
     },
   });
 });
+
+it("counts fixed context and escaped UTF-8 text in sealed metadata pages", () => {
+  const emptyRows = [
+    { index: 1, value: "" },
+    { index: 2, value: "" },
+  ];
+  const rowBytes = Buffer.byteLength(JSON.stringify(emptyRows));
+  // Each pair adds 12 JSON bytes; the remaining 256 cannot fit the fixed context.
+  const value = 'é"\n'.repeat(
+    Math.floor((ANALYSIS_VIEW_PAGE_BYTES - 256 - rowBytes) / 12),
+  );
+  const expected = [
+    { index: 1, value },
+    { index: 2, value },
+  ];
+  expect(Buffer.byteLength(JSON.stringify(expected))).toBeLessThan(
+    ANALYSIS_VIEW_PAGE_BYTES,
+  );
+  const selected = [makeMetadataRow(1, value), makeMetadataRow(2, value)];
+  const parent = makeParent(
+    makeReport([
+      { ...makeMetadataRow(0, "é".repeat(512)), key: "general.name" },
+      ...selected,
+    ]),
+  );
+  const collected: unknown[] = [];
+  const offsets: Array<number | null> = [];
+  let next: number | null = 0;
+  while (next !== null) {
+    const projected = projectAnalysisView(parent, {
+      kind: "model-artifact",
+      collection: "metadata",
+      keys: selected.map(({ key }) => key),
+      fields: ["value"],
+      offset: next,
+      limit: 2,
+    });
+    if (!projected.ok) throw projected.error;
+    const page = projected.value;
+    if (page.kind !== "model-artifact")
+      throw new Error("Expected metadata page");
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    expect(page.coverage.total).toBe(2);
+    expect(page.items).toHaveLength(1);
+    collected.push(...page.items);
+    next = page.coverage.next_offset;
+    offsets.push(next);
+    expect(offsets.length).toBeLessThanOrEqual(2);
+  }
+  expect(offsets).toEqual([1, null]);
+  expect(collected).toEqual(expected);
+});
