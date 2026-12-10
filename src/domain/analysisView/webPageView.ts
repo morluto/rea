@@ -12,20 +12,14 @@ import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { matchingViewFields } from "./selectViewRows.js";
-import {
-  byteBoundedItemsPageOwner,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import {
   analysisTextPage,
   analysisTextPageItemSchema,
@@ -234,20 +228,15 @@ const projectCollectionPage = <Context extends { parent_evidence_id: string }>(
     project: (row: Row) => Item,
   ) => {
     const envelope = { ...context, kind: "web-page" as const, view, section };
-    const selected = selectByteBoundedViewRows(
-      rows,
-      view,
-      { matches, project },
-      byteBoundedItemsPageOwner(
-        context.parent_evidence_id,
-        `web-page ${view.collection}`,
-        envelope,
-      ),
-    );
-    if (!selected.ok) return selected;
     return ok({
       ...envelope,
-      ...selectedViewPage(view.offset, selected.value),
+      ...selectViewPageWithSingleRowFallback(
+        rows,
+        view,
+        { matches, project },
+        envelope,
+        `web-page ${view.collection}`,
+      ),
     });
   };
   switch (view.collection) {

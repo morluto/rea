@@ -7,6 +7,8 @@ import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js"
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
+import { webPageInspectionSchema } from "../../../src/domain/browserObservationSchemas.js";
+import { projectView } from "../../fixtures/projectAnalysisView.js";
 import { consoleEvents } from "../../fixtures/fakeCdpBrowserEvents.js";
 
 const consoleMessage = (index: number, textBytes: number) =>
@@ -173,6 +175,60 @@ it("fits the default console view to its byte allowance and preserves every matc
       },
     })),
   );
+});
+
+it("continues across a retained console event larger than the page allowance", async () => {
+  const { call, page } = await connect(3, 20);
+  const evidence = await call("inspect_web_page", {
+    ...page,
+    detail: "complete",
+    include_console_text: true,
+  });
+  const report = webPageInspectionSchema.parse(evidence.normalized_result);
+  const event = report.console.events[1]!;
+  const text = "x".repeat(ANALYSIS_VIEW_PAGE_BYTES);
+  const events = [
+    report.console.events[0]!,
+    {
+      ...event,
+      text_capture: {
+        ...event.text_capture,
+        values: [{ argument_index: 0, type: "string", text }],
+      },
+    },
+    report.console.events[2]!,
+  ];
+  const source = {
+    evidenceId: evidence.evidence_id,
+    operation: "inspect_web_page",
+    predicateType: "fixture",
+    normalizedResult: { ...report, console: { ...report.console, events } },
+    limitations: [],
+  };
+  const read = (offset: number) =>
+    projectView(source, {
+      kind: "web-page",
+      collection: "console",
+      offset,
+      limit: 3,
+    });
+  expect(read(0)).toMatchObject({
+    items: [{ timestamp: 1 }],
+    coverage: { total: 3, next_offset: 1 },
+  });
+  expect(read(1)).toMatchObject({
+    items: [
+      {
+        timestamp: 2,
+        text_capture: { values: [{ argument_index: 0, type: "string", text }] },
+      },
+    ],
+    coverage: { total: 3, next_offset: 2 },
+  });
+  expect(read(2)).toMatchObject({
+    items: [{ timestamp: 3 }],
+    coverage: { total: 3, next_offset: null },
+  });
 });
 
 it("pages a captured script's metadata without its text, and the text separately", async () => {
