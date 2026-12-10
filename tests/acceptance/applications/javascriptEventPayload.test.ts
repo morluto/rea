@@ -6,7 +6,10 @@ import { expect } from "vitest";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { javaScriptSemanticTraceResultSchema } from "../../../src/domain/javascript/javascriptSemanticTraceSchemas.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import {
+  analyzeJavaScriptDirectoryWithMcpEvidence,
+  javascriptDirectoryCliArguments,
+} from "../../support/cli/javascriptApplication.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -27,36 +30,8 @@ cliTest(
       "bus.on(getEventName(), handler);",
     ].join("\n");
     await writeFile(join(root, "main.js"), source);
-    const cliResponse = await cli.run({
-      arguments: [
-        "analyze-javascript-application",
-        root,
-        "--artifact-format",
-        "directory",
-        "--json",
-      ],
-    });
-    expect(cliResponse.exitCode).toBe(0);
-    const cliEvidence = toolContract(
-      "analyze_javascript_application",
-    ).outputSchema.parse(cliResponse.json);
-    const { client } = await connectLocalToolsMcp();
-    const response = await client.callTool({
-      name: "analyze_javascript_application",
-      arguments: { input_path: root, format: "directory" },
-    });
-    expect(response.isError).not.toBe(true);
-    const evidence = toolContract(
-      "analyze_javascript_application",
-    ).outputSchema.parse(response.structuredContent);
-    expect(evidence.evidence_id).toBe(cliEvidence.evidence_id);
-    const text = response.content.find((item) => item.type === "text");
-    if (text?.type !== "text") throw new Error("Missing MCP text result");
-    expect(
-      toolContract("analyze_javascript_application").outputSchema.parse(
-        JSON.parse(text.text),
-      ).evidence_id,
-    ).toBe(evidence.evidence_id);
+    const { client, evidence } =
+      await analyzeJavaScriptDirectoryWithMcpEvidence(cli, root);
     const graph = javascriptApplicationAnalysisResultSchema.parse(
       evidence.normalized_result,
     ).semantic_graph;
@@ -152,13 +127,7 @@ cliTest(
       'export const load = async () => (await fetch("")).json();\n',
     );
     const analyzed = await cli.run({
-      arguments: [
-        "analyze-javascript-application",
-        root,
-        "--artifact-format",
-        "directory",
-        "--json",
-      ],
+      arguments: javascriptDirectoryCliArguments(root),
     });
     expect(analyzed.exitCode, analyzed.stderr).toBe(0);
     const application = toolContract(

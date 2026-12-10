@@ -1,3 +1,4 @@
+import { isRecord } from "../kernel/isRecord.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import { AnalysisWorkScope } from "../ports/AnalysisWorkScope.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
@@ -304,12 +305,28 @@ export const createWorkflowEvidence = (
     { callerTarget: input.target },
   );
 
+type WorkflowEvidenceContext = Omit<
+  WorkflowEvidenceInput,
+  "result" | "upstreamLimitations" | "upstreamEvidenceLinks"
+>;
+
+/** Build Evidence from a composed observation after its delivery or recovery checks. */
+export const createObservedWorkflowEvidence = (
+  context: WorkflowEvidenceContext,
+  observation: ComposedWorkflowObservation,
+): Evidence =>
+  createWorkflowEvidence({
+    ...context,
+    result: observation.result,
+    upstreamLimitations: observation.limitations,
+    ...(observation.evidenceLinks === undefined
+      ? {}
+      : { upstreamEvidenceLinks: observation.evidenceLinks }),
+  });
+
 const admitWorkflowRecovery = (
   observation: ComposedWorkflowObservation,
-  evidenceInput: Pick<
-    WorkflowEvidenceInput,
-    "target" | "operation" | "parameters" | "upstreamProfile"
-  >,
+  evidenceInput: WorkflowEvidenceContext,
   admitRecovery: RecoveryAdmission,
 ) => {
   const admissionInput = {
@@ -370,20 +387,12 @@ const admitWorkflowRecovery = (
 export const retainComposedWorkflowSources = (
   recordEvidence: Parameters<typeof retainAnalysisResultSources>[1],
   result: Awaited<ReturnType<typeof executeComposedWorkflow>>,
-  evidenceInput: Omit<
-    WorkflowEvidenceInput,
-    "result" | "upstreamLimitations" | "upstreamEvidenceLinks"
-  >,
+  evidenceInput: WorkflowEvidenceContext,
   evidenceForAnalysis?: (id: string) => Evidence | undefined,
   admitRecovery: RecoveryAdmission = (input, operation, additional) =>
     admitInvestigationAuthentication(input, operation, {}, additional),
 ): ReturnType<
-  typeof retainAnalysisResultSources<{
-    readonly result: JsonValue;
-    readonly limitations: readonly string[];
-    readonly cachePolicy?: "live";
-    readonly evidenceLinks?: readonly string[];
-  }>
+  typeof retainAnalysisResultSources<Readonly<ComposedWorkflowObservation>>
 > => {
   const retained = retainAnalysisResultSources(
     evidenceInput.operation,
@@ -407,14 +416,10 @@ export const retainComposedWorkflowSources = (
       });
       return retained;
     }
-    const evidence = createWorkflowEvidence({
-      ...evidenceInput,
-      result: result.value.result,
-      upstreamLimitations: result.value.limitations,
-      ...(result.value.evidenceLinks === undefined
-        ? {}
-        : { upstreamEvidenceLinks: result.value.evidenceLinks }),
-    });
+    const evidence = createObservedWorkflowEvidence(
+      evidenceInput,
+      result.value,
+    );
     preserveCompletedSourceEvidence(
       retained.error,
       evidence,
@@ -427,10 +432,7 @@ export const retainComposedWorkflowSources = (
 /** Retain a stopped workflow's admitted observation as partial workflow Evidence on its failure. */
 export const retainPartialWorkflowEvidence = (
   outcome: ComposedWorkflowResult,
-  context: Pick<
-    Parameters<typeof createWorkflowEvidence>[0],
-    "target" | "operation" | "parameters" | "upstreamProfile"
-  >,
+  context: WorkflowEvidenceContext,
   admitRecovery: RecoveryAdmission = (input, operation, additional) =>
     admitInvestigationAuthentication(input, operation, {}, additional),
 ): void => {
@@ -455,35 +457,19 @@ export const retainPartialWorkflowEvidence = (
     });
     return;
   }
-  const evidence = createWorkflowEvidence({
-    ...context,
-    result: outcome.partial.result,
-    upstreamLimitations: outcome.partial.limitations,
-    ...(outcome.partial.evidenceLinks === undefined
-      ? {}
-      : { upstreamEvidenceLinks: outcome.partial.evidenceLinks }),
-  });
+  const evidence = createObservedWorkflowEvidence(context, outcome.partial);
   // A partial observation the failing read already reported stays its own.
   outcome.error.retainPartialObservation(evidence);
 };
 
 const batchProcedureLocations = (result: JsonValue): EvidenceLocation[] => {
-  if (
-    result === null ||
-    typeof result !== "object" ||
-    Array.isArray(result) ||
-    !Array.isArray(result.items)
-  )
-    return [];
+  if (!isRecord(result) || !Array.isArray(result.items)) return [];
   const addresses = new Set<string>();
   for (const item of result.items) {
-    if (item === null || typeof item !== "object" || Array.isArray(item))
-      continue;
+    if (!isRecord(item)) continue;
     const procedure = item.procedure;
     if (
-      procedure !== null &&
-      typeof procedure === "object" &&
-      !Array.isArray(procedure) &&
+      isRecord(procedure) &&
       procedure.status === "resolved" &&
       typeof procedure.address === "string"
     )
@@ -545,9 +531,7 @@ export const recordWorkflowUnknowns = ({
       name,
     ) ||
     recordUnknown === undefined ||
-    typeof result !== "object" ||
-    result === null ||
-    Array.isArray(result) ||
+    !isRecord(result) ||
     !Array.isArray(result.residual_unknowns)
   )
     return { ok: true, value: null };

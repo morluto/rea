@@ -1,21 +1,16 @@
-import { findBinding } from "../bindings.mjs";
+import { createExpressionUnwrapper, findBinding } from "../bindings.mjs";
 
 const FS_PROMISES = new Set(["node:fs/promises", "fs/promises"]);
 const FS = new Set(["node:fs", "fs"]);
 
-const unwrap = (node) => {
-  let current = node;
-  while (
-    current?.type === "AwaitExpression" ||
-    current?.type === "TSAsExpression" ||
-    current?.type === "TSNonNullExpression" ||
-    current?.type === "TSSatisfiesExpression" ||
-    current?.type === "ParenthesizedExpression" ||
-    current?.type === "ChainExpression"
-  )
-    current = current.argument ?? current.expression;
-  return current;
-};
+const unwrap = createExpressionUnwrapper(
+  "AwaitExpression",
+  "TSAsExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "ParenthesizedExpression",
+  "ChainExpression",
+);
 
 /** The module and imported name an identifier binds to, when it is an import. */
 const importedFrom = (sourceCode, identifier) => {

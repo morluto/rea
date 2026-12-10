@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { nativeDispatchMetadataInputSchema } from "../domain/native/objcSwiftMetadata.js";
 import { nativeProcedureInputSchema } from "../domain/native/nativeProcedureInput.js";
+import { inspectProcedureHardwareInstructionsInputSchema } from "../domain/firmware/hardwareInstructionChannels.js";
 import { decompileDirectoryInputSchema } from "./decompileDirectory.js";
 import { nativeValueTraceInputSchema } from "../domain/native/nativeValueTrace.js";
 import { nativeInvestigationTraceLimitsSchema } from "../domain/native/nativeInvestigationGraph.js";
@@ -26,7 +27,9 @@ export const enhancedInputSchemas = {
   get_objc_protocols: z.strictObject({}),
   batch_decompile: z.strictObject({
     addresses: z
-      .array(z.string().describe("A provider-normalized procedure address"))
+      .array(
+        z.string().min(1).describe("A provider-normalized procedure address"),
+      )
       .max(MAX_ENHANCED_RECORDS)
       .default([]),
   }),
@@ -34,6 +37,7 @@ export const enhancedInputSchemas = {
   get_call_graph: z.strictObject({
     address: z
       .string()
+      .min(1)
       .describe(
         "A procedure symbol or address to resolve to its canonical entry",
       ),
@@ -70,7 +74,10 @@ export const enhancedInputSchemas = {
       ),
   }),
   find_xrefs_to_name: z.strictObject({
-    name: z.string(),
+    name: z
+      .string()
+      .min(1)
+      .describe("A symbol, import, or data name to resolve to xref targets"),
     limit: z
       .number()
       .int()
@@ -90,11 +97,14 @@ export const enhancedInputSchemas = {
   // Provider input excludes delivery detail, which belongs to the MCP tool contract.
   analyze_function: nativeProcedureInputSchema,
   inspect_native_api: nativeProcedureInputSchema,
+  inspect_procedure_hardware_instructions:
+    inspectProcedureHardwareInstructionsInputSchema,
   trace_feature: traceLiteralInputSchema,
   trace_call_path: z.strictObject({
-    start: z.string().describe("A starting procedure symbol or address"),
+    start: z.string().min(1).describe("A starting procedure symbol or address"),
     goal: z
       .string()
+      .min(1)
       .describe("An optional destination procedure symbol or address")
       .optional(),
     direction: callRelationshipDirectionSchema,

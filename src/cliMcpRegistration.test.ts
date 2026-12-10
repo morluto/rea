@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { z } from "zod";
 
 import { mcpRegistrationReportSchema } from "./contracts/mcpRegistration.js";
@@ -198,7 +198,6 @@ const captureRegistration = async () => {
       process.execPath,
       ["--import", "tsx", entry],
       {
-        timeoutMs: 20_000,
         env: {
           ...registrationChildEnvironment(home),
           PATH: join(root, "bin") + delimiter + process.env.PATH,
@@ -215,12 +214,12 @@ const captureRegistration = async () => {
   }
 };
 
-let observed: z.infer<typeof observationsSchema>;
-beforeAll(async () => {
-  observed = await captureRegistration();
-}, 30_000);
+let observedPromise: Promise<z.infer<typeof observationsSchema>> | undefined;
+const getObserved = (): Promise<z.infer<typeof observationsSchema>> =>
+  (observedPromise ??= captureRegistration());
 
-it("validates named input/output schemas against every registration report", () => {
+it("validates named input/output schemas against every registration report", async () => {
+  const observed = await getObserved();
   const schemas = z
     .object({
       inputSchema: z.record(z.string(), z.unknown()),
@@ -253,7 +252,8 @@ it("validates named input/output schemas against every registration report", () 
     );
 });
 
-it("preserves default and mixed launcher facts, metadata, backups and no-op identity", () => {
+it("preserves default and mixed launcher facts, metadata, backups and no-op identity", async () => {
+  const observed = await getObserved();
   const all = mcpRegistrationReportSchema.parse(observed.all.document);
   expect(observed.all.exitCode).toBe(0);
   expect(all.ok).toBe(true);
@@ -329,7 +329,8 @@ it("preserves default and mixed launcher facts, metadata, backups and no-op iden
   ).toBe(true);
 });
 
-it("retains actionable failures and completed siblings in either order", () => {
+it("retains actionable failures and completed siblings in either order", async () => {
+  const observed = await getObserved();
   const firstFailure = mcpRegistrationReportSchema.parse(
     observed.failedThenSuccess.document,
   );
@@ -354,7 +355,8 @@ it("retains actionable failures and completed siblings in either order", () => {
       expect(client.error.reason).toContain(".cursor");
 });
 
-it("refuses remote transport and project-scope escalation before writes", () => {
+it("refuses remote transport and project-scope escalation before writes", async () => {
+  const observed = await getObserved();
   for (const invocation of observed.remote) {
     expect(invocation.exitCode).toBe(1);
     expect(invocation.document).toMatchObject({
@@ -377,7 +379,8 @@ it("refuses remote transport and project-scope escalation before writes", () => 
   expect(observed.refusalDidNotWrite).toBe(true);
 });
 
-it("preserves runner launcher data without acquisition or ambient writes", () => {
+it("preserves runner launcher data without acquisition or ambient writes", async () => {
+  const observed = await getObserved();
   for (const { runner, invocation, entry } of observed.runners) {
     expect(invocation.exitCode).toBe(0);
     const report = mcpRegistrationReportSchema.parse(invocation.document);

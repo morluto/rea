@@ -6,6 +6,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
+import { currentClientRegistrationCommand } from "../dist/application/ClientRegistrationIdentity.js";
+import { registeredAubeShim } from "../dist/process/AubeBinShim.js";
 import { isPathWithinRoot } from "../dist/domain/localPath.js";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
@@ -26,16 +28,18 @@ import {
   toolCallMessage,
 } from "./verify/clients/model-fixture.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { matchingClientRuntimeContracts } from "./verify/clients/runtime-contracts.mjs";
+import {
+  openCodeVerificationEnvironment,
+  assertIsolatedOpenCodeSources,
+} from "./verify/clients/opencode-environment.mjs";
 
-assert(
-  process.platform !== "win32",
-  "Native OpenCode verifier requires POSIX; Windows is unverified",
-);
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
 const command = process.env.REA_VERIFY_OPENCODE_COMMAND ?? "opencode";
 const mode = process.argv[2] ?? "call";
 const configFormat = process.env.REA_VERIFY_OPENCODE_CONFIG_FORMAT ?? "jsonc";
+const dialect = process.env.REA_VERIFY_OPENCODE_DIALECT ?? "v2";
 assert(
   ["chat", "scoped-chat", "call"].includes(mode),
   "Usage: verify-opencode-client.mjs [chat|scoped-chat|call]",
@@ -48,7 +52,19 @@ assert(
   configFilename !== undefined,
   "REA_VERIFY_OPENCODE_CONFIG_FORMAT must be json or jsonc",
 );
-const catalogFixture = clientCatalogFixture(mode);
+assert(
+  ["v1", "v2"].includes(dialect),
+  "REA_VERIFY_OPENCODE_DIALECT must be v1 or v2",
+);
+
+const runtimeContracts = await matchingClientRuntimeContracts(
+  runtimeRoot,
+  repo,
+);
+const catalogFixture = clientCatalogFixture(
+  mode,
+  runtimeContracts.contractsForToolFamilies,
+);
 const verifier = createVerifierRun();
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-opencode-client-",
@@ -94,26 +110,31 @@ await withVerifierCleanup(async () => {
       timeout: 30_000,
       stdin: "pipe",
     });
-    const environment = {
-      HOME: account,
-      USERPROFILE: account,
-      PATH: process.env.PATH ?? "",
-      OPENCODE_CONFIG_DIR: profile,
-      XDG_CONFIG_HOME: join(lab, "config"),
-      XDG_CACHE_HOME: join(lab, "cache"),
-      XDG_DATA_HOME: join(lab, "data"),
-      XDG_STATE_HOME: join(lab, "state"),
-      OPENCODE_DISABLE_AUTOUPDATE: "true",
-      OPENCODE_DISABLE_MODELS_FETCH: "true",
-      // Use the native core without external account plugins.
-      OPENCODE_PURE: "true",
-      REA_PROCESS_RUN_ID: verifier.run_id,
-    };
+    const environment = openCodeVerificationEnvironment({
+      inherited: process.env,
+      account,
+      profile,
+      lab,
+      dialect,
+      runId: verifier.run_id,
+    });
+    await assertIsolatedOpenCodeSources(workspace, dialect, {
+      home: account,
+      env: environment,
+      platform: process.platform,
+    });
     try {
       clientVersion = await readClientVersion(commands, command, environment);
     } catch (cause) {
+      // npm installs put only an opencode.cmd shim on PATH; cross-spawn runs
+      // that shim, and a desktop installation ships a real executable.
+      const windowsPackage = dialect === "v1" ? "opencode-ai" : "@opencode/cli";
+      const windowsHint =
+        process.platform === "win32"
+          ? ` On Windows, select the opencode executable, for example the npm package's node_modules/${windowsPackage}/bin/opencode.exe.`
+          : "";
       throw new Error(
-        `OpenCode preflight failed for ${command}; install OpenCode or set REA_VERIFY_OPENCODE_COMMAND. ${String(cause)}`,
+        `OpenCode preflight failed for ${command}; install OpenCode or set REA_VERIFY_OPENCODE_COMMAND.${windowsHint} ${String(cause)}`,
         { cause },
       );
     }
@@ -199,6 +220,7 @@ await withVerifierCleanup(async () => {
           const { evidence } = await assertClientJavaScriptFixtureEvidence(
             observed,
             target,
+            runtimeContracts.toolContract,
           );
           const bytes = JSON.stringify(evidence);
           artifactDigest = createHash("sha256").update(bytes).digest("hex");
@@ -219,7 +241,10 @@ await withVerifierCleanup(async () => {
           const skill = tools.find((t) => t.name === "skill");
           assert(skill, "OpenCode must expose its native skill tool");
           skillRequested = true;
-          return call(skill.name, { name: "reverse-engineer-anything" });
+          // OpenCode V2 names the skill argument `id`; V1 accepted `name`.
+          return call(skill.name, {
+            [dialect === "v1" ? "name" : "id"]: "reverse-engineer-anything",
+          });
         }
         assert(
           skillLoaded,
@@ -228,13 +253,53 @@ await withVerifierCleanup(async () => {
         return call(analysis.name, { input_path: target, format: "directory" });
       },
     });
+    // The registration REA's setup writes is the same launcher it selects for
+    // itself. Seeding it keeps the lane on REA's own refresh path and proves
+    // that a client-owned server option survives that refresh.
+    const reaLauncher = currentClientRegistrationCommand({
+      entrypointPath: join(runtimeRoot, "scripts/rea.mjs"),
+      environment,
+      platform: process.platform,
+    });
+    assert(
+      (reaLauncher.length === 3 && reaLauncher[2] === "mcp") ||
+        registeredAubeShim(reaLauncher) !== undefined,
+      "REA must resolve a runtime/script/mcp launcher or an Aube-managed shim",
+    );
+    // OpenCode V2 groups MCP tools behind its Code Mode tool by default.
+    // Call and chat observe the forwarded catalog as direct function tools
+    // through the documented `codemode: false` option. Scoped-chat keeps the
+    // default so it can exercise the paginated Code Mode search path.
+    const reaServer = {
+      type: "local",
+      command: [...reaLauncher],
+      ...(dialect === "v2" && mode !== "scoped-chat"
+        ? { codemode: false }
+        : {}),
+    };
+    const unrelatedServer = {
+      type: "local",
+      command: ["unrelated-server"],
+      ...(dialect === "v2" ? { disabled: true } : { enabled: false }),
+    };
     const original =
       (configFormat === "jsonc" ? "// Keep caller configuration.\n" : "") +
       JSON.stringify(
         {
           autoupdate: false,
-          skills: { paths: [join(account, ".agents", "skills")] },
-          permission: { "*": "allow" },
+          // OpenCode V2 reads additional skill sources as an array.
+          skills:
+            dialect === "v1"
+              ? { paths: [join(account, ".agents", "skills")] }
+              : [join(account, ".agents", "skills")],
+          // OpenCode V2 replaced the V1 permission map with ordered rules.
+          ...(dialect === "v1"
+            ? { permission: { "*": "allow" } }
+            : {
+                permissions: [{ action: "*", resource: "*", effect: "allow" }],
+              }),
+          // No external plugin package may join the verified run.
+          plugins: [],
           provider: {
             "rea-fixture": {
               npm: "@ai-sdk/openai-compatible",
@@ -252,13 +317,12 @@ await withVerifierCleanup(async () => {
               },
             },
           },
-          mcp: {
-            other: {
-              type: "local",
-              command: ["unrelated-server"],
-              enabled: false,
-            },
-          },
+          // OpenCode V2 keeps server names under `mcp.servers`; the V1 table
+          // placed them directly under `mcp`.
+          mcp:
+            dialect === "v2"
+              ? { servers: { other: unrelatedServer, rea: reaServer } }
+              : { other: unrelatedServer, rea: reaServer },
         },
         null,
         2,
@@ -289,6 +353,10 @@ await withVerifierCleanup(async () => {
             "run",
             "--format",
             "json",
+            // The shared background service keeps the environment it started
+            // with, so it would ignore this lane's isolated configuration
+            // directory. A private server reads the redirected one.
+            ...(dialect === "v2" ? ["--standalone"] : []),
             "--model",
             "rea-fixture/rea-client-fixture",
             mode !== "call"
@@ -313,6 +381,11 @@ await withVerifierCleanup(async () => {
       finalSeen && response.stdout.includes("REA_CLIENT_COMPATIBILITY_OK"),
     );
     if (mode === "call") assert(evidenceSeen && skillLoaded);
+    if (dialect === "v2" && mode === "scoped-chat")
+      assert(
+        catalogSearchRequested,
+        "OpenCode scoped-chat must search the REA catalog through Code Mode",
+      );
   }, [
     () => commands.close(),
     async () => {
@@ -328,13 +401,23 @@ await withVerifierCleanup(async () => {
       clientVersion,
       mode,
       configFormat,
+      dialect,
       passed,
       ...receiptContext(lab, runtimeRoot),
       modelFixture:
         "loopback custom OpenAI-compatible provider; one-million-token fixture capacity and synthetic usage; no live provider claim",
       skillDiscovery:
-        "caller-configured isolated shared directory; default OS home discovery unverified",
-      externalPlugins: "disabled through native OPENCODE_PURE",
+        "caller-configured isolated shared directory; other discovered skills and default OS home discovery unverified",
+      externalPlugins:
+        dialect === "v1"
+          ? "disabled through native OPENCODE_PURE"
+          : "disabled through the OpenCode V2 plugins configuration, a redirected configuration directory without a plugin directory, and confirmed absence of foreign project/system configuration and auto-discovered plugin directories",
+      mcpToolSurface:
+        dialect === "v2"
+          ? mode === "scoped-chat"
+            ? "paginated Code Mode search through OpenCode V2's default execute tool"
+            : "direct function tools through the OpenCode V2 codemode:false server option"
+          : "direct function tools",
       catalogSize,
       schemasChecked,
       evidenceSeen,

@@ -2,7 +2,7 @@ import type { Logger } from "pino";
 
 import { createLabviewArtifactService } from "../composition/labview.js";
 import { LABVIEW_TOOL_CONTRACTS } from "../contracts/labview/labviewToolContracts.js";
-import { contractNamed } from "./contractCliDescription.js";
+import { contractNamed, pathWithEvidence } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
@@ -19,9 +19,7 @@ export const registerLabviewCommands = (
     {
       description:
         "Inspect a LabVIEW RSRC container (VI/CTL/LLB or LabVIEW-built PE) without executing it",
-      positionals: ["path"],
-      callerPaths: ["path"],
-      evidenceDelivery: true,
+      ...pathWithEvidence,
       fields: {
         path: {
           description: "Local LabVIEW .vi/.ctl/.llb file or LabVIEW-built PE",

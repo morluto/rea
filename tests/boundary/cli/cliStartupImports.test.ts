@@ -3,7 +3,7 @@ import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -162,9 +162,13 @@ const HEAVY_SHARED_MODULES = [
 ] as const;
 
 // Report each resolved deferred package on stderr without changing resolution.
-const createResolutionHook = (
-  entries: readonly { readonly name: string; readonly path: string }[],
-): string =>
+interface ImportMarker {
+  readonly name: string;
+  readonly path: string;
+  readonly bundledSource?: boolean;
+}
+
+const createResolutionHook = (entries: readonly ImportMarker[]): string =>
   `data:text/javascript,${encodeURIComponent(`
 import { registerHooks } from "node:module";
 const imports = ${JSON.stringify(entries)};
@@ -172,6 +176,7 @@ registerHooks({
   resolve(specifier, context, next) {
     const resolved = next(specifier, context);
     const name = imports.find((item) => {
+      if (item.bundledSource) return false;
       if (resolved.url.includes(item.path)) return true;
       if (!item.path.startsWith("/dist/") || !item.path.endsWith(".js")) return false;
       const facade = "/dist/cli-runtime/" + item.path.slice(6, -3).split("/").join("__") + "-";
@@ -181,6 +186,20 @@ registerHooks({
     if (name !== undefined)
       process.stderr.write(${JSON.stringify(MARKER)} + name.name + "\\n");
     return resolved;
+  },
+  load(url, context, next) {
+    const loaded = next(url, context);
+    if (!url.includes("/dist/cli-runtime/") || loaded.source == null) return loaded;
+    const bundled = imports.filter((item) => item.bundledSource);
+    if (bundled.length === 0) return loaded;
+    const source = typeof loaded.source === "string"
+      ? loaded.source
+      : Buffer.from(loaded.source).toString("utf8");
+    for (const item of bundled) {
+      if (source.includes("// " + item.path.slice(1) + "\\n"))
+        process.stderr.write(${JSON.stringify(MARKER)} + item.name + "\\n");
+    }
+    return loaded;
   },
 });
 `)}`;
@@ -195,10 +214,7 @@ const resolvedMarkers = (stderr: string): ReadonlySet<string> =>
 
 const resolvedPackages = async (
   arguments_: readonly string[],
-  entries: readonly {
-    readonly name: string;
-    readonly path: string;
-  }[] = DEFERRED_IMPORTS,
+  entries: readonly ImportMarker[] = DEFERRED_IMPORTS,
 ): Promise<ReadonlySet<string>> => {
   const commands = await createVerifierCommands();
   onTestFinished(() => commands.close());
@@ -316,7 +332,49 @@ describe("CLI startup imports", () => {
     ).resolves.toEqual(new Set(["javascript-application"]));
   });
 
-  it("inspects a ZIP without loading deep provider composition", async () => {
+  it("detects marked modules by source inside bundled chunks", async () => {
+    const directory = "dist/cli-runtime";
+    const names = (await readdir(directory)).filter((name) =>
+      name.endsWith(".js"),
+    );
+    const chunks = await Promise.all(
+      names.map(async (name) => {
+        const path = join(directory, name);
+        return { path, source: await readFile(path, "utf8") };
+      }),
+    );
+    const controls = [
+      {
+        name: "composed-workflow-evidence",
+        path: "/dist/application/WorkflowEvidence.js",
+        symbol: /export \{[^}]*\bcreateWorkflowEvidence\b/u,
+        bundledSource: true,
+      },
+      {
+        name: "one-shot-operation-catalog",
+        path: "/dist/application/oneShotOperationInput.js",
+        symbol: /export \{[^}]*\badmitOneShotOperation\b/u,
+        bundledSource: true,
+      },
+    ];
+    const entries = controls.map(({ symbol }) => {
+      const chunk = chunks.find(({ source }) => symbol.test(source));
+      if (chunk === undefined)
+        throw new Error("Missing bundled control export");
+      return "./" + chunk.path.replaceAll("\\", "/");
+    });
+    const imports = await resolvedPackages(
+      evaluate(
+        entries
+          .map((entry) => `await import(${JSON.stringify(entry)});`)
+          .join("\n"),
+      ),
+      controls,
+    );
+    expect(imports).toEqual(new Set(controls.map(({ name }) => name)));
+  });
+
+  it("inspects a ZIP without loading unrelated provider and workflow modules", async () => {
     const directory = await createTestTempDirectory(
       "rea-cli-artifact-imports-",
     );
@@ -333,6 +391,16 @@ describe("CLI startup imports", () => {
           path: "/dist/composition/artifactSession.js",
         },
         { name: "binary-composition", path: "/dist/composition/binary.js" },
+        {
+          name: "one-shot-operation-catalog",
+          path: "/dist/application/oneShotOperationInput.js",
+          bundledSource: true,
+        },
+        {
+          name: "composed-workflow-evidence",
+          path: "/dist/application/WorkflowEvidence.js",
+          bundledSource: true,
+        },
       ],
     );
     expect(imports).toEqual(new Set(["artifact-session"]));
@@ -354,6 +422,44 @@ describe("CLI startup imports", () => {
 });
 
 describe("CLI one-shot command imports", () => {
+  it("loads static JavaScript discovery without registering Electron runtime commands", async () => {
+    const entries = [
+      {
+        name: "javascript-application-contract",
+        path: "/dist/contracts/javascript/javascriptApplicationContract.js",
+      },
+      {
+        name: "electron-commands",
+        path: "/dist/cli/electronCommands.js",
+      },
+      {
+        name: "electron-contracts",
+        path: "/dist/contracts/javascript/electronToolContracts.js",
+      },
+      {
+        name: "javascript-application",
+        path: "/dist/application/javascript/JavaScriptApplicationService.js",
+      },
+    ];
+    await expect(
+      resolvedPackages(
+        [
+          "scripts/rea.mjs",
+          "analyze-javascript-application",
+          "--schema",
+          "--json",
+        ],
+        entries,
+      ),
+    ).resolves.toEqual(new Set(["javascript-application-contract"]));
+    const electron = await resolvedPackages(
+      ["scripts/rea.mjs", "inspect-electron-fuses", "--schema", "--json"],
+      entries,
+    );
+    expect(electron).toContain("electron-commands");
+    expect(electron).toContain("electron-contracts");
+  });
+
   it("loads only the selected diagnostic factory for a standalone command", async () => {
     const directory = await createTestTempDirectory(
       "rea-cli-diagnostics-imports-",

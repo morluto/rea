@@ -2,29 +2,22 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
-import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
+import {
+  buildManagedPeFixture,
+  buildNativePeFixture,
+} from "../../../src/dotnet/ManagedPe.fixture.js";
 import { desktopApplicationSchema } from "../../../src/domain/desktopApplication.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-
-/** A complete PE image whose CLI directory is cleared: a native Windows image. */
-const nativePe = (): Buffer => {
-  const bytes = buildManagedPeFixture({ references: [] });
-  const optional = bytes.readUInt32LE(0x3c) + 24;
-  const directories =
-    optional + (bytes.readUInt16LE(optional) === 0x20b ? 112 : 96);
-  bytes.fill(0, directories + 14 * 8, directories + 15 * 8);
-  return bytes;
-};
 
 cliTest(
   "recognises a native SDL release the same way over CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-desktop-native-cli-");
     for (const [path, bytes] of [
-      ["PPSSPPWindows64.exe", nativePe()],
-      ["SDL2.dll", nativePe()],
+      ["PPSSPPWindows64.exe", buildNativePeFixture({ references: [] })],
+      ["SDL2.dll", buildNativePeFixture({ references: [] })],
       ["assets/ui_atlas.zim", "atlas"],
     ] as const) {
       await mkdir(join(root, path, ".."), { recursive: true });
@@ -97,9 +90,15 @@ cliTest(
         count: 2,
       }),
     ]);
+    // The fixture embeds a manifest resource, which Game.dll also offers.
     expect(summary.summary.next_probe_groups).toEqual([
       expect.objectContaining({
         operation: "inspect_managed_artifact",
+        count: 1,
+        example: expect.objectContaining({ priority: "application" }),
+      }),
+      expect.objectContaining({
+        operation: "inspect_artifact",
         count: 1,
         example: expect.objectContaining({ priority: "application" }),
       }),

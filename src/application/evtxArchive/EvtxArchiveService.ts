@@ -116,6 +116,7 @@ export const inspectEvtxArchiveEvidence = async (
     bytes: bytes.length,
   };
   const result = parseEvtxArchive(bytes, artifact, {
+    offset: input.offset,
     maxRecords: input.max_records,
   });
   if (!result.ok) return result;
@@ -126,12 +127,7 @@ export const inspectEvtxArchiveEvidence = async (
     {
       operation,
       predicateType: "rea.evtx-archive-inventory",
-      parameters: callerParameters({
-        path: input.path,
-        format: input.format,
-        max_file_bytes: input.max_file_bytes,
-        max_records: input.max_records,
-      }),
+      parameters: callerParameters(input),
       result: archive,
       confidence: "observed",
       limitations: archive.limitations,

@@ -70,7 +70,12 @@ describe("build secrets of one server", () => {
     const secrets = new DesktopBuildSecrets(directory);
     await expect(
       secrets.keep("../escaped", Buffer.from(FIRST)),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      _tag: "ProviderAdapterError",
+      userMessage: expect.stringContaining(
+        "\"../escaped\" as a withheld file's handle, which is not a secret's handle",
+      ),
+    });
     expect(await readdir(dirname(directory))).toEqual(["s"]);
   });
 });

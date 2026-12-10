@@ -158,15 +158,35 @@ describe("MIPS32 shared-library real-verifier expectations", () => {
   });
 
   it.each([
-    ["an unshifted local REL32", 0x304b8n, 0x10408],
-    ["a REL32 bound to the wrong import", 0x304c0n, 0x41004],
-    ["an unshifted global GOT entry for a definition", 0x404e0n, 0x204b8],
-    ["a GOT entry for an import outside EXTERNAL", 0x404d8n, 0],
-    ["a rewritten TLS slot", 0x404ecn, 1],
-  ])("rejects %s", (_label, address, value) => {
+    ["an unshifted local REL32", 0x304b8n, 0x10408, "REL32 at 0x304b8"],
+    [
+      "a REL32 bound to the wrong import",
+      0x304c0n,
+      0x41004,
+      "REL32 at 0x304c0",
+    ],
+    [
+      "an unshifted global GOT entry for a definition",
+      0x404e0n,
+      0x204b8,
+      "Global GOT entry 4 for rea_mips_so_table",
+    ],
+    [
+      "a GOT entry for an import outside EXTERNAL",
+      0x404d8n,
+      0,
+      "Global GOT entry 2 for rea_mips_so_external",
+    ],
+    ["a rewritten TLS slot", 0x404ecn, 1, "TLS slot at 0x404ec changed"],
+  ])("rejects %s", (_label, address, value, failure) => {
     const changed = words();
     changed.set(address, value);
-    expect(() => check({ words: changed })).toThrow();
+    expect(() => check({ words: changed })).toThrow(
+      expect.objectContaining({
+        message: expect.stringContaining(failure),
+        actual: BigInt(value),
+      }),
+    );
   });
 
   it("rebases a zero-valued local GOT page entry, as glibc does", () => {

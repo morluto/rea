@@ -838,6 +838,43 @@ describe("exportInstall from a package file", () => {
     });
   });
 
+  it("installs the packages that provided a virtual dependency on the capture host, and says so", () => {
+    // Chrome declares libasound2, a virtual package on Ubuntu 24.04 that apt refuses by name.
+    const installed = varicad({
+      library_packages: ["libasound2t64"],
+      package_file: {
+        ...VARICAD_FILE,
+        depends: ["libasound2 (>= 1.0.17)", "libc6 (>= 2.17)"],
+        pre_depends: [],
+        dependency_providers: { libasound2: ["libasound2t64"] },
+      },
+    });
+    const install = exportInstall(installed, "varicad", "x64", VARICAD_URL);
+    if (!install.ok) throw new Error(install.error.reason);
+
+    expect(install.value.packageFile?.dependencies).toEqual([
+      "libasound2t64",
+      "libc6",
+    ]);
+    expect(installLimitations(install.value, installed, false)).toContain(
+      "The capture host had no package named by these dependencies, so the computer installs the packages that provided them there instead: libasound2 as libasound2t64.",
+    );
+  });
+
+  it("says why it installs dependencies by their own names when the capture could not tell which packages provided them", () => {
+    const reason =
+      "dpkg-query is not installed, so a dependency the host had no package of is installed by its own name, which apt refuses when it is virtual";
+    const installed = varicad({
+      package_file: { ...VARICAD_FILE, dependency_providers_reason: reason },
+    });
+    const install = exportInstall(installed, "varicad", "x64", VARICAD_URL);
+    if (!install.ok) throw new Error(install.error.reason);
+
+    expect(installLimitations(install.value, installed, false)).toContain(
+      `${reason}.`,
+    );
+  });
+
   it("installs a file for all architectures on the capture host's", () => {
     const install = exportInstall(
       varicad({ package_file: { ...VARICAD_FILE, architecture: "all" } }),

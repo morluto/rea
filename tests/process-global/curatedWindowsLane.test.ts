@@ -80,6 +80,12 @@ describe("curated Windows test lane", () => {
     );
   });
 
+  it("keeps generated npm CMD shim ownership in the Windows lane", async () => {
+    expect(await explicitPaths("windows")).toContain(
+      "tests/boundary/filesystem/clientCmdShimOwnership.test.ts",
+    );
+  });
+
   it("keeps the adjacent npm fallback regression in the lane", async () => {
     expect(await explicitPaths("windows")).toContain(
       "tests/boundary/process/packageNpmInvocation.test.ts",

@@ -8,6 +8,7 @@ import {
   sameLexicalDirectory,
   withinLexicalDirectory,
 } from "../filesystem/cacheDirectory.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import { defaultDarwinHelperCacheDirectory } from "../process/DarwinHelperCache.js";
 import { linuxHopperReleaseCacheDirectory } from "./LinuxHopperCacheDirectory.js";
 
@@ -18,7 +19,7 @@ import {
 } from "./SetupSkill.js";
 
 import {
-  isMissing,
+  aggregateUninstallStatus,
   item,
   type ManagedPathStats,
   type UninstallFileSystem,
@@ -162,7 +163,7 @@ const purgeManagedData = async (
       );
   } catch (cause: unknown) {
     return names.map((name) =>
-      isMissing(cause)
+      isEnoentError(cause)
         ? item(
             name,
             "skipped",
@@ -199,7 +200,7 @@ const removeManagedPath = async (
     await fileSystem.remove(path);
     return item(name, "removed", `Removed ${path}.`);
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "skipped", `${path} does not exist.`)
       : item(
           name,
@@ -236,22 +237,7 @@ export const removeManagedSkills = async (
       removeManagedSkill(path, `${client} (${path})`, fileSystem, writeBlocker),
     ),
   );
-  const failed = results.find(({ status }) => status === "failed");
-  if (failed !== undefined)
-    return item(
-      "skill",
-      "failed",
-      results
-        .map(({ name, status, detail }) => `${name}: ${status} (${detail})`)
-        .join(" "),
-    );
-  const status = results.some(
-    ({ status: resultStatus }) => resultStatus === "removed",
-  )
-    ? "removed"
-    : results.some(({ status: resultStatus }) => resultStatus === "retained")
-      ? "retained"
-      : "skipped";
+  const status = aggregateUninstallStatus(results);
   return item(
     "skill",
     status,
@@ -273,7 +259,7 @@ export const inspectManagedSkill = async (
   try {
     root = await fileSystem.stat(path);
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "skipped", "Skill directory does not exist.")
       : item(name, "failed", "Skill directory could not be inspected.");
   }
@@ -290,7 +276,7 @@ export const inspectManagedSkill = async (
     if (manifest.isFile?.() !== true)
       return item(name, "retained", "Skill manifest is not a regular file.");
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "retained", "Skill ownership could not be established.")
       : item(name, "failed", "Skill manifest could not be inspected.");
   }
@@ -299,7 +285,7 @@ export const inspectManagedSkill = async (
     content = await (fileSystem.readRegularText?.(manifestPath) ??
       fileSystem.readText(manifestPath));
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "retained", "Skill ownership could not be established.")
       : item(name, "failed", "Skill manifest could not be read.");
   }
@@ -431,7 +417,7 @@ const removeManagedSkillFile = async (
           `Managed path parent was retained: ${parent}.`,
         );
     } catch (cause: unknown) {
-      return isMissing(cause)
+      return isEnoentError(cause)
         ? item(
             name,
             "skipped",
@@ -450,7 +436,7 @@ const removeManagedSkillFile = async (
   try {
     stats = await fileSystem.stat(target);
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "skipped", `${target} does not exist.`)
       : item(name, "failed", `Managed file could not be inspected: ${target}.`);
   }
@@ -470,7 +456,7 @@ const removeManagedSkillFile = async (
     await fileSystem.remove(target, false);
     return item(name, "removed", `Removed ${target}.`);
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? item(name, "skipped", `${target} does not exist.`)
       : item(name, "failed", `Managed file could not be removed: ${target}.`);
   }

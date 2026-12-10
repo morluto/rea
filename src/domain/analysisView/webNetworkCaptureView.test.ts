@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { createEvidence } from "../evidence.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
 import { webNetworkCaptureSchema } from "../webNetworkCapture.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectAnalysisView } from "./analysisView.js";
 import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 import { timedCaptureEvidence } from "../../../tests/fixtures/analysisView.js";
@@ -84,6 +85,90 @@ const capture = () => {
     },
   };
 };
+
+it("continues byte-limited complete capture pages in retained record order", () => {
+  const { parent, report } = capture();
+  const records = Array.from({ length: 12 }, (_, index) => ({
+    ...report.records[0]!,
+    ordinal: 32 - index,
+    reported: {
+      response: { content: { text: `${String(index)}:${"é".repeat(60_000)}` } },
+    },
+    binary_fields: [],
+    numeric_literals: [],
+  }));
+  const source = {
+    ...parent,
+    normalizedResult: { ...report, records, total_records: 40 },
+  };
+  const read = (offset: number) => {
+    const result = projectAnalysisView(source, {
+      kind: "capture",
+      detail: "complete",
+      offset,
+      limit: records.length,
+    });
+    if (!result.ok) throw result.error;
+    if (result.value.kind !== "capture")
+      throw new Error("Expected capture page");
+    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    return result.value;
+  };
+  const first = read(0);
+  expect(first.coverage.total).toBe(records.length);
+  const next = first.coverage.next_offset;
+  if (next === null) throw new Error("Expected capture continuation");
+  expect(next).toBe(first.items.length);
+  const second = read(next);
+  expect(second.coverage.next_offset).toBeNull();
+  expect([...first.items, ...second.items]).toEqual(records);
+});
+
+it("names the retained parent when a complete capture record cannot fit alone", () => {
+  const { parent, report } = capture();
+  const record = {
+    ...report.records[0]!,
+    reported: {
+      response: { content: { text: "x".repeat(ANALYSIS_VIEW_PAGE_BYTES) } },
+    },
+    binary_fields: [],
+    numeric_literals: [],
+  };
+  const source = {
+    ...parent,
+    normalizedResult: { ...report, records: [record] },
+  };
+  expect(
+    projectAnalysisView(source, {
+      kind: "capture",
+      detail: "complete",
+      offset: 0,
+      limit: 1,
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      reportedLimits: {
+        parent_evidence_id: parent.evidenceId,
+        limit_bytes: ANALYSIS_VIEW_PAGE_BYTES,
+      },
+    },
+  });
+  expect(
+    projectAnalysisView(source, {
+      kind: "capture",
+      detail: "preview",
+      offset: 0,
+      limit: 1,
+    }),
+  ).toMatchObject({
+    ok: true,
+    value: { items: [{ ordinal: record.ordinal }] },
+  });
+});
 
 it("uses qlog event headlines without promoting HTTP-shaped extensions", () => {
   const { report } = capture();

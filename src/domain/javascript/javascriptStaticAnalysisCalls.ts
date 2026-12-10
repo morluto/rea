@@ -39,6 +39,7 @@ import {
 } from "./javascriptAstValues.js";
 import type {
   JavaScriptAnalysisAccumulator as AnalysisAccumulator,
+  JavaScriptCallLike,
   JavaScriptEndpointInput as EndpointInput,
   JavaScriptFindingContext as FindingContext,
   JavaScriptReferenceInput as ReferenceInput,
@@ -70,11 +71,6 @@ import {
   semanticModuleRequireCallAt,
   semanticModuleRequireReceiver,
 } from "./javascriptSemanticRequireOrigin.js";
-
-type JavaScriptCallLike =
-  | t.CallExpression
-  | t.OptionalCallExpression
-  | t.NewExpression;
 
 /** Inspect one call or new expression for references, endpoints, storage, and roles. */
 export const inspectCall = (
@@ -796,8 +792,7 @@ const requestInitializerPrecedesSite = (
   );
 };
 
-const requestReferenceNode = (node: t.Node): t.Node => {
-  const target = unwrapJavaScriptExpression(node).node;
+const requestToStringReceiver = (target: t.Node): t.Node | undefined => {
   if (
     (t.isCallExpression(target) || t.isOptionalCallExpression(target)) &&
     target.arguments.length === 0
@@ -810,7 +805,12 @@ const requestReferenceNode = (node: t.Node): t.Node => {
     )
       return unwrapJavaScriptExpression(callee.object).node;
   }
-  return target;
+  return undefined;
+};
+
+const requestReferenceNode = (node: t.Node): t.Node => {
+  const target = unwrapJavaScriptExpression(node).node;
+  return requestToStringReceiver(target) ?? target;
 };
 
 /** Resolve an immutable URL object or alias only while shared effects say it is unchanged. */
@@ -822,21 +822,10 @@ const urlObjectRequestTarget = (
   seen = new Set<string>(),
   isToString = false,
 ): string | undefined => {
-  let target = unwrapJavaScriptExpression(node).node;
-  if (
-    (t.isCallExpression(target) || t.isOptionalCallExpression(target)) &&
-    target.arguments.length === 0
-  ) {
-    const callee = unwrapJavaScriptExpression(target.callee).node;
-    if (
-      (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) &&
-      semanticStaticPropertyName(callee.property, callee.computed) ===
-        "toString"
-    ) {
-      target = unwrapJavaScriptExpression(callee.object).node;
-      isToString = true;
-    }
-  }
+  const expression = unwrapJavaScriptExpression(node).node;
+  const receiver = requestToStringReceiver(expression);
+  const target = receiver ?? expression;
+  isToString ||= receiver !== undefined;
   if (!t.isIdentifier(target) || index.mayObserve(site, target))
     return undefined;
   const binding = index.bindingForReferenceAt(target);

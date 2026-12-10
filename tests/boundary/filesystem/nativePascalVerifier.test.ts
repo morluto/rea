@@ -12,6 +12,7 @@ import { basename, join } from "node:path";
 import { expect, it } from "vitest";
 import { createCanonicalTemporaryDirectory } from "../../../scripts/lib/canonical-temporary-directory.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 
 it("uses the canonical spelling for a verifier directory allocated through a symlink", async () => {
   const root = await createTestTempDirectory("rea-pascal-verifier-path-");
@@ -104,7 +105,7 @@ it.skipIf(process.platform !== "darwin")(
         verifier.once("close", (code, signal) => resolve({ code, signal }));
       });
       expect(result).toEqual({ code: 143, signal: null });
-      for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
+      for (const pid of pids) expect(await processHasStopped(pid)).toBe(true);
       expect(
         (await readdir(root)).filter((name) =>
           name.startsWith("rea-pascal-calls-"),

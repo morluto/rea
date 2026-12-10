@@ -279,11 +279,7 @@ export const centralDirectoryV1SignatureEntries = (
       offset: baseOffset + centralDirectoryOffset,
       detail: "declared central-directory extent is outside the file",
     });
-  const reader = new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    "zip",
-  );
+  const reader = BinaryReader.fromView(bytes, true, "zip");
   // A record takes at least its fixed bytes, so the walk fails before a
   // declared count past this capacity is reached.
   const capacity = Math.min(

@@ -1,6 +1,5 @@
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import { execFile } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 import { expect, it } from "vitest";
@@ -189,12 +188,7 @@ it.each(cases)(
         ].map((path) => [path, `module.exports = ${JSON.stringify(path)};`]),
       ),
     };
-    await Promise.all(
-      Object.entries(files).map(async ([path, text]) => {
-        await mkdir(dirname(join(root, path)), { recursive: true });
-        await writeFile(join(root, path), text);
-      }),
-    );
+    await writeFixtureFiles(root, files);
     for (const moduleKind of ["import", "require"] as const) {
       const runner =
         moduleKind === "import"

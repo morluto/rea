@@ -7,10 +7,7 @@ import { writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished } from "vitest";
-import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
-import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
-import { ManagedStaticProvider } from "../../../src/dotnet/ManagedStaticProvider.js";
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import {
@@ -20,6 +17,7 @@ import {
 import { managedArtifactInspectionSchema } from "../../../src/domain/managed/managedArtifact.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { createManagedStaticTestSession } from "../../fixtures/managedStaticSession.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -28,9 +26,7 @@ import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mj
 import { createTestMcp } from "../../support/mcp/mcpFixture.js";
 
 const createHarness = async () => {
-  const session = composeBinarySession(new AnalysisProviderRegistry([]), [
-    new ManagedStaticProvider(),
-  ]);
+  const session = createManagedStaticTestSession();
   return createApplicationMcpHarness({ session });
 };
 
@@ -103,12 +99,12 @@ it("returns a first-call overview and pages the unchanged source after its file 
     expect(complete.operation).toBe("inspect_managed_artifact");
     expect(complete.evidence_id).toBe(parent.evidence_id);
   }
-  const reused = await client.callTool({
+  const boundaries = await client.callTool({
     name: "inspect_managed_native_boundaries",
-    arguments: {},
+    arguments: { path },
   });
-  expect(reused.isError).not.toBe(true);
-  expect(parseEvidence(reused.structuredContent).subject?.local_path).toBe(
+  expect(boundaries.isError).not.toBe(true);
+  expect(parseEvidence(boundaries.structuredContent).subject?.local_path).toBe(
     path,
   );
   const original = JSON.stringify(parent);

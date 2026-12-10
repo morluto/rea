@@ -235,7 +235,13 @@ it("counts numeric percent-prefixed PTX register names", () => {
 it.each(["0", "%"])("rejects malformed PTX register identifier %s", (name) => {
   expect(() => [
     ...readPtxKernels(`.entry kernel() { .reg .b32 ${name}; ret; }`, "object"),
-  ]).toThrow();
+  ]).toThrow(
+    expect.objectContaining({
+      _tag: "ParseFailureError",
+      kind: "malformed",
+      message: "PTX register declaration has no type or name",
+    }),
+  );
 });
 it("does not round overflowing register totals or accept truncated ranges", () => {
   for (const declaration of [
@@ -266,16 +272,22 @@ it("retains overlong unsupported register type prefixes within the PTX text", ()
   expect(row!.coverage).toBe("partial");
 });
 it.each([
-  "/* unfinished",
-  ".entry broken(",
-  ".entry k",
-  ".entry k ) { ret; }",
-  ".entry k() {",
-  ".entry k() .pragma; { ret; }",
-  ".entry k() {.reg .u32 %x}",
-  ".entry k() {.reg %x;}",
-])("rejects incomplete PTX %s", (text) => {
-  expect(() => [...readPtxKernels(text, "object")]).toThrow();
+  ["/* unfinished", "Unterminated PTX comment"],
+  [".entry broken(", "Truncated PTX entry declaration"],
+  [".entry k", "Truncated PTX entry declaration"],
+  [".entry k ) { ret; }", "Malformed PTX entry name or parameters"],
+  [".entry k() {", "Truncated PTX entry declaration"],
+  [".entry k() .pragma; { ret; }", "Malformed PTX entry pragma"],
+  [".entry k() {.reg .u32 %x}", "Malformed PTX resource declaration"],
+  [".entry k() {.reg %x;}", "PTX register declaration has no type or name"],
+])("rejects incomplete PTX %s", (text, message) => {
+  expect(() => [...readPtxKernels(text, "object")]).toThrow(
+    expect.objectContaining({
+      _tag: "ParseFailureError",
+      kind: "malformed",
+      message,
+    }),
+  );
 });
 
 it("does not label unrelated malformed quoted text as a recognized PTX artifact", () => {

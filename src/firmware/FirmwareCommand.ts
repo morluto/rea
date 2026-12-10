@@ -1,4 +1,5 @@
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import {
   processInspectionCancellationError,
   retainProcessInspectionCleanup,
@@ -133,17 +134,26 @@ export const resolveFirmwareCommand = async (
   signal?: AbortSignal,
 ) => {
   const variable = FIRMWARE_TOOL_REQUIREMENTS[engine].commandEnvironment;
+  // No setting makes another host supported, so the host is refused before
+  // the configuration is read.
+  if (!firmwareHostSupported(platform)) {
+    const reason = `This firmware integration runs only on Linux; this host is ${platform}`;
+    throw new AnalysisCapabilityUnavailableError(engine, operation, reason, {
+      userMessage: `${reason}.`,
+      remediationAction: `Run ${operation} on a Linux host with ${variable} set; no setting enables it on this host.`,
+    });
+  }
   const configured = environment[variable];
-  if (
-    !firmwareHostSupported(platform) ||
-    configured === undefined ||
-    !isAbsolute(configured)
-  )
-    throw firmwareToolUnavailable(
-      engine,
-      operation,
-      `This integration requires Linux and an absolute ${variable} path to the caller-supplied tool`,
-    );
+  if (configured === undefined || !isAbsolute(configured)) {
+    const reason = `This integration requires an absolute ${variable} path to the caller-supplied tool`;
+    throw new AnalysisCapabilityUnavailableError(engine, operation, reason, {
+      userMessage: reason,
+      remediationAction: toolSetupRemediation(
+        engine,
+        `Set ${variable} to the absolute path of ${FIRMWARE_TOOL_REQUIREMENTS[engine].requirement}.`,
+      ),
+    });
+  }
   const selection = await selectArtifactCommandPath(configured, signal).catch(
     (cause: unknown) => {
       if (cause instanceof ArtifactReaderFailure) throw cause;

@@ -1,4 +1,4 @@
-import { appendToMapList } from "../../domain/appendToMapList.js";
+import { groupByNonNullKey } from "../../domain/appendToMapList.js";
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 import {
@@ -7,7 +7,6 @@ import {
   type Keyed,
 } from "../../domain/keyedCollection.js";
 
-import { artifactExpansionBudgetBytes } from "../../domain/artifactExpansionBudget.js";
 import type {
   FitImageMetadata,
   FitMetadata,
@@ -28,9 +27,9 @@ import {
 import { isParseLimit } from "../../domain/parseFailureAnalysisError.js";
 import {
   ArtifactReaderFailure,
-  malformedArtifact,
+  malformedArtifactFor,
 } from "../../resources/index.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 
 // Fixed resource bounds; configurable ceilings are tracked in #6176.
 const FIT_MAX_IMAGES = 1024;
@@ -57,6 +56,10 @@ export interface FitStructure {
   readonly metadata: FitMetadata;
   readonly images: FitImageDeclaration[];
   readonly limitations: string[];
+  /** The first byte after the devicetree and every external image range. */
+  readonly extent: number;
+  /** Exact padding lengths supported by mkimage's default alignment rules. */
+  readonly trailingPaddingLengths: readonly number[];
 }
 
 interface FitLayout {
@@ -94,8 +97,7 @@ const CONFIGURATION_REFERENCES = [
 ] as const;
 
 const align4 = (value: number): number => Math.ceil(value / 4) * 4;
-const formatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact("fit", `FIT is malformed: ${detail}`);
+const formatFailure = malformedArtifactFor("fit", "FIT");
 const capacityFailure = (message: string): ArtifactReaderFailure =>
   new ArtifactReaderFailure("limit", message, { boundary: "capacity" });
 const nodeName = (node: FitNode): string =>
@@ -126,8 +128,6 @@ const propertyOf = (node: FitNode, name: string): FitProperty | undefined => {
 const valueOf = (fdt: Buffer, property: FitProperty): Buffer =>
   fdt.subarray(property.offset, property.offset + property.bytes);
 
-// A property value is data: a leading U+FEFF is not a file encoding signature.
-const utf8 = strictUtf8Decoder("preserve");
 const nulCount = (raw: Buffer): number => {
   let count = 0;
   for (let i = 0; i < raw.length; i += 1) if (raw[i] === 0) count += 1;
@@ -147,7 +147,8 @@ const nulStrings = (
   const raw = valueOf(fdt, property);
   if (raw.at(-1) !== 0 || nulCount(raw) > maxStrings) return undefined;
   try {
-    return utf8.decode(raw.subarray(0, -1)).split("\0");
+    // A property value is data: a leading U+FEFF is not a file encoding signature.
+    return decodeStrictUtf8(raw.subarray(0, -1), "preserve").split("\0");
   } catch {
     return undefined;
   }
@@ -176,32 +177,28 @@ export const createFitDigest = (
   };
 };
 
-const fitString: FitFact<string | null> = (facts, node, name) => {
+const fitPropertyStrings = (
+  facts: FitFacts,
+  node: FitNode,
+  name: string,
+  maxStrings = 1,
+): string[] | undefined => {
   const property = propertyOf(node, name);
-  if (property === undefined) return null;
-  const strings = nulStrings(facts.fdt, property);
-  if (strings?.length === 1) return strings[0] ?? null;
-  facts.limitations.push(
-    `${node.path}: ${name} is not a NUL-terminated UTF-8 string`,
-  );
-  return null;
+  if (property === undefined) return undefined;
+  const strings = nulStrings(facts.fdt, property, maxStrings);
+  if (strings === undefined)
+    facts.limitations.push(
+      `${node.path}: ${name} is not a NUL-terminated UTF-8 string${maxStrings === 1 ? "" : " list"}`,
+    );
+  return strings;
 };
 
-const fitStrings: FitFact<string[]> = (facts, node, name) => {
-  const property = propertyOf(node, name);
-  if (property === undefined) return [];
-  // fitConfigurations bounds every reference list before decoding.
-  const strings = nulStrings(
-    facts.fdt,
-    property,
-    FIT_MAX_CONFIGURATION_REFERENCES,
-  );
-  if (strings !== undefined) return strings;
-  facts.limitations.push(
-    `${node.path}: ${name} is not a NUL-terminated UTF-8 string list`,
-  );
-  return [];
-};
+const fitString: FitFact<string | null> = (facts, node, name) =>
+  fitPropertyStrings(facts, node, name)?.[0] ?? null;
+
+// fitConfigurations bounds every reference list before decoding.
+const fitStrings: FitFact<string[]> = (facts, node, name) =>
+  fitPropertyStrings(facts, node, name, FIT_MAX_CONFIGURATION_REFERENCES) ?? [];
 
 const fitU32: FitFact<number | null> = (facts, node, name) => {
   const property = propertyOf(node, name);
@@ -462,11 +459,11 @@ const assertImageDataLinks = (
   }
 };
 
-/** External ranges may not overlap the devicetree or each other, except linked shares. */
-const assertDisjoint = (
+/** Establish the external extent while rejecting overlaps outside linked shares. */
+const checkedFitExtent = (
   images: readonly FitImageDeclaration[],
   totalsize: number,
-): void => {
+): Pick<FitStructure, "extent" | "trailingPaddingLengths"> => {
   const owner = (image: FitImageDeclaration): string =>
     image.metadata.image_data ?? image.name;
   const ranges = images
@@ -483,8 +480,11 @@ const assertDisjoint = (
         previous.start === image.start &&
         previous.size === image.size &&
         owner(previous) === owner(image)
-      )
+      ) {
+        // Alignment belongs to the image that owns the stored bytes.
+        if (image.metadata.image_data === null) previous = image;
         continue;
+      }
       throw formatFailure(
         `image data overlaps: /images/${image.name} and ${previous === undefined ? "the FIT devicetree" : `/images/${previous.name}`}`,
       );
@@ -492,6 +492,17 @@ const assertDisjoint = (
     previous = image;
     end = image.start + image.size;
   }
+  // Older mkimage versions align all external images to four bytes. Newer
+  // versions use eight for flat_dt. The FIT header records no writer version.
+  const size = previous?.size ?? 0;
+  const padding4 = align4(size) - size;
+  return {
+    extent: end,
+    trailingPaddingLengths:
+      previous?.metadata.type === "flat_dt"
+        ? [padding4, Math.ceil(size / 8) * 8 - size]
+        : [padding4],
+  };
 };
 
 const fitConfiguration = (
@@ -611,11 +622,7 @@ export const readFitStructure = (
 ): FitStructure => {
   const { report: tree, structureLimitations } = parseFit(fdt, path);
   const byPath = new Map(tree.nodes.map((node) => [node.path, node]));
-  const children = new Map<string, FitNode[]>();
-  for (const node of tree.nodes) {
-    if (node.parent === null) continue;
-    appendToMapList(children, node.parent, node);
-  }
+  const children = groupByNonNullKey(tree.nodes, ({ parent }) => parent);
   const root = byPath.get("/");
   if (root === undefined || !byPath.has("/images"))
     throw formatFailure("/images node is missing");
@@ -631,15 +638,7 @@ export const readFitStructure = (
     imageDeclaration(layout, node, index),
   );
   assertImageDataLinks(images, fdt);
-  assertDisjoint(images, totalsize);
-  const declared = images.reduce((sum, image) => sum + image.size, 0);
-  const budget = artifactExpansionBudgetBytes(fileSize);
-  if (declared > budget)
-    throw new ArtifactReaderFailure(
-      "limit",
-      `FIT images declare ${String(declared)} bytes, exceeding this file's ${String(budget)}-byte expansion budget`,
-      { boundary: "memory" },
-    );
+  const extent = checkedFitExtent(images, totalsize);
   const facts: FitFacts = {
     fdt,
     reader,
@@ -648,6 +647,7 @@ export const readFitStructure = (
   return {
     images,
     limitations: facts.limitations,
+    ...extent,
     metadata: {
       kind: "fit",
       fdt_version: tree.header.version,

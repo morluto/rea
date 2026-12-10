@@ -262,17 +262,29 @@ export class VerifierFixture {
 /**
  * Run a verifier against its fixture and release the fixture afterwards,
  * keeping both the verification failure and any cleanup failure.
+ * A failed run may request diagnostic retention after its resources close.
  * @template T
  * @param {VerifierFixture} fixture
  * @param {(fixture: VerifierFixture) => T | Promise<T>} operation
+ * @param {{ retainOnFailure?: string }} [options]
  * @returns {Promise<T>}
  */
-export async function withVerifierFixture(fixture, operation) {
+export async function withVerifierFixture(fixture, operation, options = {}) {
+  let operationFailed = false;
   try {
-    return await withVerifierCleanup(
-      () => operation(fixture),
-      [() => fixture.release()],
-    );
+    return await withVerifierCleanup(async () => {
+      try {
+        return await operation(fixture);
+      } catch (cause) {
+        operationFailed = true;
+        throw cause;
+      }
+    }, [
+      () =>
+        operationFailed && options.retainOnFailure !== undefined
+          ? fixture.keep(options.retainOnFailure)
+          : fixture.release(),
+    ]);
   } catch (cause) {
     // The caller holds this failure, so it carries the retained fixture as
     // its own cleanup lease rather than only on a nested cleanup error.

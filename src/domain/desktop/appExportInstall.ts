@@ -69,7 +69,7 @@ export interface ExportPackageFile {
   /** Where the download is put, in the environment folder. */
   readonly path: string;
   readonly architecture: string;
-  /** apt packages installed before it: the first alternative of each of its Depends and Pre-Depends entries. */
+  /** apt packages installed before it: the first alternative of each of its Depends and Pre-Depends entries, or the installed packages that provided it on the capture host. */
   readonly dependencies: readonly string[];
   /** Relationship entries that name no package REA could read. */
   readonly unreadDependencies: readonly string[];

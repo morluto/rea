@@ -11,7 +11,7 @@ import {
   ArtifactPathRegistry,
   normalizeArtifactPath,
   ArtifactReaderFailure,
-  malformedArtifact,
+  malformedArtifactFor,
   artifactReaderLimitFailure,
 } from "../resources/index.js";
 import {
@@ -58,10 +58,11 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetad
     this.#admission = admission;
   }
 
-  formatMetadata(): NodeSeaMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    if (metadata === undefined) return undefined;
-    return { ...metadata, exec_argv: [...metadata.exec_argv] };
+  override formatMetadata(): NodeSeaMetadata | undefined {
+    return this.snapshotMetadata((metadata) => ({
+      ...metadata,
+      exec_argv: [...metadata.exec_argv],
+    }));
   }
 
   /** Also drop the admitted decode, which only a completed preparation releases. */
@@ -258,5 +259,4 @@ function* seaMembers(decoded: DecodedNodeSeaBlob): Generator<{
     };
 }
 
-const formatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact("node-sea", `Node SEA blob is malformed: ${detail}`);
+const formatFailure = malformedArtifactFor("node-sea", "Node SEA blob");

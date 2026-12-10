@@ -15,6 +15,7 @@ import { setImmediate } from "node:timers/promises";
 import {
   ArtifactReaderFailure,
   malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
   assertArtifactReadActive,
   artifactReaderLimitFailure,
@@ -32,7 +33,7 @@ import {
   type PositionalArtifactEntries,
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 
 const PACK_DIR_ENCRYPTED = 1;
 const PACK_REL_FILEBASE = 2;
@@ -40,10 +41,8 @@ const PACK_SPARSE_BUNDLE = 4;
 const PACK_FILE_ENCRYPTED = 1;
 const PACK_FILE_REMOVAL = 2;
 const DIRECTORY_CHUNK_BYTES = 64 * 1024;
-const UTF8 = strictUtf8Decoder("preserve");
-
 /** One descriptor, one validated directory, and bounded positional member reads. */
-export class GodotPckArtifactReader extends PositionalArtifactReader {
+export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMetadata> {
   override readonly format = "godot-pck" as const;
   readonly #location: GodotPckLocation | undefined;
   #header: GodotPckMetadata | undefined;
@@ -64,7 +63,7 @@ export class GodotPckArtifactReader extends PositionalArtifactReader {
     this.#location = admission?.location;
   }
 
-  formatMetadata(): GodotPckMetadata | undefined {
+  override formatMetadata(): GodotPckMetadata | undefined {
     return this.#header === undefined ? undefined : { ...this.#header };
   }
 
@@ -188,7 +187,7 @@ export class GodotPckArtifactReader extends PositionalArtifactReader {
         "unavailable",
         `Godot unknown member flags are unsupported: 0x${flags.toString(16)}`,
       );
-    const sourcePath = pckMemberPath(rawPath);
+    const { sourcePath, path } = pckMemberPath(rawPath);
     // A format 2–4 removal references a path in an overlay, with no member bytes.
     if ((flags & PACK_FILE_REMOVAL) !== 0) return undefined;
     if (header.format_version === 1 && offset === 0n)
@@ -216,7 +215,7 @@ export class GodotPckArtifactReader extends PositionalArtifactReader {
     if (size > BigInt(header.pack_end - start))
       throw formatFailure(`member exceeds the pack: ${sourcePath}`);
     return {
-      path: sourcePath.startsWith("res://") ? sourcePath.slice(6) : sourcePath,
+      path,
       sourcePath,
       kind: "file" as const,
       declaredSize: Number(size),
@@ -331,21 +330,37 @@ const readGodotPckHeader = async (
   };
 };
 
-const pckMemberPath = (raw: Buffer): string => {
+const pckMemberPath = (raw: Buffer): { sourcePath: string; path: string } => {
   let end = raw.length;
   while (end > 0 && raw[end - 1] === 0) end--;
-  let path: string;
+  let sourcePath: string;
   try {
-    path = UTF8.decode(raw.subarray(0, end));
+    sourcePath = decodeStrictUtf8(raw.subarray(0, end), "preserve");
   } catch (cause: unknown) {
     throw malformedArtifact("godot-pck", "Godot PCK path is not valid UTF-8", {
       cause,
       field: "path",
     });
   }
-  if (path.length === 0 || path === "res://" || path.includes("\0"))
+  if (sourcePath.length === 0 || sourcePath.includes("\0"))
     throw formatFailure("empty or NUL-containing member path");
-  return path;
+  let path = sourcePath;
+  if (sourcePath.startsWith("res://")) {
+    let start = 6;
+    // Only the resource scheme admits redundant leading separators and ./.
+    while (start < sourcePath.length) {
+      if (sourcePath[start] === "/") start++;
+      else if (
+        sourcePath[start] === "." &&
+        (start + 1 === sourcePath.length || sourcePath[start + 1] === "/")
+      )
+        start++;
+      else break;
+    }
+    path = sourcePath.slice(start);
+    if (path.length === 0) throw formatFailure("empty resource member path");
+  }
+  return { sourcePath, path };
 };
 
 /** One bounded read window; no whole-pack buffer or per-member source reopening. */
@@ -444,8 +459,7 @@ const toSafeOffset = (
     throw formatFailure(`${subject} offset exceeds the pack`);
   return base + Number(offset);
 };
-const formatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact("godot-pck", `Godot PCK is malformed: ${detail}`);
+const formatFailure = malformedArtifactFor("godot-pck", "Godot PCK");
 const metadataLimit = (
   limits: GodotReaderLimits,
   required: number,

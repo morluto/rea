@@ -552,7 +552,9 @@ process.stdin.on("data", (chunk) => {
     expect((await second).ok).toBe(false);
     expect((await first).ok).toBe(true);
     expect((await third).ok).toBe(true);
-    await expect(readFile(overlapPath, "utf8")).rejects.toThrow();
+    await expect(readFile(overlapPath, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   },
 );
 

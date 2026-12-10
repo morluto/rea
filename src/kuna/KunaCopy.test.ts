@@ -135,6 +135,7 @@ it.each(["read", "write"] as const)(
     controller.abort(reason);
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(settled).toBe(false);
+    expect(handles.length).toBeGreaterThan(0);
     expect(handles.every(({ fd }) => fd >= 0)).toBe(true);
     held.release();
     const failure = await result;
