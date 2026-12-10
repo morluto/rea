@@ -19,16 +19,9 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import {
-  itemsPageOwner,
-  selectByteBoundedViewRows,
-  type ByteBoundedPageOwner,
-} from "./byteBoundedViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { matchingViewFields, pickFields } from "./selectViewRows.js";
 
 export const graphqlContractViewContextSchema = graphqlContractSchema.omit({
@@ -81,7 +74,7 @@ export const graphqlContractViewItemsSchema = z.union([
 type View = z.output<typeof graphqlContractViewRequestSchema>;
 /** Scan retained facts once; allocate projections only for the selected page. */
 const createRowSelector =
-  (view: View, owner: ByteBoundedPageOwner) =>
+  (view: View, context: { readonly parent_evidence_id: string }) =>
   <Row extends object, Key extends keyof Row & string>(
     rows: readonly Row[],
     filters: readonly [keyof Row, readonly string[] | undefined][],
@@ -90,7 +83,7 @@ const createRowSelector =
   ) => {
     const keys = new Set<string>(view.fields ?? defaults);
     for (const key of Object.keys(required)) keys.add(key);
-    return selectByteBoundedViewRows(
+    return selectViewPageWithSingleRowFallback(
       rows,
       view,
       {
@@ -99,7 +92,8 @@ const createRowSelector =
           pickFields(row as Record<string, unknown>, keys) as Partial<Row> &
             Pick<Row, Key>,
       },
-      owner,
+      context,
+      `GraphQL ${view.collection}`,
     );
   };
 
@@ -115,9 +109,9 @@ const referenceDefaults = [
 const selectRows = (
   report: GraphqlContract,
   view: View,
-  owner: ByteBoundedPageOwner,
+  context: { readonly parent_evidence_id: string },
 ) => {
-  const select = createRowSelector(view, owner);
+  const select = createRowSelector(view, context);
   switch (view.collection) {
     case "types":
       return select(
@@ -227,14 +221,5 @@ export const projectGraphqlContractView = (
   if (view.kind === "summary")
     return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
   const envelope = { ...shared, ...context, view };
-  const selected = selectRows(
-    report,
-    view,
-    itemsPageOwner(parent.evidenceId, `GraphQL ${view.collection}`, envelope),
-  );
-  if (!selected.ok) return selected;
-  return ok({
-    ...envelope,
-    ...selectedViewPage(view.offset, selected.value),
-  });
+  return ok({ ...envelope, ...selectRows(report, view, envelope) });
 };
