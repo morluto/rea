@@ -61,6 +61,21 @@ const extendPrefix = async (
 };
 
 /**
+ * Whether a bounded prefix of a `size`-byte flash image or BIOS region could
+ * still be admitted as a PI UEFI flash image before running `admitUefiFlashImage`.
+ */
+export function isUefiFlashProbeCandidate(
+  prefix: Buffer,
+  size: number,
+): boolean {
+  return (
+    !claimsExecutableHeader(prefix, size) &&
+    prefix.includes("_FVH", "ascii") &&
+    !recognizesArtifactPrefix(prefix, size)
+  );
+}
+
+/**
  * Detect a PI flash image through an aligned `_FVH` plausibility probe over
  * the declared admission prefix (1 MiB). The prefix decides most misses
  * cheaply; only files that actually carry the signature cost a bounded
@@ -99,12 +114,7 @@ export async function probeUefiFlashImage(
     prefix = await readFileHandleRange(handle, 0, probeBytes, throwIfCancelled);
   }
   throwIfCancelled();
-  if (
-    claimsExecutableHeader(prefix, size) ||
-    !prefix.includes("_FVH", "ascii") ||
-    recognizesArtifactPrefix(prefix, size)
-  )
-    return false;
+  if (!isUefiFlashProbeCandidate(prefix, size)) return false;
 
   const readLimit = Math.min(UEFI_FIRMWARE_LIMITS.inputBytes, size);
   const observed =

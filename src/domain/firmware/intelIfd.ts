@@ -1,5 +1,6 @@
 import { byteToHex } from "../../kernel/byteToHex.js";
-import { readUint16At, readUint32At } from "../binaryContainer.js";
+import { readUint32At } from "../binaryContainer.js";
+import { UEFI_FIRMWARE_LIMITS } from "../uefi/uefiLimits.js";
 import type {
   IntelIfdMasterAccess,
   IntelIfdMasterRole,
@@ -33,7 +34,7 @@ export const INTEL_IFD_FLUMAP1_OFFSET = 0xefc;
 export const INTEL_IFD_OEM_OFFSET = 0xf00;
 export const INTEL_IFD_MAX_REGIONS = 16;
 export const INTEL_IFD_MAX_VSCC_INLINE = 16;
-export const INTEL_IFD_BIOS_PROBE_BYTES = 1024 * 1024;
+export const INTEL_IFD_BIOS_PROBE_BYTES = UEFI_FIRMWARE_LIMITS.scanProbeBytes;
 export const INTEL_IFD_ME_PROBE_BYTES = 64;
 
 export const INTEL_IFD_INVENTORY_SCOPE =
@@ -81,9 +82,6 @@ const DENSITY_BYTES_BY_CODE: Readonly<Record<number, number | null>> = {
 
 const readLe32 = (bytes: Uint8Array, offset: number): number =>
   readUint32At(bytes, offset, true);
-
-const readLe16 = (bytes: Uint8Array, offset: number): number =>
-  readUint16At(bytes, offset, true);
 
 const hexByte = (value: number): string => `0x${byteToHex(value & 0xff)}`;
 
@@ -184,6 +182,37 @@ const computeRegionSlotCount = (
   return Math.max(
     1,
     Math.min(Math.floor((nextAnchor - frba) / 4), INTEL_IFD_MAX_REGIONS),
+  );
+};
+
+const computeMasterSectionSlots = (
+  fcba: number,
+  frba: number,
+  fmba: number,
+  fpsba: number,
+  psl: number,
+  fmsba: number,
+): number => {
+  const anchors = [fcba, frba, fmba, INTEL_IFD_FLUMAP1_OFFSET];
+  if (
+    psl > 0 &&
+    fpsba > 0 &&
+    fpsba < INTEL_IFD_FLUMAP1_OFFSET &&
+    fpsba !== fmba
+  ) {
+    anchors.push(fpsba);
+  }
+  if (fmsba > 0 && fmsba < INTEL_IFD_FLUMAP1_OFFSET && fmsba !== fmba) {
+    anchors.push(fmsba);
+  }
+  anchors.sort((a, b) => a - b);
+  const fmbaIdx = anchors.indexOf(fmba);
+  if (fmbaIdx < 0 || fmbaIdx + 1 >= anchors.length) return MASTER_ROLES.length;
+  const nextAnchor = anchors[fmbaIdx + 1]!;
+  if (nextAnchor <= fmba) return MASTER_ROLES.length;
+  return Math.max(
+    3,
+    Math.min(Math.floor((nextAnchor - fmba) / 4), MASTER_ROLES.length),
   );
 };
 
@@ -293,9 +322,10 @@ export const parseIntelIfd = (
   const nr = (flmap0 >>> 24) & 0x7;
 
   const fmba = (flmap1 & 0xff) << 4;
-  const nm = (flmap1 >>> 8) & 0x3;
+  const nm = (flmap1 >>> 8) & 0x7;
   const fpsba = ((flmap1 >>> 16) & 0xff) << 4;
   const psl = (flmap1 >>> 24) & 0xff;
+  const fmsba = (flmap2 & 0xff) << 4;
 
   const headerMinBase = sigOffset + 0x10;
   for (const [label, off, need] of [
@@ -438,15 +468,53 @@ export const parseIntelIfd = (
     );
   }
 
-  // Decode Flash Master access control registers (FLMSTR1..FLMSTR5/6).
-  const maxMasterSlots = ifdVersion === "v2" ? 6 : Math.max(3, nm + 1);
+  // Decode Flash Master access control registers (FLMSTR1..FLMSTR6).
+  // Determine slot presence from the descriptor layout rather than skipping
+  // 0xffffffff or 0x00000000: in IFD v2, 0xffffffff grants every read/write
+  // bit (e.g. `ifdtool -u`) while 0x00000000 revokes all grants.
+  const masterSectionSlots = computeMasterSectionSlots(
+    fcba,
+    frba,
+    fmba,
+    fpsba,
+    psl,
+    fmsba,
+  );
+  const activeRegionTypes = new Set<IntelIfdRegionType>(
+    regions.map((r) => r.regionType),
+  );
   const masters: IntelIfdMasterAccess[] = [];
-  for (let i = 0; i < maxMasterSlots; i++) {
+  const masterLimit =
+    ifdVersion === "v1"
+      ? Math.min(masterSectionSlots, Math.max(3, nm + 1))
+      : masterSectionSlots;
+  for (let i = 0; i < masterLimit; i++) {
     const off = fmba + i * 4;
-    if (off + 4 > descriptorBytes.length || off + 4 > INTEL_IFD_FLUMAP1_OFFSET)
+    const mandatorySlot =
+      ifdVersion === "v1" ? true : i < 3 || i === 4 || (nm >= 4 && i < nm);
+    if (
+      off + 4 > descriptorBytes.length ||
+      off + 4 > INTEL_IFD_FLUMAP1_OFFSET
+    ) {
+      if (mandatorySlot) {
+        coverageUnknown = true;
+        limitations.push(
+          `Intel IFD master register FLMSTR${String(i + 1)} (${MASTER_ROLES[i]!}) at offset 0x${off.toString(16)} lies past available descriptor bytes and was not read.`,
+        );
+      }
       break;
+    }
     const raw = readLe32(descriptorBytes, off);
-    if (raw === 0xffffffff || raw === 0x00000000) continue;
+    if (!mandatorySlot) {
+      // Optional server/extension slots (FLMSTR4 DevExp, FLMSTR6 IE) on IFD v2
+      // default to erased 0xffffffff on client PCH layouts when undeclared.
+      const hasOptionalRegion =
+        i === 3
+          ? activeRegionTypes.has("device-exp1") ||
+            activeRegionTypes.has("device-exp2")
+          : i === 5 && activeRegionTypes.has("ie");
+      if (raw === 0xffffffff && !hasOptionalRegion) continue;
+    }
     const decoded = decodeMasterRegions(raw, ifdVersion);
     masters.push({
       master_index: i + 1,
@@ -467,26 +535,52 @@ export const parseIntelIfd = (
       const vtba = (flumap1 & 0xff) << 4;
       const vtl = (flumap1 >>> 8) & 0xff;
       const totalEntries = vtl >>> 1;
-      if (vtba >= headerMinBase && vtba < INTEL_IFD_FLUMAP1_OFFSET) {
-        for (let i = 0; i < totalEntries; i++) {
-          const entryOff = vtba + i * 8;
-          if (
-            entryOff + 8 > INTEL_IFD_FLUMAP1_OFFSET ||
-            entryOff + 8 > descriptorBytes.length
-          )
-            break;
-          const jid = readLe32(descriptorBytes, entryOff);
-          const vscc = readLe32(descriptorBytes, entryOff + 4);
-          if (jid === 0xffffffff && vscc === 0xffffffff) continue;
-          if (vsccEntries.length < INTEL_IFD_MAX_VSCC_INLINE) {
-            vsccEntries.push({
-              jid_raw: jid,
-              vscc_raw: vscc,
-              vendor_id: hexByte(jid & 0xff),
-              device_id: hexWord((jid >>> 8) & 0xffff),
-            });
-          } else {
-            omittedVsccEntries += 1;
+      const hasOddTrailingDword = (vtl & 1) !== 0;
+      if (vtl > 0) {
+        if (vtba < headerMinBase || vtba >= INTEL_IFD_FLUMAP1_OFFSET) {
+          coverageUnknown = true;
+          omittedVsccEntries += totalEntries;
+          limitations.push(
+            `FLUMAP1 declares ME VSCC table (VTL=${String(vtl)}, ${String(totalEntries)} entry(ies)) at out-of-bounds VTBA 0x${vtba.toString(16)}; entries were not read.`,
+          );
+        } else {
+          const tableBound = Math.min(
+            INTEL_IFD_FLUMAP1_OFFSET,
+            descriptorBytes.length,
+          );
+          let unreadEntries = 0;
+          for (let i = 0; i < totalEntries; i++) {
+            const entryOff = vtba + i * 8;
+            if (entryOff + 8 > tableBound) {
+              unreadEntries = totalEntries - i;
+              break;
+            }
+            const jid = readLe32(descriptorBytes, entryOff);
+            const vscc = readLe32(descriptorBytes, entryOff + 4);
+            if (jid === 0xffffffff && vscc === 0xffffffff) continue;
+            if (vsccEntries.length < INTEL_IFD_MAX_VSCC_INLINE) {
+              vsccEntries.push({
+                jid_raw: jid,
+                vscc_raw: vscc,
+                vendor_id: hexByte(jid & 0xff),
+                device_id: hexWord((jid >>> 8) & 0xffff),
+              });
+            } else {
+              omittedVsccEntries += 1;
+            }
+          }
+          if (unreadEntries > 0) {
+            coverageUnknown = true;
+            omittedVsccEntries += unreadEntries;
+            limitations.push(
+              `FLUMAP1 declares ${String(totalEntries)} ME VSCC entry(ies) at VTBA 0x${vtba.toString(16)} (VTL=${String(vtl)}), but ${String(unreadEntries)} entry(ies) extend past 0x${tableBound.toString(16)} and could not be read.`,
+            );
+          }
+          if (hasOddTrailingDword) {
+            coverageUnknown = true;
+            limitations.push(
+              `FLUMAP1 declares odd VTL=${String(vtl)} dwords at VTBA 0x${vtba.toString(16)}; trailing 4-byte partial VSCC dword was not decoded.`,
+            );
           }
         }
       }
@@ -552,32 +646,6 @@ const hasAsciiAt = (
   return true;
 };
 
-/**
- * Lightweight domain-only check for an aligned PI UEFI Firmware Volume (`_FVH` at
- * base + 0x28 with plausible HeaderLength >= 0x38 and 16-byte aligned base).
- */
-const hasAlignedUefiFirmwareVolume = (bytes: Uint8Array): boolean => {
-  for (let base = 0; base + 0x48 <= bytes.length; base += 16) {
-    if (
-      bytes[base + 0x28] === 0x5f &&
-      bytes[base + 0x29] === 0x46 &&
-      bytes[base + 0x2a] === 0x56 &&
-      bytes[base + 0x2b] === 0x48
-    ) {
-      const headerLength = readLe16(bytes, base + 0x30);
-      const revision = bytes[base + 0x37];
-      if (
-        headerLength >= 0x38 &&
-        headerLength <= 0x1000 &&
-        (revision === 1 || revision === 2)
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
-};
-
 const hasCorebootMarker = (bytes: Uint8Array): boolean => {
   for (let off = 0; off + 8 <= bytes.length; off += 64) {
     if (
@@ -601,13 +669,19 @@ const hasCorebootMarker = (bytes: Uint8Array): boolean => {
   return false;
 };
 
-/** Classify a bounded sample of the IFD BIOS region without unpacking or executing it. */
+/**
+ * Classify a bounded sample of the IFD BIOS region without unpacking or
+ * executing it. UEFI admission is supplied by the owning UEFI format probe
+ * (`admitUefiFlashImage`) so `bios_region_payload_hint === "uefi"` matches
+ * what `inspect_uefi_firmware` admits.
+ */
 export const probeIntelIfdBiosPayloadHint = (
   sample: Uint8Array,
+  options: { readonly uefiAdmitted?: boolean } = {},
 ): IntelIfdPayloadHint => {
   if (isAllErasedFf(sample)) return "empty-erased";
   if (hasCorebootMarker(sample)) return "coreboot-cbfs";
-  if (hasAlignedUefiFirmwareVolume(sample)) return "uefi";
+  if (options.uefiAdmitted === true) return "uefi";
   return "unknown";
 };
 

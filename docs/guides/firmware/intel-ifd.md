@@ -27,8 +27,11 @@ format `intel-ifd`.
   `security.me_region_host_writable`, and `security.me_can_write_bios`.
 - **Bounded BIOS and ME probes:** reads up to 1 MiB of an active `regions/01_bios.bin`
   region to classify `bios_region_payload_hint` (`uefi`, `coreboot-cbfs`,
-  `empty-erased`, or `unknown`), and probes the start of `regions/02_me.bin` for
-  Intel ME/CSME `$FPT` partition table magic (`me_fpt_signature_present`).
+  `empty-erased`, or `unknown`) — delegating UEFI volume-header admission to the
+  shared `admitUefiFlashImage` check (up to `UEFI_FIRMWARE_LIMITS.inputBytes`,
+  128 MiB) when `_FVH` appears in that leading window — and probes the start of
+  `regions/02_me.bin` for Intel ME/CSME `$FPT` partition table magic
+  (`me_fpt_signature_present`).
 - **UEFI hand-off:** when `regions/01_bios.bin` carries an aligned UEFI Firmware
   Volume (`_FVH`), `inspect_artifact` emits `next_probes` routing to
   `extract_artifact` and `inspect_uefi_firmware` even when a multi-megabyte Intel
@@ -39,7 +42,7 @@ format `intel-ifd`.
 
 ```sh
 rea inspect-artifact ./spi_flash_dump.bin --json
-rea extract-artifact ./spi_flash_dump.bin --json
+rea extract-artifact ./spi_flash_dump.bin --output-root "$PWD/extracted" --json
 rea inspect-uefi-firmware ./extracted/regions/01_bios.bin --json
 rea compare-artifacts ./before_spi.bin ./after_spi.bin --json
 ```

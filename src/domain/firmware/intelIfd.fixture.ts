@@ -14,6 +14,8 @@ export interface IntelIfdFixtureOptions {
   readonly flcomp?: number;
   readonly flill?: number;
   readonly pchStrapCount?: number;
+  readonly nm?: number;
+  readonly flumap1?: number;
   readonly regions?: readonly IntelIfdFixtureRegion[];
   readonly masters?: readonly number[];
   readonly vscc?: readonly { readonly jid: number; readonly vscc: number }[];
@@ -116,7 +118,7 @@ export const buildIntelIfdImage = (
   const nc = Math.max(1, Math.min(4, options.componentCount ?? 1));
   const nr = version === "v2" ? 0 : 2;
   const psl = options.pchStrapCount ?? (version === "v2" ? 70 : 18);
-  const nm = version === "v2" ? 2 : 2;
+  const nm = options.nm ?? 2;
 
   const flmap0 =
     ((fcba >>> 4) & 0xff) |
@@ -125,7 +127,7 @@ export const buildIntelIfdImage = (
     ((nr & 0x7) << 24);
   const flmap1 =
     ((fmba >>> 4) & 0xff) |
-    ((nm & 0x3) << 8) |
+    ((nm & 0x7) << 8) |
     (((fpsba >>> 4) & 0xff) << 16) |
     ((psl & 0xff) << 24);
   const flmap2 = ((fmsba >>> 4) & 0xff) | (0x01 << 8) | (0x21 << 16);
@@ -184,13 +186,27 @@ export const buildIntelIfdImage = (
     options.vscc.length > 0 &&
     totalSize >= INTEL_IFD_DESCRIPTOR_BYTES
   ) {
-    const vtba = 0xe80;
-    const vtl = options.vscc.length * 2;
-    img.writeUInt32LE(((vtba >>> 4) & 0xff) | ((vtl & 0xff) << 8), 0xefc);
+    const vtba =
+      options.flumap1 !== undefined ? (options.flumap1 & 0xff) << 4 : 0xe80;
+    const vtl =
+      options.flumap1 !== undefined
+        ? (options.flumap1 >>> 8) & 0xff
+        : options.vscc.length * 2;
+    img.writeUInt32LE(
+      (options.flumap1 ?? ((vtba >>> 4) & 0xff) | ((vtl & 0xff) << 8)) >>> 0,
+      0xefc,
+    );
     for (let i = 0; i < options.vscc.length; i++) {
-      img.writeUInt32LE(options.vscc[i]!.jid >>> 0, vtba + i * 8);
-      img.writeUInt32LE(options.vscc[i]!.vscc >>> 0, vtba + i * 8 + 4);
+      const off = vtba + i * 8;
+      if (off + 8 > 0xefc) break;
+      img.writeUInt32LE(options.vscc[i]!.jid >>> 0, off);
+      img.writeUInt32LE(options.vscc[i]!.vscc >>> 0, off + 4);
     }
+  } else if (
+    options.flumap1 !== undefined &&
+    totalSize >= INTEL_IFD_DESCRIPTOR_BYTES
+  ) {
+    img.writeUInt32LE(options.flumap1 >>> 0, 0xefc);
   }
 
   return img;

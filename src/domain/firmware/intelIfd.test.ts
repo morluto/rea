@@ -170,10 +170,113 @@ describe("Intel SPI Flash Descriptor (IFD) parser", () => {
     expect(parsedOverlap.value.coverageUnknown).toBe(true);
   });
 
-  it("classifies UEFI, Coreboot, erased, and Intel ME $FPT payload probes and refuses malformed/truncated descriptors", () => {
+  it("decodes 0xffffffff (fully unlocked) and 0x00000000 (no grants) FLMSTR registers on supported masters without dropping them", () => {
+    const img = buildIntelIfdImage({
+      version: "v2",
+      nm: 6,
+      masters: [
+        0xffff_ffff, // Host/BIOS: fully unlocked (all 16 regions R/W, e.g. ifdtool -u)
+        0x0000_0000, // Intel ME: all grants revoked
+        0x0080_0800, // GbE
+        0xffff_ffff, // DevExp (declared by nm=6)
+        0x0000_0000, // EC: all grants revoked
+        0x4004_0000, // IE (declared by nm=6)
+      ],
+    });
+    const parsed = parseIntelIfd(
+      img.subarray(0, INTEL_IFD_DESCRIPTOR_BYTES),
+      img.length,
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    expect(parsed.value.masters).toHaveLength(6);
+    const host = parsed.value.masters.find((m) => m.role === "host-bios");
+    const me = parsed.value.masters.find((m) => m.role === "intel-me");
+    const ec = parsed.value.masters.find((m) => m.role === "ec");
+    expect(host?.flmstr_raw).toBe(0xffff_ffff);
+    expect(host?.read_regions).toHaveLength(16);
+    expect(host?.write_regions).toHaveLength(16);
+    expect(me?.flmstr_raw).toBe(0x0000_0000);
+    expect(me?.read_regions).toEqual([]);
+    expect(me?.write_regions).toEqual([]);
+    expect(ec?.flmstr_raw).toBe(0x0000_0000);
+
+    const meta = buildIntelIfdMetadata(parsed.value, "unknown", false);
+    expect(meta.security.descriptor_locked).toBe(false);
+    expect(meta.security.me_region_host_readable).toBe(true);
+    expect(meta.security.me_region_host_writable).toBe(true);
+    expect(meta.security.me_can_write_bios).toBe(false);
+  });
+
+  it("preserves already-read VSCC entries and marks coverage unknown when FLUMAP1 declarations cannot be fully read", () => {
+    // VTBA = 0xef0, VTL = 4 (2 entries): entry 0 at 0xef0..0xef7 fits; entry 1 crosses 0xefc.
+    const crossing = buildIntelIfdImage({
+      version: "v2",
+      flumap1: 0x0000_04ef,
+      vscc: [{ jid: 0x0018_40ef, vscc: 0x2005_2005 }],
+    });
+    const parsedCrossing = parseIntelIfd(
+      crossing.subarray(0, INTEL_IFD_DESCRIPTOR_BYTES),
+      crossing.length,
+    );
+    expect(parsedCrossing.ok).toBe(true);
+    if (!parsedCrossing.ok) return;
+    expect(parsedCrossing.value.vsccEntries).toHaveLength(1);
+    expect(parsedCrossing.value.omittedVsccEntries).toBe(1);
+    expect(parsedCrossing.value.coverageUnknown).toBe(true);
+    expect(
+      parsedCrossing.value.limitations.some((l) =>
+        l.includes("extend past 0xefc"),
+      ),
+    ).toBe(true);
+
+    // Out-of-bounds VTBA = 0xf00 with VTL = 4 (2 entries).
+    const oob = buildIntelIfdImage({
+      version: "v2",
+      flumap1: 0x0000_04f0,
+    });
+    const parsedOob = parseIntelIfd(
+      oob.subarray(0, INTEL_IFD_DESCRIPTOR_BYTES),
+      oob.length,
+    );
+    expect(parsedOob.ok).toBe(true);
+    if (!parsedOob.ok) return;
+    expect(parsedOob.value.vsccEntries).toEqual([]);
+    expect(parsedOob.value.omittedVsccEntries).toBe(2);
+    expect(parsedOob.value.coverageUnknown).toBe(true);
+    expect(
+      parsedOob.value.limitations.some((l) => l.includes("out-of-bounds VTBA")),
+    ).toBe(true);
+
+    // Odd VTL = 3 at valid VTBA = 0xe80 (1 complete entry + 1 dangling dword).
+    const oddVtl = buildIntelIfdImage({
+      version: "v2",
+      flumap1: 0x0000_03e8,
+      vscc: [{ jid: 0x0018_40ef, vscc: 0x2005_2005 }],
+    });
+    const parsedOdd = parseIntelIfd(
+      oddVtl.subarray(0, INTEL_IFD_DESCRIPTOR_BYTES),
+      oddVtl.length,
+    );
+    expect(parsedOdd.ok).toBe(true);
+    if (!parsedOdd.ok) return;
+    expect(parsedOdd.value.vsccEntries).toHaveLength(1);
+    expect(parsedOdd.value.coverageUnknown).toBe(true);
+    expect(
+      parsedOdd.value.limitations.some((l) => l.includes("odd VTL=3")),
+    ).toBe(true);
+  });
+
+  it("classifies Coreboot, erased, delegated UEFI, and Intel ME $FPT payload probes and refuses malformed/truncated descriptors", () => {
+    expect(
+      probeIntelIfdBiosPayloadHint(buildSyntheticUefiFvPayload(0x2000), {
+        uefiAdmitted: true,
+      }),
+    ).toBe("uefi");
     expect(
       probeIntelIfdBiosPayloadHint(buildSyntheticUefiFvPayload(0x2000)),
-    ).toBe("uefi");
+    ).toBe("unknown");
     expect(
       probeIntelIfdBiosPayloadHint(buildSyntheticCorebootBiosPayload(0x2000)),
     ).toBe("coreboot-cbfs");

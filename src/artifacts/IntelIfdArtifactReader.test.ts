@@ -3,7 +3,12 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { compareArtifacts } from "../domain/artifactComparison.js";
+import { createArtifactInspection } from "../domain/artifactInspection.js";
 import { createEvidence } from "../domain/evidence.js";
+import {
+  artifactInventorySummarySchema,
+  projectArtifactInventoryView,
+} from "../domain/analysisView/artifactInventoryView.js";
 import { summarizeIntelIfd } from "../domain/analysisView/intelIfdSummary.js";
 import {
   buildIntelIfdImage,
@@ -165,5 +170,101 @@ describe("IntelIfdArtifactReader", () => {
     );
     expect(fdDiff?.classification).toBe("changed");
     expect(fdDiff?.dimensions).toContain("metadata");
+  });
+
+  it("rejects bogus _FVH BIOS headers using the shared UEFI admission owner and includes hash counts in summary views", async () => {
+    // Construct a BIOS payload with aligned "_FVH" and HeaderLength = 0x38 (< 0x48 minimum).
+    const bogusUefi = buildSyntheticUefiFvPayload(0x2000);
+    bogusUefi.writeUInt16LE(0x38, 0x30);
+    expect(admitUefiFlashImage(bogusUefi)).toBe(false);
+
+    const spiPath = await writeImage(
+      "spi_bogus_fvh.bin",
+      buildIntelIfdImage({
+        version: "v2",
+        masters: [0xffff_ffff, 0x0000_0000, 0x0080_0800],
+        regions: [
+          { index: 0, base: 0x0000, limit: 0x0fff },
+          { index: 1, base: 0x1000, limit: 0x2fff, bytes: bogusUefi },
+        ],
+      }),
+    );
+
+    const snapshot = await scanCanonicalArtifactInventory(spiPath);
+    const evidence = createEvidence(
+      {
+        kind: "archive",
+        path: spiPath,
+        sha256: snapshot.manifest.root_sha256,
+        format: "intel-ifd",
+      },
+      { id: "native", name: "Native", version: "1" },
+      {
+        operation: "inventory_artifact",
+        parameters: {},
+        result: snapshot,
+      },
+    );
+    const inspection = createArtifactInspection(evidence);
+    const rootOcc = snapshot.occurrences.find((o) => o.logical_path === ".");
+    expect(rootOcc?.format_metadata).toMatchObject({
+      kind: "intel-ifd",
+      security: {
+        descriptor_locked: false,
+        me_region_host_readable: true,
+        me_region_host_writable: true,
+        me_can_write_bios: false,
+        bios_region_payload_hint: "unknown",
+      },
+    });
+    const biosOcc = snapshot.occurrences.find(
+      (o) => o.logical_path === "regions/01_bios.bin",
+    );
+    expect(biosOcc?.format_metadata).toMatchObject({
+      kind: "intel-ifd-entry",
+      host_readable: true,
+      host_writable: true,
+      me_readable: false,
+      me_writable: false,
+      payload_hint: "unknown",
+    });
+    expect(
+      inspection.next_probes.some(
+        (p) => p.operation === "inspect_uefi_firmware",
+      ),
+    ).toBe(false);
+
+    // Summary analysis view must include available_hash_status_counts and intel-ifd-summary.
+    const summaryView = projectArtifactInventoryView(
+      {
+        predicateType: evidence.predicate_type,
+        evidenceId: evidence.evidence_id,
+        operation: "inventory_artifact",
+        subject: evidence.subject,
+        artifact: { path: spiPath, sha256: snapshot.manifest.root_sha256 },
+        normalizedResult: snapshot,
+        limitations: [],
+        sealedResult: false,
+      },
+      { kind: "summary" },
+    );
+    expect(summaryView.ok).toBe(true);
+    if (!summaryView.ok || summaryView.value.kind !== "summary") return;
+    const summary = artifactInventorySummarySchema.parse(
+      summaryView.value.summary,
+    );
+    expect(summary.root_format_metadata).toMatchObject({
+      kind: "intel-ifd-summary",
+      descriptor_locked: false,
+      bios_region_payload_hint: "unknown",
+    });
+    expect(summary.available_hash_status_counts).toBeDefined();
+    const hashCounts = summary.available_hash_status_counts!;
+    expect(
+      hashCounts["not-hashed"] +
+        hashCounts.verified +
+        hashCounts.unavailable +
+        hashCounts.mismatched,
+    ).toBeGreaterThan(0);
   });
 });
