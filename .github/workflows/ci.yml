@@ -1300,12 +1300,13 @@ jobs:
         timeout-minutes: 10
         run: |
           $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
-          $shareName = 'rea-' + [Guid]::NewGuid().ToString('N')
+          $shareName = 'Rea-' + [Guid]::NewGuid().ToString('N')
+          $uncHost = $env:COMPUTERNAME.ToUpperInvariant()
           $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
           New-SmbShare -Name $shareName -Path $portable -FullAccess $identity -ErrorAction Stop | Out-Null
           $verificationError = $null
           try {
-            node scripts/verify-portable-windows.mjs --directory "\\$env:COMPUTERNAME\$shareName" --localhost-directory "\\localhost\$shareName"
+            node scripts/verify-portable-windows.mjs --directory "\\$uncHost\$shareName" --localhost-directory "\\localhost\$shareName"
             if ($LASTEXITCODE -ne 0) { throw "UNC portable verification failed with exit code $LASTEXITCODE" }
           } catch {
             $verificationError = $_

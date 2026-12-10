@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { parse as parseToml } from "smol-toml";
 import {
@@ -61,6 +61,8 @@ const node = join(directory, "runtime/node.exe");
 // share one lifetime instead of a second runner.
 const commands = await createVerifierCommands();
 const entry = join(directory, "app/scripts/rea.mjs");
+// Node derives the imported entrypoint from a file URL, which canonicalizes UNC hosts.
+const registeredEntry = fileURLToPath(pathToFileURL(entry));
 let complete = false;
 let nodeSocketConnectionsDenied = false;
 try {
@@ -431,7 +433,7 @@ try {
     await readFile(join(workspace, ".codex/config.toml"), "utf8"),
   ).mcp_servers.rea;
   assert.equal(registration.command, node);
-  assert.deepEqual(registration.args, [entry, "mcp"]);
+  assert.deepEqual(registration.args, [registeredEntry, "mcp"]);
   const doctor = JSON.parse(
     (await launcher(["doctor", "--client", "codex", "--skill", "--json"]))
       .stdout,
