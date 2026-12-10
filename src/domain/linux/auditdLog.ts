@@ -1,10 +1,14 @@
 import type { auditdLogMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
-import { AuditLogLines, auditLogFileSizeLimit } from "./auditLogLines.js";
+import {
+  AuditLogLines,
+  auditLogFileSizeLimit,
+  malformedAuditLog,
+} from "./auditLogLines.js";
 import { createHash } from "node:crypto";
 
 import { boundedList } from "../boundedList.js";
-import { ok, err, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import type {
   RegionDecodeFailure,
@@ -200,11 +204,6 @@ const typeCount = (type: string, count: number): AuditEventTypeCount => {
     : { type: label.text, type_hex: label.hex, count };
 };
 
-const failure = (message: string): RegionDecodeFailure => ({
-  kind: "malformed",
-  message,
-});
-
 /**
  * Feed the admitted file a line at a time and join records on their full audit
  * event identity. A record is counted under the event its own header names, so
@@ -282,12 +281,10 @@ class AuditdLogScanner extends AuditLogLines {
   finish(): Result<AuditdLogInventory, RegionDecodeFailure> {
     this.finishPendingLine();
     if (this.lineNumber === 0)
-      return err(failure("file holds no audit records"));
+      return malformedAuditLog("file holds no audit records");
     if (this.#recordCount === 0)
-      return err(
-        failure(
-          `${String(this.lineNumber)} line(s) were read but none is an auditd record`,
-        ),
+      return malformedAuditLog(
+        `${String(this.lineNumber)} line(s) were read but none is an auditd record`,
       );
 
     const limitations = this.#limitations();
