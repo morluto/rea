@@ -53,6 +53,7 @@ export const reportUnknownMcpSubcommand = (
   name: string,
   global: CliGlobalArguments,
   options: ServeOptions,
+  stdoutIsTerminal: boolean,
 ): boolean => {
   const started = performance.now();
   const { arguments: arguments_, command } = global;
@@ -101,7 +102,7 @@ export const reportUnknownMcpSubcommand = (
       ? renderCliDocument(
           format === "jsonl" ? jsonLinesErrorRecord(diagnostic) : diagnostic,
           format,
-          process.stdout.isTTY === true,
+          stdoutIsTerminal,
         )
       : renderFailure(
           failure,
@@ -112,12 +113,13 @@ export const reportUnknownMcpSubcommand = (
           cta,
           {
             format: "toon",
-            human: process.stdout.isTTY === true,
+            human: stdoutIsTerminal,
             fullOutput: false,
             tokenCount: false,
             tokenLimit: undefined,
             tokenOffset: undefined,
           },
+          stdoutIsTerminal,
         ),
   );
   // Set the exit code rather than exiting, so piped stdout drains first.
