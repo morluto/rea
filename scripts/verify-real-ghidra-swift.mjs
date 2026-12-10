@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import { cleanupOwnedProcessGroup } from "../dist/process/ProcessOwnership.js";
 import {
@@ -24,6 +25,7 @@ import {
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 const run = createVerifierRun();
 const installation = await inspectVerifierGhidraInstallation({
@@ -64,7 +66,9 @@ const rootFixture = await VerifierFixture.open({
   private: false,
 });
 const root = rootFixture.path;
-const client = new Client({ name: "ghidra-swift-verifier", version: "1" });
+const client = completeEvidenceClient(
+  new Client({ name: "ghidra-swift-verifier", version: "1" }),
+);
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [fileURLToPath(new URL("./rea.mjs", import.meta.url)), "mcp"],
@@ -155,7 +159,9 @@ await withVerifierFixture(rootFixture, async () => {
     ]) {
       await call("open_binary", { path, provider_id: "ghidra" });
       await withVerifierCleanup(async () => {
-        const procedures = await call("list_procedures", {});
+        const procedures = await call("list_procedures", {
+          detail: "complete",
+        });
         const inventory = await call("analyze_swift_types", {});
         assert(
           inventory.total > 0,
@@ -288,7 +294,7 @@ async function call(name, arguments_) {
 async function verifyStringLiterals() {
   await call("open_binary", { path: literalBinary, provider_id: "ghidra" });
   return withVerifierCleanup(async () => {
-    const procedures = await call("list_procedures", {});
+    const procedures = await call("list_procedures", { detail: "complete" });
     const expected = {
       smallLiteral: [["SleepDisabled", "small"]],
       largeLiteral: [["The power setting could not be changed.", "large"]],
@@ -412,7 +418,10 @@ async function runDecoderProbe(scripts, report) {
       ],
       runId: run.run_id,
       expectedCommand: null,
-      env: { JAVA_HOME: installation.javaHome },
+      env: {
+        JAVA_HOME: installation.javaHome,
+        ...(await ghidraFixtureHome(join(root, "ghidra-home"))),
+      },
       signal: controller.signal,
     });
     decoderCleaned = false;

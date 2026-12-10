@@ -290,7 +290,13 @@ it.runIf(supportedHost)(
     if (result.ok)
       throw new Error("Cancelled inspection must not publish success");
     expect(result.error.cause).toBe(reason);
-    expect(result.error.partialObservation).toBeDefined();
+    // The decoded layout of the selected file survives the cancellation.
+    expect(result.error.partialObservation).toMatchObject({
+      format: "elf",
+      image_type: "ET_REL",
+      artifact: { path, bytes: 128 },
+      diagnostics: { stdout: "decoder output" },
+    });
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "cancelled",
       details: {
@@ -470,7 +476,13 @@ it.runIf(supportedHost)(
       details: { diagnostics: { primary_error: { code: "cancelled" } } },
     });
     expect(result.error.cleanupPrimary?.cause).toBe(reason);
-    expect(result.error.partialObservation).toBeDefined();
+    // The decoded layout of the selected file survives the cancellation.
+    expect(result.error.partialObservation).toMatchObject({
+      format: "elf",
+      image_type: "ET_REL",
+      artifact: { path, bytes: 128 },
+      diagnostics: { stdout: "decoder output" },
+    });
     expect(result.error.capturedOutput?.stdout).toBe("decoder output");
     expect(result.error.cleanupResources).toEqual([root.path]);
     removalAllowed = true;

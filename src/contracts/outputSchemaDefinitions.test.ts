@@ -253,29 +253,14 @@ describe("shareOutputDefinitions incremental merge & length bounds", () => {
   });
 
   it("hoists alternatives strictly past INLINE_ALTERNATIVE_BYTES including escapes", () => {
-    const exactBase = {
+    const alternative = (description: string) => ({
       type: "object",
-      properties: { p: { type: "string", description: "" } },
-    };
-    const overhead = JSON.stringify(exactBase).length;
-    const exactFit = {
-      ...exactBase,
-      properties: {
-        p: {
-          type: "string",
-          description: "x".repeat(INLINE_ALTERNATIVE_BYTES - overhead),
-        },
-      },
-    };
-    const oneOver = {
-      ...exactBase,
-      properties: {
-        p: {
-          type: "string",
-          description: `${"x".repeat(INLINE_ALTERNATIVE_BYTES - overhead)}\n`,
-        },
-      },
-    };
+      properties: { p: { type: "string", description } },
+    });
+    const overhead = JSON.stringify(alternative("")).length;
+    const padding = "x".repeat(INLINE_ALTERNATIVE_BYTES - overhead);
+    const exactFit = alternative(padding);
+    const oneOver = alternative(`${padding}\n`);
     expect(JSON.stringify(exactFit).length).toBe(INLINE_ALTERNATIVE_BYTES);
     expect(JSON.stringify(oneOver).length).toBe(INLINE_ALTERNATIVE_BYTES + 2);
     const shared = shareOutputDefinitions({

@@ -106,7 +106,7 @@ const reservedNameError = (name: string): AnalysisInputError =>
         path: ["name"],
         reason: "invalid_value",
         message:
-          "con, prn, aux, nul, com1-com9 and lpt1-lpt9 are reserved file names on Windows.",
+          "con, prn, aux, nul, com0-com9 and lpt0-lpt9 are reserved file names on Windows; choose a different bundle name.",
       },
     ],
   );

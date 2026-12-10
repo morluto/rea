@@ -12,12 +12,12 @@ import {
 import { evidenceFileBytes } from "../../../src/application/environment/environmentEvidenceBytes.js";
 import { environmentExportFile } from "../../../src/application/environment/environmentExport.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import type { Evidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import {
   analysisViewCaptureEvidence,
   environmentManifestCaptureFixture,
+  loopbackCapture,
   timedCaptureEvidence,
 } from "../../fixtures/analysisView.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -52,16 +52,6 @@ const connect = async () => {
   await client.connect(clientTransport);
   return { client, session };
 };
-
-const loopbackCapture = (): Evidence =>
-  analysisViewCaptureEvidence(
-    JSON.parse(
-      JSON.stringify(environmentManifestCaptureFixture()).replaceAll(
-        /https?:\/\/grafana\.example/gu,
-        "http://127.0.0.1:3000",
-      ),
-    ) as ReturnType<typeof environmentManifestCaptureFixture>,
-  );
 
 it("reports an unmodelled literal delete without claiming recorded reads are absent", async () => {
   const { client, session } = await connect();

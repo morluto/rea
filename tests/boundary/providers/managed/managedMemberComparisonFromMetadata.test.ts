@@ -9,6 +9,7 @@ import {
   managedPeFixtureTarget,
 } from "../../../../src/dotnet/ManagedPe.fixture.js";
 import { createHash } from "node:crypto";
+import { sha256 as hash } from "../../../support/sha256.js";
 
 import { describe, expect, it } from "vitest";
 
@@ -19,7 +20,10 @@ import {
 import { managedMemberInspectionSchema } from "../../../../src/domain/managed/managedArtifact.js";
 import { inspectManagedMembersBytes } from "../../../../src/dotnet/ManagedMemberInspector.js";
 
-import { buildManagedPeFixture as buildMultiMethodFixture } from "../../../../scripts/fixtures/managed/pe.mjs";
+import {
+  buildManagedPeFixture as buildMultiMethodFixture,
+  fatMethodBody,
+} from "../../../../scripts/fixtures/managed/pe.mjs";
 import {
   distinctSelectedNestedOwners,
   namespaceBearingNestedTypes,
@@ -1214,12 +1218,10 @@ describe("managed member structural matching", () => {
 
 describe("managed LocalVarSig comparison", () => {
   const observe = (signature: Buffer, path: string, maxStack = 8) => {
-    const body = Buffer.alloc(13);
-    body.writeUInt16LE(0x3003, 0);
-    body.writeUInt16LE(maxStack, 2);
-    body.writeUInt32LE(1, 4);
-    body.writeUInt32LE(0x11000001, 8);
-    body[12] = 0x2a;
+    const body = fatMethodBody(Buffer.of(0x2a), {
+      maxStack,
+      localVarSigToken: 0x11000001,
+    });
     return inspect(
       buildManagedPeFixture({
         ilBody: body,
@@ -1342,11 +1344,10 @@ describe("managed member comparison", () => {
     { label: "maximum stack", flags: 0x3003, maxStack: 16 },
   ])("retains a changed $label with identical CIL", ({ flags, maxStack }) => {
     const observe = (headerFlags: number, stack: number, path: string) => {
-      const body = Buffer.alloc(13);
-      body.writeUInt16LE(headerFlags, 0);
-      body.writeUInt16LE(stack, 2);
-      body.writeUInt32LE(1, 4);
-      body[12] = 0x2a; // ret
+      const body = fatMethodBody(Buffer.of(0x2a), {
+        headerFlags,
+        maxStack: stack,
+      });
       return inspect(buildManagedPeFixture({ ilBody: body }), path);
     };
     const left = observe(0x3003, 8, "/tmp/header-left.dll");
@@ -3764,6 +3765,3 @@ const inspect = (bytes: Buffer, path: string, typeNames?: string[]) => {
     evidenceId: `ev_${hash(Buffer.from(path))}`,
   };
 };
-
-const hash = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");

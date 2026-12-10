@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { deflateSync, zstdCompressSync } from "node:zlib";
 import { encode } from "@msgpack/msgpack";
+import { elfNote } from "../../../src/domain/elfRecords.fixture.js";
+import { lz4LiteralBlock } from "../lz4LiteralBlock.js";
+
 export const ptxFixture = `// Producer-shaped static PTX; portable tests do not invoke a GPU compiler.
 .version 8.8
 .target sm_80
@@ -114,8 +117,11 @@ export const elfFixture = (
 export const cubinFixture = (
   options: {
     shared?: number;
+    extraSharedSections?: readonly { suffix: string; size: number }[];
     textRegisters?: number;
     globalRegisters?: number;
+    /** Explicit records. An empty list omits the global .nv.info section. */
+    globalRegisterValues?: readonly number[];
     name?: string;
     globalRecords?: number;
     globalAliases?: number;
@@ -135,9 +141,25 @@ export const cubinFixture = (
   symbols.writeBigUInt64LE(16n, 40);
   const record = Buffer.from("042f0800010000000a000000", "hex");
   record.writeUInt32LE(options.globalRegisters ?? 10, 8);
-  const global = Buffer.alloc(record.length * (options.globalRecords ?? 1));
+  const registerValues = options.globalRegisterValues;
+  const includeGlobal = registerValues?.length !== 0;
+  const global = Buffer.alloc(
+    record.length * (registerValues?.length ?? options.globalRecords ?? 1),
+  );
   for (let offset = 0; offset < global.length; offset += record.length)
     record.copy(global, offset);
+  registerValues?.forEach((value, index) =>
+    global.writeUInt32LE(value, index * record.length + 8),
+  );
+  const globalAliases = Array.from(
+    { length: includeGlobal ? (options.globalAliases ?? 1) - 1 : 0 },
+    () => ({
+      name: ".nv.info",
+      type: 0x70000000,
+      link: 3,
+      bytes: Buffer.alloc(0),
+    }),
+  );
   const info =
     options.v2ParameterSize === undefined
       ? Buffer.from(
@@ -176,7 +198,9 @@ export const cubinFixture = (
         info: ((options.textRegisters ?? 0) << 24) | 1,
         bytes: Buffer.alloc(16),
       },
-      { name: ".nv.info", type: 0x70000000, link: 3, bytes: global },
+      ...(includeGlobal
+        ? [{ name: ".nv.info", type: 0x70000000, link: 3, bytes: global }]
+        : []),
       {
         name: `.nv.info.${name}`,
         type: 0x70000000,
@@ -184,12 +208,15 @@ export const cubinFixture = (
         info: textSectionIndex,
         bytes: info,
       },
-      {
-        name: `.nv.shared.${name}`,
+      ...[
+        { suffix: "", size: options.shared ?? 1056 },
+        ...(options.extraSharedSections ?? []),
+      ].map(({ suffix, size }) => ({
+        name: `.nv.shared.${name}${suffix}`,
         type: 8,
         info: textSectionIndex,
-        size: options.shared ?? 1056,
-      },
+        size,
+      })),
       ...(options.extendedSectionIndex
         ? [
             {
@@ -201,12 +228,7 @@ export const cubinFixture = (
             },
           ]
         : []),
-      ...Array.from({ length: (options.globalAliases ?? 1) - 1 }, () => ({
-        name: ".nv.info",
-        type: 0x70000000,
-        link: 3,
-        bytes: Buffer.alloc(0),
-      })),
+      ...globalAliases,
     ],
     0x81,
   );
@@ -226,8 +248,7 @@ export const cubinFixture = (
   }
   if (options.flags !== undefined) result.writeUInt32LE(options.flags, 48);
   for (
-    let index =
-      8 + paddingSections.length + (options.extendedSectionIndex ? 1 : 0);
+    let index = sectionCount - globalAliases.length;
     index < sectionCount;
     index++
   ) {
@@ -240,15 +261,8 @@ export const cubinFixture = (
   return result;
 };
 /** Wrap stored metadata in an AMDGPU ELF note. */
-export const amdDescriptorNoteFixture = (metadata: Buffer): Buffer => {
-  const note = Buffer.alloc(20 + Math.ceil(metadata.length / 4) * 4);
-  note.writeUInt32LE(7, 0);
-  note.writeUInt32LE(metadata.length, 4);
-  note.writeUInt32LE(32, 8);
-  note.write("AMDGPU\0", 12);
-  metadata.copy(note, 20);
-  return note;
-};
+export const amdDescriptorNoteFixture = (metadata: Buffer): Buffer =>
+  elfNote("AMDGPU", 32, metadata);
 
 /** One producer-shaped AMDGPU MessagePack note, composable with later notes. */
 export const amdNoteFixture = (
@@ -388,22 +402,6 @@ export const amdAbiFixture = (
   bytes[7] = osAbi;
   bytes.writeUInt32LE(0x36, 48);
   return bytes;
-};
-/**
- * One final LZ4 literal sequence, the block form CUDA's 0x2000 profile stores.
- * A single sequence is valid LZ4: separate sequences need an intervening match.
- */
-const lz4LiteralBlock = (data: Buffer): Buffer => {
-  const head = [Math.min(data.length, 15) << 4];
-  if (data.length >= 15) {
-    let extra = data.length - 15;
-    while (extra >= 255) {
-      head.push(255);
-      extra -= 255;
-    }
-    head.push(extra);
-  }
-  return Buffer.concat([Buffer.from(head), data]);
 };
 export const cudaFixture = (
   compression: "none" | "zstd" | "lz4" | "legacy" = "none",

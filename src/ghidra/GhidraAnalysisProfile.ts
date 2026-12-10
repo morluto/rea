@@ -15,6 +15,7 @@ import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ghidraDisabledAnalyzerPreset } from "./GhidraDisabledAnalyzers.js";
+import type { GhidraAnalyzerOption } from "../config/ghidraAnalyzerOptions.js";
 import { ghidraProducerIdentity } from "./GhidraProducerIdentity.js";
 import type { GhidraInstallationInspection } from "./GhidraInstallation.js";
 import {
@@ -31,11 +32,6 @@ import {
   ghidraPowerPcProfileParameters,
 } from "./GhidraPowerPcProfile.js";
 import {
-  ghidraArmLanguageOverride,
-  ghidraArmProfileParameters,
-  ghidraArmUnsupportedReason,
-} from "./GhidraArmProfile.js";
-import {
   GHIDRA_RAW_ENTRY_CONTEXT,
   ghidraRawBinaryLanguage,
   ghidraVariantProcessorLabels,
@@ -48,10 +44,8 @@ import {
   ghidraDolProfileParameters,
 } from "./GhidraDolProfile.js";
 
-import {
-  ghidraProcessorUnsupportedReason,
-  isGhidraPspTarget,
-} from "./GhidraPspProfile.js";
+import { ghidraProcessorUnsupportedReason } from "./GhidraProcessorAdmission.js";
+import { isGhidraPspTarget } from "./GhidraPspProfile.js";
 import { resolveGhidraPspExtension } from "./GhidraPspExtension.js";
 import {
   NATIVE_AOT_MAX_REPORT_BYTES,
@@ -84,7 +78,6 @@ export const ghidraPinnedLanguage = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
   ghidraMipsLanguageOverride(target) ??
-  ghidraArmLanguageOverride(target) ??
   ghidraRiscvLanguageOverride(target) ??
   ghidraPowerPcLanguage(target);
 
@@ -139,7 +132,7 @@ export const resolveGhidraAnalysisProfile = async (
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
   languageOverride?: GhidraLanguageOverride,
-  disabledAnalyzers?: readonly string[],
+  analysis: GhidraAnalysisOverrides = {},
 ): Promise<Result<AnalysisProfileResolution, AnalysisError>> => {
   if (signal?.aborted === true)
     return Promise.resolve(err(cancelledBy("open_binary", signal)));
@@ -149,27 +142,15 @@ export const resolveGhidraAnalysisProfile = async (
     return Promise.resolve(
       err(new ProviderAdapterError(identity.id, "resolve_analysis_profile")),
     );
-  const mipsReason = ghidraProcessorUnsupportedReason(target);
-  if (mipsReason !== null)
+  const processorReason = ghidraProcessorUnsupportedReason(target);
+  if (processorReason !== null)
     return Promise.resolve(
       err(
         unsupportedTarget(
           "resolve_analysis_profile",
           target.path,
           target.format,
-          mipsReason,
-        ),
-      ),
-    );
-  const armReason = ghidraArmUnsupportedReason(target);
-  if (armReason !== null)
-    return Promise.resolve(
-      err(
-        unsupportedTarget(
-          "resolve_analysis_profile",
-          target.path,
-          target.format,
-          armReason,
+          processorReason,
         ),
       ),
     );
@@ -188,13 +169,7 @@ export const resolveGhidraAnalysisProfile = async (
   const provider = { ...identity, version: installation.providerVersion };
   const createProfile = (parameters: Readonly<Record<string, JsonValue>>) =>
     createGhidraProfile(provider, parameters, target);
-  const analyzerParameters =
-    disabledAnalyzers === undefined || disabledAnalyzers.length === 0
-      ? { analyzer_preset: "ghidra-default" }
-      : {
-          analyzer_preset: ghidraDisabledAnalyzerPreset(disabledAnalyzers),
-          analysis_options: { disabled_analyzers: [...disabledAnalyzers] },
-        };
+  const analyzerParameters = ghidraAnalyzerParameters(analysis);
   if (target.format === "gamecube-dol") {
     // The DOL admission owns the processor family; only a BE32 PowerPC variant may replace the stock language.
     const reason = ghidraDolLanguageUnsupportedReason(languageOverride);
@@ -282,12 +257,9 @@ export const resolveGhidraAnalysisProfile = async (
   const pinnedLanguage = ghidraPinnedLanguage(target);
   const callerMaySelectLegacyMipsLanguage =
     target.architecture === "mips" && isLegacyMipsAdmission(target);
-  // A deliberate caller-selected language wins over the ARM pin; the pin exists
-  // because header auto-selection misselects for interworked images.
   if (
     pinnedLanguage !== undefined &&
     target.architecture !== "powerpc" &&
-    target.architecture !== "arm" &&
     !callerMaySelectLegacyMipsLanguage &&
     languageOverride !== undefined &&
     (languageOverride.languageId !== pinnedLanguage.languageId ||
@@ -414,7 +386,6 @@ export const resolveGhidraAnalysisProfile = async (
             }),
         ...analyzerParameters,
         ...ghidraMipsProfileParameters(target, languageOverride),
-        ...ghidraArmProfileParameters(target, languageOverride),
         ...ghidraRiscvProfileParameters(target),
         ...ghidraPowerPcProfileParameters(target),
         ...(pspExtension?.ok === true
@@ -456,6 +427,53 @@ export const ghidraProfilePinnedLanguage = (
   parameters.language_selection === "provider-pinned"
     ? ghidraProfileLanguageOverride(parameters)
     : undefined;
+
+/** Caller-selected changes to Ghidra's default auto-analysis for a fresh import. */
+export interface GhidraAnalysisOverrides {
+  readonly disabledAnalyzers?: readonly string[];
+  readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
+}
+
+/** Commit every analysis override, so different overrides never share a profile. */
+const ghidraAnalyzerParameters = ({
+  disabledAnalyzers,
+  analyzerOptions,
+}: GhidraAnalysisOverrides): Readonly<Record<string, JsonValue>> => {
+  const disabled =
+    disabledAnalyzers === undefined || disabledAnalyzers.length === 0
+      ? undefined
+      : disabledAnalyzers;
+  const options =
+    analyzerOptions === undefined || analyzerOptions.length === 0
+      ? undefined
+      : analyzerOptions;
+  const preset = `${
+    disabled === undefined
+      ? "ghidra-default"
+      : ghidraDisabledAnalyzerPreset(disabled)
+  }${options === undefined ? "" : "+analyzer-options"}`;
+  return disabled === undefined && options === undefined
+    ? { analyzer_preset: preset }
+    : {
+        analyzer_preset: preset,
+        analysis_options: {
+          ...(disabled === undefined
+            ? {}
+            : { disabled_analyzers: [...disabled] }),
+          ...(options === undefined
+            ? {}
+            : {
+                analyzer_options: options.map(
+                  ({ analyzer, option, value }) => ({
+                    analyzer,
+                    option,
+                    value,
+                  }),
+                ),
+              }),
+        },
+      };
+};
 
 /** Whether a committed profile and the active configuration select the same language. */
 export const sameGhidraLanguageOverride = (

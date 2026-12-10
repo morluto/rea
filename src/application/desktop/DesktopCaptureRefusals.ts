@@ -3,18 +3,19 @@ import { isAbsolute } from "node:path";
 
 import {
   ArtifactReaderFailure,
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   bindArtifactFileCleanup,
 } from "../../resources/index.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
 import {
   AnalysisCapabilityUnavailableError,
-  AnalysisInputError,
+  type AnalysisInputError,
   cancelledBy,
   carriedReason,
 } from "../../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
+import { invalidAnalysisInputValue } from "../../domain/inputIssueProjection.js";
 import { describeValidationFailure } from "../../domain/validationFailure.js";
 import { regularFileCancellation } from "../../filesystem/OwnedRegularFile.js";
 import {
@@ -43,11 +44,10 @@ const inputError = (
   path: readonly string[],
   remediationAction: string,
 ) =>
-  new AnalysisInputError(
-    DESKTOP_OPERATION,
-    { userMessage, remediationAction, conformsToInputContract: true },
-    [{ path, reason: "invalid_value", message: userMessage }],
-  );
+  invalidAnalysisInputValue(DESKTOP_OPERATION, path, userMessage, {
+    remediationAction,
+    conformsToInputContract: true,
+  });
 
 /** The host cannot run or observe a desktop capture. */
 export const unavailable = (
@@ -257,10 +257,7 @@ export const desktopOperationFailure = (
   ) {
     const primary =
       cause.reason === "cancelled"
-        ? cancelledBy(
-            operation,
-            carriedReason(artifactFileCancellationCause(cause)),
-          )
+        ? artifactFileCancellationError(operation, cause)
         : undefined;
     const error = new ProviderAdapterError(DESKTOP_PROVIDER.id, operation, {
       cause,
@@ -275,10 +272,7 @@ export const desktopOperationFailure = (
     cause instanceof ArtifactReaderFailure &&
     cause.reason === "cancelled"
   ) {
-    failure = cancelledBy(
-      operation,
-      carriedReason(artifactFileCancellationCause(cause)),
-    );
+    failure = artifactFileCancellationError(operation, cause);
   } else
     failure = new ProviderAdapterError(DESKTOP_PROVIDER.id, operation, {
       cause,

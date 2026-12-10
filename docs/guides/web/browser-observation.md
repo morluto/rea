@@ -24,15 +24,17 @@ authority are validated independently before selection and connection.
 - `list_browser_targets` / `rea list-browser-targets` discovers all eligible page targets at the endpoint by default, with an optional exact-origin filter.
 - `inspect_web_page` / `rea inspect-web-page` captures DOM structure, accessibility nodes, scripts, resources, safe response/DOM metadata, attach-window network and console metadata, WebSocket frame sizes, workers, quota, and optionally selected storage key names, redacted storage-content fingerprints, or script sources.
   An MCP call that omits `detail` returns the capture inline when its Evidence
-  is at most 32 KiB. A larger capture is retained, and the call returns a
+  fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget). A larger capture is retained, and the call returns a
   summary with the small sections and counts. On a local page with 2,000 list
   rows, 200 buttons and three libraries, the complete result was 4.6 MB, mostly
   6,423 DOM nodes and 10,614 accessibility nodes; the summary was 12.5 KB.
   Page `dom` (`node_names`), `accessibility` (`roles`), `console` (`types`),
   `network` (`methods`), `scripts` or `resources` with
   `inspect_analysis_view` view `{"kind":"web-page","collection":...}`.
-  `compare_web_captures` needs the complete `normalized_result` inline, so
-  request `detail: "complete"` for a capture you will compare.
+  To compare a summarized capture, pass
+  `{"kind":"retained-evidence","evidence_id":...}` in `compare_web_captures`
+  instead of resending it; either the summary's or the complete record's ID
+  works.
 - `analyze_web_bundle` / `rea analyze-web-bundle` parses selected script artifacts without execution and derives chunk edges, route and endpoint candidates, vendor fingerprints, static WebMCP declarations, and optionally source-map/original-source evidence.
   Sources reported as JavaScript use JavaScript grammar even when the script
   has no URL or its URL ends in a different source extension.
@@ -140,6 +142,58 @@ validated transport are excluded and reported in the result limitations.
 
 ## Screenshot comparison memory budget
 
+### Locating changes and comparing selected regions
+
+`compare_web_screenshots` returns `changed_bounds`, the smallest rectangle
+containing pixels whose RGBA channel delta exceeds `channel_threshold`.
+Coordinates are integer PNG pixels from the top-left, not CSS pixels; rectangles
+use `{x, y, width, height}` with exclusive right/bottom edges.
+
+```bash
+rea compare-web-screenshots before-artifact.json after-artifact.json \
+  --regions '[{"x":40,"y":80,"width":240,"height":160}]' \
+  --channel-threshold 2 --json
+```
+
+Artifact files contain the capture's `artifact` object. `--regions` accepts an
+inline JSON array or file path; MCP accepts the same array as `regions`.
+
+- Whole-image metrics remain available. When requested, `region_diffs` echoes
+  each region in order with its status, pixel counts, ratio, channel deltas and
+  bounds. Ratios use the region's area; bounds use whole-image coordinates.
+  Overlaps and duplicates are independent, so their counts must not be summed.
+- Omitted regions produce no `region_diffs`; an empty selection produces `[]`.
+  Historical Evidence without either spatial field remains readable, preserving
+  missing fields. Requests and artifact digests remain in Evidence parameters.
+- `identical` has null bounds, though raw channel deltas can be nonzero below
+  the threshold. Mean deltas include all RGBA channels of all compared pixels.
+- Regions must have nonnegative integer origins and positive integer sizes and
+  fit entirely within both PNGs. Invalid requests fail before inflation; there
+  is no implicit clipping or resizing. Dimension mismatch returns null bounds
+  and, when regions were requested, null `region_diffs`: comparison is unknown.
+
+Bounds may enclose unchanged pixels between separate changes. They locate pixel
+changes, not DOM elements or CSS causes. Use matching viewport, device scale,
+fonts and page state; verify interactions separately from screenshot equality.
+
+Both images are decoded once; comparisons cover the full image and each
+selected region without cropped buffers. Region input and result records use
+a conservative representation estimate within the same 256 MiB working-memory
+allowance as the PNG buffers. For equal-sized images, `max_region_pixel_visits`
+(default 67,108,864) limits additional selected-region comparisons; overlapping
+regions count independently. Set `--max-region-pixel-visits` on the CLI or
+`max_region_pixel_visits` in MCP to raise or lower this per-call work budget.
+The full-image comparison and memory admission remain independent. Selections
+are never silently truncated; a work refusal reports the effective budget,
+required visits and the option to change on the next call.
+
+Run `npm run verify:browser:screenshot-regions` with an absolute
+`REA_BROWSER_EXECUTABLE`. The owned Chromium fixture checks layout, text, color,
+missing elements, local repair, unchanged regions and click/keyboard transitions
+through public CLI/MCP comparisons at desktop/mobile sizes and device scale 2.
+
+### Decoder admission
+
 `compare_web_screenshots` admits both PNGs against a 256 MiB estimated
 working-memory budget before inflating either image. This is a processing
 buffer budget for this operation, not a PNG dimension limit, CDP transport
@@ -153,9 +207,10 @@ The conservative estimate includes the two decoder-owned decoded input
 buffers, the current image's concatenated IDAT buffer, Node zlib's default
 16 KiB output chunk backing rounded up for retained chunks, the concatenated
 inflate result while its output chunks are retained, one possible extra output
-chunk before zlib checks `maxOutputLength`, unfiltered scanline storage,
-RGB-to-RGBA expansion, and the first retained RGBA image while the second is
-decoded. RGBA output aliases its unfiltered buffer and is counted once.
+chunk before zlib checks `maxOutputLength`, and the separate RGBA buffers.
+RGB expands into a separate RGBA frame. The first RGBA frame uses exactly
+four bytes per pixel while the second image is decoded. Temporary scanlines
+are reconstructed in the inflated buffer, including the second RGBA frame.
 Admission uses checked integer arithmetic before image-sized allocation.
 Caller-owned JSON/base64 strings, input parsing and validation, transport
 buffers, garbage-collector behavior, and other runtime memory are outside this
@@ -465,7 +520,20 @@ Cancellation and clock-request failures retain their own outcomes. Session
 subresources, child-frame requests and failures without admitted request ownership
 are excluded. Redirects reuse their request identity, and completed/failed requests
 release it. Active request identity metadata uses the existing 8 MiB retained-event
-allowance; exhaustion fails the observation explicitly instead of guessing scope.
+allowance as its own counter; exhaustion fails the observation explicitly
+instead of guessing scope. Armed timeline rows keep a separate counter.
+Each row counts its retained strings plus a fixed overhead for its numbers.
+That counter defaults to the same 8 MiB (`browser.timeline_retained_bytes`).
+One call can pass `timeline_retained_bytes` (CLI `--timeline-retained-bytes`).
+A running REA changes the default for later calls with
+`update_analysis_settings`. The range is 1 to `Number.MAX_SAFE_INTEGER`.
+A row that does not fit fails the observation with `payload_limit` and
+`details.limit`, and does not return a shorter timeline.
+`details.reported_limits.measured_timeline_bytes` counts the retained rows
+and the refused row. Later rows in the window are not counted, so the limit
+has no `required_value`. Raising the
+timeline allowance does not raise the request-identity counter, and the
+reverse is also true. Event count has no separate ceiling.
 
 ## Data minimization
 

@@ -52,10 +52,10 @@ import { readPeCoffHeader } from "../domain/peCoffHeader.js";
 import { peOptionalHeaderReadBytes } from "../domain/peOptionalHeader.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { readRiscvElfDeclarations } from "../domain/riscvIsaDeclaration.js";
+import { readXtensaElfDeclarations } from "../domain/xtensaElfDeclarations.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readMipsElfMetadata } from "./MipsElfMetadata.js";
-import { readArmElfCpuArch } from "./ArmElfAttributes.js";
 
 export type ExecutableMetadataFailure =
   | string
@@ -250,6 +250,19 @@ const readElfMetadata = async (
     signal,
   );
   if (!ranges.ok) return ranges;
+  if (parsed.value.architecture === "xtensa")
+    return ok({
+      ...parsed.value,
+      xtensa: {
+        ...parsed.value.xtensa,
+        ...(await readElfDeclarations(
+          handle,
+          bytes,
+          readXtensaElfDeclarations(bytes, fileSize),
+          signal,
+        )),
+      },
+    });
   if (parsed.value.architecture === "riscv")
     return ok({
       ...parsed.value,
@@ -270,33 +283,6 @@ const readElfMetadata = async (
         )),
       },
     });
-  if (parsed.value.architecture === "arm") {
-    // Only the little-endian ELF32 shape has a verified consumer; big-endian
-    // declarations stay uninspected and their lanes refuse on byte order.
-    if (
-      parsed.value.arm.elfClass !== 32 ||
-      parsed.value.arm.byteOrder !== "little"
-    )
-      return parsed;
-    const attributes = await readArmElfCpuArch(handle, parsed.value.arm, () =>
-      throwIfTargetResolutionCancelled(signal),
-    );
-    if (!attributes.ok) return attributes;
-    return ok({
-      ...parsed.value,
-      arm: {
-        ...parsed.value.arm,
-        cpuArch: attributes.value.cpuArch,
-        cpuArchProfile: attributes.value.cpuArchProfile,
-        ...(attributes.value.extensions.length === 0
-          ? {}
-          : { extensions: attributes.value.extensions }),
-        ...(attributes.value.limitations.length === 0
-          ? {}
-          : { limitations: attributes.value.limitations }),
-      },
-    });
-  }
   if (!isMips32) return parsed;
   const { sectionTruncation } = ranges.value;
   if (sectionTruncation?.kind === "truncated_section_payload")

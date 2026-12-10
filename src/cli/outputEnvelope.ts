@@ -23,7 +23,11 @@
  */
 import { estimateTokenCount } from "tokenx";
 
-import { renderCliDocument, type CliOutputFormat } from "./cliOutput.js";
+import {
+  renderCliDocument,
+  type CliOutputFormat,
+  type ParsedCliOutputArguments,
+} from "./cliOutput.js";
 import { jsonLinesErrorRecord } from "./jsonLines.js";
 import { formatTokenWindow } from "./tokenWindow.js";
 
@@ -51,6 +55,20 @@ export interface EnvelopePresentation {
   readonly tokenLimit: number | undefined;
   readonly tokenOffset: number | undefined;
 }
+
+/** A failure stays a document when the caller requests a delimited table. */
+export const cliFailurePresentation = (
+  controls: ParsedCliOutputArguments,
+  human: boolean,
+  format = controls.format,
+): EnvelopePresentation => ({
+  format: format === "csv" || format === "tsv" ? "json" : format,
+  human,
+  fullOutput: controls.fullOutput,
+  tokenCount: controls.tokenCount,
+  tokenLimit: controls.tokenLimit,
+  tokenOffset: controls.tokenOffset,
+});
 
 /** `Error: message`, or `Error (CODE): message` for codes other than lookup failures. */
 const humanError = ({ code, message }: CliFailure): string =>
@@ -98,21 +116,17 @@ export const renderFailure = (
       "",
     );
   const meta = { command, ...(cta === undefined ? {} : { cta }), duration };
+  const envelope = (error: CliFailure | string, nextOffset?: number) => ({
+    ok: false,
+    error,
+    meta: nextOffset === undefined ? meta : { ...meta, nextOffset },
+  });
   const bare = cta === undefined ? failure : { ...failure, cta };
+  const document = presentation.fullOutput ? envelope(failure) : bare;
   if (format === "jsonl")
-    return renderCliDocument(
-      jsonLinesErrorRecord(
-        presentation.fullOutput ? { ok: false, error: failure, meta } : bare,
-      ),
-      "jsonl",
-      false,
-    );
-  if (presentation.tokenCount) {
-    const document = presentation.fullOutput
-      ? { ok: false, error: failure, meta }
-      : bare;
+    return renderCliDocument(jsonLinesErrorRecord(document), "jsonl", false);
+  if (presentation.tokenCount)
     return line(String(estimateTokenCount(line(encode(document)))));
-  }
   if (
     presentation.human &&
     !presentation.fullOutput &&
@@ -127,18 +141,7 @@ export const renderFailure = (
     const window = formatTokenWindow(encode(failure), presentation);
     return line(
       encode(
-        window.truncated
-          ? {
-              ok: false,
-              error: window.text,
-              meta: {
-                ...meta,
-                ...(window.nextOffset === undefined
-                  ? {}
-                  : { nextOffset: window.nextOffset }),
-              },
-            }
-          : { ok: false, error: failure, meta },
+        window.truncated ? envelope(window.text, window.nextOffset) : document,
       ),
     );
   }

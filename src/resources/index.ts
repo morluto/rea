@@ -56,8 +56,10 @@ export {
   artifactFixedLimitFailure,
   artifactFormatFailure,
   malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
   unsupportedArtifact,
+  readFailureError,
   artifactPrimaryCleanupLeases,
   assertProducedEntry,
   copyArtifactEntry,
@@ -94,23 +96,25 @@ export {
 export type {
   ArtifactCleanupAttempt,
   ArtifactResourceOwner,
+  RetainedResourceScope,
 } from "./ArtifactResourceScope.js";
 export {
-  imageFileSizeRemediation,
+  selectedFileRequirement,
   closeArtifactResources,
-  projectArtifactCloseFailure,
+  artifactFileCleanupError,
   withArtifactCleanupFailure,
+  artifactFileCancellationError,
   projectOwnedArtifactIdentityFailure,
   projectOwnedArtifactInputFailure,
   projectSelectedArtifactFileFailure,
   projectStableArtifactFailure,
   readerIntegrityFailure,
   stableArtifactInputFailure,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
 } from "./StableArtifactFailure.js";
 export type { RequestField } from "./StableArtifactFailure.js";
-export { selectedFileTargetError } from "./RegularFileErrorProjection.js";
 export { completedStableArtifactObservation } from "./StableArtifactObservation.js";
+export type { TextFileOverwrite } from "./TextFileWrite.js";
 export {
   fileAccessFailureReason,
   writeTextFile,
@@ -120,6 +124,7 @@ export {
   assertStableArtifactState,
   completedStableArtifact,
   completedStableArtifactStream,
+  readAdmittedRange,
   readStableArtifact,
   streamStableArtifact,
   withStableArtifactHandle,
@@ -140,9 +145,12 @@ export {
   ArtifactPathRegistry,
   DestinationCaseCollisionFailure,
   DestinationPathUnrepresentableFailure,
+  absoluteArtifactPathBasename,
   annotateEnglishUnicodeCaseCollisions,
+  currentDirectoryPrefixLimitation,
   hasDestinationPath,
   normalizeArtifactPath,
+  withoutCurrentDirectoryPrefix,
 } from "./ArtifactPaths.js";
 export { SafeOutputTree } from "./SafeOutputTree.js";
 export {
@@ -165,11 +173,19 @@ export {
   withArtifactTargetIdentity,
 } from "./withArtifactTargetIdentity.js";
 export {
+  isZipFileEntry,
+  readBoundedZipMember,
+  zipMemberSize,
+} from "./boundedZipMember.js";
+export {
   ZIP_READER_OPTIONS,
   ZipArtifactReader,
   decodeZipEntryText,
   zipEntryNameLimitations,
   zipEntryPath,
+  zipDirectoryRecords,
   zipListingCoverage,
-  typedZipFailure,
+  zipLocalRecord,
+  throwZipPackageFailure,
+  ZIP_ZSTANDARD_WINDOW_CEILING,
 } from "./ZipArtifactReader.js";

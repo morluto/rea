@@ -3,6 +3,7 @@ import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import {
   artifactResourceDialect,
   createArtifactAnalysisResources,
+  finishArtifactRun,
 } from "../providers/artifactResourceFailure.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
@@ -31,38 +32,20 @@ import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { UnclassifiedProviderFailure } from "../domain/unclassifiedProviderFailure.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok } from "../domain/result.js";
-import { ArtifactAnalysisResources } from "./ArtifactAnalysisResources.js";
+import {
+  ArtifactAnalysisResources,
+  type ProducerCommandLimits,
+} from "./ArtifactAnalysisResources.js";
+import {
+  BOUNDED_PRODUCER_LIMITS,
+  producerLimitControl,
+} from "../domain/producerResourceLimits.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import {
   type LinuxResourceLimits,
   readLinuxResourceLimits,
 } from "./LinuxResourceLimits.js";
 import { ProviderProcessSupervisor } from "./ProviderProcess.js";
-import type {
-  AnalysisError,
-  AnalysisPartialObservation,
-} from "../domain/analysisErrorBase.js";
-import type { Result } from "../domain/result.js";
-import { finalizedResult, runOwned } from "../providers/runOwned.js";
-
-/** Providers finalize these resources through runOwned with their release as the close. */
-const finish = async <T>(
-  resources: ArtifactAnalysisResources,
-  result: Result<T, AnalysisError>,
-  partial: (value: T) => AnalysisPartialObservation,
-  operation = resources.operation,
-  signal?: AbortSignal,
-): Promise<Result<T, AnalysisError>> =>
-  finalizedResult(
-    await runOwned(async () => result, {
-      providerId: resources.providerId,
-      operation,
-      signal,
-      close: () => resources.release(),
-      partial,
-    }),
-  );
-
 it.runIf(process.platform !== "win32")(
   "offers a resolved-file retry from the shared selected-artifact boundary",
   async () => {
@@ -83,8 +66,7 @@ it.runIf(process.platform !== "win32")(
         ok(
           await resources.readSelectedArtifact({
             path: selected,
-            maximumBytes: 1024,
-            allowanceName: "fixture input allowance",
+            budget: producerLimitControl("input_bytes", 1024, 2048),
             observedOutput: undefined,
           }),
         ),
@@ -191,7 +173,7 @@ it("projects the specific reason and member evidence for retained cleanup", asyn
   );
   resources.retain({ path: "runtime-root", close: async () => {} }, owner);
 
-  const result = await finish(
+  const result = await finishArtifactRun(
     resources,
     err(new ProviderAdapterError("fixture-provider", "fixture-operation")),
     () => {
@@ -274,7 +256,7 @@ it("preserves the primary error and resolves cleanup status after retry", async 
     },
   );
 
-  const result = await finish(resources, err(primary), () => {
+  const result = await finishArtifactRun(resources, err(primary), () => {
     throw new Error("unexpected success observation");
   });
 
@@ -314,7 +296,7 @@ it("resolves each returned cleanup error with its own retained root", async () =
       if (closesA === 1) throw new Error("root A close failure");
     },
   });
-  const first = await finish(
+  const first = await finishArtifactRun(
     resources,
     err(new AnalysisOutputError("fixture-operation", "primary failure")),
     () => {
@@ -340,7 +322,11 @@ it("resolves each returned cleanup error with its own retained root", async () =
       confidence: "observed",
     },
   );
-  const second = await finish(resources, ok("completed"), () => partial);
+  const second = await finishArtifactRun(
+    resources,
+    ok("completed"),
+    () => partial,
+  );
 
   if (second.ok) throw new Error("expected root B cleanup failure");
   expect(second.error.partialObservation).toEqual(partial);
@@ -466,7 +452,7 @@ it("keeps a runtime root until its descriptor cleanup owner is released", async 
     },
   });
 
-  const outer = await finish(resources, first, () => {
+  const outer = await finishArtifactRun(resources, first, () => {
     throw new Error("unexpected success observation");
   });
 
@@ -498,14 +484,26 @@ it("keeps a runtime root until its descriptor cleanup owner is released", async 
 const classifyFixtureCommand = (
   resources: ArtifactAnalysisResources,
   failure: OwnedCommandFailure,
-  limits: Parameters<ArtifactAnalysisResources["commandContext"]>[0],
+  selected: ProducerCommandLimits["selected"],
   effectiveLimits?: LinuxResourceLimits,
 ) =>
   classifyProviderFailure(failure, {
     providerId: resources.providerId,
     operation: resources.operation,
     command: () =>
-      resources.commandContext(limits, effectiveLimits, resources.operation),
+      resources.commandContext(
+        {
+          selected,
+          defaults: BOUNDED_PRODUCER_LIMITS,
+          output: producerLimitControl(
+            "output_bytes",
+            selected.output_bytes,
+            BOUNDED_PRODUCER_LIMITS.output_bytes,
+          ),
+        },
+        effectiveLimits,
+        resources.operation,
+      ),
     unclassified: (cause) => {
       throw cause;
     },
@@ -646,6 +644,15 @@ it.each([
         code: "provider_timeout",
         message: expect.stringContaining(`${String(deadline)} ms`),
         remediation: { action: expect.stringContaining(recovery) },
+        details: {
+          limit: {
+            control_kind: "parameter",
+            parameter: "producer_limits.command_timeout_ms",
+            effective_value: deadline,
+            default_value: BOUNDED_PRODUCER_LIMITS.command_timeout_ms,
+            applies_at: "next_call",
+          },
+        },
       });
     } finally {
       await resources.close();
@@ -780,7 +787,7 @@ it("preserves typed caller cancellation through failed workspace cleanup and ret
     },
   });
   try {
-    const result = await finish(resources, err(primary), () => {
+    const result = await finishArtifactRun(resources, err(primary), () => {
       throw new Error("Must not produce success Evidence");
     });
     if (result.ok) throw new Error("Expected retained workspace");
@@ -896,7 +903,7 @@ it.each([false, true])(
       },
     });
     try {
-      const result = await finish(
+      const result = await finishArtifactRun(
         resources,
         err(primary),
         () => {

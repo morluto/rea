@@ -1,6 +1,7 @@
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
+import { parse as parseToml } from "smol-toml";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -516,6 +517,7 @@ it("reports activation using only the key each client honors", async () => {
   const launcher = { command: process.execPath, args: [entry, "mcp"] };
   const codex = join(home, ".codex", "config.toml");
   const kimi = join(home, ".kimi-code", "mcp.json");
+  await mkdir(join(home, ".codeium", "windsurf"), { recursive: true });
   const devin = join(
     platform === "win32"
       ? join(home, "AppData", "Roaming", "devin")
@@ -557,9 +559,10 @@ it("reports activation using only the key each client honors", async () => {
         },
       }),
     );
+    const environment = { XDG_CONFIG_HOME: join(home, ".config") };
     const inspections = await readClientRegistrationInspections(home, entry, {
       platform,
-      environment: { XDG_CONFIG_HOME: join(home, ".config") },
+      environment,
     });
     expect(
       inspections.map(({ status, activation }) => ({
@@ -587,32 +590,53 @@ it("reports activation using only the key each client honors", async () => {
         state: disabled ? "stale" : "aligned",
         activation: expected,
       },
+      {
+        name: "windsurf",
+        path: devin,
+        state: disabled ? "stale" : "aligned",
+        activation: expected,
+      },
     ]);
+    const maintenance = await existingMaintenanceScope(
+      home,
+      entry,
+      environment,
+      { platform },
+    );
+    expect(maintenance.clients.includes("devin")).toBe(!disabled);
+    expect(maintenance.clients).not.toContain("windsurf");
   }
 });
 
 describe("Ghidra multi-function deadline registration advice", () => {
   it.each([
-    { provider: "ghidra", timeout: 10, hasBatchScope: true },
+    { provider: "ghidra", timeout: 10, raisedTo: 1050, hasBatchScope: true },
     { provider: "ghidra", timeout: 1800, hasBatchScope: true },
     { provider: "hopper", timeout: 1800, hasBatchScope: false },
   ])(
-    "preserves a selected $timeout-second $provider deadline and describes its scope",
-    async ({ provider, timeout, hasBatchScope }) => {
+    "compares a selected $timeout-second $provider deadline and describes its scope",
+    async ({ provider, timeout, raisedTo, hasBatchScope }) => {
       const home = await createTestTempDirectory("rea-codex-decompile-scope-");
       await mkdir(join(home, ".codex"));
       const entry = CURRENT_ENTRYPOINT_PATH;
       if (entry === undefined) throw new Error("missing current entrypoint");
       const configPath = join(home, ".codex/config.toml");
-      // Two 600-second Ghidra decompiles plus startup/headroom would need an
-      // estimated 1650 seconds. A caller's shorter or longer choice stays theirs.
+      // One 600-second Ghidra decompile plus 330 s startup and 120 s headroom
+      // needs 1050 seconds. Setup raises a shorter choice and keeps a longer one.
       const original = `[mcp_servers.rea]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entry)}, "mcp"]\nstartup_timeout_sec = 30\ntool_timeout_sec = ${timeout}\n[mcp_servers.rea.env]\nREA_ANALYSIS_PROVIDER = "${provider}"\nREA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS = "600"\n`;
       await writeFile(configPath, original);
       const [status] = await readClientRegistrationStatuses(home, entry, {
         platform: HOST_PLATFORM.platform,
         environment: {},
       });
-      expect(status).toMatchObject({ client: "codex", state: "aligned" });
+      expect(status).toMatchObject({
+        client: "codex",
+        state: raisedTo === undefined ? "aligned" : "stale",
+      });
+      if (raisedTo !== undefined)
+        expect(status?.advisory).toContain(
+          `The configured tool_timeout_sec (${String(timeout)} seconds) is shorter than the ${String(raisedTo)} seconds REA recommends: its known provider allowance (930000 ms) plus 120 seconds of operation headroom. Setup writes tool_timeout_sec = ${String(raisedTo)}; it never lowers a longer value.`,
+        );
       if (hasBatchScope) {
         expect(status?.advisory).toContain("single-decompile estimate");
         expect(status?.advisory).toContain("every attempted function");
@@ -629,17 +653,40 @@ describe("Ghidra multi-function deadline registration advice", () => {
         {},
         [process.execPath, entry, "mcp"],
       );
-      expect(configured).toMatchObject({ status: "unchanged" });
-      expect(await readFile(configPath, "utf8")).toBe(original);
-      await expect(readFile(`${configPath}.rea.backup`)).rejects.toMatchObject({
-        code: "ENOENT",
+      if (raisedTo === undefined) {
+        expect(configured).toMatchObject({ status: "unchanged" });
+        expect(await readFile(configPath, "utf8")).toBe(original);
+        await expect(
+          readFile(`${configPath}.rea.backup`),
+        ).rejects.toMatchObject({ code: "ENOENT" });
+        return;
+      }
+      expect(configured).toMatchObject({ status: "configured" });
+      expect(parseToml(await readFile(configPath, "utf8")).mcp_servers).toEqual(
+        {
+          rea: {
+            command: process.execPath,
+            args: [entry, "mcp"],
+            startup_timeout_sec: 30,
+            tool_timeout_sec: raisedTo,
+            env: {
+              REA_ANALYSIS_PROVIDER: provider,
+              REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS: "600",
+            },
+          },
+        },
+      );
+      const [refreshed] = await readClientRegistrationStatuses(home, entry, {
+        platform: HOST_PLATFORM.platform,
+        environment: {},
       });
+      expect(refreshed).toMatchObject({ client: "codex", state: "aligned" });
     },
   );
 });
 
 describe("launcher and timeout policy", () => {
-  it("keeps caller deadlines aligned and distinguishes direct launch and Grok disablement", async () => {
+  it("keeps longer caller deadlines aligned and distinguishes direct launch and Grok disablement", async () => {
     const home = await createTestTempDirectory("rea-registration-timeouts-");
     const entry = resolve("scripts/rea.mjs");
     const codex = join(home, ".codex", "config.toml");
@@ -648,7 +695,7 @@ describe("launcher and timeout policy", () => {
     await mkdir(dirname(grok));
     const command = `command = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entry)}, "mcp"]\n`;
     const prefix = "[mcp_servers.rea]\n";
-    const timeouts = "startup_timeout_sec = 1\ntool_timeout_sec = 10\n";
+    const timeouts = "startup_timeout_sec = 45\ntool_timeout_sec = 4500\n";
     const grokRegistration = `${prefix}${command}startup_timeout_sec = 90\n`;
     const read = () =>
       readClientRegistrationInspections(home, entry, {
@@ -661,11 +708,7 @@ describe("launcher and timeout policy", () => {
     expect(await read()).toMatchObject([
       {
         activation: "enabled",
-        status: {
-          client: "codex",
-          state: "aligned",
-          advisory: expect.stringContaining("tool_timeout_sec = 450 seconds"),
-        },
+        status: { client: "codex", state: "aligned" },
       },
       {
         activation: "enabled",

@@ -101,5 +101,11 @@ it("binds the lipo row to one FAT entry and its selected thin header", async () 
   bytes.writeUInt32BE(128, 16);
   await expect(
     resolveSelectedMachoSlice(source, selected, 2),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    failure: {
+      kind: "malformed",
+      format: "macho",
+      detail: "Selected Mach-O slice overlaps another FAT entry",
+    },
+  });
 });

@@ -68,6 +68,7 @@ const facts: DesktopFact[] = [
     value: { backup_directory: "B" },
   },
   { kind: "electron-asar-convention", offset: null, value: "p" },
+  { kind: "electron-app-directory-convention", offset: null, value: "p" },
   { kind: "unreal-container-convention", offset: null, value: "p" },
 ];
 

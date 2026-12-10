@@ -199,9 +199,13 @@ size failures do not recommend increasing the heap; native-thread exhaustion is
 reported as a capacity constraint with unknown limits.
 
 `configured_jvm_max_heap` records the explicit `-Xmx` value selected by REA's
-launch builder. It is a configuration fact, not measured memory use or proof of
+launch builder, and `configured_jvm_max_heap_source` names the setting that
+selected it: `GHIDRA_HEADLESS_MAXMEM`, `GHIDRA_MAXMEM`, or `default` for REA's
+`2G`. It is a configuration fact, not measured memory use or proof of
 the effective JVM limit; JVM environment options may affect that limit.
-When a Windows script wrapper selects the JVM, this value remains unknown.
+When a Windows script wrapper selects the JVM, both values remain unknown.
+A startup-deadline `provider_timeout` states this heap, or that it is unknown,
+in its remediation without treating it as the cause.
 Historical stdout and stderr remain available, but classification uses only the
 failing operation's `failure_output`. Retained stdout and stderr share an 8 MiB
 budget, but every drained byte is scanned for `java.lang.OutOfMemoryError`:
@@ -295,6 +299,18 @@ rea inspect-pe-resources ./selected.exe --json
 }
 ```
 
+With `detail` omitted, complete Evidence is returned when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+A larger resource tree, such as a stock `explorer.exe`, returns the retained
+summary instead: artifact identity, format, machine, the resource directory,
+coverage, directory, resource and icon-group counts, and resource counts by
+type and by language in first-seen order. Each count list keeps at most 8,192
+serialized bytes of rows and counts the rest in `omitted`.
+`detail: "complete"` always returns everything. The CLI accepts
+`--detail summary --evidence_output /absolute/path/resources.json` to save the
+complete Evidence and print the summary. `inspect_analysis_view` kind
+`evidence-json` pages the complete record without reopening the image.
+
 The complete Evidence identifies the stable artifact snapshot by path, byte
 count and SHA-256. Resources retain separate type, name and language identities:
 numeric IDs are distinct from UTF-16 names, whose original bytes are also
@@ -330,8 +346,10 @@ and language. Other resource payload formats remain opaque.
 `max_file_bytes`, the [read allowance](../../reference/limits-and-recovery.md#static-reader-read-allowance) for headers, directories and resource
 ranges, defaults to 64 MiB (maximum 512 MiB); `max_entries` defaults to
 16384, the largest stock Windows resource image measured with headroom
-(maximum 65536). CLI options are `--max-file-bytes` and `--max-entries`.
-Metadata is bounded to 8 MiB; exceeding any budget fails without truncation.
+(maximum 65536); `max_metadata_bytes` bounds the complete result and defaults
+to 8 MiB (maximum 256 MiB). CLI options are `--max-file-bytes`,
+`--max-entries` and `--max-metadata-bytes`. Exceeding any budget fails without
+truncation.
 Parser refusals report the exhausted limit and enforced maximum in
 `details.reported_limits`.
 Large Evidence envelopes may require a caller-configured MCP transport receive
@@ -382,7 +400,10 @@ Offsets and lengths are decimal byte counts. Blocks begin at the requested
 EOF fail rather than silently clipping. The final block may be shorter.
 `block_size` must be a power of two from 256 through 65536, default 4096. A
 window may produce at most 32,768 block rows; larger requests fail before the
-file scan with a capacity error. Choose a shorter window or larger block size.
+file scan with a capacity error. Its `details.limit` names `block_size` (range
+256 to 65536, default 4096) while a larger block admits the window, else
+`length`, whose maximum is 32,768 blocks of the selected `block_size`; page a
+larger window with `offset` and `length`.
 SHA-256 and `file_entropy` always cover the entire file, including when a window
 is selected. Empty files and empty windows are accepted; empty entropy is zero
 by convention. The tool reads the size the file reports. A file that reports size
@@ -396,14 +417,37 @@ blocks at most 1.0 form `low` runs. Other blocks interrupt runs. Entropy does no
 prove encryption, and this measure cannot distinguish encrypted from compressed
 data. Small blocks can underestimate entropy; the result is a triage clue.
 
-MCP `detail: "summary"` retains complete Evidence in the session and returns
-file entropy, block/run counts, thresholds, the selected window, and the ten
-longest runs (ties ordered by file offset). Use its `parent_evidence_id` to
-retrieve complete Evidence, or request its summary with `inspect_analysis_view`.
-The CLI returns complete Evidence through the same service. Summary detail
-requires a session capable of retaining Evidence.
+With `detail` omitted, complete Evidence is returned when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget);
+a larger result returns the summary instead. `detail: "summary"` always
+returns the summary (the CLI also needs `--evidence_output PATH` to keep the
+complete record), and `detail: "complete"` always returns every block inline.
+The summary reports file entropy, thresholds, the selected window, block and run counts,
+the first 64 runs in offset order with exact file offsets, and the ten longest
+runs (ties ordered by file offset).
 
-Reads use one block-sized buffer and a 256-entry histogram. Complete output
+`inspect_analysis_view` pages the retained series by index, without rereading
+the file:
+
+```json
+{
+  "source": { "kind": "retained-evidence", "evidence_id": "ev_…" },
+  "view": {
+    "kind": "byte-entropy",
+    "collection": "blocks",
+    "offset": 2048,
+    "limit": 256
+  }
+}
+```
+
+`collection` is `blocks` or `runs`; `limit` defaults to 256. Continue with
+`coverage.next_offset`. Blocks are contiguous from the window start, so the
+block at file offset `x` has index `(x - window.offset) / block_size`; run
+boundaries are always block boundaries. On the CLI, add `--evidence_output
+PATH` to keep the complete record and page it with an `evidence-file` source.
+
+Reads use one block-sized buffer and a 256-entry histogram. Complete Evidence
 can become very large because it includes one row per selected block, and
 summary delivery still retains that full list. Use a shorter length or a
 larger block size to reduce it. Full Evidence and its serialization require
@@ -574,8 +618,11 @@ names also remain unknown because unseen definitions may override them.
 `max_file_bytes`, the [read allowance](../../reference/limits-and-recovery.md#static-reader-read-allowance), defaults to 256 MiB (maximum 512 MiB;
 CLI `--max-file-bytes`); files up to 512 MiB are admitted whatever their size.
 Export directories in PE headers are read like those in sections. An export or
-dynamic symbol table above 262144 entries, more than 262144 rows, or more than
-16 MiB of retained names fails without partial success. Export rows do not establish that a symbol is reachable, safe to call
+dynamic symbol table above `max_entries` (default 262144, CLI `--max-entries`),
+more rows than `max_entries`, or more retained names than `max_text_bytes`
+(default 16 MiB) fails without partial success; the refusal's `details.limit`
+names the control to raise. `max_structure_bytes` (default 16 MiB) bounds each
+header, section and dynamic table read. Export rows do not establish that a symbol is reachable, safe to call
 or loaded at runtime.
 
 ## Portable ELF dependencies

@@ -23,14 +23,16 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 it("records an explicitly continued Electron addon mismatch as untrusted evidence", async () => {
   const { archive, addon, original, stripped } =
     await createStrippedAsarAddon();
+  const declaredSha256 = createHash("sha256").update(original).digest("hex");
+  const observedSha256 = createHash("sha256").update(stripped).digest("hex");
   const rejected = await analyzeJavaScriptApplication({ input_path: archive });
   if (rejected.ok) throw new Error("Expected strict integrity failure");
   expect(projectAnalysisError(rejected.error)).toMatchObject({
     code: "artifact_integrity_mismatch",
     details: {
       logical_path: addon,
-      declared_sha256: expect.any(String),
-      calculated_sha256: expect.any(String),
+      declared_sha256: declaredSha256,
+      calculated_sha256: observedSha256,
       unpacked: true,
     },
     remediation: {
@@ -51,8 +53,8 @@ it("records an explicitly continued Electron addon mismatch as untrusted evidenc
   );
   expect(contradiction).toMatchObject({
     logical_path: addon,
-    declared_sha256: createHash("sha256").update(original).digest("hex"),
-    observed_sha256: createHash("sha256").update(stripped).digest("hex"),
+    declared_sha256: declaredSha256,
+    observed_sha256: observedSha256,
     trust: "observed-untrusted",
   });
   expect(result.graph.coverage.status).toBe("partial");

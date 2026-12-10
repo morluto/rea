@@ -28,6 +28,20 @@ const scanCommentEnd = (text: string, index: number): number | undefined => {
   return watCommentEnd(text, index);
 };
 
+const skipWatTrivia = (form: string, start: number, end: number): number => {
+  let i = start;
+  while (i < end) {
+    if (isWatWhitespace(form, i)) {
+      i++;
+      continue;
+    }
+    const commentEnd = scanCommentEnd(form, i);
+    if (commentEnd === undefined) break;
+    i = commentEnd;
+  }
+  return i;
+};
+
 const scanNestedFormEnd = (form: string, start: number): number => {
   let depth = 1;
   let i = start + 1;
@@ -65,18 +79,12 @@ const splitParts = (form: string, maximumBytes?: number): readonly string[] => {
     new WasmInterfaceBudget(maximumBytes);
   let remaining = limit;
   const items: string[] = [];
-  let i = 1;
   const last = form.length - 1;
-  while (i < last) {
-    if (isWatWhitespace(form, i)) {
-      i++;
-      continue;
-    }
-    const commentEnd = scanCommentEnd(form, i);
-    if (commentEnd !== undefined) {
-      i = commentEnd;
-      continue;
-    }
+  for (
+    let i = skipWatTrivia(form, 1, last);
+    i < last;
+    i = skipWatTrivia(form, i, last)
+  ) {
     const start = i;
     const code = form.charCodeAt(i);
     if (code === 0x22) {
@@ -274,15 +282,9 @@ const parseFormSignature = (
     }
     if (typeUse === undefined)
       return parseFunctionType(parts, kind, ctx.splitGroup, childGroups);
-    const reference = typeUse[1];
-    const index =
-      reference === undefined
-        ? undefined
-        : reference.startsWith("$")
-          ? ctx.typeNames.get(reference)
-          : Number(reference);
+    const index = resolveIndex(ctx, "type", typeUse[1]);
     const type =
-      index == null || ctx.typeSpaceUnknown ? undefined : ctx.types[index];
+      index < 0 || ctx.typeSpaceUnknown ? undefined : ctx.types[index];
     return type?.kind === "func" ? { ...type, kind } : null;
   }
   if (kind === "memory" || kind === "table")
@@ -298,8 +300,7 @@ interface DecoderContext {
   readonly splitGroup: (form: string) => readonly string[];
   readonly getFormParts: (index: number) => readonly string[];
   readonly types: (WasmInterfaceSignature | null)[];
-  readonly typeNames: Map<string, number | null>;
-  readonly definitionNames: Map<string, Map<string, number | null>>;
+  readonly labelsBySpace: Map<string, Map<string, number | null>>;
   readonly definitions: Map<
     string,
     { signature: WasmInterfaceSignature | null }[]
@@ -308,22 +309,27 @@ interface DecoderContext {
   readonly typeSpaceUnknown: boolean;
 }
 
+const resolveIndex = (
+  ctx: DecoderContext,
+  space: string,
+  reference: string | undefined,
+): number =>
+  reference === undefined
+    ? -1
+    : reference.startsWith("$")
+      ? (ctx.labelsBySpace.get(space)?.get(reference) ?? -1)
+      : Number(reference);
+
 const indexLabel = (
   ctx: DecoderContext,
   label: string,
   space: string,
   index: number,
 ): void => {
-  let labels: Map<string, number | null>;
-  if (space === "type") {
-    labels = ctx.typeNames;
-  } else {
-    let existing = ctx.definitionNames.get(space);
-    if (existing === undefined) {
-      existing = new Map<string, number | null>();
-      ctx.definitionNames.set(space, existing);
-    }
-    labels = existing;
+  let labels = ctx.labelsBySpace.get(space);
+  if (labels === undefined) {
+    labels = new Map();
+    ctx.labelsBySpace.set(space, labels);
   }
   if (!labels.has(label)) {
     labels.set(label, index);
@@ -389,14 +395,8 @@ const appendExportEntry = (ctx: DecoderContext, formIndex: number): void => {
   if (body === undefined) throw new WabtAdmissionError("incomplete_export");
   const descriptor = ctx.splitGroup(body);
   const kind = toDefinitionKind(descriptor[0] ?? "unknown");
-  const reference = descriptor[1];
   const space = ctx.definitions.get(kind);
-  const index =
-    reference === undefined
-      ? -1
-      : reference.startsWith("$")
-        ? (ctx.definitionNames.get(kind)?.get(reference) ?? -1)
-        : Number(reference);
+  const index = resolveIndex(ctx, kind, descriptor[1]);
   const observed =
     space !== undefined && Number.isSafeInteger(index) && index >= 0
       ? space[index]
@@ -420,24 +420,13 @@ const appendExportEntry = (ctx: DecoderContext, formIndex: number): void => {
 
 /** Read only the leading WAT form keyword without splitting or retaining children. */
 const readFormHead = (form: string): string | undefined => {
-  let i = 1;
   const last = form.length - 1;
-  while (i < last) {
-    if (isWatWhitespace(form, i)) {
-      i++;
-      continue;
-    }
-    const commentEnd = scanCommentEnd(form, i);
-    if (commentEnd !== undefined) {
-      i = commentEnd;
-      continue;
-    }
-    const code = form.charCodeAt(i);
-    if (code === 0x22 || code === 0x28) return undefined;
-    const end = scanAtomEnd(form, i);
-    return end > i ? form.slice(i, end) : undefined;
-  }
-  return undefined;
+  const i = skipWatTrivia(form, 1, last);
+  if (i >= last) return undefined;
+  const code = form.charCodeAt(i);
+  if (code === 0x22 || code === 0x28) return undefined;
+  const end = scanAtomEnd(form, i);
+  return end > i ? form.slice(i, end) : undefined;
 };
 
 /** Resolve index spaces at the producer, not from retained raw WAT in consumers. */
@@ -479,8 +468,7 @@ const decodeWabtInterface = (
     splitGroup,
     getFormParts,
     types: [],
-    typeNames: new Map(),
-    definitionNames: new Map(),
+    labelsBySpace: new Map(),
     definitions: new Map(),
     ambiguousSpaces: new Set(),
     typeSpaceUnknown,

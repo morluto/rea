@@ -5,15 +5,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
-import {
-  TOOL_CONTRACTS,
-  toolContract,
-} from "../dist/contracts/toolContracts.js";
-import { advertisedInputJsonSchema } from "../dist/contracts/toolSchemaMetadata.js";
-import { advertiseTool } from "../dist/contracts/advertisedTool.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
-import { publishClientReceipt } from "./verify/clients/receipt.mjs";
+import { readClientVersion } from "./verify/clients/version.mjs";
+import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import {
   CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
@@ -30,7 +26,6 @@ import {
   toolCallMessage,
 } from "./verify/clients/model-fixture.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
-import { advertisedToolPresentation } from "../dist/contracts/mcpSchemaPresentation.js";
 
 assert(
   process.platform !== "win32",
@@ -38,6 +33,26 @@ assert(
 );
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const [
+  { TOOL_CONTRACTS, toolContract },
+  { advertisedInputJsonSchema },
+  { advertiseTool },
+  { advertisedToolPresentation },
+] = await Promise.all([
+  importSelectedRuntime(runtimeRoot, "contracts/toolContracts.js", [
+    "TOOL_CONTRACTS",
+    "toolContract",
+  ]),
+  importSelectedRuntime(runtimeRoot, "contracts/toolSchemaMetadata.js", [
+    "advertisedInputJsonSchema",
+  ]),
+  importSelectedRuntime(runtimeRoot, "contracts/advertisedTool.js", [
+    "advertiseTool",
+  ]),
+  importSelectedRuntime(runtimeRoot, "contracts/mcpSchemaPresentation.js", [
+    "advertisedToolPresentation",
+  ]),
+]);
 const command = process.env.REA_VERIFY_COPILOT_COMMAND ?? "copilot";
 const mode = process.argv[2] ?? "call";
 const model = process.env.REA_VERIFY_COPILOT_MODEL ?? "gpt-5.4";
@@ -102,13 +117,7 @@ await withVerifierCleanup(async () => {
       REA_PROCESS_RUN_ID: verifier.run_id,
     };
     try {
-      clientVersion = (
-        await commands.exec(command, ["--version"], {
-          env: environment,
-          timeout: 30_000,
-          stdin: "pipe",
-        })
-      ).stdout.trim();
+      clientVersion = await readClientVersion(commands, command, environment);
     } catch (cause) {
       throw new Error(
         `Copilot CLI preflight failed for ${command}; install Copilot CLI or set REA_VERIFY_COPILOT_COMMAND. ${String(cause)}`,
@@ -188,6 +197,7 @@ await withVerifierCleanup(async () => {
           const { evidence } = await assertClientJavaScriptFixtureEvidence(
             observed,
             target,
+            toolContract,
           );
           const bytes = JSON.stringify(evidence);
           artifactDigest = createHash("sha256").update(bytes).digest("hex");
@@ -350,20 +360,14 @@ await withVerifierCleanup(async () => {
 }, [
   async () => {
     const lineage = await completeVerifierRun(verifier);
-    const receipt = {
+    await publishReceipt({
       client: "Copilot CLI",
       clientVersion,
       mode,
       model,
       wireModel,
       passed,
-      artifacts: lab,
-      runtimeRoot,
-      host: {
-        platform: process.platform,
-        architecture: process.arch,
-        node: process.versions.node,
-      },
+      ...receiptContext(lab, runtimeRoot),
       modelFixture:
         "loopback OpenAI completions/SSE, synthetic usage, requested one-million-token BYOK prompt capacity; effective capacity unknown; no live provider claim",
       skillDiscovery:
@@ -382,7 +386,6 @@ await withVerifierCleanup(async () => {
       probes: fixture?.probes,
       fixtureFailure: fixture?.failure,
       verifier: lineage,
-    };
-    await publishClientReceipt(lab, receipt);
+    });
   },
 ]);

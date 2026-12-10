@@ -1,3 +1,4 @@
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { canonicalOutputSchema } from "../fixtures/canonicalOutputSchema.js";
 import { artifactMcpCall } from "../../scripts/lib/artifact-e2e.mjs";
@@ -94,7 +95,7 @@ cliTest(
       const cliEvidence = parseEvidence(output.json);
       const response = await artifactMcpCall(client, {
         name: "inspect_managed_members",
-        arguments: { path },
+        arguments: { detail: "complete", path },
       });
       expect(response.isError, JSON.stringify(response)).not.toBe(true);
       expect(
@@ -122,7 +123,7 @@ cliTest(
       expect(selectedCli.exitCode, selectedCli.stderr).toBe(0);
       const selected = await artifactMcpCall(client, {
         name: "inspect_managed_members",
-        arguments: { path, type_names: [empty.full_name] },
+        arguments: { detail: "complete", path, type_names: [empty.full_name] },
       });
       expect(selected.isError).not.toBe(true);
       const selectedEvidence = parseEvidence(selected.structuredContent);
@@ -168,10 +169,7 @@ cliTest(
             view: { kind: "managed-members", collection, offset: 0, limit: 10 },
           },
         });
-        expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-        const page = analysisViewResultSchema.parse(
-          parseEvidence(reply.structuredContent).normalized_result,
-        );
+        const page = evidenceResult(reply, analysisViewResultSchema);
         if (page.kind !== "managed-members")
           throw new Error("Expected managed member page");
         expect(page.source_coverage.state).toBe("partial");

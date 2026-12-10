@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import { javascriptSourceRangeKey } from "../../domain/javascript/javascriptSourceCoordinates.js";
 import type { ApplicationNode } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
 import { IPC_COVERAGE_LIMITED_PAIRING_BASIS } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
@@ -92,12 +93,7 @@ export const addElectronCallPaths = (
       const first = nodes[0],
         entry = path.steps[0];
       const owner = entry
-        ? electronFindingSourceNode(
-            context,
-            file,
-            entry.module_key,
-            entry.module_runtime ?? undefined,
-          )
+        ? electronFindingSourceNode(context, file, entry)
         : undefined;
       if (first && entry && owner)
         addElectronInferenceEdge(context, {
@@ -247,9 +243,7 @@ const indexProjectedPaths = (
       byChannel = new Map();
       indexed[entryKind].set(entry.file.path, byChannel);
     }
-    const bucket = byChannel.get(channel);
-    if (bucket === undefined) byChannel.set(channel, [entry]);
-    else bucket.push(entry);
+    appendToMapList(byChannel, channel, entry);
   }
   return indexed;
 };

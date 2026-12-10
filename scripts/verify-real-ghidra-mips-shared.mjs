@@ -12,6 +12,7 @@ import {
   requireMcpOperationResult,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
+import { linkedSessionLimitationReader } from "./lib/linked-session-limitations.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
 import {
@@ -21,6 +22,7 @@ import {
 } from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 if (
   process.env.GHIDRA_INSTALL_DIR === undefined ||
@@ -110,10 +112,12 @@ try {
         env,
         stderr: "pipe",
       });
-      const client = new Client({
-        name: "rea-mips16-shared-conformance",
-        version: "1",
-      });
+      const client = completeEvidenceClient(
+        new Client({
+          name: "rea-mips16-shared-conformance",
+          version: "1",
+        }),
+      );
       let stderr = "";
       transport.stderr?.on("data", (chunk) => {
         stderr = (stderr + chunk.toString()).slice(-262144);
@@ -187,14 +191,14 @@ try {
             (file) => file.original_sha256 === fixture.sha256,
           ),
         );
+        const limitations =
+          await linkedSessionLimitationReader(reply)(evidence);
         assert(
-          evidence.limitations.some((item) =>
-            item.includes("External GOT bindings"),
-          ),
+          limitations.some((item) => item.includes("External GOT bindings")),
         );
         if (variant === "recordless")
           assert(
-            evidence.limitations.some((item) =>
+            limitations.some((item) =>
               item.includes("does not establish the floating-point ABI"),
             ),
           );

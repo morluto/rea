@@ -1,9 +1,6 @@
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import {
-  AnalysisInputError,
-  cancelledBy,
-  carriedReason,
-} from "../../domain/analysisErrorCore.js";
+import { cancelledBy, carriedReason } from "../../domain/analysisErrorCore.js";
+import { invalidAnalysisInputValue } from "../../domain/inputIssueProjection.js";
 import { RegularFileCleanupFailure } from "../../filesystem/OwnedRegularFile.js";
 import {
   readRegularFileText,
@@ -26,7 +23,10 @@ import {
   withExtraPackages,
 } from "../../domain/desktop/appExportInstall.js";
 import type { DesktopApplicationCapture } from "../../domain/desktop/desktopCapture.js";
-import { isPortableBundleName } from "../../domain/portableBundleName.js";
+import {
+  isPortableBundleName,
+  PORTABLE_BUNDLE_NAME_CONSTRAINT,
+} from "../../domain/portableBundleName.js";
 
 const OPERATION = "export_desktop_application";
 const MAX_DOWNLOAD_INSTALL_BYTES = 64 * 1024;
@@ -37,11 +37,10 @@ export const refuse = (
   field: string,
   remediationAction: string,
 ) =>
-  new AnalysisInputError(
-    OPERATION,
-    { userMessage, remediationAction, conformsToInputContract: true },
-    [{ path: [field], reason: "invalid_value", message: userMessage }],
-  );
+  invalidAnalysisInputValue(OPERATION, [field], userMessage, {
+    remediationAction,
+    conformsToInputContract: true,
+  });
 
 /** The environment name: the caller's, else one from the desktop entry id or program; refused unless portable. */
 export const exportEnvironmentName = (
@@ -61,7 +60,7 @@ export const exportEnvironmentName = (
     throw refuse(
       `${source} is not a portable environment name.`,
       "name",
-      "Pass --name with lowercase letters, digits and hyphens.",
+      `Pass --name with ${PORTABLE_BUNDLE_NAME_CONSTRAINT}; for example app-1.`,
     );
   return source;
 };

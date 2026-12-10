@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 as sha } from "../../support/sha256.js";
 import { access, open, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
@@ -23,6 +23,20 @@ import {
 } from "../../../src/artifacts/dotnet/DotnetBundle.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeMinimalElfHeader } from "../../fixtures/nativeHeaders.js";
+
+const extractFixture = (
+  inputPath: string,
+  inputFormat: Parameters<typeof extractArtifact>[0]["inputFormat"],
+  outputRoot: string,
+) =>
+  extractArtifact({
+    inputPath,
+    inputFormat,
+    outputRoot,
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope: new ArtifactResourceScope(),
+  });
 
 it.each([
   {
@@ -213,51 +227,59 @@ it.each(["close", "cancel"] as const)(
 );
 
 it.each([
-  { field: "entry_count", maximum: 1, required: 2 },
-  { field: "string_bytes", maximum: 13, required: 14 },
-  { field: "member_bytes", maximum: 7, required: 8 },
-  { field: "expanded_bytes", maximum: 15, required: 16 },
-  { field: "path_parts", maximum: 1, required: 2 },
-  { field: "path_nodes", maximum: 2, required: 3 },
-  { field: "metadata_bytes", maximum: null, required: null },
+  { field: "entry_count", maximum: 1, retryAt: 2 },
+  { field: "string_bytes", maximum: 13, retryAt: 14 },
+  { field: "member_bytes", maximum: 7, retryAt: 8 },
+  { field: "expanded_bytes", maximum: 15, retryAt: 16 },
+  { field: "path_parts", maximum: 1, retryAt: 2 },
+  { field: "path_nodes", maximum: 2, retryAt: 3 },
+  { field: "metadata_bytes", maximum: null, retryAt: null },
 ] as const)(
   "recovers the same complete bundle after raising $field",
-  async ({ field, maximum, required }) => {
+  async ({ field, maximum, retryAt }) => {
     const root = await createTestTempDirectory("rea-dotnet-reader-admission-");
     const path = join(root, "host.exe");
     const fixture = dotnetBundleFixture([
       { path: "dir/first.txt", bytes: Buffer.from("aaaaaaaa") },
       { path: "dir/second.txt", bytes: Buffer.from("bbbbbbbb") },
     ]);
-    const needed = required ?? fixture.bytes.length - fixture.headerOffset;
+    const needed = retryAt ?? fixture.bytes.length - fixture.headerOffset;
     const selected = maximum ?? needed - 1;
     await writeFile(path, fixture.bytes);
     const handle = await open(path, "r");
     try {
-      await expect(
-        readDotnetBundle(
-          handle,
-          fixture.bytes.length,
-          fixture.headerOffset,
-          undefined,
-          {
-            ...DEFAULT_DOTNET_BUNDLE_READER_LIMITS,
-            [field]: selected,
-          },
-        ),
-      ).rejects.toMatchObject({
+      const limited = readDotnetBundle(
+        handle,
+        fixture.bytes.length,
+        fixture.headerOffset,
+        undefined,
+        {
+          ...DEFAULT_DOTNET_BUNDLE_READER_LIMITS,
+          [field]: selected,
+        },
+      );
+      await expect(limited).rejects.toMatchObject({
         reason: "limit",
         boundary: "capacity",
         readerLimit: {
           parameter: `artifact_limits.dotnet_bundle.${field}`,
           effective_value: selected,
-          required_value: needed,
           applies_at: "next_operation",
           agent_editable: true,
           update_mode: "parameter",
           pending_restart: false,
         },
       });
+      if (field === "path_parts" || field === "path_nodes") {
+        await expect(limited).rejects.not.toHaveProperty(
+          "readerLimit.required_value",
+        );
+      } else {
+        await expect(limited).rejects.toHaveProperty(
+          "readerLimit.required_value",
+          needed,
+        );
+      }
       const recovered = await readDotnetBundle(
         handle,
         fixture.bytes.length,
@@ -393,14 +415,11 @@ it.each(["pyinstaller", "dotnet-bundle"] as const)(
         ?.hash_status,
     ).toBe("verified");
     const outputRoot = join(root, "output");
-    const extracted = await extractArtifact({
-      inputPath: path,
-      inputFormat: format === "pyinstaller" ? "elf" : "pe",
+    const extracted = await extractFixture(
+      path,
+      format === "pyinstaller" ? "elf" : "pe",
       outputRoot,
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope: new ArtifactResourceScope(),
-    });
+    );
     expect(extracted.containment_verified).toBe(true);
     expect(
       (await readFile(join(outputRoot, "helper.exe"))).equals(helper),
@@ -456,14 +475,7 @@ it.each([1, 2, 6])(
         ?.limitations.join(" "),
     ).toContain("Unknown .NET bundle file type 255");
     const outputRoot = join(root, "output");
-    const result = await extractArtifact({
-      inputPath: path,
-      inputFormat: "pe",
-      outputRoot,
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope: new ArtifactResourceScope(),
-    });
+    const result = await extractFixture(path, "pe", outputRoot);
     expect(result.containment_verified).toBe(true);
     expect((await readFile(join(outputRoot, "App.dll"))).equals(plain)).toBe(
       true,
@@ -693,19 +705,40 @@ it.each([
     const path = join(root, "host.exe");
     await writeFile(path, make());
     const outputRoot = join(root, "output");
-    await expect(
-      extractArtifact({
-        inputPath: path,
-        inputFormat: "pe",
-        outputRoot,
-        environment: process.env,
-        integrityPolicy: "fail",
-        resourceScope: new ArtifactResourceScope(),
-      }),
-    ).rejects.toMatchObject({ reason });
-    await expect(access(outputRoot)).rejects.toThrow();
+    await expect(extractFixture(path, "pe", outputRoot)).rejects.toMatchObject({
+      reason,
+    });
+    await expect(access(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
+
+it("keeps listed entries openable after a later enumeration ends early", async () => {
+  const root = await createTestTempDirectory("rea-dotnet-reenumerate-");
+  const path = join(root, "host.exe");
+  await writeFile(
+    path,
+    dotnetBundleFixture([
+      { path: "first", bytes: Buffer.from("one") },
+      { path: "second", bytes: Buffer.from("two") },
+    ]).bytes,
+  );
+  const reader = new DotnetBundleArtifactReader(path);
+  try {
+    const entries = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    expect(entries.map(({ path }) => path)).toEqual(["first", "second"]);
+    for await (const entry of reader.entries()) {
+      expect(entry.path).toBe("first");
+      break;
+    }
+    const chunks = [];
+    for await (const chunk of await reader.open(entries[1]!))
+      chunks.push(chunk);
+    expect(Buffer.concat(chunks).equals(Buffer.from("two"))).toBe(true);
+  } finally {
+    await reader.close();
+  }
+});
 
 it("rejects replacement, forged entry metadata and cancellation without losing cleanup", async () => {
   const root = await createTestTempDirectory("rea-dotnet-stable-");
@@ -772,7 +805,7 @@ it("rejects a replaced host even when its inventoried members are unchanged", as
       snapshot,
     ),
   ).rejects.toMatchObject({ reason: "integrity" });
-  await expect(access(outputRoot)).rejects.toThrow();
+  await expect(access(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("detects a renamed host, cancels an active compressed stream, and closes its descriptor", async () => {
@@ -904,9 +937,6 @@ it("finds a split marker and uses the first apphost marker, including offset zer
     await template.close();
   }
 });
-
-const sha = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");
 
 it("reads the next member offset when it straddles a manifest read window", async () => {
   const root = await createTestTempDirectory("rea-dotnet-numeric-window-");
@@ -1084,14 +1114,7 @@ it.each(["elf", "mach-o"] as const)(
         ?.format,
     ).toBe(format);
     const outputRoot = join(root, "output");
-    await extractArtifact({
-      inputPath: path,
-      inputFormat: format,
-      outputRoot,
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope: new ArtifactResourceScope(),
-    });
+    await extractFixture(path, format, outputRoot);
     expect(
       (await readFile(join(outputRoot, "App.dll"))).equals(
         Buffer.from("owned assembly bytes"),
@@ -1118,16 +1141,9 @@ it.each(["pe", "elf"] as const)(
     ]);
     const outputRoot = join(root, "output");
     await expect(
-      extractArtifact({
-        inputPath: path,
-        inputFormat: format,
-        outputRoot,
-        environment: process.env,
-        integrityPolicy: "fail",
-        resourceScope: new ArtifactResourceScope(),
-      }),
+      extractFixture(path, format, outputRoot),
     ).rejects.toMatchObject({ _tag: "AnalysisTargetFailureError" });
-    await expect(access(outputRoot)).rejects.toThrow();
+    await expect(access(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 

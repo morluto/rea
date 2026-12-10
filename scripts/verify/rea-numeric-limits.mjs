@@ -2,6 +2,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript6";
+import { mapWithConcurrency } from "./bounded-file-reads.mjs";
 
 // Recognized numeric REA_ limit reads must be an analysis setting or a
 // documented exception with a reason. External behavioral witnesses are
@@ -710,6 +711,10 @@ export const requiredRuntimeLimitFailure = (
   return { code: "required_runtime_limit_not_analysis_setting", name };
 };
 
+const isNamedAssignment = (property) =>
+  ts.isPropertyAssignment(property) &&
+  (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name));
+
 /** Parse the registry as TypeScript so provenance is owned by its entry. */
 export const parseNumericLimitRegistry = (source) => {
   const file = ts.createSourceFile(
@@ -737,10 +742,7 @@ export const parseNumericLimitRegistry = (source) => {
       throw new Error("Numeric limit registry entry must be an object literal");
     const result = new Map();
     for (const property of node.properties) {
-      if (
-        !ts.isPropertyAssignment(property) ||
-        (!ts.isIdentifier(property.name) && !ts.isStringLiteral(property.name))
-      )
+      if (!isNamedAssignment(property))
         throw new Error(
           "Numeric limit registry properties must be named assignments",
         );
@@ -839,12 +841,16 @@ export const parseRuntimeSettingEnvironments = (source) => {
     )
       throw new Error("Analysis setting must be a static object assignment");
     const definition = unwrapExpression(setting.initializer);
+    const modes = [];
+    const environments = [];
     if (
       definition.properties.some((field) => {
-        if (ts.isPropertyAssignment(field))
-          return (
-            !ts.isIdentifier(field.name) && !ts.isStringLiteral(field.name)
-          );
+        if (isNamedAssignment(field)) {
+          if (field.name.text === "updateMode") modes.push(field.initializer);
+          else if (field.name.text === "environment")
+            environments.push(field.initializer);
+          return false;
+        }
         if (!ts.isSpreadAssignment(field) || !ts.isIdentifier(field.expression))
           return true;
         const name = field.expression.text;
@@ -879,9 +885,7 @@ export const parseRuntimeSettingEnvironments = (source) => {
         if (escaped) return true;
         return spread.properties.some(
           (property) =>
-            !ts.isPropertyAssignment(property) ||
-            (!ts.isIdentifier(property.name) &&
-              !ts.isStringLiteral(property.name)) ||
+            !isNamedAssignment(property) ||
             ["environment", "updateMode"].includes(property.name.text),
         );
       })
@@ -889,29 +893,15 @@ export const parseRuntimeSettingEnvironments = (source) => {
       throw new Error(
         "Analysis setting fields must be static named assignments",
       );
-    const modes = definition.properties.filter(
-      (field) =>
-        ts.isPropertyAssignment(field) &&
-        (ts.isIdentifier(field.name) || ts.isStringLiteral(field.name)) &&
-        field.name.text === "updateMode",
-    );
     if (
       modes.length !== 1 ||
-      !["runtime", "restart"].includes(
-        literalText(unwrapExpression(modes[0].initializer)),
-      )
+      !["runtime", "restart"].includes(literalText(unwrapExpression(modes[0])))
     )
       throw new Error("Analysis setting must declare a static updateMode");
-    const fields = definition.properties.filter(
-      (field) =>
-        ts.isPropertyAssignment(field) &&
-        (ts.isIdentifier(field.name) || ts.isStringLiteral(field.name)) &&
-        field.name.text === "environment",
-    );
-    if (fields.length > 1)
+    if (environments.length > 1)
       throw new Error("Duplicate analysis setting environment");
-    if (fields.length === 0) continue;
-    const name = literalText(unwrapExpression(fields[0].initializer));
+    if (environments.length === 0) continue;
+    const name = literalText(unwrapExpression(environments[0]));
     if (name === undefined || !/^REA_[A-Z0-9_]+$/u.test(name))
       throw new Error(
         "Analysis setting environment must be a static REA_ name",
@@ -1179,6 +1169,36 @@ const restartOnlyBounds = (owners) => {
       exportedNumber(owners.limits, "MAXIMUM_DEBUGGER_MAX_SESSIONS"),
     ),
     bound(
+      "REA_GHIDRA_CANCEL_GRACE_MS",
+      exportedNumber(
+        owners.ghidraCancelGrace,
+        "DEFAULT_GHIDRA_CANCEL_GRACE_MS",
+      ),
+      exportedNumber(
+        owners.ghidraCancelGrace,
+        "MINIMUM_GHIDRA_CANCEL_GRACE_MS",
+      ),
+      exportedNumber(
+        owners.ghidraCancelGrace,
+        "MAXIMUM_GHIDRA_CANCEL_GRACE_MS",
+      ),
+    ),
+    bound(
+      "REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS",
+      exportedNumber(
+        owners.ghidraCheckpointSaveWait,
+        "DEFAULT_GHIDRA_CHECKPOINT_SAVE_WAIT_MS",
+      ),
+      exportedNumber(
+        owners.ghidraCheckpointSaveWait,
+        "MINIMUM_GHIDRA_CHECKPOINT_SAVE_WAIT_MS",
+      ),
+      exportedNumber(
+        owners.ghidraCheckpointSaveWait,
+        "MAXIMUM_GHIDRA_CHECKPOINT_SAVE_WAIT_MS",
+      ),
+    ),
+    bound(
       "REA_HOPPER_DEMO_DIALOG_TIMEOUT_MS",
       exportedNumber(
         owners.hopperStartup,
@@ -1226,10 +1246,16 @@ const restartOnlyBounds = (owners) => {
     bound(
       "REA_MCP_MAX_RESPONSE_BYTES",
       exportedNumber(owners.sdk, "STDIO_DEFAULT_MAX_BUFFER_SIZE"),
-      exportedNumber(owners.mcpResponse, "MINIMUM_RESPONSE_BYTES"),
+      exportedNumber(owners.limits, "MINIMUM_RESPONSE_BYTES"),
       exportedNumber(owners.mcpResponse, "MAXIMUM_RESPONSE_BYTES"),
     ),
     phaseBound(phases.toolsList),
+    bound(
+      "REA_MCP_TOOLS_LIST_PAGE_BYTES",
+      exportedNumber(owners.limits, "DEFAULT_MCP_TOOLS_LIST_PAGE_BYTES"),
+      exportedNumber(owners.limits, "MINIMUM_MCP_TOOLS_LIST_PAGE_BYTES"),
+      exportedNumber(owners.limits, "MAXIMUM_MCP_TOOLS_LIST_PAGE_BYTES"),
+    ),
     bound("REA_RECONNECT_TIMEOUT_SECONDS", seconds, seconds, seconds),
     bound(
       "REA_SWIFTC_COMPILE_TIMEOUT_MS",
@@ -1289,6 +1315,8 @@ export const loadExportedNumericLimitBounds = async () => {
     mcpInput,
     mcpResponse,
     startupTimeout,
+    ghidraCancelGrace,
+    ghidraCheckpointSaveWait,
     sdk,
   ] = await Promise.all([
     source("../../src/domain/analysisSettingDefinitions.ts"),
@@ -1302,6 +1330,8 @@ export const loadExportedNumericLimitBounds = async () => {
     source("../../src/config/mcpInputBudget.ts"),
     source("../../src/config/mcpResponseBudget.ts"),
     source("../../src/config/providerStartupTimeout.ts"),
+    source("../../src/config/ghidraCancelGrace.ts"),
+    source("../../src/config/ghidraCheckpointSaveWait.ts"),
     import("@modelcontextprotocol/server"),
   ]);
   const owners = {
@@ -1314,6 +1344,8 @@ export const loadExportedNumericLimitBounds = async () => {
     mcpInput,
     mcpResponse,
     startupTimeout,
+    ghidraCancelGrace,
+    ghidraCheckpointSaveWait,
     sdk,
   };
   const restart = restartOnlyBounds(owners);
@@ -1355,11 +1387,12 @@ if (direct) {
   }
 
   const discovered = discoverNumericLimitUses(
-    await Promise.all(
-      (await listFiles(join(root, "src"))).map(async (path) => ({
+    await mapWithConcurrency(
+      await listFiles(join(root, "src")),
+      async (path) => ({
         path: relative(root, path),
         source: await readFile(path, "utf8"),
-      })),
+      }),
     ),
   );
 

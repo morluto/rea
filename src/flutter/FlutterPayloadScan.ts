@@ -1,5 +1,7 @@
 import { Buffer } from "node:buffer";
 
+import { bufferView } from "../domain/binaryContainer.js";
+
 /**
  * Streaming scanners for Flutter payload libraries inside an APK.
  *
@@ -17,17 +19,12 @@ export const SNAPSHOT_HASH_LENGTH = 32;
 const SNAPSHOT_RECORD_BYTES = SNAPSHOT_HASH_OFFSET + SNAPSHOT_HASH_LENGTH;
 const SNAPSHOT_HASH_PATTERN = /^[0-9a-f]{32}$/u;
 
-const asBuffer = (bytes: Uint8Array): Buffer =>
-  Buffer.isBuffer(bytes)
-    ? bytes
-    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-
 export const readDartSnapshotHash = (
   bytes: Uint8Array,
   snapshotOffset: number,
 ): string | null => {
   const start = snapshotOffset + SNAPSHOT_HASH_OFFSET;
-  const candidate = asBuffer(bytes).toString(
+  const candidate = bufferView(bytes).toString(
     "latin1",
     start,
     start + SNAPSHOT_HASH_LENGTH,
@@ -48,10 +45,10 @@ export interface SnapshotHashScan {
  * Feed chunks in order; a trailing carry keeps a magic-to-hash span that a
  * chunk boundary would otherwise split.
  */
-/** Hard cap on distinct hashes retained before partial coverage reports. */
-export const MAX_SNAPSHOT_HASH_CANDIDATES = 64;
-
 export class SnapshotHashScanner {
+  /** Distinct hashes retained before the scan reports itself capped. */
+  constructor(private readonly maximumCandidates = 64) {}
+
   #sources = 0;
   #capped = false;
   private readonly candidates: string[] = [];
@@ -61,7 +58,7 @@ export class SnapshotHashScanner {
   #recordCandidate(candidate: string | null): void {
     if (candidate === null) return;
     if (!this.candidateSet.has(candidate)) {
-      if (this.candidates.length === MAX_SNAPSHOT_HASH_CANDIDATES)
+      if (this.candidates.length === this.maximumCandidates)
         this.#capped = true;
       else {
         this.candidateSet.add(candidate);
@@ -75,36 +72,18 @@ export class SnapshotHashScanner {
 
   push(chunk: Uint8Array): void {
     if (chunk.length === 0) return;
-    const chunkBuf = asBuffer(chunk);
+    const chunkBuf = bufferView(chunk);
     // For small chunks (including bytewise streaming), scan the tiny joined
     // buffer directly with Buffer.indexOf; for large chunks, scan a bounded
     // seam across the boundary and then scan chunkBuf zero-copy.
+    let scanBytes = chunkBuf;
+    let scanStart = 0;
     if (this.#buffer.length > 0 && chunkBuf.length < SNAPSHOT_RECORD_BYTES) {
-      const joined = Buffer.concat(
+      scanBytes = Buffer.concat(
         [this.#buffer, chunkBuf],
         this.#buffer.length + chunkBuf.length,
       );
-      let offset = 0;
-      let pendingMagic: number | null = null;
-      for (;;) {
-        const magic = joined.indexOf(DART_SNAPSHOT_MAGIC_BUFFER, offset);
-        if (magic === -1) break;
-        if (magic + SNAPSHOT_RECORD_BYTES > joined.length) {
-          pendingMagic = magic;
-          break;
-        }
-        this.#recordCandidate(readDartSnapshotHash(joined, magic));
-        offset = magic + DART_SNAPSHOT_MAGIC.length;
-      }
-      const keepFrom =
-        pendingMagic ??
-        Math.max(0, joined.length - (DART_SNAPSHOT_MAGIC.length - 1));
-      this.#buffer = Buffer.from(joined.subarray(keepFrom));
-      return;
-    }
-
-    let chunkStart = 0;
-    if (this.#buffer.length > 0) {
+    } else if (this.#buffer.length > 0) {
       const seamTail = SNAPSHOT_RECORD_BYTES - 1;
       const seam = Buffer.allocUnsafe(this.#buffer.length + seamTail);
       this.#buffer.copy(seam, 0);
@@ -117,19 +96,19 @@ export class SnapshotHashScanner {
         offset = magic + DART_SNAPSHOT_MAGIC.length;
       }
       if (offset > this.#buffer.length)
-        chunkStart = offset - this.#buffer.length;
+        scanStart = offset - this.#buffer.length;
     }
 
-    let offset = chunkStart;
+    let offset = scanStart;
     let pendingMagic: number | null = null;
     for (;;) {
-      const magic = chunkBuf.indexOf(DART_SNAPSHOT_MAGIC_BUFFER, offset);
+      const magic = scanBytes.indexOf(DART_SNAPSHOT_MAGIC_BUFFER, offset);
       if (magic === -1) break;
-      if (magic + SNAPSHOT_RECORD_BYTES > chunkBuf.length) {
+      if (magic + SNAPSHOT_RECORD_BYTES > scanBytes.length) {
         pendingMagic = magic;
         break;
       }
-      this.#recordCandidate(readDartSnapshotHash(chunkBuf, magic));
+      this.#recordCandidate(readDartSnapshotHash(scanBytes, magic));
       offset = magic + DART_SNAPSHOT_MAGIC.length;
     }
     // Keep a pending magic for the next chunk; otherwise keep only the
@@ -137,8 +116,8 @@ export class SnapshotHashScanner {
     // streams never accumulate.
     const keepFrom =
       pendingMagic ??
-      Math.max(chunkStart, chunkBuf.length - (DART_SNAPSHOT_MAGIC.length - 1));
-    this.#buffer = Buffer.from(chunkBuf.subarray(keepFrom));
+      Math.max(scanStart, scanBytes.length - (DART_SNAPSHOT_MAGIC.length - 1));
+    this.#buffer = Buffer.from(scanBytes.subarray(keepFrom));
   }
 
   result(): SnapshotHashScan {

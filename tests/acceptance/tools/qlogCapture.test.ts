@@ -11,6 +11,7 @@ import {
 } from "../../fixtures/captureDecoderLimits.js";
 import { webNetworkCaptureSummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { PACKAGE_METADATA } from "../../../src/generatedPackageMetadata.js";
 import { evidenceRecordSelectionSchema } from "../../../src/domain/evidenceRecordSummary.js";
 import { lifecycleResultOf } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import {
@@ -23,28 +24,14 @@ import {
 } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createCliCommandSession } from "../../support/cli/cliCommandSession.js";
-import {
-  cliProcessEnvironment,
-  definedCliEnvironment,
-} from "../../support/cli/cliFixture.js";
+import { createSharedCliRunner } from "../../support/cli/cliFixture.js";
 import { issuesByContractField } from "../../support/cli/cliIssueFields.js";
 
 const execute = promisify(execFile);
 const it = runtimeTest.skipIf(!hasMemoryBound || !runtimeSupported);
 const cli = fileURLToPath(new URL("../../../scripts/rea.mjs", import.meta.url));
 const sharedMcp = lazyLocalToolsMcp();
-const cliSession = createCliCommandSession();
-afterAll(() => cliSession.close());
-const cliSessionEnvironment = definedCliEnvironment(
-  cliProcessEnvironment(undefined),
-);
-const runSharedCli = (arguments_: readonly string[]) =>
-  cliSession.run({
-    arguments: arguments_,
-    cwd: process.cwd(),
-    environment: cliSessionEnvironment,
-  });
+const runSharedCli = createSharedCliRunner(afterAll);
 it("preserves aioquic recovery packet-number spaces and their source records", async () => {
   const source = await readFile(
     new URL("../../fixtures/qlog-packet-spaces/recovery.qlog", import.meta.url),
@@ -62,6 +49,9 @@ it("preserves aioquic recovery packet-number spaces and their source records", a
   expect(response.isError, JSON.stringify(response)).not.toBe(true);
   const capture = webNetworkCaptureSchema.parse(
     parseEvidence(response.structuredContent).normalized_result,
+  );
+  expect(capture.decoder.version).toBe(
+    `aioquic-profile@1.5.0;qlog@0.3;jsonc-parser@${PACKAGE_METADATA.jsoncParserVersion};lossless-json@${PACKAGE_METADATA.losslessJsonVersion}`,
   );
   if (capture.format !== "qlog") throw new Error("qlog format required");
   expect(capture.artifact.sha256).toBe(
