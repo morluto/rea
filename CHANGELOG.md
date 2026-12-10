@@ -20,6 +20,8 @@
 
 - Bound native load-image pages by their serialized size while retaining oversized observations, selected fields and source-order continuation. [#18566](https://github.com/morluto/rea/pull/18566). Thanks @ShuaixinHuang01.
 
+- Report oversized JavaScript package wildcard substitutions as unavailable before allocation, preserving the selected target and source evidence. [#18589](https://github.com/morluto/rea/issues/18589).
+
 - Bound retained ELF dependency pages by serialized size while preserving filters, source indices, oversized rows and continuation. [#18553](https://github.com/morluto/rea/pull/18553). Thanks @ShuaixinHuang01.
 
 - Improve Bengali website translations while preserving current source messages, links, commands and Evidence placeholders. [#2142](https://github.com/morluto/rea/pull/2142). Thanks @SahinurDEV.

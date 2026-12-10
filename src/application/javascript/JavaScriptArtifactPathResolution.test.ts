@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { constants } from "node:buffer";
 
 import {
   resolveArtifactPathByContext,
@@ -3157,6 +3158,12 @@ describe("package URL opaque base identity", () => {
       for (const [directory, target, capture, resolvedPath] of [
         ["app/pkg-\ud800", "./.%*/safe.js", "2e", "app/safe.js"],
         [
+          "app/pkg-\ud800",
+          `./.%*/safe.js#${Array.from({ length: 1000 }, (_, index) => `rea-opaque-${index}`).join(",")}`,
+          "2e",
+          "app/safe.js",
+        ],
+        [
           "app/r*a-opaque-0/pkg-\ud800",
           "./.%2*/safe.js",
           "e",
@@ -4752,4 +4759,127 @@ it("distinguishes an unobserved bare package from builtins and blocked aliases",
     expect(resolveName(name), name).not.toHaveProperty(
       "unexamined_module_imports",
     );
+});
+
+describe("package pattern string capacity", () => {
+  const capture = "x".repeat(16_384);
+  const stars = "*".repeat(
+    Math.floor(constants.MAX_STRING_LENGTH / capture.length) + 1,
+  );
+  const target = `./${stars}`;
+
+  it.each([
+    ["exports", "app", target],
+    ["imports", "app", target],
+    ["imports", "app", `external-${stars}`],
+    ["exports", "app/pkg-\ud800", target],
+    ["imports", "app/pkg-\ud800", target],
+    ["exports", `app/${stars}/pkg-\ud800`, "./safe.js"],
+    ["imports", `app/${stars}/pkg-\ud800`, "./safe.js"],
+  ] as const)(
+    "retains an unavailable %s edge before expanding a selected target",
+    (mapKind, directory, selectedTarget) => {
+      const files = aliasFiles({
+        [`${directory}/package.json`]: JSON.stringify({
+          name: "fixture",
+          [mapKind]: {
+            [mapKind === "imports" ? "#x/*" : "./x/*"]: [
+              selectedTarget,
+              "./fallback.js",
+            ],
+          },
+        }),
+        [`${directory}/main.js`]: "",
+        [`${directory}/fallback.js`]: "",
+      });
+      const declaredPath = `${mapKind === "imports" ? "#x" : "fixture/x"}/${capture}`;
+      const original = String.prototype.replaceAll;
+      let oversizedAttempts = 0;
+      // Stop the old implementation before it allocates the expanded string.
+      const replacement = vi
+        .spyOn(String.prototype, "replaceAll")
+        .mockImplementation(function (this: string, search, replace) {
+          if (search === "*" && typeof replace === "function") {
+            const text = String(this);
+            const firstStar = text.indexOf("*");
+            if (firstStar >= 0) {
+              const inserted = replace("*", firstStar, text);
+              let count = 0;
+              for (const character of text) if (character === "*") count++;
+              if (
+                text.length - count + count * inserted.length >
+                constants.MAX_STRING_LENGTH
+              ) {
+                oversizedAttempts++;
+                throw new Error(
+                  "attempted oversized package pattern allocation",
+                );
+              }
+            }
+          }
+          return Reflect.apply(original, this, [search, replace]) as string;
+        });
+      try {
+        for (const moduleKind of ["import", "require"] as const) {
+          const result = resolve({
+            declaredPath,
+            sourcePath: `${directory}/main.js`,
+            context: "module-specifier",
+            moduleKind,
+            files,
+          });
+          expect(result).toMatchObject({
+            declared_path: declaredPath,
+            resolution_status: "unavailable",
+            resolved_path: null,
+          });
+          expect(result.limitations.join(" ")).toContain(
+            `maximum string length (${constants.MAX_STRING_LENGTH})`,
+          );
+          expect(result.limitations.join(" ")).toContain("UTF-16 code units");
+          expect(result.limitations.join(" ")).toContain(
+            `capture: ${capture.length}`,
+          );
+          expect(result.limitations.join(" ").length).toBeLessThan(
+            directory.length + 500,
+          );
+        }
+        expect(oversizedAttempts).toBe(0);
+      } finally {
+        replacement.mockRestore();
+      }
+    },
+  );
+
+  it.each(["exports", "imports"] as const)(
+    "does not expand rejected or inactive %s array entries",
+    (mapKind) => {
+      const files = aliasFiles({
+        "app/package.json": JSON.stringify({
+          name: "fixture",
+          [mapKind]: {
+            [mapKind === "imports" ? "#x/*" : "./x/*"]: [
+              `../${stars}`,
+              { browser: target },
+              "./safe.js",
+            ],
+          },
+        }),
+        "app/main.js": "",
+        "app/safe.js": "",
+      });
+      expect(
+        resolve({
+          declaredPath: `${mapKind === "imports" ? "#x" : "fixture/x"}/${capture}`,
+          sourcePath: "app/main.js",
+          context: "module-specifier",
+          moduleKind: "import",
+          files,
+        }),
+      ).toMatchObject({
+        resolution_status: "resolved",
+        resolved_path: "app/safe.js",
+      });
+    },
+  );
 });
