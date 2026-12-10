@@ -85,7 +85,7 @@ export const erlangBeamDeclaredRowsFixture = (
 
 /** BEAM table frames with all declared fixed-width row bytes present. */
 export const erlangBeamRowsFixture = (
-  counts: readonly (readonly ["ExpT" | "ImpT" | "FunT", number])[],
+  counts: readonly (readonly ["ExpT" | "ImpT" | "LocT" | "FunT", number])[],
 ): Buffer =>
   erlangBeamChunksFixture(
     counts.map(([name, count]) => {

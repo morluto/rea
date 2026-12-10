@@ -33,7 +33,14 @@ const LIMITATIONS = [
 
 const STREAM_CHUNK_BYTES = 1024 * 1024;
 const FOR1_MAGIC = Buffer.from("FOR1", "latin1");
-const RETAINED_TABLE_CHUNKS = new Set(["AtU8", "Atom", "ExpT", "ImpT", "FunT"]);
+const RETAINED_TABLE_CHUNKS = new Set([
+  "AtU8",
+  "Atom",
+  "ExpT",
+  "ImpT",
+  "LocT",
+  "FunT",
+]);
 const CODE_HEADER_BYTES = 20;
 
 const requireRange = (
@@ -240,6 +247,7 @@ const buildErlangBeamReport = (
   const atoms = atomTable?.atoms ?? null;
   const exportTable = frameRows(payloads.get("ExpT")?.payload, 3, "export");
   const importTable = frameRows(payloads.get("ImpT")?.payload, 3, "import");
+  const localTable = frameRows(payloads.get("LocT")?.payload, 3, "local");
   // OTP skips the optional lambda parser for a zero-byte selected chunk.
   const lambdaPayload = payloads.get("FunT")?.payload;
   const lambdaTable = frameRows(
@@ -250,6 +258,7 @@ const buildErlangBeamReport = (
   const tableRows =
     (exportTable?.count ?? 0) +
     (importTable?.count ?? 0) +
+    (localTable?.count ?? 0) +
     (lambdaTable?.count ?? 0);
   if (tableRows > input.max_table_rows)
     throw decodeLimit(
@@ -271,6 +280,7 @@ const buildErlangBeamReport = (
     };
   };
   const exports = mapRows(exportTable, readFunctionRow);
+  const locals = mapRows(localTable, readFunctionRow);
   const imports = mapRows(importTable, (reader, start) => {
     const moduleIndex = reader.u32(start);
     const functionIndex = reader.u32(start + 4);
@@ -306,6 +316,7 @@ const buildErlangBeamReport = (
     [atomTable?.format ?? null, atomTable?.trailingBytes ?? 0],
     ["ExpT", exportTable?.trailingBytes ?? 0],
     ["ImpT", importTable?.trailingBytes ?? 0],
+    ["LocT", localTable?.trailingBytes ?? 0],
     ["FunT", lambdaTable?.trailingBytes ?? 0],
   ] as const;
   for (const [name, extra] of tableTails) {
@@ -322,6 +333,7 @@ const buildErlangBeamReport = (
     atom_encoding: atomTable?.encoding ?? null,
     exports,
     imports,
+    locals,
     lambdas,
     code,
     module: atoms?.[0]?.name ?? null,

@@ -2,7 +2,8 @@
 
 `inspect_erlang_beam` / `inspect-erlang-beam` answers whether one selected
 local file is a `FOR1`/`BEAM` IFF container, which chunks that form stores, and
-which atom, export, import, lambda, and Code-header fields those chunks carry.
+which atom, export, import, local function, lambda, and Code-header fields those
+chunks carry.
 It reads the file without executing bytecode and does not require an Erlang
 installation or BEAM emulator.
 
@@ -24,24 +25,32 @@ requires an absolute filesystem path and preserves that exact selection:
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.
 `chunks` lists every IFF chunk name, file range, and payload SHA-256.
-Repeated names retain separate chunk occurrences. Decoded tables and the Code
-header use the last occurrence of each name, matching OTP's loader; the chunk
-inventory still exposes earlier payloads and their source ranges.
+Repeated names retain separate chunk occurrences and source ranges in the
+inventory. REA decodes tables and the Code header from the last occurrence of
+each name.
 The BEAM form size bounds the parsed chunks. Bytes after the form remain part
 of the artifact's byte length and SHA-256. They are unexamined by the chunk
 reader, so the report sets `coverage.status` to `partial` and gives their exact
 count in `coverage.trailing_bytes`. Older retained Evidence may omit the count.
-When a selected atom, export, import, or lambda table has bytes left after its
-declared entries, coverage is also `partial`. A limitation names the table and
-counts its unexamined bytes. The report retains the decoded entries and the
-full chunk range. `coverage.trailing_bytes` counts only bytes outside the FOR1
-form, so it can be zero when a table leaves bytes unexamined.
+When a selected atom, export, import, local function, or lambda table has
+bytes left after its declared entries, coverage is also `partial`. A limitation
+names the table and counts its unexamined bytes. The report retains the decoded
+entries and the full chunk range. `coverage.trailing_bytes` counts only bytes
+outside the FOR1 form, so it can be zero when a table leaves bytes unexamined.
 
-When a selected `AtU8` or `Atom` table is decoded, `atoms` is the 1-based name table and
-`module` is atom 1. Both the pre-OTP 28 table and the OTP 28+ compact table
-(negated count, compact-encoded name lengths) are read. `exports`, `imports`, and `lambdas` resolve atom indices to
-those names when the table is present; unresolved indices keep `function` or
-`module` null.
+When a selected `AtU8` or `Atom` table is decoded, `atoms` is the 1-based name
+table and `module` is atom 1. Both the pre-OTP 28 table and the OTP 28+ compact
+table (negated count, compact-encoded name lengths) are read. `exports`,
+`imports`, `locals`, and `lambdas` resolve atom indices to names when the table
+is present. Unresolved indices keep `function` or `module` null.
+
+`locals` reports each local function declared by the selected `LocT` chunk,
+in file order, with its raw `function_index`, resolved `function`, `arity`, and
+entry `label`. OTP's compiler stores the same row layout for `LocT` and `ExpT`.
+A missing `LocT` produces `locals: null`, as with a module compiled using
+OTP's `slim` option. A four-byte zero row count produces `locals: []`. A
+present chunk without its count header fails as truncated.
+[`beam_asm` in Erlang/OTP](https://github.com/erlang/otp/blob/OTP-28.0/lib/compiler/src/beam_asm.erl)
 
 `code` reports the Code chunk instruction-set, opcode maximum, label count,
 function count, and the instruction stream's file range. Missing optional
@@ -73,8 +82,8 @@ read a few facts in the first call while retaining the complete inspection:
     "detail": "summary",
     "view": {
       "kind": "beam",
-      "collection": "exports",
-      "names": ["module_info"],
+      "collection": "locals",
+      "names": ["helper"],
       "fields": ["function_index", "function", "arity", "label"],
       "limit": 20
     }
@@ -89,13 +98,14 @@ lambda's own `index`. Every matching function name survives, including different
 arities. Names are exact retained display strings; raw indexes remain available
 when names are unresolved or displayed names collide.
 
-Collections are `atoms`, `exports`, `imports`, `lambdas`, and `chunks`. `names`
-selects atom/chunk names or function names; imports additionally support exact
-`modules`. Filters intersect. `indices` selects original collection indexes;
-`fields` selects that collection's own fields. Empty selector arrays match
-nothing, and `fields: []` returns only `source_index`. Offset/limit page matching
-rows in original order (defaults 0/64). Unfiltered pages slice the retained
-collection; queries do not decode the file again.
+Collections are `atoms`, `exports`, `imports`, `locals`, `lambdas`, and
+`chunks`. `names` selects atom/chunk names or function names; imports
+additionally support exact `modules`. Filters intersect. `indices` selects
+original collection indexes; `fields` selects that collection's own fields.
+Empty selector arrays match nothing, and `fields: []` returns only
+`source_index`. Offset/limit page matching rows in original order (defaults
+0/64). Unfiltered pages slice the retained collection; queries do not decode
+the file again.
 
 For `chunks`, `names` matches the four-character IFF chunk tag (for example
 `"AtU8"`, `"Code"`, `"ExpT"`); available `fields` are `index`, `name`,
@@ -105,16 +115,17 @@ selected by a name filter. For `atoms`, `names` matches the decoded atom name
 string.
 
 `beam` keeps the module, form/Code bounds, original source coverage, and table
-counts. A null count means no table was decoded; zero means a decoded empty
-table. Missing tables and unresolved atom names remain explicit, and an empty
-page does not establish runtime absence. Page coverage is separate from the
-source's examined chunks and parser budgets.
+counts. A null count means no table was decoded. Zero means a decoded empty
+table. Older Evidence bundles omit `locals`. A view against such a bundle
+reports the collection as unavailable and leaves `counts.locals` omitted.
+Page coverage describes the retained selection, and source coverage describes
+the examined chunks and parser budgets.
 
 CLI summary delivery requires a destination for the complete Evidence bundle:
 
 ```sh
 rea inspect-erlang-beam /artifacts/app.beam --detail summary \
-  --view '{"kind":"beam","collection":"exports","names":["module_info"],"fields":["function","arity"]}' \
+  --view '{"kind":"beam","collection":"locals","names":["helper"],"fields":["function","arity"]}' \
   --evidence_output /reports/app-beam.evidence.json --json
 rea inspect-analysis-view '{"source":{"kind":"evidence-file","path":"/reports/app-beam.evidence.json"},"view":{"kind":"beam","collection":"imports","modules":["erlang"]}}' --json
 ```
@@ -130,9 +141,10 @@ coverage, and executes no bytecode.
 
 The selected file is limited to 64 MiB by default (512 MiB maximum). At most
 64 chunks and 4096 atoms are examined by default, and at most 65536 export,
-import, and lambda rows together (`max_table_rows`, up to 1,048,576). A refusal
-at any of these budgets reports `details.limit` with the field, its effective
-value, range and default; raise it on the next call.
+import, local function, and lambda rows together (`max_table_rows`, up to
+1,048,576). A refusal at any of these budgets reports `details.limit` with the
+field, its effective value, range and default. Raise that limit on the next
+call.
 
 Malformed `FOR1`/`BEAM` headers, truncated
 chunks, and `AtU8` names that are not valid UTF-8 fail without partial success.
