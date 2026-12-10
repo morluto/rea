@@ -66,6 +66,7 @@ const KUNA_ARCHITECTURE_LABELS = {
   powerpc: null,
   m68k: null,
   hexagon: null,
+  sparc: null,
   xtensa: null,
   "8051": null,
 } as const satisfies Record<BinaryArchitecture, string | null>;

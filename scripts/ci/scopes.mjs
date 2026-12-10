@@ -27,6 +27,10 @@ const RIZIN_SHARED_INPUTS = [
   "src/process/ownedDebuggerSession.ts",
   "src/process/ProviderProcess.ts",
 ];
+const GHIDRA_SPARC_INPUTS = [
+  "scripts/verify-real-ghidra-sparc.mjs",
+  "tests/conformance/c/sparcv9.c",
+];
 const GHIDRA_PROJECT_COVERAGE_INPUTS = [
   "scripts/verify-real-ghidra-project-coverage.mjs",
   "tests/conformance/ghidra/selected-project-coverage.c",
@@ -772,6 +776,9 @@ const PATH_SCOPES = {
   ],
   ghidra_bridge: [
     ...GHIDRA_PROJECT_COVERAGE_INPUTS,
+    ...GHIDRA_SPARC_INPUTS,
+    UBUNTU_ARCHIVE_ACTION,
+    ".github/actions/host-apt-packages/action.{yml,yaml}",
     "bridge/ghidra/**",
     "src/ghidra/GhidraBridgeSources.ts",
     "src/ghidra/GhidraJavaProperties.ts",
@@ -916,7 +923,7 @@ export const CI_LANES = {
   agentenv: sameJobs(PATH_SCOPES.agentenv, ["agentenv"]),
   nativeaot: sameJobs(PATH_SCOPES.nativeaot, ["nativeaot"]),
   ghidra_bridge: sameJobs(PATH_SCOPES.ghidra_bridge, ["ghidra_bridge"], {
-    earlyInputs: GHIDRA_PROJECT_COVERAGE_INPUTS,
+    earlyInputs: [...GHIDRA_PROJECT_COVERAGE_INPUTS, ...GHIDRA_SPARC_INPUTS],
   }),
   go_binary: sameJobs(PATH_SCOPES.go_binary, ["go_binary"]),
   rizin_provider: sameJobs(PATH_SCOPES.rizin_provider, ["rizin_provider"], {

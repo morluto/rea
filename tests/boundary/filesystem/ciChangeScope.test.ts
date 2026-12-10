@@ -1412,6 +1412,14 @@ it.each([
     { code: true, ghidra_bridge: true, runtime: false, package: false },
   ],
   [
+    "scripts/verify-real-ghidra-sparc.mjs",
+    { code: true, ghidra_bridge: true, runtime: false, package: false },
+  ],
+  [
+    "tests/conformance/c/sparcv9.c",
+    { code: true, ghidra_bridge: true, runtime: false, package: false },
+  ],
+  [
     "tests/conformance/ghidra/selected-project-coverage.c",
     { code: true, ghidra_bridge: true, runtime: false, package: false },
   ],
@@ -1546,7 +1554,13 @@ it.each([
   ],
   [
     ".github/actions/ubuntu-archive/action.yml",
-    { code: true, runtime: true, package: true, binary_layout: true },
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      binary_layout: true,
+      ghidra_bridge: true,
+    },
   ],
   [
     ".github/actions/ubuntu-archive/action.yaml",
@@ -1555,6 +1569,7 @@ it.each([
       runtime: true,
       package: true,
       binary_layout: true,
+      ghidra_bridge: true,
       signal_recording: true,
       workflows: true,
     },
@@ -1566,6 +1581,7 @@ it.each([
       runtime: true,
       package: true,
       binary_layout: true,
+      ghidra_bridge: true,
       signal_recording: true,
       packet_capture: true,
       recorded_crash: false,
@@ -1579,6 +1595,7 @@ it.each([
       runtime: true,
       package: true,
       binary_layout: true,
+      ghidra_bridge: true,
       signal_recording: true,
       packet_capture: true,
       recorded_crash: false,

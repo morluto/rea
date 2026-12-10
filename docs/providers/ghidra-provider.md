@@ -35,6 +35,13 @@ undefined. Installation `application.properties` has a fixed 1 MiB read allowanc
 with no runtime override. The failure retains that allowance and directs recovery
 at the selected installation metadata.
 
+SPARC V9 ELF files (`EM_SPARCV9 = 43`) are admitted only with a 64-bit,
+big-endian header. Ghidra selects the import language from that header; REA
+reports the canonical `sparc` architecture in CLI/MCP results. ELF32,
+little-endian and other SPARC machine declarations remain unsupported.
+The Linux verification lane compiles a source-owned fixture and checks real
+Ghidra decompilation through CLI and MCP without executing the target.
+
 Xtensa ELF files (`EM_XTENSA = 94`) use the header-selected Ghidra import
 language and report the canonical `xtensa` architecture in CLI/MCP results.
 Ghidra opens an Xtensa ELF only when its `.xtensa.info` section declares

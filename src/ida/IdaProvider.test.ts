@@ -247,25 +247,30 @@ describe("IDA provider target support", () => {
       reason: expect.stringContaining("Ghidra"),
     });
   });
-  it("declines Hexagon targets with a Ghidra-directed reason", () => {
-    const config = parseConfig({});
-    if (!config.ok) throw new Error("expected valid configuration");
-    const provider = new IdaProvider(config.value, {});
-    const support = provider.inspectTargetSupport({
-      path: "/tmp/chre_pal.so",
-      sha256: "a".repeat(64),
-      kind: "executable",
-      format: "elf",
-      architecture: "hexagon",
-      availableArchitectures: ["hexagon"],
-    });
-    expect(support).toMatchObject({
-      status: "unsupported",
-      code: "architecture_unsupported",
-    });
-    expect(support.reason).toContain("hexagon");
-    expect(support.reason).toContain("Ghidra");
-  });
+  it.each([
+    { architecture: "hexagon", availableArchitectures: ["hexagon"] },
+    { architecture: "sparc", availableArchitectures: ["sparc"] },
+  ] as const)(
+    "declines $architecture targets with a Ghidra-directed reason",
+    (family) => {
+      const config = parseConfig({});
+      if (!config.ok) throw new Error("expected valid configuration");
+      const provider = new IdaProvider(config.value, {});
+      const support = provider.inspectTargetSupport({
+        path: "/tmp/chre_pal.so",
+        sha256: "a".repeat(64),
+        kind: "executable",
+        format: "elf",
+        ...family,
+      });
+      expect(support).toMatchObject({
+        status: "unsupported",
+        code: "architecture_unsupported",
+      });
+      expect(support.reason).toContain(family.architecture);
+      expect(support.reason).toContain("Ghidra");
+    },
+  );
   it("admits only the families IDA admits today, so new families stay refused", () => {
     const config = parseConfig({});
     if (!config.ok) throw new Error("expected valid configuration");
