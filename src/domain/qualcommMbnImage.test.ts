@@ -391,4 +391,73 @@ describe("ELF MBN hash segments", () => {
       limitations: ["hash segment program header 0 is not an MBN header"],
     });
   });
+
+  it("decodes a version 7 hash segment and lists its metadata regions", () => {
+    const bytes = mbnElfWithHashSegment({
+      loads: 1,
+      version: 7,
+      signature: Buffer.alloc(104, 0x5a),
+      certificateChain: Buffer.alloc(96, 0xc3),
+      commonMetadata: Buffer.alloc(24, 1),
+      metadata0: Buffer.alloc(0),
+      metadata1: Buffer.alloc(224, 2),
+    });
+    const inspection = inspectQualcommMbnImage(bytes);
+    expect(inspection).toMatchObject({
+      kind: "elf",
+      programHeaderCount: 3,
+      facet: {
+        header: {
+          version: 7,
+          headerBytes: 40,
+          imageSize: null,
+          signaturePointer: null,
+          certificateChainPointer: null,
+          commonMetadataSize: 24,
+          metadata0Size: 0,
+          metadata1Size: 224,
+          codeSize: 144,
+          signatureSize: 104,
+          certificateChainSize: 96,
+          qtiSignatureSize: 0,
+          qtiCertificateChainSize: 0,
+        },
+        ranges: {
+          header: { offset: 160, length: 40 },
+          commonMetadata: { offset: 200, length: 24 },
+          metadata0: { offset: 224, length: 0 },
+          metadata1: { offset: 224, length: 224 },
+          code: { offset: 448, length: 144 },
+          signature: { offset: 592, length: 104 },
+          certificateChain: { offset: 696, length: 96 },
+        },
+        hashSize: 48,
+        hashCount: 3,
+      },
+      limitations: [],
+    });
+    expect(
+      qualcommMbnStoredRegions(inspection).map((region) => region.name),
+    ).toEqual([
+      "header",
+      "common-metadata",
+      "metadata1",
+      "hash-table",
+      "signature",
+      "certificate-chain",
+    ]);
+    expect(qualcommMbnInventoryCoverage(inspection)).toBe("complete");
+    expect(
+      hasQualcommMbnHeader(
+        mbnLegacyImage({
+          version: 7,
+          code: Buffer.alloc(48, 1),
+          signature: Buffer.alloc(8, 2),
+          certificateChain: Buffer.alloc(8, 3),
+          commonMetadata: Buffer.alloc(24, 4),
+          metadata1: Buffer.alloc(16, 5),
+        }),
+      ),
+    ).toBe(false);
+  });
 });

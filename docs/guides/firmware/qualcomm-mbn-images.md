@@ -6,7 +6,9 @@ contents, independent of the file name. The header has no magic number, so
 REA claims it only when the version word is 3, 5 or 6, the image size
 equals the sum of the payload region sizes, and the whole code region lies
 inside the file. Version 3 also checks the signature and certificate-chain
-pointers against the derived layout. Every signature-based format is tried first.
+pointers against the derived layout. Version 7 is decoded only inside an ELF
+hash segment (it has no image-size word, so a bare file is never claimed).
+Every signature-based format is tried first.
 
 REA reads the header offline. It locates the signature and certificate
 chain and reports their sizes; it does not verify signatures, check
@@ -23,30 +25,34 @@ Root `format_metadata` has kind `qualcomm-mbn` and layout `legacy`. The
 header records the image ID, version, image size, code size, and OEM
 signature and certificate-chain pointers and sizes.
 
-| Version | Header size | Version-specific fields                                                  |
-| ------- | ----------- | ------------------------------------------------------------------------ |
-| 3       | 40 bytes    | Flash source offset (`image_source`) and destination at offsets 8 and 12 |
-| 5       | 40 bytes    | QTI signature and certificate-chain sizes at offsets 8 and 12            |
-| 6       | 48 bytes    | Version 5 fields plus QTI and OEM metadata sizes at offsets 40 and 44    |
+| Version | Header size | Version-specific fields                                                                            |
+| ------- | ----------- | -------------------------------------------------------------------------------------------------- |
+| 3       | 40 bytes    | Flash source offset (`image_source`) and destination at offsets 8 and 12                           |
+| 5       | 40 bytes    | QTI signature and certificate-chain sizes at offsets 8 and 12                                      |
+| 6       | 48 bytes    | Version 5 fields plus QTI and OEM metadata sizes at offsets 40 and 44                              |
+| 7       | 40 bytes    | Common, QTI and OEM metadata sizes, then hash-table and signature sizes; no image size or pointers |
 
 In version 3, `image_source` reports the raw flash source offset from header
 offset 8, and `image_source_name` is `null` when not independently established
 (REA does not map `image_src` to a boot-device enum). In version 6, QTI and OEM
-metadata follow the header and precede the code. In versions 5 and 6, the QTI
-signature and certificate chain follow the code and precede the OEM signature
-and certificate chain. The image size counts all payload regions and excludes
-the header. Fields absent from a version are reported as null.
+metadata follow the header and precede the code. In version 7, common metadata,
+then QTI and OEM metadata, follow the header and precede the hash table. In
+versions 5, 6 and 7, the QTI signature and certificate chain follow the code
+and precede the OEM signature and certificate chain. The image size counts all
+payload regions and excludes the header on versions that declare it. Fields
+absent from a version are reported as null.
 
 `header.ranges` gives the file offset and length REA derived for each
 region. The regions are listed as occurrences:
 
-| Path                             | Bytes                          |
-| -------------------------------- | ------------------------------ |
-| `header.bin`                     | the version-specific header    |
-| `code.bin`                       | the code region                |
-| `signature.bin`                  | the signature                  |
-| `certificate-chain.bin`          | the certificate chain          |
-| `metadata0.bin`, `metadata1.bin` | version 6 QTI and OEM metadata |
+| Path                             | Bytes                            |
+| -------------------------------- | -------------------------------- |
+| `header.bin`                     | the version-specific header      |
+| `code.bin`                       | the code region                  |
+| `signature.bin`                  | the signature                    |
+| `certificate-chain.bin`          | the certificate chain            |
+| `common-metadata.bin`            | version 7 common metadata        |
+| `metadata0.bin`, `metadata1.bin` | version 6/7 QTI and OEM metadata |
 
 The QTI signature and certificate chain are available as `qti-signature.bin`
 and `qti-certificate-chain.bin` when present.
@@ -87,7 +93,8 @@ reported as `null`.
 
 ## Verification scope
 
-Source tests cover synthesized version 3, 5, and 6 legacy headers,
+Source tests cover synthesized version 3, 5, and 6 legacy headers, version 7
+ELF hash segments,
 headers whose sizes or pointers disagree, a truncated signature range,
 header-sized files without their code region, ELF32 images with and without
 a hash segment through inventory and extraction, a truncated hash-segment

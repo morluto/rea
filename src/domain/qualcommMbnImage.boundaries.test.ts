@@ -15,7 +15,10 @@ const HASH_FLAGS = 0x0220_0000;
 const PHOFF = 52;
 const PHENT = 32;
 
-const hashSegmentData = (programs: number, version: 3 | 5 | 6 = 3): Buffer =>
+const hashSegmentData = (
+  programs: number,
+  version: 3 | 5 | 6 | 7 = 3,
+): Buffer =>
   mbnLegacyImage({
     version,
     imageId: 0,

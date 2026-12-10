@@ -1,7 +1,7 @@
 /** Synthetic Qualcomm MBN images; no vendor bytes. */
 
 export interface MbnHeaderFixture {
-  readonly version?: 3 | 5 | 6;
+  readonly version?: 3 | 5 | 6 | 7;
   readonly imageId?: number;
   /** Flash source offset (v3 `image_src`). */
   readonly imageSource?: number;
@@ -12,6 +12,8 @@ export interface MbnHeaderFixture {
   readonly certificateChain: Buffer;
   readonly qtiSignature?: Buffer;
   readonly qtiCertificateChain?: Buffer;
+  /** Version 7 common metadata; ignored on earlier versions. */
+  readonly commonMetadata?: Buffer;
   readonly metadata0?: Buffer;
   readonly metadata1?: Buffer;
 }
@@ -27,9 +29,34 @@ export const mbnLegacyImage = ({
   certificateChain,
   qtiSignature = Buffer.alloc(0),
   qtiCertificateChain = Buffer.alloc(0),
+  commonMetadata = Buffer.alloc(0),
   metadata0 = Buffer.alloc(0),
   metadata1 = Buffer.alloc(0),
 }: MbnHeaderFixture): Buffer => {
+  if (version === 7) {
+    const header = Buffer.alloc(40);
+    header.writeUInt32LE(imageId, 0);
+    header.writeUInt32LE(7, 4);
+    header.writeUInt32LE(commonMetadata.length, 8);
+    header.writeUInt32LE(metadata0.length, 12);
+    header.writeUInt32LE(metadata1.length, 16);
+    header.writeUInt32LE(code.length, 20);
+    header.writeUInt32LE(qtiSignature.length, 24);
+    header.writeUInt32LE(qtiCertificateChain.length, 28);
+    header.writeUInt32LE(signature.length, 32);
+    header.writeUInt32LE(certificateChain.length, 36);
+    return Buffer.concat([
+      header,
+      commonMetadata,
+      metadata0,
+      metadata1,
+      code,
+      qtiSignature,
+      qtiCertificateChain,
+      signature,
+      certificateChain,
+    ]);
+  }
   const headerBytes = { 3: 40, 5: 40, 6: 48 }[version];
   const header = Buffer.alloc(headerBytes);
   const signaturePointer = destination + code.length;
@@ -142,20 +169,30 @@ export const mbnElfWithHashSegment = ({
   signature = Buffer.alloc(256, 0x5a),
   certificateChain = Buffer.alloc(96, 0xc3),
   version = 3,
+  commonMetadata,
+  metadata0,
+  metadata1,
 }: {
   readonly loads?: number;
   readonly signature?: Buffer;
   readonly certificateChain?: Buffer;
-  readonly version?: 3 | 5 | 6;
+  readonly version?: 3 | 5 | 6 | 7;
+  readonly commonMetadata?: Buffer;
+  readonly metadata0?: Buffer;
+  readonly metadata1?: Buffer;
 } = {}): Buffer => {
   const programs = loads + 2;
+  const hashSize = version === 7 ? 48 : 32;
   const hashSegment = mbnLegacyImage({
     version,
     imageId: 0,
     destination: 0x8810_0028,
-    code: Buffer.alloc(programs * 32, 0x11),
+    code: Buffer.alloc(programs * hashSize, 0x11),
     signature,
     certificateChain,
+    ...(commonMetadata === undefined ? {} : { commonMetadata }),
+    ...(metadata0 === undefined ? {} : { metadata0 }),
+    ...(metadata1 === undefined ? {} : { metadata1 }),
   });
   return mbnElfImage([
     { type: 0, flags: ELF_HEADER_SEGMENT_FLAGS, data: Buffer.alloc(0) },
