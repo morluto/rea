@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok } from "../domain/result.js";
 import {
@@ -168,9 +169,6 @@ it("points an unresolved xrefs name at data inventories, not only procedures", a
     ok: false,
     error: {
       _tag: "AnalysisInputError",
-      remediationAction: expect.stringMatching(
-        /list_names.*find_xrefs_to_name.*search_strings/iu,
-      ),
       related: {
         operations: ["list_names", "find_xrefs_to_name", "search_strings"],
       },
@@ -178,8 +176,8 @@ it("points an unresolved xrefs name at data inventories, not only procedures", a
   });
   if (!refused.ok) {
     expect(refused.error).toBeInstanceOf(AnalysisInputError);
-    expect((refused.error as AnalysisInputError).remediationAction).not.toMatch(
-      /search_procedures/iu,
-    );
+    const action = projectAnalysisError(refused.error).remediation.action;
+    expect(action).toMatch(/list_names.*find_xrefs_to_name.*search_strings/iu);
+    expect(action).not.toMatch(/search_procedures/iu);
   }
 });

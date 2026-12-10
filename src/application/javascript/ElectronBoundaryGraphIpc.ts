@@ -44,14 +44,6 @@ interface IpcHandlerInput {
   readonly coverage: JavaScriptArtifactGraphCoverage;
 }
 
-interface ValidationObservationInput {
-  readonly context: JavaScriptArtifactGraphContext;
-  readonly file: JavaScriptArtifactFile;
-  readonly validation: ElectronSenderValidationFinding;
-  readonly target: ApplicationNode;
-  readonly coverage: JavaScriptArtifactGraphCoverage;
-}
-
 /** Project IPC syntax, handler locations, validations, and exact pairings. */
 export const addElectronIpcBoundaries = (
   context: JavaScriptArtifactGraphContext,
@@ -373,12 +365,13 @@ const addLiteralPairings = (state: IpcGraphState): void => {
 };
 
 const addValidationObservations = (state: IpcGraphState): void => {
+  const { context } = state;
   const handlersByPath = new Map<string, ElectronIpcRecord[]>();
   for (const record of state.records) {
     if (record.finding.handler_location === null) continue;
     appendToMapList(handlersByPath, record.file.path, record);
   }
-  for (const analyzed of state.context.analysis.files) {
+  for (const analyzed of context.analysis.files) {
     const { file, javascript } = analyzed;
     if (javascript === null) continue;
     const coverage = javascriptAnalysisCoverage(javascript);
@@ -390,54 +383,43 @@ const addValidationObservations = (state: IpcGraphState): void => {
           : containingHandler(fileHandlers, validation);
       const target =
         handlerRecord === undefined
-          ? electronFindingSourceNode(state.context, file, validation)
+          ? electronFindingSourceNode(context, file, validation)
           : state.handlers.get(handlerRecord.key);
-      if (target !== undefined)
-        addValidationObservation({
-          context: state.context,
-          file,
-          validation,
-          target,
-          coverage,
-        });
+      if (target === undefined) continue;
+      context.accumulator.addNode({
+        kind: target.kind,
+        identity: target.identity,
+        observations: [
+          {
+            label: `${validation.subject} validation candidate`,
+            properties: {
+              fact_kind: "sender-validation-candidate",
+              subject: validation.subject,
+              mechanism: validation.mechanism,
+              expected: validation.expected,
+              enforcement: validation.enforcement,
+              ...(validation.loader_authority === "candidate"
+                ? { loader_authority: "candidate" }
+                : {}),
+            },
+            evidence: electronFindingEvidence(
+              {
+                sha256: file.sha256,
+                path: file.path,
+                range: validation.location,
+                operation: "observe-ipc-sender-validation-candidate",
+                coverage,
+                limitations: [
+                  "A comparison or string check is visible, but static syntax alone does not prove rejection, ordering, or complete sender validation.",
+                ],
+              },
+              validation.loader_authority,
+            ),
+          },
+        ],
+      });
     }
   }
-};
-
-const addValidationObservation = (input: ValidationObservationInput): void => {
-  const { context, file, validation, target, coverage } = input;
-  context.accumulator.addNode({
-    kind: target.kind,
-    identity: target.identity,
-    observations: [
-      {
-        label: `${validation.subject} validation candidate`,
-        properties: {
-          fact_kind: "sender-validation-candidate",
-          subject: validation.subject,
-          mechanism: validation.mechanism,
-          expected: validation.expected,
-          enforcement: validation.enforcement,
-          ...(validation.loader_authority === "candidate"
-            ? { loader_authority: "candidate" }
-            : {}),
-        },
-        evidence: electronFindingEvidence(
-          {
-            sha256: file.sha256,
-            path: file.path,
-            range: validation.location,
-            operation: "observe-ipc-sender-validation-candidate",
-            coverage,
-            limitations: [
-              "A comparison or string check is visible, but static syntax alone does not prove rejection, ordering, or complete sender validation.",
-            ],
-          },
-          validation.loader_authority,
-        ),
-      },
-    ],
-  });
 };
 
 const containingHandler = (

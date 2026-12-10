@@ -99,14 +99,14 @@ export const buildReconciledApplicationGraph = (
     ...input.runtime.edges,
     ...input.reconciliationEdges,
   ]);
-  const bounded = boundGraphContent(input, merged, allEdges);
-  const facts = graphCoverageFacts(input, bounded.omittedItems);
+  const content = projectGraphContent(input, merged, allEdges);
+  const facts = graphCoverageFacts(input);
   const graph = createJavaScriptApplicationGraph({
     schema: "JavaScriptApplicationGraph",
-    root_node_ids: bounded.rootNodeIds,
-    nodes: bounded.nodes,
-    edges: bounded.edges,
-    coverage: graphCoverage(input, facts, bounded.nodes.length),
+    root_node_ids: content.rootNodeIds,
+    nodes: content.nodes,
+    edges: content.edges,
+    coverage: graphCoverage(input, facts, content.nodes.length),
     limitations: uniqueSorted([
       ...input.layers.flatMap(({ graph }) => graph.limitations),
       "Runtime presence is bounded to passive capture windows and does not prove feature execution.",
@@ -131,12 +131,12 @@ export const buildReconciledApplicationGraph = (
   });
   return {
     graph,
-    omittedGraphItems: bounded.omittedItems,
+    omittedGraphItems: 0,
     inputCoverage: facts.inputCoverage,
   };
 };
 
-const boundGraphContent = (
+const projectGraphContent = (
   input: ReconciledGraphInput,
   nodes: readonly ApplicationNode[],
   edges: readonly ApplicationEdge[],
@@ -144,14 +144,11 @@ const boundGraphContent = (
   readonly rootNodeIds: string[];
   readonly nodes: ApplicationNode[];
   readonly edges: ApplicationEdge[];
-  readonly omittedItems: number;
 } => {
-  const allRoots = preferredRootIds(input);
-  const rootNodeIds = allRoots;
-  const sortedNodes = [...nodes].sort((left, right) =>
+  const rootNodeIds = preferredRootIds(input);
+  const retainedNodes = [...nodes].sort((left, right) =>
     compareUnicodeCodePoints(left.node_id, right.node_id),
   );
-  const retainedNodes = sortedNodes;
   const retainedIds = new Set(retainedNodes.map(({ node_id: id }) => id));
   const retainedEdges = [...edges]
     .sort((left, right) =>
@@ -165,7 +162,6 @@ const boundGraphContent = (
     rootNodeIds,
     nodes: retainedNodes,
     edges: retainedEdges,
-    omittedItems: 0,
   };
 };
 
@@ -184,12 +180,9 @@ const preferredRootIds = (input: ReconciledGraphInput): string[] => {
 
 const graphCoverageFacts = (
   input: ReconciledGraphInput,
-  omittedNodeObservations: number,
 ): GraphCoverageFacts => {
   const projectionOmissions =
-    input.runtime.omittedEntities +
-    input.omittedReconciliationItems +
-    omittedNodeObservations;
+    input.runtime.omittedEntities + input.omittedReconciliationItems;
   const captureTruncated = input.captures.some(({ inspection }) =>
     inspection.completeness.conditions.includes("truncated"),
   );

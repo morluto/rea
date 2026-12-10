@@ -80,6 +80,15 @@ jobs:
       - uses: ./.github/actions/ubuntu-archive
         with:
           noble-azure-fallback: "true"
+      - name: Install ARM cross-compilation prerequisites
+        uses: ./.github/actions/host-apt-packages
+        with:
+          packages: clang lld llvm binutils
+      - name: Verify ARM ELF admission, Thumb decoding and CLI/MCP parity
+        shell: bash
+        run: |
+          export JAVA_HOME="$(printenv "JAVA_HOME_$GHIDRA_JAVA_MAJOR"_X64)"
+          npm run verify:ghidra:arm
       - name: Install SPARC fixture toolchain
         uses: ./.github/actions/host-apt-packages
         with:

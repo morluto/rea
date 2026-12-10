@@ -9,6 +9,7 @@ import {
   ProviderProcessSupervisor,
 } from "../../../dist/process/ProviderProcess.js";
 import { cleanupOwnedProcessGroup } from "../../../dist/process/ProcessOwnership.js";
+import { ghidraFixtureHome } from "../../lib/ghidra-fixture-home.mjs";
 import { createVerifierRun } from "../../lib/verifier-run.mjs";
 import {
   VerifierFixture,
@@ -261,6 +262,7 @@ async function runHeadless(target, project, scriptArguments) {
       ].join(";"),
       ...scriptArguments,
     ],
+    env: await ghidraFixtureHome(join(workspace, "ghidra-home")),
     runId: run.run_id,
     expectedCommand: null,
   });
