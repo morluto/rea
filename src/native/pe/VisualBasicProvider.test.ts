@@ -331,6 +331,51 @@ describe("unknown verdicts", () => {
     });
   });
 
+  it("reports entry-point bytes it cannot read as an issue", async () => {
+    const fixture = visualBasicFixture();
+    const entryField = fixture.bytes.readUInt32LE(60) + 24 + 16;
+    fixture.bytes.writeUInt32LE(0x00f00000, entryField);
+    const value = await report(fixture.bytes);
+    expect(value.verdict.unknown_reason).toBe("no_entry_stub");
+    expect(value.issues).toEqual([
+      expect.objectContaining({
+        structure: "entry",
+        va: `0x${va(0x00f00000).toString(16)}`,
+        reason: "unmapped",
+      }),
+    ]);
+    expect(value.coverage.status).toBe("partial");
+  });
+
+  it("reads nothing at an entry point of zero", async () => {
+    const fixture = visualBasicFixture();
+    fixture.bytes.writeUInt32LE(0, fixture.bytes.readUInt32LE(60) + 24 + 16);
+    const value = await report(fixture.bytes);
+    expect(value.verdict.unknown_reason).toBe("no_entry_stub");
+    expect(value.issues).toEqual([]);
+    expect(value.coverage.status).toBe("complete");
+  });
+
+  it("reports a call target it cannot read as an issue", async () => {
+    const fixture = visualBasicFixture();
+    const target = 0x00f00000;
+    fixture.bytes.writeInt32LE(
+      target - (fixture.entry + 10),
+      vbFixtureOffset(fixture.entry) + 6,
+    );
+    const value = await report(fixture.bytes);
+    expect(value.runtime).toBe(null);
+    expect(value.verdict.unknown_reason).toBe("runtime_call_unresolved");
+    expect(value.issues).toContainEqual(
+      expect.objectContaining({
+        structure: "entry.call_target",
+        va: `0x${va(target).toString(16)}`,
+        reason: "unmapped",
+      }),
+    );
+    expect(value.coverage.status).toBe("partial");
+  });
+
   it("does not decode a pushed structure without VB5!", async () => {
     const fixture = visualBasicFixture();
     fixture.bytes.write("XB5!", vbFixtureOffset(fixture.header), "latin1");

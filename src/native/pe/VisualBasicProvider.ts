@@ -350,9 +350,16 @@ const inspectImage = async (
     true,
     "pe",
   ).u32(0);
+  // An image without an entry point (a DLL without DllMain) stores 0.
+  if (entryRva === 0) return finish(empty, state);
   const stubRead = await vb.read(vb.base + entryRva, VB_ENTRY_STUB_BYTES);
-  const stub = isMiss(stubRead) ? undefined : readVbEntryStub(stubRead.bytes);
-  if (stub === undefined || isMiss(stubRead)) return finish(empty, state);
+  // Entry bytes that could not be read were not checked for the stub.
+  if (isMiss(stubRead)) {
+    state.issue("entry", null, vb.base + entryRva, stubRead);
+    return finish(empty, state);
+  }
+  const stub = readVbEntryStub(stubRead.bytes);
+  if (stub === undefined) return finish(empty, state);
   const headerRead = await vb.read(stub.headerVa, VB_HEADER_BYTES);
   const entry: VisualBasicEntry = {
     rva: stubRead.rva,
@@ -477,11 +484,12 @@ const resolveRuntime = async (
   entry: VisualBasicEntry,
   state: Decode,
 ): Promise<VisualBasicReport["runtime"]> => {
-  const thunk = await vb.read(
-    vb.base + entry.call_target_rva,
-    VB_IMPORT_JUMP_BYTES,
-  );
-  if (isMiss(thunk)) return null;
+  const thunkVa = vb.base + entry.call_target_rva;
+  const thunk = await vb.read(thunkVa, VB_IMPORT_JUMP_BYTES);
+  if (isMiss(thunk)) {
+    state.issue("entry.call_target", null, thunkVa, thunk);
+    return null;
+  }
   const slot = readImportJump(thunk.bytes);
   if (slot === undefined || slot < vb.base) return null;
   const iatRva = slot - vb.base;

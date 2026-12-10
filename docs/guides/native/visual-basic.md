@@ -36,13 +36,13 @@ pushed address holds the `VB5!` header, and the call reaches `ThunRTMain`
 through the import address table. Otherwise it is `unknown` with
 `unknown_reason`:
 
-| `unknown_reason`          | What was observed                                                                                  |
-| ------------------------- | -------------------------------------------------------------------------------------------------- |
-| `not_x86`                 | the image is not 32-bit x86, which VB5/VB6 never produced                                          |
-| `no_entry_stub`           | the entry point is not `push imm32; call rel32`                                                    |
-| `header_unmapped`         | the pushed address does not resolve to one file location; an ambiguous mapping is also in `issues` |
-| `header_magic_mismatch`   | the pushed address does not hold `VB5!`                                                            |
-| `runtime_call_unresolved` | the call does not reach `ThunRTMain` in a VB runtime import                                        |
+| `unknown_reason`          | What was observed                                                                                     |
+| ------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `not_x86`                 | the image is not 32-bit x86, which VB5/VB6 never produced                                             |
+| `no_entry_stub`           | the entry point is not `push imm32; call rel32`; entry bytes that could not be read are in `issues`   |
+| `header_unmapped`         | the pushed address does not resolve to one file location; an ambiguous mapping is also in `issues`    |
+| `header_magic_mismatch`   | the pushed address does not hold `VB5!`                                                               |
+| `runtime_call_unresolved` | the call does not reach `ThunRTMain` in a VB runtime import; an unreadable call target is in `issues` |
 
 `entry` reports the stub's RVA and file offset, the header address it pushes,
 the first 4 bytes found there, and the call target. `runtime` reports the DLL
