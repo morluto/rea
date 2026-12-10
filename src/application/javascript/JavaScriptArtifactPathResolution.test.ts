@@ -3158,6 +3158,12 @@ describe("package URL opaque base identity", () => {
       for (const [directory, target, capture, resolvedPath] of [
         ["app/pkg-\ud800", "./.%*/safe.js", "2e", "app/safe.js"],
         [
+          "app/pkg-\ud800",
+          `./.%*/safe.js#${Array.from({ length: 1000 }, (_, index) => `rea-opaque-${index}`).join(",")}`,
+          "2e",
+          "app/safe.js",
+        ],
+        [
           "app/r*a-opaque-0/pkg-\ud800",
           "./.%2*/safe.js",
           "e",
@@ -4831,7 +4837,12 @@ describe("package pattern string capacity", () => {
             `maximum string length (${constants.MAX_STRING_LENGTH})`,
           );
           expect(result.limitations.join(" ")).toContain("UTF-16 code units");
-          expect(result.limitations.join(" ")).toContain(capture);
+          expect(result.limitations.join(" ")).toContain(
+            `capture: ${capture.length}`,
+          );
+          expect(result.limitations.join(" ").length).toBeLessThan(
+            directory.length + 500,
+          );
         }
         expect(oversizedAttempts).toBe(0);
       } finally {
