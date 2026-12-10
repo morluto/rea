@@ -34,7 +34,7 @@ export const ERLANG_BEAM_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_erlang_beam", evidenceEffects),
     kind: "artifact-provider",
     description:
-      "Inspect an Erlang BEAM IFF file without executing bytecode or requiring Erlang. Returns chunk byte ranges/digests, atoms, exports/imports/lambdas and Code header. Omitted detail returns full Evidence within the agent result budget, else the retained summary; detail summary retains it, and an optional beam view selects collection rows in the first call. Reuse inspect_analysis_view kind beam for atoms/exports/imports/lambdas/chunks, exact names/indices/fields and paging. source_index scopes rows to parent/collection, preserving every arity; original atom/lambda indices remain distinct. Missing tables/counts stay null, not empty; runtime absence is unknown. Malformed/truncated input or exhausted budgets fail without partial success.",
+      "Inspect an Erlang BEAM IFF file without executing bytecode or requiring Erlang. Returns chunk byte ranges/digests, atoms, exports/locals/imports/lambdas and Code header. Omitted detail returns full Evidence within the agent result budget, else the retained summary; detail summary retains it, and an optional beam view selects collection rows in the first call. Reuse inspect_analysis_view kind beam for atoms/exports/locals/imports/lambdas/chunks, exact names/indices/fields and paging. source_index scopes rows to parent/collection, preserving every arity; original atom/lambda indices remain distinct. Missing tables/counts stay null; older Evidence omits locals. Runtime absence is unknown. Malformed/truncated input or exhausted budgets fail without partial success.",
     inputSchema: inspectErlangBeamRequestSchema,
     outputSchema: analysisDetailOutputSchemaOf(
       erlangBeamSchema,
@@ -45,14 +45,15 @@ export const ERLANG_BEAM_TOOL_CONTRACTS = [
     ),
     examples: [
       {
-        title: "Return selected exports and retain the complete BEAM report",
+        title:
+          "Return selected local functions and retain the complete BEAM report",
         input: {
           path: "/artifacts/app.beam",
           detail: "summary",
           view: {
             kind: "beam",
-            collection: "exports",
-            names: ["module_info"],
+            collection: "locals",
+            names: ["helper"],
             fields: ["function_index", "function", "arity", "label"],
           },
         },

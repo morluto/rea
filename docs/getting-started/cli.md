@@ -933,8 +933,8 @@ Inspect an Erlang BEAM file without executing bytecode:
 rea inspect-erlang-beam /absolute/path/to/app.beam --json
 ```
 
-The workflow reports IFF chunk names, atom tables, exports, imports, lambdas,
-and the Code chunk header. Missing optional tables stay null. See
+The workflow reports IFF chunk names, atom tables, exports, imports, local
+functions, lambdas, and the Code chunk header. Missing optional tables stay null. See
 [Erlang BEAM files](../erlang-beam.md).
 
 Inspect a Maven POM or Gradle module-metadata file without running Maven or

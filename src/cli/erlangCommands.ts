@@ -18,7 +18,7 @@ export const registerErlangCommands = (
     contractNamed(ERLANG_BEAM_TOOL_CONTRACTS, "inspect_erlang_beam"),
     {
       description:
-        "Inspect Erlang BEAM atoms, exports, imports and Code header without executing bytecode",
+        "Inspect Erlang BEAM atoms, exports, local functions, imports and Code header without executing bytecode",
       ...pathWithEvidence,
       viewDelivery: { invalidJson: "view must be valid JSON" },
       fields: {

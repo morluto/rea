@@ -24,7 +24,7 @@ import {
 } from "./selectViewRows.js";
 
 const atom = erlangBeamSchema.shape.atoms.unwrap().element;
-const exported = erlangBeamSchema.shape.exports.unwrap().element;
+const functionEntry = erlangBeamSchema.shape.exports.unwrap().element;
 const imported = erlangBeamSchema.shape.imports.unwrap().element;
 const lambda = erlangBeamSchema.shape.lambdas.unwrap().element;
 const chunk = erlangBeamSchema.shape.chunks.element;
@@ -49,7 +49,8 @@ const collectionRequest = <Collection extends Table, Fields extends z.ZodType>(
 /** Names select exact retained names; function names retain every arity and row. */
 export const erlangBeamViewRequestSchema = z.discriminatedUnion("collection", [
   collectionRequest("atoms", atom.keyof()),
-  collectionRequest("exports", exported.keyof()),
+  collectionRequest("exports", functionEntry.keyof()),
+  collectionRequest("locals", functionEntry.keyof()),
   z.strictObject({
     ...page,
     collection: z.literal("imports"),
@@ -68,7 +69,8 @@ const collectionPage = <Collection extends Table, Item extends z.ZodType>(
 
 export const erlangBeamViewPageSchema = z.discriminatedUnion("collection", [
   collectionPage("atoms", atom.partial().extend(index)),
-  collectionPage("exports", exported.partial().extend(index)),
+  collectionPage("exports", functionEntry.partial().extend(index)),
+  collectionPage("locals", functionEntry.partial().extend(index)),
   collectionPage("imports", imported.partial().extend(index)),
   collectionPage("lambdas", lambda.partial().extend(index)),
   collectionPage("chunks", chunk.partial().extend(index)),
@@ -80,6 +82,7 @@ export const erlangBeamSummarySchema = erlangBeamSchema
     chunks: true,
     atoms: true,
     exports: true,
+    locals: true,
     imports: true,
     lambdas: true,
     limitations: true,
@@ -89,6 +92,7 @@ export const erlangBeamSummarySchema = erlangBeamSchema
       chunks: count,
       atoms: count.nullable(),
       exports: count.nullable(),
+      locals: count.nullable().optional(),
       imports: count.nullable(),
       lambdas: count.nullable(),
     }),
@@ -99,7 +103,7 @@ export const erlangBeamSummaryDeliveryShape = summaryDelivery(
   erlangBeamViewRequestSchema,
 );
 const readReport = createAnalysisViewResultReader(erlangBeamSchema);
-type Table = "atoms" | "exports" | "imports" | "lambdas" | "chunks";
+type Table = "atoms" | "exports" | "locals" | "imports" | "lambdas" | "chunks";
 type Row = NonNullable<ErlangBeam[Table]>[number];
 type BeamView = z.infer<typeof erlangBeamViewRequestSchema>;
 
@@ -143,13 +147,22 @@ export const projectErlangBeamView = (
     );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
-  const { atoms, exports, imports, lambdas, chunks, limitations, ...identity } =
-    parsed.value;
+  const {
+    atoms,
+    exports,
+    locals,
+    imports,
+    lambdas,
+    chunks,
+    limitations,
+    ...identity
+  } = parsed.value;
   const summary = {
     ...identity,
     counts: {
       atoms: atoms?.length ?? null,
       exports: exports?.length ?? null,
+      ...(locals === undefined ? {} : { locals: locals?.length ?? null }),
       imports: imports?.length ?? null,
       lambdas: lambdas?.length ?? null,
       chunks: chunks.length,
@@ -158,18 +171,23 @@ export const projectErlangBeamView = (
   };
   const shared = {
     ...artifactReportContext(parent, "inspect_erlang_beam", parsed.value),
-    unknowns: Object.entries(summary.counts)
-      .filter(([, count]) => count === null)
-      .map(
-        ([key]) =>
-          `No ${key} table was decoded; runtime absence is not established.`,
-      ),
+    unknowns: [
+      ...Object.entries(summary.counts)
+        .filter(([, count]) => count === null)
+        .map(
+          ([key]) =>
+            `No ${key} table was decoded; runtime absence is not established.`,
+        ),
+      ...(locals === undefined
+        ? ["This BEAM Evidence has no local function table result."]
+        : []),
+    ],
   };
   if (view.kind === "summary")
     return completeSummaryView(shared, view, summary, summary.counts.chunks);
   const rows = parsed.value[view.collection];
   const { items, coverage } =
-    rows === null
+    rows === null || rows === undefined
       ? { items: [], coverage: unavailableViewCoverage() }
       : selectedViewPage(view.offset, selectRows(rows, view));
   return ok({
