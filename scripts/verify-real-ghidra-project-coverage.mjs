@@ -14,6 +14,7 @@ import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
 import { Client } from "@modelcontextprotocol/client";
 import { createAnalysisProfile } from "../dist/domain/analysisProfile.js";
 import { createEvidenceBundle } from "../dist/domain/evidenceBundle.js";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import {
@@ -105,13 +106,13 @@ export async function verifyProjectCoverage(run) {
     );
     return requireMcpOutput(reply, name);
   }
-  const command = async (executable, args, timeoutMs) => {
+  const command = async (executable, args, timeoutMs, environment = env) => {
     try {
       return await runOwnedCommand(
         {
           command: executable,
           arguments: args,
-          env,
+          env: environment,
           runId: run.run_id,
           expectedCommand: null,
         },
@@ -146,6 +147,10 @@ export async function verifyProjectCoverage(run) {
       ],
       120000,
     );
+    const ghidraEnv = {
+      ...env,
+      ...(await ghidraFixtureHome(join(workspace, "ghidra-home"))),
+    };
     for (const name of ["partial", "analyzed"]) {
       const args = [projects, name, "-import", target];
       if (name === "partial")
@@ -160,6 +165,7 @@ export async function verifyProjectCoverage(run) {
         installation.analyzeHeadlessPath,
         args,
         180000,
+        ghidraEnv,
       );
       if (name === "partial")
         for (const seed of [
