@@ -73,6 +73,13 @@ it.each<[string, unknown, "toon" | "json" | "yaml" | "jsonl" | "md", string]>([
   expect(formatCliOutput(value, format)).toBe(expected);
 });
 
+it.each(['  {"a":9007199254740993}  ', "[1e400]"])(
+  "keeps top-level JSON-looking strings unchanged: %s",
+  (value) => {
+    expect(JSON.parse(formatCliOutput(value, "json"))).toBe(value);
+  },
+);
+
 const parseDelimited = (source: string, delimiter: string): string[][] => {
   const records: string[][] = [];
   let record: string[] = [];
