@@ -674,7 +674,7 @@ non-TTY, and JSON modes without applying configuration changes.
 ## Released package and main
 
 For a Windows x64 directory with its own Node runtime and production
-dependencies, see [Windows portable preparation](../portable-windows.md). The
+dependencies, see [Windows portable preparation](portable-windows.md). The
 preparation machine needs the development toolchain; the resulting directory
 starts without npm on the destination machine. External analysis engines remain
 separate prerequisites.

@@ -869,7 +869,7 @@ it.each(["modify", "delete", "rename"])(
   "keeps the packaged portable guide on the package lane after %s",
   async (operation) => {
     const { directory } = await fixture();
-    const path = "docs/portable-windows.md";
+    const path = "docs/getting-started/portable-windows.md";
     const base = await change(directory, [path], "Portable artifact input\n");
     if (operation === "modify")
       await writeFile(join(directory, path), "Updated portable guide\n");

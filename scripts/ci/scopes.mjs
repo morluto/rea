@@ -338,7 +338,7 @@ const PATH_SCOPES = {
     "scripts/package-portable-windows.mjs",
     "scripts/verify-portable-windows.mjs",
     "scripts/lib/portable-*",
-    "docs/portable-windows.md",
+    "docs/getting-started/portable-windows.md",
     ".github/actions/windows-cross-compiler/action.{yml,yaml}",
     UBUNTU_ARCHIVE_ACTION,
     ".github/actions/host-apt-packages/action.{yml,yaml}",

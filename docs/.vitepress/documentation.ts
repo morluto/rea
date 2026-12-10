@@ -20,7 +20,11 @@ export const documentationSections = [
         "/supported-targets",
         "reference/",
       ),
-      guideAtRoute("Windows portable preparation", "/portable-windows"),
+      guideAtRoute(
+        "Windows portable preparation",
+        "/portable-windows",
+        "getting-started/",
+      ),
       guideAtRoute(
         "Client configuration and troubleshooting",
         "/client-configuration",

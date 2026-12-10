@@ -138,7 +138,10 @@ await cp(
   join(root, "scripts/lib/portable-launcher.ps1"),
   join(output, "rea.ps1"),
 );
-await cp(join(root, "docs/portable-windows.md"), join(output, "README.md"));
+await cp(
+  join(root, "docs/getting-started/portable-windows.md"),
+  join(output, "README.md"),
+);
 
 const files = [];
 async function inventory(directory, prefix = "") {

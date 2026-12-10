@@ -139,19 +139,22 @@ try {
   const launcher = (args) => powershell(directory, args);
   // Use the shipped launcher unchanged with a controlled child to prove argv,
   // cleared npm context and exit-code forwarding independently of REA.
-  const capture = join(workspace, "argv %REA_PORTABLE_PROBE% & !NAME! 中文");
-  await mkdir(join(capture, "runtime"), { recursive: true });
-  await mkdir(join(capture, "app/scripts"), { recursive: true });
-  await copyFile(node, join(capture, "runtime/node.exe"));
-  await copyFile(
-    join(directory, "runtime/launch.mjs"),
-    join(capture, "runtime/launch.mjs"),
-  );
-  await copyFile(join(directory, "rea.ps1"), join(capture, "rea.ps1"));
-  await writeFile(
-    join(capture, "app/scripts/rea.mjs"),
+  const createLauncherProbe = async (name, source) => {
+    const probe = join(workspace, name);
+    await mkdir(join(probe, "runtime"), { recursive: true });
+    await mkdir(join(probe, "app/scripts"), { recursive: true });
+    await copyFile(node, join(probe, "runtime/node.exe"));
+    await copyFile(
+      join(directory, "runtime/launch.mjs"),
+      join(probe, "runtime/launch.mjs"),
+    );
+    await copyFile(join(directory, "rea.ps1"), join(probe, "rea.ps1"));
+    await writeFile(join(probe, "app/scripts/rea.mjs"), source, "utf8");
+    return probe;
+  };
+  const capture = await createLauncherProbe(
+    "argv %REA_PORTABLE_PROBE% & !NAME! 中文",
     "process.stdout.write(JSON.stringify({args:process.argv.slice(2),npm:process.env.npm_command??null}));process.exitCode=17;\n",
-    "utf8",
   );
   const capturedArgs = [
     'text with "quotes" & ^ %REA_PORTABLE_PROBE% !',
@@ -174,15 +177,14 @@ try {
     return true;
   });
   reportStage("PowerShell pipeline input");
-  await writeFile(
-    join(capture, "app/scripts/rea.mjs"),
+  const pipelineCapture = await createLauncherProbe(
+    "stdin %REA_PORTABLE_PROBE% & !NAME! 中文",
     "import { readFileSync } from 'node:fs';const args=process.argv.slice(2);const stdin=readFileSync(0,'utf8').trim();process.stdout.write(JSON.stringify({args,npm:process.env.npm_command??null,stdin}));process.exitCode=17;\n",
-    "utf8",
   );
   const pipelineScript = join(workspace, "portable-pipeline.ps1");
   await writeFile(
     pipelineScript,
-    `\uFEFF$payload = 'from-pipeline'\n$payload | & '${capture.replaceAll("'", "''")}\\rea.ps1' inspect -\nexit $LASTEXITCODE\n`,
+    `\uFEFF$payload = 'from-pipeline'\n$payload | & '${pipelineCapture.replaceAll("'", "''")}\\rea.ps1' inspect -\nexit $LASTEXITCODE\n`,
     "utf8",
   );
   await assert.rejects(
