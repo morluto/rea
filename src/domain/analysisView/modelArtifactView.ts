@@ -270,9 +270,9 @@ export const projectModelArtifactView = (
     fields === undefined
       ? { ...row, index }
       : { ...pickFields(row as Record<string, unknown>, fields), index };
-  const matchesRow =
+  const matchesRow: ((row: (typeof rows)[number]) => boolean) | undefined =
     view.collection === "tensors"
-      ? matchingViewFields<Partial<ModelArtifact["tensors"][number]>>([
+      ? matchingViewFields<{ type: string; storage_validation?: string }>([
           ["type", view.types],
           ["storage_validation", view.storage_validation],
         ])
