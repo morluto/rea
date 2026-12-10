@@ -16,12 +16,14 @@ import {
   importEvidenceBundleCommand,
 } from "../application/EvidenceBundleCommands.js";
 import { clusterArtifactEvidenceCommand } from "../application/artifacts/ArtifactFamilyClusteringCommand.js";
-import { artifactFamilyClusteringInputSchema } from "../contracts/artifactFamilyClusteringContracts.js";
+import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
+import { contractNamed } from "./contractCliDescription.js";
+import { registerContractCommand } from "./contractCommand.js";
 import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { ok } from "../domain/result.js";
 import { logCliCommand } from "../cliLogging.js";
 import type { Logger } from "pino";
-import { CLI_COMMANDS, cliCommandFor } from "../contracts/cliCommandNames.js";
+import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -70,109 +72,64 @@ export const registerEvidenceCommands = (
         }),
       ),
   });
-  registerCliCommand(
+  registerContractCommand(
     cli,
-    cliCommandFor("cluster_artifacts"),
+    logger,
+    contractNamed(SESSION_TOOL_CONTRACTS, "cluster_artifacts"),
     {
       description:
         "Cluster artifact inventory Evidence files and retain complete results",
-      options: z.object({
+      handlerFields: ["members"],
+      evidenceDelivery: true,
+      cliOptions: {
         member: z
           .array(localPathStringSchema)
           .min(2)
           .describe("Evidence JSON file; repeat for each member"),
-        "shared-member-minimum":
-          artifactFamilyClusteringInputSchema.shape.shared_member_minimum,
-        offset: artifactFamilyClusteringInputSchema.shape.offset
-          .removeDefault()
-          .optional()
-          .describe("First family row (zero-based)."),
-        limit: artifactFamilyClusteringInputSchema.shape.limit
-          .removeDefault()
-          .optional()
-          .describe(
-            "Maximum family rows; unplaced members and the member index stay complete.",
-          ),
-        "max-members": artifactFamilyClusteringInputSchema.shape.max_members,
-        "max-index-nodes":
-          artifactFamilyClusteringInputSchema.shape.max_index_nodes,
-        "max-working-bytes":
-          artifactFamilyClusteringInputSchema.shape.max_working_bytes,
-        detail: artifactFamilyClusteringInputSchema.shape.detail,
-        evidence_output: localPathStringSchema
-          .optional()
-          .describe(
-            "Write the complete result and source Evidence bundle; never overwrites",
-          ),
-      }),
-      run: ({ options }) =>
-        withCommandCancellation((signal) =>
-          logCliCommand(logger, "cluster-artifacts", async () => {
-            const resources = new ArtifactResourceScope();
-            let sourceEvidence: readonly Evidence[] = [];
-            const clustered = await finishAnalysisCommand(
-              async () => {
-                const execution = await clusterArtifactEvidenceCommand({
-                  memberPaths: options.member,
-                  ...(options["shared-member-minimum"] === undefined
-                    ? {}
-                    : {
-                        sharedMemberMinimum: options["shared-member-minimum"],
-                      }),
-                  ...(options.offset === undefined
-                    ? {}
-                    : { offset: options.offset }),
-                  ...(options.limit === undefined
-                    ? {}
-                    : { limit: options.limit }),
-                  budgets: {
-                    ...(options["max-members"] === undefined
-                      ? {}
-                      : { max_members: options["max-members"] }),
-                    ...(options["max-index-nodes"] === undefined
-                      ? {}
-                      : { max_index_nodes: options["max-index-nodes"] }),
-                    ...(options["max-working-bytes"] === undefined
-                      ? {}
-                      : { max_working_bytes: options["max-working-bytes"] }),
-                  },
-                  signal,
-                  resources,
-                });
-                if (!execution.ok) return execution;
-                sourceEvidence = execution.value.sources;
-                return ok(execution.value.evidence);
-              },
-              resources,
-              ARTIFACT_COMPARISON_PROVIDER.id,
-              "cluster_artifacts",
-              signal,
-            );
-            return publishCliAnalysisEvidence(clustered, {
-              operation: "cluster_artifacts",
-              signal,
-              detail: options.detail,
-              evidenceOutput: options.evidence_output,
-              sourceEvidence,
-            });
-          }),
-        ),
+      },
     },
-    {
-      operations: [
-        {
-          name: "cluster_artifacts",
-          flags: {
-            members: "--member",
-            shared_member_minimum: "--shared-member-minimum",
-            offset: "--offset",
-            limit: "--limit",
-            max_members: "--max-members",
-            max_index_nodes: "--max-index-nodes",
-            max_working_bytes: "--max-working-bytes",
-          },
+    async (input, { signal, operation, cliOptions, delivery }) => {
+      const resources = new ArtifactResourceScope();
+      let sourceEvidence: readonly Evidence[] = [];
+      const clustered = await finishAnalysisCommand(
+        async () => {
+          const execution = await clusterArtifactEvidenceCommand({
+            memberPaths: cliOptions.member,
+            ...(input.shared_member_minimum === undefined
+              ? {}
+              : { sharedMemberMinimum: input.shared_member_minimum }),
+            ...(input.offset === undefined ? {} : { offset: input.offset }),
+            ...(input.limit === undefined ? {} : { limit: input.limit }),
+            budgets: {
+              ...(input.max_members === undefined
+                ? {}
+                : { max_members: input.max_members }),
+              ...(input.max_index_nodes === undefined
+                ? {}
+                : { max_index_nodes: input.max_index_nodes }),
+              ...(input.max_working_bytes === undefined
+                ? {}
+                : { max_working_bytes: input.max_working_bytes }),
+            },
+            signal,
+            resources,
+          });
+          if (!execution.ok) return execution;
+          sourceEvidence = execution.value.sources;
+          return ok(execution.value.evidence);
         },
-      ],
+        resources,
+        ARTIFACT_COMPARISON_PROVIDER.id,
+        operation,
+        signal,
+      );
+      return publishCliAnalysisEvidence(clustered, {
+        operation,
+        signal,
+        detail: delivery?.detail,
+        evidenceOutput: delivery?.evidenceOutput,
+        sourceEvidence,
+      });
     },
   );
   registerCliCommand(
