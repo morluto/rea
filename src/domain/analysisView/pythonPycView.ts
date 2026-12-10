@@ -1,8 +1,6 @@
-import {
-  byteBoundedItemsPageOwner,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { ok } from "../result.js";
 import { z } from "zod";
 import { pythonPycSchema } from "../python/pythonPyc.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -77,8 +75,8 @@ export const projectPythonPycView = (
   if (view.kind === "summary")
     return completeSummaryView(shared, view, summary, code_objects.length);
   const fields = filterSet<string>(view.fields);
-  const details = { pyc: summary };
-  const selected = selectByteBoundedViewRows(
+  const context = { ...shared, kind: view.kind, view, pyc: summary };
+  const selected = selectViewPageWithSingleRowFallback(
     code_objects,
     view,
     {
@@ -89,14 +87,8 @@ export const projectPythonPycView = (
       }),
       candidateIndices: filterSet(view.indices),
     },
-    byteBoundedItemsPageOwner(parent.evidenceId, "Python pyc code object", {
-      ...shared,
-      kind: view.kind,
-      view,
-      ...details,
-    }),
+    context,
+    "Python pyc code object",
   );
-  return selected.ok
-    ? selectedReportView(shared, view, details, selected.value)
-    : selected;
+  return ok({ ...context, ...selected });
 };
