@@ -1,3 +1,7 @@
+import {
+  artifactFamilyClusteringExecution,
+  resolveArtifactFamilyClusteringSources,
+} from "../application/artifacts/ArtifactFamilyClusteringEvidence.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import type { AnalysisViewRetention } from "../application/analysisView/AnalysisViewRetention.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
@@ -57,12 +61,19 @@ import { exportEnvironmentBundleTool } from "../application/environment/environm
 import { PlaywrightTraceService } from "../application/playwrightTrace/PlaywrightTraceService.js";
 import { PlaywrightTraceDecoder } from "../browser/history/playwrightTrace/PlaywrightTraceDecoder.js";
 import {
-  evidenceBundleExportReceipt,
+  evidenceBundleExportResult,
   readImmutableEvidenceBundle,
   writeEvidenceBundle,
 } from "../application/EvidenceBundleFiles.js";
 import { inspectEvidenceBundle } from "../application/investigation/InspectEvidenceBundle.js";
 import { toolContract } from "../contracts/toolContracts.js";
+import {
+  MCP_TRANSPORT_EVIDENCE_DISCOVERY,
+  MCP_TRANSPORT_EVIDENCE_LINKS,
+  MCP_TRANSPORT_EVIDENCE_RECORDS,
+  MCP_TRANSPORT_EVIDENCE_SUMMARY,
+} from "../domain/analysisErrorPresentation.js";
+import { isRecord } from "../kernel/isRecord.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { cancelledBy } from "../domain/analysisErrorCore.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
@@ -70,8 +81,10 @@ import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js"
 import type { ResidualUnknown } from "../domain/residualUnknown.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
-import { CommittedValue } from "./contractToolHandler.js";
+import { DeclaredValue } from "./contractToolHandler.js";
+import type { OverflowRecovery } from "./ToolResultDelivery.js";
 import type { ContractToolBindings } from "./contractToolBindings.js";
+import { overwriteExceptOpenTarget } from "../application/binary/openTargetOverwrite.js";
 
 /**
  * The session that admits and records derived Evidence, and the artifact
@@ -99,22 +112,68 @@ export interface ApplicationWorkflowToolOptions {
  */
 const committedUnknown = (
   result: Result<ResidualUnknown, AnalysisError>,
-): Result<CommittedValue, AnalysisError> =>
+): Result<DeclaredValue, AnalysisError> =>
   result.ok
     ? ok(
-        new CommittedValue(result.value, {
-          committed_unknown: {
-            unknown_id: result.value.unknown_id,
-            revision: result.value.revision,
-            mutation_evidence_ids: result.value.mutation_evidence_ids,
-          },
-          evidence_reference: {
-            kind: "retained-evidence",
-            evidence_id: result.value.mutation_evidence_ids[0]!,
+        new DeclaredValue(result.value, {
+          overflow: {
+            kind: "committed",
+            next: {
+              operation: "export_evidence_bundle",
+              guidance:
+                "Export this session with export_evidence_bundle to inspect the committed unknown and its mutation Evidence; an individual unknown may be too large for a list_unknowns page.",
+            },
+            facts: {
+              committed_unknown: {
+                unknown_id: result.value.unknown_id,
+                revision: result.value.revision,
+                mutation_evidence_ids: result.value.mutation_evidence_ids,
+              },
+              evidence_reference: {
+                kind: "retained-evidence",
+                evidence_id: result.value.mutation_evidence_ids[0]!,
+              },
+            },
           },
         }),
       )
     : result;
+
+/**
+ * An overflowing `list_unknowns` page: a smaller limit splits a page of more
+ * than one row; one row that cannot fit needs the session export.
+ */
+const unknownPageOverflow = (rows: number): OverflowRecovery => ({
+  kind: "retained",
+  next:
+    rows <= 1
+      ? {
+          operation: "export_evidence_bundle",
+          guidance:
+            "One unknown does not fit a list_unknowns response on this connection, so a smaller limit cannot help. Export the session with export_evidence_bundle to recover it.",
+        }
+      : {
+          operation: "list_unknowns",
+          guidance:
+            "Call list_unknowns on this same connection with the same filters and offset, using a smaller limit, then follow next_offset. If a single unknown cannot fit, export the session with export_evidence_bundle to recover it.",
+        },
+});
+
+/** An overflowing `get_evidence_bundle` projection names its own smaller read. */
+const evidenceBundleOverflow = (projection: unknown): OverflowRecovery => ({
+  kind: "retained",
+  next: {
+    operation: "get_evidence_bundle",
+    guidance:
+      projection === "evidence-bundle-summary"
+        ? MCP_TRANSPORT_EVIDENCE_SUMMARY
+        : projection === "evidence-link-inspection"
+          ? MCP_TRANSPORT_EVIDENCE_LINKS
+          : projection === "evidence-record-selection"
+            ? MCP_TRANSPORT_EVIDENCE_RECORDS
+            : MCP_TRANSPORT_EVIDENCE_DISCOVERY,
+  },
+});
 
 /** A requested view, or the summary view a `detail: "summary"` request selects. */
 const requestedView = (input: {
@@ -177,6 +236,23 @@ export const bindSessionDerivedTools = ({
   },
   // Comparisons of caller-named files read them under the server's
   // artifact resource scope before deriving.
+  cluster_artifacts: {
+    admission: "application",
+    view: (input) =>
+      isRecord(input) && input.detail === "summary"
+        ? { kind: "summary" }
+        : undefined,
+    workflow: async (input, { signal }) => {
+      const sources = await resolveArtifactFamilyClusteringSources(
+        input,
+        session.evidenceForAnalysis.bind(session),
+        signal,
+      );
+      return sources.ok
+        ? artifactFamilyClusteringExecution(sources.value)
+        : sources;
+    },
+  },
   compare_artifacts: {
     admission: "application",
     session,
@@ -515,6 +591,16 @@ export const bindEnhancedWorkflowTools = ({
         request,
       ),
   },
+  inspect_procedure_hardware_instructions: {
+    admission: "sdk",
+    analyze: (input, analysis, request) =>
+      executeSessionWorkflowEvidence(
+        { name: "inspect_procedure_hardware_instructions", input },
+        analysis,
+        session,
+        request,
+      ),
+  },
   trace_feature: {
     admission: "sdk",
     detail: "delivery",
@@ -566,13 +652,11 @@ export const bindSessionRecordTools = ({
       const written = await writeEvidenceBundle(
         bundle,
         input.path,
-        input.overwrite,
+        overwriteExceptOpenTarget(input.overwrite, session.activeTarget()),
         resources,
         signal,
       );
-      return written.ok
-        ? ok(evidenceBundleExportReceipt(bundle, written.value))
-        : written;
+      return evidenceBundleExportResult(bundle, written);
     },
   },
   import_evidence_bundle: {
@@ -601,21 +685,36 @@ export const bindSessionRecordTools = ({
   get_evidence_bundle: {
     admission: "sdk",
     admitted: true,
-    value: async (input) => inspectEvidenceBundle(session, input),
+    value: async (input) => {
+      const inspected = inspectEvidenceBundle(session, input);
+      return inspected.ok
+        ? ok(
+            new DeclaredValue(inspected.value, {
+              overflow: evidenceBundleOverflow(
+                isRecord(inspected.value) ? inspected.value.kind : undefined,
+              ),
+            }),
+          )
+        : inspected;
+    },
   },
   list_unknowns: {
     admission: "sdk",
     admitted: true,
-    value: async (input) =>
-      ok(
-        session.listUnknownsPage({
-          ...(input.status === undefined ? {} : { status: input.status }),
-          ...(input.severity === undefined ? {} : { severity: input.severity }),
-          ...(input.domain === undefined ? {} : { domain: input.domain }),
-          offset: input.offset,
-          ...(input.limit === undefined ? {} : { limit: input.limit }),
+    value: async (input) => {
+      const page = session.listUnknownsPage({
+        ...(input.status === undefined ? {} : { status: input.status }),
+        ...(input.severity === undefined ? {} : { severity: input.severity }),
+        ...(input.domain === undefined ? {} : { domain: input.domain }),
+        offset: input.offset,
+        ...(input.limit === undefined ? {} : { limit: input.limit }),
+      });
+      return ok(
+        new DeclaredValue(page, {
+          overflow: unknownPageOverflow(page.items.length),
         }),
-      ),
+      );
+    },
   },
   record_unknown: {
     admission: "sdk",

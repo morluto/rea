@@ -133,6 +133,7 @@ export const registerAnalysisViewCommands = (
           return inspectAnalysisView(document, undefined, {
             signal,
             resources,
+            agentBudgetSeed: cliPublicationInvocation().agentBudgetSeed,
             ...(bundlePath === undefined
               ? {}
               : { evidenceBundlePath: bundlePath }),

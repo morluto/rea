@@ -125,11 +125,14 @@ const failureForPrimary = (
     isParseLimit(cause, IL2CPP_BINARY_FORMAT) &&
     cause.failure.limit.name === ELF_VIRTUAL_POINTER_INDEX_LIMIT
   ) {
-    const selected = cause.failure.limit.maximum;
+    const { maximum: selected, required } = cause.failure.limit;
+    // The typed limit lets the shared refusal owner state the recovery.
     return parseLimitConstraint(OPERATION, "memory", cause, {
       retryable: false,
-      limit: il2cppNativeIndexLimit(selected),
-      remediationAction: `The ELF pointer index allowance is max_native_index_bytes = ${String(selected)} bytes. Pass a larger max_native_index_bytes (up to ${String(Number.MAX_SAFE_INTEGER)}) on the next ${OPERATION} call with the same binary_path; no restart is required. Host memory and the binary file allowance are independent. Repeating the unchanged request fails the same way.`,
+      limit: {
+        ...il2cppNativeIndexLimit(selected),
+        ...(typeof required === "number" ? { required_value: required } : {}),
+      },
     });
   }
   if (
@@ -690,7 +693,7 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
               : `Method addresses come from the binary's code-generation module methodPointers, matched by module name, method count and metadata token; ${input.generic_instances === true ? "" : "generic method instances (see generic_instances), "}adjustor thunks and invokers are not linked, no-body means an observed zero slot, and unknown means no module claimed the method or its slot has an unresolved relocation.`,
             ...(linked.binary?.format === "elf"
               ? [
-                  "ELF symbolic pointers use the selected file's defined symbols to derive link-image addresses; runtime symbol interposition, external definitions, TLS addresses and IFUNC results are not established.",
+                  "ELF symbolic pointers, including JUMP_SLOT bindings, use the selected file's defined symbols to derive link-image addresses; an undefined symbol with no value is taken to bind another loaded object, never this file; runtime symbol interposition, external definition addresses, TLS addresses and IFUNC results are not established.",
                 ]
               : []),
             ...(binaryPath !== undefined && input.generic_instances === true

@@ -1,4 +1,4 @@
-import { appendToMapList } from "./appendToMapList.js";
+import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { reconstructionUnknownHeads } from "./reconstructionUnknowns.js";
 import type { ReconstructionCoverageScope } from "./reconstructionCoverageScope.js";
 import type {
@@ -195,7 +195,7 @@ export const evaluateReconstructionClaims = (
 };
 
 interface VerifierIndexes {
-  readonly claimSurfaceIds: ReconstructionCoverageScope["claimSurfaceIds"];
+  readonly context: ReconstructionEvaluationContext;
   readonly contractsByClaim: ReadonlyMap<
     string,
     readonly ReconstructionVerifierContract[]
@@ -206,18 +206,6 @@ interface VerifierIndexes {
   >;
   readonly artifactDigests: ReadonlySet<string>;
   readonly ownerDigests: ReadonlySet<string>;
-  readonly surfaces: ReadonlyMap<
-    string,
-    ReconstructionCoverageData["surfaces"][number]
-  >;
-  readonly artifacts: ReadonlyMap<
-    string,
-    ReconstructionCoverageData["artifacts"][number]
-  >;
-  readonly ownersBySurface: ReadonlyMap<
-    string,
-    readonly ReconstructionCoverageData["owners"][number][]
-  >;
 }
 
 const createVerifierIndexes = (
@@ -226,14 +214,11 @@ const createVerifierIndexes = (
   const { coverage } = context;
   const contractsByClaim = new Map<string, ReconstructionVerifierContract[]>();
   for (const contract of coverage.verifier_contracts)
-    for (const claimId of new Set(contract.claim_ids)) {
-      const contracts = contractsByClaim.get(claimId) ?? [];
-      contracts.push(contract);
-      contractsByClaim.set(claimId, contracts);
-    }
+    for (const claimId of new Set(contract.claim_ids))
+      appendToMapList(contractsByClaim, claimId, contract);
 
   return {
-    claimSurfaceIds: context.scope.claimSurfaceIds,
+    context,
     contractsByClaim,
     latestResultsByVerifier: latestVerifierObservationsByVerifier(
       coverage.verifier_results,
@@ -246,9 +231,6 @@ const createVerifierIndexes = (
         ownership.disposition === "implemented" ? [ownership.owner_sha256] : [],
       ),
     ),
-    surfaces: context.surfaces,
-    artifacts: context.artifacts,
-    ownersBySurface: context.ownersBySurface,
   };
 };
 
@@ -344,25 +326,36 @@ const evaluateVerifierResult = (
     );
 };
 
+const artifactDigestsForSurfaces = (
+  context: ReconstructionEvaluationContext,
+  surfaceIds: Iterable<string>,
+): string[] => {
+  const digests: string[] = [];
+  for (const surfaceId of surfaceIds) {
+    const surface = context.surfaces.get(surfaceId);
+    if (surface === undefined) continue;
+    const artifact = context.artifacts.get(surface.artifact_id);
+    if (artifact !== undefined) digests.push(artifact.artifact_sha256);
+  }
+  return digests;
+};
+
 const verifierResultMatchesContract = (
   claim: ReconstructionCoverageData["claims"][number],
   contract: ReconstructionVerifierContract,
   result: ReconstructionCoverageData["verifier_results"][number],
   indexes: VerifierIndexes,
 ): boolean => {
+  const { context } = indexes;
   const requiredSurfaceIds = [
-    ...(indexes.claimSurfaceIds.get(claim.claim_id) ?? []),
+    ...(context.scope.claimSurfaceIds.get(claim.claim_id) ?? []),
   ];
-  const expectedArtifactDigests = requiredSurfaceIds.flatMap((surfaceId) => {
-    const surface = indexes.surfaces.get(surfaceId);
-    const artifact =
-      surface === undefined
-        ? undefined
-        : indexes.artifacts.get(surface.artifact_id);
-    return artifact === undefined ? [] : [artifact.artifact_sha256];
-  });
+  const expectedArtifactDigests = artifactDigestsForSurfaces(
+    context,
+    requiredSurfaceIds,
+  );
   const expectedOwnerDigests = requiredSurfaceIds.flatMap((surfaceId) =>
-    (indexes.ownersBySurface.get(surfaceId) ?? []).flatMap(({ ownership }) =>
+    (context.ownersBySurface.get(surfaceId) ?? []).flatMap(({ ownership }) =>
       ownership.disposition === "implemented" ? [ownership.owner_sha256] : [],
     ),
   );
@@ -440,23 +433,14 @@ export const evaluateReconstructionCoverageRisks = (
 export const evaluateReconstructionPackageProofs = (
   context: ReconstructionEvaluationContext,
 ): void => {
-  const requiredArtifactDigests = [...context.scope.surfaceIds].flatMap(
-    (surfaceId) => {
-      const surface = context.surfaces.get(surfaceId);
-      const artifact =
-        surface === undefined
-          ? undefined
-          : context.artifacts.get(surface.artifact_id);
-      return artifact === undefined ? [] : [artifact.artifact_sha256];
-    },
+  const requiredArtifactDigests = artifactDigestsForSurfaces(
+    context,
+    context.scope.surfaceIds,
   );
-  const proofsByKind = new Map<
-    string,
-    ReconstructionCoverageData["package_proofs"][number][]
-  >();
-  for (const proof of context.coverage.package_proofs) {
-    appendToMapList(proofsByKind, proof.kind, proof);
-  }
+  const proofsByKind = groupByNonNullKey(
+    context.coverage.package_proofs,
+    ({ kind }) => kind,
+  );
   for (const kind of context.boundary.required_package_proof_kinds) {
     const proofs = proofsByKind.get(kind) ?? [];
     const applicable = (

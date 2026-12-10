@@ -105,6 +105,15 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./pythonPycCommands.js"),
     "registerPythonPycCommands",
   ),
+  baml: cliRegistrar(() => import("./bamlCommands.js"), "registerBamlCommands"),
+  protobufDescriptors: cliRegistrar(
+    () => import("./protobufDescriptorCommands.js"),
+    "registerProtobufDescriptorCommands",
+  ),
+  managedFeatureInventory: cliRegistrar(
+    () => import("./managedFeatureInventoryCommands.js"),
+    "registerManagedFeatureInventoryCommands",
+  ),
   debPackage: cliRegistrar(
     () => import("./debPackageCommands.js"),
     "registerDebPackageCommands",
@@ -218,15 +227,23 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./browserScenarioCommands.js"),
     "registerBrowserScenarioCommands",
   ),
-  electron: plain(
+  electron: cliRegistrarWithEnvironment(
     () => import("./electronCommands.js"),
+    "registerElectronCommands",
+  ),
+  javaScriptApplication: plain(
+    () => import("./javascriptApplicationAnalysis.js"),
     (module, context) =>
-      module.registerElectronCommands(
+      module.registerJavaScriptApplicationCommand(
         context.cli,
         context.logger,
         context.environment,
-        { javascriptAnalysis: context.javascriptAnalysis },
+        context.javascriptAnalysis,
       ),
+  ),
+  javaScriptRuntimeReconciliation: cliRegistrar(
+    () => import("./electronCommands.js"),
+    "registerJavaScriptRuntimeReconciliationCommand",
   ),
   javaScriptRuntimeObservation: cliRegistrarWithEnvironment(
     () => import("./javascriptRuntimeCommands.js"),
@@ -332,6 +349,9 @@ const CLI_FAMILY_REGISTRATIONS: {
     "gpu",
     "rust",
     "pythonPyc",
+    "baml",
+    "protobufDescriptors",
+    "managedFeatureInventory",
     "debPackage",
     "nugetNupkg",
     "vsixPackage",
@@ -360,7 +380,11 @@ const CLI_FAMILY_REGISTRATIONS: {
     "advancedBrowser",
     "browserScenario",
   ],
-  electron: ["electron"],
+  electron: [
+    "electron",
+    "javaScriptApplication",
+    "javaScriptRuntimeReconciliation",
+  ],
   "javascript-runtime": ["javaScriptRuntimeObservation"],
   application: [
     "guidance",

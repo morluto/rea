@@ -343,10 +343,7 @@ const readColumns = (
  * projection. Only a selected key needs to be decoded.
  */
 type RowKeyFacts = {
-  readonly primaryKey: readonly {
-    readonly name: string;
-    readonly position: number;
-  }[];
+  readonly primaryKeyColumns: readonly string[];
   readonly rowidAlias: string | undefined;
 };
 
@@ -363,29 +360,8 @@ const asciiLower = (
   bytes: Uint8Array,
   encoding: DatabaseEncoding,
 ): string | undefined => {
-  if (encoding === "UTF-8") {
-    let text = "";
-    for (const byte of bytes) {
-      if (byte >= 0x80) return undefined;
-      text += String.fromCharCode(
-        byte >= 0x41 && byte <= 0x5a ? byte + 0x20 : byte,
-      );
-    }
-    return text;
-  }
-  if (bytes.length % 2 !== 0) return undefined;
-  const lowFirst = encoding === "UTF-16le";
-  let text = "";
-  for (let index = 0; index < bytes.length; index += 2) {
-    const unit = lowFirst
-      ? bytes[index]! | (bytes[index + 1]! << 8)
-      : (bytes[index]! << 8) | bytes[index + 1]!;
-    if (unit >= 0x80) return undefined;
-    text += String.fromCharCode(
-      unit >= 0x41 && unit <= 0x5a ? unit + 0x20 : unit,
-    );
-  }
-  return text;
+  const text = LENIENT_TEXT_DECODERS[encoding].decode(bytes);
+  return /\P{ASCII}/u.test(text) ? undefined : text.toLowerCase();
 };
 
 const readPrimaryKeyIndexName = (
@@ -446,7 +422,7 @@ const readRowKeyFacts = (
     );
   const withoutRowid = row !== undefined && row.wr !== 0 && row.wr !== 0n;
   const shadowed = new Set<string>();
-  const primaryKey: { name: string; position: number }[] = [];
+  const primaryKeyColumns: string[] = [];
   let declaredKey: Uint8Array | undefined;
   for (const raw of db
     .prepare(
@@ -472,10 +448,9 @@ const readRowKeyFacts = (
     const pk = Number(value.pk);
     if (pk <= 0) continue;
     if (withoutRowid) {
-      primaryKey.push({
-        name: decodeSchemaText(value.name, encoding, "primary key column"),
-        position: pk,
-      });
+      primaryKeyColumns.push(
+        decodeSchemaText(value.name, encoding, "primary key column"),
+      );
     } else if (pk === 1) {
       declaredKey = value.name;
     }
@@ -484,12 +459,7 @@ const readRowKeyFacts = (
     ? undefined
     : (ROWID_ALIASES.find((spelling) => !shadowed.has(spelling)) ??
       readDeclaredRowidAlias(db, name, declaredKey, encoding));
-  return {
-    primaryKey: primaryKey.sort(
-      (left, right) => left.position - right.position,
-    ),
-    rowidAlias,
-  };
+  return { primaryKeyColumns, rowidAlias };
 };
 
 const readSchema = (
@@ -565,12 +535,15 @@ const readSchema = (
         unresolvedVirtualTables.push({ name: virtualName, prefix });
     }
   }
-  // A trigger stores its target as written in CREATE TRIGGER, which SQLite
-  // resolves by ASCII case folding; report the stored table or view name.
+  // SQLite resolves index and trigger owners by ASCII case folding; report
+  // the stored table or view name.
   // A selected-table scan returns only the selected table's dependents, and
   // other scopes fold stored names once, only when a spelling differs.
   let foldedNames: Map<string, string> | undefined;
-  const triggerTable = (written: string, writtenBytes: Uint8Array): string => {
+  const dependentTable = (
+    written: string,
+    writtenBytes: Uint8Array,
+  ): string => {
     if (selectedName !== undefined) return selectedName;
     foldedNames ??= new Map(
       [...metadata.values()].flatMap((listed) => {
@@ -759,7 +732,7 @@ const readSchema = (
     } else if (value.type === "index") {
       const index = {
         name: value.name,
-        table: value.tbl_name,
+        table: dependentTable(value.tbl_name, parsed.tbl_name),
         ...(scope === "inventory" ? {} : { sql: value.sql }),
         root_page: value.rootpage,
       };
@@ -775,7 +748,7 @@ const readSchema = (
     } else {
       const trigger = {
         name: value.name,
-        table: triggerTable(value.tbl_name, parsed.tbl_name),
+        table: dependentTable(value.tbl_name, parsed.tbl_name),
         ...(scope === "inventory" ? {} : { sql: value.sql }),
       };
       budget.retain(trigger);
@@ -971,8 +944,8 @@ const readRowOrder = (
       ? { order: "unspecified", clause: "" }
       : { order: "rowid", clause: ` ORDER BY ${quoteIdentifier(alias)}` };
   }
-  const key = facts.primaryKey;
-  if (key.length === 0) return { order: "unspecified", clause: "" };
+  if (facts.primaryKeyColumns.length === 0)
+    return { order: "unspecified", clause: "" };
   const primaryKey = readPrimaryKeyIndexName(db, table.name);
   if (primaryKey === undefined) return { order: "unspecified", clause: "" };
   // A WITHOUT ROWID key may repeat a column at different collations or
@@ -980,10 +953,7 @@ const readRowOrder = (
   // valid — so the terms must follow the index's own sequence. Keying these
   // by column name would collapse the repetition and advertise an order the
   // actual key does not establish.
-  const ordered = new Map<
-    string,
-    { readonly desc: boolean; readonly coll: string }
-  >();
+  const missingColumns = new Set(facts.primaryKeyColumns);
   const terms: string[] = [];
   for (const raw of db
     .prepare(
@@ -996,7 +966,7 @@ const readRowOrder = (
       desc: desc === 1n || desc === 1,
       coll: decodeSchemaText(coll, encoding, "collation"),
     };
-    ordered.set(column, detail);
+    missingColumns.delete(column);
     // The declared collation keeps NOCASE/RTRIM keys in index order; spelling
     // it explicitly also prevents a caller column's own collation from
     // re-sorting.
@@ -1004,8 +974,7 @@ const readRowOrder = (
       `${quoteIdentifier(column)} COLLATE ${quoteIdentifier(detail.coll)}${detail.desc ? " DESC" : ""}`,
     );
   }
-  for (const column of key)
-    if (!ordered.has(column.name)) return { order: "unspecified", clause: "" };
+  if (missingColumns.size > 0) return { order: "unspecified", clause: "" };
   return { order: "primary_key", clause: ` ORDER BY ${terms.join(", ")}` };
 };
 

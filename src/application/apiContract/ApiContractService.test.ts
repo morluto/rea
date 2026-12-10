@@ -18,6 +18,7 @@ import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import { projectAnalysisView } from "../../domain/analysisView/analysisView.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../domain/analysisView/analysisViewErrors.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { inspectApiContractEvidence } from "./ApiContractService.js";
 import * as readOwner from "./ApiContractRead.js";
@@ -33,6 +34,76 @@ const inputFile = async (bytes: Uint8Array | string) => {
   await writeFile(path, bytes);
   return { root, path };
 };
+
+it("fits filtered OpenAPI operations to the page budget and resumes at the first omitted row", async () => {
+  const paths = Object.fromEntries(
+    Array.from({ length: 3200 }, (_, index) => [
+      `/v1/regions/region-00/catalogs/catalog-00/collections/${index}/inventory/status`,
+      {
+        get: { operationId: `getInventoryStatus${index}` },
+        ...(index % 10 === 0 ? { post: {} } : {}),
+      },
+    ]),
+  );
+  const { path } = await inputFile(
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Generated inventory API", version: "1" },
+      paths,
+    }),
+  );
+  const resources = new ArtifactResourceScope();
+  try {
+    const imported = await inspectApiContractEvidence({ path }, resources);
+    if (!imported.ok) throw imported.error;
+    const evidence = imported.value;
+    const report = apiContractSchema.parse(evidence.normalized_result);
+    const expected = report.operations.filter((row) => row.method === "GET");
+    const parent = {
+      evidenceId: evidence.evidence_id,
+      operation: evidence.operation,
+      predicateType: evidence.predicate_type,
+      normalizedResult: evidence.normalized_result,
+      subject: evidence.subject,
+      limitations: evidence.limitations,
+    };
+    const page = (offset: number) => {
+      const result = projectAnalysisView(parent, {
+        kind: "api-contract",
+        collection: "operations",
+        methods: ["GET"],
+        fields: ["path"],
+        offset,
+        limit: expected.length,
+      });
+      if (!result.ok) throw result.error;
+      if (result.value.kind !== "api-contract")
+        throw new Error("Expected an OpenAPI page");
+      expect(
+        Buffer.byteLength(JSON.stringify(result.value)),
+      ).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+      return result.value;
+    };
+    const first = page(0);
+    const nextOffset = first.coverage.next_offset;
+    expect(first.coverage.total).toBe(expected.length);
+    if (nextOffset === null) throw new Error("Expected a continuation offset");
+    expect(nextOffset).toBe(first.items.length);
+    const second = page(nextOffset);
+    expect(second.coverage).toMatchObject({
+      total: expected.length,
+      exhausted: true,
+      next_offset: null,
+    });
+    expect([...first.items, ...second.items]).toEqual(
+      expected.map(
+        ({ method: _method, declared_id: _declaredId, ...row }) => row,
+      ),
+    );
+  } finally {
+    await resources.close();
+  }
+});
 
 it("binds the published source bytes to complete Evidence independently of reply selection", async () => {
   const bytes = await readFile(fixture);

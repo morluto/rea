@@ -41,7 +41,7 @@ it("recovers a missing retained closure by importing the originating bundle", as
       await call("find_changed_behavior", request),
     ).error;
     expect(missing).toMatchObject({
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       retryable: false,
       details: {
         reason: "missing",

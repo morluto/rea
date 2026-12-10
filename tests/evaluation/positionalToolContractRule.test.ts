@@ -74,6 +74,35 @@ tester.run("no-positional-tool-contract", rule, {
 const sourcePath = (name: string) =>
   fileURLToPath(new URL(`./catalog-rule-fixture/${name}`, import.meta.url));
 
+/** Catalog sources the rule cannot read statically, with the refusal each one gets. */
+const UNSUPPORTED_COMPOSITIONS = [
+  [
+    "export const TOOL_CONTRACTS = buildCatalog();",
+    "Expected exported tool catalog array",
+  ],
+  [
+    "export const TOOL_CONTRACTS = Object.values(groups).flat();",
+    "Expected static catalog groups",
+  ],
+  [
+    "const groups = buildGroups(); export const TOOL_CONTRACTS = Object.values(groups).flat();",
+    "Expected static catalog groups",
+  ],
+  [
+    "const groups = { get X() { return []; } }; export const TOOL_CONTRACTS = Object.values(groups).flat();",
+    "Unsupported catalog group member",
+  ],
+  ["export const OTHER = [];", "Expected exported tool catalog array"],
+  [
+    "const alias = alias; export const TOOL_CONTRACTS = [...alias];",
+    "Cyclic local catalog composition",
+  ],
+  [
+    "export const TOOL_CONTRACTS = [...unresolved];",
+    "Unresolved local catalog spread",
+  ],
+] as const;
+
 describe("canonical catalog source composition", () => {
   it("discovers newly composed exports and nested groups without evaluating modules", () => {
     const sources = new Map([
@@ -194,20 +223,15 @@ describe("canonical catalog source composition", () => {
         sourcePath("toolContracts.ts"),
         () => "export const TOOL_CONTRACTS = [",
       ),
-    ).toThrow();
+    ).toThrow(expect.objectContaining({ code: "BABEL_PARSER_SYNTAX_ERROR" }));
   });
 
-  it.each([
-    "export const TOOL_CONTRACTS = buildCatalog();",
-    "export const TOOL_CONTRACTS = Object.values(groups).flat();",
-    "const groups = buildGroups(); export const TOOL_CONTRACTS = Object.values(groups).flat();",
-    "const groups = { get X() { return []; } }; export const TOOL_CONTRACTS = Object.values(groups).flat();",
-    "export const OTHER = [];",
-    "const alias = alias; export const TOOL_CONTRACTS = [...alias];",
-    "export const TOOL_CONTRACTS = [...unresolved];",
-  ])("refuses unsupported or missing canonical composition: %s", (source) => {
-    expect(() =>
-      collectToolCatalogSources(sourcePath("toolContracts.ts"), () => source),
-    ).toThrow();
-  });
+  it.each(UNSUPPORTED_COMPOSITIONS)(
+    "refuses unsupported or missing canonical composition: %s",
+    (source, failure) => {
+      expect(() =>
+        collectToolCatalogSources(sourcePath("toolContracts.ts"), () => source),
+      ).toThrow(failure);
+    },
+  );
 });

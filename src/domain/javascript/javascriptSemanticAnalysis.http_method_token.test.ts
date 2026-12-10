@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
+import { requestsFor } from "./javascriptSemanticAnalysis.fixture.js";
 
 /**
  * `http`/`https` validate `options.method` with `checkIsHttpToken` before the request exists, so a
@@ -17,11 +17,6 @@ import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
  * | `https.request(null, {method: "BAD METHOD"})` | request constructed — default options kept |
  * | `{get x() { this.method = "GET"; }, method: "BAD METHOD"}` | request constructed |
  */
-const requestsFor = (body: string) =>
-  analyzeJavaScriptSemantics(
-    `import http from "node:http";\nimport https from "node:https";\nfunction f() { ${body}; }`,
-  ).requestOperations;
-
 it.each([
   [`http.request({ method: "BAD METHOD" })`],
   [`http.request({ method: "BAD METHOD" }, {})`],

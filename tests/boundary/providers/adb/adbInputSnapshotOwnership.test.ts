@@ -398,6 +398,7 @@ test.each([
     const pulledBytes = Buffer.from("device bytes");
     let closeAttempts = 0;
     adbDouble.device.mockImplementation(async (args) => {
+      if (args[2] === "shell" && args[3] === "test") return { exitCode: 1 };
       if (args[2] === "pull") {
         await actualFs.writeFile(args[4]!, pulledBytes);
       }
@@ -497,6 +498,7 @@ test.each([false, true])(
       return { stdout: "", stderr: "", stdoutBytes: 0, stderrBytes: 0 };
     });
     adbDouble.device.mockImplementation(async (args) => {
+      if (args[2] === "shell" && args[3] === "test") return { exitCode: 1 };
       if (args.includes("path"))
         return {
           stdout: Buffer.from(
@@ -589,6 +591,7 @@ test("resolves package-directory cleanup on the originating pull error", async (
   const packageDirectory = join(outputDirectory, "com.example.app");
   let removeAttempts = 0;
   adbDouble.device.mockImplementation(async (args) => {
+    if (args[2] === "shell" && args[3] === "test") return { exitCode: 1 };
     if (args.includes("path"))
       return {
         stdout: Buffer.from("package:/data/app/com.example.app/base.apk\n"),
@@ -874,6 +877,7 @@ test("stops package pulls when a split pull leaves incomplete command cleanup", 
   } as unknown as ProviderProcessSupervisor;
 
   adbDouble.device.mockImplementation(async (args) => {
+    if (args[2] === "shell" && args[3] === "test") return { exitCode: 1 };
     if (args[2] === "shell" && args[3] === "pm" && args[4] === "path") {
       return {
         stdout: Buffer.from(

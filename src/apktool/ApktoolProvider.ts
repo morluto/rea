@@ -41,7 +41,7 @@ import {
   producerOutputBytesLimit,
   resolveProducerOutputBytes,
 } from "../config/producerOutputBytes.js";
-import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
+import { observedExecutionEvidence } from "../domain/analysisObservation.js";
 import {
   apktoolDecodeOutputLimit,
   apktoolStringTablesRequested,
@@ -254,10 +254,21 @@ const apktoolCommandFailure = (
     },
     runtimeExhaustion: ({ area }) => ({
       limits: null,
-      recovery: {
-        retryable: false,
-        remediationAction: `${externalJvmExhaustionRecovery(area, APKTOOL_JVM)} Repeating the unchanged request is expected to fail the same way.`,
-      },
+      // Native threads are host capacity that frees when other work ends, as
+      // in the shared default; every other area is the JVM's own setting.
+      recovery:
+        area === "native-thread"
+          ? {
+              retryable: true,
+              remediationAction: externalJvmExhaustionRecovery(
+                area,
+                APKTOOL_JVM,
+              ),
+            }
+          : {
+              retryable: false,
+              remediationAction: `${externalJvmExhaustionRecovery(area, APKTOOL_JVM)} Repeating the unchanged request is expected to fail the same way.`,
+            },
     }),
     dialect: (exit, details, unclassified) => {
       // A physical launcher/capture failure does not establish target refusal.
@@ -595,6 +606,7 @@ export class ApktoolProvider {
     const owner = { kind: "lease" as const, resource: root, lease };
     this.#artifacts.retain(owner);
     let result: Result<AnalysisExecution, AnalysisError>;
+    const retainObservation = observedExecutionEvidence(operation, input);
     let completedDecode: DecodeFacts | undefined;
     let stoppedAt = "metadata";
     const limitations: string[] = [
@@ -803,14 +815,7 @@ export class ApktoolProvider {
             limitations,
           },
         );
-        retained.retainPartialObservation(
-          createAnalysisExecutionEvidence(
-            operation,
-            input,
-            partialExecution,
-            "observed",
-          ),
-        );
+        retained.retainPartialObservation(retainObservation(partialExecution));
       }
       if (
         resources.snapshot !== undefined &&
@@ -839,13 +844,7 @@ export class ApktoolProvider {
             );
         },
         cleanupLeases: [lease],
-        partial: (execution) =>
-          createAnalysisExecutionEvidence(
-            operation,
-            input,
-            execution,
-            "observed",
-          ),
+        partial: retainObservation,
       }),
     );
   }

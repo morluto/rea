@@ -3,9 +3,11 @@ import { setImmediate } from "node:timers/promises";
 import type { z } from "zod";
 import type { compareSourceToBundleRequestSchema } from "../../contracts/javascript/applicationWorkflowInputContracts.js";
 import {
-  historicalSourceGraphSchema,
+  historicalSourceGraphCommitmentHolds,
+  historicalSourceGraphStructureSchema,
   type HistoricalSourceGraph,
 } from "../../domain/referenceSourceGraph.js";
+import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import { cancelledBy, isAborted } from "../../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -51,7 +53,11 @@ export const resolveSourceToBundleReference = async (
       "Insufficient heap headroom to authenticate the historical source graph",
   });
   if (!headroom.ok) return headroom;
-  const parsed = historicalSourceGraphSchema.safeParse(read.value.data);
+  const parsed = historicalSourceGraphStructureSchema.safeParse(
+    read.value.data,
+  );
+  const commitmentHolds =
+    parsed.success && historicalSourceGraphCommitmentHolds(parsed.data);
   // Dispatch aborts queued while synchronous validation and commitment hashing ran.
   await setImmediate();
   if (isAborted(signal))
@@ -66,6 +72,19 @@ export const resolveSourceToBundleReference = async (
         })),
         { reference: read.value.data },
         { cause: parsed.error },
+      ),
+    );
+  // A well-formed graph whose entries disagree with its root commitment is
+  // an integrity failure of the selected file, like a snapshot whose
+  // binding does not match, not a request error.
+  if (!commitmentHolds)
+    return err(
+      new EvidenceIntegrityError(
+        `Historical source graph ${read.value.path} does not match its root_sha256 commitment.`,
+        {
+          userMessage:
+            "The selected historical source graph's entries do not match its root_sha256 commitment.",
+        },
       ),
     );
   return ok({

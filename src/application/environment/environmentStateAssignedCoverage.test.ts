@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { servedFrom } from "../../../tests/fixtures/environmentStateServing.js";
-
-const uuid = (n: number): string =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+import { numberedUuid as uuid } from "../../../tests/fixtures/environmentStateWrites.js";
 
 /** Two held books and a create whose `mixed` joins the generated id and the sent slug; the held books put `heldPrefix` before theirs. */
 const slugBooks = (heldPrefix = "") => {

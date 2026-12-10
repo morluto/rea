@@ -1,8 +1,9 @@
+import { textBytes } from "../../support/mcp/toolResult.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { byteEntropySchema } from "../../../src/domain/native/byteEntropy.js";
 import { byteEntropySummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
@@ -17,7 +18,7 @@ import { inspectionTestProvider } from "../../fixtures/binaryDiagnostics/inspect
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const contract = toolContract("analyze_javascript_application");
 
@@ -41,19 +42,16 @@ const connect = async (
         },
     binaryLayout === undefined ? {} : { binaryLayout },
   );
-  const client = new Client(
-    { name: "analysis-summary-detail", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const resources: Array<{ close(): Promise<void> }> = [];
   onTestFinished(async () => {
-    await client.close();
-    await server.close();
+    for (const resource of resources) await resource.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "analysis-summary-detail", version: "1" },
+    resources,
+  );
   return client;
 };
 
@@ -70,11 +68,18 @@ const application = async () => {
   return { input_path: root, format: "directory" };
 };
 
-const textBytes = (content: unknown): number => {
-  const [first] = Array.isArray(content) ? content : [];
-  if (first?.type !== "text") throw new Error("Missing MCP text result");
-  return Buffer.byteLength(String(first.text));
-};
+const readRetainedView = (
+  client: Client,
+  evidenceId: string | undefined,
+  view: Record<string, unknown>,
+) =>
+  client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: { kind: "retained-evidence", evidence_id: evidenceId },
+      view,
+    },
+  });
 
 it("returns the summary of complete Evidence retained for later views", async () => {
   const client = await connect(true);
@@ -108,15 +113,11 @@ it("returns the summary of complete Evidence retained for later views", async ()
   });
   expect(textBytes(summary.content)).toBeLessThan(textBytes(complete.content));
 
-  const modules = await client.callTool({
-    name: "inspect_analysis_view",
-    arguments: {
-      source: {
-        kind: "retained-evidence",
-        evidence_id: completeEvidence.evidence_id,
-      },
-      view: { kind: "page", collection: "modules", offset: 0, limit: 8 },
-    },
+  const modules = await readRetainedView(client, completeEvidence.evidence_id, {
+    kind: "page",
+    collection: "modules",
+    offset: 0,
+    limit: 8,
   });
   expect(modules.isError).not.toBe(true);
   expect(modules.structuredContent).toMatchObject({
@@ -170,12 +171,11 @@ it("returns the summary of retained binary layout Evidence", async () => {
     },
   });
   const [parentId] = evidence.evidence_links;
-  const sections = await client.callTool({
-    name: "inspect_analysis_view",
-    arguments: {
-      source: { kind: "retained-evidence", evidence_id: parentId },
-      view: { kind: "page", collection: "sections", offset: 0, limit: 8 },
-    },
+  const sections = await readRetainedView(client, parentId, {
+    kind: "page",
+    collection: "sections",
+    offset: 0,
+    limit: 8,
   });
   expect(sections.isError).not.toBe(true);
   expect(sections.structuredContent).toMatchObject({
@@ -251,15 +251,8 @@ cliTest(
         top_runs: [{ offset: 7, length: 32769, classification: "low" }],
       },
     });
-    const retained = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: {
-        source: {
-          kind: "retained-evidence",
-          evidence_id: view.parent_evidence_id,
-        },
-        view: { kind: "summary" },
-      },
+    const retained = await readRetainedView(client, view.parent_evidence_id, {
+      kind: "summary",
     });
     expect(retained.isError).not.toBe(true);
     expect(parseEvidence(retained.structuredContent).normalized_result).toEqual(
@@ -268,20 +261,11 @@ cliTest(
     expect(textBytes(summary.content)).toBeLessThan(
       textBytes(complete.content),
     );
-    const blocks = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: {
-        source: {
-          kind: "retained-evidence",
-          evidence_id: view.parent_evidence_id,
-        },
-        view: {
-          kind: "byte-entropy",
-          collection: "blocks",
-          offset: 127,
-          limit: 4,
-        },
-      },
+    const blocks = await readRetainedView(client, view.parent_evidence_id, {
+      kind: "byte-entropy",
+      collection: "blocks",
+      offset: 127,
+      limit: 4,
     });
     expect(blocks.isError).not.toBe(true);
     const completeReport = byteEntropySchema.parse(evidence.normalized_result);
@@ -296,15 +280,11 @@ cliTest(
     });
     expect(
       (
-        await client.callTool({
-          name: "inspect_analysis_view",
-          arguments: {
-            source: {
-              kind: "retained-evidence",
-              evidence_id: view.parent_evidence_id,
-            },
-            view: { kind: "page", collection: "sections", offset: 0, limit: 1 },
-          },
+        await readRetainedView(client, view.parent_evidence_id, {
+          kind: "page",
+          collection: "sections",
+          offset: 0,
+          limit: 1,
         })
       ).isError,
     ).toBe(true);

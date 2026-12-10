@@ -35,16 +35,15 @@ const controls = vi.hoisted(() => ({
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const { withObservedOpens } =
+    await import("../../fixtures/descriptorCloseFailure.js");
   return {
-    ...actual,
+    ...withObservedOpens(actual, {
+      opened: (path, handle) => controls.file?.(handle, String(path)),
+    }),
     realpath: async (...args: Parameters<typeof actual.realpath>) => {
       await controls.realpath?.(String(args[0]));
       return actual.realpath(...args);
-    },
-    open: async (...args: Parameters<typeof actual.open>) => {
-      const handle = await actual.open(...args);
-      controls.file?.(handle, String(args[0]));
-      return handle;
     },
   };
 });
@@ -155,7 +154,12 @@ it.each(
       expect(result.error.cleanupIncomplete).toBe(true);
       expect(result.error.cleanupResources).toEqual([path]);
       expect(resources.hasPending).toBe(true);
-      await expect(resources.retryCleanup()).rejects.toThrow();
+      await expect(resources.retryCleanup()).rejects.toMatchObject({
+        cleanup: {
+          reason: "controlled profile close failure",
+          resources: [path],
+        },
+      });
       expect(closes).toBe(2);
       let extraOpens = 0;
       controls.file = () => {

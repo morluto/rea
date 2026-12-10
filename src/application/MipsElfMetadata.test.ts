@@ -65,6 +65,39 @@ const source = (
   return bytes;
 };
 
+const readBufferMetadata = async (
+  bytes: Buffer,
+  byteOrder: "little" | "big",
+  type: number,
+) => {
+  const reads: number[] = [];
+  const handle = {
+    stat: async () => ({ size: bytes.length }),
+    read: async (
+      target: Buffer,
+      at: number,
+      length: number,
+      offset: number,
+    ) => {
+      reads.push(offset);
+      return {
+        bytesRead: bytes.copy(target, at, offset, offset + length),
+      };
+    },
+  } as unknown as FileHandle;
+  const result = await readMipsElfMetadata(
+    handle,
+    {
+      elfClass: 32,
+      byteOrder,
+      type,
+      flags: 0x70001001,
+    },
+    () => {},
+  );
+  return { result, reads };
+};
+
 for (const little of [false, true])
   for (const kind of ["abi", "attributes"] as const)
     it.each(["plain", "compressed", "flagged-plain"] as const)(
@@ -72,30 +105,10 @@ for (const little of [false, true])
       async (storage) => {
         const bytes = source(kind, storage, little);
         const original = Buffer.from(bytes);
-        const reads: number[] = [];
-        const handle = {
-          stat: async () => ({ size: bytes.length }),
-          read: async (
-            target: Buffer,
-            at: number,
-            length: number,
-            offset: number,
-          ) => {
-            reads.push(offset);
-            return {
-              bytesRead: bytes.copy(target, at, offset, offset + length),
-            };
-          },
-        } as unknown as FileHandle;
-        const result = await readMipsElfMetadata(
-          handle,
-          {
-            elfClass: 32,
-            byteOrder: little ? "little" : "big",
-            type: 2,
-            flags: 0x70001001,
-          },
-          () => {},
+        const { result, reads } = await readBufferMetadata(
+          bytes,
+          little ? "little" : "big",
+          2,
         );
         if (storage === "plain") {
           expect(result).toMatchObject({
@@ -156,29 +169,7 @@ it.each([false, true])(
       bytes.writeUInt32LE(tag, 256 + index * 8);
       bytes.writeUInt32LE(value, 260 + index * 8);
     }
-    const reads: number[] = [];
-    const handle = {
-      stat: async () => ({ size: bytes.length }),
-      read: async (
-        target: Buffer,
-        at: number,
-        length: number,
-        offset: number,
-      ) => {
-        reads.push(offset);
-        return { bytesRead: bytes.copy(target, at, offset, offset + length) };
-      },
-    } as unknown as FileHandle;
-    const result = await readMipsElfMetadata(
-      handle,
-      {
-        elfClass: 32,
-        byteOrder: "little",
-        type: 3,
-        flags: 0x70001001,
-      },
-      () => {},
-    );
+    const { result, reads } = await readBufferMetadata(bytes, "little", 3);
     expect(result).toMatchObject({
       ok: true,
       value: {

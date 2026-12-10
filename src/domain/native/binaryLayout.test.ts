@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { binaryLayoutFixture } from "../../../tests/fixtures/binaryDiagnostics/layout.js";
 import {
   binaryLayoutPayloadSchema,
   binaryLayoutSchema,
@@ -9,8 +10,7 @@ import {
 import { freezeJsonSnapshot } from "../immutableJson.js";
 
 const report = () => ({
-  artifact: { path: "/fixture.elf", sha256: "a".repeat(64), bytes: 128 },
-  format: "elf",
+  ...binaryLayoutFixture("/fixture.elf"),
   architecture: { machine: "EM_X86_64", bits: 64, byte_order: "little" },
   image_type: "ET_EXEC",
   entry_point: {
@@ -18,7 +18,6 @@ const report = () => ({
     meaning: "linked-virtual-address",
     execution_status: "unknown",
   },
-  runtime_load_base: null,
   sections: [
     {
       index: 0,
@@ -42,27 +41,6 @@ const report = () => ({
       file_backing: "none",
     },
   ],
-  segments: [],
-  symbols: [],
-  relocations: [],
-  packed_relative_relocations: [],
-  relocation_inventory_completeness: "unknown",
-  linkage: {
-    needed_libraries: [],
-    interpreters: [],
-    got: [],
-    plt: [],
-    convenience_maps_completeness: "unknown",
-    runtime_library_paths: null,
-  },
-  mitigations: {
-    evidence_kind: "inferred",
-    position_independent: false,
-    nx_indicator: null,
-    executable_stack_indicator: false,
-    stack_canary_indicator: false,
-    relro: null,
-  },
   diagnostics: { stdout: "", stderr: "", truncated: false },
   limitations: [],
 });

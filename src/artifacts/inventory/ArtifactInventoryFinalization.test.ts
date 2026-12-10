@@ -70,7 +70,7 @@ it.each(["carrier change", "cancellation"] as const)(
         details: {
           secondary_failures: [
             {
-              code: "partial",
+              code: "resource_constraint",
               details: {
                 reader_limit: { effective_value: 11, required_value: 12 },
               },

@@ -24,6 +24,8 @@ const responseSchema = z.discriminatedUnion("ok", [
         candidates: z.array(z.string().min(1)).min(2).exactOptional(),
         /** The measured value a per-call control must admit, for a bounded refusal only. */
         required_value: z.int().positive().exactOptional(),
+        /** The failing request parameter name, when one code covers multiple fields. */
+        field: z.string().min(1).exactOptional(),
       })
       .strict(),
   }),
@@ -41,6 +43,8 @@ export class GhidraRemoteError extends Error {
     readonly candidates?: readonly string[],
     /** The measured value a per-call control must admit. */
     readonly requiredValue?: number,
+    /** The failing request parameter name, when one code covers multiple fields. */
+    readonly field?: string,
   ) {
     super(message);
     this.name = "GhidraRemoteError";
@@ -56,6 +60,7 @@ export const ghidraRemoteError = (
     error.message,
     error.candidates,
     error.required_value,
+    error.field,
   );
 
 /** Parse one complete Java-bridge response without accepting extra fields. */

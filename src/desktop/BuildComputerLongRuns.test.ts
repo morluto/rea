@@ -12,6 +12,11 @@ const response = (value: unknown) => ({
   timed_out: false,
   truncated: false,
 });
+/** The one retained job directory a failed stop leaves on the computer. */
+const RETAINED_JOB = expect.stringMatching(
+  /^\.rea-build\/jobs\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u,
+);
+
 const options = (signal: AbortSignal) => ({
   work: ".rea-build",
   stdout: ".rea-build/output.json",
@@ -96,7 +101,7 @@ it("retains an interrupted command until a later stop confirms it ended", async 
   if (!(failure instanceof ProviderCleanupError))
     throw new Error("expected retained cleanup");
   expect(failure.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
-  expect(owner.cleanupResources).toHaveLength(1);
+  expect(owner.cleanupResources).toEqual([RETAINED_JOB]);
   expect(await owner.release()).toMatchObject({ verified: true });
   expect(failure.diagnostics).toMatchObject({
     completed_command: { stdout_bytes: 12, exit_code: 130 },
@@ -173,7 +178,7 @@ it("returns a timeout while retaining a command that is still stopping", async (
   expect(failure.cleanupPrimary?.userMessage).toContain(
     "exceeded its time budget",
   );
-  expect(owner.cleanupResources).toHaveLength(1);
+  expect(owner.cleanupResources).toEqual([RETAINED_JOB]);
   expect(await owner.release()).toMatchObject({ verified: true });
 });
 
@@ -203,7 +208,7 @@ it("enforces its deadline even if the supervisor never publishes a timeout", asy
     "exceeded its time budget",
   );
   expect(commands).toEqual(["run-begin", "run-cancel"]);
-  expect(owner.cleanupResources).toHaveLength(1);
+  expect(owner.cleanupResources).toEqual([RETAINED_JOB]);
 });
 
 it("claims a not-yet-started job when cancellation interrupts its start", async () => {
@@ -252,7 +257,7 @@ it("retains a job whose cancellation cannot confirm ownership", async () => {
     ),
   ).rejects.toBeInstanceOf(ProviderCleanupError);
   expect(await owner.release()).toMatchObject({ verified: false });
-  expect(owner.cleanupResources).toHaveLength(1);
+  expect(owner.cleanupResources).toEqual([RETAINED_JOB]);
 });
 
 it("preserves a completed command's receipt if the supervisor reports a later failure", async () => {
@@ -320,7 +325,7 @@ it("retains an unsettled finished command until computer teardown clears it", as
     completed_command: { stdout_bytes: 4, exit_code: 0, timed_out: true },
   });
   expect(await owner.release()).toMatchObject({ verified: false });
-  expect(owner.cleanupResources).toHaveLength(1);
+  expect(owner.cleanupResources).toEqual([RETAINED_JOB]);
   expect(failure.cleanupIncomplete).toBe(true);
   owner.resolveAfterVerifiedComputerTeardown();
   expect(owner.cleanupResources).toEqual([]);
@@ -379,7 +384,7 @@ it.each([
     };
     expect(failure.diagnostics).toMatchObject(expected);
     expect(failure.cleanupPrimary?.diagnostics).toMatchObject(expected);
-    expect(owner.cleanupResources).toHaveLength(1);
+    expect(owner.cleanupResources).toEqual([RETAINED_JOB]);
     owner.resolveAfterVerifiedComputerTeardown();
     expect(failure.cleanupIncomplete).toBe(false);
     expect(failure.diagnostics).toMatchObject(expected);

@@ -43,7 +43,6 @@ export const writeCliJsonLines = async (
   destination: Writable,
 ): Promise<AnalysisErrorProjection | undefined> => {
   const { source, selected, operationFailure } = options;
-  let error: AnalysisErrorProjection | undefined;
   const meta = {
     command: options.command,
     duration: options.duration,
@@ -53,76 +52,68 @@ export const writeCliJsonLines = async (
   };
   const envelope = (data: unknown) =>
     options.fullOutput ? { ok: true, data, meta } : data;
-  let failureRecord =
-    operationFailure === undefined
-      ? undefined
-      : jsonLinesErrorRecord(
-          options.fullOutput
-            ? { ok: false, error: operationFailure, meta }
-            : operationFailure,
-        );
-  const plan =
-    failureRecord === undefined
-      ? prepareJsonLines(envelope(selected), {
-          command: options.command,
-          source: envelope(source),
-          ...(options.filterOutput === undefined
-            ? {}
-            : { filter: options.filterOutput }),
-          ...(options.filterPaths === undefined
-            ? {}
-            : { filterPaths: options.filterPaths }),
-          fullOutput: options.fullOutput,
-        })
-      : undefined;
-  if (plan?.ok === false) {
-    error = projectAnalysisError(retainCliPublicationOnError(plan.error));
-    failureRecord = jsonLinesErrorRecord(
-      options.fullOutput ? { ok: false, error, meta } : error,
+  const writeFailure = (error: unknown) =>
+    writeJsonOutput(
+      jsonLinesErrorRecord(
+        options.fullOutput ? { ok: false, error, meta } : error,
+      ),
+      destination,
+      "jsonl",
     );
+  if (operationFailure !== undefined) {
+    await writeFailure(operationFailure);
+    return undefined;
   }
-  if (failureRecord !== undefined) {
-    await writeJsonOutput(failureRecord, destination, "jsonl");
-  } else if (plan?.ok === true) {
-    if (options.tokenCount) {
-      let count = 0;
-      for (const record of jsonLinesRecords(plan.value)) {
-        let characters = 0;
-        for (const part of jsonLineParts(record)) characters += part.length;
-        if (characters > constants.MAX_STRING_LENGTH) {
-          error = projectAnalysisError(
-            retainCliPublicationOnError(
-              new AnalysisResourceConstraintError(
-                options.command,
-                "memory",
-                "A JSON Lines record exceeds the token estimator's runtime string limit.",
-                {
-                  formatted_characters: characters,
-                  max_string_characters: constants.MAX_STRING_LENGTH,
-                },
-                {
-                  remediationAction:
-                    "Remove --token-count to stream the records, or select smaller fields with --filter-output.",
-                },
-              ),
-            ),
-          );
-          break;
-        }
-        // Newlines split tokenx segments, so summing complete lines is
-        // identical to estimating the emitted stream, with one-line memory.
-        count += estimateTokenCount([...jsonLineParts(record)].join(""));
-      }
-      if (error !== undefined)
-        await writeJsonOutput(
-          jsonLinesErrorRecord(
-            options.fullOutput ? { ok: false, error, meta } : error,
+  const plan = prepareJsonLines(envelope(selected), {
+    command: options.command,
+    source: envelope(source),
+    ...(options.filterOutput === undefined
+      ? {}
+      : { filter: options.filterOutput }),
+    ...(options.filterPaths === undefined
+      ? {}
+      : { filterPaths: options.filterPaths }),
+    fullOutput: options.fullOutput,
+  });
+  if (!plan.ok) {
+    const error = projectAnalysisError(retainCliPublicationOnError(plan.error));
+    await writeFailure(error);
+    return error;
+  }
+  if (!options.tokenCount) {
+    await writeOutputParts(destination, jsonLinesParts(plan.value));
+    return undefined;
+  }
+
+  let count = 0;
+  for (const record of jsonLinesRecords(plan.value)) {
+    let characters = 0;
+    for (const part of jsonLineParts(record)) characters += part.length;
+    if (characters > constants.MAX_STRING_LENGTH) {
+      const error = projectAnalysisError(
+        retainCliPublicationOnError(
+          new AnalysisResourceConstraintError(
+            options.command,
+            "memory",
+            "A JSON Lines record exceeds the token estimator's runtime string limit.",
+            {
+              formatted_characters: characters,
+              max_string_characters: constants.MAX_STRING_LENGTH,
+            },
+            {
+              remediationAction:
+                "Remove --token-count to stream the records, or select smaller fields with --filter-output.",
+            },
           ),
-          destination,
-          "jsonl",
-        );
-      else await writeOutputText(destination, `${count}\n`);
-    } else await writeOutputParts(destination, jsonLinesParts(plan.value));
+        ),
+      );
+      await writeFailure(error);
+      return error;
+    }
+    // Newlines split tokenx segments, so summing complete lines is
+    // identical to estimating the emitted stream, with one-line memory.
+    count += estimateTokenCount([...jsonLineParts(record)].join(""));
   }
-  return error;
+  await writeOutputText(destination, `${count}\n`);
+  return undefined;
 };

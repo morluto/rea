@@ -11,7 +11,7 @@ import { historicalCaptureFailure } from "../browser/history/CaptureFailures.js"
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { inspectWebNetworkCaptureInputSchema } from "../domain/webNetworkCapture.js";
-import { OwnedCommandFailure } from "../process/OwnedCommand.js";
+import { v8HeapExhaustionFailure } from "../../tests/fixtures/providerProcess.js";
 import { createWebNetworkCaptureService } from "../composition/webNetworkCaptures.js";
 import { createCli } from "../cli.js";
 import { historicalHar } from "../../tests/fixtures/historicalHar.js";
@@ -34,25 +34,7 @@ const configured = (oldGenerationMiB: number) =>
 const heapExhaustion = () => {
   const stderr =
     "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n";
-  return new OwnedCommandFailure("process", "Decoder failed", {
-    stdout: { text: "", bytes: 0, observedBytes: 0 },
-    stderr: {
-      text: stderr,
-      bytes: Buffer.byteLength(stderr),
-      observedBytes: Buffer.byteLength(stderr),
-    },
-    exitCode: null,
-    signal: "SIGABRT",
-    runtimeExhaustion: {
-      runtime: "v8",
-      area: "heap",
-      stream: "stderr",
-      line: stderr.trim(),
-      lineComplete: true,
-      truncated: false,
-      invalidUtf8: false,
-    },
-  });
+  return v8HeapExhaustionFailure("Decoder failed", stderr);
 };
 
 it("keeps the 192 MiB decoder heap when the setting is unset", async () => {

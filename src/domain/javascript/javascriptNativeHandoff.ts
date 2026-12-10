@@ -1,3 +1,4 @@
+import { uniqueSorted, uniqueSortedBy } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { evidenceFileTarget, type Evidence } from "../evidence.js";
 import type {
@@ -109,22 +110,13 @@ const requestedExports = (nodes: readonly ApplicationNode[]): string[] => {
       return [...facts.requested, ...facts.members];
     }),
   );
-  return [...new Set(values)].sort(compareUnicodeCodePoints);
+  return uniqueSorted(values);
 };
 
 const uniqueProviders = (
   evidence: readonly Evidence[],
 ): NativeHandoff["providers"] =>
-  [
-    ...new Map(
-      evidence.map(({ provider }) => [
-        `${provider.id}\0${provider.name}\0${provider.version ?? ""}`,
-        provider,
-      ]),
-    ).values(),
-  ].sort((left, right) =>
-    compareUnicodeCodePoints(
-      `${left.id}\0${left.name}\0${left.version ?? ""}`,
-      `${right.id}\0${right.name}\0${right.version ?? ""}`,
-    ),
+  uniqueSortedBy(
+    evidence.map(({ provider }) => provider),
+    ({ id, name, version }) => `${id}\0${name}\0${version ?? ""}`,
   );

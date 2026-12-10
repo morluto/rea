@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import { espNvsReportSchema } from "./espNvs.js";
@@ -541,27 +542,36 @@ describe("parseEspNvsPartition", () => {
     ]);
   });
 
-  it("keeps the bytes of a non-UTF-8 string and key instead of replacing them", async () => {
-    const page = initActivePage(1);
-    writeNamespaceSlot(page, 0, "raw", 1);
-    writeVarSlot({
-      page,
-      slotIdx: 1,
-      nsId: 1,
-      typeCode: 0x21,
-      chunkIndex: 0xff,
-      key: "bin",
-      payload: Buffer.from([0xc3, 0x28, 0x00]),
-    });
-    const report = await parse(page);
-    expect(report.entries[0]).toMatchObject({
-      data_type: "sz",
-      value_text: null,
-      blob_size: 3,
-      blob_preview_hex: "c32800",
-    });
-    expect(report.anomalies.join("\n")).toContain("not valid UTF-8");
-  });
+  it.each([
+    ["sz", 0x21, Buffer.from([0xc3, 0x28, 0x00])],
+    ["blob_v1", 0x41, Buffer.from([0x41, 0x00, 0x42])],
+  ] as const)(
+    "keeps the complete payload bytes for %s",
+    async (dataType, typeCode, payload) => {
+      const page = initActivePage(1);
+      writeNamespaceSlot(page, 0, "raw", 1);
+      writeVarSlot({
+        page,
+        slotIdx: 1,
+        nsId: 1,
+        typeCode,
+        chunkIndex: 0xff,
+        key: "bin",
+        payload,
+      });
+      const report = await parse(page);
+      expect(report.entries[0]).toMatchObject({
+        data_type: dataType,
+        value_text: null,
+        blob_size: 3,
+        blob_preview_hex: payload.toString("hex"),
+        blob_sha256: createHash("sha256").update(payload).digest("hex"),
+      });
+      expect(report.anomalies.join("\n").includes("not valid UTF-8")).toBe(
+        dataType === "sz",
+      );
+    },
+  );
 
   it("keeps UTF-8 and Latin-1 keys with identical display text separate in superseding and v2 blob reassembly", async () => {
     const page = initActivePage(1);

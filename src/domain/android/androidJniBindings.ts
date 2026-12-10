@@ -1,4 +1,4 @@
-import { appendToMapList } from "../appendToMapList.js";
+import { appendToMapList, groupByNonNullKey } from "../appendToMapList.js";
 import { ARTIFACT_INTEGRITY_CHECKS } from "../artifactOperationError.js";
 import { coverageStatusSchema } from "../coverage.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
@@ -465,10 +465,7 @@ export const projectAndroidJniBindings = (input: {
     (method) => method.declaration_id,
   );
   if (!charge(selectedDeclarationIds)) return err({ kind: "capacity" });
-  const librariesByAbi = new Map<string, AndroidJniReport["libraries"]>();
-  for (const library of libraries) {
-    appendToMapList(librariesByAbi, library.abi, library);
-  }
+  const librariesByAbi = groupByNonNullKey(libraries, ({ abi }) => abi);
   const abis = [...new Set(input.selection.abis ?? librariesByAbi.keys())];
   const abiMeta = new Map(
     abis.map((abi) => {

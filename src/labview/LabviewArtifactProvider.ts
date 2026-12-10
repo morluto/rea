@@ -1,10 +1,17 @@
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { LabviewArtifactPort } from "../ports/labview/LabviewArtifactPort.js";
-import { ArtifactResourceScope } from "../resources/index.js";
+import {
+  ArtifactResourceScope,
+  artifactFixedLimitFailure,
+  completedStableArtifactObservation,
+  readStableArtifact,
+  translateArtifactFailure,
+} from "../resources/index.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
-  AnalysisInputError,
+  AnalysisTargetFailureError,
   cancelledBy,
+  unrecognizedTarget,
   type AnalysisCancelledError,
 } from "../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
@@ -19,12 +26,6 @@ import {
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
 import { err, ok, type Result } from "../domain/result.js";
-import {
-  artifactFixedLimitFailure,
-  completedStableArtifactObservation,
-  readStableArtifact,
-  translateArtifactFailure,
-} from "../resources/index.js";
 import {
   classifyProviderFailure,
   type ProviderFailureDialect,
@@ -80,12 +81,28 @@ const INPUT_ALLOWANCE = {
   unit: "bytes",
 } as const;
 
-const inputFailure = (message: string, cause?: unknown): AnalysisInputError =>
-  new AnalysisInputError(
-    OPERATION,
-    cause === undefined ? undefined : { cause },
-    [{ path: ["path"], reason: "invalid_format", message }],
-  );
+/**
+ * A selected file with no LabVIEW RSRC data is the target's format, not the
+ * request. When part of the PE resource tree could not be read, a container
+ * may still be present, so the PE itself is the malformed target.
+ */
+const noRsrcRefusal = (
+  path: string,
+  examinedWholeTree: boolean,
+): AnalysisError =>
+  examinedWholeTree
+    ? unrecognizedTarget(
+        OPERATION,
+        path,
+        "labview",
+        "The selected file is not a LabVIEW RSRC container and carries no embedded RSRC resource.",
+      )
+    : new AnalysisTargetFailureError(OPERATION, path, {
+        kind: "malformed",
+        format: "pe",
+        detail:
+          "No embedded RSRC container was located, but part of the PE resource tree could not be read, so one may still be present. The tree is malformed or points outside the file-backed resource span.",
+      });
 
 /** Display name for one deterministic parser or walk allowance. */
 const allowanceName = (name: string): string => {
@@ -239,15 +256,7 @@ export class LabviewArtifactProvider implements LabviewArtifactPort {
       coverage = scan.complete;
     }
     if (containers.length === 0)
-      return err(
-        withIdentity(
-          inputFailure(
-            coverage
-              ? "The selected file is not a LabVIEW RSRC container and carries no embedded RSRC resource."
-              : "No embedded RSRC container was located, but part of the PE resource tree could not be read, so one may still be present. The tree is malformed or points outside the file-backed resource span.",
-          ),
-        ),
-      );
+      return err(withIdentity(noRsrcRefusal(input.path, coverage)));
     const chosen = containers.reduce((largest, candidate) =>
       candidate.bytes.length > largest.bytes.length ? candidate : largest,
     );

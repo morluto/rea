@@ -1,5 +1,6 @@
 import { buffer } from "node:stream/consumers";
 import { expect, it } from "vitest";
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import {
@@ -7,49 +8,23 @@ import {
   type ArReaderLimits,
 } from "../domain/artifactReaderLimits.js";
 import { AR_MAGIC } from "../domain/arFormat.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../resources/index.js";
+import { arMember } from "./ar.fixture.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
 
-const member = (
-  name: string,
-  body: string,
-  size = Buffer.byteLength(body),
-): Buffer => {
-  const header = [
-    name.padEnd(16),
-    "0".padEnd(12),
-    "10".padEnd(6),
-    "20".padEnd(6),
-    "100644".padEnd(8),
-    String(size).padEnd(10),
-    "`\n",
-  ].join("");
-  const contents = Buffer.from(body);
-  return Buffer.concat([
-    Buffer.from(header),
-    contents,
-    contents.length % 2 === 0 ? Buffer.alloc(0) : Buffer.from("\n"),
-  ]);
-};
+const arFile = (...members: Buffer[]): Buffer =>
+  Buffer.concat([AR_MAGIC, ...members]);
 
 const inspect = async (bytes: Buffer, limits?: ArReaderLimits) => {
   const path = await createTestTempFile("rea-ar-", "archive.bin", bytes);
   const reader = new ArArtifactReader(path, undefined, limits);
-  const entries: ArtifactEntry[] = [];
-  const coverage: ArtifactReaderTraversal[] = [];
   try {
     let failure: unknown;
-    try {
-      for await (const entry of reader.entries(undefined, {
-        onCoverage: (value) => coverage.push(value),
-      }))
-        entries.push(entry);
-    } catch (cause) {
-      failure = cause;
-    }
+    const { entries, coverage } = await collectEntriesWithCoverage(
+      reader,
+      (cause) => {
+        failure = cause;
+      },
+    );
     const contents = new Map<string, string>();
     for (const entry of entries) {
       if (entry.kind === "file")
@@ -77,14 +52,13 @@ const inspect = async (bytes: Buffer, limits?: ArReaderLimits) => {
 
 it("reads GNU and BSD long names and aligns stored member ranges", async () => {
   const result = await inspect(
-    Buffer.concat([
-      AR_MAGIC,
-      member("/", "index"),
-      member("//", "very-long-gnu-name.o/\n"),
-      member("/0", "one"),
-      member("#1/20", "very-long-bsd-name.otwo"),
-      member("last.o/", "three"),
-    ]),
+    arFile(
+      arMember("/", "index"),
+      arMember("//", "very-long-gnu-name.o/\n"),
+      arMember("/0", "one"),
+      arMember("#1/20", "very-long-bsd-name.otwo"),
+      arMember("last.o/", "three"),
+    ),
   );
   expect([...result.contents]).toEqual([
     ["very-long-gnu-name.o", "one"],
@@ -109,13 +83,121 @@ it("reads GNU and BSD long names and aligns stored member ranges", async () => {
   });
 });
 
+it("reads Microsoft COFF long names from a NUL-terminated name table", async () => {
+  // lib.exe writes two "/" linker members, then a "//" longnames member
+  // whose entries are NUL-terminated (PE/COFF specification, section 7).
+  const result = await inspect(
+    arFile(
+      arMember("/", "first-linker"),
+      arMember("/", "second-linker"),
+      arMember(
+        "//",
+        "api-ms-win-core-synch-l1-2-0.dll\0obj\\long-object-name.obj\0",
+      ),
+      arMember("/0", "one"),
+      arMember("/33", "two"),
+      arMember("aclui.dll/", "three"),
+    ),
+  );
+  expect([...result.contents]).toEqual([
+    ["api-ms-win-core-synch-l1-2-0.dll", "one"],
+    ["obj\\long-object-name.obj", "two"],
+    ["aclui.dll", "three"],
+  ]);
+  expect(result.metadata).toMatchObject({ symbol_tables: 2 });
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+});
+
+it("reads an llvm-lib import library whose name table ends with a newline pad", async () => {
+  // llvm-lib /def and lld-link /implib keep NUL-terminated names and pad the
+  // odd-length table to an even size with "\n" inside its declared size.
+  const result = await inspect(
+    arFile(
+      arMember("/", "first-linker"),
+      arMember("/", "second-linker"),
+      arMember("//", "tensorflow_framework.2.dll\0\n"),
+      arMember("/0", "one"),
+      arMember("/0", "two"),
+    ),
+  );
+  expect(result.entries.map((entry) => entry.path)).toEqual([
+    "tensorflow_framework.2.dll",
+    "tensorflow_framework.2.dll",
+  ]);
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+});
+
+it.each([
+  { table: null, objectName: "first.obj" },
+  { table: "long-object-name.obj\0", objectName: "long-object-name.obj" },
+  {
+    table: "tensorflow_framework.2.dll\0\n",
+    objectName: "tensorflow_framework.2.dll",
+  },
+])(
+  "reads COFF member $objectName after the EC symbol table",
+  async ({ table, objectName }) => {
+    const result = await inspect(
+      arFile(
+        arMember("/", "first-linker"),
+        arMember("/", "second-linker"),
+        ...(table === null ? [] : [arMember("//", table)]),
+        arMember("/<ECSYMBOLS>/", "ec-symbols"),
+        arMember(table === null ? "first.obj/" : "/0", "object"),
+      ),
+    );
+    expect([...result.contents]).toEqual([[objectName, "object"]]);
+    expect(result.metadata).toMatchObject({ symbol_tables: 3 });
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  },
+);
+
+it("lists absolute member names under their last component", async () => {
+  // lib.exe records the absolute object path it was given; `llvm-ar t`
+  // lists the recorded name and `llvm-ar x` writes its last component.
+  const result = await inspect(
+    arFile(
+      arMember("/", "first-linker"),
+      arMember("/", "second-linker"),
+      arMember(
+        "//",
+        "C:\\build\\Release\\decode.obj\0D:/out/reflect.obj\0C:\\build\\..\0/usr/lib/a\\b.o\0",
+      ),
+      arMember("/0", "one"),
+      arMember("/28", "two"),
+      arMember("/47", "unsafe"),
+      arMember("/59", "three"),
+    ),
+  );
+  expect([...result.contents]).toEqual([
+    ["decode.obj", "one"],
+    ["reflect.obj", "two"],
+    ["a\\b.o", "three"],
+  ]);
+  expect(
+    result.entries.map(
+      (entry) =>
+        (entry.formatMetadata as { readonly source_path: string }).source_path,
+    ),
+  ).toEqual([
+    "C:\\build\\Release\\decode.obj",
+    "D:/out/reflect.obj",
+    "/usr/lib/a\\b.o",
+  ]);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "3 ar member name(s) are absolute paths; each logical path keeps the last path component and each occurrence's source_path keeps the recorded name.",
+        "1 ar member name(s) could not be decoded or represented as safe paths.",
+      ],
+    },
+  ]);
+});
+
 it("preserves earlier entries when a later member is truncated", async () => {
   const result = await inspect(
-    Buffer.concat([
-      AR_MAGIC,
-      member("first.o/", "ok"),
-      member("truncated.o/", "x", 30),
-    ]),
+    arFile(arMember("first.o/", "ok"), arMember("truncated.o/", "x", 30)),
   );
   expect([...result.contents]).toEqual([["first.o", "ok"]]);
   expect(result.coverage).toMatchObject([
@@ -130,9 +212,9 @@ it("keeps thin external paths as declarations without opening their files", asyn
   const result = await inspect(
     Buffer.concat([
       Buffer.from("!<thin>\n"),
-      member("//", "../missing/long-object-name.o/\n"),
-      member("/0", "", 11),
-      member("/0", "", 19),
+      arMember("//", "../missing/long-object-name.o/\n"),
+      arMember("/0", "", 11),
+      arMember("/0", "", 19),
     ]),
   );
   expect(result.contents.size).toBe(0);
@@ -156,7 +238,7 @@ it("preserves Debian package recognition ahead of generic ar", async () => {
   const path = await createTestTempFile(
     "rea-ar-",
     "package.bin",
-    Buffer.concat([AR_MAGIC, member("debian-binary", "2.0\n")]),
+    arFile(arMember("debian-binary", "2.0\n")),
   );
   expect(await parseBinaryTarget(path)).toMatchObject({
     ok: true,
@@ -166,15 +248,14 @@ it("preserves Debian package recognition ahead of generic ar", async () => {
 
 it("preserves filename spaces and treats interior NULs as unreadable", async () => {
   const result = await inspect(
-    Buffer.concat([
-      AR_MAGIC,
-      member(" leading.o/", "a"),
-      member("space.o /", "b"),
-      member("//", " long-name.o /\n"),
-      member("/0", "c"),
-      member("#1/10", "bsd.o \0\0\0\0d"),
-      member("#1/3", "a\0be"),
-    ]),
+    arFile(
+      arMember(" leading.o/", "a"),
+      arMember("space.o /", "b"),
+      arMember("//", " long-name.o /\n"),
+      arMember("/0", "c"),
+      arMember("#1/10", "bsd.o \0\0\0\0d"),
+      arMember("#1/3", "a\0be"),
+    ),
   );
   expect([...result.contents]).toEqual([
     [" leading.o", "a"],
@@ -186,9 +267,7 @@ it("preserves filename spaces and treats interior NULs as unreadable", async () 
 });
 
 it("does not classify a leading-space debian-binary as Debian", async () => {
-  const result = await inspect(
-    Buffer.concat([AR_MAGIC, member(" debian-binary/", "2.0\n")]),
-  );
+  const result = await inspect(arFile(arMember(" debian-binary/", "2.0\n")));
   expect(await parseBinaryTarget(result.path)).toMatchObject({
     ok: true,
     value: { format: "ar" },
@@ -198,9 +277,9 @@ it("does not classify a leading-space debian-binary as Debian", async () => {
 it.each(["", "garbage"])(
   "keeps unknown executable permission for mode %s",
   async (mode) => {
-    const bytes = member("file.o/", "data");
+    const bytes = arMember("file.o/", "data");
     bytes.write(mode.padEnd(8), 40, "ascii");
-    const result = await inspect(Buffer.concat([AR_MAGIC, bytes]));
+    const result = await inspect(arFile(bytes));
     expect(result.entries[0]).toMatchObject({
       executable: null,
       formatMetadata: { mode: null },
@@ -213,31 +292,39 @@ it.each([
     field: "header_count",
     exact: 2,
     prefix: 1,
-    parts: [member("one/", "a"), member("two/", "b")],
+    parts: [arMember("one/", "a"), arMember("two/", "b")],
   },
   {
     field: "name_bytes",
     exact: 6,
     prefix: 1,
-    parts: [member("one/", "a"), member("#1/6", "long.ob")],
+    parts: [arMember("one/", "a"), arMember("#1/6", "long.ob")],
   },
   {
     field: "name_bytes",
     exact: 6,
     prefix: 0,
-    parts: [member("//", "long.o/\n"), member("/0", "b")],
+    parts: [arMember("//", "long.o/\n"), arMember("/0", "b")],
   },
   {
     field: "name_table_bytes",
     exact: 8,
     prefix: 1,
-    parts: [member("one/", "a"), member("//", "long.o/\n"), member("/0", "b")],
+    parts: [
+      arMember("one/", "a"),
+      arMember("//", "long.o/\n"),
+      arMember("/0", "b"),
+    ],
   },
   {
     field: "retained_name_bytes",
     exact: 24,
     prefix: 1,
-    parts: [member("//", "long.o/\n"), member("/0", "b"), member("/0", "c")],
+    parts: [
+      arMember("//", "long.o/\n"),
+      arMember("/0", "b"),
+      arMember("/0", "c"),
+    ],
   },
 ] as const)(
   "reports and recovers the exact $field admission",
@@ -272,9 +359,9 @@ it("preserves distinct nested thin-archive declarations without opening either a
   const result = await inspect(
     Buffer.concat([
       Buffer.from("!<thin>\n"),
-      member("//", "missing-archive.a/\n"),
-      member("/0:84", "", 123),
-      member("/0:208", "", 456),
+      arMember("//", "missing-archive.a/\n"),
+      arMember("/0:84", "", 123),
+      arMember("/0:208", "", 456),
     ]),
   );
   expect(result.entries.map((entry) => entry.formatMetadata)).toMatchObject([
@@ -301,9 +388,9 @@ it.each([false, true])(
     const result = await inspect(
       Buffer.concat([
         thin ? Buffer.from("!<thin>\n") : AR_MAGIC,
-        member("//", "__.SYMDEF/\n"),
-        member("/0", thin ? "" : "data", 4),
-        member("next.o/", thin ? "" : "next", 4),
+        arMember("//", "__.SYMDEF/\n"),
+        arMember("/0", thin ? "" : "data", 4),
+        arMember("next.o/", thin ? "" : "next", 4),
       ]),
     );
     expect(result.entries).toHaveLength(2);
@@ -318,11 +405,7 @@ it.each([false, true])(
 
 it("reports the complete GNU name length so one suggested increase recovers", async () => {
   const name = "long-name".repeat(20);
-  const archive = Buffer.concat([
-    AR_MAGIC,
-    member("//", `${name}/\n`),
-    member("/0", "data"),
-  ]);
+  const archive = arFile(arMember("//", `${name}/\n`), arMember("/0", "data"));
   const refused = await inspect(archive, {
     ...DEFAULT_AR_READER_LIMITS,
     name_bytes: 8,
@@ -340,15 +423,14 @@ it("reports the complete GNU name length so one suggested increase recovers", as
 
 it("retains malformed-name coverage and replaces cached table facts with each new table", async () => {
   const result = await inspect(
-    Buffer.concat([
-      AR_MAGIC,
-      member("//", "unterminated"),
-      ...Array.from({ length: 512 }, () => member("/0", "")),
-      member("//", "first-name.o/\n"),
-      member("/0", "one"),
-      member("//", "other-name.o/\n"),
-      member("/0", "two"),
-    ]),
+    arFile(
+      arMember("//", "unterminated"),
+      ...Array.from({ length: 512 }, () => arMember("/0", "")),
+      arMember("//", "first-name.o/\n"),
+      arMember("/0", "one"),
+      arMember("//", "other-name.o/\n"),
+      arMember("/0", "two"),
+    ),
   );
   expect([...result.contents]).toEqual([
     ["first-name.o", "one"],
@@ -358,4 +440,25 @@ it("retains malformed-name coverage and replaces cached table facts with each ne
   expect(result.coverage[0]?.limitations).toContain(
     "512 ar member name(s) could not be decoded or represented as safe paths.",
   );
+});
+
+it("inventories GNU long names containing a newline and reads their payloads", async () => {
+  const first = "a-long-file-name\nline-two.txt";
+  const second = "another-long-file-name.txt";
+  const secondOffset = Buffer.byteLength(first + "/\n");
+  const result = await inspect(
+    Buffer.concat([
+      AR_MAGIC,
+      arMember("//", `${first}/\n${second}/\n`),
+      arMember("/0", "synthetic-content"),
+      arMember(`/${String(secondOffset)}`, "control"),
+    ]),
+  );
+
+  expect(result.failure).toBeUndefined();
+  expect([...result.contents]).toEqual([
+    [first, "synthetic-content"],
+    [second, "control"],
+  ]);
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });

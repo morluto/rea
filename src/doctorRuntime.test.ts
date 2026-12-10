@@ -1,4 +1,5 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { createFakeJdk } from "../tests/fixtures/android/jadxJavaHome.js";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it as test, vi } from "vitest";
@@ -600,19 +601,6 @@ it("does not save inherited cache defaults into a Kuna registration", async () =
   expect(environment).not.toHaveProperty("HOME");
   expect(environment).not.toHaveProperty("XDG_CACHE_HOME");
 });
-
-const createFakeJdk = async (root: string): Promise<string> => {
-  const javaHome = join(root, "fake-jdk");
-  const bin = join(javaHome, "bin");
-  const java = join(bin, "java");
-  await mkdir(bin, { recursive: true });
-  await writeFile(
-    java,
-    "#!/bin/sh\nprintf 'java.base@21\\njdk.compiler@21\\n'\n",
-  );
-  await chmod(java, 0o700);
-  return javaHome;
-};
 
 const opencodeRegistration = (
   home: string,

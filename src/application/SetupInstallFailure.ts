@@ -82,6 +82,17 @@ const normalizePackageOutput = (output: string): string =>
     .replace(/\s+/gu, " ")
     .trim();
 
+export const setupInstallerDiagnostic = (
+  value: string | undefined,
+): string | undefined => {
+  if (value === undefined) return undefined;
+  const normalized = normalizePackageOutput(value);
+  if (normalized === "") return undefined;
+  return normalized.length <= 400
+    ? normalized
+    : `${normalized.slice(0, 397).trimEnd()}...`;
+};
+
 const packageOutputExcerpt = (
   failure: LinuxPackageInstallFailure,
   limit = 400,

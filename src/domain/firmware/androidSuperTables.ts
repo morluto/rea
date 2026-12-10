@@ -96,25 +96,6 @@ export const readSuperTableDescriptors = (
   return tables;
 };
 
-const records = <T>(
-  bytes: Buffer,
-  tablesOffset: number,
-  tables: Tables,
-  name: TableName,
-  parse: (record: Buffer, offset: number, index: number) => T,
-): T[] => {
-  const table = tables[name];
-  const { stride } = TABLES[name];
-  return Array.from({ length: table.count }, (_, index) => {
-    const start = table.start + index * stride;
-    return parse(
-      bytes.subarray(start, start + stride),
-      tablesOffset + start,
-      index,
-    );
-  });
-};
-
 const readNameBytes = (bytes: Buffer, offset: number): Buffer => {
   const field = bytes.subarray(0, NAME_BYTES);
   const zero = field.indexOf(0);
@@ -289,37 +270,33 @@ export const readSuperPartitions = (
   },
   minorVersion: number,
 ): SuperPartition[] => {
-  const groups = records(bytes, tablesOffset, tables, "groups", readGroup);
-  const devices = records(
-    bytes,
-    tablesOffset,
-    tables,
-    "block_devices",
-    (record, offset, index) => readDevice(record, offset, index, metadataEnd),
+  const records = <T>(
+    name: TableName,
+    parse: (record: Buffer, offset: number, index: number) => T,
+  ): T[] => {
+    const table = tables[name];
+    const { stride } = TABLES[name];
+    return Array.from({ length: table.count }, (_, index) => {
+      const start = table.start + index * stride;
+      return parse(
+        bytes.subarray(start, start + stride),
+        tablesOffset + start,
+        index,
+      );
+    });
+  };
+  const groups = records("groups", readGroup);
+  const devices = records("block_devices", (record, offset, index) =>
+    readDevice(record, offset, index, metadataEnd),
   );
   const sectorsPerBlock = BigInt(logicalBlockSize) / SECTOR;
   const capturedBytes = rawFileSize === null ? null : BigInt(rawFileSize);
-  const extents = records(
-    bytes,
-    tablesOffset,
-    tables,
-    "extents",
-    (record, offset, index) =>
-      readExtent(
-        record,
-        offset,
-        index,
-        devices,
-        capturedBytes,
-        sectorsPerBlock,
-      ),
+  const extents = records("extents", (record, offset, index) =>
+    readExtent(record, offset, index, devices, capturedBytes, sectorsPerBlock),
   );
   const claimed = new Set<number>();
   const names = new Set<string>();
   const partitions = records(
-    bytes,
-    tablesOffset,
-    tables,
     "partitions",
     (record, offset, index): SuperPartition => {
       const name = readNameBytes(record, offset).toString("latin1");

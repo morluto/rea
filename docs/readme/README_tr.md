@@ -1,291 +1,215 @@
 <div align="center">
 
-[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · **Türkçe** · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md)
-· [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md)
+<img src="../assets/rea-logo.png" alt="REA: Her Şeyin Tersine Mühendisliği logosu" width="200">
 
-# REA: Her şeyi tersine mühendislikle inceleyin
+# REA: Her Şeyin Tersine Mühendisliği
 
-<img src="../assets/rea-logo.png" alt="REA: Her şeyi tersine mühendislikle inceleyin" width="240">
+**Beğendiğiniz bir özellik mi gördünüz? Nasıl çalıştığını ikili kod düzeyine kadar anlayın.**
 
-### İkili dosyaların, uygulamaların ve çalışma zamanı davranışının tersine mühendisliği için tek bir MCP.
+Kodlama ajanınıza bir uygulama, oyun veya web sitesi hakkında soru sorun. REA, ajanınızın içine bakmasını,<br />
+bir özelliğin nasıl çalıştığını açıklamasını, kanıtları göstermesini ve projeniz için bir sürümünü yapmasını sağlar.
 
-**Beğendiğiniz bir özellik mi gördünüz? İkili kod düzeyine kadar nasıl çalıştığını anlayın.**
-
-[![GitHub stars](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
-[![Monthly npm downloads](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
-[![MIT license](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
-[![Join the REA Discord](https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/GkcryMnJDM)
-[![Follow REA on X](https://img.shields.io/badge/X-000000?style=flat-square&logo=x&logoColor=white)](https://x.com/reatools)
-[![Supported platforms: macOS, Windows, and Linux](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-4493F8?style=flat-square)](../getting-started/installation.md)
+[![GitHub yıldızları](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
+[![Aylık npm indirmeleri](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
+[![MIT lisansı](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
 [![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
 
-**[Web sitesi](https://rea.tools/tr/) · [Rehberler](https://rea.tools/tr/guides/) · [Örnek çalışmalar](https://rea.tools/tr/showcase/)**
+<sub>[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · **Türkçe** · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md) · [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · [বাংলা](README_bn.md)</sub>
 
-<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Discord'da REA topluluğuna katılın" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="REA'yı X'te takip edin" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
-
-[Hızlı başlangıç](#hızlı-başlangıç) · [Örnek çalışmalar](#örnek-çalışmalar) · [REA nasıl çalışır](#rea-nasıl-çalışır) · [Neleri analiz edebilirsiniz](#neleri-analiz-edebilirsiniz) · [RL ortamları oluşturun](#build-rl-environments) · [Sık sorulan sorular](#sık-sorulan-sorular) · [Belgeler](#belgeler)
-
-<code>npx rea-agents setup</code>
-
-</div>
-
-> [!IMPORTANT]
-> REA’nın resmî kaynakları: [morluto/rea](https://github.com/morluto/rea), [rea.tools](https://rea.tools/), [rea-agents](https://www.npmjs.com/package/rea-agents) (npm).
-> Kurulum ve sürüm bağlantılarını bu resmî kaynaklardan takip edin. Benzer bir depo adı veya kopyalanmış bir README, indirilen dosyanın resmî olduğunu kanıtlamaz.
-
-<div align="center">
+<a href="https://rea.tools/tr/get-started/"><img alt="Hemen başlayın" src="https://img.shields.io/badge/Get%20started-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.gg/GkcryMnJDM"><img alt="Discord'da bize katılın" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="REA'yı X'te takip edin" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 <br />
 
-<img src="../assets/rea-hopper-analysis.png" alt="REA, yerel bir ikili dosyayı incelerken Hopper içinde analiz köprüsünü başlatıyor" width="1200" />
+<img src="../assets/readme/hero.jpg" alt="Kodlama ajanınız REA'ya /usr/bin/true programının ne yaptığını sorar. REA programı Hopper'da açar, 0x100000368 adresindeki giriş noktasını bulur ve iki komutu gösterir: mov w0, #0x0 ve ret. Program başarılı olduğunu bildirir ve kapanır." width="1000" />
 
-<br /><br />
-
-<table aria-label="REA topluluğu">
-<tr>
-<td align="center" width="360">
-  <a href="https://discord.gg/GkcryMnJDM">
-    <img src="../assets/discord.svg" height="42" alt="Discord" /><br />
-    <strong>Tersine mühendislik topluluğuna katılın</strong>
-  </a><br />
-  <sub>Discord · Soru-cevap · Sonuç paylaşımı</sub>
-</td>
-<td align="center" width="360">
-  <a href="https://x.com/intent/follow?screen_name=reatools">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
-      <img src="../assets/x.svg" height="42" alt="X" />
-    </picture><br />
-    <strong>REA'yı X'te takip edin</strong>
-  </a><br />
-  <sub>@reatools · Sürümler · Örnek çalışmalar</sub>
-</td>
-</tr>
-</table>
-
-<br />
+<sub>REA, bir ajan için gerçek bir programı Hopper'da açıyor. Yanıt, arkasındaki komutlarla birlikte gelir.</sub>
 
 </div>
 
----
+## REA ne yapar
 
-Bir uygulamada kendi ürününüze eklemek istediğiniz bir özellik mi gördünüz? Ajanınızdan REA ile araştırmasını isteyin. Kaynak kodu olmadan uygulamayı inceleyebilir, özelliğin nasıl çalıştığını açıklayabilir, kanıtları gösterebilir ve projenize uygun bir sürümünü geliştirebilir.
+Bir uygulamada kendi ürününüze eklemek istediğiniz bir özellik mi gördünüz?
+Ajanınızdan bunu REA ile araştırmasını isteyin. Ajan, kaynak kodu olmadan
+uygulamayı inceleyebilir, özelliğin nasıl çalıştığını açıklayabilir, kanıtları
+gösterebilir ve projeniz için bir sürümünü yapabilir.
 
-REA, ajanınızı yerel makine kodu içeren ikili dosyaları, JavaScript ve Electron uygulamalarını, .NET derlemelerini ve web sitelerini inceleyen araçlara bağlar. Aynı araçları terminalden de kullanabilirsiniz. Analiz yerel olarak çalışır; sonuçlar her çıkarımın dayandığı kanıtları ve sınırlamaları içerir.
+REA, ajanınızı yerel makine kodu içeren ikili dosyaları, JavaScript ve Electron
+uygulamalarını, .NET derlemelerini ve web sitelerini inceleyen araçlara bağlar.
+Aynı araçları terminalden de kullanabilirsiniz. Analiz kendi bilgisayarınızda
+çalışır; sonuçlar her vardığı sonucun dayandığı kanıtları ve sınırlamaları içerir.
 
-Kurulum, REA'yı ajanınıza kaydeder ve uyumlu iş akışı talimatlarını yükler. Yerel makine kodu analizi mevcut bir Hopper, Ghidra, IDA veya Kuna kurulumunu kullanabilir; kurulum işlemi, onayınızla isteğe bağlı olarak Hopper da yükleyebilir. Statik JavaScript analizi bu yerel analiz motorlarından hiçbirine ihtiyaç duymaz.
+## Başlarken
 
-## Hızlı başlangıç
+**[rea.tools'taki kurulum rehberini izleyin](https://rea.tools/tr/get-started/)**.
+Rehber, bilgisayarınıza ve ajanınıza göre her adımı anlatır; ayrıca ajanınızın
+REA'yı sizin yerinize kurması için yapıştırabileceğiniz bir istem de verir.
 
-**[Hızlı başlangıç · rea.tools](https://rea.tools/tr/get-started/)**
+Daha önce hiç yapay zekâ ajanı kullanmadınız mı? [Yeni başlayanlar rehberiyle](https://rea.tools/tr/guides/new-to-ai-agents/) başlayın. Bu terimi ilk kez mi duyuyorsunuz? [Tersine mühendislik nedir?](https://rea.tools/tr/guides/what-is-reverse-engineering/) yazısını okuyun.
 
-### Ajanınızı yapılandırın (MCP)
-
-[Node.js ve npm](../reference/supported-targets.md) kuruluysa bu komutu inceleyeceğiniz projenin dışında, güvendiğiniz bir dizinde çalıştırın.
+[Node.js](https://rea.tools/tr/get-started/#install-node) kuruluysa, bu komutu
+inceleyeceğiniz projenin dışında, güvendiğiniz bir klasörde çalıştırın:
 
 ```bash
 npx rea-agents setup
 ```
 
-Ajanlarınızı seçin, önerilen değişiklikleri inceleyin ve onaylayın. Kurulum, mevcut yapılandırmaları yedekleyerek REA'nın MCP sunucusunu ve uyumlu iş akışı talimatlarını ekler. Ardından ajanınızı yeniden başlatın.
+Ajanınızı seçin, kurulum planını onaylayın ve ardından ajanınızı yeniden
+başlatın. Kurulum önce mevcut yapılandırmanızı yedekler. Yerel kod analizi,
+elinizde varsa Hopper, Ghidra, IDA veya Kuna'yı kullanabilir; kurulum size
+sorduktan sonra Hopper'ı sizin için yükleyebilir. Ardından
+[ilk araştırmanızı](https://rea.tools/tr/first-investigation/) deneyin.
 
-[yükleme ve kurulum](../getting-started/installation.md)
+Daha sonra güncellemek için `npx rea-agents@latest setup` komutunu yeniden
+çalıştırın ya da ajanınızdan REA'yı güncellemesini isteyin. REA'yı yalnızca bu
+depodan, [rea.tools](https://rea.tools/tr/) adresinden veya
+[rea-agents npm paketinden](https://www.npmjs.com/package/rea-agents) edinin.
 
-Ajanınıza sorun:
-
-```text
-Notes uygulamasında aramanın nasıl çalıştığını araştır, kanıtları göster ve projem için benzer bir özellik geliştir.
-```
-
-Notes yerine hedef uygulamanızı ve anlamak istediğiniz özelliği belirtin.
-
-### Terminali kullanın (CLI)
-
-Çıkarılmış bir JavaScript/Electron uygulama dizinini veya ASAR dosyasını inceleyin:
-
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
-
-Sonuç; modülleri, içe aktarmaları, Electron sınırlarını ve bunlara ilişkin kanıtları içerir. Yolu hedefinizle değiştirin; Windows'ta örneğin `"D:/apps/example"` kullanabilirsiniz.
-
-Düzenli kullanım için `rea` komutunu yüklemek üzere:
-
-```bash
-npm install --global rea-agents
-rea --help
-```
-
-Yerel makine kodu analizi için önce bir sağlayıcı yapılandırın. Yerel analiz komutları, sağlayıcı seçimi, anlık görüntüler ve betik kullanımı için [CLI ve Evidence rehberine](../getting-started/cli.md) bakın.
-
-[Linux gereksinimleri](../getting-started/installation.md#linux-owned-process-prerequisite)
-
-### REA'yı güncelleyin
-
-`npm install --global` veya `bun add --global` ile yüklenen CLI için:
-
-```bash
-rea update
-```
-
-`npx` kullanıyorsanız ajan kurulumunu şu komutla güncelleyin:
-
-```bash
-npx rea-agents@latest setup
-```
-
-[Güncelleme ve kaldırma](../getting-started/installation.md#diagnose-update-and-remove)
+Kurulum, [desteklenen ajanlarla](../getting-started/installation.md#supported-agents)
+çalışır; yerel MCP sunucularını destekleyen diğer ajanlar
+[elle kaydı](../getting-started/installation.md#mcp-registry) kullanabilir.
+[Kurulum rehberi](../getting-started/installation.md) güncellemeleri ve sorun
+gidermeyi de anlatır.
 
 ## Örnek çalışmalar
 
-<a href="https://rea.tools/tr/showcase/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/rea-showcases-dark.svg" />
-    <img alt="DX-Ball ses kaydırma, Notion pano köprüsü ve TH04 mermi halkası örneklerinin çizimleri" src="../assets/rea-showcases.svg" />
-  </picture>
-</a>
+Her örnek, bir ajana sorulan tek bir soruyla başlar. REA'nın döndürdüğü
+kanıtları ve sonucun nasıl doğrulandığını görmek için örnek çalışmayı okuyun.
 
-<table>
-<tbody>
-<tr><td>
-<h3>DX-Ball: Sesin stereo konumlandırma hesabını yeniden oluşturma</h3>
-<p>Bir ses çağrısından konumu stereo konumlandırmaya dönüştüren yardımcı fonksiyona ilerleyin, talimatları inceleyin ve eksik sözde kodu C'ye dönüştürün. Yeniden oluşturulan kod, özgün x86 üzerinde 3.205 test durumunu geçer ve derlenmiş fonksiyonun 63 baytının tamamını yeniden üretir.</p>
-<p><a href="https://rea.tools/tr/showcase/dx-ball/">Örnek çalışmayı okuyun</a> · <a href="https://github.com/N0zoM1z0/dx-ball">Yeniden oluşturma deposu</a></p>
-</td></tr>
-<tr><td>
-<h3>Notion: Electron pano köprüsünü izleme</h3>
-<p>İşleyici sürecin pano API'sini bulun, preload ve IPC üzerinden ana sürece kadar izleyin ve zengin pano biçimini inceleyin.</p>
-<p><a href="https://rea.tools/tr/showcase/notion/">Örnek çalışmayı okuyun</a></p>
-</td></tr>
-<tr><td>
-<h3>TH04: DOS mermi halkası hesabını geri çıkarma</h3>
-<p>Özgün PC-98 oyununun 16 bit talimatlarını inceleyin, sabit ve hedefe yönelik açı hesaplarını geri çıkarın ve yeniden oluşturulan C++ kodunu dönemin derleyici çıktısıyla karşılaştırın.</p>
-<p><a href="https://rea.tools/tr/showcase/th04/">Örnek çalışmayı okuyun</a> · <a href="https://github.com/N0zoM1z0/th04">Yeniden oluşturma deposu</a></p>
-</td></tr>
-</tbody>
-</table>
+### Dinozor oyunu: koşma hızını değiştirin
 
-REA'yı ilginç bir konuda kullandıysanız görmek isteriz. Hedefi, sorunuzu, REA'nın nasıl yardımcı olduğunu ve bulgularınızı bir [issue](https://github.com/morluto/rea/issues) veya [pull request](https://github.com/morluto/rea/pulls) ile paylaşın.
+<a href="https://rea.tools/tr/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Hız kaydırıcısı eklenmiş, yeniden yapılmış dinozor oyunu zıplarken; yanında ajanın yanıtı: hız 6'dan başlar, 13'ün altında olduğu sürece her güncellemede 0,001 artar." width="800" /></a>
+
+Oyunu hızlandıran kuralı bulun, ardından oyunu bir hız kaydırıcısıyla yeniden yapın.
+[Yeniden yapılan oyunu oynayın](https://rea.tools/tr/examples/dino-lab/)
+
+### Notion: bir kopyalamayı sayfadan panoya kadar izleyin
+
+<a href="https://rea.tools/tr/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="Notion'ın kopyalama işleminin yolu: sayfadan preload ve ana süreç üzerinden Electron panosuna, notion:clipboard:write kanalıyla bağlanır." width="800" /></a>
+
+Notion masaüstü uygulamasının metni ve HTML'yi nasıl kopyaladığını, her adımdaki
+kodla birlikte adım adım izleyin. [Örnek çalışmayı okuyun](https://rea.tools/tr/showcase/notion/)
+
+### Aegis: bir Android uygulamasının giriş kodlarını yeniden oluşturun
+
+<a href="https://rea.tools/tr/showcase/aegis/"><img src="../assets/readme/aegis.jpg" alt="Bir saati 30 saniyelik bir bloğa ve altı haneli bir koda dönüştüren demo; yanında ajanın yanıtı: uygulama blok numarasını hesap anahtarıyla karıştırır." width="800" /></a>
+
+Aegis kimlik doğrulayıcısının altı haneli giriş kodlarını nasıl ürettiğini bulun,
+ardından hesaplamayı ileri geri oynatabileceğiniz bir saatle yeniden oluşturun.
+[Örnek çalışmayı okuyun](https://rea.tools/tr/showcase/aegis/)
+
+### DX-Ball: bir oyunun ses yönlendirmesini geri kazanın
+
+<a href="https://rea.tools/tr/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="DX-Ball ses yönlendirme hesabı: 0x00406400 adresindeki fonksiyondan, orijinal programın 3.205 durumuyla karşılaştırılan bakımlı C koduna." width="800" /></a>
+
+Bir tuğlanın konumunun, çarpma sesini hangi taraftan duyacağınızı nasıl
+belirlediğini ortaya çıkarın ve yeniden yazılan C kodunu orijinalle 3.205 durumda
+karşılaştırın.
+[Örnek çalışmayı okuyun](https://rea.tools/tr/showcase/dx-ball/) ·
+[Yeniden yapım deposu](https://github.com/N0zoM1z0/dx-ball)
+
+### CTF: bir bayrak denetleyicisini çözün
+
+<a href="https://rea.tools/tr/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="Bayrak denetleyicisinin maskelerinden birinin tek bir konumu seçmesi; yanında ajanın yanıtı: 26 maske 26 denklem verir ve bunları çözmek bayrağı verir." width="800" /></a>
+
+DownUnderCTF'in masked squares görevindeki denetimleri bulun, bunları denklemlere
+dönüştürün ve bayrağı orijinal programla doğrulayın.
+[Örnek çalışmayı okuyun](https://rea.tools/tr/showcase/ctf/)
+
+### TH04: bir DOS oyununun mermi halkalarını geri kazanın
+
+<a href="https://rea.tools/tr/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="16 mermiden oluşan iki halka: biri sabit, diğeri oyuncuya nişan alıyor; aralarında 16 açı birimi var." width="800" /></a>
+
+PC-98 oyununun bir mermi halkasını nasıl aralıkladığını ve oyuncuya nasıl
+nişan aldığını bulun.
+[Örnek çalışmayı okuyun](https://rea.tools/tr/showcase/th04/) ·
+[Yeniden yapım deposu](https://github.com/N0zoM1z0/th04)
+
+[Tüm vaka çalışmalarını görün](https://rea.tools/tr/showcase/)
+
+REA'yı ilginç bir şey üzerinde mi kullandınız? Hedefi, sorunuzu ve bulduklarınızı
+bir [issue](https://github.com/morluto/rea/issues) veya
+[pull request](https://github.com/morluto/rea/pulls) ile paylaşın.
 
 ## REA nasıl çalışır
 
-Ajanınız, hedefi incelemek ve ilgili kodu izlemek için MCP üzerinden REA'yı çağırır. REA bulguları kanıtlarıyla birlikte döndürür. Ajan bunları takip soruları sormak, davranışı açıklamak veya bir uygulama yazıp test etmek için kullanır. CLI komutları aynı iş akışlarını kullanır.
+1. **Siz sorarsınız:** Bilgisayarınızdaki bir uygulama, oyun veya web sitesi
+   hakkında ajanınıza soru sorarsınız.
+2. **REA içine bakar:** Ajanınız için Hopper, Ghidra veya IDA gibi araçlarla
+   hedefi inceler ve özelliğin arkasındaki kodu bulur.
+3. **Ajanınız kanıtları okur:** Kodu, nerede kullanıldığını ve neyin hâlâ
+   bilinmediğini görür. REA'ya ek sorular sorabilir.
+4. **Ajanınız öğrendiklerini kullanır:** Özelliği açıklar ya da projeniz için
+   bir sürümünü yapıp test eder.
 
-![REA araştırma akışı: ajanınız yerel bir hedef hakkında soru sorar, REA analiz araçlarıyla hedefi inceler ve izler; ajan döndürülen kodu, referansları ve bilinmeyenleri açıklama, geliştirme ve test için kullanır.](../../website/public/assets/figures/rea-investigation-flow.svg)
-
-[Şekli tam boyutuyla açın](../../website/public/assets/figures/rea-investigation-flow.svg).
+Ajanlar REA'ya MCP üzerinden bağlanır; komut satırı aracı da aynı adımları
+çalıştırır.
 
 <a id="current-status"></a>
 
 ## Neleri analiz edebilirsiniz
 
-Yerel makine kodu içeren ikili dosyalar · JavaScript / Electron · Web siteleri · .NET derlemeleri · Android APK'leri · Donanım yazılımı · Süreç davranışı
-
-[Desteklenen biçimler ve gereksinimler](../reference/supported-targets.md)
+REA; yerel makine kodu içeren ikili dosyaları, JavaScript ve Electron
+uygulamalarını, web sitelerini, .NET derlemelerini, Android uygulamalarını,
+donanım yazılımlarını ve kaydedilmiş çalışma zamanı ile ağ etkinliğini kapsar.
+[Desteklenen hedefler ve gereksinimler](../reference/supported-targets.md)
+belgesine ve [rehberlere](https://rea.tools/tr/guides/) bakın.
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-[Analiz sağlayıcısı seçimi](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
+Yerel kodu kaynak koda çevirmek (decompile) için hedef biçiminizi ve işletim
+sisteminizi destekleyen bir sağlayıcı seçin.
+[Derin analiz sağlayıcısı seçimi](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
+belgesine bakın. Zaten Ghidra veya IDA kullanıyor musunuz? [Ghidra veya IDA'yı bir yapay zekâ ajanıyla kullanın](https://rea.tools/tr/guides/ghidra-ida-ai-agent/) rehberine bakın.
 
-<a id="build-rl-environments"></a>
+## Kutudan çıkanlar
 
-## RL ortamları oluşturun
+- **Bir komut satırı aracı.** Aynı analizi terminalinizden çalıştırın, örneğin
+  `npx -y rea-agents@latest analyze-javascript-application /path/to/app --json`.
+  [CLI ve Evidence rehberine](../getting-started/cli.md) bakın.
+- **Ajanlar için alıştırma ortamları.** Kaydedilmiş bir web oturumunun veya bir
+  Linux masaüstü uygulamasının yerel bir kopyasını oluşturun; böylece ajan bir
+  görevi deneyip sonucunu kontrol edebilir.
+  [RL ortamı oluşturun](https://rea.tools/tr/guides/rl-environments/) rehberine bakın.
 
-Kaydedilmiş bir web oturumundan veya Linux masaüstü uygulamasından yerel bir ortam oluşturun. Ajan burada bir görevi deneyebilir ve sonucu kontrol edebilir.
+## Sorular
 
-[RL ortamları oluşturun](https://rea.tools/guides/rl-environments/)
-
-## Sık sorulan sorular
-
-<details>
-<summary><strong>Hangi ajanlar REA'yı kullanabilir?</strong></summary>
-
-Yerel MCP sunucularını destekleyen her ajan REA'yı kullanabilir. Kurulum, [desteklenen ajanları](../getting-started/installation.md#supported-agents) yapılandırır; diğer istemciler [elle MCP kaydını](../getting-started/installation.md#mcp-registry) kullanabilir.
-
-</details>
-
-<details>
-<summary><strong>Hopper, Ghidra, IDA veya Kuna gerekiyor mu?</strong></summary>
-
-Derin yerel kod analizi bunlardan birini kullanır. Statik JavaScript ve .NET incelemesi yerel analiz motoru olmadan çalışır. Kurulum onaydan sonra Hopper yükleyebilir; Ghidra, IDA ve Kuna mevcut kurulumlarınızı kullanır. [Sağlayıcı kurulumuna](../getting-started/installation.md#hopper) bakın.
-
-</details>
-
-<details>
-<summary><strong>Önce Hopper'ı başlatmam gerekiyor mu?</strong></summary>
-
-REA, bir işlem gerektirdiğinde Hopper'ı başlatır. macOS'ta ilk çalıştırmada demo modunu seçmenizi veya lisansınızı etkinleştirmenizi isteyen bir iletişim kutusu açılabilir. [Hopper başlatma ve sorun giderme](../getting-started/installation.md#launcher-paths-and-troubleshooting) belgesine bakın.
-
-</details>
-
-<details>
-<summary><strong>skills.sh üzerinden skill yüklemek ne yapar?</strong></summary>
-
-Skill, ajanınıza araştırma talimatları sağlar. REA'nın MCP sunucusunu kaydetmek ve uyumlu talimatları yüklemek için `npx rea-agents setup` kullanın, ardından ajanınızı yeniden başlatın. [Yalnızca skill yükleme](../getting-started/installation.md#skill-only-installation) belgesine bakın.
-
-</details>
-
-<details>
-<summary><strong>REA hangi kodu döndürür?</strong></summary>
-
-Yerel kod analizi sözde kod ve assembly kodu döndürür. JavaScript/Electron analizi modülleri ve aralarındaki ilişkileri geri çıkarır. Ajanınız bu bulgularla bir uygulama yazar ve test eder; [örnek çalışmalar](#örnek-çalışmalar) uygulamalı örnekler sunar.
-
-</details>
-
-<details>
-<summary><strong>REA uygulamamı yükler mi?</strong></summary>
-
-REA hedefleri yerel olarak analiz eder. Ajanınız araç sonuçlarını alır ve model sağlayıcısının kendi veri politikası vardır.
-
-</details>
-
-<details>
-<summary><strong>Bir hatayla karşılaşırsam ne yapmalıyım?</strong></summary>
-
-Önce güncelleyin; yakın tarihli bir sürüm hatayı düzeltmiş olabilir.
-
-npm ile yüklenen CLI için:
-
-```bash
-rea update
-```
-
-`npx` üzerinden ajan kurulumu için:
-
-```bash
-npx rea-agents@latest setup
-```
-
-Ajan kullanıyorsanız [kurulum yenilemesini](#reayı-güncelleyin) tamamlayın ve ajanı yeniden başlatın. Aynı görevi tekrar deneyin. Sorun sürerse REA sürümünüzü, hedef türünü, yeniden üretme adımlarını ve hata çıktısını içeren bir [issue açın](https://github.com/morluto/rea/issues).
-
-</details>
+Hopper'a ihtiyacınız olup olmadığını, uygulamanızın bir yere yüklenip
+yüklenmediğini ya da bir şey bozulduğunda ne yapacağınızı mı merak ediyorsunuz?
+[SSS](https://rea.tools/tr/faq/) sayfasında yanıtlar var; dilediğiniz zaman
+[Discord](https://discord.gg/GkcryMnJDM) üzerinden de sorabilirsiniz.
 
 ## Belgeler
 
-Web sitesindeki [uygulamalı rehberlerden](https://rea.tools/tr/guides/) başlayın. Kesin seçenekler, ön koşullar ve sonuç sözleşmeleri için:
+Web sitesindeki [uygulamalı rehberlerle](https://rea.tools/tr/guides/) başlayın.
+Kesin seçenekler, ön koşullar ve sonuç sözleşmeleri için:
 
 - [Yükleme ve kurulum](../getting-started/installation.md): ajan kaydı, sağlayıcı yapılandırması, güncellemeler ve kaldırma.
-- [Hazırlık ve sorun giderme](../getting-started/installation.md#check-readiness-for-your-task): belirli bir ajanı veya analiz motorunu tanılama.
+- [Hazırlık durumu ve sorun giderme](../getting-started/installation.md#check-readiness-for-your-task): tek bir ajanı veya analiz motorunu teşhis edin.
 - [CLI ve Evidence](../getting-started/cli.md): komutlar, sağlayıcı seçimi, anlık görüntüler, içe/dışa aktarma ve çıkış durumları.
-- [MCP sözleşmeleri](../reference/mcp-contracts.md) ve [ajan istemleri](../getting-started/mcp-prompts.md): araç sonuçları, oturumlar ve yönlendirmeli araştırmalar.
-- [Araç kataloğu](../reference/mcp-contracts.md#generated-catalog): derleme sırasında oluşturulan araç, sağlayıcı ve CLI komutu envanteri.
+- [MCP sözleşmeleri](../reference/mcp-contracts.md) ve [ajan istemleri](../getting-started/mcp-prompts.md): araç sonuçları, oturumlar ve rehberli araştırmalar.
+- [Araç kataloğu](../reference/mcp-contracts.md#generated-catalog): araçların, sağlayıcıların ve CLI komutlarının otomatik oluşturulan listesi.
 
 Güvenlik açıklarını [SECURITY.md](../../SECURITY.md) üzerinden bildirin.
 
-## Topluluk ve destek
+## Topluluk
 
-- **Discord** — Sorularınızı sorun ve araştırmalarınızı tersine mühendisliğe ve yeni projeler geliştirmeye gönül vermiş 50.000’den fazla kişiyle paylaşın! [![Discord](https://img.shields.io/badge/Join%20Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/GkcryMnJDM)
-- **Twitter / X** — Duyurular için [@reatools](https://x.com/reatools) hesabını takip edin.
-- **Geri bildirim ve öneriler** — Bir özellik veya dosya biçimi desteği mi istiyorsunuz? [GitHub](https://github.com/morluto/rea/issues) veya [Discord](https://discord.gg/GkcryMnJDM) üzerinden bize yazın.
+- **[Discord](https://discord.gg/GkcryMnJDM)**: soru sorun ve neyi araştırdığınızı paylaşın.
+- **[X (@reatools)](https://x.com/reatools)**: yeni sürümler ve yeni örnek çalışmalar.
+- **[GitHub issues](https://github.com/morluto/rea/issues)**: bir hata bildirin ya da bir özellik veya dosya biçimi isteyin.
 
-## Yıldız geçmişi
+## Katkıda bulunma
 
-🎉 **GitHub'da 400.000 yıldız — teşekkürler!**
+REA için yardımınızı çok isteriz! Bir hata bildirmek veya özellik önermek için
+[issue açın](https://github.com/morluto/rea/issues); kodu veya belgeleri
+geliştirmek için [pull request gönderin](https://github.com/morluto/rea/pulls).
+Geliştirme ortamı ve denetimler için [CONTRIBUTING.md](../../CONTRIBUTING.md),
+doğrulama adımları için [test rehberine](../development/testing.md) bakın.
 
-REA'yı kullanan, hata bildiren, özellik talep eden, derlemeleri test eden ve düzeltmelere katkıda bulunan herkese teşekkürler.
+REA'yı kullanan, hata bildiren, sürümleri test eden ve düzeltmelere katkıda
+bulunan herkese teşekkürler.
 
 <a href="https://rea.tools/tr/contributors/">
-  <img src="../../website/public/contributors/avatars.png" alt="REA’ya katkıda bulunanlar" />
+  <img src="../../website/public/contributors/avatars.png" alt="REA katkıda bulunanları" />
 </a>
 
 <a href="https://www.star-history.com/?repos=morluto%2Frea&amp;type=date">
@@ -296,21 +220,15 @@ REA'yı kullanan, hata bildiren, özellik talep eden, derlemeleri test eden ve d
   </picture>
 </a>
 
-## Katkıda bulunma
-
-REA'ya katkınızı bekliyoruz! Hata bildirmek veya özellik önermek için bir [issue açın](https://github.com/morluto/rea/issues); kodu veya belgeleri geliştirmek için bir [pull request gönderin](https://github.com/morluto/rea/pulls).
-
-Geliştirme ortamı ve kontroller için [CONTRIBUTING.md](../../CONTRIBUTING.md), doğrulama süreçleri için [test rehberi](../development/testing.md) belgelerine bakın.
-
 ## Sorumluluk reddi
 
 Sorumlu kullanım yönergeleri için [DISCLAIMER.md](../../DISCLAIMER.md) dosyasına bakın.
 
-REA; yasal araştırma, eğitim, birlikte çalışabilirlik, yazılımın korunması ve sahibi olduğunuz ya da inceleme yetkiniz bulunan yazılımların analizi için tasarlanmıştır.
-
 Projenin yasa dışı veya yetkisiz kullanıma ilişkin tutumu tüm REA sürümleri,
 dağıtım kanalları ve platformlar için geçerlidir; her kopya geçerli lisanslarını
 korur.
+
+REA; yasal araştırma, eğitim, birlikte çalışabilirlik, yazılımın korunması ve sahibi olduğunuz ya da inceleme yetkiniz bulunan yazılımların analizi için tasarlanmıştır.
 
 ## Lisans
 
