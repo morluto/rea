@@ -931,12 +931,15 @@ bytes also count toward `artifact_limits.expanded_bytes`. See
 [Lua precompiled chunks](../guides/artifacts/lua-bytecode.md).
 
 Coreboot CBFS and FMAP ROM inventory refuses an FMAP table beyond 1,024 areas
-(`The Coreboot FMAP area allowance`) or a CBFS chain beyond 16,384 `LARCHIVE`
-records (`The Coreboot CBFS record allowance`). Both are fixed representation
-ceilings with no runtime override. Aggregate exposed CBFS member bytes count
-toward `artifact_limits.expanded_bytes`, and uncompressed SELF payload header
-probing scans up to 64 28-byte segments (reporting an explicit limitation if
-unterminated while keeping the full payload extractable). See
+(`The Coreboot FMAP area allowance`), a CBFS chain beyond 16,384 `LARCHIVE`
+records (`The Coreboot CBFS record allowance`), or aggregate retained member
+names, normalized paths and implied directory prefixes beyond 4 MiB (`The
+Coreboot CBFS path allowance`; keys deeper than 16 segments or past 16,384
+implied directories flatten directly under `cbfs/`). All three are fixed
+representation ceilings with no runtime override. Aggregate exposed CBFS member
+bytes count toward `artifact_limits.expanded_bytes`, and uncompressed SELF
+payload header probing scans up to 64 28-byte segments (reporting an explicit
+limitation if unterminated while keeping the full payload extractable). See
 [Coreboot CBFS and FMAP ROM images](../guides/firmware/coreboot-cbfs.md).
 
 `artifact.member_count` (launch seed `REA_ARTIFACT_MEMBER_COUNT`, default

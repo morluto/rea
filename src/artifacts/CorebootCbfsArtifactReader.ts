@@ -9,6 +9,7 @@ import {
   COREBOOT_CBFS_FILE_MAGIC,
   COREBOOT_CBFS_HEADER_BYTES,
   COREBOOT_CBFS_LEGACY_STAGE_HEADER_BYTES,
+  COREBOOT_CBFS_MAX_PATH_BYTES,
   COREBOOT_CBFS_MAX_RECORDS,
   COREBOOT_CBFS_METADATA_EXTENDED_MAX_BYTES,
   COREBOOT_CBFS_METADATA_MAX_BYTES,
@@ -323,6 +324,7 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
 
         let parsedEntry = parseCorebootCbfsFileHeader(hdrSlice, pos, {
           availableRegionBytes: regionEnd - pos,
+          allowPartialSlice: true,
         });
         if (parsedEntry.ok && parsedEntry.value.metadataTruncatedBySlice) {
           const extendedLen = Math.min(
@@ -330,20 +332,21 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
             COREBOOT_CBFS_METADATA_EXTENDED_MAX_BYTES,
             regionEnd - pos,
           );
-          if (extendedLen > hdrSlice.length) {
-            const extendedSlice = await readArtifactFileBytes(
-              "coreboot-cbfs",
-              handle,
-              pos,
-              extendedLen,
-              initial.size,
-              signal,
-            );
-            this.assertOpen(signal);
-            parsedEntry = parseCorebootCbfsFileHeader(extendedSlice, pos, {
-              availableRegionBytes: regionEnd - pos,
-            });
-          }
+          const finalSlice =
+            extendedLen > hdrSlice.length
+              ? await readArtifactFileBytes(
+                  "coreboot-cbfs",
+                  handle,
+                  pos,
+                  extendedLen,
+                  initial.size,
+                  signal,
+                )
+              : hdrSlice;
+          this.assertOpen(signal);
+          parsedEntry = parseCorebootCbfsFileHeader(finalSlice, pos, {
+            availableRegionBytes: regionEnd - pos,
+          });
         }
         if (!parsedEntry.ok) {
           coverageUnknown = true;
@@ -503,12 +506,24 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
             }
           }
 
-          const { path: logicalPath, sanitized } =
-            normalizeCorebootCbfsEntryPath(
-              entry.name,
-              entry.headerOffset,
-              pathRegistry,
+          const allocatedPath = normalizeCorebootCbfsEntryPath(
+            entry.name,
+            entry.headerOffset,
+            pathRegistry,
+          );
+          if (!allocatedPath.ok) {
+            throw artifactFixedLimitFailure(
+              {
+                name: "The Coreboot CBFS path allowance",
+                kind: "parser",
+                limit: COREBOOT_CBFS_MAX_PATH_BYTES,
+                unit: "bytes",
+              },
+              `Coreboot CBFS member paths and implied directory prefixes require ${String(allocatedPath.requiredBytes)} bytes, exceeding the fixed ${String(COREBOOT_CBFS_MAX_PATH_BYTES)}-byte representation allowance`,
+              "memory",
             );
+          }
+          const { path: logicalPath, sanitized } = allocatedPath;
           if (entryLimitations.length > 0) {
             coverageUnknown = true;
             for (const msg of entryLimitations) limitations.push(msg);

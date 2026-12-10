@@ -58,9 +58,13 @@ each member's SHA-256 content digest.
 ## Limits and bounds
 
 - Fixed representation ceilings (no runtime override): at most 1,024 FMAP areas
-  (`The Coreboot FMAP area allowance`) and 16,384 walked `LARCHIVE` records
-  (`The Coreboot CBFS record allowance`); inputs exceeding either are refused
-  with a structured fixed-ceiling failure rather than silently dropping entries.
+  (`The Coreboot FMAP area allowance`), 16,384 walked `LARCHIVE` records
+  (`The Coreboot CBFS record allowance`), and 4 MiB of aggregate retained member
+  names, normalized paths, and implied directory prefixes (`The Coreboot CBFS
+  path allowance`; keys deeper than 16 path segments or beyond 16,384 implied
+  directories flatten directly under `cbfs/` while keeping the raw key in
+  `cbfs_name`). Inputs exceeding any ceiling are refused with a structured
+  fixed-ceiling failure rather than silently dropping entries.
 - Aggregate exposed member bytes count toward `artifact_limits.expanded_bytes`.
 - Uncompressed SELF payload segment tables probe up to 64 28-byte segments
   (1,792 bytes); if no `ENTR` terminator is reached within that bound, the

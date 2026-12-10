@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  COREBOOT_CBFS_MAX_PATH_BYTES,
   COREBOOT_CBFS_SELF_MAX_SEGMENTS,
   COREBOOT_CBFS_SELF_SEGMENT_BYTES,
   COREBOOT_FMAP_AREAS_LIMIT,
@@ -232,44 +233,106 @@ describe("Coreboot CBFS & FMAP parser", () => {
     expect(parsedBad.value.attributeLimitations.length).toBeGreaterThan(0);
   });
 
+  it("defers UTF-8 validation across partial 256-byte slices and bounds deep/large CBFS paths before prefix allocation", () => {
+    // 231 ASCII bytes + 'é' (0xC3 0xA9): byte 255 holds only 0xC3 in a 256-byte slice.
+    const splitName = `${"a".repeat(231)}é`;
+    const splitRom = buildCorebootCbfsRom({
+      includeFmap: false,
+      includeMasterHeader: false,
+      entries: [{ name: splitName, type: 0x50, data: Buffer.from("SPLIT_OK") }],
+    });
+    const pass1 = parseCorebootCbfsFileHeader(splitRom.subarray(0, 256), 0, {
+      availableRegionBytes: splitRom.length,
+      allowPartialSlice: true,
+    });
+    expect(pass1.ok).toBe(true);
+    if (!pass1.ok) return;
+    expect(pass1.value.metadataTruncatedBySlice).toBe(true);
+
+    const pass2 = parseCorebootCbfsFileHeader(
+      splitRom.subarray(0, pass1.value.relativeDataOffset),
+      0,
+      { availableRegionBytes: splitRom.length },
+    );
+    expect(pass2.ok).toBe(true);
+    if (!pass2.ok) return;
+    expect(pass2.value.name).toBe(splitName);
+    expect(pass2.value.metadataTruncatedBySlice).toBe(false);
+
+    // Deep nested key (> 16 segments) flattens directly under cbfs/ with zero new directory prefixes.
+    const deepReg = createCorebootCbfsPathRegistry();
+    const deepKey = Array.from({ length: 100 }, (_, i) => `d${String(i)}`).join(
+      "/",
+    );
+    const deepAlloc = normalizeCorebootCbfsEntryPath(deepKey, 0x1000, deepReg);
+    expect(deepAlloc).toEqual({
+      ok: true,
+      path: "cbfs/entry_0x1000.bin",
+      sanitized: true,
+    });
+    expect(deepReg.directories.size).toBe(1);
+
+    // Aggregate retained path/name bytes above COREBOOT_CBFS_MAX_PATH_BYTES are rejected before insertion.
+    const capReg = createCorebootCbfsPathRegistry();
+    capReg.retainedPathBytes = COREBOOT_CBFS_MAX_PATH_BYTES - 16;
+    const overCap = normalizeCorebootCbfsEntryPath(
+      "exceeds_budget_name.bin",
+      0x2000,
+      capReg,
+    );
+    expect(overCap.ok).toBe(false);
+    expect(capReg.files.size).toBe(0);
+  });
+
   it("allocates collision-free paths for flat CBFS names, prefix conflicts, and generated-name collisions, and refuses excess FMAP areas", () => {
     const registry = createCorebootCbfsPathRegistry();
     expect(normalizeCorebootCbfsEntryPath("config", 0x400, registry)).toEqual({
+      ok: true,
       path: "cbfs/config",
       sanitized: false,
     });
     expect(
       normalizeCorebootCbfsEntryPath("config__0x800", 0x600, registry),
     ).toEqual({
+      ok: true,
       path: "cbfs/config__0x800",
       sanitized: false,
     });
     // Duplicate "config" at 0x800 must NOT collide with existing "config__0x800".
     const dupConfig = normalizeCorebootCbfsEntryPath("config", 0x800, registry);
+    expect(dupConfig.ok).toBe(true);
+    if (!dupConfig.ok) return;
     expect(dupConfig.sanitized).toBe(true);
     expect(dupConfig.path).not.toBe("cbfs/config");
     expect(dupConfig.path).not.toBe("cbfs/config__0x800");
 
     // Prefix conflict: file "a" followed by nested "a/b" (and vice versa "d/e" then "d").
     expect(normalizeCorebootCbfsEntryPath("a", 0x900, registry)).toEqual({
+      ok: true,
       path: "cbfs/a",
       sanitized: false,
     });
     const ab = normalizeCorebootCbfsEntryPath("a/b", 0xa00, registry);
+    expect(ab.ok).toBe(true);
+    if (!ab.ok) return;
     expect(ab.sanitized).toBe(true);
     expect(ab.path.startsWith("cbfs/a/")).toBe(false);
 
     expect(normalizeCorebootCbfsEntryPath("d/e", 0xb00, registry)).toEqual({
+      ok: true,
       path: "cbfs/d/e",
       sanitized: false,
     });
     const dFile = normalizeCorebootCbfsEntryPath("d", 0xc00, registry);
+    expect(dFile.ok).toBe(true);
+    if (!dFile.ok) return;
     expect(dFile.sanitized).toBe(true);
     expect(dFile.path).not.toBe("cbfs/d");
 
     expect(
       normalizeCorebootCbfsEntryPath("../etc/passwd", 0xd00, registry),
     ).toEqual({
+      ok: true,
       path: "cbfs/entry_0xd00.bin",
       sanitized: true,
     });

@@ -381,5 +381,41 @@ describe("CorebootCbfsArtifactReader", () => {
     await expect(scanCanonicalArtifactInventory(hugeFmapPath)).rejects.toThrow(
       /FMAP area allowance|representation allowance/u,
     );
+
+    // 4. Long UTF-8 filename split across the 256-byte boundary + deeply nested key flattening.
+    const splitUtf8Name = `${"a".repeat(231)}é`;
+    const deepNestedName = Array.from(
+      { length: 64 },
+      (_, i) => `seg${String(i)}`,
+    ).join("/");
+    const longNameRom = buildCorebootCbfsRom({
+      romSize: 0x4000,
+      entries: [
+        { name: splitUtf8Name, type: 0x50, data: Buffer.from("UTF8_SPLIT") },
+        { name: deepNestedName, type: 0x50, data: Buffer.from("DEEP_FLAT") },
+        { name: "after_long", type: 0x50, data: Buffer.from("AFTER_LONG") },
+      ],
+    });
+    const longNamePath = await writeRom("long_utf8_and_deep.rom", longNameRom);
+    const longSnap = await scanCanonicalArtifactInventory(longNamePath);
+    expect(longSnap.coverage.status).toBe("complete");
+    expect(
+      longSnap.occurrences.some(
+        (o) =>
+          o.format_metadata?.kind === "coreboot-cbfs-entry" &&
+          o.format_metadata.cbfs_name === splitUtf8Name,
+      ),
+    ).toBe(true);
+    const deepOcc = longSnap.occurrences.find(
+      (o) =>
+        o.format_metadata?.kind === "coreboot-cbfs-entry" &&
+        o.format_metadata.cbfs_name === deepNestedName,
+    );
+    expect(deepOcc).toBeDefined();
+    // Deep key flattened directly under cbfs/ (single slash) without creating 64 nested directory nodes.
+    expect(deepOcc?.logical_path.split("/")).toHaveLength(2);
+    expect(
+      longSnap.occurrences.some((o) => o.logical_path === "cbfs/after_long"),
+    ).toBe(true);
   });
 });

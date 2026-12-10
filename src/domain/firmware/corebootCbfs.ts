@@ -45,6 +45,9 @@ export const COREBOOT_CBFS_METADATA_MAX_BYTES = 256;
 export const COREBOOT_CBFS_METADATA_EXTENDED_MAX_BYTES = 4096;
 export const COREBOOT_CBFS_DEFAULT_ALIGNMENT = 64;
 export const COREBOOT_CBFS_MAX_RECORDS = 16_384;
+export const COREBOOT_CBFS_MAX_PATH_DEPTH = 16;
+export const COREBOOT_CBFS_MAX_DIRECTORY_NODES = 16_384;
+export const COREBOOT_CBFS_MAX_PATH_BYTES = 4 * 1024 * 1024;
 export const COREBOOT_CBFS_PREFIX_SCAN_BYTES = 4096;
 export const COREBOOT_CBFS_SELF_SEGMENT_BYTES = 28;
 export const COREBOOT_CBFS_SELF_MAX_SEGMENTS = 64;
@@ -479,7 +482,11 @@ const isUniformPadding = (
 export const parseCorebootCbfsFileHeader = (
   headerSlice: Uint8Array,
   fileOffset: number,
-  options: { readonly availableRegionBytes?: number } = {},
+  options: {
+    readonly availableRegionBytes?: number;
+    /** Defer UTF-8 name validation when an initial small slice cuts the filename before NUL. */
+    readonly allowPartialSlice?: boolean;
+  } = {},
 ): Result<ParsedCorebootCbfsFileHeader, CorebootCbfsParseFailure> => {
   if (headerSlice.length < COREBOOT_CBFS_FILE_HEADER_BYTES) {
     return err(
@@ -555,26 +562,60 @@ export const parseCorebootCbfsFileHeader = (
     }
   }
   let metadataTruncatedBySlice = false;
-  if (nameNulIndex < 0 && readableNameEnd < nameLimit) {
+  const nameTruncatedBySlice = nameNulIndex < 0 && readableNameEnd < nameLimit;
+  if (nameTruncatedBySlice) {
     metadataTruncatedBySlice = true;
+    // Never run strict UTF-8 decoding on a partial slice that may have split a
+    // multi-byte character across the initial read boundary.
+    if (options.allowPartialSlice === true) {
+      return ok({
+        headerOffset: fileOffset,
+        dataOffset: fileOffset + dataOff,
+        relativeDataOffset: dataOff,
+        dataLength,
+        fileType: FILE_TYPE_NAMES[fileTypeRaw] ?? "unknown",
+        fileTypeRaw,
+        name: "",
+        compression: "unknown",
+        decompressedSize: null,
+        loadAddress: null,
+        entryOffset: null,
+        memoryLength: null,
+        declaredHashAlgorithm: null,
+        declaredHashHex: null,
+        attributeLimitations: [],
+        metadataTruncatedBySlice: true,
+      });
+    }
   }
-  const nameDecoded = decodeUtf8PreservingBomOrNull(
-    headerSlice.subarray(
-      COREBOOT_CBFS_FILE_HEADER_BYTES,
-      nameNulIndex >= 0 ? nameNulIndex : readableNameEnd,
-    ),
-  );
-  if (nameDecoded === null) {
-    return err(
-      malformedInput(
-        "coreboot-cbfs",
-        `CBFS entry filename at 0x${fileOffset.toString(16)} is not valid UTF-8`,
-        { offset: fileOffset + 24, field: "cbfs_file.filename" },
+  let nameDecoded = "";
+  const attributeLimitations: string[] = [];
+  if (nameTruncatedBySlice) {
+    attributeLimitations.push(
+      `CBFS filename at 0x${fileOffset.toString(16)} exceeds the ${String(headerSlice.length)}-byte metadata read window without NUL termination; entry name and remaining metadata are unknown.`,
+    );
+  } else {
+    const decoded = decodeUtf8PreservingBomOrNull(
+      headerSlice.subarray(
+        COREBOOT_CBFS_FILE_HEADER_BYTES,
+        nameNulIndex >= 0 ? nameNulIndex : readableNameEnd,
       ),
     );
+    if (decoded === null) {
+      return err(
+        malformedInput(
+          "coreboot-cbfs",
+          `CBFS entry filename at 0x${fileOffset.toString(16)} is not valid UTF-8`,
+          { offset: fileOffset + 24, field: "cbfs_file.filename" },
+        ),
+      );
+    }
+    nameDecoded = decoded;
   }
 
-  let compression: CorebootCbfsCompression = "none";
+  let compression: CorebootCbfsCompression = nameTruncatedBySlice
+    ? "unknown"
+    : "none";
   let sawValidCompression = false;
   let decompressedSize: number | null = null;
   let loadAddress: string | null = null;
@@ -582,7 +623,6 @@ export const parseCorebootCbfsFileHeader = (
   let memoryLength: number | null = null;
   let declaredHashAlgorithm: "sha1" | "sha256" | "sha512" | null = null;
   let declaredHashHex: string | null = null;
-  const attributeLimitations: string[] = [];
 
   if (attrOff > 0 && attrOff < dataOff) {
     let pos = attrOff;
@@ -783,13 +823,46 @@ export const parseCorebootLegacyStageHeader = (
 export interface CorebootCbfsPathRegistry {
   readonly files: Set<string>;
   readonly directories: Set<string>;
+  retainedPathBytes: number;
 }
 
-/** Track allocated CBFS POSIX paths and implied directories to prevent exact and prefix conflicts. */
+/** Track allocated CBFS POSIX paths, implied directories, and retained path bytes. */
 export const createCorebootCbfsPathRegistry = (): CorebootCbfsPathRegistry => ({
   files: new Set<string>(),
   directories: new Set<string>(["cbfs"]),
+  retainedPathBytes: 4,
 });
+
+const utf8ByteLength = (text: string): number => {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+};
+
+const countSlashes = (text: string): number => {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 47) count += 1;
+  }
+  return count;
+};
 
 const ancestorDirectories = (path: string): string[] => {
   const dirs: string[] = [];
@@ -814,27 +887,81 @@ const pathConflicts = (
   return false;
 };
 
-const registerAllocatedPath = (
-  path: string,
+export type CorebootCbfsPathAllocation =
+  | { readonly ok: true; readonly path: string; readonly sanitized: boolean }
+  | { readonly ok: false; readonly requiredBytes: number };
+
+const commitAllocatedPath = (
+  rawNameBytes: number,
+  chosenPath: string,
+  sanitized: boolean,
   registry: CorebootCbfsPathRegistry,
-): void => {
-  registry.files.add(path);
-  for (const dir of ancestorDirectories(path)) {
+): CorebootCbfsPathAllocation => {
+  const dirs = ancestorDirectories(chosenPath);
+  let addedBytes = rawNameBytes + utf8ByteLength(chosenPath);
+  for (const dir of dirs) {
+    if (!registry.directories.has(dir)) {
+      addedBytes += utf8ByteLength(dir);
+    }
+  }
+  const nextTotal = registry.retainedPathBytes + addedBytes;
+  if (nextTotal > COREBOOT_CBFS_MAX_PATH_BYTES) {
+    return { ok: false, requiredBytes: nextTotal };
+  }
+  registry.retainedPathBytes = nextTotal;
+  registry.files.add(chosenPath);
+  for (const dir of dirs) {
     registry.directories.add(dir);
+  }
+  return { ok: true, path: chosenPath, sanitized };
+};
+
+const allocateFlatPath = (
+  stem: string,
+  registry: CorebootCbfsPathRegistry,
+): string => {
+  if (!pathConflicts(stem, registry)) return stem;
+  for (let suffix = 2; ; suffix += 1) {
+    const candidate = `${stem}_${String(suffix)}`;
+    if (!pathConflicts(candidate, registry)) return candidate;
   }
 };
 
 /**
  * Allocate a collision-free relative POSIX path under `cbfs/` for a flat CBFS
- * key, avoiding exact duplicates, generated-suffix collisions, and file-vs-dir
- * prefix conflicts (`a` vs `a/b`). The caller's `registry` is updated in place.
+ * key while bounding expanded path depth, implied directory nodes, and total
+ * retained path/prefix bytes before allocation. Deep keys (> 16 segments) or
+ * keys that would exceed the directory-node bound flatten directly under
+ * `cbfs/`, while preserving the original CBFS key in metadata.
  */
 export const normalizeCorebootCbfsEntryPath = (
   rawName: string,
   headerOffset: number,
   registry: CorebootCbfsPathRegistry,
-): { readonly path: string; readonly sanitized: boolean } => {
+): CorebootCbfsPathAllocation => {
+  const rawNameBytes = utf8ByteLength(rawName);
+  if (
+    registry.retainedPathBytes + rawNameBytes >
+    COREBOOT_CBFS_MAX_PATH_BYTES
+  ) {
+    return {
+      ok: false,
+      requiredBytes: registry.retainedPathBytes + rawNameBytes,
+    };
+  }
+
   const trimmed = rawName.replace(/^\/+/u, "");
+  const offsetTag = `0x${headerOffset.toString(16)}`;
+  const slashCount = countSlashes(trimmed);
+  const exceedsHierarchyBound =
+    slashCount >= COREBOOT_CBFS_MAX_PATH_DEPTH ||
+    registry.directories.size + slashCount > COREBOOT_CBFS_MAX_DIRECTORY_NODES;
+
+  if (exceedsHierarchyBound) {
+    const flat = allocateFlatPath(`cbfs/entry_${offsetTag}.bin`, registry);
+    return commitAllocatedPath(rawNameBytes, flat, true, registry);
+  }
+
   const parts = trimmed.split("/");
   const safe =
     trimmed.length > 0 &&
@@ -846,35 +973,24 @@ export const normalizeCorebootCbfsEntryPath = (
         part !== ".." &&
         !/[\x00-\x1f\x7f]/u.test(part),
     );
-  const offsetTag = `0x${headerOffset.toString(16)}`;
   const base = safe ? `cbfs/${trimmed}` : `cbfs/entry_${offsetTag}.bin`;
   if (!pathConflicts(base, registry)) {
-    registerAllocatedPath(base, registry);
-    return { path: base, sanitized: !safe };
+    return commitAllocatedPath(rawNameBytes, base, !safe, registry);
   }
 
   // Prefer keeping directory structure when no ancestor is already a file;
   // flatten slashes into underscores when an ancestor prefix is already a file.
   const firstFallback = `${base}__${offsetTag}`;
   if (!pathConflicts(firstFallback, registry)) {
-    registerAllocatedPath(firstFallback, registry);
-    return { path: firstFallback, sanitized: true };
+    return commitAllocatedPath(rawNameBytes, firstFallback, true, registry);
   }
 
-  const flatStem = safe
-    ? `cbfs/${trimmed.replaceAll("/", "_")}__${offsetTag}`
-    : `cbfs/entry_${offsetTag}`;
-  if (!pathConflicts(flatStem, registry)) {
-    registerAllocatedPath(flatStem, registry);
-    return { path: flatStem, sanitized: true };
-  }
-  for (let suffix = 2; ; suffix += 1) {
-    const candidate = `${flatStem}_${String(suffix)}`;
-    if (!pathConflicts(candidate, registry)) {
-      registerAllocatedPath(candidate, registry);
-      return { path: candidate, sanitized: true };
-    }
-  }
+  const flatStem =
+    safe && trimmed.length <= 200
+      ? `cbfs/${trimmed.replaceAll("/", "_")}__${offsetTag}`
+      : `cbfs/entry_${offsetTag}`;
+  const flat = allocateFlatPath(flatStem, registry);
+  return commitAllocatedPath(rawNameBytes, flat, true, registry);
 };
 
 export const alignUp = (value: number, alignment: number): number => {
