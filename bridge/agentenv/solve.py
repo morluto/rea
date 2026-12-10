@@ -40,9 +40,13 @@ def _field(value, name: str):
     return value.get(name) if isinstance(value, dict) else getattr(value, name, None)
 
 
+#: The largest integer REA's report schema accepts (JavaScript's Number.MAX_SAFE_INTEGER).
+MAX_SAFE_INTEGER = 2 ** 53 - 1
+
+
 def _count(value) -> int | None:
-    """A nonnegative integer as REA's report declares turns; bool is an int in Python but not a count."""
-    return value if type(value) is int and value >= 0 else None
+    """A nonnegative safe integer as REA's report declares turns; bool is an int in Python but not a count."""
+    return value if type(value) is int and 0 <= value <= MAX_SAFE_INTEGER else None
 
 
 def _amount(value) -> float | None:
