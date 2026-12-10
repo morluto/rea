@@ -35,18 +35,21 @@ export const statePath = (
   changes: [],
 });
 
-/** The draft of files by home path, every one served, from the seed to the end, with the paths the export selected and its state directories. */
+/** Draft the served files from seed to end using the export's selections and state directories. */
 export const draftOf = (
   files: Record<string, DesktopStatePath>,
   selected: readonly string[] = [],
   stateDirectories: readonly string[] = [],
-): readonly TaskDraftFile[] =>
-  draftTaskFiles(
-    new Map(Object.entries(files)),
-    () => true,
+  served: (home: string) => boolean = () => true,
+): readonly TaskDraftFile[] => {
+  const byHome = new Map(Object.entries(files));
+  return draftTaskFiles(
+    byHome,
+    served,
     { seed: 0, end: 1 },
-    leftOutFiles(new Map(Object.entries(files)), stateDirectories, selected),
+    leftOutFiles(byHome, stateDirectories, selected),
   );
+};
 
 /** An XML text's view, which a test's own text always has. */
 export const xml = (text: string): JsonValue => {
