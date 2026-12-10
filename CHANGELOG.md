@@ -8,6 +8,8 @@
 
 ### Fixes
 
+- Preserve byte-exact Windows portable stdin when PowerShell uses UTF-8, including raw input and MCP startup. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.
+
 - Mark BAML documents with unread bytes after DocumentEnd as partially decoded while retaining their parsed elements, bindings and resource references. [#18522](https://github.com/morluto/rea/pull/18522). Thanks @xu91102.
 
 - Use registered CLI commands in selector-recovery guidance while preserving MCP tool names, provider context, and explicitly excluded values. [#14162](https://github.com/morluto/rea/issues/14162).

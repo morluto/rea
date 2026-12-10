@@ -188,12 +188,15 @@ it.skipIf(process.platform !== "win32").each([
   ["powershell.exe", "mcp"],
   ["powershell.exe", "--mcp"],
   ["powershell.exe", "-"],
+  ["powershell-utf8", "mcp"],
+  ["powershell-utf8", "-"],
   ["pwsh.exe", "mcp"],
   ["pwsh.exe", "--mcp"],
   ["pwsh.exe", "-"],
 ] as const)(
   "%s relays full-duplex %s bytes before stdin EOF and preserves the exit code",
   async (shell, mode) => {
+    const firstLine = `${shell === "powershell-utf8" ? "\uFEFF" : ""}first-中文\n`;
     const root = await createTestTempDirectory("rea-portable-duplex-");
     await prepareLauncherProbe(
       root,
@@ -216,7 +219,7 @@ it.skipIf(process.platform !== "win32").each([
       command:
         shell === "node"
           ? join(root, "runtime/node.exe")
-          : shell === "powershell.exe"
+          : shell.startsWith("powershell")
             ? join(
                 process.env.SystemRoot!,
                 "System32/WindowsPowerShell/v1.0/powershell.exe",
@@ -230,12 +233,13 @@ it.skipIf(process.platform !== "win32").each([
               "-NonInteractive",
               "-ExecutionPolicy",
               "Bypass",
-              ...(shell === "powershell.exe" && mode === "-"
+              ...(shell === "powershell-utf8" ||
+              (shell === "powershell.exe" && mode === "-")
                 ? [
                     // Windows PowerShell rejects a lone "-" during -File
                     // argument binding, before the launcher starts.
                     "-Command",
-                    `& '${join(root, "rea.ps1").replaceAll("'", "''")}' '-'; exit $LASTEXITCODE`,
+                    `${shell === "powershell-utf8" ? "[Console]::InputEncoding = [Text.UTF8Encoding]::new($true); " : ""}& '${join(root, "rea.ps1").replaceAll("'", "''")}' '${mode}'; exit $LASTEXITCODE`,
                   ]
                 : ["-File", join(root, "rea.ps1"), mode]),
             ],
@@ -272,18 +276,16 @@ it.skipIf(process.platform !== "win32").each([
     try {
       if (stdin === null) throw new Error("Missing fixture stdin pipe");
       await new Promise<void>((resolve, reject) => {
-        stdin.write("first-中文\n", (cause) =>
-          cause ? reject(cause) : resolve(),
-        );
+        stdin.write(firstLine, (cause) => (cause ? reject(cause) : resolve()));
       });
-      await waitFor(() => expect(stdout(), diagnostic()).toBe("first-中文\n"));
+      await waitFor(() => expect(stdout(), diagnostic()).toBe(firstLine));
       await new Promise<void>((resolve, reject) => {
         stdin.write("second-é\n", (cause) =>
           cause ? reject(cause) : resolve(),
         );
       });
       await waitFor(() =>
-        expect(stdout(), diagnostic()).toBe("first-中文\nsecond-é\n"),
+        expect(stdout(), diagnostic()).toBe(firstLine + "second-é\n"),
       );
       await waitFor(() =>
         expect(
@@ -298,7 +300,7 @@ it.skipIf(process.platform !== "win32").each([
       );
       stdin.end();
       await expect(lifecycle.finished).resolves.toMatchObject({ code: 17 });
-      expect(stdout()).toBe("first-中文\nsecond-é\neof\n");
+      expect(stdout()).toBe(firstLine + "second-é\neof\n");
     } finally {
       lifecycle.requestCleanup();
       await lifecycle.finished.catch(() => undefined);

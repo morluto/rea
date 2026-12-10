@@ -29,9 +29,23 @@ if ($reaMcp -or ($reaReadsStdin -and -not $reaObjectPipeline)) {
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Threading.Tasks;
 
 public static class ReaPortableStreamRelay {
+  private static Process StartWithRawInput(ProcessStartInfo start) {
+    var encoding = Console.InputEncoding;
+    if (encoding.GetPreamble().Length == 0) return Process.Start(start);
+    // Framework's redirected StreamWriter flushes its BOM during Start,
+    // before the relay can write any caller bytes through BaseStream.
+    try {
+      Console.InputEncoding = new UTF8Encoding(false);
+      return Process.Start(start);
+    } finally {
+      Console.InputEncoding = encoding;
+    }
+  }
+
   private static async Task CopyInput(Stream source, Stream destination) {
     try {
       var buffer = new byte[81920];
@@ -47,7 +61,7 @@ public static class ReaPortableStreamRelay {
   }
 
   public static int Run(ProcessStartInfo start) {
-    using (var child = Process.Start(start)) {
+    using (var child = StartWithRawInput(start)) {
       var output = child.StandardOutput.BaseStream.CopyToAsync(Console.OpenStandardOutput());
       var error = child.StandardError.BaseStream.CopyToAsync(Console.OpenStandardError());
       var input = CopyInput(Console.OpenStandardInput(), child.StandardInput.BaseStream);
