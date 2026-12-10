@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import {
+  draftFile,
   draftOf,
   passing,
   pointerOf,
@@ -318,13 +319,8 @@ describe("draftTaskFiles upkeep in an archive", () => {
         `<styles xmlns:loext="urn:loext" xmlns:fo="urn:fo"><style name="Text">${text}</style><style name="Heading">${heading}</style></styles>`,
       ),
     ]);
-  const drafted = (before: JsonValue, after: JsonValue) => {
-    const [file] = draftOf({
-      "Documents/flyer.odt": statePath("document", "zip", before, after),
-    });
-    if (file === undefined) throw new Error("the file did not change");
-    return file;
-  };
+  const drafted = (before: JsonValue, after: JsonValue) =>
+    draftFile("Documents/flyer.odt", "zip", before, after);
   const filled =
     "/entries/[name=styles.xml]/view/root/children/[name=style][@name=Text]/children/[name=props]/attributes/loext:tab-stop-distance";
 

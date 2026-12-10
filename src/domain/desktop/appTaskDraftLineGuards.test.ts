@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { draftOf, passing, statePath } from "./appTaskDraft.fixture.js";
+import {
+  draftFile,
+  draftOf,
+  passing,
+  statePath,
+} from "./appTaskDraft.fixture.js";
 import { textView } from "./stateFormats.js";
 
 const FILE = "Documents/trip.txt";
@@ -22,13 +27,8 @@ const lines = (...added: string[]) =>
     "</map>",
   ].join("\n");
 
-const drafted = (before: string, after: string) => {
-  const [file] = draftOf({
-    [FILE]: statePath("document", "text", textView(before), textView(after)),
-  });
-  if (file === undefined) throw new Error("the file did not change");
-  return file;
-};
+const drafted = (before: string, after: string) =>
+  draftFile(FILE, "text", textView(before), textView(after));
 
 const passingLines = (file: ReturnType<typeof drafted>, text: string) =>
   passing(FILE, textView(text), file.suggested, "text");

@@ -58,6 +58,18 @@ export const xml = (text: string): JsonValue => {
   return view;
 };
 
+export const draftFile = (
+  file: string,
+  format: Format,
+  before: JsonValue,
+  after: JsonValue,
+  role: Role = "document",
+): TaskDraftFile => {
+  const [drafted] = draftOf({ [file]: statePath(role, format, before, after) });
+  if (drafted === undefined) throw new Error("the file did not change");
+  return drafted;
+};
+
 /** The one drafted file of an XML file's two saves. */
 export const xmlDraft = (
   before: string,
@@ -66,13 +78,7 @@ export const xmlDraft = (
     role = "document",
     file = "Documents/doc.xml",
   }: { role?: Role; file?: string } = {},
-): TaskDraftFile => {
-  const [drafted] = draftOf({
-    [file]: statePath(role, "xml", xml(before), xml(after)),
-  });
-  if (drafted === undefined) throw new Error("the file did not change");
-  return drafted;
-};
+): TaskDraftFile => draftFile(file, "xml", xml(before), xml(after), role);
 
 /** Which checks pass on a file view, in order. */
 export const passing = (
