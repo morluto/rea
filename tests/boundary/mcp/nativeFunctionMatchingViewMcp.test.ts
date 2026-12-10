@@ -141,6 +141,12 @@ it.each(["ordinary", "oversized-singleton"] as const)(
           page.view.collection !== collection
         )
           throw new Error("Expected function-matches page");
+        expect(page).toMatchObject({
+          parent_evidence_id: parent.evidence_id,
+          scope: "provider-observed-inputs",
+          left: { evidence_id: LEFT_EV },
+          right: { evidence_id: RIGHT_EV },
+        });
         const bytes = Buffer.byteLength(JSON.stringify(page));
         if (mode === "ordinary") expect(bytes).toBeLessThanOrEqual(1_048_576);
         expect(page.coverage.total).toBe(entries.length);
@@ -163,12 +169,30 @@ it.each(["ordinary", "oversized-singleton"] as const)(
       }
       expect(rows).toHaveLength(entries.length);
       if (collection === "functions")
-        expect(rows.map((row) => (row as { name: string }).name)).toEqual(
-          entries.map((entry) => entry.name),
+        expect(rows).toMatchObject(
+          entries.map((entry, index) => ({
+            function_id: `${LEFT_EV}/${String(index)}`,
+            match_id: matches[index]!.match_id,
+            state: "only_left",
+            side: "left",
+            inventory_evidence_id: LEFT_EV,
+            source_index: index,
+            address: `0x${(0x1000 + index * 0x10).toString(16)}`,
+            evidence_links: [LEFT_EV],
+            name: entry.name,
+          })),
         );
       else
-        expect(rows.map((row) => (row as { reason: string }).reason)).toEqual(
-          entries.map((entry) => entry.reason),
+        expect(rows).toMatchObject(
+          matches.map((match) => ({
+            match_id: match.match_id,
+            state: "only_left",
+            basis: null,
+            left_count: 1,
+            right_count: 0,
+            reason: match.reason,
+            compare_functions_input: null,
+          })),
         );
     }
   },
