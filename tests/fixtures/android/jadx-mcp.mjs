@@ -224,6 +224,8 @@ register("get_class_summary", () =>
     full_name: mode === "wrong-class" ? "fixture.Other" : "fixture.Target",
     raw_name: mode === "wrong-class" ? "fixture.Other" : "fixture.Target",
     name: "Target",
+    superclass: "java.lang.Object",
+    interfaces: [],
     method_count: mode === "summary-error" ? -1 : methods.length,
     field_count: 0,
     inner_class_count: 0,

@@ -114,6 +114,8 @@ export const jadxClassSchema = z.object({
   full_name: z.string().min(1),
   raw_name: z.string().min(1),
   name: z.string(),
+  superclass: z.string().nullable().optional(),
+  interfaces: z.array(z.string()).optional(),
   method_count: count,
   field_count: count,
   inner_class_count: count,

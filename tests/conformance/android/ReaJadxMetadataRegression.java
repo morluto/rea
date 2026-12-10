@@ -1076,8 +1076,22 @@ public class ReaJadxMetadataRegression {
       require(states.size() == decompiler.getRoot().getClasses().size(), "Metadata changed class inventory");
       require(apiSummary.getAsJsonArray("fields").get(0).getAsJsonObject().get("type").getAsString().contains("Comparator"),
           "Generic field type was truncated");
+      require(apiSummary.get("superclass").getAsString().equals("android.app.ListActivity")
+          && apiSummary.getAsJsonArray("interfaces").isEmpty(),
+          "ApiDemos superclass/interfaces mismatch: " + apiSummary);
+      JsonObject captureVideoSummary = call(handle, bridge, "get_class_summary",
+          arguments("androidx.activity.result.contract.ActivityResultContracts$CaptureVideo"));
+      require(captureVideoSummary.get("superclass").getAsString()
+          .equals("androidx.activity.result.contract.ActivityResultContract"),
+          "Generic superclass did not erase type arguments: " + captureVideoSummary);
       JsonObject componentArgs = arguments("androidx.activity.ComponentActivity");
       JsonObject componentSummary = call(handle, bridge, "get_class_summary", componentArgs);
+      require(componentSummary.get("superclass").getAsString().equals("androidx.core.app.ComponentActivity"),
+          "ComponentActivity superclass mismatch: " + componentSummary);
+      JsonArray componentInterfaces = componentSummary.getAsJsonArray("interfaces");
+      require(componentInterfaces.contains(new JsonPrimitive("androidx.lifecycle.LifecycleOwner"))
+          && componentInterfaces.contains(new JsonPrimitive("androidx.savedstate.SavedStateRegistryOwner")),
+          "ComponentActivity interfaces missing expected entries: " + componentInterfaces);
       List<String> signatures = new ArrayList<>();
       List<String> descriptors = new ArrayList<>();
       for (JsonElement entry : componentSummary.getAsJsonArray("methods")) {
@@ -1133,6 +1147,7 @@ public class ReaJadxMetadataRegression {
       verifyDirectInvokes(holder, config, constructor, handle,
           Path.of(args[3]), Path.of(args[2]));
       verifyLargeOverloadedClass(holder, config, constructor, handle, Path.of(args[2]));
+      verifyClassHierarchy(holder, config, constructor, handle, Path.of(args[2]));
       verifyRootManifests(holder, config, constructor, handle, Path.of(args[2]));
     } finally {
       BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
@@ -1200,5 +1215,70 @@ public class ReaJadxMetadataRegression {
     require(xrefs.get("count").getAsInt() == 1
         && xrefs.getAsJsonArray("items").get(0).getAsJsonObject().get("name").getAsString().equals("usePick"),
         "Overloaded xref resolution failed in 2500-method class: " + xrefs);
+  }
+
+  private static void verifyClassHierarchy(SessionHolder holder, SessionConfig config,
+      Constructor<?> constructor, Method handle, Path output) throws Exception {
+    Path objectSource = output.resolve("HierarchyObject.smali");
+    Files.writeString(objectSource,
+        ".class public Ljava/lang/Object;\n",
+        StandardCharsets.UTF_8);
+    Path ifaceSource = output.resolve("HierarchyOuterCallback.smali");
+    Files.writeString(ifaceSource,
+        ".class public interface abstract Lfixture/Outer$Callback;\n.super Ljava/lang/Object;\n",
+        StandardCharsets.UTF_8);
+    Path childSource = output.resolve("HierarchyBaseHandler.smali");
+    Files.writeString(childSource,
+        ".class public Lfixture/BaseHandler;\n.super Ljava/lang/Object;\n"
+            + ".implements Ljava/lang/Runnable;\n"
+            + ".implements Lfixture/Outer$Callback;\n"
+            + ".field public static final FLAG:I = 0x7\n"
+            + ".method public constructor <init>()V\n.registers 1\ninvoke-direct {p0}, Ljava/lang/Object;-><init>()V\nreturn-void\n.end method\n"
+            + ".method public run()V\n.registers 1\nreturn-void\n.end method\n",
+        StandardCharsets.UTF_8);
+    Path dex = output.resolve("class-hierarchy.dex");
+    SmaliOptions options = new SmaliOptions();
+    options.apiLevel = 28;
+    options.jobs = 1;
+    options.outputDexFile = dex.toString();
+    require(Smali.assemble(options, List.of(
+        objectSource.toString(), ifaceSource.toString(), childSource.toString())),
+        "Class hierarchy assembly failed");
+    Path apk = output.resolve("class-hierarchy.apk");
+    try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(apk))) {
+      zip.putNextEntry(new ZipEntry("classes.dex"));
+      Files.copy(dex, zip);
+      zip.closeEntry();
+    }
+    BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
+        (scope, continuation) -> holder.unload(continuation));
+    BuildersKt.runBlocking(EmptyCoroutineContext.INSTANCE,
+        (scope, continuation) -> holder.load(apk.toString(), config, continuation));
+    Object bridge = constructor.newInstance(holder);
+    JadxSession session = holder.current();
+    IdentityHashMap<ClassNode, ProcessState> states = new IdentityHashMap<>();
+    for (JavaClass cls : session.getClasses()) {
+      ClassNode node = cls.getClassNode();
+      require(node.getState() == ProcessState.NOT_LOADED, "Hierarchy preload generated source");
+      states.put(node, node.getState());
+    }
+    JsonObject objectSummary = call(handle, bridge, "get_class_summary", arguments("java.lang.Object"));
+    require(!objectSummary.has("superclass") && objectSummary.getAsJsonArray("interfaces").isEmpty(),
+        "Root Object summary did not omit null superclass: " + objectSummary);
+    JsonObject childSummary = call(handle, bridge, "get_class_summary", arguments("fixture.BaseHandler"));
+    require(childSummary.get("superclass").getAsString().equals("java.lang.Object")
+        && childSummary.getAsJsonArray("interfaces").equals(
+            JsonParser.parseString("[\"java.lang.Runnable\",\"fixture.Outer$Callback\"]")),
+        "BaseHandler superclass or interfaces mismatch: " + childSummary);
+    JsonObject valuedArgs = arguments("fixture.BaseHandler");
+    valuedArgs.addProperty("dex_static_values", true);
+    JsonObject valuedSummary = call(handle, bridge, "get_class_summary", valuedArgs);
+    require(valuedSummary.get("superclass").getAsString().equals("java.lang.Object")
+        && valuedSummary.getAsJsonArray("interfaces").equals(childSummary.getAsJsonArray("interfaces")),
+        "Valued summary lost superclass or interfaces: " + valuedSummary);
+    for (var entry : states.entrySet())
+      require(entry.getKey().getState() == entry.getValue(),
+          "Hierarchy inspection generated source: " + entry.getKey().getRawName());
+    System.out.println("CLASS_HIERARCHY_REGRESSION_PASS superclass=true interfaces=true null_super=true generic_erased=true no_codegen=true");
   }
 }

@@ -48,7 +48,7 @@ class ReaJadxBridge {
   // REA reads this identity from this source (JadxRelease.ts), so it is typed
   // once. Change BRIDGE_VERSION with any protocol change REA must not mix.
   static final String BRIDGE_NAME = "rea-jadx-bridge";
-  static final String BRIDGE_VERSION = "12";
+  static final String BRIDGE_VERSION = "13";
   private static final int DEFAULT_MAX_EXTERNAL_CALLER_INDEX_ENTRIES = 4096;
   private static final Gson JSON = new Gson();
   private final SessionHolder holder;
@@ -684,6 +684,19 @@ class ReaJadxBridge {
             }
             fields = Collections.unmodifiableList(fields);
           }
+          String superclass = typeName(node.getSuperClass());
+          List<ArgType> rawInterfaces = node.getInterfaces();
+          List<String> interfaces;
+          if (rawInterfaces == null || rawInterfaces.isEmpty()) {
+            interfaces = List.of();
+          } else {
+            List<String> interfaceList = new ArrayList<>(rawInterfaces.size());
+            for (ArgType iface : rawInterfaces) {
+              String ifaceName = typeName(iface);
+              if (ifaceName != null) interfaceList.add(ifaceName);
+            }
+            interfaces = Collections.unmodifiableList(interfaceList);
+          }
           List<ClassNode> rawInners = node.getInnerClasses();
           List<String> inner;
           List<String> innerRaw;
@@ -700,11 +713,20 @@ class ReaJadxBridge {
             inner = Collections.unmodifiableList(innerList);
             innerRaw = Collections.unmodifiableList(innerRawList);
           }
-          Map<String, Object> summary = Map.of(
-              "full_name", cls.getFullName(), "raw_name", cls.getRawName(), "name", cls.getName(),
-              "method_count", methods.size(), "field_count", fields.size(),
-              "inner_class_count", inner.size(), "inner_classes", inner, "inner_class_raw_names", innerRaw,
-              "methods", methodSummaries, "fields", fields);
+          Map<String, Object> summaryMap = new LinkedHashMap<>();
+          summaryMap.put("full_name", cls.getFullName());
+          summaryMap.put("raw_name", cls.getRawName());
+          summaryMap.put("name", cls.getName());
+          if (superclass != null) summaryMap.put("superclass", superclass);
+          summaryMap.put("interfaces", interfaces);
+          summaryMap.put("method_count", methods.size());
+          summaryMap.put("field_count", fields.size());
+          summaryMap.put("inner_class_count", inner.size());
+          summaryMap.put("inner_classes", inner);
+          summaryMap.put("inner_class_raw_names", innerRaw);
+          summaryMap.put("methods", methodSummaries);
+          summaryMap.put("fields", fields);
+          Map<String, Object> summary = Collections.unmodifiableMap(summaryMap);
           // DEX static values are opt-in, so method and reference lookups keep the member-only reply.
           Map<String, Object> summaryWithValues = summary;
           if (valuedFieldsList != null) {
@@ -738,6 +760,11 @@ class ReaJadxBridge {
     if (candidates.size() != 1) throw new InputFailure("class_name", "Ambiguous metadata class identity: " + name
         + "; raw identities: " + candidates.stream().map(candidate -> candidate.node().getRawName()).toList());
     return candidates.get(0);
+  }
+
+  private static String typeName(ArgType type) {
+    if (type == null) return null;
+    return type.isObject() ? type.getObject() : type.toString();
   }
 
   /** A static final field's class-definition static value; a static initializer can still assign it. */
@@ -1395,7 +1422,7 @@ class ReaJadxBridge {
       }
       String description = switch (name) {
         case "list_classes" -> "Pages of case-sensitive matching top-level class names; offset and next_offset are inventory positions, limit bounds matching rows. Omitted or empty query inventories all names.";
-        case "get_class_summary" -> "Parsed member metadata for one exact class name; no source generation. Set dex_static_values to include encoded static final field values.";
+        case "get_class_summary" -> "Parsed class and member metadata for one exact class name; no source generation. Set dex_static_values to include encoded static final field values.";
         case "get_method_body" -> "Source for an exact class and stable same-name overload index; static initializers use smali to preserve folded field initialization.";
         case "get_xrefs_to_class", "get_xrefs_to_method" -> "Complete static using-node inventory for an exact class or selected method overload; one node may contain multiple invoke instructions, and source lines are unresolved.";
         default -> throw new IllegalStateException("Unhandled reimplemented tool: " + name);
