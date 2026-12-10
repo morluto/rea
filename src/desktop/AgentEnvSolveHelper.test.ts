@@ -112,10 +112,12 @@ describe("runSolveHelper", () => {
 
   it("keeps a finished solve's outcome when its trajectory totals fall outside the report's types", async () => {
     // Python counts a boolean as an int; the report's strict schema refuses
-    // it and a negative total, which used to discard the whole report.
+    // it, a negative total and an unsafe integer, which used to discard the
+    // whole report.
     for (const totals of [
       { turns: true, usd: -0.5 },
       { turns: -1, usd: 0.1 },
+      { turns: 2 ** 53, usd: 0.1 },
     ]) {
       const runner = await fakeAgentEnvSolves([{ ...SOLVE, ...totals }]);
       const retained: SolveCleanupOwner[] = [];

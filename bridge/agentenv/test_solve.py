@@ -104,6 +104,8 @@ class TrajectoryEndTest(unittest.TestCase):
             ({"num_turns": 1.0, "total_cost_usd": "0.5"}, (None, None)),
             ({"num_turns": 0, "total_cost_usd": 0}, (0, 0.0)),
             ({"num_turns": 12, "total_cost_usd": 10 ** 400}, (12, None)),
+            ({"num_turns": 2 ** 53 - 1, "total_cost_usd": 1}, (2 ** 53 - 1, 1.0)),
+            ({"num_turns": 2 ** 53, "total_cost_usd": 1}, (None, 1.0)),
         )
         for last, expected in cases:
             with self.subTest(last=last):
