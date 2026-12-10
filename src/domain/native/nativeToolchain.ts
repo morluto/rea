@@ -625,6 +625,12 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
   ),
 ];
 
+/**
+ * A character no stated version continues with: digits, letters, `.`, `-`,
+ * `+` and `_` may all extend one (`15.2.0`, `2.106.0-beta`, `19.1.7+rc`).
+ */
+const VERSION_END = /[^\w.+-]/;
+
 /** One retained match of a marker inside a candidate string. */
 export interface ToolchainMarkerHit {
   readonly marker: ToolchainMarkerDefinition;
@@ -697,11 +703,13 @@ export const matchToolchainMarkers = (
     for (const candidate of candidates) {
       const found = matchOne(marker, candidate);
       if (found === null) continue;
-      // On an unterminated run a match that reaches the run's end may have
-      // been cut inside its version: keep the marker but not the version.
+      // On an unterminated run the scan may have stopped inside the version:
+      // keep the marker, and keep its version only when a character that
+      // cannot continue a version token was read after the match.
       const version =
         found === true ||
-        (!terminated && found.index + found[0].length === candidate.length)
+        (!terminated &&
+          !VERSION_END.test(candidate.slice(found.index + found[0].length)))
           ? null
           : (found.slice(1).find((group) => group !== undefined) ?? null);
       add(marker, marker.kind === "version_string" ? version : null);

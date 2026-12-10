@@ -106,8 +106,8 @@ earlier code stays unread. `coverage` reports `examined_bytes`, `image_bytes`,
 matched). It is `partial`, with a reason, when the budget stopped the search;
 a verdict from partial coverage is based on the bytes examined. A string the
 search stopped inside, or one longer than 4096 bytes, may end mid-version, so
-a producer marker found there keeps no version unless text already follows
-the number.
+a producer marker found there keeps no version unless a character that cannot
+continue a version, such as a space, follows the number.
 `max_version_bytes` (default 64 KiB, at most 16 MiB) bounds the JSON bytes
 of the `versions` of all markers together. A compiler states one version, so
 only an image with many distinct version strings reaches it: the search then

@@ -222,6 +222,10 @@ describe("Fortran marker matching", () => {
     // that still matches; only a version followed by text already read stands.
     for (const value of [
       "GNU Fortran2008 15.2",
+      // The cut can also fall just after a separator inside the version.
+      "GNU Fortran2008 15.2.",
+      "Intel(R) Fortran Intel(R) 64 Compiler Classic for applications running on Intel(R) 64, Version 2021.10.",
+      "Digital Mars D v2.106.0-",
       "Intel(R) Fortran Intel(R) 64 Compiler Classic for applications running on Intel(R) 64, Version 2021.10",
       // 19.1.7 may be the start of 19.1.70 or 19.1.7-rc1.
       "flang version 19.1.7",
