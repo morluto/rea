@@ -305,7 +305,7 @@ export const systemUpdateHost = (
             .startsWith(packageDirectory.toLowerCase() + win32.sep)
         )
           return err(
-            "This REA installation runs Node.js from inside the package that npm would replace. Use a supported Node.js installation outside the REA package on PATH before updating with npm.",
+            `This REA installation runs Node.js from inside the package that npm would replace. Open a terminal with a supported Node.js installation outside REA and check it with node --version. Confirm npm prefix --global reports ${installation.prefix}, then run npm install --global rea-agents. An agent can help select a compatible Node.js installation and check the npm prefix.`,
           );
       }
       const context = packageManagerContext(installation, environment);
