@@ -46,7 +46,6 @@ import {
   readDefinitionField,
   type UnresolvedDefinition,
 } from "./managedUnresolvedDefinitions.js";
-import { fullName } from "./managedSignatureTypeNames.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 export type ManagedType = ManagedMemberInspection["types"][number];
@@ -181,6 +180,9 @@ const rowRange = (
     count: lastExclusive - start,
   };
 };
+
+export const fullName = (namespace: string, name: string): string =>
+  namespace.length === 0 ? name : `${namespace}.${name}`;
 
 const readTypeDefinition = (
   bytes: Buffer,

@@ -2,18 +2,16 @@ import { createHash } from "node:crypto";
 
 import { managedDecodeBudget } from "./managedDecodeBudget.js";
 import type { ManagedParseIssue } from "./managedArtifact.js";
-import type {
-  parseTypes,
-  ManagedType,
-  SignatureTypeName,
-  DeclarationTypeName,
+import {
+  fullName,
+  type parseTypes,
+  type ManagedType,
+  type SignatureTypeName,
+  type DeclarationTypeName,
 } from "./managedMemberInspectorCore.js";
 import type { ManagedTypeReferenceLookup } from "./managedTypeReferences.js";
 import type { ManagedMetadataLayout } from "./managedMetadataLayout.js";
 import { managedFailure, readManagedValue } from "./managedReaderFailure.js";
-
-export const fullName = (namespace: string, name: string): string =>
-  namespace.length === 0 ? name : `${namespace}.${name}`;
 
 const TYPE_REF = 1;
 const TYPE_DEF = 2;
