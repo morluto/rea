@@ -331,15 +331,6 @@ const abovePosition = (pointer: string, ends: Ends): readonly Candidate[] => {
   ];
 };
 
-/** Whether an element holds only elements, as a record holds its fields, layout whitespace aside. */
-const recordLike = (value: JsonValue | undefined): boolean =>
-  isXmlElement(value) &&
-  value.children.some((child) => isXmlElement(child)) &&
-  value.children.every(
-    (child) =>
-      isXmlElement(child) || (typeof child === "string" && isWhitespace(child)),
-  );
-
 /**
  * A tag naming a paragraph or other piece of text, whose element children are
  * runs of it: AbiWord's, HTML's and Word's `p` (`w:p`), ODF's `text:p` and
@@ -373,11 +364,14 @@ const isInline = (name: string) =>
  * indentation the app lays out after a field's text, as KmPlot's, is none.
  */
 export const holdsFields = (value: JsonValue | undefined): boolean =>
-  recordLike(value) &&
   isXmlElement(value) &&
+  value.children.every(
+    (child) =>
+      isXmlElement(child) || (typeof child === "string" && isWhitespace(child)),
+  ) &&
   !TEXT_TAG.test(value.name.split(":").at(-1) ?? value.name) &&
-  !value.children.every(
-    (child) => !isXmlElement(child) || isInline(child.name),
+  value.children.some(
+    (child) => isXmlElement(child) && !isInline(child.name),
   ) &&
   !value.children.some((child) => {
     const text = isXmlElement(child) ? elementText(child) : "";
