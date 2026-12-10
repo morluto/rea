@@ -18,7 +18,7 @@ import {
   type Known,
 } from "../known.js";
 import { applicationCoverageKnowledge } from "./javascriptApplicationEvidenceSchemas.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
+import { uniqueSorted, uniqueSortedBy } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import type { RuntimeProjection } from "./javascriptRuntimeReconciliationRuntime.js";
 
@@ -94,11 +94,11 @@ export const buildReconciledApplicationGraph = (
     ...input.layers.flatMap(({ graph }) => graph.nodes),
     ...input.runtime.nodes,
   ]);
-  const allEdges = uniqueEdges([
+  const allEdges = [
     ...input.layers.flatMap(({ graph }) => graph.edges),
     ...input.runtime.edges,
     ...input.reconciliationEdges,
-  ]);
+  ];
   const content = projectGraphContent(input, merged, allEdges);
   const facts = graphCoverageFacts(input);
   const graph = createJavaScriptApplicationGraph({
@@ -150,14 +150,10 @@ const projectGraphContent = (
     compareUnicodeCodePoints(left.node_id, right.node_id),
   );
   const retainedIds = new Set(retainedNodes.map(({ node_id: id }) => id));
-  const retainedEdges = [...edges]
-    .sort((left, right) =>
-      compareUnicodeCodePoints(left.edge_id, right.edge_id),
-    )
-    .filter(
-      ({ source_node_id: source, target_node_id: target }) =>
-        retainedIds.has(source) && retainedIds.has(target),
-    );
+  const retainedEdges = uniqueSortedBy(edges, ({ edge_id }) => edge_id).filter(
+    ({ source_node_id: source, target_node_id: target }) =>
+      retainedIds.has(source) && retainedIds.has(target),
+  );
   return {
     rootNodeIds,
     nodes: retainedNodes,
@@ -253,7 +249,3 @@ const graphCoverage = (
     limits,
   };
 };
-
-const uniqueEdges = (edges: readonly ApplicationEdge[]): ApplicationEdge[] => [
-  ...new Map(edges.map((edge) => [edge.edge_id, edge])).values(),
-];
