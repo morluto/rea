@@ -109,21 +109,18 @@ const exportNameMatcher = (
     hasUnpairedSurrogate(prefix) ? [] : [Buffer.from(prefix, "utf8")],
   );
   return (row) => {
-    if ("name_utf8_decodable" in row) {
-      if (!row.name_utf8_decodable) return false;
-      const encoded = row.name_bytes_base64;
-      if (encoded !== null) {
-        if (encodedNames?.has(encoded) === false) return false;
-        if (prefixBytes === undefined) return true;
-        const bytes = Buffer.from(encoded, "base64");
-        return prefixBytes.some(
-          (prefix) =>
-            bytes.length >= prefix.length &&
-            bytes.subarray(0, prefix.length).equals(prefix),
-        );
-      }
-    }
-    return matchesTextName(row.name);
+    if (!("name_utf8_decodable" in row)) return matchesTextName(row.name);
+    if (!row.name_utf8_decodable) return false;
+    const encoded = row.name_bytes_base64;
+    if (encoded === null) return matchesTextName(row.name);
+    if (encodedNames?.has(encoded) === false) return false;
+    if (prefixBytes === undefined) return true;
+    const bytes = Buffer.from(encoded, "base64");
+    return prefixBytes.some(
+      (prefix) =>
+        bytes.length >= prefix.length &&
+        bytes.subarray(0, prefix.length).equals(prefix),
+    );
   };
 };
 
