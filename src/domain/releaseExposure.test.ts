@@ -901,6 +901,23 @@ describe("release exposure gate and undecided checks", () => {
         { ...unassessed[0]!, status: "not_observed" },
       ]).no_exposure_observed_in_assessed_checks,
     ).toBe(true);
+    const exposed = reportFor(
+      scan({
+        source_maps: {
+          embedded: 1,
+          without_sources: 0,
+          unparsed: 0,
+          skipped: 0,
+          samples: ["app.js.map"],
+        },
+      }),
+    ).checks.find(({ id }) => id === "javascript.source_map_sources")!;
+    expect(exposed).toMatchObject({ status: "exposed", severity: "high" });
+    expect(
+      summarizeReleaseExposureChecks(
+        unassessed.map((check) => (check.id === exposed.id ? exposed : check)),
+      ).no_exposure_observed_in_assessed_checks,
+    ).toBe(false);
   });
 
   it("rejects a report that claims absence of exposure without an assessed check", () => {
@@ -915,7 +932,6 @@ describe("release exposure gate and undecided checks", () => {
       releaseExposureReportSchema.safeParse({ ...report, checks, summary })
         .success,
     ).toBe(true);
-    // Earlier versions wrote true here; the breaking change refuses it.
     expect(
       releaseExposureReportSchema.safeParse({
         ...report,
