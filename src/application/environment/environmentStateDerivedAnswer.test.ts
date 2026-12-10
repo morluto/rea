@@ -24,6 +24,7 @@ import {
   bookClock,
   numberedUuid,
 } from "../../../tests/fixtures/environmentStateWrites.js";
+import type { JsonValue } from "../../domain/jsonValue.js";
 
 /** The clock the first served write of a capture of `rows` stamps: one second past the served clock's start. */
 const firstServedClock = (rows: readonly unknown[]): string =>
