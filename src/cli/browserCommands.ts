@@ -85,6 +85,10 @@ export const registerBrowserCommands = (
         include_storage_fingerprints: {
           description: "Include content-derived storage fingerprints",
         },
+        include_cache_storage_entries: {
+          description:
+            "Include Cache Storage entry metadata without cached bodies",
+        },
       },
       evidenceDelivery: true,
     },

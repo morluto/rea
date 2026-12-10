@@ -292,7 +292,12 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     if (!admission.ok) return admission;
     let captured: CapturedPage | undefined;
     try {
-      captured = await this.#capture(input, options, "analyze_web_bundle");
+      // The bundle contract does not admit the page-only cache entry inventory.
+      captured = await this.#capture(
+        { ...input, include_cache_storage_entries: false },
+        options,
+        "analyze_web_bundle",
+      );
       let sourceMaps: WebSourceMaps | undefined;
       if (input.fetch_source_maps) {
         const fetched = await fetchWebSourceMaps(

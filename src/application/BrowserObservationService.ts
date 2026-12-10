@@ -424,7 +424,10 @@ const promoteBrowserObservation = (
     if (inspection.success) {
       const pageInput: InspectWebPageInput =
         "fetch_source_maps" in input
-          ? (({ fetch_source_maps: _fetchSourceMaps, ...page }) => page)(input)
+          ? (({ fetch_source_maps: _fetchSourceMaps, ...page }) => ({
+              ...page,
+              include_cache_storage_entries: false,
+            }))(input)
           : input;
       return createBrowserEvidence(
         "inspect_web_page",

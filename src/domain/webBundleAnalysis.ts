@@ -22,8 +22,9 @@ import {
 } from "./browserDeadline.js";
 import { emptyArraySchema } from "./emptyArraySchema.js";
 import {
-  inspectWebPageWithSourceInputSchema,
+  inspectWebPageWithSourceShapeSchema,
   recordedBrowserOriginSchema,
+  refineStorageCaptureOptions,
 } from "./browserObservation.js";
 import {
   webTextArtifactMetadataSchema,
@@ -48,7 +49,9 @@ const webBundleScriptTimeoutDescription = `Per-script deadline phase: maximum st
 const webBundleTotalTimeoutDescription = `Total analysis deadline phase: maximum time for all captured-script analysis, in milliseconds (default ${String(DEFAULT_WEB_BUNDLE_TOTAL_TIMEOUT_MS)}, range 1..${String(MAX_NODE_TIMER_DELAY_MS)}). Omitted means ${String(DEFAULT_WEB_BUNDLE_TOTAL_TIMEOUT_MS)}. This is not the per-script analysis_timeout_ms, not capture, and not source-map fetch. A per-script timeout above this total is rejected. Unstarted scripts remain explicit unknowns. Applies on the next call.`;
 
 /** Capture-and-analyze input with optional source-map fetching. */
-export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
+export const analyzeWebBundleInputSchema = inspectWebPageWithSourceShapeSchema
+  // Bundle results carry no storage inventory, so the page-only entry selector is not admitted.
+  .omit({ include_cache_storage_entries: true })
   .safeExtend({
     fetch_source_maps: z.boolean().default(false),
     semantic_precision: javaScriptSemanticPrecisionSchema
@@ -78,6 +81,7 @@ export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
       `Source-map fetch deadline in milliseconds (default ${String(DEFAULT_SOURCE_MAP_FETCH_TIMEOUT_MS)}). Omitted means ${String(DEFAULT_SOURCE_MAP_FETCH_TIMEOUT_MS)} and applies on the next fetch. After response cleanup completes, a fetch overrun is an item limitation (fetch_failed), not a thrown analysis timeout. Pending or failed response cleanup is reported as an error with its retained owner. Response/representation and decoder budgets are independent source_map_limits fields.`,
     ),
   })
+  .superRefine(refineStorageCaptureOptions)
   .superRefine((input, context) => {
     if (input.source_map_limits !== undefined && !input.fetch_source_maps)
       context.addIssue({
