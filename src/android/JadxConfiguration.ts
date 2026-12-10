@@ -23,6 +23,7 @@ import {
   type PathSearchCandidate,
 } from "../process/executableSearch.js";
 import { inspectWindowsNativeReadiness } from "../process/WindowsAuthority.js";
+import { isLinuxCompatiblePlatform } from "../process/LinuxCompatibleHost.js";
 import { systemWindowsNativeAuthority } from "../windows/WindowsNativeLoader.js";
 import { providerStartupTimeoutSchema } from "../config/providerStartupTimeout.js";
 import {
@@ -500,7 +501,7 @@ const archiveCancellation = (
 
 const requireSupportedHost = (host: HostPlatform): void => {
   const { platform, architecture } = host;
-  if (platform === "linux" || platform === "darwin") return;
+  if (isLinuxCompatiblePlatform(platform) || platform === "darwin") return;
   if (platform === "win32" && architecture === "x64") {
     const loaded = systemWindowsNativeAuthority(host);
     if (loaded.available) {
@@ -546,7 +547,7 @@ const requireSupportedHost = (host: HostPlatform): void => {
   }
   throw configurationFailure(
     "unsupported_host",
-    `Android JADX subprocess ownership is unsupported on ${platform}/${architecture}; use Linux, macOS, or Windows x64 with its bundled native controls.`,
+    `Android JADX subprocess ownership is unsupported on ${platform}/${architecture}; use Linux (including Termux on Android), macOS, or Windows x64 with its bundled native controls.`,
     { platform: platform },
     "unsupported_host",
   );

@@ -1667,3 +1667,49 @@ describe("doctor installation count", () => {
     },
   );
 });
+
+describe("doctor Termux host", () => {
+  it("admits Termux on Android as a Linux-compatible host without Hopper", async () => {
+    const result = await runDoctor(
+      undefined,
+      host({
+        platform: "android",
+        architecture: "arm64",
+        macosVersion: () => Promise.resolve(undefined),
+        linuxDistribution: () =>
+          Promise.resolve({
+            id: "termux",
+            versionId: "0.118.3",
+            packageFamily: "deb",
+            hopperSetupSupported: false,
+          }),
+        executable: () => Promise.resolve(false),
+      }),
+    );
+    const bare = await runDoctor(
+      undefined,
+      host({
+        platform: "android",
+        architecture: "arm64",
+        macosVersion: () => Promise.resolve(undefined),
+        linuxDistribution: () => Promise.resolve(undefined),
+        executable: () => Promise.resolve(false),
+      }),
+    );
+
+    expect(result.checks.find(({ name }) => name === "host")).toMatchObject({
+      ok: true,
+      detail: "termux 0.118.3",
+    });
+    // Hopper itself cannot run on Termux (glibc x86_64 binary, bionic arm64),
+    // so doctor reports the host as unsupported for Hopper while admitting it.
+    expect(result.checks.find(({ name }) => name === "hopper")).toMatchObject({
+      ok: false,
+      classification: "unsupported_host",
+    });
+    expect(bare.checks.find(({ name }) => name === "host")).toMatchObject({
+      ok: false,
+      classification: "unsupported_host",
+    });
+  });
+});

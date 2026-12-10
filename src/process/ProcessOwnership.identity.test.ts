@@ -1611,3 +1611,14 @@ it("refuses to signal when PID identity changes after token validation", async (
   expect(signalGroup).not.toHaveBeenCalled();
   expect(identityReads).toBeGreaterThanOrEqual(3);
 });
+
+describe("Android process ownership host", () => {
+  it("applies the Linux /proc and ps contracts on Termux", () => {
+    expect(createSystemProcessOwnershipHost("android", {}).platform).toBe(
+      "linux",
+    );
+    expect(createSystemProcessOwnershipHost("win32", {}).platform).toBe(
+      "win32",
+    );
+  });
+});

@@ -196,7 +196,8 @@ export type LinuxDistribution = LinuxDistributionIdentity &
  * Whether REA's analysis providers run on this distribution. A recognized
  * package family means a glibc host with a known package layout, which is what
  * the providers need; downloading and installing the official Hopper package
- * additionally requires a distribution on its tested list.
+ * additionally requires a distribution on its tested list. Termux is the one
+ * bionic host admitted: it runs the engine-free providers, never Hopper.
  */
 export const supportsReaHost = (
   distribution: LinuxDistribution | undefined,
@@ -439,6 +440,29 @@ export const parseLinuxDistribution = (
     : { ...identity, packageFamily, hopperSetupSupported: false };
 };
 
+/**
+ * Identify Termux, which has no `/etc/os-release` and reports Node's `android`
+ * platform. Its packages are `.deb` files, but the official Hopper installer
+ * targets glibc distributions, so Hopper setup stays unsupported.
+ */
+export const termuxDistribution = (
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
+  environment: Readonly<NodeJS.ProcessEnv> = process.env,
+): LinuxDistribution | undefined => {
+  const version = environment.TERMUX_VERSION;
+  if (
+    platform !== "android" ||
+    (version === undefined && !environment.PREFIX?.includes("/com.termux/"))
+  )
+    return undefined;
+  return {
+    id: "termux",
+    ...(version === undefined || version === "" ? {} : { versionId: version }),
+    packageFamily: "deb",
+    hopperSetupSupported: false,
+  };
+};
+
 /** Read and classify the current Linux distribution on a host architecture. */
 export const readLinuxDistribution = async (
   architecture: NodeJS.Architecture,
@@ -449,9 +473,9 @@ export const readLinuxDistribution = async (
       architecture,
     );
   } catch (cause: unknown) {
-    // best-effort cleanup: optional host probing; unknown distribution means unsupported.
+    // best-effort cleanup: optional host probing; Termux has no os-release, and any other unknown distribution means unsupported.
     void cause;
-    return undefined;
+    return termuxDistribution();
   }
 };
 

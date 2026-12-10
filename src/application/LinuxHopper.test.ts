@@ -11,6 +11,7 @@ import {
   linuxSharedLibrariesAvailable,
   parseLinuxDistribution,
   supportsReaHost,
+  termuxDistribution,
   unsupportedLinuxHopperSetupRemediation,
   LinuxHopperTemporaryCleanupOwner,
   systemLinuxHopperInstallHost,
@@ -760,4 +761,45 @@ it("preserves the package producer's cancellation when a later caller reason dif
   if (result.status !== "failed") throw new Error("Expected cancellation");
   expect(result.cancellationReason).toBe(producerReason);
   expect(host.cleaned).toEqual(["/tmp/rea test"]);
+});
+
+describe("Termux host identity", () => {
+  it("identifies Termux from the Android platform and its prefix", () => {
+    expect(
+      termuxDistribution("android", {
+        TERMUX_VERSION: "0.118.3",
+        PREFIX: "/data/data/com.termux/files/usr",
+      }),
+    ).toEqual({
+      id: "termux",
+      versionId: "0.118.3",
+      packageFamily: "deb",
+      hopperSetupSupported: false,
+    });
+    expect(
+      termuxDistribution("android", {
+        PREFIX: "/data/data/com.termux/files/usr",
+      }),
+    ).toEqual({
+      id: "termux",
+      packageFamily: "deb",
+      hopperSetupSupported: false,
+    });
+  });
+
+  it("admits Termux to REA without admitting automated Hopper setup", () => {
+    const distribution = termuxDistribution("android", {
+      TERMUX_VERSION: "0.118.3",
+    });
+    expect(supportsReaHost(distribution)).toBe(true);
+    expect(distribution?.hopperSetupSupported).toBe(false);
+  });
+
+  it("does not identify other Android or non-Android hosts as Termux", () => {
+    expect(termuxDistribution("android", {})).toBeUndefined();
+    expect(termuxDistribution("android", { PREFIX: "/usr" })).toBeUndefined();
+    expect(
+      termuxDistribution("linux", { TERMUX_VERSION: "0.118.3" }),
+    ).toBeUndefined();
+  });
 });
