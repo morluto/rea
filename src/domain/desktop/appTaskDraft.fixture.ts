@@ -35,24 +35,39 @@ export const statePath = (
   changes: [],
 });
 
-/** The draft of files by home path, every one served, from the seed to the end, with the paths the export selected and its state directories. */
+/** Draft the served files from seed to end using the export's selections and state directories. */
 export const draftOf = (
   files: Record<string, DesktopStatePath>,
   selected: readonly string[] = [],
   stateDirectories: readonly string[] = [],
-): readonly TaskDraftFile[] =>
-  draftTaskFiles(
-    new Map(Object.entries(files)),
-    () => true,
+  served: (home: string) => boolean = () => true,
+): readonly TaskDraftFile[] => {
+  const byHome = new Map(Object.entries(files));
+  return draftTaskFiles(
+    byHome,
+    served,
     { seed: 0, end: 1 },
-    leftOutFiles(new Map(Object.entries(files)), stateDirectories, selected),
+    leftOutFiles(byHome, stateDirectories, selected),
   );
+};
 
 /** An XML text's view, which a test's own text always has. */
 export const xml = (text: string): JsonValue => {
   const view = xmlView(text);
   if (view === undefined) throw new Error(`not XML: ${text}`);
   return view;
+};
+
+export const draftFile = (
+  file: string,
+  format: Format,
+  before: JsonValue,
+  after: JsonValue,
+  role: Role = "document",
+): TaskDraftFile => {
+  const [drafted] = draftOf({ [file]: statePath(role, format, before, after) });
+  if (drafted === undefined) throw new Error("the file did not change");
+  return drafted;
 };
 
 /** The one drafted file of an XML file's two saves. */
@@ -63,13 +78,7 @@ export const xmlDraft = (
     role = "document",
     file = "Documents/doc.xml",
   }: { role?: Role; file?: string } = {},
-): TaskDraftFile => {
-  const [drafted] = draftOf({
-    [file]: statePath(role, "xml", xml(before), xml(after)),
-  });
-  if (drafted === undefined) throw new Error("the file did not change");
-  return drafted;
-};
+): TaskDraftFile => draftFile(file, "xml", xml(before), xml(after), role);
 
 /** Which checks pass on a file view, in order. */
 export const passing = (

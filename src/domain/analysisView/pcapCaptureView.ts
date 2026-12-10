@@ -254,6 +254,12 @@ export const projectPcapCaptureView = (
   };
   if (view.kind === "summary")
     return completeSummaryView(shared, view, summarize(capture));
+  const pageEnvelope = <Request extends PcapView>(request: Request) => ({
+    kind: "pcap" as const,
+    view: request,
+    ...shared,
+    source_coverage: capture.coverage,
+  });
   if (view.facet === "diagnostics") {
     const value =
       view.stream === "tshark"
@@ -267,10 +273,7 @@ export const projectPcapCaptureView = (
     );
     if (!text.ok) return text;
     return ok({
-      kind: "pcap" as const,
-      view,
-      ...shared,
-      source_coverage: capture.coverage,
+      ...pageEnvelope(view),
       page: {
         facet: "diagnostics" as const,
         text: text.value.item.text,
@@ -287,11 +290,5 @@ export const projectPcapCaptureView = (
           : shared.unknowns,
     });
   }
-  const envelope = {
-    kind: "pcap" as const,
-    view,
-    ...shared,
-    source_coverage: capture.coverage,
-  };
-  return selectRows(capture, view, envelope);
+  return selectRows(capture, view, pageEnvelope(view));
 };

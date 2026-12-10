@@ -1,4 +1,4 @@
-import { countValues } from "../valueCounts.js";
+import { consumeCount, countValues, incrementCount } from "../valueCounts.js";
 import { sameOrderedStrings, uniqueSorted } from "../canonicalOrdering.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { absenceClaimable, canonicalJson } from "../comparisonSemantics.js";
@@ -351,12 +351,23 @@ const changedDimensions = (
     leftContent !== rightContent
   )
     dimensions.push("content");
-  if (!sameOrderedStrings(locationKeys(pair.left), locationKeys(pair.right)))
+  if (
+    !sameObservationValues(pair, ({ evidence: { location } }) =>
+      location.available ? location.value : location,
+    )
+  )
     dimensions.push("location");
   if (
-    !sameOrderedStrings(
-      propertyKeys(pair.left, sourceAnalysisUncertain),
-      propertyKeys(pair.right, sourceAnalysisUncertain),
+    !sameObservationValues(
+      pair,
+      ({ label, properties, source_map_reference }) => ({
+        label,
+        properties: comparisonPropertyValues(
+          properties,
+          sourceAnalysisUncertain,
+        ),
+        source_map_reference,
+      }),
     )
   )
     dimensions.push("properties");
@@ -377,16 +388,16 @@ const contentIdentity = (node: ApplicationNode): string | null => {
   return null;
 };
 
-const locationKeys = (node: ApplicationNode): string[] =>
-  node.observations
-    .map(({ evidence }) =>
-      canonicalJson(
-        evidence.location.available
-          ? evidence.location.value
-          : evidence.location,
-      ),
-    )
-    .sort(compareUnicodeCodePoints);
+const sameObservationValues = (
+  { left, right }: ApplicationVersionNodePair,
+  value: (observation: ApplicationNode["observations"][number]) => unknown,
+): boolean => {
+  const keys = (node: ApplicationNode): string[] =>
+    node.observations
+      .map((observation) => canonicalJson(value(observation)))
+      .sort(compareUnicodeCodePoints);
+  return sameOrderedStrings(keys(left), keys(right));
+};
 
 const SOURCE_FILE_KINDS = new Set([
   "javascript",
@@ -425,20 +436,6 @@ const UNCERTAIN_SOURCE_OMITTED_KEYS = new Set([
   "json_top_level_keys",
   "omitted_json_top_level_keys",
 ]);
-
-const propertyKeys = (
-  node: ApplicationNode,
-  sourceAnalysisUncertain: boolean,
-): string[] =>
-  node.observations
-    .map(({ label, properties: values, source_map_reference }) =>
-      canonicalJson({
-        label,
-        properties: comparisonPropertyValues(values, sourceAnalysisUncertain),
-        source_map_reference,
-      }),
-    )
-    .sort(compareUnicodeCodePoints);
 
 const comparisonPropertyValues = (
   values: ApplicationNode["observations"][number]["properties"],
@@ -531,25 +528,22 @@ interface RelationshipBucket {
   readonly possible: string[];
 }
 
+const exceedsPossibleCounterparts = (
+  { comparable }: RelationshipBucket,
+  other: RelationshipBucket,
+): boolean => {
+  const available = countValues(other.comparable);
+  for (const key of other.possible) incrementCount(available, key);
+  return comparable.some((key) => !consumeCount(available, key));
+};
+
 /** A candidate can explain a missing counterpart but cannot prove a change. */
 const unexplainedRelationshipDifference = (
   left: RelationshipBucket,
   right: RelationshipBucket,
-): boolean => {
-  const leftCounts = countValues(left.comparable);
-  const rightCounts = countValues(right.comparable);
-  const leftCandidateCounts = countValues(left.possible);
-  const rightCandidateCounts = countValues(right.possible);
-  for (const key of new Set([...leftCounts.keys(), ...rightCounts.keys()])) {
-    const difference = (leftCounts.get(key) ?? 0) - (rightCounts.get(key) ?? 0);
-    if (
-      difference > (rightCandidateCounts.get(key) ?? 0) ||
-      -difference > (leftCandidateCounts.get(key) ?? 0)
-    )
-      return true;
-  }
-  return false;
-};
+): boolean =>
+  exceedsPossibleCounterparts(left, right) ||
+  exceedsPossibleCounterparts(right, left);
 
 const relationshipFacts = (
   node: ApplicationNode,

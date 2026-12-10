@@ -133,11 +133,10 @@ const viewSourceUnknowns = (
   unknowns: WebBundleAnalysis["unknowns"],
 ): z.output<typeof webBundleViewSourceUnknownsSchema> =>
   unknowns.map((unknown) => {
-    if (unknown.call_sites === undefined) return unknown;
-    const { items, omitted } = boundedList(unknown.call_sites, VIEW_CALL_SITES);
-    return omitted === 0
-      ? unknown
-      : { ...unknown, call_sites: [...items], call_sites_omitted: omitted };
+    const sites = unknown.call_sites;
+    if (sites === undefined || sites.length <= VIEW_CALL_SITES) return unknown;
+    const { items, omitted } = boundedList(sites, VIEW_CALL_SITES);
+    return { ...unknown, call_sites: [...items], call_sites_omitted: omitted };
   });
 
 /** Historical projection of completed analyze_web_bundle Evidence. */

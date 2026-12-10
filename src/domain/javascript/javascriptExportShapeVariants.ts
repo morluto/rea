@@ -1,6 +1,6 @@
 import { addToMapSet } from "../addToMapSet.js";
 import { appendToMapList } from "../appendToMapList.js";
-import { canonicalJson } from "../comparisonSemantics.js";
+import { canonicalJson, sameJsonValue } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import type {
   JavaScriptExportShapeComparisonChange,
@@ -373,11 +373,7 @@ const fieldChangeStatus = (
   if (leftField?.state === "unknown" || rightField?.state === "unknown")
     return "unknown";
   if (leftField !== undefined && rightField !== undefined) {
-    if (
-      canonicalJson(leftField, "JavaScript export shape comparison") ===
-      canonicalJson(rightField, "JavaScript export shape comparison")
-    )
-      return null;
+    if (sameJsonValue(leftField, rightField)) return null;
     return leftField.state === "container" || rightField.state === "container"
       ? "unknown"
       : "changed";
