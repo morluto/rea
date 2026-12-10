@@ -4,49 +4,47 @@ import { importVerifierSource } from "./verifier-source-loader.mjs";
 
 const SHT_ARM_ATTRIBUTES = 0x70000003;
 
-/** @type {Promise<typeof import("../../src/domain/binaryContainer.js")> | undefined} */
-let binaryContainer;
-/** The shared bounds-checked reader from src/domain/binaryContainer. */
-const binaryReader = async (bytes, little) => {
-  binaryContainer ??= importVerifierSource(
-    new URL("../../src/domain/binaryContainer.ts", import.meta.url).href,
-    import.meta.url,
-  );
-  const { BinaryReader } = await binaryContainer;
-  return new BinaryReader(bytes, little, "elf");
-};
+/** @type {Promise<typeof import("../../src/domain/elfSectionTable.js")> | undefined} */
+let elfSectionTable;
 
 /**
- * Read the section header table of an ELF32/ELF64 image.
- * Returns null when the header or table cannot be read.
+ * Use the domain's complete section-table interpretation, including extended
+ * counts. An unreadable table cannot establish that attributes are absent.
  */
 const readSectionTable = async (path) => {
   const bytes = await readFile(path);
-  if (bytes.length < 52 || bytes.toString("hex", 0, 4) !== "7f454c46")
-    return null;
-  const elfClass = bytes[4];
-  // The section table fields follow the file's declared byte order.
-  const reader = await binaryReader(bytes, bytes[5] === 1);
-  const u16 = (offset) => reader.u16(offset);
-  const u32 = (offset) => reader.u32(offset);
-  if (elfClass !== 1 && elfClass !== 2) return null;
-  const tableOffset = elfClass === 1 ? u32(32) : Number(reader.word(40, 64));
-  const stride = elfClass === 1 ? u16(46) : u16(58);
-  const count = elfClass === 1 ? u16(48) : u16(60);
-  if (tableOffset === 0 || stride === 0 || count === 0) return null;
-  if (tableOffset + stride * count > bytes.length) return null;
-  return { bytes, tableOffset, stride, count, u32 };
+  elfSectionTable ??= importVerifierSource(
+    new URL("../../src/domain/elfSectionTable.ts", import.meta.url).href,
+    import.meta.url,
+  );
+  const { visitElfSectionHeaders } = await elfSectionTable;
+  const attributes = [];
+  const reader = visitElfSectionHeaders(
+    bytes,
+    bytes.length,
+    (section, index, tables) => {
+      if (section.type === SHT_ARM_ATTRIBUTES)
+        attributes.push(
+          Number(tables.sections.offset) + index * tables.sections.width,
+        );
+    },
+  );
+  let next = reader.next();
+  while (!next.done) {
+    const { offset, size } = next.value;
+    next = reader.next(bytes.subarray(offset, offset + size));
+  }
+  if (!next.value.ok)
+    throw new Error(
+      `Cannot parse the ELF section table of ${path}: ${next.value.error}`,
+    );
+  return { bytes, attributes };
 };
 
 /** True when the image still carries an SHT_ARM_ATTRIBUTES section. */
 export const hasArmAttributes = async (path) => {
   const table = await readSectionTable(path);
-  if (table === null) return false;
-  for (let index = 0; index < table.count; index += 1) {
-    const header = table.tableOffset + index * table.stride;
-    if (table.u32(header + 4) === SHT_ARM_ATTRIBUTES) return true;
-  }
-  return false;
+  return table.attributes.length > 0;
 };
 
 /**
@@ -56,18 +54,12 @@ export const hasArmAttributes = async (path) => {
  */
 export const neutralizeArmAttributes = async (path) => {
   const table = await readSectionTable(path);
-  if (table === null)
-    throw new Error(`Cannot parse the ELF section table of ${path}`);
-  let found = false;
-  for (let index = 0; index < table.count; index += 1) {
-    const header = table.tableOffset + index * table.stride;
-    if (table.u32(header + 4) !== SHT_ARM_ATTRIBUTES) continue;
+  if (table.attributes.length === 0)
+    throw new Error(`${path} has no SHT_ARM_ATTRIBUTES section to remove`);
+  for (const header of table.attributes) {
     // SHT_NULL, with the name index cleared so the section is fully inert.
     table.bytes.fill(0, header, header + 8);
-    found = true;
   }
-  if (!found)
-    throw new Error(`${path} has no SHT_ARM_ATTRIBUTES section to remove`);
   await writeFile(path, table.bytes);
 };
 
