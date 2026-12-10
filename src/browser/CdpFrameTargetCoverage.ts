@@ -10,15 +10,12 @@ const descendantFrameTargets = (
   children: ReadonlyMap<string, readonly string[]>,
   roots: readonly string[],
 ): Set<string> => {
-  const pending = [...roots];
-  const visited = new Set(roots);
+  const reachable = new Set(roots);
   const descendants = new Set<string>();
-  for (let index = 0; index < pending.length; index++) {
-    for (const child of children.get(pending[index]!) ?? []) {
+  for (const parent of reachable) {
+    for (const child of children.get(parent) ?? []) {
       descendants.add(child);
-      if (visited.has(child)) continue;
-      visited.add(child);
-      pending.push(child);
+      reachable.add(child);
     }
   }
   return descendants;
