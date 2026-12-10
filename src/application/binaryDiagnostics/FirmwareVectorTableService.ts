@@ -1,5 +1,5 @@
 import { fileOffsetRangeLocation } from "./artifactRange.js";
-import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { firmwareSvdEvidenceFields } from "./firmwareSvdEvidence.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { FirmwareVectorTablePort } from "../../ports/binaryDiagnostics/FirmwareVectorTablePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -67,22 +67,11 @@ export class FirmwareVectorTableService {
           "Firmware vector table provider returned malformed output or mismatched artifact identity.",
         validateReport: validVectorReport,
         buildEvidence: (value, identity, parameters) => {
-          const selected = callerAnalysisParameters(rawInput)(parameters);
-          const { svd_xml, ...restParams } = selected;
-          const evidenceParams =
-            svd_xml === undefined
-              ? restParams
-              : {
-                  ...restParams,
-                  svd_xml_sha256: sha256Hex(svd_xml),
-                };
-          const limitations =
-            svd_xml === undefined
-              ? value.limitations
-              : [
-                  ...value.limitations,
-                  "Inline svd_xml UTF-8 text is not retained in Evidence and is unavailable from this record; parameters.svd_xml_sha256 records the SHA-256 digest of the caller-supplied svd_xml.",
-                ];
+          const { parameters: evidenceParams, limitations } =
+            firmwareSvdEvidenceFields(
+              callerAnalysisParameters(rawInput)(parameters),
+              value.limitations,
+            );
           return createEvidence(
             {
               path: value.artifact.path,

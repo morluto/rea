@@ -168,7 +168,7 @@ export class ExportResources {
 
   /** Publish only a verified staged file; failed close or removal stays owned. */
   async publish(
-    bytes: string | Buffer,
+    bytes: string | Buffer | Iterable<string>,
     destination: string,
     mode: "link" | "rename",
   ): Promise<void> {
@@ -181,13 +181,15 @@ export class ExportResources {
    * by `publishStaged`, so staging can run ahead of publication. Cleanup waits
    * for staging in flight, so closing never removes a directory still in use.
    */
-  stage(bytes: string | Buffer): Promise<StagedExportFile> {
+  stage(bytes: string | Buffer | Iterable<string>): Promise<StagedExportFile> {
     return this.#files
       .track(() => this.#stage(bytes))
       .catch((cause: unknown) => ({ owner: undefined, failure: { cause } }));
   }
 
-  async #stage(bytes: string | Buffer): Promise<StagedExportFile> {
+  async #stage(
+    bytes: string | Buffer | Iterable<string>,
+  ): Promise<StagedExportFile> {
     let directory: string;
     try {
       directory = await mkdtemp(join(this.root, ".decompile-stage-"));

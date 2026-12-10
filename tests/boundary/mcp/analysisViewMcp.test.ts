@@ -63,6 +63,7 @@ import { BOOK_ROWS } from "../../fixtures/environmentStateWrites.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createLinkedIl2cppMetadataFixture } from "../../fixtures/il2cpp/metadata.js";
+import { ggufFixture } from "../../fixtures/model/model.js";
 import {
   createIl2cppBinaryFixture,
   FIXTURE_RETURN_TYPE_NAME,
@@ -82,6 +83,185 @@ import type { RelationshipCoverage } from "../../../src/domain/relationshipCover
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
+
+it.each(["ordinary", "oversized-singleton"] as const)(
+  "preserves retained layout symbol bytes across %s pages",
+  async (kind) => {
+    const layout = analysisViewLayoutFixture();
+    const template = layout.symbols[0]!;
+    const lengths =
+      kind === "ordinary" ? Array<number>(16).fill(20_000) : [4, 250_000, 4];
+    let offset = 512;
+    const originals = lengths.map((length, index) =>
+      Buffer.from(`${index}:` + "é".repeat(length), "utf8"),
+    );
+    layout.symbols = originals.map((bytes, index) => {
+      const location = {
+        offset: `0x${offset.toString(16)}`,
+        bytes: `0x${(bytes.length + 1).toString(16)}`,
+      };
+      offset += bytes.length + 1;
+      return {
+        ...template,
+        entry_index: index,
+        name_offset: location.offset,
+        name: {
+          ...template.name,
+          display: bytes.toString("utf8"),
+          bytes_base64: bytes.toString("base64"),
+          location,
+        },
+      };
+    });
+    layout.artifact.bytes = offset;
+    const { client, session } = await connect();
+    const parent = analysisViewLayoutEvidence(layout);
+    expect(session.recordEvidence(parent).ok).toBe(true);
+    const rows: typeof layout.symbols = [];
+    const offsets: Array<number | null> = [];
+    let next: number | null = 0;
+    while (next !== null) {
+      const reply = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: parent.evidence_id,
+          },
+          view: {
+            kind: "page",
+            collection: "symbols",
+            offset: next,
+            limit: layout.symbols.length,
+          },
+        },
+      });
+      expect(reply.isError).not.toBe(true);
+      const page = analysisViewResultSchema.parse(
+        parseEvidence(reply.structuredContent).normalized_result,
+      );
+      if (page.kind !== "page" || page.view.collection !== "symbols")
+        throw new Error("Expected a symbol page");
+      expect(page.parent_evidence_id).toBe(parent.evidence_id);
+      expect(page.coverage.total).toBe(layout.symbols.length);
+      expect(page.items.length).toBeGreaterThan(0);
+      if (kind === "ordinary")
+        expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+          1_048_576,
+        );
+      rows.push(...(page.items as typeof layout.symbols));
+      next = page.coverage.next_offset;
+      offsets.push(next);
+      expect(offsets.length).toBeLessThanOrEqual(layout.symbols.length);
+    }
+    if (kind === "oversized-singleton") expect(offsets).toEqual([1, 2, null]);
+    else expect(offsets.length).toBeGreaterThan(1);
+    expect(rows).toEqual(layout.symbols);
+    expect(
+      rows.map((row, index) =>
+        Buffer.from(row.name.bytes_base64!, "base64").equals(originals[index]!),
+      ),
+    ).toEqual(originals.map(() => true));
+  },
+);
+
+it.each(["ordinary", "oversized-singleton"] as const)(
+  "preserves model artifact metadata rows across %s byte-bounded pages",
+  async (kind) => {
+    const root = await createTestTempDirectory("rea-model-view-mcp-");
+    const path = join(root, `${kind}.gguf`);
+    const lengths =
+      kind === "ordinary" ? Array<number>(16).fill(90_000) : [8, 1_200_000, 8];
+    const fixture = ggufFixture({
+      tensors: [],
+      metadata: lengths.map((length, index) => {
+        const value = Buffer.from(
+          `${String(index)}:${"é".repeat(Math.ceil(length / 2))}`,
+          "utf8",
+        );
+        return {
+          key: `custom.entry_${String(index).padStart(2, "0")}`,
+          type: 8,
+          value: Buffer.concat([
+            (() => {
+              const len = Buffer.alloc(8);
+              len.writeBigUInt64LE(BigInt(value.length));
+              return len;
+            })(),
+            value,
+          ]),
+        };
+      }),
+    });
+    await writeFile(path, fixture.bytes);
+    const { client } = await connect();
+    const initial = await client.callTool({
+      name: "inspect_model_artifact",
+      arguments: {
+        path,
+        detail: "summary",
+        view: { collection: "metadata", offset: 0, limit: lengths.length },
+      },
+    });
+    expect(initial.isError, JSON.stringify(initial)).not.toBe(true);
+    const first = analysisViewResultSchema.parse(
+      parseEvidence(initial.structuredContent).normalized_result,
+    );
+    if (first.kind !== "model-artifact" || first.view.collection !== "metadata")
+      throw new Error("Expected a model-artifact metadata page");
+    const pages = [first];
+    let next = first.coverage.next_offset;
+    const offsets: Array<number | null> = [next];
+    while (next !== null) {
+      const reply = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: first.parent_evidence_id,
+          },
+          view: {
+            kind: "model-artifact",
+            collection: "metadata",
+            offset: next,
+            limit: lengths.length,
+          },
+        },
+      });
+      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+      const page = analysisViewResultSchema.parse(
+        parseEvidence(reply.structuredContent).normalized_result,
+      );
+      if (page.kind !== "model-artifact" || page.view.collection !== "metadata")
+        throw new Error("Expected a model-artifact metadata page");
+      pages.push(page);
+      next = page.coverage.next_offset;
+      offsets.push(next);
+      expect(pages.length).toBeLessThanOrEqual(lengths.length);
+    }
+    for (const page of pages) {
+      expect(page.parent_evidence_id).toBe(first.parent_evidence_id);
+      expect(page.coverage.total).toBe(lengths.length);
+      expect(page.items.length).toBeGreaterThan(0);
+      if (kind === "ordinary")
+        expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+          1_048_576,
+        );
+    }
+    if (kind === "oversized-singleton") expect(offsets).toEqual([1, 2, null]);
+    else expect(offsets.length).toBeGreaterThan(1);
+    const rows = pages.flatMap((page) => page.items);
+    expect(rows).toHaveLength(lengths.length);
+    expect(
+      rows.map((row) => [row.index, "value" in row ? row.value : null]),
+    ).toEqual(
+      lengths.map((length, index) => [
+        index,
+        `${String(index)}:${"é".repeat(Math.ceil(length / 2))}`,
+      ]),
+    );
+  },
+);
 
 const connect = async (
   binaryLayout?: BinaryLayoutService,

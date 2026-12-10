@@ -213,6 +213,74 @@ Current inventory Evidence requires scoped `coverage` with a `complete` or
 `unknown` status. Consumers use this producer-owned fact and reject records
 without it; limitations are explanatory and do not supply or infer coverage.
 Pages from one inventory must carry the same coverage declaration.
+`cluster_artifacts` extends this to many artifacts at once. Each member is
+`{label, evidence}`: supply complete `inspect_artifact` or
+`inventory_artifact` Evidence inline, or
+`{kind: "retained-evidence", evidence_id}` for a record in the session.
+A retained inventory summary resolves to its authenticated complete parent.
+Labels are caller text and are never parsed as identity.
+
+The tool partitions inventories by exact root content digest
+(`root-sha256` is the only family tier) and indexes byte-identified content as
+shared, partially shared, unique or unresolved. A member whose inventory is
+incomplete, carries integrity contradictions, or declares a different
+`coverage.scope` than the strict majority is reported in `unplaced_members`
+with its reason, never as different from the others. A re-packed container
+with identical members has no family and appears only in the member index.
+A member whose root digest no other member shares is counted in
+`summary.members_without_family`; this does not establish difference.
+`status` is `partitioned` when every examined member was compared,
+`partial` when some could not be, and `unknown` when none could.
+`summary.unique_members` is `null` unless every selected inventory can
+establish absence. Observed singleton groups then appear in
+`unresolved_members`, counted by `summary.unresolved_member_groups`.
+
+`offset`/`limit` page actual byte-identity families only. Unplaced observations
+remain in `unplaced_members` on every page and do not inflate family counts.
+The member index is never paged away.
+`shared_member_minimum` defaults to every member;
+`coverage.shared_member_minimum` reports the effective value.
+Processing budgets are adjustable per call: `max_members` defaults to 64,
+`max_index_nodes` to 250000, and `max_working_bytes` to 268435456.
+The working-memory budget reserves a conservative estimate for graph assembly
+and new index records, not measured process memory or serialized output. Graph
+array slots are admitted before parsing copies or assembles their records;
+repeated authenticated records share one parsed graph within the call. Exceeding a budget
+reports its effective limit and recovery; no computed index rows are withheld.
+
+MCP retains the complete clustering Evidence and its source closure.
+Omitted `detail` uses the agent result budget; `summary` returns status,
+counts and source coverage, while `complete` requests the full result.
+Retrieve retained rows through `inspect_analysis_view` with
+`view: {kind: "evidence-json"}`. Delivery size never changes the computed facts.
+A family asserts byte identity at the inspected root, so it needs a producer
+digest of that root's own bytes. A root whose digest is derived from its
+inventory graph instead (a directory root, whose digest covers member names and
+child identities, with unread entries such as symlink targets uncommitted) is
+compared and counted but excluded from the member index, and never placed in a
+family;
+`coverage.members_without_byte_root_digest` reports how many, counted over every
+complete inventory the call read whether or not a scope settled, and the reason
+appears in `limitations`. Both producer facts are required: a `manifest.root_format`
+that disagrees with the root node's own format stays unresolved rather than
+aligned. Directory nodes are likewise left out of the member
+index because their identity is graph-derived;
+`coverage.nodes_without_byte_identity` counts them on the same complete-member set,
+so a tie that settles no scope reports the omissions instead of zeros. Each index row carries
+`observations` of `{ label, evidence_id }` and a `member_count` counted per
+member, so repeated caller labels never merge two members and a row keeps its
+source Evidence even when no family row exists. Its `formats` array lists every
+distinct classification the members reported for that artifact id: identity
+commits to the digest, not to a format, so no input order picks the winner. Inventory completeness and
+coverage scope are separate facts: `members_with_complete_inventory` and
+`members_with_unknown_inventory` describe what each member declared, while
+`members_outside_member_scope` counts members with complete inventories
+whose declared scope is not the clustered scope (with no strict majority, every
+complete member). An incomplete member is explained by
+`members_with_unknown_inventory` instead and keeps its own declared scope in its
+row.
+`coverage.families_offset` and `coverage.families_limit` state the page the
+call returned.
 
 Function dossiers can declare per-facet coverage in the optional
 `normalized_result.facet_availability` map. Each supplied facet is either
@@ -2246,7 +2314,8 @@ UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elem
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 (`nds-entry`), FIT images (`fit-image`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
-MetaTrader program resources (`mql-program-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
+MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
+(`lua-bytecode-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
 each format's guide names the compared fields. A changed declaration is a
 metadata change, including when content is unavailable. A declaration that
 only one side records, or that the other side records as another kind, is

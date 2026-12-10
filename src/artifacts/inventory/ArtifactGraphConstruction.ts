@@ -671,10 +671,11 @@ export const classifyArtifactHeader = (
             : undefined;
         const record =
           (observed?.length ?? 0) > (inline?.length ?? 0) ? observed : inline;
-        if (record !== undefined && parsePeRecordStructure(record).ok) {
-          // Target admission's parser owns the machine and optional-header
-          // agreement; a structure it refuses keeps an unknown architecture.
-          const facts = parsePeRecordFacts(record, undefined);
+        const structure =
+          record === undefined ? undefined : parsePeRecordStructure(record);
+        if (structure?.ok) {
+          // Target admission owns machine and optional-header agreement.
+          const facts = parsePeRecordFacts(structure.value, undefined);
           return {
             format: "pe",
             architecture: facts.ok ? facts.value.metadata.architecture : null,

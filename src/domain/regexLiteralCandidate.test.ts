@@ -10,6 +10,17 @@ const approxPythonCasefold = (value: string): string =>
     .replace(/\u0130/gu, "i\u0307")
     .toLowerCase();
 
+// Node 22's V8 rejects ES2025 inline modifiers as an invalid group. There the
+// extractor declines the pattern, as it does any the runtime cannot compile.
+const supportsInlineModifiers = ((): boolean => {
+  try {
+    new RegExp("(?i:a)", "u");
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
 it("extracts longest contiguous literal segments across valid regex constructs", () => {
   expect(extractRequiredRegexLiteral("hello_world", false)).toBe("hello_world");
   expect(extractRequiredRegexLiteral("^prefix\\d+suffix$", true)).toBe(
@@ -65,9 +76,11 @@ it("handles anchors, lookarounds, ES2025 inline modifiers, NUL, and astral chara
   expect(extractRequiredRegexLiteral("foo(?=bar)bazqux", true)).toBe("bazqux");
   expect(extractRequiredRegexLiteral("foo(?<=bar)longer", true)).toBe("longer");
   expect(extractRequiredRegexLiteral("foo(?!bar)bazqux", true)).toBe("bazqux");
-  expect(extractRequiredRegexLiteral("(?i:Foo)BarBaz", true)).toBe("BarBaz");
+  expect(extractRequiredRegexLiteral("(?i:Foo)BarBaz", true)).toBe(
+    supportsInlineModifiers ? "BarBaz" : undefined,
+  );
   expect(extractRequiredRegexLiteral("pre(?-i:FOO)longer", false)).toBe(
-    "longer",
+    supportsInlineModifiers ? "longer" : undefined,
   );
   expect(extractRequiredRegexLiteral("ab\\0cdef", true)).toBe("cdef");
   expect(extractRequiredRegexLiteral("ab\\x00cd", true)).toBe("ab");
@@ -140,7 +153,7 @@ it("has zero false negatives against ECMAScript /u and /iu plus downstream fold 
     "foo(?:bar(baz))+end",
     "xa{2,4}y",
     "ba{3}?c",
-    "pre(?i:foo)post",
+    ...(supportsInlineModifiers ? ["pre(?i:foo)post"] : []),
     "pre(?=xy)mid(?<=ab)end",
     "\\uD83E\\uDDEA-item",
     "a\\0b+cdef",

@@ -13,7 +13,10 @@ import {
   type ApplicationFeatureTraceResult,
 } from "../javascript/javascriptFeatureTraceSchemas.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
-import { boundedViewMessages } from "./analysisViewCoverage.js";
+import {
+  boundedViewLimitations,
+  boundedViewMessages,
+} from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
@@ -278,18 +281,13 @@ export const projectFeatureTraceView = (
   if (!parsed.ok) return parsed;
   const result = parsed.value;
   const limitations = [
-    ...parent.limitations,
     ...result.limitations,
     ...(result.graph?.limitations ?? []),
   ];
   const shared = {
     ...viewParentIdentity(parent, OPERATION),
     artifact: parent.artifact ?? null,
-    limitations: boundedViewMessages(
-      limitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, limitations),
     unknowns: boundedViewMessages(
       [],
       parent.evidenceId,
@@ -304,7 +302,7 @@ export const projectFeatureTraceView = (
       ...(result.semantic_discovery === undefined
         ? {}
         : { semantic_discovery: result.semantic_discovery }),
-      limitation_count: new Set(limitations).size,
+      limitation_count: new Set([...parent.limitations, ...limitations]).size,
     });
   return tracePage(result, view, { ...shared, ...context });
 };

@@ -34,6 +34,7 @@ export const listFacts = (
   readonly listedIds: ListedIds[];
 } => {
   const field = context.idField(plan.type);
+  const root = jsonPointerTokens(plan.pointer)[0];
   const whole = new Set<number>();
   const counting = new Map<number, string[]>();
   const listing = new Set<string>();
@@ -51,11 +52,7 @@ export const listFacts = (
       // A member listing the ids of two or more items does so by design, not by chance.
       if (items.length >= 2)
         for (const [name, value] of Object.entries(parent))
-          if (
-            name !== jsonPointerTokens(plan.pointer)[0] &&
-            listsIds(value, items, field)
-          )
-            listing.add(name);
+          if (name !== root && listsIds(value, items, field)) listing.add(name);
       const totals = itemTotals(parent, plan.pointer);
       const counted = totals.filter(
         ([, value]) => recordedItemCount(value) !== undefined,
@@ -74,7 +71,7 @@ export const listFacts = (
           ([, value]) =>
             value !== undefined && recordedItemCount(value) !== items.length,
         ) ||
-        hasContinuation(parent, plan.pointer)
+        hasContinuation(parent, root)
       )
         return;
       const ids = items.map((item) => scalarText(ownMember(item, field)) ?? "");
@@ -154,8 +151,10 @@ const continues = (name: string, value: JsonValue | undefined): boolean =>
   value !== "";
 
 /** Continuation facts in the envelope or its sibling paging objects, never inside the list payload. */
-const hasContinuation = (parent: JsonObject, listPointer: string): boolean => {
-  const root = jsonPointerTokens(listPointer)[0];
+const hasContinuation = (
+  parent: JsonObject,
+  root: string | undefined,
+): boolean => {
   return Object.entries(parent).some(
     ([name, value]) =>
       continues(name, value) ||

@@ -186,8 +186,22 @@ const scalarBounds = (
   inclusiveBounds(source, out, note);
 };
 
-/** Only non-empty string enums are portable; other literals keep a type. */
-const literalKeywords = (source: Schema, out: Schema): void => {
+/** `1`, `1 or 2`, `1, 2 or 3`. */
+const literalList = (values: readonly unknown[]): string => {
+  const shown = values.map((value) => JSON.stringify(value));
+  const last = shown.pop();
+  return shown.length === 0 ? `${last}` : `${shown.join(", ")} or ${last}`;
+};
+
+/**
+ * Only non-empty string enums are portable; other literals keep a type, and
+ * a literal set the schema no longer carries is stated through `note`.
+ */
+const literalKeywords = (
+  source: Schema,
+  out: Schema,
+  note: (rule: string) => void,
+): void => {
   const literals = Object.hasOwn(source, "const")
     ? [source.const]
     : Array.isArray(source.enum) && source.enum.length > 0
@@ -202,8 +216,10 @@ const literalKeywords = (source: Schema, out: Schema): void => {
   ) {
     out.type = "string";
     out.enum = [...new Set(literals)];
-  } else if (literal !== undefined && out.type === undefined)
-    out.type = literal;
+    return;
+  }
+  if (literal !== undefined && out.type === undefined) out.type = literal;
+  note(`must be ${literalList([...new Set(literals)])}`);
 };
 
 const isStringEnum = (branch: unknown): branch is Schema =>
@@ -338,10 +354,10 @@ class DialectProjection {
       out.description = truncatedDescription(source.description);
     this.objectKeywords(source, out, path);
     this.arrayKeywords(source, out, path);
-    scalarBounds(source, out, (rule) =>
-      this.notes.add(`${label(path)} ${rule}.`),
-    );
-    literalKeywords(source, out);
+    const note = (rule: string): void =>
+      void this.notes.add(`${label(path)} ${rule}.`);
+    scalarBounds(source, out, note);
+    literalKeywords(source, out, note);
     if (isRecord(source.not) && isStringList(source.not.enum))
       this.notes.add(
         `${label(path)} must not be ${source.not.enum.map((item) => JSON.stringify(item)).join(" or ")}.`,

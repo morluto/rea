@@ -22,7 +22,6 @@ import { environmentManifestFields } from "./environmentManifestSchema.js";
 import type { ScenarioResponseBodyRetention } from "./scenarioCaptureRecords.js";
 import { WebNetworkProjectionAccumulator } from "./WebNetworkProjectionAccumulator.js";
 import {
-  compareTools,
   parameterNames,
   pathTemplate,
   toolName,
@@ -441,11 +440,10 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
         const names = parameterNames(group.parts);
         return { group, names, template: pathTemplate(group.parts, names) };
       })
-      .sort((left, right) =>
-        compareTools(
-          { template: left.template, method: left.group.method },
-          { template: right.template, method: right.group.method },
-        ),
+      .sort(
+        (left, right) =>
+          compare(left.template, right.template) ||
+          compare(left.group.method, right.group.method),
       )
       .map(({ group, names, template }): Tool => {
         let next = 0;

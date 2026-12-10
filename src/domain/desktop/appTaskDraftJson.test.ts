@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import {
+  draftFile,
   draftOf,
   jsonStateArchive,
   pointerOf,
@@ -48,13 +49,8 @@ const outline = (
 };
 const GUNS = ["812403bed9f511f19fc4edd4f1920549", "Guns"] as const;
 const SPQR = ["84f27625d9f511f188ededd4f1920549", "SPQR"] as const;
-const drafted = (before: JsonValue, after: JsonValue) => {
-  const [file] = draftOf({
-    [FILE]: statePath("document", "json", before, after),
-  });
-  if (file === undefined) throw new Error("the file did not change");
-  return file;
-};
+const drafted = (before: JsonValue, after: JsonValue) =>
+  draftFile(FILE, "json", before, after);
 const passing = (view: JsonValue, checks: readonly DesktopTaskCheckInput[]) =>
   evaluateTaskChecks(
     checks.map((check, index) => ({ ...check, id: `c${String(index)}` })),

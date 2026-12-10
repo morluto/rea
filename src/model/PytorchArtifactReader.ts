@@ -250,7 +250,7 @@ export const readPickleFile = async (
 ): Promise<PickleArtifact> => {
   const budget = new ModelReportBudget();
   const prefix = new FilePrefix(file, size, signal);
-  const work = new PickleWork(budgets);
+  const work = new PickleWork(budgets, budget);
   const streams: WalkedStream[] = [];
   const walk = async (start: number, role: WalkedStream["role"]) => {
     const walker = new PickleWalker({ fileOffset: start, member: null }, work);
@@ -628,7 +628,7 @@ const readPytorchArchive = async (
     signal,
   );
   bytesRead += dataEntry.compressedSize ?? pickleBytes.length;
-  const work = new PickleWork(budgets);
+  const work = new PickleWork(budgets, budget);
   const data = new PickleWalker(
     { fileOffset: null, member: dataEntry.path },
     work,
