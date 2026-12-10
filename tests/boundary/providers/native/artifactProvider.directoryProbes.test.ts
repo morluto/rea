@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createPackageWithOptions } from "@electron/asar";
 import { describe, expect, it } from "vitest";
 
+import { hermesBytecodeFixture } from "../../../fixtures/hermesBytecode.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { writeFixtureFiles } from "../../../support/workspace/writeFixtureFiles.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
@@ -30,7 +31,7 @@ const MACH_O_STATIC_READERS = [
   "audit_release_exposure",
 ];
 
-const probeOperations = async (path: string): Promise<string[]> => {
+const nextProbes = async (path: string) => {
   const evidence = parseEvidence(
     await runProviderAnalysis(path, "inspect_artifact", {}).then(
       projectCliAnalysisResult,
@@ -43,8 +44,11 @@ const probeOperations = async (path: string): Promise<string[]> => {
   expect(
     inspection.unexplored_branches.map(({ next_probe }) => next_probe),
   ).toEqual(inspection.next_probes);
-  return inspection.next_probes.map(({ operation }) => operation);
+  return inspection.next_probes;
 };
+
+const probeOperations = async (path: string): Promise<string[]> =>
+  (await nextProbes(path)).map(({ operation }) => operation);
 
 describe("directory inspection probes", () => {
   it("proposes native and plist probes for an application bundle without JavaScript", async () => {
@@ -83,6 +87,25 @@ describe("directory inspection probes", () => {
       "inspect_plist",
       "open_binary",
     ]);
+  });
+
+  it("proposes JavaScript analysis for an application that ships only Hermes bytecode", async () => {
+    const root = await createTestTempDirectory("rea-artifact-hermes-");
+    const bundle = join(root, "Fixture.app");
+    await writeFixtureFiles(bundle, {
+      "Contents/MacOS/Fixture": MACH_O_64,
+      "Contents/Info.plist": INFO_PLIST,
+      "Contents/Resources/main.jsbundle": hermesBytecodeFixture(),
+    });
+
+    const probes = await nextProbes(bundle);
+    expect(probes.map(({ operation }) => operation)).toEqual([
+      "analyze_javascript_application",
+      ...MACH_O_STATIC_READERS,
+      "inspect_plist",
+      "open_binary",
+    ]);
+    expect(probes[0]?.rationale).toContain("Hermes bytecode");
   });
 
   it.each(["cjs", "cts", "mjs", "mts", "js", "jsx", "ts", "tsx"])(
