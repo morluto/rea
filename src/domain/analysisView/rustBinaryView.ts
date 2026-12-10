@@ -34,9 +34,6 @@ import { filterSet, matchingViewFields, pickFields } from "./selectViewRows.js";
 
 const count = z.number().int().nonnegative();
 
-const RUST_BINARY_RUNTIME_UNKNOWN =
-  "Embedded dependency records do not authenticate build provenance or establish complete runtime dependencies or target behavior.";
-
 /** Unknowns owned by the Rust binary view. Other projections reuse them. */
 export const rustBinaryUnknowns = (
   report: RustBinary,
@@ -44,18 +41,15 @@ export const rustBinaryUnknowns = (
   readonly values: readonly string[];
   readonly required: readonly string[];
 } => {
-  const metadata = report.auditable_metadata;
-  return {
-    required: [RUST_BINARY_RUNTIME_UNKNOWN],
-    values: [
-      RUST_BINARY_RUNTIME_UNKNOWN,
-      ...(metadata === null
-        ? [
-            "No cargo-auditable metadata was observed; missing metadata does not establish an empty dependency set.",
-          ]
-        : []),
-    ],
-  };
+  const required = [
+    "Embedded dependency records do not authenticate build provenance or establish complete runtime dependencies or target behavior.",
+  ];
+  const values = [...required];
+  if (report.auditable_metadata === null)
+    values.push(
+      "No cargo-auditable metadata was observed; missing metadata does not establish an empty dependency set.",
+    );
+  return { required, values };
 };
 export const rustBinarySummarySchema = z.strictObject({
   bytes: count,
