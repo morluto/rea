@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { collectAnalysisViewPages } from "../../lib/analysis-view-pages.mjs";
 import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -190,7 +191,7 @@ await withVerifierCleanup(async () => {
   const baselineCommand = `${[process.execPath, "--input-type=module", "-", bundlePath, sourceId, serialize(query)].map(quote).join(" ")} <<'REA_FACTS_PROGRAM'\n${projectionProgram}REA_FACTS_PROGRAM`;
   const samples = [];
   let first;
-  let firstWire;
+  let firstPages;
   let answerResources;
   let answerElapsedMs;
   if (values.mode === "export") await exportParent(true);
@@ -213,23 +214,29 @@ await withVerifierCleanup(async () => {
           wire: { stdout: result.stdout.text, exit_code: result.exitCode },
         });
     } else {
-      const result = await call(
-        "inspect_analysis_view",
-        {
-          source: { kind: "retained-evidence", evidence_id: sourceId },
-          view: query,
-        },
-        false,
-        round === 0,
+      const selected = await collectAnalysisViewPages(
+        query,
+        async (view) =>
+          (
+            await call(
+              "inspect_analysis_view",
+              {
+                source: { kind: "retained-evidence", evidence_id: sourceId },
+                view,
+              },
+              false,
+              round === 0,
+            )
+          ).response,
       );
+      const firstPage = selected.pages[0].evidence.normalized_result;
       answer = {
-        parent_evidence_id:
-          result.response.normalized_result.parent_evidence_id,
-        source_coverage: result.response.normalized_result.source_coverage,
-        total: result.response.normalized_result.coverage.total,
-        rows: result.response.normalized_result.rows,
+        parent_evidence_id: firstPage.parent_evidence_id,
+        source_coverage: firstPage.source_coverage,
+        total: selected.coverage.total,
+        rows: selected.rows,
       };
-      if (round === 0) firstWire = result.response;
+      if (round === 0) firstPages = selected.pages;
     }
     const elapsedMs = performance.now() - began;
     if (round === 0) {
@@ -273,21 +280,23 @@ await withVerifierCleanup(async () => {
   if (values["cli-parity"]) {
     assert.equal(values.mode, "view");
     const requestPath = join(temporary.path, "view.json");
-    await writeFile(
-      requestPath,
-      serialize({ source: { kind: "inline", evidence: parent }, view: query }),
-    );
-    const cli = await ownedCommand(process.execPath, [
-      fileURLToPath(new URL("../../rea.mjs", import.meta.url)),
-      "inspect-analysis-view",
-      requestPath,
-      "--json",
-    ]);
-    const evidence = JSON.parse(cli.stdout.text);
-    assert.deepEqual(evidence, firstWire);
+    for (const { view, evidence } of firstPages) {
+      await writeFile(
+        requestPath,
+        serialize({ source: { kind: "inline", evidence: parent }, view }),
+      );
+      const cli = await ownedCommand(process.execPath, [
+        fileURLToPath(new URL("../../rea.mjs", import.meta.url)),
+        "inspect-analysis-view",
+        requestPath,
+        "--json",
+      ]);
+      assert.deepEqual(JSON.parse(cli.stdout.text), evidence);
+    }
     cliParity = {
       exact_evidence_parity: true,
-      evidence_id: evidence.evidence_id,
+      evidence_id: firstPages[0].evidence.evidence_id,
+      page_count: firstPages.length,
     };
   }
   let tokenCosts = null;

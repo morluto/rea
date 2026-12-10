@@ -391,14 +391,15 @@ const remoteDestination = (
 ): RemoteDestination => {
   const fallback = `deno-remote/${String(module.index)}`;
   const text = section.specifierText.get(module.specifierId) ?? null;
+  const indexedDestination = (limitation: string): RemoteDestination => ({
+    path: fallback,
+    sourcePath: text,
+    limitations: [limitation],
+  });
   if (text === null)
-    return {
-      path: fallback,
-      sourcePath: null,
-      limitations: [
-        "The remote specifier is not available as a logical path; an indexed path is used.",
-      ],
-    };
+    return indexedDestination(
+      "The remote specifier is not available as a logical path; an indexed path is used.",
+    );
   let candidate = text;
   try {
     const url = new URL(text);
@@ -417,22 +418,14 @@ const remoteDestination = (
   let parts = 1;
   for (let index = 0; index < candidate.length; index += 1)
     if (candidate.charCodeAt(index) === 47 && ++parts > maximumParts)
-      return {
-        path: fallback,
-        sourcePath: text,
-        limitations: [denoPathPartsLimitation(maximumParts)],
-      };
+      return indexedDestination(denoPathPartsLimitation(maximumParts));
   let normalized: string;
   try {
     normalized = normalizeArtifactPath(candidate);
   } catch (cause) {
     if (!(cause instanceof ArtifactReaderFailure) || cause.reason !== "path")
       throw cause;
-    return {
-      path: fallback,
-      sourcePath: text,
-      limitations: [DENO_UNSAFE_PATH_LIMITATION],
-    };
+    return indexedDestination(DENO_UNSAFE_PATH_LIMITATION);
   }
   // A specifier is generated into a path, so its spelling can follow every
   // destination. The original stays in `sourcePath`. One hex case makes escapes
@@ -445,11 +438,7 @@ const remoteDestination = (
       denoLogicalPathFits(path),
     )
   )
-    return {
-      path: fallback,
-      sourcePath: text,
-      limitations: [DENO_PATH_LENGTH_LIMITATION],
-    };
+    return indexedDestination(DENO_PATH_LENGTH_LIMITATION);
   return {
     path: portable,
     sourcePath: text,

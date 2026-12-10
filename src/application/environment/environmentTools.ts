@@ -153,17 +153,16 @@ export const describeList = <Value>(
 ): string => {
   if (count === 0) return "none";
   const sample: string[] = [];
-  let bytes = 0;
+  let remaining = DESCRIPTION_SAMPLE_BYTES;
   for (const value of values) {
     const text = display(value);
-    const remaining =
-      DESCRIPTION_SAMPLE_BYTES - bytes - (sample.length === 0 ? 0 : 2);
+    const available = remaining - (sample.length === 0 ? 0 : 2);
     // UTF-8 takes at least as many bytes as JS code units. Reject long values
     // without encoding or scanning their entire contents just to size a sample.
-    if (text.length > remaining) break;
+    if (text.length > available) break;
     const textBytes = Buffer.byteLength(text, "utf8");
-    if (textBytes > remaining) break;
-    bytes += textBytes + (sample.length === 0 ? 0 : 2);
+    if (textBytes > available) break;
+    remaining = available - textBytes;
     sample.push(text);
   }
   const listed = sample.join(", ");

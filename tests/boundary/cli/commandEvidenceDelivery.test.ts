@@ -110,6 +110,7 @@ const fixture = async (kind: (typeof kinds)[number]) => {
     execute({
       args: argsSchema.parse(args),
       structuredOutput: false,
+      stdoutIsTerminal: false,
       options: optionsSchema.parse({
         ...(kind === "gdb" ? { inferiorTty: "/dev/pts/caller-fixture" } : {}),
         ...options,

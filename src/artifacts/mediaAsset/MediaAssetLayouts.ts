@@ -649,6 +649,13 @@ export const riffXma2Layout = async (
   const bitsPerSample = fmtFields.u16(14);
   // A 16-byte PCMWAVEFORMAT-style fmt has no cbSize: unknown, not zero.
   const extraBytes = fmtRead >= WAVEFORMATEX_BYTES ? fmtFields.u16(16) : null;
+  const extraBytesAvailable = fmt.length - WAVEFORMATEX_BYTES;
+  if (extraBytes !== null && extraBytes > extraBytesAvailable) {
+    incompleteFraming = true;
+    limitations.push(
+      `RIFF fmt cbSize declares ${String(extraBytes)} extra bytes. The chunk holds ${String(extraBytesAvailable)} extra bytes.`,
+    );
+  }
   const hasXma2Fields =
     fmtRead >= XMA2_FMT_READ_BYTES &&
     extraBytes !== null &&

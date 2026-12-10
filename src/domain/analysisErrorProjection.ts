@@ -911,22 +911,13 @@ const lifecycleErrorDetails = (
             resources: [...error.cleanup.resources],
           }),
     };
-  if (error._tag === "ProcessCaptureError" && error.cleanupIncomplete)
-    return {
-      cleanup: "incomplete",
-      resources: [...error.cleanupResources],
-      ...(error.cleanupReport === undefined
-        ? {}
-        : { cleanup_report: jsonValueSchema.parse(error.cleanupReport) }),
-      ...(error.executionFailure === undefined
-        ? {}
-        : { execution_failure: error.executionFailure }),
-    };
   if (error._tag === "ProcessCaptureError") {
     const details = {
-      ...(error.userCategory === "cancelled"
-        ? { operation: "process_capture", cleanup: "complete" }
-        : {}),
+      ...(error.cleanupIncomplete
+        ? { cleanup: "incomplete", resources: [...error.cleanupResources] }
+        : error.userCategory === "cancelled"
+          ? { operation: "process_capture", cleanup: "complete" }
+          : {}),
       ...(error.cleanupReport === undefined
         ? {}
         : { cleanup_report: jsonValueSchema.parse(error.cleanupReport) }),

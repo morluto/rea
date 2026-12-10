@@ -7,7 +7,10 @@ import {
 } from "../artifactIdentity.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../contracts/artifactComparisonExample.js";
-import { artifactInventoryResultSchema } from "../artifactGraph.js";
+import {
+  artifactInventoryResultSchema,
+  type ArtifactInventoryResult,
+} from "../artifactGraph.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
 import {
   artifactInventoryViewRequestSchema,
@@ -15,8 +18,27 @@ import {
 } from "./artifactInventoryView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { changedEvidenceSubject } from "../../../tests/fixtures/evidenceSubject.js";
+import { sealAnalysisView } from "./analysisView.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 
 const carrier = ARTIFACT_COMPARISON_EXAMPLE.left;
+const fixtureManifest = (inventory: ArtifactInventoryResult) => {
+  const graph = artifactGraphDigest({
+    nodes: inventory.nodes,
+    occurrences: inventory.occurrences,
+    edges: inventory.edges,
+    contradictions: inventory.integrity_contradictions,
+  });
+  return {
+    ...inventory.manifest,
+    node_count: inventory.nodes.length,
+    occurrence_count: inventory.occurrences.length,
+    edge_count: inventory.edges.length,
+    graph_sha256: graph,
+    manifest_id: artifactManifestId(inventory.manifest.root_artifact_id, graph),
+  };
+};
+
 const freshInventory = (version: "current" | "historical" = "current") => {
   const inventory = artifactInventoryResultSchema.parse(
     carrier.normalized_result,
@@ -68,21 +90,7 @@ const freshInventory = (version: "current" | "historical" = "current") => {
     producer: null,
   };
   inventory.edges.push({ ...edge, edge_id: artifactEdgeId(edge, child) });
-  const graph = artifactGraphDigest({
-    nodes: inventory.nodes,
-    occurrences: inventory.occurrences,
-    edges: inventory.edges,
-    contradictions: inventory.integrity_contradictions,
-  });
-  inventory.manifest = {
-    ...inventory.manifest,
-    root_format: "zip",
-    node_count: 2,
-    occurrence_count: 2,
-    edge_count: 1,
-    graph_sha256: graph,
-    manifest_id: artifactManifestId(rootNode.artifact_id, graph),
-  };
+  inventory.manifest = { ...fixtureManifest(inventory), root_format: "zip" };
   return inventory;
 };
 const parent = (normalizedResult: unknown): AnalysisViewParent => ({
@@ -107,6 +115,74 @@ const page = (source: AnalysisViewParent, view: unknown) => {
   return result.value;
 };
 afterEach(() => vi.restoreAllMocks());
+
+it("fits sorted archive members to the page budget and resumes without losing rows", () => {
+  const inventory = freshInventory();
+  const [root, child] = inventory.occurrences;
+  const rootArtifactId = inventory.manifest.root_artifact_id;
+  const folder = Array.from({ length: 10 }, () => "a".repeat(200)).join("/");
+  const members = Array.from({ length: 640 }, (_, index) => {
+    const logicalPath = `${folder}/${String(index).padStart(3, "0")}.txt`;
+    return {
+      ...child!,
+      logical_path: logicalPath,
+      declared_size: index,
+      occurrence_id: occurrenceIdForLocation({
+        rootArtifactId,
+        logicalPath,
+        entryKind: "file",
+      }),
+    };
+  });
+  inventory.occurrences = [root!, ...members];
+  inventory.edges = members
+    .map((member, ordinal) => {
+      const edge = {
+        ...inventory.edges[0]!,
+        occurrence_id: member.occurrence_id,
+        ordinal,
+      };
+      return { ...edge, edge_id: artifactEdgeId(edge, member) };
+    })
+    .sort((left, right) =>
+      left.edge_id < right.edge_id ? -1 : left.edge_id > right.edge_id ? 1 : 0,
+    );
+  inventory.manifest = fixtureManifest(inventory);
+  const source = parent(freezeJsonSnapshot(inventory));
+  const request = {
+    kind: "inventory",
+    collection: "occurrences",
+    path_globs: ["**"],
+    order_by: { field: "declared_size", direction: "descending" },
+    limit: members.length,
+    offset: 0,
+  };
+  const first = page(source, request);
+  expect(first.byte_limited).toBe(true);
+  expect(first.coverage).toMatchObject({
+    next_offset: first.items.length,
+    total: members.length,
+  });
+  const second = page(source, {
+    ...request,
+    offset: first.coverage.next_offset,
+  });
+  for (const result of [first, second]) {
+    expect(
+      Buffer.byteLength(JSON.stringify(sealAnalysisView(result))),
+    ).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+  }
+  expect(second.coverage).toMatchObject({
+    exhausted: true,
+    next_offset: null,
+    total: members.length,
+  });
+  expect(
+    [...first.items, ...second.items].map((row) =>
+      "occurrence_id" in row ? row.occurrence_id : undefined,
+    ),
+  ).toEqual(members.toReversed().map((member) => member.occurrence_id));
+});
 
 it.each(["node_count", "occurrence_count", "edge_count"] as const)(
   "rejects inventory views whose retained members exceed %s",

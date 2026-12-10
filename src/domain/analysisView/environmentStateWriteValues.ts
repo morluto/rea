@@ -141,26 +141,16 @@ export const respellClock = (
   const clock = readClock(value);
   if (clock === undefined) return value;
   if (format.kind === "epoch") return formatClock(clock.ms, format) ?? value;
-  const millis = ((clock.ms % 1000) + 1000) % 1000;
   // An epoch value's fraction is its milliseconds, without trailing zeros.
-  const digits =
-    clock.format.kind === "epoch"
-      ? pad(millis, 3).replace(/0+$/u, "")
-      : `${pad(millis, 3)}${pad(clock.subMillisecond, 6)}`.slice(
-          0,
-          clock.format.fraction,
-        );
-  const at = new Date(
-    clock.ms - millis + zoneMinutesForFormat(format.zone) * MINUTE_MS,
-  );
+  const sourceFraction =
+    clock.format.kind === "iso"
+      ? clock.format.fraction
+      : pad(clock.ms % 1000, 3).replace(/0+$/u, "").length;
   return (
-    isoText(
-      at,
-      format.separator,
-      format.trimmed === true
-        ? digits.replace(/0+$/u, "")
-        : digits.padEnd(format.fraction, "0"),
-      format.zone,
+    formatClock(
+      clock.ms,
+      { ...format, fraction: Math.max(format.fraction, sourceFraction) },
+      clock.subMillisecond,
     ) ?? value
   );
 };

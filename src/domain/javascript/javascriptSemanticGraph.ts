@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
+import { sameOrderedStrings, uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { canonicalJsonDigestSteps } from "../canonicalJsonDigestSteps.js";
 import {
@@ -47,30 +47,31 @@ import {
 } from "./javascriptSemanticGraphSchemas.js";
 import { prefixedDigestSchema } from "../digests.js";
 
+const sortedCoverageLimits = <Limit>(limits: readonly Limit[]): Limit[] =>
+  [...limits].sort((left, right) =>
+    compareUnicodeCodePoints(
+      canonicalJson(left, "JavaScript semantic graph"),
+      canonicalJson(right, "JavaScript semantic graph"),
+    ),
+  );
+
 const normalizeEvidence = (
   evidence: ApplicationGraphEvidence,
-): ApplicationGraphEvidence => {
-  const limits = [...evidence.coverage.limits];
-  if (limits.length > 1)
-    limits.sort((left, right) =>
-      compareUnicodeCodePoints(
-        canonicalJson(left, "JavaScript semantic graph"),
-        canonicalJson(right, "JavaScript semantic graph"),
-      ),
-    );
-  return {
-    ...evidence,
-    coverage: { ...evidence.coverage, limits },
-    limitations:
-      evidence.limitations.length <= 1
-        ? [...evidence.limitations]
-        : uniqueSorted(evidence.limitations),
-    evidence_ids:
-      evidence.evidence_ids.length <= 1
-        ? [...evidence.evidence_ids]
-        : uniqueSorted(evidence.evidence_ids),
-  };
-};
+): ApplicationGraphEvidence => ({
+  ...evidence,
+  coverage: {
+    ...evidence.coverage,
+    limits: sortedCoverageLimits(evidence.coverage.limits),
+  },
+  limitations:
+    evidence.limitations.length <= 1
+      ? [...evidence.limitations]
+      : uniqueSorted(evidence.limitations),
+  evidence_ids:
+    evidence.evidence_ids.length <= 1
+      ? [...evidence.evidence_ids]
+      : uniqueSorted(evidence.evidence_ids),
+});
 
 const evidenceContextId = (context: ApplicationGraphEvidenceContext): string =>
   `jsrg_evidence_${digestCanonicalValue(context, "JavaScript semantic evidence context")}`;
@@ -767,13 +768,7 @@ function* checkCoverageSteps(
       message: "Omitted unknown occurrences require truncated partial coverage",
     });
   const families = graph.coverage.families.map(({ family }) => family);
-  if (
-    canonicalJson(families, "JavaScript semantic graph") !==
-    canonicalJson(
-      JAVASCRIPT_SEMANTIC_RELATION_FAMILIES,
-      "JavaScript semantic graph",
-    )
-  )
+  if (!sameOrderedStrings(families, JAVASCRIPT_SEMANTIC_RELATION_FAMILIES))
     context.addIssue({
       code: "custom",
       path: ["coverage", "families"],
@@ -1275,12 +1270,7 @@ const normalizeGraphInput = (
   ),
   coverage: {
     ...parsed.coverage,
-    limits: [...parsed.coverage.limits].sort((left, right) =>
-      compareUnicodeCodePoints(
-        canonicalJson(left, "JavaScript semantic graph"),
-        canonicalJson(right, "JavaScript semantic graph"),
-      ),
-    ),
+    limits: sortedCoverageLimits(parsed.coverage.limits),
     ...(parsed.coverage.omitted_unknown_occurrences === undefined
       ? {}
       : {

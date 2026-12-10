@@ -1,4 +1,5 @@
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import { ghidraArmUnsupportedReason } from "./GhidraArmProfile.js";
 import { ghidraMipsUnsupportedReason } from "./GhidraMipsProfile.js";
 import { ghidraPowerPcUnsupportedReason } from "./GhidraPowerPcProfile.js";
 import {
@@ -19,6 +20,8 @@ export const ghidraProcessorUnsupportedReason = (
   // DOL admission establishes its processor from the caller-selected format; the ELF PowerPC gate does not apply.
   if (target.format === "gamecube-dol") return null;
   switch (target.architecture) {
+    case "arm":
+      return ghidraArmUnsupportedReason(target);
     case "powerpc":
       return ghidraPowerPcUnsupportedReason(target);
     case "riscv":

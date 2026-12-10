@@ -5,7 +5,6 @@ import {
   MAX_JSON_DEPTH,
   type JsonValue,
 } from "../jsonValue.js";
-import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../fixedAllowanceRemediation.js";
 import { err, ok } from "../result.js";
@@ -18,7 +17,7 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import {
-  viewPageBytesWithDigest,
+  createRowByteBudget,
   WIDEST_VIEW_PAGE_COVERAGE,
 } from "./analysisViewPageBudget.js";
 import type { recordedArrayViewSchema } from "./analysisViewRequest.js";
@@ -97,8 +96,11 @@ export const projectRecordedArrayView = (
   };
   // Include the sealed digest and reserve the longest numeric coverage fields
   // before adding rows. Output transport may impose a smaller separate limit.
-  const estimateBase = () =>
-    viewPageBytesWithDigest({ ...result, coverage: WIDEST_VIEW_PAGE_COVERAGE });
+  const pageBudget = () =>
+    createRowByteBudget(
+      { ...result, coverage: WIDEST_VIEW_PAGE_COVERAGE },
+      "reject",
+    );
   const omitParameters = (reason: "bytes" | "depth") => {
     result = {
       ...result,
@@ -113,10 +115,10 @@ export const projectRecordedArrayView = (
   };
   if (result.source_parameters !== null && exceedsEvidenceResultDepth(result))
     omitParameters("depth");
-  let bytes = estimateBase();
-  if (bytes > PAGE_BYTES) {
+  let budget = pageBudget();
+  if (!budget.envelopeFits) {
     omitParameters("bytes");
-    bytes = estimateBase();
+    budget = pageBudget();
   }
   const tooLarge = () =>
     err(
@@ -132,23 +134,18 @@ export const projectRecordedArrayView = (
         }),
       ),
     );
-  if (bytes > PAGE_BYTES) return tooLarge();
+  if (!budget.envelopeFits) return tooLarge();
   const end = Math.min(value.length, view.offset + view.limit);
   for (let i = view.offset; i < end; i++) {
     const row = value[i] as JsonValue;
-    const comma = rows.length === 0 ? 0 : 1;
-    let size = jsonValueByteLength(row, PAGE_BYTES - bytes - comma);
-    if (
-      bytes + comma + size > PAGE_BYTES &&
-      rows.length === 0 &&
-      result.source_parameters !== null
-    ) {
+    let fits = budget.admit(row);
+    if (!fits && rows.length === 0 && result.source_parameters !== null) {
       omitParameters("bytes");
-      bytes = estimateBase();
-      if (bytes > PAGE_BYTES) return tooLarge();
-      size = jsonValueByteLength(row, PAGE_BYTES - bytes);
+      budget = pageBudget();
+      if (!budget.envelopeFits) return tooLarge();
+      fits = budget.admit(row);
     }
-    if (bytes + comma + size > PAGE_BYTES) {
+    if (!fits) {
       if (rows.length === 0) return tooLarge();
       break;
     }
@@ -159,7 +156,6 @@ export const projectRecordedArrayView = (
       if (rows.length === 0) return recordedArrayDepthRefusal();
       break;
     }
-    bytes += comma + size;
     rows.push(row);
   }
   if (exceedsEvidenceResultDepth(result)) return recordedArrayDepthRefusal();

@@ -770,23 +770,14 @@ export const decodeBaml = (
         if (section !== undefined && section.keyDepth > 0)
           section.keyDepth -= 1;
         break;
-      case RECORD.DefAttributeKeyString: {
-        const valueId = cursor.i16();
-        const valuePosition = cursor.i32();
-        section?.keys.push({
-          key: stringValue(valueId),
-          valuePosition,
-          statics: [],
-          attached: false,
-        });
-        break;
-      }
+      case RECORD.DefAttributeKeyString:
       case RECORD.DefAttributeKeyType: {
-        const typeId = cursor.i16();
-        cursor.u8();
+        const valueId = cursor.i16();
+        const isType = type === RECORD.DefAttributeKeyType;
+        if (isType) cursor.u8();
         const valuePosition = cursor.i32();
         section?.keys.push({
-          key: `{x:Type ${typeName(typeId)}}`,
+          key: isType ? `{x:Type ${typeName(valueId)}}` : stringValue(valueId),
           valuePosition,
           statics: [],
           attached: false,
@@ -1018,8 +1009,10 @@ export const decodeBaml = (
   for (const name of assemblies.values()) charge(name);
   for (const { name, assemblyId } of types.values())
     charge(name, assemblyName(assemblyId));
-  // Undeclared IDs and unbalanced scopes leave parts of the tree unattributed.
+  // Undeclared IDs, unbalanced scopes, and unread trailing bytes leave parts of the file unattributed.
   const coverage = new CoverageAccumulator().recordComplete();
+  if (offset < bytes.length)
+    coverage.recordOmission("trailing bytes after DocumentEnd");
   if (unresolved.size > 0) coverage.recordOmission("undeclared IDs");
   if (unbalanced > 0) coverage.recordOmission("records outside an element");
   if (frames.length > 0) coverage.recordOmission("scopes open at DocumentEnd");
