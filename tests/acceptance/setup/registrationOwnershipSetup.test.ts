@@ -4,7 +4,7 @@ import { expect } from "vitest";
 
 import { ownedPackageCommand } from "../../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { setupCliInHome } from "./setupCliInHome.js";
 
 const setup = ["setup", "--client", "claude_code", "--skill=false", "--json"];
@@ -212,12 +212,56 @@ cliTest(
   },
 );
 
+const expectOwnedLauncherRefresh = async (
+  cli: TestCli,
+  home: string,
+  {
+    command,
+    script,
+    remediation,
+  }: { command: string; script: string; remediation: string },
+) => {
+  const config = join(home, ".claude.json");
+  const original = staleClaudePackageConfig(command, script);
+  await writeFile(config, original);
+  const run = setupCliInHome(cli, home, "claude");
+  const doctor = await run([
+    "doctor",
+    "--client",
+    "claude_code",
+    "--skill=false",
+    "--json",
+  ]);
+  expect(doctor.json).toMatchObject({
+    identity: {
+      registrations: expect.arrayContaining([
+        expect.objectContaining({
+          client: "claude_code",
+          command_identity: "owned",
+          state: "stale",
+          remediation: expect.stringContaining(remediation),
+        }),
+      ]),
+    },
+  });
+  const result = await run([...setup, "--yes"]);
+  expect(result.exitCode, result.stdout).toBe(0);
+  const refreshed = JSON.parse(await readFile(config, "utf8"));
+  expect(refreshed).toMatchObject({
+    mcpServers: {
+      rea: { command: process.execPath, env: { CUSTOM: "keep" } },
+      peer: { command: "peer" },
+    },
+  });
+  expect(refreshed.mcpServers.rea.args).not.toContain(script);
+  expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
+};
+
 for (const runtime of ["current", "other"] as const)
   cliTest(
     `setup refreshes a launcher of another installed REA package (${runtime} runtime)`,
     async ({ cli }) => {
       const home = await createTestTempDirectory("rea-setup-other-install-");
-      const config = join(home, ".claude.json");
       const script = await installPackage(
         join(
           home,
@@ -235,41 +279,11 @@ for (const runtime of ["current", "other"] as const)
         await mkdir(dirname(command), { recursive: true });
         await writeFile(command, "");
       }
-      const original = staleClaudePackageConfig(command, script);
-      await writeFile(config, original);
-      const run = setupCliInHome(cli, home, "claude");
-      const doctor = await run([
-        "doctor",
-        "--client",
-        "claude_code",
-        "--skill=false",
-        "--json",
-      ]);
-      expect(doctor.json).toMatchObject({
-        identity: {
-          registrations: expect.arrayContaining([
-            expect.objectContaining({
-              client: "claude_code",
-              command_identity: "owned",
-              state: "stale",
-              remediation: expect.stringContaining(
-                "another installed rea-agents package or runtime",
-              ),
-            }),
-          ]),
-        },
+      await expectOwnedLauncherRefresh(cli, home, {
+        command,
+        script,
+        remediation: "another installed rea-agents package or runtime",
       });
-      const result = await run([...setup, "--yes"]);
-      expect(result.exitCode, result.stdout).toBe(0);
-      const refreshed = JSON.parse(await readFile(config, "utf8"));
-      expect(refreshed).toMatchObject({
-        mcpServers: {
-          rea: { command: process.execPath, env: { CUSTOM: "keep" } },
-          peer: { command: "peer" },
-        },
-      });
-      expect(refreshed.mcpServers.rea.args).not.toContain(script);
-      expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
     },
   );
 
@@ -321,7 +335,6 @@ for (const [runtime, launcher] of [
     `setup refreshes a launcher from a removed npx cache entry (${runtime} runtime, ${launcher.join("/")})`,
     async ({ cli }) => {
       const home = await createTestTempDirectory("rea-setup-removed-npx-");
-      const config = join(home, ".claude.json");
       // npm deletes the whole cache entry, and a version manager may remove the runtime.
       const command =
         runtime === "current"
@@ -335,41 +348,12 @@ for (const [runtime, launcher] of [
         "node_modules",
         ...launcher,
       );
-      const original = staleClaudePackageConfig(command, script);
-      await writeFile(config, original);
-      const run = setupCliInHome(cli, home, "claude");
-      const doctor = await run([
-        "doctor",
-        "--client",
-        "claude_code",
-        "--skill=false",
-        "--json",
-      ]);
-      expect(doctor.json).toMatchObject({
-        identity: {
-          registrations: expect.arrayContaining([
-            expect.objectContaining({
-              client: "claude_code",
-              command_identity: "owned",
-              state: "stale",
-              remediation: expect.stringContaining(
-                "npx cache entry that npm has removed. Run npx rea-agents@latest setup",
-              ),
-            }),
-          ]),
-        },
+      await expectOwnedLauncherRefresh(cli, home, {
+        command,
+        script,
+        remediation:
+          "npx cache entry that npm has removed. Run npx rea-agents@latest setup",
       });
-      const result = await run([...setup, "--yes"]);
-      expect(result.exitCode, result.stdout).toBe(0);
-      const refreshed = JSON.parse(await readFile(config, "utf8"));
-      expect(refreshed).toMatchObject({
-        mcpServers: {
-          rea: { command: process.execPath, env: { CUSTOM: "keep" } },
-          peer: { command: "peer" },
-        },
-      });
-      expect(refreshed.mcpServers.rea.args).not.toContain(script);
-      expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
     },
   );
 
