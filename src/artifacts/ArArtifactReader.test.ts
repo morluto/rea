@@ -161,50 +161,53 @@ const coffNameTable = arMember("//", "long-object-name.obj\0");
 it.for([
   {
     label: "after a GNU64 symbol table",
-    magic: AR_MAGIC,
     preceding: [arMember("/SYM64/", "gnu-index"), coffLinkerMembers[0]],
-    paths: [],
-  },
-  {
-    label: "after an ordinary COFF member",
-    magic: AR_MAGIC,
-    preceding: [...coffLinkerMembers, arMember("prior.obj/", "prior")],
-    paths: ["prior.obj"],
+    paths: ["next.obj"],
   },
   {
     label: "after a name table and an ordinary COFF member",
-    magic: AR_MAGIC,
     preceding: [...coffLinkerMembers, coffNameTable, arMember("/0", "prior")],
-    paths: ["long-object-name.obj"],
+    paths: ["long-object-name.obj", "next.obj"],
   },
   {
     label: "when the name table precedes the two linker members",
-    magic: AR_MAGIC,
     preceding: [coffNameTable, ...coffLinkerMembers],
-    paths: [],
+    paths: ["next.obj"],
   },
-  {
-    label: "in a thin archive",
-    magic: Buffer.from("!<thin>\n"),
-    preceding: coffLinkerMembers,
-    paths: [],
-  },
-])(
-  "does not classify the EC index $label",
-  async ({ magic, preceding, paths }) => {
-    const result = await inspect(
-      Buffer.concat([
-        magic,
-        ...preceding,
-        arMember("/<ECSYMBOLS>/", "ec-index"),
-        arMember("next.obj/", "next"),
-      ]),
-    );
-    expect(result.entries.map(({ path }) => path)).toEqual(paths);
-    expect(result.coverage).toMatchObject([{ status: "unknown" }]);
-    expect(result.metadata).toMatchObject({ symbol_tables: 2 });
-  },
-);
+])("keeps reading past an EC index $label", async ({ preceding, paths }) => {
+  // llvm-ar t lists this member as /<ECSYMBOLS>/; llvm-ar x cannot write it.
+  const result = await inspect(
+    arFile(
+      ...preceding,
+      arMember("/<ECSYMBOLS>/", "ec-index"),
+      arMember("next.obj/", "next"),
+    ),
+  );
+  expect(result.entries.map(({ path }) => path)).toEqual(paths);
+  expect(result.metadata).toMatchObject({ symbol_tables: 2 });
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "1 ar member name(s) could not be decoded or represented as safe paths.",
+      ],
+    },
+  ]);
+});
+
+it("lists an EC index in a thin archive as an external member", async () => {
+  const result = await inspect(
+    Buffer.concat([
+      Buffer.from("!<thin>\n"),
+      ...coffLinkerMembers,
+      arMember("/<ECSYMBOLS>/", "", 8),
+    ]),
+  );
+  expect(result.metadata).toMatchObject({ symbol_tables: 2 });
+  expect(result.entries.map(({ formatMetadata }) => formatMetadata)).toEqual([
+    expect.objectContaining({ source_path: "/<ECSYMBOLS>/", external: true }),
+  ]);
+});
 
 it("lists absolute member names under their last component", async () => {
   // lib.exe records the absolute object path it was given; `llvm-ar t`
