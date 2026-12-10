@@ -207,7 +207,7 @@ cliTest.for([
 
     const linked = await inspect(0n);
     expect(linked.exitCode, JSON.stringify(linked.json)).toBe(0);
-    expect(report(linked.json).binary).toMatchObject({
+    expect(parseMetadata(linked.json).binary).toMatchObject({
       code_gen_modules_field: `0x${(FIXTURE_BINARY_BASE + 0x600n).toString(16)}`,
       types_field: `0x${(FIXTURE_BINARY_BASE + 0x830n).toString(16)}`,
     });
