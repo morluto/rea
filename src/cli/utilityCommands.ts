@@ -35,6 +35,29 @@ import { NATIVE_TOOL_CONTRACTS } from "../contracts/native/nativeToolContracts.j
 import { registerContractCommand } from "./contractCommand.js";
 import { runOnSessionTarget } from "./contractCommandRunners.js";
 
+const nativeRegistrar = (
+  cli: CliInstance,
+  logger: Logger,
+  runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
+) => {
+  const run = runOnSessionTarget(runProviderAnalysis, logger);
+  return <Contract extends (typeof NATIVE_TOOL_CONTRACTS)[number]>(
+    contract: Contract,
+    projection: NoInfer<
+      Parameters<typeof registerContractCommand<Contract, unknown>>[3]
+    >,
+  ): void =>
+    registerContractCommand<Contract, unknown>(
+      cli,
+      logger,
+      contract,
+      projection,
+      run,
+    );
+};
+
+type NativeRegistrar = ReturnType<typeof nativeRegistrar>;
+
 export const registerUtilityCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -42,11 +65,11 @@ export const registerUtilityCommands = (
   analysis: Pick<DirectAnalysis, "runProviderAnalysis" | "runSessionStatus">,
 ): void => {
   const { runProviderAnalysis } = analysis;
-  const run = runOnSessionTarget(runProviderAnalysis, logger);
+  const registerNative = nativeRegistrar(cli, logger, runProviderAnalysis);
   registerCapabilityCommands(cli, logger, analysis);
-  registerNativeCommands(cli, logger, runProviderAnalysis);
+  registerNativeCommands(registerNative);
   registerNativeCallCommands(cli, logger, runProviderAnalysis);
-  registerNativeUiCommands(cli, logger, run);
+  registerNativeUiCommands(registerNative);
   registerReferenceSourceCommand(cli, logger, environment);
 };
 
@@ -55,72 +78,50 @@ export const registerUtilityCommands = (
  * Only the scenario command accepts steps, so passive observation rejects
  * them as an unknown flag instead of silently dropping them.
  */
-const registerNativeUiCommands = (
-  cli: CliInstance,
-  logger: Logger,
-  run: ReturnType<typeof runOnSessionTarget>,
-): void => {
+const registerNativeUiCommands = (register: NativeRegistrar): void => {
   const sessionTarget = { description: "Local native executable or app path" };
   const fields = {
     pid: { description: "Existing application PID" },
     window_id: { description: "Exact selected application window ID" },
     max_nodes: { description: "Maximum accessibility nodes per capture" },
   } as const;
-  registerContractCommand(
-    cli,
-    logger,
-    contractNamed(NATIVE_TOOL_CONTRACTS, "observe_native_ui"),
-    {
-      description:
-        "Observe one already-running native application window by PID and window ID",
-      sessionTarget,
-      fields,
-    },
-    run,
-  );
-  registerContractCommand(
-    cli,
-    logger,
-    contractNamed(NATIVE_TOOL_CONTRACTS, "capture_native_ui_scenario"),
-    {
-      description:
-        "Run declarative AX actions or waits in one exact native application window",
-      sessionTarget,
-      runtimeJson: { steps: "steps must be valid JSON" },
-      fields: {
-        ...fields,
-        steps: {
-          description:
-            "Required JSON array of one or more declarative AX actions or waits",
-        },
+  register(contractNamed(NATIVE_TOOL_CONTRACTS, "observe_native_ui"), {
+    description:
+      "Observe one already-running native application window by PID and window ID",
+    sessionTarget,
+    fields,
+  });
+  register(contractNamed(NATIVE_TOOL_CONTRACTS, "capture_native_ui_scenario"), {
+    description:
+      "Run declarative AX actions or waits in one exact native application window",
+    sessionTarget,
+    runtimeJson: { steps: "steps must be valid JSON" },
+    fields: {
+      ...fields,
+      steps: {
+        description:
+          "Required JSON array of one or more declarative AX actions or waits",
       },
     },
-    run,
-  );
-  registerContractCommand(
-    cli,
-    logger,
-    contractNamed(NATIVE_TOOL_CONTRACTS, "sample_windows_process"),
-    {
-      description:
-        "Sample one already-running Windows PE process read-only by PID (memory, CPU, threads, handles, GDI/USER, modules)",
-      sessionTarget: { description: "Local Windows PE executable path" },
-      fields: {
-        pid: { description: "Existing Windows application PID" },
-        duration_ms: {
-          description:
-            "Total sampling window in milliseconds (0 for single snapshot)",
-        },
-        interval_ms: {
-          description: "Sampling interval in milliseconds (50..60000)",
-        },
-        max_samples: { description: "Maximum interval samples retained" },
-        max_threads: { description: "Maximum threads retained" },
-        max_modules: { description: "Maximum loaded modules retained" },
+  });
+  register(contractNamed(NATIVE_TOOL_CONTRACTS, "sample_windows_process"), {
+    description:
+      "Sample one already-running Windows PE process read-only by PID (memory, CPU, threads, handles, GDI/USER, modules)",
+    sessionTarget: { description: "Local Windows PE executable path" },
+    fields: {
+      pid: { description: "Existing Windows application PID" },
+      duration_ms: {
+        description:
+          "Total sampling window in milliseconds (0 for single snapshot)",
       },
+      interval_ms: {
+        description: "Sampling interval in milliseconds (50..60000)",
+      },
+      max_samples: { description: "Maximum interval samples retained" },
+      max_threads: { description: "Maximum threads retained" },
+      max_modules: { description: "Maximum loaded modules retained" },
     },
-    run,
-  );
+  });
 };
 
 const registerCapabilityCommands = (
@@ -142,72 +143,43 @@ const registerCapabilityCommands = (
   }
 };
 
-const registerNativeCommands = (
-  cli: CliInstance,
-  logger: Logger,
-  runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
-): void => {
-  const run = runOnSessionTarget(runProviderAnalysis, logger);
+const registerNativeCommands = (register: NativeRegistrar): void => {
   const machoTarget = { description: "Mach-O or app path" };
-  registerContractCommand(
-    cli,
-    logger,
-    contractNamed(NATIVE_TOOL_CONTRACTS, "inspect_macho"),
-    {
-      description: "Run inspect_macho without launching Hopper",
-      sessionTarget: machoTarget,
-      evidenceDelivery: true,
-    },
-    run,
-  );
+  register(contractNamed(NATIVE_TOOL_CONTRACTS, "inspect_macho"), {
+    description: "Run inspect_macho without launching Hopper",
+    sessionTarget: machoTarget,
+    evidenceDelivery: true,
+  });
   for (const [command, tool] of [
     [cliCommandFor("inspect_signature"), "inspect_signature"],
     [cliCommandFor("list_architectures"), "list_architectures"],
   ] as const)
-    registerContractCommand(
-      cli,
-      logger,
-      contractNamed(NATIVE_TOOL_CONTRACTS, tool),
-      {
-        command,
-        description: `Run ${tool} without launching Hopper`,
-        sessionTarget: machoTarget,
-      },
-      run,
-    );
-  registerContractCommand(
-    cli,
-    logger,
-    contractNamed(NATIVE_TOOL_CONTRACTS, "inspect_plist"),
-    {
-      description: "Parse app plist metadata without launching Hopper",
-      sessionTarget: { description: "App, Mach-O or plist path" },
-      fields: {
-        path: {
-          name: "relativePath",
-          description:
-            "Plist path relative to the app root, or an absolute path within the opened bundle (default: its Info.plist)",
-        },
+    register(contractNamed(NATIVE_TOOL_CONTRACTS, tool), {
+      command,
+      description: `Run ${tool} without launching Hopper`,
+      sessionTarget: machoTarget,
+    });
+  register(contractNamed(NATIVE_TOOL_CONTRACTS, "inspect_plist"), {
+    description: "Parse app plist metadata without launching Hopper",
+    sessionTarget: { description: "App, Mach-O or plist path" },
+    fields: {
+      path: {
+        name: "relativePath",
+        description:
+          "Plist path relative to the app root, or an absolute path within the opened bundle (default: its Info.plist)",
       },
     },
-    run,
-  );
-  registerContractCommand(
-    cli,
-    logger,
-    contractNamed(NATIVE_TOOL_CONTRACTS, "demangle_swift"),
-    {
-      description: "Demangle Swift symbols without Hopper",
-      sessionTarget: {
-        description: "Artifact path used for evidence identity",
-      },
-      positionals: ["symbols"],
-      fields: {
-        symbols: { description: "Swift mangled symbols to demangle" },
-      },
+  });
+  register(contractNamed(NATIVE_TOOL_CONTRACTS, "demangle_swift"), {
+    description: "Demangle Swift symbols without Hopper",
+    sessionTarget: {
+      description: "Artifact path used for evidence identity",
     },
-    run,
-  );
+    positionals: ["symbols"],
+    fields: {
+      symbols: { description: "Swift mangled symbols to demangle" },
+    },
+  });
 };
 
 const referenceSourceExcludePathsSchema = z.object({

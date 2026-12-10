@@ -55,12 +55,13 @@ const examples: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
 
 const native = <
   Name extends keyof typeof nativeOutputSchemas,
-  Schema extends z.ZodObject,
+  Shape extends z.ZodRawShape,
+  Config extends z.core.$ZodObjectConfig,
 >(
   name: Name,
   audit: EffectAudit,
   description: string,
-  inputSchema: Schema,
+  inputSchema: z.ZodObject<Shape, Config>,
   retainedSummary?: ToolContract["retainedSummary"],
 ) => {
   const outputSchema = requireOutputSchema(nativeOutputSchemas, name);
