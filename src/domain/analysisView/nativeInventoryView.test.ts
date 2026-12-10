@@ -391,3 +391,30 @@ it("continues large procedure inventories with stable source indices", () => {
     next_offset: null,
   });
 });
+
+it("continues through a retained row larger than the page allowance", () => {
+  const original = rows();
+  original[1]!.value = "x".repeat(ANALYSIS_VIEW_PAGE_BYTES);
+  const source = parent(freezeJsonSnapshot(original));
+  const read = (offset: number) =>
+    project(source, {
+      kind: "native-inventory",
+      offset,
+      limit: 3,
+      fields: ["value"],
+    });
+  for (const [index, next_offset] of [1, 2, null].entries()) {
+    expect(read(index)).toMatchObject({
+      rows: [
+        {
+          source_index: index,
+          record: {
+            address: original[index]!.address,
+            value: original[index]!.value,
+          },
+        },
+      ],
+      coverage: { total: 3, next_offset },
+    });
+  }
+});

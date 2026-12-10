@@ -30,12 +30,9 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
-import { filterSet, pickFields } from "./selectViewRows.js";
+import { filterSet, matchingViewFields, pickFields } from "./selectViewRows.js";
 
 const count = z.number().int().nonnegative();
-
-const RUST_BINARY_RUNTIME_UNKNOWN =
-  "Embedded dependency records do not authenticate build provenance or establish complete runtime dependencies or target behavior.";
 
 /** Unknowns owned by the Rust binary view. Other projections reuse them. */
 export const rustBinaryUnknowns = (
@@ -44,18 +41,15 @@ export const rustBinaryUnknowns = (
   readonly values: readonly string[];
   readonly required: readonly string[];
 } => {
-  const metadata = report.auditable_metadata;
-  return {
-    required: [RUST_BINARY_RUNTIME_UNKNOWN],
-    values: [
-      RUST_BINARY_RUNTIME_UNKNOWN,
-      ...(metadata === null
-        ? [
-            "No cargo-auditable metadata was observed; missing metadata does not establish an empty dependency set.",
-          ]
-        : []),
-    ],
-  };
+  const required = [
+    "Embedded dependency records do not authenticate build provenance or establish complete runtime dependencies or target behavior.",
+  ];
+  const values = [...required];
+  if (report.auditable_metadata === null)
+    values.push(
+      "No cargo-auditable metadata was observed; missing metadata does not establish an empty dependency set.",
+    );
+  return { required, values };
 };
 export const rustBinarySummarySchema = z.strictObject({
   bytes: count,
@@ -219,17 +213,25 @@ export const projectRustBinaryView = (
   const fields = filterSet<string>(view.fields);
   const projectRustPage = <
     Collection extends "packages" | "edges",
-    Source,
-    Row,
+    Source extends Record<string, unknown>,
   >(
     collection: Collection,
     rows: readonly Source[],
     matches: ((row: Source, index: number) => boolean) | undefined,
-    project: (row: Source, index: number) => Row,
+    defaults: readonly string[],
+    optional: readonly string[] = [],
   ) => {
+    const columns =
+      fields === undefined
+        ? defaults
+        : [...defaults, ...optional].filter((key) => fields.has(key));
+    const project = (row: Source, index: number) => ({
+      index,
+      ...pickFields(row, columns),
+    });
     return rustPage(
       collection,
-      selectViewPageWithSingleRowFallback<Source, Row>(
+      selectViewPageWithSingleRowFallback(
         rows,
         view,
         { matches, project, candidateIndices: indices },
@@ -239,26 +241,15 @@ export const projectRustBinaryView = (
     );
   };
   if (view.collection === "packages") {
-    const names = filterSet(view.names);
-    const versions = filterSet(view.versions);
-    const matchPackage =
-      names === undefined && versions === undefined
-        ? undefined
-        : (row: (typeof metadata.packages)[number]) =>
-            (names?.has(row.name) ?? true) &&
-            (versions?.has(row.version) ?? true);
-    const defaults = ["name", "version", "source", "kind", "root"];
-    const columns =
-      fields === undefined
-        ? defaults
-        : [...defaults, "dependencies", "features"].filter((field) =>
-            fields.has(field),
-          );
     return projectRustPage(
       "packages",
       metadata.packages,
-      matchPackage,
-      (row, index) => ({ index, ...pickFields(row, columns) }),
+      matchingViewFields([
+        ["name", view.names],
+        ["version", view.versions],
+      ]),
+      ["name", "version", "source", "kind", "root"],
+      ["dependencies", "features"],
     );
   }
   const from = filterSet(view.from_indices);
@@ -269,13 +260,8 @@ export const projectRustBinaryView = (
       : (row: (typeof metadata.dependency_edges)[number]) =>
           (from?.has(row.from_index) ?? true) &&
           (to?.has(row.to_index) ?? true);
-  const columns = ["from_index", "to_index"].filter(
-    (field) => fields?.has(field) ?? true,
-  );
-  return projectRustPage(
-    "edges",
-    metadata.dependency_edges,
-    matchEdge,
-    (row, index) => ({ index, ...pickFields(row, columns) }),
-  );
+  return projectRustPage("edges", metadata.dependency_edges, matchEdge, [
+    "from_index",
+    "to_index",
+  ]);
 };

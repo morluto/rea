@@ -18,6 +18,7 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
   byteBoundedItemsPage,
@@ -158,21 +159,13 @@ export const projectWebBundleView = (
   if (!parsed.ok) return parsed;
   const report: WebBundleAnalysis = parsed.value;
 
-  const sourceLimitations = [
-    ...new Set([...parent.limitations, ...report.limitations]),
-  ];
-
   const shared = {
     ...viewParentIdentity(parent, "analyze_web_bundle"),
     artifact: parent.artifact ?? null,
     target_url: report.capture.target_url,
     target_origin: report.capture.target_origin,
     source_unknowns: viewSourceUnknowns(report.unknowns),
-    limitations: boundedViewMessages(
-      sourceLimitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: boundedViewMessages(
       [
         "Static bundle findings are observations or bounded inferences; REA does not execute captured JavaScript.",
@@ -214,7 +207,8 @@ export const projectWebBundleView = (
         routes: report.observations.routes.length,
       },
       completeness: report.completeness,
-      limitation_count: sourceLimitations.length,
+      limitation_count: new Set([...parent.limitations, ...report.limitations])
+        .size,
     };
 
     const coverage = completeWithinViewCoverage(1);

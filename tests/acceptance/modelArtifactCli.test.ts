@@ -27,6 +27,8 @@ import {
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   SAMPLE_TENSORS,
+  legacyCheckpointFixture,
+  python2StateDictPickle,
   stateDictPickle,
   storedZip,
 } from "../fixtures/model/pytorch.js";
@@ -61,6 +63,33 @@ const completeModelArguments = (
   ...options,
   "--json",
 ];
+
+cliTest(
+  "preserves Python 2 OrderedDict names through the model CLI",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-python2-state-dict-");
+    const path = join(root, "legacy.pth");
+    await writeFile(
+      path,
+      legacyCheckpointFixture({
+        dataPickle: python2StateDictPickle(SAMPLE_TENSORS),
+      }).bytes,
+    );
+    const result = await cli.run({ arguments: completeModelArguments(path) });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const report = modelArtifactSchema.parse(
+      INSPECT_MODEL_ARTIFACT_CONTRACT.outputSchema.parse(result.json)
+        .normalized_result,
+    );
+    expect(report.format).toBe("pytorch-legacy");
+    expect(
+      report.tensors.map(({ name, json_pointer }) => ({ name, json_pointer })),
+    ).toEqual([
+      { name: "encoder.weight", json_pointer: "/encoder.weight" },
+      { name: "encoder.bias", json_pointer: "/encoder.bias" },
+    ]);
+  },
+);
 
 const parseModelView = (
   response: {

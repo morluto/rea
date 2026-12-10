@@ -43,13 +43,12 @@ export const jsonStringByteLength = (
   if (value.length >= 1024 && value.length + 2 <= budget) {
     const prefixEnd =
       /["\\\u0000-\u001f\ud800-\udfff]/.exec(value)?.index ?? value.length;
-    const prefixBytes = Buffer.byteLength(
-      prefixEnd === value.length ? value : value.slice(0, prefixEnd),
-      "utf8",
-    );
-    if (prefixBytes + 2 <= budget) {
+    const prefix =
+      prefixEnd === value.length ? value : value.slice(0, prefixEnd);
+    const prefixBytes = Buffer.byteLength(prefix, "utf8") + 2;
+    if (prefixBytes <= budget) {
       index = prefixEnd;
-      bytes = prefixBytes + 2;
+      bytes = prefixBytes;
     }
   }
   for (; index < value.length && bytes <= budget; index++) {
