@@ -297,6 +297,7 @@ it.each(["compact"] as const)(
     const index = await view(harness, parentId, { collection: "items" });
     expect(JSON.stringify(index.items)).not.toContain("int main");
     expect(index).toMatchObject({
+      unknowns: summary.unknowns,
       batch: { total: 6, succeeded: 4, failed: 2 },
       coverage: { total: 6, exhausted: true },
     });

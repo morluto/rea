@@ -122,7 +122,6 @@ import { projectDartAotView } from "./dartAotView.js";
 import { projectIl2cppMetadataView } from "./il2cppMetadataView.js";
 
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import type { GroupingViewKind } from "./analysisViewShape.js";
 import type { AnalysisViewRequest } from "./analysisViewRequest.js";
 import {
   analysisViewResultSchema,
@@ -354,38 +353,6 @@ export const prepareAnalysisViewProjection = (
   };
 };
 
-type GroupingViewRequest = Extract<
-  AnalysisViewRequest,
-  { kind: GroupingViewKind }
->;
-
-const isGroupingView = (
-  view: AnalysisViewRequest,
-): view is GroupingViewRequest =>
-  view.kind === "api-surface" ||
-  view.kind === "environment-manifest" ||
-  view.kind === "environment-state" ||
-  view.kind === "environment-coverage";
-
-/** Views that group a capture's records, each under the budget its caller created. */
-const projectGroupingView = (
-  parent: AnalysisViewParent,
-  view: GroupingViewRequest,
-  accumulators: AnalysisViewAccumulators,
-) => {
-  if (view.kind === "api-surface")
-    return projectWebNetworkApiSurfaceView(
-      parent,
-      view,
-      accumulators.apiSurface,
-    );
-  if (view.kind === "environment-manifest")
-    return projectEnvironmentManifestView(parent, view, accumulators.manifest);
-  if (view.kind === "environment-coverage")
-    return projectEnvironmentCoverageView(parent, view, accumulators.state);
-  return projectEnvironmentStateView(parent, view, accumulators.state);
-};
-
 /** Project one selected view from authenticated parent analysis Evidence. */
 export const projectAnalysisView = (
   parent: AnalysisViewParent,
@@ -458,8 +425,18 @@ const projectSelectedAnalysisView = (
   if (view.kind === "javascript-routes")
     return projectJavaScriptRoutesView(parent, view);
   if (view.kind === "web-bundle") return projectWebBundleView(parent, view);
-  if (isGroupingView(view))
-    return projectGroupingView(parent, view, accumulators);
+  if (view.kind === "api-surface")
+    return projectWebNetworkApiSurfaceView(
+      parent,
+      view,
+      accumulators.apiSurface,
+    );
+  if (view.kind === "environment-manifest")
+    return projectEnvironmentManifestView(parent, view, accumulators.manifest);
+  if (view.kind === "environment-coverage")
+    return projectEnvironmentCoverageView(parent, view, accumulators.state);
+  if (view.kind === "environment-state")
+    return projectEnvironmentStateView(parent, view, accumulators.state);
   const project = retainedViewProjectors.get(parent.operation);
   if (project !== undefined) return project(parent, view);
   return err(unsupportedParent(parent, view));

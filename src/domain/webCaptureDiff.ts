@@ -457,13 +457,8 @@ const networkDimension = (
       "websocket_frames",
     ]),
   );
-  const webSocketInventoryComplete = [before, after].every(
-    (inspection) =>
-      networkInventoryComplete(inspection, [
-        "websocket_connections",
-        "websocket_frames",
-      ]) && webSocketOpcodesKnown(inspection),
-  );
+  const webSocketInventoryComplete =
+    webSocketFramesComplete && [before, after].every(webSocketOpcodesKnown);
   const requestIdentities = networkIdentityCoverage(before, after);
   const metadata = sharedNetworkMetadata(before, after);
   const selected = bodyShapesSelected(before) && bodyShapesSelected(after);

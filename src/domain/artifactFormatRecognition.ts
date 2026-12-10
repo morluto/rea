@@ -21,6 +21,7 @@ import { gameBoyRomRecognition } from "./gameBoyRomHeader.js";
 import { gbaRomRecognition } from "./gbaRomHeader.js";
 import { n64RomRecognition } from "./n64Rom.js";
 import { psxExeRecognition } from "./psxExe.js";
+import { hasLuaBytecodeHeader } from "./luaBytecode.js";
 import { hasNdsHeader } from "./ndsRom.js";
 import {
   hasIso9660Signature,
@@ -340,6 +341,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   // Only a pinned CPython magic claims the format; a CR LF trailer alone
   // is too weak a signature for arbitrary bytes.
   when("baml", hasBamlHeader),
+  when("lua-bytecode", hasLuaBytecodeHeader),
   when("python-pyc", (prefix) => {
     const observed = observePythonBytecodePrefix(prefix);
     return observed.state === "framed" && observed.identity !== null;
