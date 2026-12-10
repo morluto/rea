@@ -5,24 +5,52 @@ $reaArguments = @((Join-Path $PSScriptRoot 'runtime/launch.mjs')) + $args
 $reaQuotedArguments = @($reaArguments | ForEach-Object {
   '"' + (([string]$_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
 })
-# The dispatcher's two stdio modes need inherited handles: Windows PowerShell
-# buffers native-command input, which deadlocks a full-duplex MCP connection.
-# Do not bind script pipeline input: it would consume the protocol's stdin.
+# PowerShell's pipeline buffers native input, and .NET Framework does not
+# wire inherited pipes for an unredirected CREATE_NO_WINDOW child.
 if ($args.Count -eq 1 -and $args[0] -cin @('mcp', '--mcp')) {
+  if ($null -eq ('ReaPortableMcpRelay' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading.Tasks;
+
+public static class ReaPortableMcpRelay {
+  private static async Task CopyInput(Stream source, Stream destination) {
+    try {
+      await source.CopyToAsync(destination).ConfigureAwait(false);
+    } finally {
+      destination.Close();
+    }
+  }
+
+  public static int Run(ProcessStartInfo start) {
+    using (var child = Process.Start(start)) {
+      var output = child.StandardOutput.BaseStream.CopyToAsync(Console.OpenStandardOutput());
+      var error = child.StandardError.BaseStream.CopyToAsync(Console.OpenStandardError());
+      var input = CopyInput(Console.OpenStandardInput(), child.StandardInput.BaseStream);
+      // The child may exit while its caller keeps stdin open. Observe a later
+      // broken pipe without waiting for input EOF or closing borrowed streams.
+      input.ContinueWith(completed => { GC.KeepAlive(completed.Exception); },
+        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+      child.WaitForExit();
+      Task.WaitAll(output, error);
+      return child.ExitCode;
+    }
+  }
+}
+'@
+  }
   $reaStart = [System.Diagnostics.ProcessStartInfo]::new()
   $reaStart.FileName = $reaNode
   $reaStart.UseShellExecute = $false
   $reaStart.CreateNoWindow = $true
+  $reaStart.RedirectStandardInput = $true
+  $reaStart.RedirectStandardOutput = $true
+  $reaStart.RedirectStandardError = $true
   $reaStart.WorkingDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.Path
   $reaStart.Arguments = $reaQuotedArguments -join ' '
-  $reaProcess = [System.Diagnostics.Process]::Start($reaStart)
-  try {
-    $reaProcess.WaitForExit()
-    $reaExitCode = $reaProcess.ExitCode
-  } finally {
-    $reaProcess.Dispose()
-  }
-  exit $reaExitCode
+  exit ([ReaPortableMcpRelay]::Run($reaStart))
 }
 $reaPassing = $ExecutionContext.SessionState.PSVariable.Get('PSNativeCommandArgumentPassing')
 if ($null -eq $reaPassing -or $reaPassing.Value -eq 'Legacy') {

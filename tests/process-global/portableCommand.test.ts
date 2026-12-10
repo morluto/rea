@@ -10,6 +10,24 @@ import {
 } from "../../scripts/lib/portable-command.mjs";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createVerifierCommands } from "../../scripts/lib/verify-commands.mjs";
+import {
+  createWindowsOwnedCommand,
+  loadWindowsOwnedProcessClass,
+  superviseWindowsOwnedProcess,
+} from "../../scripts/lib/windows-owned-command.mjs";
+import { waitFor } from "../support/testWait.js";
+
+async function prepareLauncherProbe(root: string, source: string) {
+  await mkdir(join(root, "runtime"));
+  await mkdir(join(root, "app/scripts"), { recursive: true });
+  await copyFile(process.execPath, join(root, "runtime/node.exe"));
+  await copyFile("scripts/lib/portable-launcher.ps1", join(root, "rea.ps1"));
+  await copyFile(
+    "scripts/lib/portable-node-bootstrap.mjs",
+    join(root, "runtime/launch.mjs"),
+  );
+  await writeFile(join(root, "app/scripts/rea.mjs"), source, "utf8");
+}
 
 it.skipIf(process.platform !== "win32")(
   "finds batch help outside the package cwd and preserves literal path markers",
@@ -96,10 +114,6 @@ it
     const root = await createTestTempDirectory("rea-portable-timeout-");
     const activity = join(root, "activity");
     const stop = join(root, "stop");
-    await mkdir(join(root, "runtime"));
-    await mkdir(join(root, "app/scripts"), { recursive: true });
-    await copyFile(process.execPath, join(root, "runtime/node.exe"));
-    await copyFile("scripts/lib/portable-launcher.ps1", join(root, "rea.ps1"));
     await writeFile(
       join(root, "rea.cmd"),
       '@echo off\r\n"%~dp0runtime\\node.exe" "%~dp0runtime\\launch.mjs"\r\nexit /b %errorlevel%\r\n',
@@ -111,18 +125,13 @@ it
       "param([string]$Launcher)\n& $Launcher\nexit $LASTEXITCODE\n",
       "utf8",
     );
-    await copyFile(
-      "scripts/lib/portable-node-bootstrap.mjs",
-      join(root, "runtime/launch.mjs"),
-    );
-    await writeFile(
-      join(root, "app/scripts/rea.mjs"),
+    await prepareLauncherProbe(
+      root,
       `import { appendFileSync, existsSync } from 'node:fs';
        setInterval(() => {
          if (existsSync(${JSON.stringify(stop)})) process.exit(0);
          appendFileSync(${JSON.stringify(activity)}, 'active\\n');
        }, 20);`,
-      "utf8",
     );
     const powershell = join(
       process.env.SystemRoot!,
@@ -170,6 +179,83 @@ it
       await writeFile(stop, "stop", "utf8");
       await delay(200);
       await commands.close();
+    }
+  },
+);
+
+it.skipIf(process.platform !== "win32").each([
+  ["powershell.exe", "mcp"],
+  ["powershell.exe", "--mcp"],
+  ["pwsh.exe", "mcp"],
+  ["pwsh.exe", "--mcp"],
+] as const)(
+  "%s relays full-duplex %s bytes before stdin EOF and preserves the exit code",
+  async (shell, mode) => {
+    const root = await createTestTempDirectory("rea-portable-duplex-");
+    await prepareLauncherProbe(
+      root,
+      `
+      import { createInterface } from "node:readline";
+      const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+      input.on("line", (line) => {
+        process.stderr.write("e".repeat(256 * 1024));
+        process.stdout.write(line + "\\n");
+      });
+      input.on("close", () => {
+        process.stdout.write("eof\\n");
+        process.exitCode = 17;
+      });
+    `,
+    );
+    const child = createWindowsOwnedCommand({
+      WindowsOwnedProcess: await loadWindowsOwnedProcessClass(),
+      command:
+        shell === "powershell.exe"
+          ? join(
+              process.env.SystemRoot!,
+              "System32/WindowsPowerShell/v1.0/powershell.exe",
+            )
+          : shell,
+      arguments: [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        join(root, "rea.ps1"),
+        mode,
+      ],
+      cwd: root,
+      environment: process.env,
+      stdin: "pipe",
+    });
+    const lifecycle = superviseWindowsOwnedProcess(child);
+    const output: Buffer[] = [];
+    const errors: Buffer[] = [];
+    child.stdout.on("data", (bytes: Buffer) => {
+      output.push(Buffer.from(bytes));
+    });
+    child.stderr.on("data", (bytes: Buffer) => {
+      errors.push(Buffer.from(bytes));
+    });
+    const stdout = () => Buffer.concat(output).toString("utf8");
+    const stderr = () => Buffer.concat(errors);
+    const stdin = child.stdin;
+    try {
+      if (stdin === null) throw new Error("Missing fixture stdin pipe");
+      stdin.write("first-中文\n");
+      await waitFor(() => expect(stdout()).toBe("first-中文\n"));
+      stdin.write("second-é\n");
+      await waitFor(() => expect(stdout()).toBe("first-中文\nsecond-é\n"));
+      await waitFor(() =>
+        expect(stderr().equals(Buffer.alloc(512 * 1024, "e"))).toBe(true),
+      );
+      stdin.end();
+      await expect(lifecycle.finished).resolves.toMatchObject({ code: 17 });
+      expect(stdout()).toBe("first-中文\nsecond-é\neof\n");
+    } finally {
+      lifecycle.requestCleanup();
+      await lifecycle.finished.catch(() => undefined);
     }
   },
 );

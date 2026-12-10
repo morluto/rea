@@ -1254,6 +1254,11 @@ jobs:
           tests/boundary/filesystem/directoryArtifactReaderOpen.test.ts
           tests/boundary/filesystem/javascriptPackagePrecedence.test.ts
           tests/boundary/filesystem/javascriptArtifactContentIdentity.test.ts
+      - name: Verify portable MCP full-duplex stdio
+        if: matrix.suite == 'package'
+        run: >-
+          node scripts/run-exact-tests.mjs run --project process-global
+          tests/process-global/portableCommand.test.ts -t "relays full-duplex"
       # Use the runtime prepared above. npm pack still runs prepack.
       - name: Verify real Node Inspector discovery and observation
         timeout-minutes: 10
