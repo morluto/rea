@@ -17,6 +17,7 @@ import {
   op,
   pickle,
   pytorchZipFixture,
+  python2StateDictPickle,
   SAMPLE_TENSORS,
   stateDictPickle,
   storedZip,
@@ -82,6 +83,268 @@ const SAMPLE_ROWS = [
     json_pointer: "/encoder.bias",
   },
 ];
+
+it.each(["legacy", "pickle", "zip"] as const)(
+  "preserves Python 2 OrderedDict tensor names in a %s artifact",
+  async (format) => {
+    const dataPickle = python2StateDictPickle(SAMPLE_TENSORS);
+    const bytes =
+      format === "legacy"
+        ? legacyCheckpointFixture({ dataPickle }).bytes
+        : format === "zip"
+          ? pytorchZipFixture({ dataPickle })
+          : dataPickle;
+    const report = await inspected(bytes);
+    expect(report.format).toBe(
+      format === "pickle" ? "pickle" : `pytorch-${format}`,
+    );
+    expect(report.tensors).toMatchObject(
+      SAMPLE_ROWS.map((row) => ({
+        ...row,
+        storage_validation: format === "pickle" ? "unknown" : "consistent",
+      })),
+    );
+    expect(report.tensors).toHaveLength(2);
+  },
+);
+
+const pairList = (...pairs: Buffer[]) =>
+  pickle(op.emptyList, op.mark, ...pairs, op.appends);
+const tensorPair = (key: Buffer, tensor = SAMPLE_TENSORS[0]!) =>
+  pairList(key, tensorRebuild(tensor));
+const orderedPairs = (...pairs: Buffer[]) =>
+  pickle(
+    op.proto(2),
+    op.global("collections", "OrderedDict"),
+    pairList(...pairs),
+    op.tuple1,
+    op.reduce,
+  );
+
+it("keeps the last Python 2 constructor pair for a repeated key", async () => {
+  const report = await inspected(
+    pickle(
+      orderedPairs(
+        tensorPair(op.unicode("w")),
+        tensorPair(op.unicode("w"), SAMPLE_TENSORS[1]!),
+      ),
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([
+    { name: "w", json_pointer: "/w", type: "float16", parameter_count: "3" },
+  ]);
+  expect(report.tensors).toHaveLength(1);
+});
+
+it("applies later SETITEMS to Python 2 constructor entries and keeps the first equal key", async () => {
+  const report = await inspected(
+    pickle(
+      orderedPairs(tensorPair(op.int(1)), tensorPair(op.unicode("keep"))),
+      op.mark,
+      op.newTrue,
+      tensorRebuild(SAMPLE_TENSORS[1]!),
+      op.setitems,
+      op.stop,
+    ),
+  );
+  expect(
+    [...report.tensors].sort((left, right) =>
+      left.name.localeCompare(right.name),
+    ),
+  ).toMatchObject([
+    { name: "1", json_pointer: "/1", type: "float16", parameter_count: "3" },
+    {
+      name: "keep",
+      json_pointer: "/keep",
+      type: "float32",
+      parameter_count: "6",
+    },
+  ]);
+  expect(report.tensors).toHaveLength(2);
+});
+
+it("accepts tuple pairs and preserves escaped string and integer keys", async () => {
+  const report = await inspected(
+    pickle(
+      orderedPairs(
+        pickle(
+          op.unicode("a/b~c"),
+          tensorRebuild(SAMPLE_TENSORS[0]!),
+          op.tuple2,
+        ),
+        tensorPair(op.int(-7), SAMPLE_TENSORS[1]!),
+      ),
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([
+    { name: "a/b~c", json_pointer: "/a~1b~0c", parameter_count: "6" },
+    { name: "-7", json_pointer: "/-7", parameter_count: "3" },
+  ]);
+});
+
+it("retains constructor-time entries when its argument list is later changed", async () => {
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.global("collections", "OrderedDict"),
+      op.emptyList,
+      op.binput(8),
+      op.mark,
+      tensorPair(op.unicode("before")),
+      op.appends,
+      op.tuple1,
+      op.reduce,
+      op.binget(8),
+      op.mark,
+      tensorPair(op.unicode("after"), SAMPLE_TENSORS[1]!),
+      op.appends,
+      Buffer.from("0"),
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([
+    { name: "before", parameter_count: "6" },
+  ]);
+  expect(report.tensors).toHaveLength(1);
+});
+
+it("does not name tensors through a shared Python 2 OrderedDict", async () => {
+  const constructor = orderedPairs(tensorPair(op.unicode("w"))).subarray(2);
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.emptyList,
+      op.mark,
+      constructor,
+      op.binput(8),
+      op.binget(8),
+      op.appends,
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([{ name: "#0", json_pointer: null }]);
+});
+
+it("bounds constructor expansion when many OrderedDicts reuse a memoized pair list", async () => {
+  const fixture = (copies: number) =>
+    pickle(
+      op.proto(2),
+      op.global("collections", "OrderedDict"),
+      op.binput(0),
+      Buffer.from("0"),
+      pairList(
+        ...Array.from({ length: 1024 }, (_, index) =>
+          pairList(op.int(index), op.none),
+        ),
+      ),
+      op.binput(1),
+      Buffer.from("0"),
+      op.emptyList,
+      op.mark,
+      ...Array.from({ length: copies }, () =>
+        pickle(op.binget(0), op.binget(1), op.tuple1, op.reduce),
+      ),
+      op.appends,
+      op.stop,
+    );
+  expect((await inspected(fixture(255))).tensors).toHaveLength(0);
+  const error = await refusal(fixture(257));
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      resource: "memory",
+      reported_limits: { maximum_representation_bytes: 32 * 1024 * 1024 },
+    },
+  });
+});
+
+it.each([
+  [
+    "a foreign callable",
+    op.global("other", "OrderedDict"),
+    pairList(tensorPair(op.unicode("w"))),
+    op.tuple1,
+    op.reduce,
+  ],
+  [
+    "two constructor arguments",
+    op.global("collections", "OrderedDict"),
+    pairList(tensorPair(op.unicode("w"))),
+    pickle(op.none, op.tuple2),
+    op.reduce,
+  ],
+  [
+    "a tuple instead of the pair list",
+    op.global("collections", "OrderedDict"),
+    pickle(tensorPair(op.unicode("w")), op.tuple1),
+    op.tuple1,
+    op.reduce,
+  ],
+  [
+    "a non-sequence pair",
+    op.global("collections", "OrderedDict"),
+    pairList(
+      pickle(
+        op.emptyDict,
+        op.unicode("w"),
+        tensorRebuild(SAMPLE_TENSORS[0]!),
+        op.setitem,
+      ),
+    ),
+    op.tuple1,
+    op.reduce,
+  ],
+  [
+    "a one-item pair",
+    op.global("collections", "OrderedDict"),
+    pairList(pairList(tensorRebuild(SAMPLE_TENSORS[0]!))),
+    op.tuple1,
+    op.reduce,
+  ],
+  [
+    "a three-item pair",
+    op.global("collections", "OrderedDict"),
+    pairList(
+      pairList(op.unicode("w"), tensorRebuild(SAMPLE_TENSORS[0]!), op.none),
+    ),
+    op.tuple1,
+    op.reduce,
+  ],
+  [
+    "a boolean constructor key",
+    op.global("collections", "OrderedDict"),
+    pairList(tensorPair(op.newTrue)),
+    op.tuple1,
+    op.reduce,
+  ],
+  [
+    "an inexact integer key",
+    op.global("collections", "OrderedDict"),
+    pairList(
+      tensorPair(pickle(Buffer.of(0x8b, 1, 16, 0, 0), Buffer.alloc(4097, 1))),
+    ),
+    op.tuple1,
+    op.reduce,
+  ],
+  [
+    "NEWOBJ instead of REDUCE",
+    op.global("collections", "OrderedDict"),
+    pairList(tensorPair(op.unicode("w"))),
+    op.tuple1,
+    Buffer.of(0x81),
+  ],
+] as const)(
+  "keeps unknown tensor names for %s",
+  async (_label, callable, pairs, args, reduce) => {
+    const report = await inspected(
+      pickle(op.proto(2), callable, pairs, args, reduce, op.stop),
+    );
+    expect(report.tensors).toMatchObject([{ name: "#0", json_pointer: null }]);
+    expect(report.tensors).toHaveLength(1);
+  },
+);
 
 it("reads a PyTorch ZIP checkpoint's records, storages and state-dict tensors without unpickling", async () => {
   const bytes = pytorchZipFixture();

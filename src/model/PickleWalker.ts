@@ -9,7 +9,7 @@ import { Budget } from "../domain/budget.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { decodeStrictUtf8, isStrictUtf8 } from "../domain/strictUtf8.js";
 import { byteToHex } from "../kernel/byteToHex.js";
-import { MODEL_FORMAT } from "./ModelFormat.js";
+import { MODEL_FORMAT, ModelReportBudget } from "./ModelFormat.js";
 
 /**
  * A static model of the values a pickle stream would build. Nothing here is
@@ -45,6 +45,8 @@ export interface PickleCall {
   readonly kind: "call";
   readonly callable: PickleNode;
   readonly args: PickleNode;
+  /** A statically recognized OrderedDict constructor; entries include its initial pairs. */
+  readonly mapping: boolean;
   readonly offset: number;
   readonly items: PickleNode[];
   readonly entries: [PickleNode, PickleNode][];
@@ -74,7 +76,10 @@ export interface PickleStreamSite {
 export class PickleWork {
   readonly opcodes: Budget;
   readonly memo: Budget;
-  constructor(readonly budgets: PickleBudgets) {
+  constructor(
+    readonly budgets: PickleBudgets,
+    readonly reportBudget = new ModelReportBudget(),
+  ) {
     this.opcodes = new Budget(budgets.max_pickle_opcodes);
     this.memo = new Budget(budgets.max_pickle_memo_entries);
   }
@@ -531,15 +536,45 @@ export class PickleWalker {
 
   #call(opcode: string, callable: PickleNode, args: PickleNode): PickleCall {
     this.#reference(opcode, callable);
-    return {
+    const orderedDict = calleeName(callable) === "collections.OrderedDict";
+    const pairs =
+      orderedDict &&
+      opcode === "REDUCE" &&
+      args.kind === "tuple" &&
+      args.items.length === 1 &&
+      args.items[0]?.kind === "list" &&
+      args.items[0].items.every(
+        (pair): pair is PickleNode & { readonly items: PickleNode[] } =>
+          (pair.kind === "list" || pair.kind === "tuple") &&
+          pair.items.length === 2 &&
+          (pair.items[0]?.kind === "str" ||
+            exactInt(pair.items[0]) !== undefined),
+      )
+        ? args.items[0].items
+        : undefined;
+    const mapping =
+      orderedDict &&
+      args.kind === "tuple" &&
+      (args.items.length === 0 || pairs !== undefined);
+    const call: PickleCall = {
       kind: "call",
       callable,
       args,
+      mapping,
       offset: this.#at(this.#opcodeStart),
       items: [],
       entries: [],
       states: [],
     };
+    // Capture constructor entries now, before later opcodes can mutate the argument lists.
+    if (pairs !== undefined) {
+      for (const pair of pairs) {
+        // A memoized pair list can expand into many independent mappings.
+        this.work.reportBudget.charge(128);
+        this.#entries(call, pair.items, opcode);
+      }
+    }
+    return call;
   }
 
   #items(target: PickleNode, items: PickleNode[], opcode: string): void {
@@ -928,6 +963,9 @@ export class PickleWalker {
             kind: "call",
             callable: cls,
             args: { kind: "tuple", items },
+            mapping:
+              calleeName(cls) === "collections.OrderedDict" &&
+              items.length === 0,
             offset: this.#at(this.#opcodeStart),
             items: [],
             entries: [],
