@@ -367,9 +367,7 @@ const compareOccurrences = (
     hasPartialRootDigest(left) || hasPartialRootDigest(right);
   const leftRelationsFor = relationsForOccurrence(left);
   const rightRelationsFor = relationsForOccurrence(right);
-  const paths = [
-    ...new Set([...leftByPath.keys(), ...rightByPath.keys()]),
-  ].sort(compareUnicodeCodePoints);
+  const paths = uniqueSorted([...leftByPath.keys(), ...rightByPath.keys()]);
   const output: ArtifactChange[] = [];
   let hasAmbiguousDuplicatePaths = false;
   let hasUnknownAsarPacking = false;
