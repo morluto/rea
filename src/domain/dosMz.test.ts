@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { dosMz, pe } from "./binaryTarget.fixture.js";
+import { dosMz, dosMzWithHeaderPadding, pe } from "./binaryTarget.fixture.js";
 import { parseExecutableHeader } from "./binaryTarget.js";
 import {
   observeMzWindowsHeader,
@@ -292,16 +292,7 @@ describe("MZ Windows header observations", () => {
 
 describe("MZ header padding observations", () => {
   it("treats a complete header after the relocation table as DOS padding", () => {
-    const bytes = Buffer.alloc(128);
-    bytes.write("MZ", 0, "ascii");
-    bytes.writeUInt16LE(128, 2);
-    bytes.writeUInt16LE(1, 4);
-    bytes.writeUInt16LE(2, 6);
-    bytes.writeUInt16LE(4, 8);
-    bytes.writeUInt16LE(28, 24);
-    bytes.writeUInt32LE(0, 28);
-    bytes.writeUInt32LE(0, 32);
-    bytes.write("ABCD", 60, "ascii");
+    const bytes = dosMzWithHeaderPadding();
 
     const evidence = parseMzHeaderEvidence(bytes);
     expect(evidence.dos).toMatchObject({

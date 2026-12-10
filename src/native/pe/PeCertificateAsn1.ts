@@ -1,3 +1,4 @@
+import { isGregorianCalendarDay } from "../../domain/gregorianCalendar.js";
 import { decodeAsn1Oid } from "../../domain/asn1Oid.js";
 import {
   Asn1BerFailure,
@@ -389,17 +390,11 @@ const VALIDITY_TIMES = {
 const isCalendarInstant = (
   year: number,
   [month = 0, day = 0, hour = 24, minute = 60, second = 60]: number[],
-): boolean => {
-  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return (
-    day >= 1 &&
-    day <= (days[month - 1] ?? 0) &&
-    hour <= 23 &&
-    minute <= 59 &&
-    second <= 59
-  );
-};
+): boolean =>
+  isGregorianCalendarDay(year, month, day) &&
+  hour <= 23 &&
+  minute <= 59 &&
+  second <= 59;
 
 const validityTime = (node: Asn1BerNode, budget: DecodedNameBudget): string => {
   if (node.tag !== 0x17 && node.tag !== 0x18)

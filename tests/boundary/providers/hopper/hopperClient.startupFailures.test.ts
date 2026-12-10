@@ -18,6 +18,7 @@ import type {
 } from "../../../../src/hopper/BridgeLauncher.js";
 import { HopperClient } from "../../../../src/hopper/HopperClient.js";
 import { LINUX_PRIVATE_DISPLAY_DIAGNOSTIC_PREFIX } from "../../../../src/hopper/LinuxPrivateDisplayDiagnostic.js";
+import { expectRemoved } from "../../../support/expectRemoved.js";
 
 class SilentLauncher implements BridgeLauncher {
   launch() {
@@ -227,9 +228,7 @@ describe("HopperClient startup deadline", () => {
         stage: "startup",
       });
     expect(launcher.directories).toHaveLength(1);
-    await expect(access(launcher.directories[0] ?? "")).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await expectRemoved(launcher.directories[0]);
     const process = launcher.processes[0];
     expect(
       process !== undefined &&

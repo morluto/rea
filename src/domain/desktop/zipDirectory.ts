@@ -8,12 +8,13 @@ import {
   ZIP_EOCD_BYTES,
   readZip64DirectoryRecord,
   readZip64Locator,
+  zip64EndRecordOffsets,
   zip64EndUsesSingleVolume,
   zip64LocatorUsesSingleVolume,
   zipEndOfCentralDirectoryCandidates,
   zipEndUsesSingleVolume,
 } from "../zipEndOfCentralDirectory.js";
-import { strictUtf8Decoder } from "../strictUtf8.js";
+import { decodeStrictUtf8 } from "../strictUtf8.js";
 import { readZipCentralExtent } from "../zip/zipCentralHeader.js";
 import { ZIP_EXTRA_FIELD, lastZipExtraField } from "../zip/zipExtraFields.js";
 
@@ -21,8 +22,6 @@ const UTF8_NAME = 0x800;
 const UNIX_TYPE = 0o170000;
 const UNIX_DIRECTORY = 0o040000;
 const MSDOS_DIRECTORY = 0x10;
-const STRICT_UTF8 = strictUtf8Decoder("preserve");
-
 /** An archive's central directory read a record at a time, bounded to the records it keeps. */
 export interface ZipDirectory {
   /** Where the directory begins; the bytes before it hold the entries. */
@@ -55,13 +54,7 @@ const directoryEnd = (reader: BinaryReader) => {
   // Like Python's zipfile, follow a locator whether or not the classic record defers to it.
   const locator = readZip64Locator(reader, locatorOffset);
   if (locator === undefined) return classic;
-  const declared = locator.recordOffset;
-  const fallback = locatorOffset - ZIP64_END.fixedBytes;
-  // Keep the fixed-record fallback for archives with an unadjusted prepended offset.
-  for (const at of [
-    declared <= BigInt(fallback) ? Number(declared) : -1,
-    fallback,
-  ]) {
+  for (const at of zip64EndRecordOffsets(locator.recordOffset, locatorOffset)) {
     const record = readZip64DirectoryRecord(reader, at, locatorOffset);
     if (!record.ok || record.value.end !== locatorOffset) continue;
     if (
@@ -141,7 +134,7 @@ const endsInSlash = (
   if (utf8 === undefined)
     return record.extra > record.name && bytes[record.extra - 1] === 0x2f;
   try {
-    return STRICT_UTF8.decode(utf8).endsWith("/");
+    return decodeStrictUtf8(utf8, "preserve").endsWith("/");
   } catch {
     return undefined;
   }
@@ -158,11 +151,7 @@ export const scanZipDirectory = (
   bytes: Uint8Array,
   keep: number,
 ): ZipDirectory | undefined => {
-  const reader = new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    "zip",
-  );
+  const reader = BinaryReader.fromView(bytes, true, "zip");
   const located = directoryEnd(reader);
   if (located === undefined) return undefined;
   const start = located.end - located.size;

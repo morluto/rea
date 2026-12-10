@@ -155,41 +155,8 @@ const decodeNominalTypeReference = (
   }
 };
 
-const decodeDirectObjcClassName = (
-  kind: 2,
-  read: SwiftDispatchReaders,
-  value: SwiftRelativeValue,
-): SwiftConformanceTypeReference => {
-  if (value.kind !== "target")
-    return typeReferenceResult({
-      kind,
-      target: null,
-      reason:
-        value.kind === "unknown"
-          ? value.reason
-          : "Null Swift conformance type reference",
-    });
-  try {
-    const name = read.string(value.target);
-    return typeReferenceResult({
-      kind,
-      target: value.target,
-      name: name.length === 0 ? null : name,
-      reason: name.length === 0 ? "Empty inline Objective-C class name" : null,
-    });
-  } catch (cause) {
-    const reason = expectedAppleMetadataReadFailure(cause);
-    if (reason === null) throw cause;
-    return typeReferenceResult({
-      kind,
-      target: value.target,
-      reason,
-    });
-  }
-};
-
-const decodeIndirectObjcClass = (
-  kind: 3,
+const decodeObjcClass = (
+  kind: 2 | 3,
   read: SwiftDispatchReaders,
   value: SwiftRelativeValue,
 ): SwiftConformanceTypeReference => {
@@ -204,6 +171,16 @@ const decodeIndirectObjcClass = (
     });
   let pointer: PointerResolution;
   try {
+    if (kind === 2) {
+      const name = read.string(value.target);
+      return typeReferenceResult({
+        kind,
+        target: value.target,
+        name: name.length === 0 ? null : name,
+        reason:
+          name.length === 0 ? "Empty inline Objective-C class name" : null,
+      });
+    }
     pointer = read.resolvePointer(value.target);
   } catch (cause) {
     const reason = expectedAppleMetadataReadFailure(cause);
@@ -247,9 +224,8 @@ export const decodeSwiftConformanceTypeReference = (
       case 1:
         return decodeNominalTypeReference(kind, input, value);
       case 2:
-        return decodeDirectObjcClassName(kind, input.read, value);
       case 3:
-        return decodeIndirectObjcClass(kind, input.read, value);
+        return decodeObjcClass(kind, input.read, value);
       default:
         return typeReferenceResult({
           kind,

@@ -133,11 +133,13 @@ export async function verifyPackageUpdate({
         npm_config_prefix: prefix,
         npm_config_registry: registry,
       };
-      const previous = (
-        await commands.exec(process.execPath, [entry, "--version"], {
-          env: runtimeEnvironment,
-        })
-      ).stdout.trim();
+      const runInstalledCli = async (option) =>
+        (
+          await commands.exec(process.execPath, [entry, option], {
+            env: runtimeEnvironment,
+          })
+        ).stdout;
+      const previous = (await runInstalledCli("--version")).trim();
       if (previous !== previousVersion)
         throw new Error(`Previous-release fixture reported ${previous}`);
       const harness = join(workspace, "verify-update.mjs");
@@ -177,18 +179,10 @@ if (result.status === "failed") process.exitCode = 1;
         throw new Error(
           "Update applied integration maintenance without approval",
         );
-      const current = (
-        await commands.exec(process.execPath, [entry, "--version"], {
-          env: runtimeEnvironment,
-        })
-      ).stdout.trim();
+      const current = (await runInstalledCli("--version")).trim();
       if (current !== metadata.version)
         throw new Error(`Updated executable reported ${current}`);
-      const help = (
-        await commands.exec(process.execPath, [entry, "--help"], {
-          env: runtimeEnvironment,
-        })
-      ).stdout;
+      const help = await runInstalledCli("--help");
       if (!/^\s{2}update\s/mu.test(help) || /^\s{2}upgrade\s/mu.test(help))
         throw new Error(
           "Updated CLI did not expose update as its sole maintenance command",

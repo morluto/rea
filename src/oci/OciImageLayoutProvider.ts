@@ -5,7 +5,7 @@ import {
   bindArtifactFileCleanup,
   DirectoryArtifactReader,
   DirectoryArtifactRootFailure,
-  projectArtifactCloseFailure,
+  closeArtifactResources,
   translateArtifactFailure,
   translateArtifactOperationFailure,
   type ArtifactResourceOwner,
@@ -87,14 +87,22 @@ const layoutFailureDialect = (
       cause.reason === "io"
     ) {
       const code = selectionErrorCode(cause.cause);
-      if (code !== undefined)
-        return new AnalysisInputError(OPERATION, { cause, ...options }, [
+      if (code !== undefined) {
+        // The path is well formed; no directory resolves at it.
+        const message = `No directory can be read at the selected path (${code}): ${input.path}.`;
+        return new AnalysisInputError(
+          OPERATION,
           {
-            path: ["path"],
-            reason: "invalid_value",
-            message: `No directory can be read at the selected path (${code}): ${input.path}.`,
+            cause,
+            ...options,
+            conformsToInputContract: true,
+            userMessage: message,
+            remediationAction:
+              "Select an existing OCI image-layout directory as path, then retry.",
           },
-        ]);
+          [{ path: ["path"], reason: "invalid_value", message }],
+        );
+      }
     }
     if (
       cause instanceof ArtifactReaderFailure &&
@@ -193,16 +201,12 @@ export class OciImageLayoutProvider {
   readonly identity = OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
-  async close(): Promise<void> {
-    try {
-      await this.#resources.close();
-    } catch (cause: unknown) {
-      throw projectArtifactCloseFailure(
-        cause,
-        OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY.id,
-        OPERATION,
-      );
-    }
+  close(): Promise<void> {
+    return closeArtifactResources(
+      () => this.#resources.close(),
+      OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY,
+      OPERATION,
+    );
   }
 
   async inspect(

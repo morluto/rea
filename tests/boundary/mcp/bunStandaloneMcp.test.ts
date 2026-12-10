@@ -91,8 +91,11 @@ it("keeps a budget-limited Bun layout unresolved through MCP", async () => {
     });
     expect(reply.isError).toBe(true);
     expect(parseMcpToolError(reply).error).toMatchObject({
-      code: moduleCount < 13 ? "partial" : "artifact_operation_failed",
-      retryable: moduleCount < 13,
+      code:
+        moduleCount < 13 ? "resource_constraint" : "artifact_operation_failed",
+      // The caller must change the selected budget before a retry can differ.
+      retryable: false,
+      retry_class: "change_first",
       details:
         moduleCount < 13
           ? {

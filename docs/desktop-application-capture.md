@@ -387,7 +387,13 @@ when its Package, Version and Architecture are the installed package's, it
 reads the file once more for its SHA-256 and size and records `package_file`:
 the file's `name` without its folder, `sha256`, `size`, `package`, `version`,
 `architecture`, and the `depends` and `pre_depends` entries as the file
-declares them. Otherwise `package_file_reason` says why, for example that
+declares them. It then lists the installed packages with
+`dpkg-query -W -f='${Package}\t${db:Status-Status}\t${Provides}\n'` and
+records `dependency_providers`: for each dependency the host has no package
+of, the installed packages that provide it, such as `libasound2t64` for a
+`libasound2` dependency on Ubuntu 24.04. When `dpkg-query` cannot say,
+`dependency_providers_reason` says why instead. Otherwise
+`package_file_reason` says why the file was not recorded, for example that
 `dpkg-deb` is not installed, that the file holds another version than the
 installed one, or that the file changed between the two reads (its device,
 inode, size and times are compared), since its fields and its hash could then

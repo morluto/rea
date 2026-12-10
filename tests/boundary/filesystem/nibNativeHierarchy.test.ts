@@ -1,10 +1,11 @@
-import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
+import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
+import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
+import type { VerifierCommandExitError } from "../../../scripts/lib/verify-commands.mjs";
 import { xcodeIbtoolAvailable } from "../../fixtures/ibtool.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { decodeNibArchive } from "../../../src/artifacts/apple/NibArchive.js";
@@ -19,7 +20,32 @@ import {
 } from "../../fixtures/interfaceBuilderMalformedUid.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-const compile = promisify(execFile);
+const compileNib = async (xib: string, nib: string): Promise<void> => {
+  const commands = await createVerifierCommands();
+  onTestFinished(() => commands.close());
+  await withVerifierCleanup(async () => {
+    try {
+      await commands.exec(
+        "/usr/bin/xcrun",
+        ["ibtool", "--errors", "--warnings", "--compile", nib, xib],
+        { timeout: 90_000 },
+      );
+    } catch (cause: unknown) {
+      // ibtool writes its structured diagnostic plist to stdout.
+      if (cause instanceof Error && cause.name === "VerifierCommandExitError") {
+        const { stdout } = (cause as VerifierCommandExitError).snapshot;
+        if (stdout.text.length > 0)
+          throw new Error(
+            `${cause.message.trimEnd()}\n${stdout.text.trimEnd()}`,
+            {
+              cause,
+            },
+          );
+      }
+      throw cause;
+    }
+  }, [() => commands.close()]);
+};
 
 const compileNestedViews = async (
   depth: number,
@@ -56,20 +82,22 @@ const compileNestedViews = async (
       .replace("</view>\n  </objects>", "</view></window>\n  </objects>");
   await writeFile(xib, xibSource);
   const nib = join(resources, "Main.nib");
-  await compile("/usr/bin/xcrun", [
-    "ibtool",
-    "--errors",
-    "--warnings",
-    "--compile",
-    nib,
-    xib,
-  ]);
+  await compileNib(xib, nib);
   return { bundle, archive: decodeNibArchive(await readFile(nib)) };
 };
 
 describe.skipIf(!xcodeIbtoolAvailable)(
   "native compiled NIB view hierarchy",
   () => {
+    it("includes ibtool stdout when compilation fails", async () => {
+      const root = await createTestTempDirectory("rea-nib-invalid-source-");
+      const xib = join(root, "Broken.xib");
+      await writeFile(xib, "<document><objects><invalid");
+      await expect(compileNib(xib, join(root, "Broken.nib"))).rejects.toThrow(
+        "com.apple.ibtool.errors",
+      );
+    });
+
     it.each([4, 40])(
       "recovers every serialized superview link for %i nested views",
       async (depth) => {

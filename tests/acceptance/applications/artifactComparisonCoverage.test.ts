@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect } from "vitest";
+import { createSingleEntryZip } from "../../fixtures/zipNames.js";
 import { machoImage } from "../../../src/artifacts/apple/MachoImage.fixture.js";
 
 import {
@@ -24,10 +25,13 @@ import {
   connectArtifactComparisonMcp,
   inventoryEvidence,
 } from "../../fixtures/artifactComparisonMcp.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+import {
+  cliTest,
+  type TestCli,
+  type SharedMcpCall,
+} from "../../support/cli/cliFixture.js";
 
 const plist = (message: string) =>
   `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>message</key><string>${message}</string></dict></plist>\n`;
@@ -120,20 +124,35 @@ const assertCoverageControls = async ({
   });
 
   const { coverage: _coverage, ...withoutCoverage } = inventory;
-  expect(() => artifactInventoryResultSchema.parse(withoutCoverage)).toThrow();
+  expect(() => artifactInventoryResultSchema.parse(withoutCoverage)).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({ code: "invalid_type", path: ["coverage"] }),
+      ],
+    }),
+  );
   expect(() =>
     artifactInventoryResultSchema.parse({
       ...inventory,
       coverage_status: "complete",
     }),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({
+          code: "unrecognized_keys",
+          keys: ["coverage_status"],
+        }),
+      ],
+    }),
+  );
 };
 
 const assertMalformedImportsRejected = async (
   left: Evidence,
   right: Evidence,
   inventory: ArtifactInventoryResult,
-  call: Awaited<ReturnType<typeof connectLocalToolsMcp>>["call"],
+  call: SharedMcpCall,
 ) => {
   // Reauthenticate an imported malformed carrier; this does not claim that
   // the real inventory producer emitted members beyond its commitment.
@@ -279,7 +298,8 @@ cliTest(
           authority: "shipped-artifact",
         },
       );
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const valid = await call("compare_artifacts", {
       left: derive(partial),
       right: derive(partial),
@@ -420,9 +440,7 @@ cliTest(
     });
 
     const zipPaths = [join(root, "left.zip"), join(root, "right.zip")] as const;
-    const writer = new ZipWriter(new Uint8ArrayWriter());
-    await writer.add("same.txt", new TextReader("same"));
-    const bytes = await writer.close();
+    const bytes = await createSingleEntryZip("same.txt", "same");
     await Promise.all(zipPaths.map((path) => writeFile(path, bytes)));
     const zip = await compare(
       await inspect(zipPaths[0]),

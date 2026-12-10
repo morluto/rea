@@ -5,6 +5,7 @@ import { mayGateTestToDarwin } from "./darwin-gate-candidates.mjs";
 import {
   CI_FLAGS as flags,
   MANUAL_VERIFIERS,
+  AUTOMATIC_VERIFIERS,
   CI_LANES,
   SHARED_BOUNDARY,
   WINDOWS_EXECUTABLE_SELECTION_INPUTS,
@@ -136,6 +137,16 @@ const changedTestMayGateDarwin = (repository, head, files) => {
   return undefined;
 };
 
+const owningLanes = (file, namedOnly = false) =>
+  Object.entries(CI_LANES)
+    .filter(([, { paths }]) =>
+      matchesAny(
+        file,
+        namedOnly ? paths.filter((pattern) => !pattern.includes("**")) : paths,
+      ),
+    )
+    .map(([owner]) => owner);
+
 /**
  * Plan the CI lanes for one event. `repository` answers the Git questions the
  * plan asks, so the classification runs without a process per decision.
@@ -198,15 +209,19 @@ export function planChanges(request, repository) {
       ]),
     ].filter((key) => beforeScripts?.[key] !== afterScripts?.[key]);
     for (const script of changed) {
-      if (/^test:(coverage|mutation):reverse-tools$/.test(script)) {
+      const lifecycleTarget = script.replace(/^(?:pre|post)(?=test:)/u, "");
+      if (/^test:(coverage|mutation):reverse-tools$/.test(lifecycleTarget)) {
         selected.reverse_tools = true;
         continue;
       }
-      if (script === "test:python") {
+      if (lifecycleTarget === "test:python") {
         selected.python = true;
         continue;
       }
-      if (script === "test:sqlite" || script === "test:sqlite:run") {
+      if (
+        lifecycleTarget === "test:sqlite" ||
+        lifecycleTarget === "test:sqlite:run"
+      ) {
         selected.sqlite = true;
         continue;
       }
@@ -237,19 +252,11 @@ export function planChanges(request, repository) {
       const simple =
         (!beforeScripts?.[script] || beforeEntry) &&
         (!afterScripts?.[script] || afterEntry);
-      const scriptOwners =
-        simple &&
-        entries.every((entry) =>
-          Object.values(CI_LANES).some(({ paths }) => matchesAny(entry, paths)),
-        )
-          ? Object.entries(CI_LANES)
-              .filter(([, { paths }]) =>
-                entries.some((entry) => matchesAny(entry, paths)),
-              )
-              .map(([owner]) => owner)
-          : [];
-      if (scriptOwners.length)
-        for (const owner of scriptOwners) selected[owner] = true;
+      const scriptOwners = simple
+        ? entries.map((entry) => owningLanes(entry))
+        : [];
+      if (scriptOwners.length && scriptOwners.every((owners) => owners.length))
+        for (const owner of scriptOwners.flat()) selected[owner] = true;
       else full(`Shared or unknown package script: ${script}`);
     }
   }
@@ -320,7 +327,10 @@ export function planChanges(request, repository) {
         if (testInputs && matchesAny(file, paths)) selected[owner] = true;
       return;
     }
-    if (matchesAny(file, MANUAL_VERIFIERS)) {
+    if (
+      matchesAny(file, MANUAL_VERIFIERS) &&
+      !matchesAny(file, AUTOMATIC_VERIFIERS)
+    ) {
       selected.code = true;
       return;
     }
@@ -347,21 +357,12 @@ export function planChanges(request, repository) {
     if (tier !== "full" && SHARED_BOUNDARY.test(file)) {
       selected.code = true;
       selected.runtime = true;
-      const owners = Object.entries(CI_LANES)
-        .filter(([, { paths }]) =>
-          matchesAny(
-            file,
-            paths.filter((pattern) => !pattern.includes("**")),
-          ),
-        )
-        .map(([owner]) => owner);
+      const owners = owningLanes(file, true);
       if (owners.length === 1) selected[owners[0]] = true;
       reasons.push(`Shared boundary on fast tier: ${file}`);
       return;
     }
-    const owners = Object.entries(CI_LANES)
-      .filter(([, { paths }]) => matchesAny(file, paths))
-      .map(([owner]) => owner);
+    const owners = owningLanes(file);
     for (const owner of owners) selected[owner] = true;
     // Workflow callers can become invalid when local action inputs or outputs change.
     selected.workflows ||= /^\.github\/actions\/.+\/action\.ya?ml$/u.test(file);
@@ -411,6 +412,7 @@ export function planChanges(request, repository) {
     }
   };
   let files = [];
+  let appleFromTestGates = false;
   if (tier === "reused") {
     reasons.push(
       "Recent exact-SHA qualification reused; no fresh provider observation",
@@ -471,6 +473,7 @@ export function planChanges(request, repository) {
         : changedTestMayGateDarwin(repository, head, files);
       if (gated !== undefined) {
         selected.apple = true;
+        appleFromTestGates = true;
         reasons.push(`Changed test may be gated to macOS: ${gated}`);
       }
     }
@@ -510,6 +513,24 @@ export function planChanges(request, repository) {
       read: (paths) => repository.readFiles("HEAD", paths),
     },
   });
+  // Linux may skip every module of a selection that may all be gated to
+  // macOS; the macOS lane runs each gated module, so the plan selects it.
+  if (
+    !selected.apple &&
+    testSelection.mode === "selected" &&
+    testSelection.files.length > 0
+  ) {
+    const sources = repository.readFiles("HEAD", testSelection.files);
+    if (
+      testSelection.files.every((file) =>
+        mayGateTestToDarwin(sources.get(file) ?? ""),
+      )
+    ) {
+      selected.apple = true;
+      appleFromTestGates = true;
+      reasons.push("Every selected test may be gated to macOS");
+    }
+  }
   const typedLintFiles =
     event === "pull_request" && tier === "fast" && selected.code
       ? selectTypedLintFiles(files, listCheckedOutFiles)
@@ -521,6 +542,15 @@ export function planChanges(request, repository) {
     files,
     reasons,
     testSelection,
+    // Only refine a text match when the snapshot the build will parse covers
+    // every changed test. Explicit Apple scopes and broad plans keep the lane.
+    confirmAppleTests:
+      appleFromTestGates &&
+      testSelection.mode === "selected" &&
+      files.every(
+        (path) =>
+          !path.endsWith(".test.ts") || testSelection.files.includes(path),
+      ),
     testShards: testShards(tier, testSelection),
     typedLintFiles,
   };

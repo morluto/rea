@@ -138,6 +138,10 @@ const collectSeedMatches = (
   const mode = featureSeedMatchMode(seed);
   const caseSensitive = seed.case_sensitive;
   const query = normalizeFeatureSeedText(seed.value, caseSensitive);
+  const matchesText = (candidate: string): boolean => {
+    const normalized = normalizeFeatureSeedText(candidate, caseSensitive);
+    return mode === "exact" ? normalized === query : normalized.includes(query);
+  };
   const requestedEntryPath =
     seed.kind === "api" && "entry_path" in seed ? seed.entry_path : undefined;
   const matches: ApplicationFeatureSeedMatch[] = [];
@@ -150,13 +154,7 @@ const collectSeedMatches = (
         !hasMatchingEntryPath(node, requestedEntryPath)
       )
         continue;
-      const match = firstMatchingCandidate(
-        node,
-        seed.kind,
-        query,
-        mode,
-        caseSensitive,
-      );
+      const match = firstMatchingCandidate(node, seed.kind, matchesText);
       if (match !== undefined)
         matches.push({
           node_id: node.node_id,
@@ -212,15 +210,7 @@ const kindMatches = (
   return node.kind === "native-export";
 };
 
-const textMatches = (
-  candidate: string,
-  query: string,
-  mode: "exact" | "contains",
-  caseSensitive: boolean,
-): boolean => {
-  const normalized = normalizeFeatureSeedText(candidate, caseSensitive);
-  return mode === "exact" ? normalized === query : normalized.includes(query);
-};
+type TextMatcher = (candidate: string) => boolean;
 
 interface MatchedField {
   readonly basis: ApplicationFeatureSeedMatch["basis"];
@@ -230,41 +220,24 @@ interface MatchedField {
 const firstMatchingCandidate = (
   node: ApplicationNode,
   seedKind: ApplicationFeatureSeed["kind"],
-  query: string,
-  mode: "exact" | "contains",
-  caseSensitive: boolean,
+  matchesText: TextMatcher,
 ): MatchedField | undefined => {
   if (seedKind === "node-id")
-    return textMatches(node.node_id, query, mode, caseSensitive)
+    return matchesText(node.node_id)
       ? { basis: "node-id", field: "node_id" }
       : undefined;
-  if (seedKind === "route")
-    return firstMatchingRouteField(node, query, mode, caseSensitive);
-  const identityMatch = firstMatchingIdentityField(
-    node,
-    seedKind,
-    query,
-    mode,
-    caseSensitive,
-  );
+  if (seedKind === "route") return firstMatchingRouteField(node, matchesText);
+  const identityMatch = firstMatchingIdentityField(node, seedKind, matchesText);
   if (identityMatch !== undefined) return identityMatch;
   for (let index = 0; index < node.observations.length; index += 1) {
     const observation = node.observations[index]!;
-    if (
-      observation.label !== null &&
-      textMatches(observation.label, query, mode, caseSensitive)
-    )
+    if (observation.label !== null && matchesText(observation.label))
       return { basis: "label", field: `observations[${String(index)}].label` };
     if (
       (seedKind === "string" || seedKind === "module") &&
       observation.source_map_reference !== null &&
       observation.source_map_reference.resolution.kind !== "unresolved" &&
-      textMatches(
-        observation.source_map_reference.resolution.path,
-        query,
-        mode,
-        caseSensitive,
-      )
+      matchesText(observation.source_map_reference.resolution.path)
     )
       return {
         basis: "property",
@@ -274,9 +247,7 @@ const firstMatchingCandidate = (
       observation.properties,
       `observations[${String(index)}].properties`,
       seedKind,
-      query,
-      mode,
-      caseSensitive,
+      matchesText,
     );
     if (propertyMatch !== undefined)
       return { basis: "property", field: propertyMatch };
@@ -286,18 +257,13 @@ const firstMatchingCandidate = (
 
 const firstMatchingRouteField = (
   node: ApplicationNode,
-  query: string,
-  mode: "exact" | "contains",
-  caseSensitive: boolean,
+  matchesText: TextMatcher,
 ): MatchedField | undefined => {
   for (let index = 0; index < node.observations.length; index += 1) {
     const { properties } = node.observations[index]!;
     for (const key of ["value", "path"] as const) {
       const value = properties[key];
-      if (
-        typeof value === "string" &&
-        textMatches(value, query, mode, caseSensitive)
-      )
+      if (typeof value === "string" && matchesText(value))
         return {
           basis: "property",
           field: `observations[${String(index)}].properties.${key}`,
@@ -310,39 +276,32 @@ const firstMatchingRouteField = (
 const firstMatchingIdentityField = (
   node: ApplicationNode,
   seedKind: "string" | TypedSeedKind,
-  query: string,
-  mode: "exact" | "contains",
-  caseSensitive: boolean,
+  matchesText: TextMatcher,
 ): MatchedField | undefined => {
   const { identity } = node;
   if (identity.strategy === "content-digest")
-    return textMatches(identity.sha256, query, mode, caseSensitive)
+    return matchesText(identity.sha256)
       ? { basis: "identity", field: "identity" }
       : undefined;
   if (identity.strategy === "source-map-original") {
     if (seedKind !== "string" && seedKind !== "module") return undefined;
-    if (textMatches(identity.original_source, query, mode, caseSensitive))
+    if (matchesText(identity.original_source))
       return { basis: "identity", field: "identity.original_source" };
-    if (
-      identity.source_root !== null &&
-      textMatches(identity.source_root, query, mode, caseSensitive)
-    )
+    if (identity.source_root !== null && matchesText(identity.source_root))
       return { basis: "identity", field: "identity.source_root" };
     return undefined;
   }
   if (identity.strategy === "canonical-path")
     return (seedKind === "string" || seedKind === "module") &&
-      textMatches(identity.path, query, mode, caseSensitive)
+      matchesText(identity.path)
       ? { basis: "identity", field: "identity.path" }
       : undefined;
   if (identity.strategy === "artifact-local-key")
-    return seedKind !== "module" &&
-      textMatches(identity.key, query, mode, caseSensitive)
+    return seedKind !== "module" && matchesText(identity.key)
       ? { basis: "identity", field: "identity.key" }
       : undefined;
   if (identity.strategy === "runtime-instance")
-    return seedKind === "string" &&
-      textMatches(identity.runtime_key, query, mode, caseSensitive)
+    return seedKind === "string" && matchesText(identity.runtime_key)
       ? { basis: "identity", field: "identity.runtime_key" }
       : undefined;
   return undefined;
@@ -358,9 +317,7 @@ const firstMatchingPropertyField = (
   value: Readonly<Record<string, JsonValue>>,
   prefix: string,
   seedKind: "string" | TypedSeedKind,
-  query: string,
-  mode: "exact" | "contains",
-  caseSensitive: boolean,
+  matchesText: TextMatcher,
 ): string | undefined => {
   const pending: PropertyFrame[] = [
     { current: value, path: prefix, inMemberArray: false },
@@ -374,23 +331,18 @@ const firstMatchingPropertyField = (
     if (next === undefined) continue;
     const { current, path, inMemberArray } = next;
     if (typeof current === "string") {
-      if (textMatches(current, query, mode, caseSensitive)) return path;
+      if (matchesText(current)) return path;
       continue;
     }
     if (Array.isArray(current)) {
       for (let index = current.length - 1; index >= 0; index -= 1) {
         const item = current[index];
         if (item === null || item === undefined) continue;
-        if (typeof item === "string") {
-          if (seedKind === "string" || inMemberArray)
-            pending.push({
-              current: item,
-              path: `${path}[${String(index)}]`,
-              inMemberArray,
-            });
-          continue;
-        }
-        if (typeof item === "object")
+        if (
+          (typeof item === "string" &&
+            (seedKind === "string" || inMemberArray)) ||
+          typeof item === "object"
+        )
           pending.push({
             current: item,
             path: `${path}[${String(index)}]`,

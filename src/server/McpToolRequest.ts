@@ -36,12 +36,13 @@ export class McpToolRequest {
   };
   /**
    * The `detail` this request's tool call spelled before schema defaults,
-   * captured at canonical validation. An omitted `detail` leaves delivery to
-   * the agent result budget; without a capture nothing is known about it.
-   * `pageable` records whether the session advertises the view tool that
-   * pages a summary, without which the budget never replaces Evidence.
-   * `record` is the session's Evidence writer, which retains a failure's
-   * over-budget partial observation before its summary replaces it.
+   * captured at canonical validation, for a refused call too. An omitted
+   * `detail` leaves delivery to the agent result budget; without a capture
+   * nothing is known about it. `pageable` records whether the session
+   * advertises the view tool that pages a summary, without which the budget
+   * never replaces Evidence or a failure. `record` is the session's
+   * Evidence writer, which retains a failure's over-budget partial
+   * observation, or the failure itself, before its summary replaces it.
    */
   deliverySelection?: {
     readonly detail: unknown;

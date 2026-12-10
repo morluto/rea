@@ -40,6 +40,7 @@ import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import {
   createFlutterApk as buildApk,
   createDuplicateFlutterApk,
+  createSingleLibraryFlutterApk,
 } from "../../fixtures/flutterApk.js";
 import * as regularFile from "../../../src/filesystem/RegularFile.js";
 import * as fsPromises from "node:fs/promises";
@@ -638,12 +639,7 @@ it("refuses an APK without a Dart payload", async () => {
 });
 
 it("refuses a requested ABI the payload does not carry", async () => {
-  const apk = await buildApk("oneabi.apk", [
-    {
-      path: "lib/arm64-v8a/libapp.so",
-      bytes: libapp(REFERENCE_HASH),
-    },
-  ]);
+  const apk = await createSingleLibraryFlutterApk("oneabi.apk");
   const result = await new FlutterBuildProvider().execute({
     operation: "inspect_dart_aot",
     input: { path: apk, abi: "x86_64" },
@@ -710,12 +706,7 @@ it("preserves conflicting snapshot hash candidates from the AOT image", async ()
 });
 
 it("retains failed snapshot cleanup and retries it on close", async () => {
-  const apk = await buildApk("cleanup.apk", [
-    {
-      path: "lib/arm64-v8a/libapp.so",
-      bytes: libapp(REFERENCE_HASH),
-    },
-  ]);
+  const apk = await createSingleLibraryFlutterApk("cleanup.apk");
   const roots: string[] = [];
   let failing = true;
   interceptFlutterRootRemoval(async (path) => {
@@ -762,12 +753,12 @@ it("retains failed snapshot cleanup and retries it on close", async () => {
 });
 
 it("cancels before creating any snapshot root", async () => {
-  const apk = await buildApk("cancel.apk", [
-    {
-      path: "lib/arm64-v8a/libapp.so",
-      bytes: libapp(REFERENCE_HASH),
-    },
-  ]);
+  const apk = await createSingleLibraryFlutterApk("cancel.apk");
+  const removed: string[] = [];
+  interceptFlutterRootRemoval(async (path) => {
+    removed.push(path);
+    await realRm(path, { recursive: true, force: true });
+  });
   const controller = new AbortController();
   controller.abort();
   const provider = new FlutterBuildProvider();
@@ -775,8 +766,15 @@ it("cancels before creating any snapshot root", async () => {
     { operation: "identify_flutter_build", input: { path: apk } },
     { signal: controller.signal },
   );
-  expect(result.ok).toBe(false);
+  expect(result).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCancelledError", cleanupIncomplete: false },
+  });
+  if (result.ok) throw new Error("cancelled analysis succeeded");
+  expect(result.error.cause).toBe(controller.signal.reason);
   await provider.close();
+  // No snapshot root was created, so neither the failure nor close removes one.
+  expect(removed).toEqual([]);
 });
 
 it("identifies an ELF header split across the library stream", async () => {

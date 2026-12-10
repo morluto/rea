@@ -43,7 +43,9 @@ Preview pages select recorded HTTP headline fields, event names/times when
 present, original locations and byte descriptors; they omit headers, XML and
 payload content. Choose `detail: "complete"` in that view for exact record
 pages, including all sidecars. Offsets follow the parent's selected record
-order; producer ordinals remain unchanged. `total_records` counts the original
+order; producer ordinals remain unchanged. A page may stop before its requested
+row limit to fit the 1 MiB page budget. Continue from `coverage.next_offset`
+until it is null. `total_records` counts the original
 capture while `retained_records` and page coverage count records in the parent.
 An exhausted page does not establish absence from unselected records.
 
@@ -52,8 +54,8 @@ Evidence if the source changes or disappears; inspect the capture again to
 observe new bytes. The inspection tool's default `detail: "complete"` preserves
 existing inline delivery. For CLI use, save complete inspection JSON and pass
 it as inline Evidence to `inspect-analysis-view`; the same summary and capture
-page contracts apply. Large complete records can still exceed MCP's response
-budget; export the retained Evidence when a single record cannot fit.
+page contracts apply. If a single complete record exceeds the page budget,
+export the retained Evidence to read that record in full.
 
 If decoding completes before cancellation or private-root cleanup fails, the
 failure retains the completed capture as Evidence with the requested record
@@ -275,9 +277,13 @@ Use `detail: "summary"`, then `inspect_analysis_view` with its retained parent:
 Filters intersect; an empty filter selects nothing. Field pages also accept
 `field_ids`, `frame_indices` and `schema_names`. Default field pages omit `text`,
 `schema_value` and enum alias inventories; select these columns when needed. Identity, source offset
-basis and body status survive column selection. Complete Evidence retains
-all decoded values, and ordinary capture previews expose counts. Page exhaustion
-covers retained facts only; a partial source does not establish absence.
+basis and body status survive column selection. A page may contain fewer rows
+than the requested limit to fit the 1 MiB analysis-view page budget; continue
+from `coverage.next_offset` with the same selection until it is null. If one
+selected row cannot fit, select fewer fields or narrow the selection. Complete
+Evidence retains all decoded values, and ordinary capture previews expose
+counts. Page exhaustion covers retained facts only; a partial source does not
+establish absence.
 
 Authenticated immutable parents reuse validation and the most recent field
 filter per capture. These caches live only with retained Evidence, hold references
@@ -1304,7 +1310,10 @@ Trace pages omit nested lists and give their counts. Stream pages preserve
 exact byte totals but omit contributions, ranges and final-size lists. For
 those lists select `contributions`, `ranges` or `final-sizes` with all three
 stream selectors. `loss-declarations` and `incomplete-records` need only
-`trace_index`. Offsets count rows in that retained facet; defaults are 0 and 64. Missing or ambiguous selectors fail rather than choosing a connection.
+`trace_index`. Offsets count rows in that retained facet; defaults are 0 and 64.
+A page can return fewer rows than `limit` to fit the 1 MiB analysis-view page
+budget; continue from `coverage.next_offset`. If one row cannot fit, that page
+is refused and the complete parent Evidence remains available. Missing or ambiguous selectors fail rather than choosing a connection.
 
 These views page already interpreted facts without decoding again or opening
 the source, and work after its deletion. Facts still cover all recorded events

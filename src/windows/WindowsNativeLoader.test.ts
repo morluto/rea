@@ -17,6 +17,8 @@ const fixture = (
     protocolStdin?: boolean;
     jobMemoryLimit?: unknown;
     runtimeWriteTransient?: unknown;
+    processSample?: unknown;
+    nativeUi?: unknown;
     privateBridgeDescriptorAccess?: unknown;
   } = {},
 ) => {
@@ -153,6 +155,48 @@ describe("packaged Windows native compatibility", () => {
       });
     },
   );
+  it("admits nativeUi when reported as true and refuses nonaffirmative values", () => {
+    const supported = loadWindowsNativeAuthority(
+      fixture({ nativeUi: true }).host,
+    );
+    expect(supported).toMatchObject({
+      available: true,
+      authority: { inspection: { nativeUi: true } },
+    });
+    const earlier = loadWindowsNativeAuthority(fixture().host);
+    if (!earlier.available) throw new Error(earlier.reason);
+    expect(earlier.authority.inspection.nativeUi).toBeUndefined();
+    for (const nativeUi of [false, "true", 1, null]) {
+      expect(
+        loadWindowsNativeAuthority(fixture({ nativeUi }).host),
+      ).toMatchObject({
+        available: false,
+        failureStage: "inspection",
+        reason: expect.stringContaining("nativeUi"),
+      });
+    }
+  });
+  it("admits processSample when reported as true and refuses nonaffirmative values", () => {
+    const supported = loadWindowsNativeAuthority(
+      fixture({ processSample: true }).host,
+    );
+    expect(supported).toMatchObject({
+      available: true,
+      authority: { inspection: { processSample: true } },
+    });
+    const earlier = loadWindowsNativeAuthority(fixture().host);
+    if (!earlier.available) throw new Error(earlier.reason);
+    expect(earlier.authority.inspection.processSample).toBeUndefined();
+    for (const processSample of [false, "true", 1, null]) {
+      expect(
+        loadWindowsNativeAuthority(fixture({ processSample }).host),
+      ).toMatchObject({
+        available: false,
+        failureStage: "inspection",
+        reason: expect.stringContaining("processSample"),
+      });
+    }
+  });
   it("loads only after compatibility and digest checks, preserving producer identity", () => {
     const value = fixture();
     expect(loadWindowsNativeAuthority(value.host)).toMatchObject({
@@ -180,6 +224,77 @@ describe("packaged Windows native compatibility", () => {
       expect(value.loads()).toBe(0);
     },
   );
+
+  it("names both versions and the replacement recovery for a stale manifest", () => {
+    const value = fixture();
+    expect(
+      loadWindowsNativeAuthority({ ...value.host, packageVersion: "2.0.0" }),
+    ).toEqual({
+      available: false,
+      failureStage: "artifact",
+      reason: `REA Windows native controls are unavailable: Windows native artifact belongs to another REA version: its manifest declares packageVersion "1.0.0" and this REA package is "2.0.0". ${windowsNativeFailureRemediation("artifact")}`,
+    });
+    expect(value.loads()).toBe(0);
+  });
+
+  it("carries the replacement recovery when the manifest cannot be parsed or read", () => {
+    const value = fixture();
+    for (const cause of [
+      new SyntaxError("Unexpected token } in JSON at position 12"),
+      Object.assign(new Error("permission denied"), { code: "EACCES" }),
+    ]) {
+      expect(
+        loadWindowsNativeAuthority({
+          ...value.host,
+          readManifest: () => {
+            throw cause;
+          },
+        }),
+      ).toMatchObject({
+        available: false,
+        failureStage: "artifact",
+        reason: expect.stringMatching(
+          /\. Use the matching published Windows x64 REA package\./u,
+        ),
+      });
+    }
+    expect(value.loads()).toBe(0);
+  });
+
+  it("refuses an oversized manifest packageVersion without echoing it", () => {
+    const value = fixture();
+    const result = loadWindowsNativeAuthority({
+      ...value.host,
+      readManifest: () => ({
+        ...value.manifest,
+        packageVersion: "9".repeat(100_000),
+      }),
+    });
+    expect(result).toMatchObject({
+      available: false,
+      failureStage: "artifact",
+      reason: expect.stringContaining("invalid packageVersion"),
+    });
+    if (!result.available) expect(result.reason.length).toBeLessThan(2_000);
+    expect(value.loads()).toBe(0);
+  });
+
+  it("carries the replacement recovery for an artifact digest mismatch", () => {
+    const value = fixture();
+    expect(
+      loadWindowsNativeAuthority({
+        ...value.host,
+        readArtifact: () => Buffer.alloc(128),
+      }),
+    ).toMatchObject({
+      available: false,
+      failureStage: "artifact",
+      reason: expect.stringMatching(
+        /SHA-256.*\. Use the matching published Windows x64 REA package\./u,
+      ),
+    });
+    expect(value.loads()).toBe(0);
+  });
 
   it("names the absent packaged manifest and matching-version recovery", () => {
     const value = fixture();

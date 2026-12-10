@@ -34,6 +34,12 @@ export const ZIP64_LOCATOR = {
   totalDisksOffset: 16,
 } as const;
 
+/** Probe the declared record first, then the fixed record before the locator, even when the two offsets match. */
+export const zip64EndRecordOffsets = (declared: bigint, locator: number) => {
+  const fallback = locator - ZIP64_END.fixedBytes;
+  return [declared <= BigInt(fallback) ? Number(declared) : -1, fallback];
+};
+
 type Zip64Locator = {
   readonly disk: number;
   readonly totalDisks: number;

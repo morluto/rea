@@ -1,9 +1,11 @@
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { z } from "zod";
 
-import type { AnalysisInputError } from "./analysisErrorCore.js";
-import { EvidenceIntegrityError } from "./evidenceErrors.js";
-import { analysisInputErrorFromIssues } from "./inputIssueProjection.js";
+import { integrityError } from "./evidenceErrors.js";
+import {
+  analysisInputErrorFromIssues,
+  invalidAnalysisInputValue,
+} from "./inputIssueProjection.js";
 import { readEvidence } from "./evidenceValidation.js";
 import { firstDuplicateIndex, uniqueSorted } from "./canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
@@ -20,7 +22,10 @@ import {
   type ParsedComparisonEvidence,
 } from "./comparisonEvidenceResult.js";
 import { evidenceSchema, type Evidence } from "./evidence.js";
-import { hasComparisonEvidenceIdentity } from "./comparisonEvidenceIdentity.js";
+import {
+  hasComparisonEvidenceIdentity,
+  type ComparisonEvidenceOperation,
+} from "./comparisonEvidenceIdentity.js";
 import { functionComparisonDimensionNameSchema } from "./functionComparisonSchemas.js";
 import type { JsonValue } from "./jsonValue.js";
 import {
@@ -192,21 +197,25 @@ export const correlateStaticAndRuntime = (
         "Provide valid static and runtime comparison Evidence and mappings.",
     });
   const { data } = parsed;
-  const staticEvidence = data.static_comparisons.map((item, index) =>
-    parseStatic(item, input, index),
+  const staticEvidence = parseComparisons(
+    data.static_comparisons,
+    "static_comparisons",
+    ["compare_artifacts", "compare_functions"],
+    "artifact or function comparison",
   );
-  const runtimeEvidence = data.runtime_comparisons.map((item, index) =>
-    parseRuntime(item, input, index),
+  const runtimeEvidence = parseComparisons(
+    data.runtime_comparisons,
+    "runtime_comparisons",
+    ["compare_process_captures"],
+    "process comparison",
   );
   assertUnique(
     staticEvidence.map(({ evidence }) => evidence.evidence_id),
-    input,
     ["static_comparisons"],
     "Static/runtime correlation rejects duplicate static comparison Evidence",
   );
   assertUnique(
     runtimeEvidence.map(({ evidence }) => evidence.evidence_id),
-    input,
     ["runtime_comparisons"],
     "Static/runtime correlation rejects duplicate runtime comparison Evidence",
   );
@@ -214,14 +223,14 @@ export const correlateStaticAndRuntime = (
   const runtimeById = byId(runtimeEvidence);
   const unreportedPaths = unreportedPathResolver(options.sourceEvidence);
   const correlations = data.mappings.map((mapping, index) =>
-    correlate(mapping, staticById, runtimeById, unreportedPaths, input, index),
+    correlate(mapping, staticById, runtimeById, unreportedPaths, index),
   );
   const duplicateMappingIndex = firstDuplicateIndex(
     correlations.map(({ correlation_id }) => correlation_id),
   );
   if (duplicateMappingIndex !== undefined)
-    throw callerInputError(
-      input,
+    throw invalidAnalysisInputValue(
+      OPERATION,
       ["mappings", duplicateMappingIndex],
       "Static/runtime correlation rejects duplicate mappings",
     );
@@ -269,28 +278,24 @@ const correlate = (
   staticById: ReadonlyMap<string, StaticComparison>,
   runtimeById: ReadonlyMap<string, RuntimeComparison>,
   unreportedPaths: UnreportedPathResolver,
-  input: unknown,
   mappingIndex: number,
 ): CorrelationItem => {
   const staticEvidence = required(
     staticById,
     mapping.static.comparison_evidence_id,
     "static comparison",
-    input,
     ["mappings", mappingIndex, "static", "comparison_evidence_id"],
   );
   const runtimeEvidence = required(
     runtimeById,
     mapping.runtime.comparison_evidence_id,
     "runtime comparison",
-    input,
     ["mappings", mappingIndex, "runtime", "comparison_evidence_id"],
   );
   const { limitations: selectedLimitations, ...selectedStatic } = selectStatic(
     staticEvidence,
     mapping.static.selector,
     unreportedPaths,
-    input,
     ["mappings", mappingIndex, "static", "selector"],
   );
   const process = runtimeEvidence.result;
@@ -337,15 +342,14 @@ const selectStatic = (
   comparison: StaticComparison,
   selector: z.infer<typeof staticSelectorSchema>,
   unreportedPaths: UnreportedPathResolver,
-  input: unknown,
   path: readonly (string | number)[],
 ): Pick<CorrelationItem["static"], "status" | "conclusion_kind"> & {
   readonly limitations: readonly string[];
 } => {
   if (selector.kind === "function") {
     if (comparison.operation !== "compare_functions")
-      throw callerInputError(
-        input,
+      throw invalidAnalysisInputValue(
+        OPERATION,
         path,
         "Function selector requires function comparison Evidence",
       );
@@ -354,7 +358,7 @@ const selectStatic = (
       ({ dimension }) => dimension === selector.dimension,
     );
     if (match === undefined)
-      throw evidenceIntegrityError("Function comparison dimension missing");
+      throw integrityError("Function comparison dimension missing");
     return {
       status: match.status,
       conclusion_kind: match.conclusion_kind,
@@ -362,8 +366,8 @@ const selectStatic = (
     };
   }
   if (comparison.operation !== "compare_artifacts")
-    throw callerInputError(
-      input,
+    throw invalidAnalysisInputValue(
+      OPERATION,
       path,
       "Artifact selector requires artifact comparison Evidence",
     );
@@ -372,14 +376,13 @@ const selectStatic = (
     ({ logical_path: path }) => path === selector.logical_path,
   );
   if (matches.length > 1)
-    throw callerInputError(input, path, INVALID_ARTIFACT_SELECTOR);
+    throw invalidAnalysisInputValue(OPERATION, path, INVALID_ARTIFACT_SELECTOR);
   const match = matches.at(0);
   if (match === undefined)
     return selectUnreportedArtifactPath(
       comparison,
       selector.logical_path,
       unreportedPaths,
-      input,
       path,
     );
   const status = match.classification;
@@ -407,7 +410,6 @@ const selectUnreportedArtifactPath = (
   comparison: ArtifactComparisonEvidence,
   logicalPath: string,
   unreportedPaths: UnreportedPathResolver,
-  input: unknown,
   path: readonly (string | number)[],
 ): Pick<CorrelationItem["static"], "status" | "conclusion_kind"> & {
   readonly limitations: readonly string[];
@@ -423,7 +425,7 @@ const selectUnreportedArtifactPath = (
     };
   const unreported = classify(logicalPath);
   if (unreported.status === "unobserved")
-    throw callerInputError(input, path, INVALID_ARTIFACT_SELECTOR);
+    throw invalidAnalysisInputValue(OPERATION, path, INVALID_ARTIFACT_SELECTOR);
   return unreported.status === "unchanged"
     ? {
         status: "unchanged",
@@ -471,52 +473,34 @@ const unreportedPathResolver = (
   };
 };
 
-const parseStatic = (
-  raw: unknown,
-  fullInput: unknown,
-  index: number,
-): StaticComparison => {
-  const parsed = readEvidence(raw);
-  if (!parsed.ok) throw parsed.error;
-  const evidence = parsed.value;
-  if (
-    evidence.operation !== "compare_artifacts" &&
-    evidence.operation !== "compare_functions"
-  )
-    throw callerInputError(
-      fullInput,
-      ["static_comparisons", index],
-      "Static/runtime correlation requires artifact or function comparison Evidence",
+const parseComparisons = <Operation extends ComparisonEvidenceOperation>(
+  inputs: readonly unknown[],
+  field: "static_comparisons" | "runtime_comparisons",
+  operations: readonly Operation[],
+  expected: string,
+): ParsedComparisonEvidence<Operation>[] =>
+  inputs.map((raw, index) => {
+    const parsed = readEvidence(raw);
+    if (!parsed.ok) throw parsed.error;
+    const evidence = parsed.value;
+    const operation = operations.find(
+      (candidate) => candidate === evidence.operation,
     );
-  assertComparisonIdentity(evidence);
-  const result = readComparisonResult(evidence, evidence.operation);
-  if (!result.ok) throw result.error;
-  return result.value;
-};
-
-const parseRuntime = (
-  raw: unknown,
-  fullInput: unknown,
-  index: number,
-): RuntimeComparison => {
-  const parsed = readEvidence(raw);
-  if (!parsed.ok) throw parsed.error;
-  const evidence = parsed.value;
-  if (evidence.operation !== "compare_process_captures")
-    throw callerInputError(
-      fullInput,
-      ["runtime_comparisons", index],
-      "Static/runtime correlation requires process comparison Evidence",
-    );
-  assertComparisonIdentity(evidence);
-  const result = readComparisonResult(evidence, evidence.operation);
-  if (!result.ok) throw result.error;
-  return result.value;
-};
+    if (operation === undefined)
+      throw invalidAnalysisInputValue(
+        OPERATION,
+        [field, index],
+        `Static/runtime correlation requires ${expected} Evidence`,
+      );
+    assertComparisonIdentity(evidence);
+    const result = readComparisonResult(evidence, operation);
+    if (!result.ok) throw result.error;
+    return result.value;
+  });
 
 const assertComparisonIdentity = (evidence: Evidence): void => {
   if (!hasComparisonEvidenceIdentity(evidence))
-    throw evidenceIntegrityError(
+    throw integrityError(
       "Comparison Evidence operation, predicate, provider, or citations disagree",
     );
   const expectedLinks = comparisonSourceEvidenceIds(evidence);
@@ -525,7 +509,7 @@ const assertComparisonIdentity = (evidence: Evidence): void => {
     expectedLinks.length !== actualLinks.length ||
     expectedLinks.some((id, index) => id !== actualLinks[index])
   )
-    throw evidenceIntegrityError(
+    throw integrityError(
       "Comparison Evidence closure disagrees with its source parameters",
     );
 };
@@ -556,13 +540,12 @@ const required = <Comparison>(
   values: ReadonlyMap<string, Comparison>,
   id: string,
   label: string,
-  input: unknown,
   path: readonly (string | number)[],
 ): Comparison => {
   const value = values.get(id);
   if (value === undefined)
-    throw callerInputError(
-      input,
+    throw invalidAnalysisInputValue(
+      OPERATION,
       path,
       `Mapping references absent ${label} Evidence`,
     );
@@ -576,26 +559,16 @@ const byId = <Comparison extends StaticComparison | RuntimeComparison>(
 
 const assertUnique = (
   values: readonly string[],
-  input: unknown,
   path: readonly (string | number)[],
   message: string,
 ): void => {
   const duplicateIndex = firstDuplicateIndex(values);
   if (duplicateIndex !== undefined)
-    throw callerInputError(input, [...path, duplicateIndex], message);
+    throw invalidAnalysisInputValue(
+      OPERATION,
+      [...path, duplicateIndex],
+      message,
+    );
 };
 
 const OPERATION = "correlate_static_and_runtime";
-
-const callerInputError = (
-  input: unknown,
-  path: readonly (string | number)[],
-  message: string,
-): AnalysisInputError =>
-  analysisInputErrorFromIssues(OPERATION, [], input, {
-    userMessage: message,
-    additionalIssues: [{ path, reason: "invalid_value", message }],
-  });
-
-const evidenceIntegrityError = (message: string): EvidenceIntegrityError =>
-  new EvidenceIntegrityError(message, { userMessage: message });

@@ -6,6 +6,8 @@ export interface BfltFixture {
   readonly data?: Uint8Array;
   readonly bssBytes?: number;
   readonly relocations?: readonly number[];
+  readonly relocationGap?: Uint8Array;
+  readonly trailingBytes?: Uint8Array;
   readonly flags?: number;
   readonly entry?: number;
   readonly buildDate?: number;
@@ -23,6 +25,8 @@ export const bfltFile = (fixture: BfltFixture = {}): Buffer => {
   const relocations = fixture.relocations ?? [];
   const dataStart = HEADER + text.length;
   const dataEnd = dataStart + data.length;
+  const gap = fixture.relocationGap ?? new Uint8Array();
+  const trailing = fixture.trailingBytes ?? new Uint8Array();
   const flags = fixture.flags ?? 0x01;
   const header = Buffer.alloc(HEADER);
   header.write("bFLT", 0, "latin1");
@@ -32,7 +36,7 @@ export const bfltFile = (fixture: BfltFixture = {}): Buffer => {
   header.writeUInt32BE(dataEnd, 16);
   header.writeUInt32BE(dataEnd + (fixture.bssBytes ?? 16), 20);
   header.writeUInt32BE(fixture.stackSize ?? 0x1000, 24);
-  header.writeUInt32BE(dataEnd, 28);
+  header.writeUInt32BE(dataEnd + gap.length, 28);
   header.writeUInt32BE(fixture.relocCount ?? relocations.length, 32);
   header.writeUInt32BE(flags, 36);
   header.writeUInt32BE(fixture.buildDate ?? 0, 40);
@@ -41,13 +45,13 @@ export const bfltFile = (fixture: BfltFixture = {}): Buffer => {
   if ((flags & 0x04) !== 0)
     return Buffer.concat([
       header,
-      gzipSync(Buffer.concat([text, data, table])),
+      gzipSync(Buffer.concat([text, data, gap, table, trailing])),
     ]);
   if ((flags & 0x08) !== 0)
     return Buffer.concat([
       header,
       text,
-      gzipSync(Buffer.concat([data, table])),
+      gzipSync(Buffer.concat([data, gap, table, trailing])),
     ]);
-  return Buffer.concat([header, text, data, table]);
+  return Buffer.concat([header, text, data, gap, table, trailing]);
 };

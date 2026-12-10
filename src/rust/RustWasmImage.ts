@@ -172,19 +172,10 @@ const isDependencyName = async (
   size: number,
   pause: ZstandardFramePause | undefined,
 ): Promise<boolean> => {
-  if (size <= WASM_NAME_CHUNK_BYTES) {
-    const bytes = await readRange(offset, size);
-    if (bytes.length !== size)
-      throw truncatedInput(
-        WASM_FORMAT,
-        "WebAssembly custom section name read ended early",
-        { offset, field: "custom section name" },
-      );
-    if (!isStrictUtf8(bytes)) throw invalidNameUtf8(offset);
-    return bytes.equals(DEPENDENCY_SECTION);
-  }
-  const decoder = strictUtf8Decoder("preserve");
-  for (let at = 0; at < size; at += WASM_NAME_CHUNK_BYTES) {
+  const decoder =
+    size > WASM_NAME_CHUNK_BYTES ? strictUtf8Decoder("preserve") : undefined;
+  let at = 0;
+  do {
     if (at > 0) await pause?.();
     const length = Math.min(WASM_NAME_CHUNK_BYTES, size - at);
     const bytes = await readRange(offset + at, length);
@@ -194,13 +185,18 @@ const isDependencyName = async (
         "WebAssembly custom section name read ended early",
         { offset: offset + at, field: "custom section name" },
       );
+    if (decoder === undefined) {
+      if (!isStrictUtf8(bytes)) throw invalidNameUtf8(offset);
+      return bytes.equals(DEPENDENCY_SECTION);
+    }
+    at += length;
     try {
-      decoder.decode(bytes, { stream: at + length < size });
+      decoder.decode(bytes, { stream: at < size });
     } catch (cause) {
       if (!(cause instanceof TypeError)) throw cause;
       throw invalidNameUtf8(offset);
     }
-  }
+  } while (at < size);
   return false;
 };
 

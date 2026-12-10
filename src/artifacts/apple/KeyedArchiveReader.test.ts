@@ -7,7 +7,10 @@ import { describe, expect, it } from "vitest";
 import { build, buildBinary, type PlistValue } from "plist";
 import { AnalysisTargetFailureError } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import { estimateBinaryPlistExpansion } from "../../domain/apple/propertyListDecodeBudget.js";
+import {
+  estimateBinaryPlistExpansion,
+  isPlistDecodeBudgetFailure,
+} from "../../domain/apple/propertyListDecodeBudget.js";
 import { scanBinaryPlistScalars } from "../../domain/apple/plistScalars.js";
 import {
   decodeKeyedArchiveBytes,
@@ -15,11 +18,16 @@ import {
 } from "./KeyedArchiveReader.js";
 import { PlistNestingLimitError } from "../../domain/apple/plistValue.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
-import { deeplyNestedXmlPlist } from "../../../tests/fixtures/keyedArchiveXmlNesting.js";
+import { XML_ELEMENT_DEPTH_LIMIT } from "../../domain/xmlDocument.js";
+import {
+  deepestDictionaryValue,
+  deeplyNestedXmlPlist,
+} from "../../../tests/fixtures/keyedArchiveXmlNesting.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { embedSubmillisecondDateInWideIntegerPayload } from "../../../tests/fixtures/binaryPlistScalarAlias.js";
 import {
-  binaryPlistObjectTable,
+  binaryPlistFromObjects,
+  binaryPlistUid,
   readBinaryPlistObjectOffset,
   readBinaryPlistObjectTableLayout,
   writeBinaryPlistObjectOffset,
@@ -295,7 +303,15 @@ describe("inert keyed archive decoding", () => {
         offset: 0,
         limit: 1,
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "ParseFailureError",
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "plist",
+        }),
+      }),
+    );
     expect(() =>
       decodeKeyedArchiveBytes(Buffer.from(build({ ...archive, $top: {} })), {
         offset: 0,
@@ -614,25 +630,11 @@ const dateScalar = (iso8601: string | null) => ({
 const oneUnknownDate = /\b1 date value.*could not represent.*timestamps/iu;
 const twoUnknownDates = /\b2 date value.*could not represent.*timestamps/iu;
 
-/** One binary-plist UID wider than an exact JavaScript integer. */
-const binaryPlistWithOversizedUid = (): Buffer => {
-  const width = 8;
-  let value = BigInt(Number.MAX_SAFE_INTEGER) + 1n;
-  const record = Buffer.alloc(width + 1);
-  record[0] = 0x80 | (width - 1);
-  for (let byte = width - 1; byte >= 0; byte -= 1) {
-    record[byte + 1] = Number(value & 0xffn);
-    value >>= 8n;
-  }
-  const offsetTable = 8 + record.length;
-  const bytes = Buffer.alloc(offsetTable + 1 + 32);
-  record.copy(bytes, 8);
-  return binaryPlistObjectTable(bytes, [8], offsetTable);
-};
-
 describe("binary keyed archive UID facts", () => {
   it("keeps the reader's binary-plist UID facts on the target failure", async () => {
-    const bytes = binaryPlistWithOversizedUid();
+    const bytes = binaryPlistFromObjects([
+      binaryPlistUid(8, BigInt(Number.MAX_SAFE_INTEGER) + 1n),
+    ]);
     const root = await createTestTempDirectory("rea-keyed-oversized-uid-");
     await writeFile(join(root, "archive.plist"), bytes);
     const rejected = await inspectBundleKeyedArchive({
@@ -1085,21 +1087,8 @@ describe("XML plist nesting preflight", () => {
     );
   };
 
-  /** Follow the single-member chain of a decoded object to its deepest value. */
-  const deepestValue = (value: unknown): unknown => {
-    let cursor = value;
-    while (
-      cursor !== null &&
-      typeof cursor === "object" &&
-      !Array.isArray(cursor) &&
-      "k" in cursor
-    ) {
-      cursor = (cursor as Record<string, unknown>).k;
-    }
-    return cursor;
-  };
-
-  it.each([129, 4000])(
+  // XML_ELEMENT_DEPTH_LIMIT - 2 leaves room for the plist envelope and the string.
+  it.each([129, XML_ELEMENT_DEPTH_LIMIT - 2])(
     "rejects %i-level XML nesting as the documented resource limit",
     (depth) => {
       // Recursive decoding exceeds the call stack before the projection limit
@@ -1114,6 +1103,28 @@ describe("XML plist nesting preflight", () => {
     },
   );
 
+  it("rejects XML past the syntax depth ceiling before the plist walk", () => {
+    let failure: unknown;
+    try {
+      decodeKeyedArchiveBytes(
+        Buffer.from(deeplyNestedXmlPlist(XML_ELEMENT_DEPTH_LIMIT)),
+        selection,
+      );
+    } catch (cause: unknown) {
+      failure = cause;
+    }
+    expect(failure).toMatchObject({
+      kind: "limit",
+      failure: {
+        format: "xml",
+        limit: {
+          name: "xml-element-depth",
+          maximum: XML_ELEMENT_DEPTH_LIMIT,
+        },
+      },
+    });
+  });
+
   it("decodes a valid XML keyed archive exactly at the nesting limit", () => {
     const graph = decodeKeyedArchiveBytes(deeplyNestedArchive(126), {
       root: "root",
@@ -1121,13 +1132,66 @@ describe("XML plist nesting preflight", () => {
       limit: 1,
     });
     expect(graph.objects).toHaveLength(1);
-    expect(deepestValue(graph.objects[0]?.value)).toBe("leaf");
+    expect(deepestDictionaryValue(graph.objects[0]?.value)).toBe("leaf");
   });
 
   it("rejects one nesting level past the limit before decoding", () => {
     expect(() =>
       decodeKeyedArchiveBytes(deeplyNestedArchive(127), selection),
     ).toThrow(new PlistNestingLimitError(128));
+  });
+});
+
+describe("XML plist decode budget", () => {
+  it("refuses an XML document whose decoded representation exceeds the budget", () => {
+    // `<e/>` is 4 bytes. With number projection the preflight charges 4
+    // bytes of text per source byte plus 1,536 bytes per element. 346_000
+    // elements pass the 512 MiB budget, eight times the 64 MiB input cap.
+    const xml = Buffer.from("<e/>".repeat(346_000));
+    let failure: unknown;
+    try {
+      decodeKeyedArchiveBytes(xml, { offset: 0, limit: 1 });
+    } catch (cause: unknown) {
+      failure = cause;
+    }
+    expect(isPlistDecodeBudgetFailure(failure)).toBe(true);
+    expect(failure).toMatchObject({
+      failure: {
+        format: "plist",
+        detail: expect.stringMatching(/keyed archive decode budget/u),
+        limit: {
+          name: "plist-decode-bytes",
+          maximum: 8 * 64 * 1024 * 1024,
+        },
+      },
+    });
+  });
+
+  it("decodes an OpenStep archive whose strings contain XML markup", () => {
+    const openStep = `{
+      $archiver = NSKeyedArchiver;
+      $version = 100000;
+      $objects = (
+        "$null",
+        {
+          $class = { CF$UID = 2; };
+          label = "<!DOCTYPE plist [<!ELEMENT plist ANY>]>";
+        },
+        {
+          $classes = ( "NSMutableDictionary", "NSDictionary", "NSObject" );
+          $classname = NSMutableDictionary;
+        }
+      );
+      $top = { root = { CF$UID = 1; }; };
+    }`;
+    const graph = decodeKeyedArchiveBytes(Buffer.from(openStep), {
+      offset: 0,
+      limit: 4,
+    });
+    expect(graph.archive_format).toBe("xml-plist");
+    expect(JSON.stringify(graph.objects)).toContain(
+      "<!DOCTYPE plist [<!ELEMENT plist ANY>]>",
+    );
   });
 });
 

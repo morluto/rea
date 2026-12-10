@@ -77,35 +77,61 @@ export const loadCliRuntime = async (
   global: CliGlobalArguments | undefined,
   environment: NodeJS.ProcessEnv,
   savedDefaults: ReadonlySet<string> | undefined,
+  options: { readonly finalizeJavaScriptAnalysis?: boolean } = {},
 ): Promise<CliRuntime> => {
   const ids = selectCliRegistrations(
     global,
     RECORDED_CLI_COMMAND_REGISTRATIONS,
   );
+  // Load the JavaScript worker owner only for invocations that can run its
+  // registrars; other commands keep their recorded module graph.
+  const javascriptAnalysis =
+    options.finalizeJavaScriptAnalysis === true &&
+    (ids === undefined ||
+      ids.includes("coreAnalysis") ||
+      ids.includes("javaScriptApplication"))
+      ? new (
+          await import("./cli/javascriptApplicationAnalysis.js")
+        ).CliJavaScriptAnalysisHost("invocation")
+      : undefined;
+  const { createCliResourceCloser, closeCliResources: closeProcessResources } =
+    await import("./cli/cliResources.js");
+  const retainInvocationOwner = (close: () => Promise<void>) =>
+    createCliResourceCloser(
+      close,
+      ...(javascriptAnalysis === undefined
+        ? []
+        : [() => javascriptAnalysis.close()]),
+    );
   if (ids === undefined) {
     const { createCli, closeCliResources } = await import("./cli.js");
     return {
       createCli: (resultOutput) =>
-        createCli(environment, resultOutput, undefined, savedDefaults),
-      closeCliResources,
+        createCli(
+          environment,
+          resultOutput,
+          undefined,
+          savedDefaults,
+          javascriptAnalysis,
+        ),
+      closeCliResources: retainInvocationOwner(closeCliResources),
     };
   }
   const selected = ids.map((id) => CLI_COMMAND_REGISTRATIONS[id]);
-  const [modules, { createCliShell }, { closeCliResources }, analysis] =
-    await Promise.all([
-      Promise.all(selected.map((registration) => registration.load())),
-      import("./cli/cliShell.js"),
-      import("./cli/cliResources.js"),
-      selected.some((registration) => registration.analysis)
-        ? import("./composition/directAnalysis.js")
-        : undefined,
-    ]);
+  const [modules, { createCliShell }, analysis] = await Promise.all([
+    Promise.all(selected.map((registration) => registration.load())),
+    import("./cli/cliShell.js"),
+    selected.some((registration) => registration.analysis)
+      ? import("./composition/directAnalysis.js")
+      : undefined,
+  ]);
   return {
     createCli: (resultOutput) =>
       createCliShell({
         selectedEnvironment: environment,
         savedDefaults,
         resultOutput,
+        javascriptAnalysis,
         registrations: selected.map((registration, index) => ({
           registration,
           module: modules[index],
@@ -114,6 +140,6 @@ export const loadCliRuntime = async (
           ? {}
           : { createAnalysis: analysis.createDirectAnalysis }),
       }),
-    closeCliResources,
+    closeCliResources: retainInvocationOwner(closeProcessResources),
   };
 };

@@ -1,4 +1,6 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { observedFileInventoryEvidence } from "../../tests/fixtures/artifactComparisonInventory.js";
+import { buffer } from "node:stream/consumers";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
@@ -9,15 +11,15 @@ import {
   dfuseFile,
   type DfuSeFixture,
 } from "../domain/firmware/dfuse.fixture.js";
-import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { compareArtifacts } from "../domain/artifactComparison.js";
 import { artifactInventoryResultSchema } from "../domain/artifactGraph.js";
-import { createEvidence } from "../domain/evidence.js";
 import {
   createTestTempDirectory,
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
+
+import { DfuSeArtifactReader } from "./DfuSeArtifactReader.js";
 
 const FIRMWARE: DfuSeFixture = {
   targets: [
@@ -105,6 +107,30 @@ it("inventories one region per element with its file range and target facts", as
       },
     ],
   ]);
+});
+
+it("rejects a decoded member whose source changes after opening", async () => {
+  const path = await writeImage("changing.dfu", dfuseFile(FIRMWARE));
+  const reader = new DfuSeArtifactReader(path);
+  try {
+    const entries = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    const entry = entries[0]!;
+    expect(
+      (await buffer(await reader.open(entry))).equals(
+        Buffer.from([1, 2, 3, 4]),
+      ),
+    ).toBe(true);
+
+    const stream = await reader.open(entry);
+    await appendFile(path, Buffer.from([0]));
+    await expect(buffer(stream)).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "container-identity",
+    });
+  } finally {
+    await reader.close();
+  }
 });
 
 it("extracts elements and carries a root contradiction into the extraction", async () => {
@@ -211,21 +237,7 @@ it("compares an element's target memory, not only its bytes and path", async () 
         ),
       ),
     );
-    return createEvidence(
-      {
-        path: "firmware.dfu",
-        sha256: inventory.manifest.root_sha256,
-        format: "dfuse",
-      },
-      ARTIFACT_COMPARISON_EXAMPLE.left.provider,
-      {
-        operation: "inventory_artifact",
-        parameters: {},
-        result: inventory,
-        confidence: "observed",
-        authority: "shipped-artifact",
-      },
-    );
+    return observedFileInventoryEvidence(inventory, "firmware.dfu", "dfuse");
   };
   const left = await evidence(0, "Internal Flash");
   const path = "target-0/element-0-0x08000000-0x08000003.bin";

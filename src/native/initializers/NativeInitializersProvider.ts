@@ -1,8 +1,8 @@
+import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import {
   closeArtifactResources,
   projectStableArtifactFailure,
   ArtifactReaderFailure,
-  readStableArtifact,
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
   type StableArtifactSnapshot,
@@ -27,7 +27,6 @@ import {
   type NativeInitializers,
   type NativeInitializerSlice,
 } from "../../domain/native/nativeInitializers.js";
-import { err, ok } from "../../domain/result.js";
 import { NATIVE_INITIALIZERS_PROVIDER } from "../../domain/investigationProviders.js";
 import { hasMachoMagic } from "../../domain/apple/machoContainer.js";
 import { requireSelectedNativeImage } from "../../domain/apple/machoSliceSelection.js";
@@ -49,37 +48,24 @@ export class NativeInitializersProvider implements NativeInitializersPort {
     );
   }
 
-  async inspect(
-    input: InspectNativeInitializersInput,
-    options?: ExecutionOptions,
-  ) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      return await this.#resources.run(async () => {
-        snapshot = await readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        );
+  inspect(input: InspectNativeInitializersInput, options?: ExecutionOptions) {
+    return inspectScopedBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      async (bytes, artifact) => {
         assertArtifactReadActive(options?.signal);
         const report = await readNativeInitializers(
-          snapshot.bytes,
-          {
-            path: input.path,
-            sha256: snapshot.sha256,
-            bytes: snapshot.bytes.length,
-          },
+          bytes,
+          artifact,
           input,
           options?.signal,
         );
         assertArtifactReadActive(options?.signal);
-        return ok(report);
-      });
-    } catch (cause) {
-      return err(nativeInitializersFailure(cause, input, snapshot));
-    }
+        return report;
+      },
+      nativeInitializersFailure,
+    );
   }
 }
 
@@ -132,8 +118,8 @@ const inspectSelected = async (
   }
   if (!hasMachoMagic(container) && !hasMachoMagic(selected.bytes))
     throw new BinaryFormatFailure(
-      "malformed",
-      "Selected file is not an ELF or Mach-O image",
+      "unrecognized",
+      "The file is not an ELF or Mach-O image",
     );
   const selection = selected.selection;
   const slice: NativeInitializerSlice | null =

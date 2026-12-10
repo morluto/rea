@@ -1,3 +1,4 @@
+import { normalizedResult } from "../../support/cli/cliResult.js";
 import { afterEach, describe, expect } from "vitest";
 import { z } from "zod";
 
@@ -6,6 +7,7 @@ import { join } from "node:path";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { DEFAULT_BROWSER_SCENARIO_CAPTURE_LIMITS } from "../../../src/domain/browserScenarioCaptureLimits.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { BROWSER_STORAGE_FINGERPRINT_VERSION } from "../../../src/domain/browserScenarioCaptureValues.js";
 import { browserScenarioDiffSchema } from "../../../src/domain/browserScenarioDiffValues.js";
 import {
@@ -843,12 +845,6 @@ const screenshotArtifact = (value: unknown): Record<string, unknown> => {
   return value.normalized_result.artifact;
 };
 
-const normalizedResult = (value: unknown): Record<string, unknown> => {
-  if (!isRecord(value) || !isRecord(value.normalized_result))
-    throw new TypeError("Missing CLI normalized result");
-  return value.normalized_result;
-};
-
 const redirectCapture = (
   inspection: Record<string, unknown>,
   origin: string,
@@ -1150,6 +1146,3 @@ const scenarioCaptureWithConsole = (
     },
   };
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);

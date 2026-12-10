@@ -42,6 +42,9 @@ const plan = (files: readonly string[], sources: Record<string, string>) =>
     },
   });
 
+const expectFullPlan = (result: ReturnType<typeof plan>, reason: string) =>
+  expect(result).toMatchObject({ mode: "full", reason });
+
 const selectedFiles = (result: ReturnType<typeof plan>) =>
   (result.mode === "selected" ? result.files : []).toSorted();
 
@@ -182,10 +185,10 @@ it("lets checker-only inputs and prose select nothing by themselves", () => {
     selectedFiles(plan([".github/ISSUE_TEMPLATE/bug_report.yml"], sources)),
   ).toEqual(["tests/boundary/filesystem/issueTemplate.test.ts"]);
   // Authored code under docs/ stays untraced so it falls back to the full suite.
-  expect(plan(["docs/.vitepress/config.ts"], sources)).toMatchObject({
-    mode: "full",
-    reason: "Input is not traced to tests: docs/.vitepress/config.ts",
-  });
+  expectFullPlan(
+    plan(["docs/.vitepress/config.ts"], sources),
+    "Input is not traced to tests: docs/.vitepress/config.ts",
+  );
   expect(plan(["scripts/verify/baselines/x.json"], sources)).toMatchObject({
     mode: "full",
   });
@@ -200,10 +203,15 @@ it("selects tests under shared-boundary directories and declared fixture owners,
   expect(
     selectedFiles(plan(["src/process/OwnedCommand.test.ts"], sources)),
   ).toEqual(["src/process/OwnedCommand.test.ts"]);
-  expect(plan(["src/process/OwnedCommand.ts"], sources)).toMatchObject({
-    mode: "full",
-    reason: "Shared boundary: src/process/OwnedCommand.ts",
-  });
+  expectFullPlan(
+    plan(["src/process/OwnedCommand.ts"], sources),
+    "Shared boundary: src/process/OwnedCommand.ts",
+  );
+  // Boundary tests pin refusal codes without importing their classifier.
+  expectFullPlan(
+    plan(["src/domain/analysisErrorClassification.ts"], sources),
+    "Error classification: src/domain/analysisErrorClassification.ts",
+  );
   expect(
     selectedFiles(
       plan(["tests/fixtures/cli-parity/error-unknown-command.txt"], sources),
@@ -218,15 +226,12 @@ it("selects tests under shared-boundary directories and declared fixture owners,
     ),
   ).toEqual(["tests/boundary/cli/cliContractSchemaParity.test.ts"]);
   // If an explicit fixture owner is missing or renamed, selection fails closed.
-  expect(
+  expectFullPlan(
     plan(["tests/fixtures/cli-parity/error-unknown-command.txt"], {
       "src/process/OwnedCommand.test.ts": "",
     }),
-  ).toMatchObject({
-    mode: "full",
-    reason:
-      "Missing test owner tests/boundary/cli/cliParityGoldens.test.ts for tests/fixtures/cli-parity/error-unknown-command.txt",
-  });
+    "Missing test owner tests/boundary/cli/cliParityGoldens.test.ts for tests/fixtures/cli-parity/error-unknown-command.txt",
+  );
 });
 
 it("selects adapter and packaging tests for every owned bridge group and fails closed otherwise", () => {
@@ -387,46 +392,37 @@ it("selects adapter and packaging tests for every owned bridge group and fails c
       Object.entries(sources).filter(([path]) => path !== target),
     );
   // Missing a declared packaging owner fails closed to the full suite.
-  expect(
+  expectFullPlan(
     plan(
       ["bridge/ghidra/ReaGhidraBridge.java"],
       omit("tests/boundary/process/packedBridgeVerification.test.ts"),
     ),
-  ).toMatchObject({
-    mode: "full",
-    reason:
-      "Missing test owner tests/boundary/process/packedBridgeVerification.test.ts for bridge/ghidra/ReaGhidraBridge.java",
-  });
+    "Missing test owner tests/boundary/process/packedBridgeVerification.test.ts for bridge/ghidra/ReaGhidraBridge.java",
+  );
   // Missing a declared non-packaging owner also fails closed to the full suite.
-  expect(
+  expectFullPlan(
     plan(
       ["bridge/process/ProcessRunTokenReader.swift"],
       omit("tests/boundary/process/darwinProcessRunTokenReader.test.ts"),
     ),
-  ).toMatchObject({
-    mode: "full",
-    reason:
-      "Missing test owner tests/boundary/process/darwinProcessRunTokenReader.test.ts for bridge/process/ProcessRunTokenReader.swift",
-  });
-  expect(
+    "Missing test owner tests/boundary/process/darwinProcessRunTokenReader.test.ts for bridge/process/ProcessRunTokenReader.swift",
+  );
+  expectFullPlan(
     plan(
       ["bridge/cutter/rea_bridge.py"],
       omit("tests/boundary/providers/CutterBridgeClient.test.ts"),
     ),
-  ).toMatchObject({
-    mode: "full",
-    reason:
-      "Missing test owner tests/boundary/providers/CutterBridgeClient.test.ts for bridge/cutter/rea_bridge.py",
-  });
+    "Missing test owner tests/boundary/providers/CutterBridgeClient.test.ts for bridge/cutter/rea_bridge.py",
+  );
   // Unowned or non-code bridge inputs remain untraced and fail closed.
-  expect(plan(["bridge/ghidra/notes.txt"], sources)).toMatchObject({
-    mode: "full",
-    reason: "Input is not traced to tests: bridge/ghidra/notes.txt",
-  });
-  expect(plan(["bridge/unknown/helper.py"], sources)).toMatchObject({
-    mode: "full",
-    reason: "Input is not traced to tests: bridge/unknown/helper.py",
-  });
+  expectFullPlan(
+    plan(["bridge/ghidra/notes.txt"], sources),
+    "Input is not traced to tests: bridge/ghidra/notes.txt",
+  );
+  expectFullPlan(
+    plan(["bridge/unknown/helper.py"], sources),
+    "Input is not traced to tests: bridge/unknown/helper.py",
+  );
 });
 
 it("includes the declared integration test for managed pointer row changes", () => {
@@ -441,10 +437,10 @@ it("includes the declared integration test for managed pointer row changes", () 
     direct,
     owner,
   ]);
-  expect(plan([changed], sources)).toMatchObject({
-    mode: "full",
-    reason: `Missing test owner ${owner} for ${changed}`,
-  });
+  expectFullPlan(
+    plan([changed], sources),
+    `Missing test owner ${owner} for ${changed}`,
+  );
 });
 
 it("traces shared script modules to their tests and falls back for other consumers", () => {
@@ -484,47 +480,38 @@ it("traces shared script modules to their tests and falls back for other consume
     "tests/boundary/providers/dotnet/conformance.test.ts",
     "tests/boundary/providers/dotnet/pe.test.ts",
   ]);
-  expect(
+  expectFullPlan(
     plan(["scripts/fixtures/managed/pe.mjs"], {
       ...fixtureSources,
       "package.json":
         '{"scripts":{"fixtures:pe":"node scripts/fixtures/managed/pe.mjs"}}',
     }),
-  ).toMatchObject({
-    mode: "full",
-    reason:
-      "Script consumer is not traced: package.json uses scripts/fixtures/managed/pe.mjs",
-  });
+    "Script consumer is not traced: package.json uses scripts/fixtures/managed/pe.mjs",
+  );
   // A build script, configuration or package script that loads it is untraced.
-  expect(
+  expectFullPlan(
     plan(["scripts/lib/shared.mjs"], {
       ...sources,
       "scripts/build.mjs": 'import { x } from "./lib/wrapper.mjs";',
     }),
-  ).toMatchObject({
-    mode: "full",
-    reason:
-      "Script consumer is not traced: scripts/build.mjs uses scripts/lib/wrapper.mjs",
-  });
-  expect(
+    "Script consumer is not traced: scripts/build.mjs uses scripts/lib/wrapper.mjs",
+  );
+  expectFullPlan(
     plan(["scripts/lib/shared.mjs"], {
       ...sources,
       "package.json": '{"scripts":{"x":"node scripts/lib/shared.mjs"}}',
     }),
-  ).toMatchObject({
-    mode: "full",
-    reason:
-      "Script consumer is not traced: package.json uses scripts/lib/shared.mjs",
-  });
+    "Script consumer is not traced: package.json uses scripts/lib/shared.mjs",
+  );
   // A module no test reaches runs everything, even beside a selected change.
   for (const files of [
     ["scripts/lib/unused.mjs"],
     ["scripts/lib/unused.mjs", "tests/boundary/filesystem/other.test.ts"],
   ])
-    expect(plan(files, sources)).toMatchObject({
-      mode: "full",
-      reason: "No test reaches shared script module: scripts/lib/unused.mjs",
-    });
+    expectFullPlan(
+      plan(files, sources),
+      "No test reaches shared script module: scripts/lib/unused.mjs",
+    );
   // Verifier source loads are module edges, and a test that starts a reached
   // verifier by path is selected without importing it.
   const loaded = {
@@ -580,30 +567,25 @@ it("traces shared script modules to their tests and falls back for other consume
       }),
     ),
   ).toEqual(["tests/boundary/mcp/card.test.ts"]);
-  expect(
+  expectFullPlan(
     plan(["tests/fixtures/unreferenced.bin"], {
       "tests/fixtures/unreferenced.bin": "raw",
       "tests/boundary/mcp/unrelated.test.ts": 'import "../../../src/a.js";',
     }),
-  ).toMatchObject({
-    mode: "full",
-    reason: "Input is not traced to tests: tests/fixtures/unreferenced.bin",
-  });
-  expect(
+    "Input is not traced to tests: tests/fixtures/unreferenced.bin",
+  );
+  expectFullPlan(
     plan(["scripts/lib/shared.mjs"], {
       ...sources,
       "scripts/ci/scopes.mjs": 'import "../lib/shared.mjs";',
     }),
-  ).toMatchObject({
-    mode: "full",
-    reason:
-      "Script consumer is not traced: scripts/ci/scopes.mjs uses scripts/lib/shared.mjs",
-  });
+    "Script consumer is not traced: scripts/ci/scopes.mjs uses scripts/lib/shared.mjs",
+  );
   // Other scripts remain untraced inputs.
-  expect(plan(["scripts/build.mjs"], sources)).toMatchObject({
-    mode: "full",
-    reason: "Input is not traced to tests: scripts/build.mjs",
-  });
+  expectFullPlan(
+    plan(["scripts/build.mjs"], sources),
+    "Input is not traced to tests: scripts/build.mjs",
+  );
 });
 
 it("requires the complete fixture path on direct and transitive consumer edges", () => {
@@ -618,10 +600,10 @@ it("requires the complete fixture path on direct and transitive consumer edges",
     [helper]: reference(`${fixture} (v2).json`),
     [indirect]: 'import "../../fixtures/loadCard.js";',
   };
-  expect(plan([fixture], sources)).toMatchObject({
-    mode: "full",
-    reason: `Input is not traced to tests: ${fixture}`,
-  });
+  expectFullPlan(
+    plan([fixture], sources),
+    `Input is not traced to tests: ${fixture}`,
+  );
   for (const consumer of [direct, helper]) {
     expect(
       selectedFiles(

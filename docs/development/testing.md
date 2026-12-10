@@ -126,6 +126,10 @@ API dependency, and independent fixture compiler oracles keep their existing
 TypeScript versions.
 
 `npm run build:cached` compiles the CLI/MCP runtime and its packaged skill.
+On FreeBSD and other hosts without a Turborepo binary, `npm run build:direct`
+runs the same `metadata:check`, `compile`, and `artifacts:skills` stages
+directly without Turborepo; see
+[FreeBSD and other non-Turborepo source checkouts](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#freebsd-and-other-non-turborepo-source-checkouts).
 The build also records `dist/mcp-catalog.json` from the canonical SDK
 registrations, including each tool's compact output advertisement, and binds
 it to the runtime with its SHA-256 digest. Target-free stdio MCP startup with
@@ -335,9 +339,15 @@ points as `u` does; Python's `$` also matches before a final newline, which
 only widens. A client compiling without `u` may still reject one astral
 character where a wildcard, shorthand or negated class must match it (for
 example `^[\S]$`); `PortablePatternProjection` documents this accepted
-limitation. Keep canonical rejection checks separate from the
-intentionally reduced compact advertisement, and probe actual client renderers
-when changing schema representations.
+limitation. Canonical rejection checks stay on the canonical parser, but
+parity between the advertisement and runtime is asserted against the served
+`tools/list` (`tests/fixtures/servedToolCatalog.ts`), never a contract
+registered on a bare SDK server. `servedSchemaParity.test.ts` derives a
+violating value for every constrained field of every contract example, plus a
+seeded property over generated strings, and requires the served schema to
+reject it or the served description to name the rule. Its known gaps are listed
+by root cause, and an entry that stops matching fails the test. Probe actual
+client renderers when changing schema representations.
 
 The grammar rules are not evidence that an engine accepts a pattern.
 `npm run verify:advertised-schemas` lists tools from the built package's stdio
@@ -356,8 +366,10 @@ environment with `pip install --require-hashes -r` and set
 as not verified rather than passed; `REA_REQUIRE_SCHEMA_ENGINES=1` turns it
 into a failure. CI's build job sets it after uploading the build, using the
 runner's Go and a virtual environment cached by the requirements file's
-digest, so every code change runs every engine. The pre-push hook does not
-run the check, because it needs a current build. `--package-root=DIR` lists
+digest, so every code change runs every engine. The pre-push hook runs the
+check, after a cached build, when the branch changes non-test files under
+`src/`, and refuses the push while the regenerated summaries are uncommitted.
+`--package-root=DIR` lists
 an installed package instead of the checkout's build; the release guide uses
 it to [check the qualified archive](releasing.md#check-the-packed-catalog-with-client-engines).
 
@@ -404,6 +416,14 @@ instrumentation.
 Vitest worker limits do not bound subprocesses launched within a test. Bound
 those batches separately so repeated CLI validation cannot oversubscribe the
 runner. Preserve simultaneous launches where concurrency is itself under test.
+
+On macOS, the first launch of a newly written executable waits for a host-wide
+check that handles one file at a time (about 150 ms each; 50 fresh stubs
+launched together took 9 s). A stub written per test therefore waits behind
+every other test's stubs, inside whichever production deadline first runs it.
+Write per-test shell stubs with `writeShellStub` from
+`tests/fixtures/shellStub.ts`: each one is a hard link to a dispatcher the test
+process has already launched, so no stub pays that wait.
 
 Coordinate expensive checks across agents sharing a host. If a test unexpectedly
 consumes heavy CPU, stop its owned process family, retain its log and revision,
@@ -630,6 +650,9 @@ matching real-provider lane.
 | Client configuration or schema conversion | [Native client lane](client-verification.md)                  | Distinguish loopback models from live services               |
 | Agent investigation quality               | [Agent evaluation](#agent-evaluation-and-conformance-records) | Review transcript and scenario-specific evidence             |
 
+For a new ChatGPT Work build or a desktop-only report, use the
+[manual desktop check](client-verification.md#check-a-desktop-release).
+
 ### Provider-backed workflow verification
 
 For a new or changed provider-backed tool, select tests from the analyst's
@@ -774,7 +797,10 @@ an external oracle; comparing two paths through the same replacement algorithm
 does not preserve the old oracle. A negative probe inside a conditional or loop
 must assert that it ran. Check that the facts compared actually exist: `every`
 on an empty list, optional chaining, or comparing two missing values can pass
-without exercising the behavior. For a suspicious assertion, use an isolated
+without exercising the behavior. Call an MCP tool that the test uses as setup,
+such as `open_binary`, through `callOk` from `tests/support/mcp/toolResult.ts`:
+a refusal such as "nothing is open" also satisfies a later expected error,
+empty list, or null result. For a suspicious assertion, use an isolated
 controlled change that removes or alters the relevant fact; confirm the test
 fails at the intended assertion, then restore the change and rerun it.
 
@@ -974,7 +1000,11 @@ To assert that a POSIX process or process group has stopped, use
 `processHasStopped` or `processGroupHasStopped` from
 `tests/support/process/observePosixProcess.ts`, not signal 0. Signal 0 still
 reaches a zombie, and an orphan stays one wherever PID 1 does not reap it, as in
-a container started without an init process.
+a container started without an init process. For the opposite claim, that a
+process REA must not signal is still running, use `expectProcessRunning` from
+the same module. Assert a removed path with `expectRemoved` from
+`tests/support/expectRemoved.ts`, which fails when no path was recorded;
+`access(list[0] ?? "")` passes then, because an empty path is also ENOENT.
 
 | Scenario                                                                                | Assertion and control                                                                                                                                                                                                                                                                     |
 | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1260,19 +1290,24 @@ Required CI retains fresh reverse-tools coverage and preflights both canonical
 Stryker configurations with `--dryRunOnly`. These preflights resolve the owned
 targets, instrument the source, and execute the real initial tests. Invalid
 configuration, target resolution, and initial test failures still fail the job.
+Before the dry runs, the mutation project guard checks that each suite’s resolved
+targets are root files in its configured TypeScript project.
 Preflights execute no mutants and produce no mutation-outcome report. Both fast
 feedback and full qualification, including exact-revision release qualification,
 require coverage and both preflights. A failed, canceled, skipped or missing
 selected quality job still fails the required gate.
 
 The separate **Mutation sweep** workflow runs both complete configurations daily
-and on manual dispatch, in two isolated jobs. It is a maintenance check outside
-the PR and release publication gates. `ci:full` requests full regression,
+and on manual dispatch. Each isolated job has a 90-minute budget and passes
+`--concurrency 4` for its 4-vCPU runner; Stryker divides concurrency between
+TypeScript checkers and test runners, so the configurations' default of 2,
+kept for shared local machines, runs one test runner. The sweep runs
+outside the PR and release publication gates. `ci:full` requests full regression,
 coverage and provider qualification; it does not request a complete mutation
-sweep. Use the Mutation sweep workflow to request that result. Targets,
-checkers, concurrency, deadlines and the existing non-blocking mutation-score
-threshold are unchanged. `npm run test:mutation:reverse-tools` also retains both
-complete passes for local callers.
+sweep. Use the Mutation sweep workflow to request that result. Both jobs use the
+canonical configurations, including their per-mutant timeouts and non-blocking
+mutation-score thresholds. `npm run test:mutation:reverse-tools` runs both
+complete passes locally.
 
 The two passes write separate JSON and HTML reports under `reports/mutation/`:
 `reverse-tools` and `reverse-tools-semantics`. Required CI retains focused
@@ -1319,9 +1354,10 @@ for another. Workflow syntax and expression validation runs inside the required
 static-check job when workflow changes select it, avoiding a separate runner.
 Native, provider, fixture, SQLite compatibility, and website lanes wait for
 the fast static checks (typecheck, built lint, and format) to succeed before
-allocating their runners. Knip, duplication, architecture guards, test
-discovery, and the Python producer run in the separate full-tier deep static
-job and do not gate provider admission. On the fast tier, changes to Python
+allocating their runners. Knip runs in the build job on every code change,
+after the build produces the workers that package imports name. Duplication,
+architecture guards, test discovery, and the Python producer run in the
+separate full-tier deep static job and do not gate provider admission. On the fast tier, changes to Python
 bridges, analysis-efficiency inputs, or the Python test runner select a separate
 required Python job. That job installs locked dependencies and prepares the
 compiled runtime before the suite, because analysis-efficiency checks import
@@ -1506,6 +1542,9 @@ The PR falls back to the complete fast suite when it cannot decide:
 - a shared production boundary (`src/process/`, `src/filesystem/`,
   `src/contracts/tool*`, `src/server/createServer*`, `src/cli.ts`,
   `scripts/ci/`) changed;
+- the error classification (`src/domain/analysisError*`) changed. Boundary
+  tests pin the code, category and retry class a refusal reports without
+  importing it;
 - any other changed input is not traced, such as workflows, package metadata,
   build and test-runner scripts, untraced `scripts/lib/` consumers, or unmapped
   fixtures and data;

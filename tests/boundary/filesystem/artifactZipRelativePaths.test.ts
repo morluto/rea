@@ -23,14 +23,17 @@ it("retains distinct occurrences when ZIP paths normalize to the same child", as
   expect(
     new Set(occurrences.map(({ occurrence_id }) => occurrence_id)).size,
   ).toBe(2);
-  // source_path keeps the recorded name; one reader-level note counts them.
-  expect(occurrences).toContainEqual(
-    expect.objectContaining({
-      logical_path: "data.txt",
-      source_path: "./data.txt",
-      limitations: [],
-    }),
-  );
+  // source_path keeps a normalized name; one reader-level note counts them.
+  expect(
+    occurrences.map(({ source_path, limitations }) => ({
+      source_path,
+      limitations,
+    })),
+  ).toEqual([
+    { source_path: "./data.txt", limitations: [] },
+    // A name already equal to its logical path records no source_path.
+    { source_path: undefined, limitations: [] },
+  ]);
   expect(inventory.limitations).toContain(
     "1 ZIP member name(s) have a leading current-directory prefix (./) omitted from their logical paths; each occurrence's source_path keeps the recorded name.",
   );

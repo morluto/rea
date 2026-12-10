@@ -166,6 +166,9 @@ it("counts nested architecture and build profile list items under the relationsh
     ),
   ).toBe(7);
 
+  expect(countDebianRelationshipItems("aa (>= 1 | bb")).toBe(2);
+  expect(countDebianRelationshipItems("aa [amd64 | bb", 2)).toBe(3);
+
   const oversizedArchs = `aa [${Array(MAX_DEB_RELATIONSHIP_ALTERNATIVES).fill("a").join(" ")}]`;
   expect(
     countDebianRelationshipItems(
