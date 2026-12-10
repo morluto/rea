@@ -83,7 +83,6 @@ export const objcProtocolSchema = z.strictObject({
   properties: z.array(objcPropertySchema).default([]),
 });
 
-/** Objective-C class metadata. */
 /**
  * Whether a record read from an image's own class or protocol list is an
  * established member: a slot resolves to it in this image. A record read
@@ -94,6 +93,7 @@ export const objcProtocolSchema = z.strictObject({
 export const objcListMembershipSchema = z.enum(["established", "unresolved"]);
 export type ObjcListMembership = z.infer<typeof objcListMembershipSchema>;
 
+/** Objective-C class metadata. */
 export const objcClassSchema = z.strictObject({
   name: z.string().min(1),
   super_class: z.string().nullable(),
