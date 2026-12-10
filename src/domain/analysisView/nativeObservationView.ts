@@ -174,8 +174,8 @@ const contextRows = (
     return {
       facet,
       view: { ...view, facet },
-      total,
       items: { type: facet, rows },
+      coverage: pageViewCoverage(view.offset, rows.length, total),
     };
   };
   switch (view.facet) {
@@ -207,8 +207,8 @@ const contextRows = (
         ? {
             facet: view.facet,
             view: { ...view, facet: view.facet },
-            total: null,
             items: { type: view.facet, rows: null },
+            coverage: null,
           }
         : page(view.facet, limitations, textRow);
     }
@@ -260,14 +260,13 @@ export const projectNativeObservationView = (
     ],
   };
   if (view.kind === "native-context") {
-    const selected = contextRows(context.value, view);
+    const page = contextRows(context.value, view);
     const shared = {
       ...common,
       kind: "native-context" as const,
       parent_operation: source.value.operation,
     };
-    if (selected.total === null) {
-      const { total: _total, ...page } = selected;
+    if (page.coverage === null)
       return ok({
         ...shared,
         ...page,
@@ -276,13 +275,7 @@ export const projectNativeObservationView = (
           "Result limitations are not applicable to this primitive observation; null does not report an examined empty list.",
         ],
       });
-    }
-    const { total, ...page } = selected;
-    return ok({
-      ...shared,
-      ...page,
-      coverage: pageViewCoverage(view.offset, page.items.rows.length, total),
-    });
+    return ok({ ...shared, ...page });
   }
   const selection = view.kind === "summary" ? { offset: 0, limit: 64 } : view;
   const page = observationRows(source.value, selection);
