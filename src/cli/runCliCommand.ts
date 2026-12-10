@@ -180,6 +180,7 @@ export const runCliCommand = async (
               entry.definition.run({
                 ...parsed.value,
                 structuredOutput: structuredOutputRequested(controls),
+                stdoutIsTerminal,
               }),
           );
           const value = projectCliCommandOutput(rawValue, projection);
