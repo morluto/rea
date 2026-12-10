@@ -648,7 +648,6 @@ export const clineSettingsDirectory =
       "settings",
     );
   };
-export const clineVscodeSettingsDirectory = clineSettingsDirectory("Code");
 
 /** Flathub's Zed (`dev.zed.Zed`) gets this XDG_CONFIG_HOME inside its sandbox. */
 const ZED_FLATPAK_CONFIG = [".var", "app", "dev.zed.Zed", "config"] as const;

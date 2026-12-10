@@ -54,7 +54,6 @@ import {
   geminiSettings,
   devinDirectory,
   clineSettingsDirectory,
-  clineVscodeSettingsDirectory,
   zedLocation,
   mcporterLocation,
   MCPORTER_URL_FIELDS,
@@ -1262,21 +1261,10 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     sharedRegistration: true,
     format: "json",
   }),
-  defineClient({
-    name: "cline_vscode",
-    deadlines: CLINE_DEADLINES,
+  {
+    ...clineEditorClient("cline_vscode", "Cline VS Code extension", "Code"),
     mcpAdd: { aliases: ["cline-vscode"] },
-    registrationConnection: { kind: "cline" },
-    displayName: "Cline VS Code extension",
-    configPath: (context: ClientPathContext) =>
-      joinClientPath(
-        clineVscodeSettingsDirectory(context),
-        context.platform,
-        "cline_mcp_settings.json",
-      ),
-    markerPath: clineVscodeSettingsDirectory,
-    format: "json",
-  }),
+  },
   clineEditorClient(
     "cline_vscode_insiders",
     "Cline in VS Code Insiders",
