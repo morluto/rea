@@ -217,6 +217,36 @@ describe("Fortran marker matching", () => {
       ]);
   });
 
+  it("keeps no version a scan may have cut off inside an unterminated run", () => {
+    // A scan stopping inside each producer's version leaves a shorter number
+    // that still matches; only a version followed by text already read stands.
+    for (const value of [
+      "GNU Fortran2008 15.2",
+      "Intel(R) Fortran Intel(R) 64 Compiler Classic for applications running on Intel(R) 64, Version 2021.10",
+      // 19.1.7 may be the start of 19.1.70 or 19.1.7-rc1.
+      "flang version 19.1.7",
+      "Digital Mars D v2.106.0-bet",
+      "The Glorious Glasgow Haskell Compilation System, version 9.4",
+    ])
+      expect(matchToolchainMarkers(value, false), value).toMatchObject([
+        { version: null },
+      ]);
+    for (const [value, version] of [
+      ["GNU Fortran2008 15.2.0 -fPIC", "15.2.0"],
+      [
+        "Intel(R) Fortran Intel(R) 64 Compiler Classic for applications running on Intel(R) 64, Version 2021.10.0 Build",
+        "2021.10.0",
+      ],
+      ["flang version 19.1.7 (https", "19.1.7"],
+    ] as const)
+      expect(matchToolchainMarkers(value, false), value).toMatchObject([
+        { marker: { id: "fortran.producer" }, version },
+      ]);
+    expect(matchToolchainMarkers("flang version 19.1.7")).toMatchObject([
+      { version: "19.1.7" },
+    ]);
+  });
+
   it("rejects long repeated-separator near misses in linear time", () => {
     // Each string fills the 4096-byte match cap and fails only at its last
     // character, so a pattern that retries every separator does quadratic work.

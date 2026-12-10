@@ -104,7 +104,10 @@ file-offset window: a small budget can find markers far into the file while
 earlier code stays unread. `coverage` reports `examined_bytes`, `image_bytes`,
 `strings_examined`, and `strings_truncated` (runs longer than the 4096 bytes
 matched). It is `partial`, with a reason, when the budget stopped the search;
-a verdict from partial coverage is based on the bytes examined.
+a verdict from partial coverage is based on the bytes examined. A string the
+search stopped inside, or one longer than 4096 bytes, may end mid-version, so
+a producer marker found there keeps no version unless text already follows
+the number.
 `max_version_bytes` (default 64 KiB, at most 16 MiB) bounds the JSON bytes
 of the `versions` of all markers together. A compiler states one version, so
 only an image with many distinct version strings reaches it: the search then

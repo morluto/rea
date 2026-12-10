@@ -697,8 +697,11 @@ export const matchToolchainMarkers = (
     for (const candidate of candidates) {
       const found = matchOne(marker, candidate);
       if (found === null) continue;
+      // On an unterminated run a match that reaches the run's end may have
+      // been cut inside its version: keep the marker but not the version.
       const version =
-        found === true
+        found === true ||
+        (!terminated && found.index + found[0].length === candidate.length)
           ? null
           : (found.slice(1).find((group) => group !== undefined) ?? null);
       add(marker, marker.kind === "version_string" ? version : null);
