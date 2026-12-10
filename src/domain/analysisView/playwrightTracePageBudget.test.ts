@@ -7,9 +7,14 @@ import type {
 import { projectAnalysisView } from "./analysisView.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 
-it.each([false, true])(
-  "continues filtered Playwright pages with an oversized first event: %s",
-  (oversized) => {
+it.each([
+  { oversized: false, sealed: false },
+  { oversized: false, sealed: true },
+  { oversized: true, sealed: false },
+  { oversized: true, sealed: true },
+])(
+  "continues filtered Playwright pages (oversized: $oversized, sealed: $sealed)",
+  ({ oversized, sealed }) => {
     const sha256 = "a".repeat(64);
     const consoleText = "x".repeat(
       oversized ? ANALYSIS_VIEW_PAGE_BYTES : 560 * 1024,
@@ -75,6 +80,7 @@ it.each([false, true])(
           operation: "inspect_playwright_trace",
           predicateType: "fixture",
           normalizedResult,
+          sealedResult: sealed,
           artifact: report.artifact,
           limitations: [],
         },
