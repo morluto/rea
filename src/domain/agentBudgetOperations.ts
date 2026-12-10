@@ -4,6 +4,7 @@
  * keeps this list equal to the contracts that declare that delivery.
  */
 export const AGENT_BUDGET_OPERATIONS = [
+  "cluster_artifacts",
   "analyze_javascript_application",
   "analyze_web_bundle",
   "batch_decompile",
