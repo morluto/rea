@@ -1,4 +1,4 @@
-import { serializeCanonicalValue } from "../canonicalDigest.js";
+import { sameJsonValue } from "../comparisonSemantics.js";
 
 import {
   digestProcessCommitment,
@@ -21,11 +21,6 @@ type RequireInvariant = (
   path: string,
   message: string,
 ) => void;
-
-const sameJsonValue = (left: unknown, right: unknown): boolean => {
-  const encoded = serializeCanonicalValue(left);
-  return encoded !== undefined && encoded === serializeCanonicalValue(right);
-};
 
 const orderedTimestamps = (values: readonly number[]): boolean =>
   values.every((value, index) => {

@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { evidenceFileTarget } from "../evidence.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
@@ -17,10 +18,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
+import { pageViewCoverage } from "./analysisViewCoverage.js";
 
 /** Original metadata rows; offsets count entries in the returned parent collection. */
 export const managedViewRequestSchema = z.strictObject({
@@ -122,13 +120,12 @@ export const projectManagedArtifactView = (
       attributes: attributes.length,
     };
     const total = references.length + resources.length + attributes.length;
-    return ok({
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      ...shared,
-      summary: { ...summary, reported_counts, identity_scope },
-      coverage: completeWithinViewCoverage(total),
-    });
+      { ...summary, reported_counts, identity_scope },
+      total,
+    );
   }
   const collection = report[view.collection];
   const item = collection.slice(view.offset, view.offset + view.limit);

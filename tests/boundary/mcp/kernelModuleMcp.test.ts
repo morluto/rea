@@ -8,7 +8,10 @@ import { expect } from "vitest";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { kernelModuleFixture } from "../../../src/native/elf/KernelModule.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 fileInspectionTest(
   "keeps valid omitted modinfo fields distinct from malformed syntax and recovers on the same connection",
@@ -124,13 +127,7 @@ fileInspectionTest(
 fileInspectionTest(
   "advertises inspect_kernel_module and reads an ELF32 big-endian module",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_kernel_module",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_kernel_module");
     const root = await createTestTempDirectory("rea-kernel-module-mcp-");
     const path = join(root, "demo.ko");
     await writeFile(path, kernelModuleFixture({ bits: 32, little: false }));

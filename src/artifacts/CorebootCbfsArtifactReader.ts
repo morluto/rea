@@ -65,10 +65,6 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
     super(path, "Coreboot CBFS", admitted, "Coreboot CBFS ROM image");
   }
 
-  formatMetadata(): CorebootCbfsMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
   protected override entryEndedEarly(
     entry: PositionalArtifactEntry,
   ): ArtifactReaderFailure {

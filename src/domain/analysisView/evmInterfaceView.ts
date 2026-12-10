@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   invalidAnalysisViewSubject,
@@ -14,10 +15,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
+import { pageViewCoverage } from "./analysisViewCoverage.js";
 import {
   analysisTextPage,
   analysisTextPageItemSchema,
@@ -88,11 +86,10 @@ export const projectEvmInterfaceView = (
   if (view.kind === "summary") {
     const { hex: _hex, ...bytecode } = report.bytecode;
     const { stdout, ...diagnostics } = report.diagnostics;
-    return ok({
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      ...shared,
-      summary: {
+      {
         artifact: report.artifact,
         bytecode,
         evidence_kind: report.evidence_kind,
@@ -102,8 +99,8 @@ export const projectEvmInterfaceView = (
         diagnostics: { ...diagnostics, stdout_code_units: stdout.length },
         limitations: report.limitations,
       },
-      coverage: completeWithinViewCoverage(report.functions.length),
-    });
+      report.functions.length,
+    );
   }
   if (view.facet === "functions") {
     const item = report.functions.slice(view.offset, view.offset + view.limit);

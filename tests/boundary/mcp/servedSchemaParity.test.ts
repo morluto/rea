@@ -5,6 +5,7 @@ import type { z } from "zod";
 
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import { windowsAbsolutePathPattern } from "../../../src/domain/localPath.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { canonicalInputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { resolveReference } from "../../fixtures/mcpAdvertisedSchemaValidity.js";
 import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
@@ -24,9 +25,6 @@ interface Finding {
   readonly path: string;
   readonly keyword: string;
 }
-
-const isRecord = (value: unknown): value is JsonRecord =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const CONSTRAINT_KEYWORDS = [
   "pattern",

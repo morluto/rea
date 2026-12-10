@@ -1,5 +1,7 @@
+import { parentPath } from "../inventoryParentPath.js";
 import { z } from "zod";
 
+import { addToMapSet } from "../addToMapSet.js";
 import type { ProjectedInventoryEntry } from "../mobileApplicationGraphProjection.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import { APPLE_BUNDLE_EXTENSION } from "./appleBundleTypes.js";
@@ -53,16 +55,7 @@ export const isSidecar = (path: string): boolean => {
 export const isWithinAnyRoot = (
   path: string,
   rootSet: ReadonlySet<string>,
-): boolean => {
-  if (rootSet.size === 0) return false;
-  if (rootSet.has(".") || rootSet.has(path)) return true;
-  let slash = path.lastIndexOf("/");
-  while (slash > 0) {
-    if (rootSet.has(path.slice(0, slash))) return true;
-    slash = path.lastIndexOf("/", slash - 1);
-  }
-  return false;
-};
+): boolean => rootSet.has(".") || findWithinRoot(path, rootSet) !== null;
 
 /** Find the path or its closest exact ancestor, with `"."` as the selected-root fallback. */
 export const findWithinRoot = (
@@ -147,27 +140,19 @@ const applicationRoots = (
   if (subject.format === "directory" && /\.app$/iu.test(subject.name))
     return ["."];
   const found = new Set<string>();
-  for (const path of directoryPaths(tree)) {
-    const segments = path.split("/");
-    const app = segments[1];
-    if (subject.format === "ipa") {
-      if (
-        anatomyNameIs(segments[0] ?? "", "Payload") &&
-        app !== undefined &&
-        /\.app$/iu.test(app)
-      )
-        found.add(`${segments[0]}/${app}`);
-      continue;
+  if (subject.format === "ipa") {
+    for (const payload of tree.directories.get("") ?? []) {
+      if (!anatomyNameIs(payload, "Payload")) continue;
+      for (const app of tree.directories.get(payload) ?? [])
+        if (/\.app$/iu.test(app)) found.add(joinPath(payload, app));
     }
-    const index = segments.findIndex(
-      (segment, position) =>
-        /\.app$/iu.test(segment) &&
-        anatomyNameIs(segments[position + 1] ?? "", "Contents"),
-    );
-    if (index >= 0) found.add(segments.slice(0, index + 1).join("/"));
+  } else {
+    for (const [path, children] of tree.directories)
+      if (/\.app$/iu.test(path) && anatomyChild(children, "Contents") !== null)
+        found.add(path);
   }
   return [...found]
-    .filter((root) => !isWithinAnyRoot(parentDirectory(root), found))
+    .filter((root) => !isWithinAnyRoot(parentPath(root), found))
     .sort(compare);
 };
 
@@ -212,9 +197,7 @@ const indexTree = (entries: readonly Entry[]): Tree => {
     for (const [index, segment] of segments.entries()) {
       const leaf = index === segments.length - 1;
       if (!leaf || kind === "directory") {
-        const names = directories.get(parent) ?? new Set<string>();
-        names.add(segment);
-        directories.set(parent, names);
+        addToMapSet(directories, parent, segment);
       } else if (kind === "file") {
         const children = files.get(parent) ?? new Map<string, Entry>();
         children.set(segment, entry);
@@ -236,16 +219,12 @@ const joinPath = (directory: string, name: string): string =>
 
 const directoryOf = (bundle: string): string => (bundle === "." ? "" : bundle);
 
-/** Inverse of joinPath: the directory part of an inventory path. */
-const parentDirectory = (path: string): string =>
-  path.slice(0, Math.max(0, path.lastIndexOf("/")));
-
 const enclosingBundle = (
   path: string,
   bundles: ReadonlySet<string>,
 ): string | null => {
   if (path === ".") return null;
-  return findWithinRoot(parentDirectory(path), bundles);
+  return findWithinRoot(parentPath(path), bundles);
 };
 
 /** Resolve the layout and its applicable directories from the same tree. */
@@ -388,7 +367,7 @@ export const platformsOf = (bundles: readonly Bundle[]): ("ios" | "macos")[] =>
         if (
           layout === "shallow" &&
           plist !== null &&
-          parentDirectory(plist) === directoryOf(path)
+          parentPath(plist) === directoryOf(path)
         )
           return ["ios" as const];
         return [];

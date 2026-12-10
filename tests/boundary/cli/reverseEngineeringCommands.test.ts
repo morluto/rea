@@ -394,18 +394,20 @@ it("returns cancellation with the completed observation when the caller interrup
   expect(process.exitCode).toBe(130);
 });
 
+const failObjdumpClose = async () => {
+  throw new ProviderCleanupError(
+    "objdump.command",
+    ["owned-run"],
+    { reason: "process cleanup remains incomplete" },
+    { operation: "inspect_with_objdump" },
+  );
+};
+
 it("retains completed objdump Evidence when final cleanup fails", async () => {
   const evidence = observation("complete");
   const result = await runObjdump({
     inspectWithObjdump: async () => ok(evidence),
-    close: async () => {
-      throw new ProviderCleanupError(
-        "objdump.command",
-        ["owned-run"],
-        { reason: "process cleanup remains incomplete" },
-        { operation: "inspect_with_objdump" },
-      );
-    },
+    close: failObjdumpClose,
   });
 
   expect(result).toMatchObject({
@@ -422,14 +424,7 @@ it("retains an unexpected operation failure and an independent cleanup failure",
     inspectWithObjdump: async () => {
       throw new AnalysisTimeoutError("inspect_with_objdump", 1_000);
     },
-    close: async () => {
-      throw new ProviderCleanupError(
-        "objdump.command",
-        ["owned-run"],
-        { reason: "process cleanup remains incomplete" },
-        { operation: "inspect_with_objdump" },
-      );
-    },
+    close: failObjdumpClose,
   });
 
   expect(result).toMatchObject({

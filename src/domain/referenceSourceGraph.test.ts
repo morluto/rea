@@ -47,12 +47,9 @@ const fileEntry = (
 const unavailableFileEntry = (
   overrides: Partial<UnavailableFileEntry> = {},
 ): UnavailableFileEntry => ({
-  path: "src/main.ts",
-  kind: "file",
+  ...fileEntry(),
   sha256: null,
   size: null,
-  language: "TypeScript",
-  classifications: ["source"],
   content_state: "unreadable",
   limitations: ["Permission denied"],
   ...overrides,

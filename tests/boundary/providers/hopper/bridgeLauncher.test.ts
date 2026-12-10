@@ -52,6 +52,14 @@ const readyDirectDisplay = async () =>
 
 const execFileAsync = promisify(execFile);
 const verifiedSha256 = "0".repeat(64);
+
+const launcherVerification = () => ({
+  sha256: verifiedSha256,
+  version: "fixture",
+  primaryFingerprint: "0".repeat(40),
+  signingFingerprint: "1".repeat(40),
+  source: "signed_package_cache" as const,
+});
 const demoHelperPath = fileURLToPath(
   new URL("../../../../scripts/hopper-demo-x11.py", import.meta.url),
 );
@@ -102,14 +110,7 @@ for (const deniedStops of [0, 2])
         options(process.execPath),
         {
           platform: "win32",
-          verifyLinuxLauncher: async () =>
-            ok({
-              sha256: verifiedSha256,
-              version: "fixture",
-              primaryFingerprint: "0".repeat(40),
-              signingFingerprint: "1".repeat(40),
-              source: "signed_package_cache",
-            }),
+          verifyLinuxLauncher: async () => ok(launcherVerification()),
           selectPrivateDisplay: (settings) =>
             selectLinuxPrivateDisplayStrategy({
               ...settings,
@@ -574,14 +575,7 @@ it.skipIf(process.platform !== "linux")(
         ),
       },
       {
-        verifyLinuxLauncher: async () =>
-          ok({
-            sha256: verifiedSha256,
-            version: "fixture",
-            primaryFingerprint: "0".repeat(40),
-            signingFingerprint: "1".repeat(40),
-            source: "signed_package_cache",
-          }),
+        verifyLinuxLauncher: async () => ok(launcherVerification()),
         selectPrivateDisplay,
       },
     );
@@ -699,14 +693,7 @@ it.skipIf(process.platform !== "linux")(
         ),
       },
       {
-        verifyLinuxLauncher: async () =>
-          ok({
-            sha256: verifiedSha256,
-            version: "fixture",
-            primaryFingerprint: "0".repeat(40),
-            signingFingerprint: "1".repeat(40),
-            source: "signed_package_cache",
-          }),
+        verifyLinuxLauncher: async () => ok(launcherVerification()),
         selectPrivateDisplay: readyDirectDisplay,
       },
     );
@@ -766,14 +753,7 @@ it.skipIf(process.platform !== "linux")(
         ),
       },
       {
-        verifyLinuxLauncher: async () =>
-          ok({
-            sha256: verifiedSha256,
-            version: "fixture",
-            primaryFingerprint: "0".repeat(40),
-            signingFingerprint: "1".repeat(40),
-            source: "signed_package_cache",
-          }),
+        verifyLinuxLauncher: async () => ok(launcherVerification()),
         selectPrivateDisplay: readyDirectDisplay,
         demoOrderlyShutdownGraceMs: 500,
       },
@@ -839,14 +819,7 @@ it.skipIf(process.platform !== "linux")(
         ),
       },
       {
-        verifyLinuxLauncher: async () =>
-          ok({
-            sha256: verifiedSha256,
-            version: "fixture",
-            primaryFingerprint: "0".repeat(40),
-            signingFingerprint: "1".repeat(40),
-            source: "signed_package_cache",
-          }),
+        verifyLinuxLauncher: async () => ok(launcherVerification()),
         selectPrivateDisplay: readyDirectDisplay,
       },
     );

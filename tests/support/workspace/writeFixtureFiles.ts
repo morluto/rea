@@ -18,3 +18,9 @@ export const writeFixtureFiles = async (
     entries.map(({ path, contents }) => writeFile(path, contents)),
   );
 };
+
+export const writeFixtureFile = (
+  root: string,
+  path: string,
+  bytes: string | Uint8Array,
+): Promise<void> => writeFixtureFiles(root, { [path]: bytes });

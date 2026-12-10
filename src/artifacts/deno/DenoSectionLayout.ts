@@ -3,7 +3,7 @@ import { BinaryReader } from "../../domain/binaryContainer.js";
 import { jsonValueSchema, type JsonValue } from "../../domain/jsonValue.js";
 import {
   ArtifactReaderFailure,
-  malformedArtifact,
+  malformedArtifactFor,
   abortIfNeeded,
   artifactReaderLimitFailure,
 } from "../../resources/index.js";
@@ -511,11 +511,10 @@ const caseSensitivity = (
   throw denoUnsupported("vfs_case_sensitivity is not s or i");
 };
 
-export const denoFormatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact(
-    "deno-standalone",
-    `Deno compile section is malformed: ${detail}`,
-  );
+export const denoFormatFailure = malformedArtifactFor(
+  "deno-standalone",
+  "Deno compile section",
+);
 
 export const denoUnsupported = (detail: string): ArtifactReaderFailure =>
   new ArtifactReaderFailure(

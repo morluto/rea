@@ -2,8 +2,13 @@ import { z } from "zod";
 
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { coverageStatusSchema } from "../coverage.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import {
+  parameterBudgetLimit,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 import { managedInspectionBudgetShape } from "./managedInspectionLimits.js";
 
 /** Format identity for typed feature inventory failures. */
@@ -21,37 +26,27 @@ export const MANAGED_FEATURE_INVENTORY_BUDGETS = {
 export type ManagedFeatureInventoryBudget =
   keyof typeof MANAGED_FEATURE_INVENTORY_BUDGETS;
 
+const budget = (name: ManagedFeatureInventoryBudget): ParameterBudget => ({
+  ...MANAGED_FEATURE_INVENTORY_BUDGETS[name],
+  unit: name === "max_entries" ? "count" : "bytes",
+});
+
 /** The per-call control that stopped the inventory, with the bounds the next call accepts. */
 export const managedFeatureInventoryBudgetLimit = (
   parameter: ManagedFeatureInventoryBudget,
   effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter,
-  effective_value: effectiveValue,
-  unit: parameter === "max_entries" ? "count" : "bytes",
-  ...MANAGED_FEATURE_INVENTORY_BUDGETS[parameter],
-  applies_at: "next_call",
-});
-
-const budget = (name: ManagedFeatureInventoryBudget) => {
-  const bounds = MANAGED_FEATURE_INVENTORY_BUDGETS[name];
-  return z
-    .int()
-    .min(bounds.minimum)
-    .max(bounds.maximum)
-    .default(bounds.default_value);
-};
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(parameter, budget(parameter), effectiveValue);
 
 export const inventoryManagedFeaturesInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a managed PE assembly",
   ),
   ...managedInspectionBudgetShape,
-  max_entries: budget("max_entries").describe(
+  max_entries: parameterBudgetSchema(budget("max_entries")).describe(
     "Maximum reported rows: enum members, enum argument sites and GUID literals together; exceeding it fails without partial success",
   ),
-  max_text_bytes: budget("max_text_bytes").describe(
+  max_text_bytes: parameterBudgetSchema(budget("max_text_bytes")).describe(
     "Maximum reported name and literal text in bytes; exceeding it fails without partial success",
   ),
 });
@@ -105,11 +100,7 @@ const guidLiteralSchema = z.strictObject({
 });
 
 export const managedFeatureInventorySchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: count,
-  }),
+  artifact: artifactReportSourceSchema(count),
   enums: z.array(enumSchema),
   enum_arguments: z.array(enumArgumentSchema),
   guid_literals: z.array(guidLiteralSchema),

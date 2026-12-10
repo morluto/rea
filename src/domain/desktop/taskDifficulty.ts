@@ -45,17 +45,11 @@ const MAX_UNFINISHED = 2;
 const finished = (solve: SolveRecord): boolean =>
   solve.outcome === "passed" || solve.outcome === "scored below 1";
 
-const counts = (solves: readonly SolveRecord[]) => {
-  const done = solves.filter(finished);
-  return {
-    done: done.length,
-    passes: done.filter((solve) => solve.outcome === "passed").length,
-  };
-};
+const passCount = (done: readonly SolveRecord[]): number =>
+  done.filter((solve) => solve.outcome === "passed").length;
 
 /** The band the finished solves place the task in: 0 or 3 of 3 decide it, else 1 to 3 of 5 keep it. */
-const bandOf = (solves: readonly SolveRecord[]): Band => {
-  const { done, passes } = counts(solves);
+const bandOf = (done: number, passes: number): Band => {
   if (done >= ALL_SOLVES)
     return passes === 0
       ? "too_hard"
@@ -92,7 +86,8 @@ export const nextSolve = (
 ):
   | { readonly next: true }
   | { readonly next: false; readonly stopped: StopReason } => {
-  if (bandOf(solves) !== "undecided")
+  const done = solves.filter(finished);
+  if (bandOf(done.length, passCount(done)) !== "undecided")
     return { next: false, stopped: "decided" };
   if (solves.filter((solve) => !finished(solve)).length > MAX_UNFINISHED)
     return { next: false, stopped: "unfinished" };
@@ -149,14 +144,15 @@ export const difficultyRecord = (input: {
   for (const solve of done)
     for (const check of solve.failed_checks)
       failures.set(check, (failures.get(check) ?? 0) + 1);
+  const passes = passCount(done);
   return {
     model: input.model,
     agent: input.agent,
     measured_at: input.measuredAt,
-    band: bandOf(input.solves),
+    band: bandOf(done.length, passes),
     stopped: input.stopped,
     k: done.length,
-    passes: counts(input.solves).passes,
+    passes,
     unfinished: input.solves.length - done.length,
     usd: total === null ? null : cents(total),
     budget_usd: input.budgetUsd,

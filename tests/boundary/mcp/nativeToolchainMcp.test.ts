@@ -5,7 +5,10 @@ import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import { elfImage } from "../../../src/native/dwarf/DwarfUnits.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 const nativeToolchainContract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
@@ -15,13 +18,7 @@ const nativeToolchainContract = contractNamed(
 fileInspectionTest(
   "advertises identify_native_toolchain and identifies a toolchain",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "identify_native_toolchain",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "identify_native_toolchain");
     const root = await createTestTempDirectory("rea-native-toolchain-mcp-");
     const path = join(root, "program");
     const body = Buffer.from(

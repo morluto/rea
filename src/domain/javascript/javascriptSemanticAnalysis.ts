@@ -817,10 +817,7 @@ const resolveGlobalAliasFact = (
   node: t.Node,
   name: string,
 ): JavaScriptOpenReceiverFact | undefined => {
-  if (
-    resolveSemanticBindingState(state, node, name) !== undefined ||
-    semanticResolutionBlocked(state, node, name)
-  )
+  if (semanticBindingLookupAt(state, node, name).kind !== "ambient")
     return undefined;
   return openGlobalFact(name);
 };

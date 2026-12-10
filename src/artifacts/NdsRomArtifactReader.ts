@@ -43,10 +43,6 @@ export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> 
     super(path, "Nintendo DS ROM", admitted);
   }
 
-  formatMetadata(): NdsMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<NdsMetadata>> {

@@ -1,9 +1,11 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { CoverageAccumulator } from "../../domain/coverageAccumulator.js";
 import { jsonStringByteLength } from "../../domain/jsonStringByteLength.js";
 import {
   managedDecodeBudget,
   ManagedRepresentationFailure,
+  throwManagedReaderParseFailure,
 } from "../../domain/managed/managedDecodeBudget.js";
 import {
   MANAGED_FEATURE_INVENTORY_FORMAT,
@@ -12,7 +14,6 @@ import {
   type ManagedFeatureEnum,
   type ManagedFeatureInventory,
 } from "../../domain/managed/managedFeatureInventory.js";
-import { DEFAULT_MANAGED_REPRESENTATION_BYTES } from "../../domain/managed/managedInspectionLimits.js";
 import {
   methodValueTypeParameters,
   parseTypes,
@@ -38,7 +39,6 @@ import { readManagedPeLayout } from "../../domain/managed/managedPeReader.js";
 import {
   appendManagedParseIssues,
   ManagedReaderFailure,
-  managedIssueTargetFailure,
 } from "../../domain/managed/managedReaderFailure.js";
 import { managedSignatureTypeNames } from "../../domain/managed/managedSignatureTypeNames.js";
 import { managedTypeReferences } from "../../domain/managed/managedTypeReferences.js";
@@ -46,7 +46,6 @@ import { readTypeMemberListFacts } from "../../domain/managed/managedTypeMemberL
 import type { ManagedParseIssue } from "../../domain/managed/managedArtifact.js";
 import {
   decodeLimit,
-  malformedInput,
   ParseFailureError,
   unsupportedInput,
 } from "../../domain/parseFailure.js";
@@ -285,9 +284,10 @@ const recover = (
     if (field.constant?.state !== "decoded") continue;
     const { value } = field.constant;
     if (typeof value !== "number" && typeof value !== "string") continue;
-    const list = membersByType.get(owner) ?? [];
-    list.push({ name: field.name, value: String(value) });
-    membersByType.set(owner, list);
+    appendToMapList(membersByType, owner, {
+      name: field.name,
+      value: String(value),
+    });
   }
   const memberNames = new Map<number, Map<string, string>>();
   for (const { row, type } of parsedTypes.types) {
@@ -594,30 +594,10 @@ export const inventoryManagedFeatures = (
   try {
     return recover(...args);
   } catch (cause: unknown) {
-    if (cause instanceof ManagedRepresentationFailure)
-      throw decodeLimit(
-        MANAGED_FEATURE_INVENTORY_FORMAT,
-        cause.message,
-        {
-          name: "max_metadata_representation_bytes",
-          maximum:
-            args[2].max_metadata_representation_bytes ??
-            DEFAULT_MANAGED_REPRESENTATION_BYTES,
-        },
-        { cause },
-      );
-    if (!(cause instanceof ManagedReaderFailure)) throw cause;
-    const failure = managedIssueTargetFailure(cause.issue);
-    const site = {
+    return throwManagedReaderParseFailure(
+      MANAGED_FEATURE_INVENTORY_FORMAT,
       cause,
-      field: cause.issue.scope,
-      ...(cause.issue.offset === null ? {} : { offset: cause.issue.offset }),
-    };
-    if (failure?.kind === "unsupported")
-      throw unsupportedInput(MANAGED_FEATURE_INVENTORY_FORMAT, cause.message, {
-        ...site,
-        undecodedContent: true,
-      });
-    throw malformedInput(MANAGED_FEATURE_INVENTORY_FORMAT, cause.message, site);
+      args[2],
+    );
   }
 };
