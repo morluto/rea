@@ -151,16 +151,62 @@ const matchesLikePattern = (
   return pi === pat.length;
 };
 
+interface CanonicalDecimal {
+  readonly sign: -1 | 0 | 1;
+  readonly normExp: number;
+  readonly sigDigits: string;
+}
+
+const parseCanonicalDecimal = (raw: string): CanonicalDecimal | undefined => {
+  const match =
+    /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/u.exec(
+      raw.trim(),
+    );
+  if (match === null) return undefined;
+  const intPart = match[2] ?? "";
+  const fracPart = match[3] ?? match[4] ?? "";
+  const exp = match[5] === undefined ? 0 : Number.parseInt(match[5], 10);
+  if (!Number.isSafeInteger(exp)) return undefined;
+  const allDigits = `${intPart}${fracPart}`;
+  const firstNonZero = allDigits.search(/[1-9]/u);
+  if (firstNonZero === -1) return { sign: 0, normExp: 0, sigDigits: "0" };
+  let lastNonZero = allDigits.length - 1;
+  while (lastNonZero > firstNonZero && allDigits[lastNonZero] === "0") {
+    lastNonZero -= 1;
+  }
+  const normExp = intPart.length - 1 - firstNonZero + exp;
+  if (!Number.isSafeInteger(normExp)) return undefined;
+  return {
+    sign: match[1] === "-" ? -1 : 1,
+    normExp,
+    sigDigits: allDigits.slice(firstNonZero, lastNonZero + 1),
+  };
+};
+
+const compareCanonicalDecimals = (
+  left: CanonicalDecimal,
+  right: CanonicalDecimal,
+): number => {
+  if (left.sign !== right.sign) return left.sign - right.sign;
+  if (left.sign === 0) return 0;
+  if (left.normExp !== right.normExp) {
+    return (left.normExp - right.normExp) * left.sign;
+  }
+  if (left.sigDigits === right.sigDigits) return 0;
+  return (left.sigDigits < right.sigDigits ? -1 : 1) * left.sign;
+};
+
 const compareOrderValues = (
   field: JsonValue | undefined,
   rawTarget: string,
 ): number | undefined => {
   if (field === undefined || field === null) return undefined;
   if (typeof field === "number") {
-    const num = Number(rawTarget);
-    return Number.isFinite(num) && rawTarget.trim().length > 0
-      ? field - num
-      : undefined;
+    const left = parseCanonicalDecimal(String(field));
+    const right = parseCanonicalDecimal(rawTarget);
+    return left === undefined || right === undefined
+      ? undefined
+      : compareCanonicalDecimals(left, right);
   }
   if (typeof field === "string") return compare(field, rawTarget);
   return undefined;
@@ -173,13 +219,10 @@ const isScalar = (
   typeof value === "number" ||
   typeof value === "boolean";
 
-/** PostgREST equality compares numbers numerically, strings/booleans by string form, and containers via whole JSON equality. */
+/** PostgREST equality compares numbers by exact decimal form, strings/booleans textually, and containers via JSON equality. */
 const postgrestValueEquals = (field: JsonValue, rawTarget: string): boolean => {
   if (typeof field === "number") {
-    const trimmed = rawTarget.trim();
-    if (trimmed.length === 0) return false;
-    const num = Number(trimmed);
-    return Number.isFinite(num) && field === num;
+    return compareOrderValues(field, rawTarget) === 0;
   }
   if (isScalar(field)) return String(field) === rawTarget;
   const trimmed = rawTarget.trim();

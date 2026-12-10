@@ -162,12 +162,18 @@ describe("postgrestQuery syntax parser and evaluator", () => {
     expect(evaluatePostgrestFilter(notIsTrue, false)).toBe(true);
     expect(evaluatePostgrestFilter(notIsTrue, true)).toBe(false);
 
-    // Numeric PostgREST equality compares numerically for number columns while staying textual for strings.
+    // Numeric PostgREST equality compares exact decimals for numbers without IEEE-754 integer rounding.
     const eqOnePointZero = parsePostgrestFilter("eq.1.0")!;
     const inOnePointZero = parsePostgrestFilter("in.(1.0)")!;
+    const eqLargeInt = parsePostgrestFilter("eq.9007199254740993")!;
+    const eqLargeIntExact = parsePostgrestFilter("eq.9007199254740992.0")!;
     expect(evaluatePostgrestFilter(eqOnePointZero, 1)).toBe(true);
     expect(evaluatePostgrestFilter(eqOnePointZero, "1")).toBe(false);
     expect(evaluatePostgrestFilter(inOnePointZero, 1)).toBe(true);
+    expect(evaluatePostgrestFilter(eqLargeInt, 9007199254740992)).toBe(false);
+    expect(evaluatePostgrestFilter(eqLargeIntExact, 9007199254740992)).toBe(
+      true,
+    );
 
     // Ordinary API literal filter values shaped like PostgREST operators keep working; PostgREST routes prefer operator semantics.
     const ordinaryEntities = [
