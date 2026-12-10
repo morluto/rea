@@ -11,8 +11,7 @@ import { z } from "zod";
 import { pcapResultSchemas } from "../pcap/pcapAnalysis.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { cachedImmutableJsonIndex } from "../immutableJson.js";
-import type { AnalysisError } from "../analysisErrorBase.js";
-import { ok, type Result } from "../result.js";
+import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -114,18 +113,6 @@ type PcapView = z.output<typeof pcapViewRequestSchema>;
 
 const readCaptureParent = createAnalysisViewResultReader(captureSchema);
 
-const parseParent = (
-  parent: AnalysisViewParent,
-): Result<Capture, AnalysisError> => {
-  const parsed = readCaptureParent(parent);
-  if (!parsed.ok) return parsed;
-  const subject = evidenceFileTarget(parent);
-  if (subject == null || subject.sha256 !== parsed.value.target.sha256)
-    return invalidAnalysisViewSubject(
-      "Packet parent subject must identify the report's SHA-256.",
-    );
-  return ok(parsed.value);
-};
 const summarize = ({
   endpoints,
   dns_queries,
@@ -246,9 +233,14 @@ export const projectPcapCaptureView = (
     return invalidAnalysisView(
       "Packet summary parents support summary and pcap fact pages.",
     );
-  const parsed = parseParent(parent);
+  const parsed = readCaptureParent(parent);
   if (!parsed.ok) return parsed;
   const capture = parsed.value;
+  const subject = evidenceFileTarget(parent);
+  if (subject == null || subject.sha256 !== capture.target.sha256)
+    return invalidAnalysisViewSubject(
+      "Packet parent subject must identify the report's SHA-256.",
+    );
   const shared = {
     ...viewParentIdentity(parent, "inspect_pcap_capture"),
     artifact: { path: capture.target.path, sha256: capture.target.sha256 },
