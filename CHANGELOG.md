@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Cluster artifact inventories from inline or retained Evidence, preserve source coverage and unresolved uniqueness, and retrieve complete results behind compact summaries. [#4589](https://github.com/morluto/rea/pull/4589). Thanks @llevel and @nikhilsaxena04.
+
+### Fixes
+
+- Mark BAML documents with unread bytes after DocumentEnd as partially decoded while retaining their parsed elements, bindings and resource references. [#18522](https://github.com/morluto/rea/pull/18522). Thanks @xu91102.
+
+- Use registered CLI commands in selector-recovery guidance while preserving MCP tool names, provider context, and explicitly excluded values. [#14162](https://github.com/morluto/rea/issues/14162).
+
+- Suggest an available provider when the selected provider cannot perform an operation. Recovery preserves explicit raw-load choices and uses each adapter's command names. [#17439](https://github.com/morluto/rea/pull/17439). Thanks @2SinceJuly.
+
+- Bound model-artifact pages by their serialized size while preserving every selected row, including isolated oversized rows and subsequent pages. [#18523](https://github.com/morluto/rea/pull/18523). Thanks @xu91102.
+
+- Bound retained ELF dependency pages by serialized size while preserving filters, source indices, oversized rows and continuation. [#18553](https://github.com/morluto/rea/pull/18553). Thanks @ShuaixinHuang01.
+
+- Improve Bengali website translations while preserving current source messages, links, commands and Evidence placeholders. [#2142](https://github.com/morluto/rea/pull/2142). Thanks @SahinurDEV.
+
 ## [7.0.0](https://github.com/morluto/rea/compare/rea-agents-6.10.1...rea-agents-7.0.0) (2026-11-30)
 
 ### Highlights
@@ -16,6 +36,8 @@
 - Set provider preferences once for the CLI and MCP. Doctor can find project-level registrations and read more clients' native configuration.
 
 ### Changes
+
+- Resolve single-wildcard package exports and imports during static JavaScript analysis while retaining exact target identity, conditions and unresolved outcomes. [#2018](https://github.com/morluto/rea/pull/2018). Thanks @AWUQAQ.
 
 - Use the official Hex-Rays IDA MCP server via a headless stdio registration with `"protocol": "hexrays"`. REA opens a private database from the selected input and releases that lease when the session closes. The feature PR records real Linux x64 verification with x86-64 and AArch64 ELF fixtures. [#4813](https://github.com/morluto/rea/pull/4813). Thanks @kaoru0822-kitauji, @NaiJii.
 - Analyze x86-64 PE files with Kuna. A source-built engine can receive its selected `KUNA_SPECS` or `SLEIGHHOME` tree, whose identity is recorded for analysis reuse. [#15058](https://github.com/morluto/rea/pull/15058). Thanks @sharifhsn.

@@ -327,16 +327,12 @@ export const searchFrom = (context: EffectContext, step: WriteStep) => ({
   queryOf: context.io.queryOf,
 });
 
+interface ItemReadTarget extends WrittenEntity {
+  readonly idField: string;
+}
+
 /** The later item reads of the entity a write resolved, as a forward search finds them. */
-export const itemReads = (
-  context: EffectContext,
-  entity: {
-    readonly type: string;
-    readonly idField: string;
-    readonly collection: string;
-    readonly id: string;
-  },
-) => ({
+export const itemReads = (context: EffectContext, entity: ItemReadTarget) => ({
   ...entity,
   held: () => true,
   isWrite: context.isWrite,
@@ -350,12 +346,7 @@ export const itemReads = (
 const updatedObservation = (
   context: EffectContext,
   step: WriteStep,
-  entity: {
-    readonly type: string;
-    readonly idField: string;
-    readonly collection: string;
-    readonly id: string;
-  },
+  entity: ItemReadTarget,
   observing: {
     readonly required: readonly string[];
     readonly borrow: boolean;
@@ -510,12 +501,7 @@ const outcomes = (
 const spelledReadBack = (
   context: EffectContext,
   step: WriteStep,
-  target: {
-    readonly type: string;
-    readonly idField: string;
-    readonly collection: string;
-    readonly id: string;
-  },
+  target: ItemReadTarget,
   call: { readonly rules: readonly FieldRule[]; readonly after: JsonObject },
 ): ObservedRead | undefined => {
   const read = laterObservation(

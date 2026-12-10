@@ -17,6 +17,8 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
+  completeDelivery,
+  summaryDelivery,
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
@@ -28,6 +30,7 @@ import {
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { analysisTextPage } from "./analysisViewText.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
 
 const DEFAULT_PAGE_BYTES = 1024 * 1024;
 const DEFAULT_MATCH_LIMIT = 64;
@@ -82,14 +85,10 @@ export const webSourceLocationSummarySchema =
   webSourceLocationContextSchema.extend({
     matches: z.array(webSourceLocationMatchViewSchema),
   });
-export const webSourceLocationCompleteDeliveryShape = {
-  detail: z.literal("complete").optional().default("complete"),
-  view: z.never().exactOptional(),
-};
-export const webSourceLocationSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  view: webSourceLocationViewRequestSchema.exactOptional(),
-};
+export const webSourceLocationCompleteDeliveryShape = completeDelivery();
+export const webSourceLocationSummaryDeliveryShape = summaryDelivery(
+  webSourceLocationViewRequestSchema,
+);
 const readReport = createAnalysisViewResultReader(
   webSourceLocationResultSchema,
 );
@@ -146,11 +145,6 @@ const tooLarge = (maxBytes: number, parentEvidenceId: string) =>
       },
     ),
   );
-const withinBudget = (value: unknown, maxBytes: number) =>
-  jsonValueByteLength(
-    { ...(value as Record<string, JsonValue>), view_digest: "0".repeat(64) },
-    maxBytes,
-  ) <= maxBytes;
 
 type Report = z.output<typeof webSourceLocationResultSchema>;
 type LocationView = z.output<typeof webSourceLocationViewRequestSchema>;
@@ -219,7 +213,7 @@ const projectSourceText = (
     match: selected,
     ...page,
   };
-  return withinBudget(result, view.max_bytes)
+  return viewPageBytesWithDigest(result, view.max_bytes) <= view.max_bytes
     ? ok(result)
     : tooLarge(view.max_bytes, shared.parent_evidence_id);
 };
@@ -237,7 +231,7 @@ const projectMatches = (
     ...shared,
     coverage: pageViewCoverage(offset, 0, matches.length),
   };
-  const build = () =>
+  const result =
     view.kind === "summary"
       ? {
           ...common,
@@ -252,20 +246,10 @@ const projectMatches = (
           source_location: context,
           items,
         };
-  const base = build();
   // Reserve maximum numeric coverage widths once; row admission remains linear in returned rows.
-  let bytes = jsonValueByteLength(
-    {
-      ...base,
-      view_digest: "0".repeat(64),
-      coverage: {
-        ...common.coverage,
-        examined: Number.MAX_SAFE_INTEGER,
-        next_offset: Number.MAX_SAFE_INTEGER,
-      },
-    } as JsonValue,
-    maxBytes,
-  );
+  result.coverage.examined = Number.MAX_SAFE_INTEGER;
+  result.coverage.next_offset = Number.MAX_SAFE_INTEGER;
+  let bytes = viewPageBytesWithDigest(result, maxBytes);
   if (bytes > maxBytes) return tooLarge(maxBytes, shared.parent_evidence_id);
   for (
     let index = offset;
@@ -284,8 +268,8 @@ const projectMatches = (
     items.push(item);
     bytes += added;
   }
-  common.coverage = pageViewCoverage(offset, items.length, matches.length);
-  return ok(build());
+  result.coverage = pageViewCoverage(offset, items.length, matches.length);
+  return ok(result);
 };
 /** Query authenticated source-location facts without reopening any selected artifact. */
 export const projectWebSourceLocationView = (

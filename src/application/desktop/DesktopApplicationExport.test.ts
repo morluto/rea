@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  access,
   mkdir,
   readFile,
   realpath,
@@ -54,6 +53,7 @@ import {
   retained,
   seedEndCapture,
   writeCaptureFolder,
+  exists,
 } from "./desktopCapture.fixture.js";
 import { SQLITE_HEADER } from "../../domain/sqliteFormat.js";
 
@@ -110,12 +110,6 @@ const exportWalked = (walk: {
 const unspied = <Name extends "write" | "commit">(name: Name) =>
   Object.getOwnPropertyDescriptor(SafeOutputTree.prototype, name)
     ?.value as SafeOutputTree[Name];
-
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false,
-  );
 
 const execute = promisify(execFile);
 

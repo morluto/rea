@@ -1,3 +1,4 @@
+import { defaultParserExportComparison } from "../../fixtures/javascriptExportComparison.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
@@ -316,14 +317,7 @@ it.each([
     ).toEqual(valueState === "literal" ? [1] : []);
     const compared = await client.callTool({
       name: "compare_javascript_export_shapes",
-      arguments: {
-        left: left.evidence,
-        right: right.evidence,
-        left_module_path: "parser.mjs",
-        left_export_name: "default",
-        right_module_path: "parser.mjs",
-        right_export_name: "default",
-      },
+      arguments: defaultParserExportComparison(left.evidence, right.evidence),
     });
     expect(compared.isError).not.toBe(true);
     const comparison = javaScriptExportShapeComparisonResultSchema.parse(

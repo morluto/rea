@@ -7,7 +7,7 @@ import { z } from "zod";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCaptureExample.js";
-import type { ProcessCapture } from "../../../src/domain/process/processCaptureParsing.js";
+import { processCaptureResult } from "../../support/process/processCaptureResult.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 import { itWithCaptureCapability as captureTest } from "../../boundary/process/processCaptureCapability.js";
 import {
@@ -16,37 +16,14 @@ import {
 } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createCliCommandSession } from "../../support/cli/cliCommandSession.js";
-import {
-  cliProcessEnvironment,
-  definedCliEnvironment,
-} from "../../support/cli/cliFixture.js";
+import { createSharedCliRunner } from "../../support/cli/cliFixture.js";
 
 const sharedMcp = lazyLocalToolsMcp();
-const cliSession = createCliCommandSession();
-afterAll(() => cliSession.close());
-const cliSessionEnvironment = definedCliEnvironment(
-  cliProcessEnvironment(undefined),
-);
-const runSharedCli = (arguments_: readonly string[]) =>
-  cliSession.run({
-    arguments: arguments_,
-    cwd: process.cwd(),
-    environment: cliSessionEnvironment,
-  });
+const runSharedCli = createSharedCliRunner(afterAll);
 const nul = "/tmp/selected\0filename";
 const electron = {
   executable_path: "/tmp/Electron",
   application_path: "/tmp/main.js",
-};
-
-const captureResult = (value: unknown): ProcessCapture => {
-  const normalized = toolContract(
-    "capture_process_scenario",
-  ).outputSchema.parse(value).normalized_result;
-  if ("status" in normalized && normalized.status === "planned")
-    throw new Error("expected process capture output");
-  return normalized as ProcessCapture;
 };
 
 it("keeps overall replay verification unknown when capture divergence is unknown", async () => {
@@ -260,6 +237,7 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_native_exports", { path: nul }],
   ["inspect_elf_notes", { path: nul }],
   ["inspect_dwarf_units", { path: nul }],
+  ["identify_native_toolchain", { path: nul }],
   ["inspect_elf_debug_link", { path: nul }],
   ["inspect_elf_debug_link", { path: "/tmp/prog", candidate_path: nul }],
   ["inspect_native_initializers", { path: nul }],
@@ -278,6 +256,10 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_deb_package", { path: nul }],
   ["inspect_nuget_nupkg", { path: nul }],
   ["inspect_vsix_package", { path: nul }],
+  ["inspect_baml", { path: nul }],
+  ["inspect_uniffi_library", { path: nul }],
+  ["recover_protobuf_descriptors", { path: nul }],
+  ["inventory_managed_features", { path: nul }],
   ["inspect_oci_image_layout", { path: nul }],
   ["inspect_yara_matches", { path: nul, rule_paths: ["/tmp/rules.yar"] }],
   ["inspect_yara_matches", { path: "/tmp/sample.bin", rule_paths: [nul] }],
@@ -636,7 +618,7 @@ captureTest.each(["untruncated", "truncated"] as const)(
     const source = toolContract("capture_process_scenario").outputSchema.parse(
       captured.structuredContent,
     );
-    const capture = captureResult(source);
+    const capture = processCaptureResult(source);
     if (captureState === "untruncated") {
       expect(capture.frames.map((frame) => frame.data).join("")).toContain(
         "value ordinary-evidence caller-value",
@@ -649,7 +631,7 @@ captureTest.each(["untruncated", "truncated"] as const)(
       const environmentEnvelope = toolContract(
         "capture_process_scenario",
       ).outputSchema.parse(environment.structuredContent);
-      const received = captureResult(environmentEnvelope)
+      const received = processCaptureResult(environmentEnvelope)
         .frames.map((frame) => frame.data)
         .join("");
       expect(received).toBe("numbered\r\n");
@@ -766,7 +748,7 @@ captureTest(
       events: [{ type: "input", at_ms: 1000, data: "\0" }],
     });
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const capture = captureResult(response.structuredContent);
+    const capture = processCaptureResult(response.structuredContent);
     expect(capture.frames.map((frame) => frame.data).join("")).toContain(
       "stdin-byte:0",
     );

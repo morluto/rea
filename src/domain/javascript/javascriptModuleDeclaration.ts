@@ -20,9 +20,9 @@ export const isUnmodeledJavaScriptRuntimeScope = (node: t.Node): boolean =>
 export const TYPE_ONLY_MODULE_SIDE_EFFECT_LIMITATION =
   "Compiler options are unavailable; inline type-only imports or re-exports may preserve a module side-effect dependency.";
 
-/** Whether TypeScript explicitly erases this entire import declaration. */
-export const isTypeOnlyImportDeclaration = (
-  node: t.ImportDeclaration,
+/** Whether an import declaration or binding is explicitly type-only. */
+export const isTypeOnlyImport = (
+  node: t.ImportDeclaration | t.ImportSpecifier,
 ): boolean => node.importKind === "type" || node.importKind === "typeof";
 
 /** Whether TypeScript explicitly erases this entire export declaration. */
@@ -39,7 +39,7 @@ export const semanticStaticModuleSource = (
   node: t.Node,
 ): t.StringLiteral | null => {
   if (t.isImportDeclaration(node))
-    return isTypeOnlyImportDeclaration(node) ? null : node.source;
+    return isTypeOnlyImport(node) ? null : node.source;
   if (t.isExportAllDeclaration(node) || t.isExportNamedDeclaration(node))
     return isTypeOnlyExportDeclaration(node) ? null : (node.source ?? null);
   return null;
@@ -57,10 +57,6 @@ export const semanticImportEqualsSpecifier = (
   t.isStringLiteral(node.moduleReference.expression)
     ? node.moduleReference.expression.value
     : null;
-
-/** Whether this import binding is explicitly type-only. */
-export const isTypeOnlyImportSpecifier = (node: t.ImportSpecifier): boolean =>
-  node.importKind === "type" || node.importKind === "typeof";
 
 /** Whether this exported binding is explicitly type-only. */
 export const isTypeOnlyExportSpecifier = (node: t.ExportSpecifier): boolean =>
@@ -101,11 +97,11 @@ export const semanticRuntimeExportValueSources = (
 export const hasOnlyInlineTypeImportSpecifiers = (
   node: t.ImportDeclaration,
 ): boolean =>
-  !isTypeOnlyImportDeclaration(node) &&
+  !isTypeOnlyImport(node) &&
   node.specifiers.length > 0 &&
   node.specifiers.every(
     (specifier) =>
-      t.isImportSpecifier(specifier) && isTypeOnlyImportSpecifier(specifier),
+      t.isImportSpecifier(specifier) && isTypeOnlyImport(specifier),
   );
 
 /** A regular re-export whose bindings are all erased but may retain side effects. */

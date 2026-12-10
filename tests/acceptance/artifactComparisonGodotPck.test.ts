@@ -49,7 +49,7 @@ it("pairs a Godot PCK member across stored res:// spellings", async () => {
 });
 
 it("compares encryption and declared MD5 without claiming content equality", async () => {
-  const { inspect, compare } = await connectPackComparison();
+  const { inspect, memberChanges } = await connectPackComparison();
   const script = { path: "res://scenes/main.gd", data: "extends Node\n" };
   const encrypted = (
     name: string,
@@ -62,10 +62,6 @@ it("compares encryption and declared MD5 without claiming content equality", asy
       flags: 1,
       md5: createHash("md5").update(plaintext).digest(),
     });
-  const memberChanges = async (left: Evidence, right: Evidence) =>
-    (await compare(left, right)).changes.filter(
-      ({ logical_path }) => logical_path !== ".",
-    );
   const plain = await inspect("plain.pck", script);
   const first = await encrypted("first.pck", "ciphertext A!");
   const firstMember = member(first);

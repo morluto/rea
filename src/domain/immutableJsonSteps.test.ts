@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { completeSteps } from "../../tests/support/completeSteps.js";
 import {
   freezeOwnedJsonSnapshotSteps,
   immutableJsonSnapshotMember,
@@ -6,13 +7,6 @@ import {
 } from "./immutableJson.js";
 import { proxySnapshotFixture } from "./immutableJson.fixture.js";
 import { jsonValueValidationIssue, type JsonValue } from "./jsonValue.js";
-
-const complete = <Value>(steps: Iterator<void, Value>): Value => {
-  for (;;) {
-    const next = steps.next();
-    if (next.done) return next.value;
-  }
-};
 
 describe("cooperative owned snapshot sealing", () => {
   it("locks reachable edges before yielding and authenticates only completion", () => {
@@ -28,7 +22,7 @@ describe("cooperative owned snapshot sealing", () => {
     expect(immutableJsonSnapshotMember(value, "deferred")).toBeUndefined();
     const introduced = { value: 2 };
     deferred.child = introduced;
-    expect(complete(steps)).toBe(value);
+    expect(completeSteps(steps)).toBe(value);
     expect(Object.isFrozen(introduced)).toBe(true);
     expect(isImmutableJsonSnapshot(value)).toBe(true);
     expect(jsonValueValidationIssue(value)).toBeUndefined();
@@ -43,7 +37,7 @@ describe("cooperative owned snapshot sealing", () => {
     const steps = freezeOwnedJsonSnapshotSteps(value);
     expect(steps.next().done).toBe(false);
     deferred.value = Number.NaN;
-    expect(() => complete(steps)).toThrow(
+    expect(() => completeSteps(steps)).toThrow(
       "Immutable JSON snapshots require JSON values",
     );
     expect(isImmutableJsonSnapshot(value)).toBe(false);
@@ -60,7 +54,7 @@ describe("cooperative owned snapshot sealing", () => {
   it("preserves aliases and rejects accessors, sparse values and cycles", () => {
     const shared = { value: 1 };
     const value = { a: shared, b: shared };
-    complete(freezeOwnedJsonSnapshotSteps(value));
+    completeSteps(freezeOwnedJsonSnapshotSteps(value));
     expect(Object.isFrozen(shared)).toBe(true);
     const sparse: JsonValue[] = [];
     sparse.length = 2;
@@ -78,9 +72,9 @@ describe("cooperative owned snapshot sealing", () => {
       [cycle, "Immutable JSON snapshots cannot contain circular references"],
       [accessor, "Immutable JSON snapshots cannot contain accessors"],
     ] as const) {
-      expect(() => complete(freezeOwnedJsonSnapshotSteps(malformed))).toThrow(
-        refusal,
-      );
+      expect(() =>
+        completeSteps(freezeOwnedJsonSnapshotSteps(malformed)),
+      ).toThrow(refusal);
       expect(isImmutableJsonSnapshot(malformed)).toBe(false);
     }
     expect(accessed).toBe(false);
@@ -97,7 +91,7 @@ describe("cooperative owned snapshot sealing", () => {
     const { proxy, reflected } = proxySnapshotFixture();
     const root = { child: proxy };
     for (const input of [proxy, root]) {
-      expect(() => complete(freezeOwnedJsonSnapshotSteps(input))).toThrow(
+      expect(() => completeSteps(freezeOwnedJsonSnapshotSteps(input))).toThrow(
         "proxies",
       );
       expect(isImmutableJsonSnapshot(input)).toBe(false);

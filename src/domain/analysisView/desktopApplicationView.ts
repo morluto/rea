@@ -1,3 +1,4 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
@@ -17,18 +18,14 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
+import { createSummaryTextBound } from "./analysisViewText.js";
 import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
-import { ok } from "../result.js";
 
 // Bound diagnostic context independently of the retained report size. Previews
 // are display values; stable file IDs select the original paths and all issues.
@@ -38,13 +35,6 @@ const DIAGNOSTIC_PREVIEW_UNITS = 256;
 const hasProbeIssues = (file: {
   readonly issues: readonly string[];
 }): boolean => file.issues.length > 0;
-
-const diagnosticTextPreview = (value: string) => {
-  let end = Math.min(value.length, DIAGNOSTIC_PREVIEW_UNITS);
-  const last = value.charCodeAt(end - 1);
-  if (end < value.length && last >= 0xd800 && last <= 0xdbff) end--;
-  return { text: value.slice(0, end), truncated: end < value.length };
-};
 
 const page = {
   kind: z.literal("desktop-application"),
@@ -147,6 +137,7 @@ export const desktopSummarySchema = z.strictObject({
   deferred_probes: z.array(desktopDeferredProbeSchema),
 });
 
+type DesktopSummary = z.output<typeof desktopSummarySchema>;
 type DesktopCollection = z.infer<typeof desktopViewRequestSchema>["collection"];
 type DesktopViewRow = DesktopApplication[DesktopCollection][number];
 
@@ -194,7 +185,7 @@ export const projectDesktopApplicationView = (
   };
   if (view.kind === "summary") {
     const byId = new Map<string, string>();
-    const probeIssues: z.infer<typeof desktopSummarySchema>["probe_issues"] = {
+    const probeIssues: DesktopSummary["probe_issues"] = {
       file_count: 0,
       issue_count: 0,
       preview: [],
@@ -210,15 +201,14 @@ export const projectDesktopApplicationView = (
       if (probeIssues.preview.length === DIAGNOSTIC_PREVIEW_FILES) continue;
       const firstIssue = file.issues[0];
       if (firstIssue === undefined) continue;
-      const path = diagnosticTextPreview(file.path);
-      const issue = diagnosticTextPreview(firstIssue);
+      const text = createSummaryTextBound(DIAGNOSTIC_PREVIEW_UNITS);
       probeIssues.preview.push({
         file_id: file.file_id,
-        path_preview: path.text,
+        path_preview: text.clip(file.path),
         read_status: file.read_status,
         issue_count: file.issues.length,
-        first_issue_preview: issue.text,
-        text_truncated: path.truncated || issue.truncated,
+        first_issue_preview: text.clip(firstIssue),
+        text_truncated: text.truncated,
       });
     }
     probeIssues.preview_truncated =
@@ -233,14 +223,8 @@ export const projectDesktopApplicationView = (
           .map((id) => byId.get(id) ?? id),
       };
     };
-    const groups = new Map<
-      string,
-      {
-        operation: DesktopApplication["next_probes"][number]["operation"];
-        count: number;
-        example: DesktopApplication["next_probes"][number];
-      }
-    >();
+    type ProbeGroup = DesktopSummary["next_probe_groups"][number];
+    const groups = new Map<ProbeGroup["operation"], ProbeGroup>();
     for (const probe of report.next_probes) {
       const group = groups.get(probe.operation);
       if (group === undefined)
@@ -251,11 +235,10 @@ export const projectDesktopApplicationView = (
         });
       else group.count++;
     }
-    return ok({
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      ...shared,
-      summary: {
+      {
         root: report.root,
         source_coverage: report.coverage,
         available_counts: {
@@ -271,8 +254,8 @@ export const projectDesktopApplicationView = (
         next_probe_groups: [...groups.values()],
         deferred_probes: report.deferred_probes,
       },
-      coverage: completeWithinViewCoverage(report.files.length),
-    });
+      report.files.length,
+    );
   }
   const rows: readonly DesktopViewRow[] = report[view.collection];
   let matches: ((row: DesktopViewRow) => boolean) | undefined;
@@ -315,16 +298,13 @@ export const projectDesktopApplicationView = (
       ? row
       : pickFields(row as Record<string, unknown>, fields),
   );
-  return ok({
-    kind: "desktop-application" as const,
+  return selectedReportView(
+    shared,
     view,
-    ...shared,
-    source_coverage: report.coverage,
-    items: desktopViewItemsSchema.parse(selected.rows),
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
-  });
+    { source_coverage: report.coverage },
+    {
+      rows: desktopViewItemsSchema.parse(selected.rows),
+      total: selected.total,
+    },
+  );
 };

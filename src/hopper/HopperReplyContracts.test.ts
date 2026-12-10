@@ -9,6 +9,7 @@ import { silentLogger } from "../logger.js";
 import { HopperClient } from "./HopperClient.js";
 import { HopperProvider } from "./HopperProvider.js";
 import { HOPPER_OPERATIONS } from "./HopperProviderMetadata.js";
+import { validatedReply } from "./HopperReplyContracts.fixture.js";
 import {
   hopperBridgeMethod,
   parseHopperReply as parseHopperReplyWith,
@@ -18,26 +19,6 @@ import {
   parseHopperServerInfo,
   parseHopperShutdownReply,
 } from "./HopperReplyContracts.js";
-
-/**
- * Stand in for the client's own reply check: `HopperClient.callTool` validates
- * each reply against its method contract before the provider reads it.
- */
-const validatedReply =
-  (reply: JsonValue) =>
-  (
-    method: HopperReplyMethod,
-    _arguments?: unknown,
-    options?: { readonly operation?: string },
-  ) =>
-    Promise.resolve(
-      parseHopperReplyWith(
-        hopperReplySchemas,
-        method,
-        reply,
-        options?.operation ?? method,
-      ),
-    );
 
 const parseHopperReply = <M extends HopperReplyMethod>(
   method: M,

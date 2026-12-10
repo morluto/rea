@@ -35,11 +35,6 @@ export class QualcommMbnArtifactReader extends PositionalArtifactReader<Qualcomm
     super(path, "Qualcomm MBN", admitted);
   }
 
-  formatMetadata(): QualcommMbnMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
-  }
-
   protected override entryEndedEarly(
     entry: PositionalArtifactEntry,
   ): ArtifactReaderFailure {

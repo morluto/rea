@@ -1,7 +1,4 @@
-import {
-  escapeJsonPointerToken,
-  unescapeJsonPointerToken,
-} from "../jsonPointer.js";
+import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { collapseWhitespace, type DesktopTaskCheckInput } from "./appTask.js";
 import {
@@ -27,10 +24,10 @@ import { pairMembers } from "./memberPairing.js";
 import {
   elementText,
   isXmlElement,
+  lastSelectorOf,
   resolvePointer,
   xmlParentPointer,
 } from "./viewPointer.js";
-import { selectorOf } from "./viewSelector.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
 type Suggestion = DesktopTaskCheckInput;
@@ -139,14 +136,10 @@ const idsIn = (roots: readonly JsonValue[]): ReadonlySet<string> => {
   return ids;
 };
 
-/** The conditions encoded in a pointer's final member selector. */
-const lastSelector = (pointer: string) =>
-  selectorOf(unescapeJsonPointerToken(pointer.split("/").at(-1) ?? "")) ?? [];
-
 /** The attribute keys the last segment of a pointer selects by. */
 const selectorKeys = (pointer: string): ReadonlySet<string> =>
   new Set(
-    lastSelector(pointer)
+    lastSelectorOf(pointer)
       .filter(({ prefix }) => prefix === "@")
       .map(({ key }) => key),
   );
@@ -400,14 +393,6 @@ const sharedFields = (
   );
 };
 
-/** The child fields a pointer's last selector names its member by, `[>first_name=Delphine]`, as tag NUL text. */
-const selectorFields = (pointer: string): ReadonlySet<string> =>
-  new Set(
-    lastSelector(pointer)
-      .filter(({ prefix }) => prefix === ">")
-      .map(({ key, value }) => `${key}\u0000${value}`),
-  );
-
 /**
  * A check per field of a record added whole to a list that a selector names,
  * as Tellico adds an `<entry id="4">` of `<title>`, `<authors>`, `<publisher>`
@@ -460,10 +445,10 @@ const fieldsOf = (
 ): Suggestion[] => {
   const { ends, file } = context;
   const { keys } = pairMembers(element.children, [], undefined, "xml").newer;
-  const skipped = new Set([
-    ...sharedFields(context, pointer, element),
-    ...(selector ? [] : selectorFields(pointer)),
-  ]);
+  const skipped = sharedFields(context, pointer, element);
+  if (!selector)
+    for (const { prefix, key, value } of lastSelectorOf(pointer))
+      if (prefix === ">") skipped.add(`${key}\u0000${value}`);
   return element.children.flatMap((field, index): Suggestion[] => {
     const key = keys[index] ?? "";
     const at = `${pointer}/children/${escapeJsonPointerToken(key)}`;

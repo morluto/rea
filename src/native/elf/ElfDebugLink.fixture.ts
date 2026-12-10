@@ -1,18 +1,10 @@
-import { write16, write32, writeWord } from "../BinaryInteger.fixture.js";
+import {
+  elfSectionTableFixture,
+  type ElfFixtureSection,
+} from "./ElfSectionTable.fixture.js";
 import { gnuBuildIdNote } from "./ElfNotes.fixture.js";
-import type { PrefixedByteSource } from "../../domain/byteSource.js";
 
 const concat = (...parts: readonly Buffer[]): Buffer => Buffer.concat(parts);
-
-export const elfDebugLinkByteSource = (
-  bytes: Buffer,
-  readRange: PrefixedByteSource["readRange"] = async (offset, length) =>
-    bytes.subarray(offset, offset + length),
-): PrefixedByteSource => ({
-  size: bytes.length,
-  prefix: bytes.subarray(0, 4096),
-  readRange,
-});
 
 /** 20-byte GNU build-id used by the synthetic debug-link images. */
 export const FIXTURE_BUILD_ID_HEX = "0123456789abcdef0123456789abcdef01234567";
@@ -70,14 +62,6 @@ export interface ElfDebugLinkFixtureOptions {
   readonly repeatDebuglink?: boolean;
 }
 
-interface SectionBody {
-  readonly name: string;
-  readonly type: number;
-  readonly body: Buffer;
-  readonly flags: number;
-  readonly align: number;
-}
-
 /** Synthetic ELF32/ELF64 image with separate-debug sections and an optional note. */
 export const elfDebugLinkFixture = (
   options: ElfDebugLinkFixtureOptions = {},
@@ -89,7 +73,7 @@ export const elfDebugLinkFixture = (
     fallback: () => Buffer,
   ): Buffer | null =>
     value === null ? null : value === undefined ? fallback() : value;
-  const bodies: SectionBody[] = [];
+  const bodies: ElfFixtureSection[] = [];
   const add = (
     name: string,
     type: number,
@@ -128,81 +112,13 @@ export const elfDebugLinkFixture = (
     options.debugInfo ?? null,
   );
   add(".symtab", 1, options.symtab ?? null);
-  const labels = [
-    ...new Set([...bodies.map((section) => section.name), ".shstrtab"]),
-  ];
-  const nameOffsets = new Map<string, number>();
-  const nameParts: Buffer[] = [Buffer.from([0])];
-  for (const label of labels) {
-    nameOffsets.set(
-      label,
-      nameParts.reduce((sum, part) => sum + part.length, 0),
-    );
-    nameParts.push(Buffer.from(`${label}\0`, "latin1"));
-  }
-  const names = concat(...nameParts);
-  const headerSize = bits === 64 ? 64 : 52;
-  const shentsize = bits === 64 ? 64 : 40;
-  const shnum = bodies.length + 2;
-  const shoff = headerSize;
-  let cursor = shoff + shnum * shentsize;
-  const placed = bodies.map((section) => {
-    const offset = cursor;
-    cursor += section.body.length;
-    return { ...section, offset };
-  });
-  const namesOffset = cursor;
-  const bytes = Buffer.alloc(cursor + names.length);
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = bits === 64 ? 2 : 1;
-  bytes[5] = little ? 1 : 2;
-  bytes[6] = 1;
-  write16(bytes, 16, options.type ?? 3, little);
-  write16(bytes, 18, options.machine ?? (bits === 64 ? 62 : 20), little);
-  write32(bytes, 20, 1, little);
-  write16(bytes, bits === 64 ? 52 : 40, headerSize, little);
-  write16(bytes, bits === 64 ? 54 : 42, bits === 64 ? 56 : 32, little);
-  writeWord(bytes, bits === 64 ? 40 : 32, shoff, bits, little);
-  write16(bytes, bits === 64 ? 58 : 46, shentsize, little);
-  write16(bytes, bits === 64 ? 60 : 48, shnum, little);
-  write16(
-    bytes,
-    bits === 64 ? 62 : 50,
-    options.sectionNames === false ? 0 : shnum - 1,
+  return elfSectionTableFixture(bodies, {
+    bits,
     little,
-  );
-  const writeSection = (
-    index: number,
-    name: string,
-    type: number,
-    offset: number,
-    size: number,
-    flags: number,
-    align: number,
-  ): void => {
-    const at = shoff + index * shentsize;
-    write32(bytes, at, nameOffsets.get(name) ?? 0, little);
-    write32(bytes, at + 4, type, little);
-    writeWord(bytes, at + 8, flags, bits, little);
-    writeWord(bytes, at + (bits === 64 ? 24 : 16), offset, bits, little);
-    writeWord(bytes, at + (bits === 64 ? 32 : 20), size, bits, little);
-    writeWord(bytes, at + (bits === 64 ? 48 : 32), align, bits, little);
-  };
-  placed.forEach((section, index) => {
-    writeSection(
-      index + 1,
-      section.name,
-      section.type,
-      section.offset,
-      section.body.length,
-      section.flags,
-      section.align,
-    );
-    section.body.copy(bytes, section.offset);
+    type: options.type ?? 3,
+    machine: options.machine ?? (bits === 64 ? 62 : 20),
+    sectionNames: options.sectionNames !== false,
   });
-  writeSection(shnum - 1, ".shstrtab", 3, namesOffset, names.length, 0, 1);
-  names.copy(bytes, namesOffset);
-  return bytes;
 };
 
 /** Separate debug file: optional GNU build-id, `.debug_info`, and `.symtab`. */

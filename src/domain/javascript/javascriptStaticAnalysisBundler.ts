@@ -4,7 +4,7 @@ import * as t from "@babel/types";
 import { runtimeFunctionParameters } from "./javascriptAstValues.js";
 import { javascriptBootstrapAt } from "./javascriptBootstrap.js";
 import {
-  resolveSemanticBindingState,
+  identifierBindingId,
   type JavaScriptSemanticAnalysisState,
   type JavaScriptBindingIndex,
 } from "./javascriptSemanticState.js";
@@ -17,6 +17,7 @@ import {
   collectJavaScriptExports,
   fingerprintJavaScriptAst,
 } from "./javascriptAstFingerprint.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { addFindingOnce } from "./javascriptStaticAnalysisFindings.js";
 import {
@@ -155,8 +156,7 @@ export const inspectBundlerBootstrap = (
         !t.isCallExpression(node) ||
         ancestors().some((node) => t.isFunction(node)) ||
         !t.isIdentifier(node.callee) ||
-        resolveSemanticBindingState(bindings, node.callee, node.callee.name)
-          ?.bindingId !== bootstrap.loaderBindingId
+        identifierBindingId(bindings, node.callee) !== bootstrap.loaderBindingId
       )
         return;
       const value = argumentValue(node.arguments[0]);
@@ -282,8 +282,7 @@ const recoverBundlerModule = (
   const requireBindingId =
     loader === undefined
       ? null
-      : (resolveSemanticBindingState(bindings, loader, loader.name)
-          ?.bindingId ?? null);
+      : (identifierBindingId(bindings, loader) ?? null);
   if (requireBindingId !== null)
     accumulator.factoryRequireBindingIds.add(requireBindingId);
   const asyncChunks = collectBundlerAsyncChunkKeys(
@@ -351,8 +350,7 @@ const runtimeMetadata = (
   const parameter = runtimeFunctionParameters(node)[0];
   const requireName = t.isIdentifier(parameter) ? parameter.name : null;
   const requireBindingId = t.isIdentifier(parameter)
-    ? (resolveSemanticBindingState(bindings, parameter, parameter.name)
-        ?.bindingId ?? null)
+    ? (identifierBindingId(bindings, parameter) ?? null)
     : null;
   if (requireBindingId !== null)
     accumulator.factoryRequireBindingIds.add(requireBindingId);
@@ -444,13 +442,13 @@ const isBundlerFunction = (
   t.isArrowFunctionExpression(node) ||
   t.isObjectMethod(node);
 
-const uniqueValues = (values: readonly string[], unknown = 0): StaticValues => {
-  const unique = [...new Set(values)].sort(compareUnicodeCodePoints);
-  return {
-    values: unique,
-    unknown,
-  };
-};
+const uniqueValues = (
+  values: readonly string[],
+  unknown = 0,
+): StaticValues => ({
+  values: uniqueSorted(values),
+  unknown,
+});
 
 /** Complete factory exports once the shared alias-aware write index is ready. */
 export const finishBundlerExports = (

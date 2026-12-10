@@ -13,6 +13,7 @@ import {
   hasElfMagic,
   BinaryFormatFailure,
   BinaryReader,
+  exactBinaryNumber,
   BinaryResourceFailure,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
   nativeStructureFailure,
@@ -72,12 +73,15 @@ export class DwarfSectionAllowanceFailure extends ParseFailureError<"limit"> {
   }
 }
 
-export interface LocatedDwarfSection {
+interface DwarfSectionLocation {
   readonly name: string;
   readonly role: DwarfSectionRole;
   readonly offset: number;
   readonly size: number;
   readonly compression: "none" | "zlib" | "zstd";
+}
+
+export interface LocatedDwarfSection extends DwarfSectionLocation {
   readonly uncompressed_size: number;
   readonly bytes: Buffer;
 }
@@ -98,16 +102,21 @@ export type DebugInfoAvailability =
   /** The section stores bytes that were not decoded. Its units are unknown. */
   | { readonly state: "unreadable"; readonly reason: string };
 
-/** Slice-relative debug sections. The caller adds a universal-slice file offset. */
-export interface LocatedDwarfImage {
+interface DwarfImageMetadata {
   readonly format: "elf" | "pe" | "macho";
   readonly bits: 32 | 64;
   readonly byte_order: "little" | "big";
   readonly machine: number | null;
   readonly architecture: BinaryArchitecture | null;
+  readonly gnuDebugLink: boolean;
+  /** Names of sections relocating DWARF on an ET_REL image; not applied. */
+  readonly unappliedDebugRelocations: readonly string[];
+}
+
+/** Slice-relative debug sections. The caller adds a universal-slice file offset. */
+export interface LocatedDwarfImage extends DwarfImageMetadata {
   readonly sections: readonly LocatedDwarfSection[];
   readonly omissions: readonly DwarfSectionOmission[];
-  readonly gnuDebugLink: boolean;
   readonly debugInfo: DebugInfoAvailability;
   readonly info: Buffer | null;
   readonly abbrev: Buffer | null;
@@ -117,8 +126,6 @@ export interface LocatedDwarfImage {
   /** Null when `.debug_info` is absent or compressed. */
   readonly infoFileOffset: number | null;
   readonly infoCompressed: boolean;
-  /** Names of sections relocating DWARF on an ET_REL image; not applied. */
-  readonly unappliedDebugRelocations: readonly string[];
 }
 
 interface UnreadSection {
@@ -126,14 +133,9 @@ interface UnreadSection {
   readonly reason: string;
 }
 
-interface Candidate {
-  readonly name: string;
-  readonly role: DwarfSectionRole;
-  readonly offset: number;
-  readonly size: number;
+interface Candidate extends DwarfSectionLocation {
   readonly unread: UnreadSection | null;
   readonly body: Buffer;
-  readonly compression: "none" | "zlib" | "zstd";
   readonly uncompressedSize: number;
 }
 
@@ -352,24 +354,11 @@ const fits = (offset: bigint, size: bigint, fileBytes: number): boolean =>
   offset <= BigInt(fileBytes) &&
   size <= BigInt(fileBytes) - offset;
 
-const asNumber = (value: bigint): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    throw new BinaryFormatFailure(
-      "malformed",
-      "Section offset exceeds exact host precision",
-    );
-  return Number(value);
-};
+const asNumber = (value: bigint): number =>
+  exactBinaryNumber(value, "Section offset");
 
-interface ImageIdentity {
-  readonly format: "elf" | "pe" | "macho";
-  readonly bits: 32 | 64;
-  readonly byte_order: "little" | "big";
-  readonly machine: number | null;
-  readonly architecture: BinaryArchitecture | null;
+interface ImageIdentity extends DwarfImageMetadata {
   readonly candidates: readonly Candidate[];
-  readonly gnuDebugLink: boolean;
-  readonly unappliedDebugRelocations: readonly string[];
 }
 
 interface InflateBudget {

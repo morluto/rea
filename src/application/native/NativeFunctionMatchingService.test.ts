@@ -331,12 +331,14 @@ it.each(["", "ram:"])(
     };
     const l = dossier("1", "0x10"),
       r = dossier("2", "0x20");
-    const { report } = await compare({
-      left,
-      right,
-      left_observations: [observe("1", "analyze_function", l)],
-      right_observations: [observe("2", "analyze_function", r)],
-    });
+    const compareDossier = (value: typeof l, complete = true) =>
+      compare({
+        left,
+        right,
+        left_observations: [observe("1", "analyze_function", value, complete)],
+        right_observations: [observe("2", "analyze_function", r)],
+      });
+    const { report } = await compareDossier(l);
     expect(report.summary).toEqual({
       matched: 0,
       only_left: 0,
@@ -354,33 +356,18 @@ it.each(["", "ram:"])(
     if (unknownOrigin.callees[0] === undefined)
       throw new Error("Missing fixture callee");
     unknownOrigin.callees[0].symbol = null;
-    const unqualified = await compare({
-      left,
-      right,
-      left_observations: [observe("1", "analyze_function", unknownOrigin)],
-      right_observations: [observe("2", "analyze_function", r)],
-    });
+    const unqualified = await compareDossier(unknownOrigin);
     expect(unqualified.report.source_coverage.left_structural_candidates).toBe(
       0,
     );
-    const incomplete = await compare({
-      left,
-      right,
-      left_observations: [observe("1", "analyze_function", l, false)],
-      right_observations: [observe("2", "analyze_function", r)],
-    });
+    const incomplete = await compareDossier(l, false);
     expect(incomplete.report.summary.unresolved).toBe(0);
     expect(incomplete.report.source_coverage.left_structural_candidates).toBe(
       0,
     );
     const legacy = { ...l };
     delete legacy.facet_availability;
-    const missingFacets = await compare({
-      left,
-      right,
-      left_observations: [observe("1", "analyze_function", legacy)],
-      right_observations: [observe("2", "analyze_function", r)],
-    });
+    const missingFacets = await compareDossier(legacy);
     expect(
       missingFacets.report.source_coverage.left_structural_candidates,
     ).toBe(0);
@@ -389,12 +376,7 @@ it.each(["", "ram:"])(
     l.referenced_strings = [];
     r.callees = [];
     r.referenced_strings = [];
-    const uninformative = await compare({
-      left,
-      right,
-      left_observations: [observe("1", "analyze_function", l)],
-      right_observations: [observe("2", "analyze_function", r)],
-    });
+    const uninformative = await compareDossier(l);
     expect(
       uninformative.report.source_coverage.left_structural_candidates,
     ).toBe(0);

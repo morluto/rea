@@ -30,6 +30,7 @@ import type { RequireResolveSearchPaths } from "./javascriptStaticAnalysisTypes.
 import {
   resolveSemanticBindingState,
   semanticResolutionBlocked,
+  semanticBindingLookupAt,
   semanticPrototypeOwners,
   semanticStableInitializer,
   type JavaScriptSemanticAnalysisState,
@@ -2123,8 +2124,7 @@ export const semanticGlobalProcessOrigin = (
   use: SemanticGlobalProcessUse = "read",
 ): JavaScriptModuleOrigin | undefined =>
   t.isIdentifier(node, { name: "process" }) &&
-  resolveSemanticBindingState(state, node, "process") === undefined &&
-  !semanticResolutionBlocked(state, node, "process") &&
+  semanticBindingLookupAt(state, node, "process").kind === "ambient" &&
   globalProcessAt(node, state, use)
     ? { specifier: "node:process", importedPath: [], resolutionMode: "require" }
     : undefined;
@@ -2141,8 +2141,7 @@ export const semanticGlobalProcessPathOrigin = (
   if (
     !t.isIdentifier(current) ||
     !["globalThis", "global", "window", "self"].includes(current.name) ||
-    resolveSemanticBindingState(state, current, current.name) !== undefined ||
-    semanticResolutionBlocked(state, current, current.name) ||
+    semanticBindingLookupAt(state, current, current.name).kind !== "ambient" ||
     members[0] !== "process" ||
     !globalProcessAt(node, state, use)
   )

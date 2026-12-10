@@ -11,11 +11,8 @@ import {
 } from "../../domain/native/elfDependencies.js";
 import { readElfDependencies } from "../../domain/desktop/elfDependencies.js";
 import { readElfHardening } from "../hardening/ElfHardening.js";
-import {
-  elfDependencyByteSource,
-  elfDependencyFixture,
-  elfHash,
-} from "./ElfDependencies.fixture.js";
+import { elfDependencyFixture, elfHash } from "./ElfDependencies.fixture.js";
+import { elfFixtureByteSource } from "./ElfByteSource.fixture.js";
 import { parseElfDependenciesFromHandle } from "./ElfDependencyParser.js";
 import type { PrefixedByteSource } from "../../domain/byteSource.js";
 
@@ -31,7 +28,7 @@ const parse = async (
 ) =>
   elfDependenciesSchema.parse(
     await parseElfDependenciesFromHandle(
-      elfDependencyByteSource(bytes),
+      elfFixtureByteSource(bytes),
       {
         path: artifactPath,
         sha256: "ab".repeat(32),
@@ -1238,7 +1235,7 @@ const readFromSource = (
   onYield: () => Promise<void> = async () => {},
 ) =>
   parseElfDependenciesFromHandle(
-    elfDependencyByteSource(bytes, 64, readRange),
+    elfFixtureByteSource(bytes, 64, readRange),
     { path: artifactPath, sha256: "ab".repeat(32), bytes: bytes.length },
     inspectElfDependenciesInputSchema.parse({ path: artifactPath }),
     onYield,

@@ -369,44 +369,31 @@ export const utmpMembers = (
   profile: UtmpFormatProfile,
 ): readonly UtmpMember[] => {
   const layout = utmpFieldLayout(profile);
+  const member = (name: string, offset: number, bytes: number): UtmpMember => ({
+    name,
+    offset,
+    bytes,
+  });
   return [
-    { name: "ut_type", offset: TYPE_OFFSET, bytes: 2 },
-    { name: "ut_pid", offset: PID_OFFSET, bytes: 4 },
-    { name: "ut_line", offset: LINE_OFFSET, bytes: LINE_BYTES },
-    { name: "ut_id", offset: ID_OFFSET, bytes: ID_BYTES },
-    { name: "ut_user", offset: USER_OFFSET, bytes: USER_BYTES },
-    { name: "ut_host", offset: HOST_OFFSET, bytes: HOST_BYTES },
-    {
-      name: "ut_exit.e_termination",
-      offset: EXIT_TERMINATION_OFFSET,
-      bytes: 2,
-    },
-    { name: "ut_exit.e_exit", offset: EXIT_CODE_OFFSET, bytes: 2 },
-    {
-      name: "ut_session",
-      offset: layout.sessionOffset,
-      bytes: profile.sessionBytes,
-    },
-    {
-      name: "ut_tv.tv_sec",
-      offset: layout.secondsOffset,
-      bytes: profile.timeBytes,
-    },
-    {
-      name: "ut_tv.tv_usec",
-      offset: layout.microsecondsOffset,
-      bytes: profile.timeBytes,
-    },
-    ...Array.from({ length: ADDRESS_V6_FIELDS }, (_, slot) => ({
-      name: `ut_addr_v6[${String(slot)}]`,
-      offset: layout.addressOffset + slot * 4,
-      bytes: 4,
-    })),
-    {
-      name: profile.reservedMemberName,
-      offset: layout.addressOffset + ADDRESS_V6_FIELDS * 4,
-      bytes: RESERVED_BYTES,
-    },
+    member("ut_type", TYPE_OFFSET, 2),
+    member("ut_pid", PID_OFFSET, 4),
+    member("ut_line", LINE_OFFSET, LINE_BYTES),
+    member("ut_id", ID_OFFSET, ID_BYTES),
+    member("ut_user", USER_OFFSET, USER_BYTES),
+    member("ut_host", HOST_OFFSET, HOST_BYTES),
+    member("ut_exit.e_termination", EXIT_TERMINATION_OFFSET, 2),
+    member("ut_exit.e_exit", EXIT_CODE_OFFSET, 2),
+    member("ut_session", layout.sessionOffset, profile.sessionBytes),
+    member("ut_tv.tv_sec", layout.secondsOffset, profile.timeBytes),
+    member("ut_tv.tv_usec", layout.microsecondsOffset, profile.timeBytes),
+    ...Array.from({ length: ADDRESS_V6_FIELDS }, (_, slot) =>
+      member(`ut_addr_v6[${String(slot)}]`, layout.addressOffset + slot * 4, 4),
+    ),
+    member(
+      profile.reservedMemberName,
+      layout.addressOffset + ADDRESS_V6_FIELDS * 4,
+      RESERVED_BYTES,
+    ),
   ];
 };
 
@@ -415,19 +402,18 @@ export const utmpMembers = (
  * whose bytes end early keeps every member it holds whole and names the rest.
  */
 const decodeRecords = (
-  bytes: Buffer,
   reader: BinaryReader,
   profile: UtmpFormatProfile,
+  members: readonly UtmpMember[],
   examined: number,
   issues: UtmpIssue[],
 ): UtmpRecord[] => {
-  const members = utmpMembers(profile);
   const memberAt = new Map(members.map((member) => [member.name, member]));
   const records: UtmpRecord[] = [];
 
   for (let index = 0; index < examined; index += 1) {
     const base = index * profile.recordBytes;
-    const available = Math.min(profile.recordBytes, bytes.length - base);
+    const available = Math.min(profile.recordBytes, reader.bytes.length - base);
     const holds = (member: UtmpMember): boolean =>
       member.offset + member.bytes <= available;
     const present = (name: string): UtmpMember | undefined => {
@@ -442,7 +428,7 @@ const decodeRecords = (
       const member = present(name);
       if (member === undefined) return null;
       const decoded = decodeFixedWidth(
-        bytes.subarray(
+        reader.bytes.subarray(
           base + member.offset,
           base + member.offset + member.bytes,
         ),
@@ -590,12 +576,13 @@ export const parseUtmpFile = (
   // A truncated tail is a record as soon as it holds `ut_type` whole: every
   // later member it reaches is decoded and the rest are named in its coverage,
   // so complete members are never dropped for the ones that are missing.
-  const typeMember = utmpMembers(profile)[0]!;
+  const members = utmpMembers(profile);
+  const typeMember = members[0]!;
   const tailDecodable = remainder >= typeMember.offset + typeMember.bytes;
   const decodable = tailDecodable ? whole + 1 : whole;
   const limit = options.maxRecords ?? UTMP_RECORD_LIMIT;
   const examined = Math.min(decodable, limit);
-  const records = decodeRecords(bytes, reader, profile, examined, issues);
+  const records = decodeRecords(reader, profile, members, examined, issues);
 
   if (decodable > examined)
     issues.push({

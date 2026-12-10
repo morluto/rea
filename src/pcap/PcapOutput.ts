@@ -1,3 +1,4 @@
+import { consumeCount } from "../domain/valueCounts.js";
 import { appendToMapList } from "../domain/appendToMapList.js";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import {
@@ -485,13 +486,7 @@ const recordPacketEndpoints = (
         scratch.add(addr1);
         scratch.add(address);
       }
-      const prev = state.endpoints.get(address);
-      if (prev === undefined) {
-        chargeRetainedString(state, address);
-        state.endpoints.set(address, 1);
-      } else {
-        state.endpoints.set(address, prev + 1);
-      }
+      countValue(state.endpoints, address, state);
     }
   };
   visit(field("ip.src"));
@@ -626,15 +621,7 @@ const processPacketNonDns = (
   for (let i = 0; i < snis.length; i += 1) {
     if (snis[i] !== "") addChargedString(state, state.sni, snis[i]!);
   }
-  if (protocol !== "") {
-    const prev = state.protocols.get(protocol);
-    if (prev === undefined) {
-      chargeRetainedString(state, protocol);
-      state.protocols.set(protocol, 1);
-    } else {
-      state.protocols.set(protocol, prev + 1);
-    }
-  }
+  if (protocol !== "") countValue(state.protocols, protocol, state);
   recordPacketHttpUris(state, field);
   return (
     layers.dns !== undefined ||
@@ -646,16 +633,15 @@ const processPacketNonDns = (
   );
 };
 
-const countValue = (counts: Map<string, number>, value: string): void => {
-  counts.set(value, (counts.get(value) ?? 0) + 1);
-};
-
-const consumeCount = (counts: Map<string, number>, value: string): boolean => {
-  const remaining = counts.get(value) ?? 0;
-  if (remaining === 0) return false;
-  if (remaining === 1) counts.delete(value);
-  else counts.set(value, remaining - 1);
-  return true;
+const countValue = (
+  counts: Map<string, number>,
+  value: string,
+  retained?: NonDnsAccumulator,
+): void => {
+  const previous = counts.get(value);
+  if (previous === undefined && retained !== undefined)
+    chargeRetainedString(retained, value);
+  counts.set(value, (previous ?? 0) + 1);
 };
 
 const dnsQueryKey = (

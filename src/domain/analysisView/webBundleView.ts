@@ -3,7 +3,7 @@ import { z } from "zod";
 import { boundedList } from "../boundedList.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import type { JsonValue } from "../jsonValue.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import {
   webBundleAnalysisSchema,
   type WebBundleAnalysis,
@@ -20,12 +20,12 @@ import {
 import {
   boundedViewMessages,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
   ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
   analysisViewPageTooLarge,
-  analysisViewInputError,
+  invalidAnalysisViewOperation,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import {
@@ -150,14 +150,8 @@ export const projectWebBundleView = (
   if (selected === undefined)
     return invalidAnalysisView("Select a web-bundle or summary view.", "kind");
   if (parent.operation !== "analyze_web_bundle")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "operation"],
-          reason: "invalid_value",
-          message: "Web-bundle views require analyze_web_bundle Evidence.",
-        },
-      ]),
+    return invalidAnalysisViewOperation(
+      "Web-bundle views require analyze_web_bundle Evidence.",
     );
 
   const parsed = readReport(parent);
@@ -290,15 +284,13 @@ export const projectWebBundleView = (
     );
     if (!selectedRows.ok) return tooLarge(view.collection);
 
-    const { rows: items, total, byte_limited } = selectedRows.value;
-    const result = {
-      ...baseEnvelope,
-      items: webBundleViewItemsSchema.parse(items),
-      byte_limited,
-      coverage: pageViewCoverage(view.offset, items.length, total),
-    };
-
-    return finishPage(view.collection, result);
+    return finishPage(
+      view.collection,
+      byteBoundedItemsPage(baseEnvelope, {
+        ...selectedRows.value,
+        rows: webBundleViewItemsSchema.parse(selectedRows.value.rows),
+      }),
+    );
   };
 
   if (view.collection === "endpoints") {
