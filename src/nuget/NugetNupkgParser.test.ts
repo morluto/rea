@@ -1,7 +1,7 @@
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { expect, it, vi } from "vitest";
-import { createHash } from "node:crypto";
+import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -34,11 +34,7 @@ const defaults = inspectNugetNupkgInputSchema.parse({
   path: "/artifacts/Demo.Package.nupkg",
 });
 
-const artifactOf = (bytes: Uint8Array) => ({
-  path: defaults.path,
-  sha256: createHash("sha256").update(bytes).digest("hex"),
-  bytes: bytes.length,
-});
+const artifactOf = (bytes: Uint8Array) => fixtureArtifact(defaults.path, bytes);
 
 const parseFixture = (bytes: Uint8Array) =>
   parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults);

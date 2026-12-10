@@ -1,3 +1,4 @@
+import { throwIfElectronInspectionCancelled } from "./CdpCaptureValues.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
 import type {
   ElectronPageInspection,
@@ -6,17 +7,24 @@ import type {
 import type { CdpConnection } from "./CdpConnection.js";
 import { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
 import type { CdpEndpointTarget } from "./CdpEndpoint.js";
-import { optionalCdpCommand } from "./CdpOptionalCommand.js";
 import {
   authorizedElectronFile,
   type ElectronFileScope,
 } from "./ElectronFileScope.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
 import {
   parseCdpWorkerTarget,
   workerTargetOwnership,
 } from "./CdpWorkerTarget.js";
+import { observeCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
+
+export const electronFrameSections = [
+  "frames",
+  "dom",
+  "scripts",
+  "script_sources",
+  "resources",
+] as const;
 
 /** Inventory local worker targets without attaching to them. */
 export const captureElectronWorkers = async (input: {
@@ -30,15 +38,13 @@ export const captureElectronWorkers = async (input: {
   readonly asarHeaderAdmission: AsarHeaderAdmission;
   readonly files?: ElectronFileScope;
 }): Promise<ElectronPageInspection["workers"]> => {
-  const result = await optionalCdpCommand(
-    {
-      connection: input.connection,
-      sessionId: undefined,
-      ...(input.signal === undefined ? {} : { signal: input.signal }),
-    },
-    "Target.getTargets",
-    {},
+  const result = await observeCdpFrameTargetCoverage(
+    input,
+    input.target.id,
+    input.frameIds,
+    input.completeness,
     input.limitations,
+    electronFrameSections,
   );
   if (!result.ok) {
     // A malformed target list is unreadable, not empty.
@@ -50,7 +56,7 @@ export const captureElectronWorkers = async (input: {
   const workers: ElectronPageInspection["workers"] = [];
   const { targetInfos } = result.value;
   for (const entry of targetInfos) {
-    throwIfElectronWorkerCaptureCancelled(input.signal);
+    throwIfElectronInspectionCancelled(input.signal);
     const parsed = parseCdpWorkerTarget(entry);
     if (!parsed.ok) {
       input.completeness.exclude("workers", "invalid_protocol_value");
@@ -93,9 +99,4 @@ export const captureElectronWorkers = async (input: {
   return workers.sort((left, right) =>
     compareUnicodeCodePoints(left.target_id, right.target_id),
   );
-};
-
-const throwIfElectronWorkerCaptureCancelled = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
-    throw cancelledBy("inspect_electron_page", signal);
 };

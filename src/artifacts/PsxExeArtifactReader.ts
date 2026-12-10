@@ -34,10 +34,6 @@ export class PsxExeArtifactReader extends PositionalArtifactReader<PsxExeMetadat
     super(path, "PS-X EXE", admitted);
   }
 
-  formatMetadata(): PsxExeMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<PsxExeMetadata>> {

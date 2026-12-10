@@ -1,3 +1,4 @@
+import { parentPath } from "./inventoryParentPath.js";
 import { IL2CPP_METADATA_VERSIONS } from "./il2cpp/il2cppMetadata.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { desktopPathConventions } from "./nativeConvention.js";
@@ -68,31 +69,12 @@ const RUNTIME_FACADE =
 
 const baseName = (path: string): string =>
   path.slice(path.lastIndexOf("/") + 1);
-const directoryOf = (path: string): string => {
-  const slash = path.lastIndexOf("/");
-  return slash < 0 ? "" : path.slice(0, slash);
-};
 const stemOf = (name: string): string => {
   const dot = name.lastIndexOf(".");
   return dot <= 0 ? name : name.slice(0, dot);
 };
 
-/**
- * Stems the release names as its own code: a host's `<name>.runtimeconfig.json`
- * or `<name>.deps.json`, and an assembly shipped with its `<name>.pdb`.
- */
-const applicationStems = (files: readonly DesktopFile[]): Set<string> => {
-  const stems = new Set<string>();
-  for (const file of files) {
-    if (file.kind !== "file") continue;
-    const name = baseName(file.path).toLowerCase();
-    const directory = directoryOf(file.path).toLowerCase();
-    for (const suffix of [".runtimeconfig.json", ".deps.json", ".pdb"])
-      if (name.endsWith(suffix) && name.length > suffix.length)
-        stems.add(`${directory}/${name.slice(0, -suffix.length)}`);
-  }
-  return stems;
-};
+const COMPANION_SUFFIXES = [".runtimeconfig.json", ".deps.json", ".pdb"];
 
 /** Native executables a release starts from: the shallowest PE .exe or extensionless ELF/Mach-O images. */
 const mainExecutables = (files: readonly DesktopFile[]): DesktopFile[] => {
@@ -113,6 +95,8 @@ const mainExecutables = (files: readonly DesktopFile[]): DesktopFile[] => {
 const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
   const classified = {
     managed: [] as DesktopFile[],
+    /** Stems the release names as its own code through .NET companion files. */
+    applicationStems: new Set<string>(),
     /** Managed assemblies whose CLI header declares manifest resources. */
     managedResources: new Set<DesktopFile>(),
     /** Libraries exporting UniFFI scaffolding, with the namespace named. */
@@ -133,6 +117,7 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     markerBasis: COMPONENT_MARKERS.map((): DesktopFile[] => []),
   };
 
+  const matchedGroups = new Set<DesktopFile[]>();
   for (const file of files) {
     let hasCli = false;
     let hasUnityRef = false;
@@ -141,13 +126,15 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     let hasSupportedMetadata = false;
     let hasIl2cppLib = false;
     let hasNativeImage = false;
-    let hasGodot = false;
-    let hasUnityfs = false;
-    let hasGamemaker = false;
-    let hasUnreal = false;
-    let hasElectron = false;
-    let hasElectronManifest = false;
     if (file.kind === "directory") classified.directories.set(file.path, file);
+    if (file.kind === "file") {
+      const name = baseName(file.path).toLowerCase();
+      for (const suffix of COMPANION_SUFFIXES)
+        if (name.endsWith(suffix) && name.length > suffix.length)
+          classified.applicationStems.add(
+            `${parentPath(file.path).toLowerCase()}/${name.slice(0, -suffix.length)}`,
+          );
+    }
 
     for (const fact of file.facts) {
       switch (fact.kind) {
@@ -181,22 +168,22 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
           hasNativeImage = true;
           break;
         case "godot-pck-header":
-          hasGodot = true;
+          matchedGroups.add(classified.godot);
           break;
         case "unityfs-header":
-          hasUnityfs = true;
+          matchedGroups.add(classified.unityfs);
           break;
         case "gamemaker-form-header":
-          hasGamemaker = true;
+          matchedGroups.add(classified.gamemaker);
           break;
         case "unreal-container-convention":
-          hasUnreal = true;
+          matchedGroups.add(classified.unreal);
           break;
         case "electron-asar-convention":
-          hasElectron = true;
+          matchedGroups.add(classified.electron);
           break;
         case "electron-app-directory-convention":
-          hasElectronManifest = true;
+          matchedGroups.add(classified.electronManifests);
           break;
       }
     }
@@ -216,12 +203,10 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
       if (hasSupportedMetadata) classified.supportedMetadata.push(file);
     }
     if (hasIl2cppLib && hasNativeImage) classified.il2cpp.push(file);
-    if (hasGodot) classified.godot.push(file);
-    if (hasUnityfs) classified.unityfs.push(file);
-    if (hasGamemaker) classified.gamemaker.push(file);
-    if (hasUnreal) classified.unreal.push(file);
-    if (hasElectron) classified.electron.push(file);
-    if (hasElectronManifest) classified.electronManifests.push(file);
+    if (matchedGroups.size > 0) {
+      for (const group of matchedGroups) group.push(file);
+      matchedGroups.clear();
+    }
     for (let i = 0; i < COMPONENT_MARKERS.length; i++)
       if (COMPONENT_MARKERS[i]!.expression.test(file.path))
         classified.markerBasis[i]!.push(file);
@@ -306,7 +291,7 @@ export const projectDesktopApplication = (
     );
   }
   for (const manifest of classified.electronManifests) {
-    const folder = classified.directories.get(directoryOf(manifest.path));
+    const folder = classified.directories.get(parentPath(manifest.path));
     if (folder !== undefined)
       probe(
         "analyze_javascript_application",
@@ -344,10 +329,9 @@ export const projectDesktopApplication = (
       'Inventory types, members and user strings of this predefined script assembly in a Unity IL2CPP backup folder; its correspondence to the shipped native code is unknown. Start with detail "summary" and page rows through inspect_analysis_view.',
       "application",
     );
-  const ownStems = applicationStems(files);
   const isOwn = (file: DesktopFile): boolean =>
-    ownStems.has(
-      `${directoryOf(file.path).toLowerCase()}/${stemOf(baseName(file.path)).toLowerCase()}`,
+    classified.applicationStems.has(
+      `${parentPath(file.path).toLowerCase()}/${stemOf(baseName(file.path)).toLowerCase()}`,
     );
   const defer = (
     operation: DesktopApplication["deferred_probes"][number]["operation"],

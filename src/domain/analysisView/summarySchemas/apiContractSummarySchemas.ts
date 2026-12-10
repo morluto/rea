@@ -3,7 +3,7 @@ import { apiContractArtifactSchema } from "../../apiContract/apiContract.js";
 import { apiContractViewRequestSchema } from "../../apiContract/apiContractQuery.js";
 import { graphqlContractViewRequestSchema } from "../../apiContract/graphqlContractQuery.js";
 import {
-  summaryViewResultBase,
+  producerSummarySchema,
   viewResultBaseFields,
 } from "../analysisViewBase.js";
 import {
@@ -15,14 +15,10 @@ import {
   graphqlContractViewItemsSchema,
 } from "../graphqlContractView.js";
 
-export const apiContractSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("inspect_api_contract"),
-  summary: z.union([
-    apiContractViewContextSchema,
-    graphqlContractViewContextSchema,
-  ]),
-});
+export const apiContractSummaryViewResultSchema = producerSummarySchema(
+  "inspect_api_contract",
+  z.union([apiContractViewContextSchema, graphqlContractViewContextSchema]),
+);
 
 export const apiContractPageViewResultSchema = z.strictObject({
   ...viewResultBaseFields,

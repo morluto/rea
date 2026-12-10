@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { access, lstat, stat } from "node:fs/promises";
 import { dirname, posix, win32 } from "node:path";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 import type {
   DoctorProviderCheck,
@@ -324,7 +325,7 @@ const cacheCheck = async (
       };
     await access(inspected, constants.W_OK | constants.X_OK);
   } catch (cause: unknown) {
-    if (isMissing(cause)) {
+    if (systemCodeFromError(cause) === "ENOENT") {
       const creatable = await nearestDirectoryWritable(inspected);
       return creatable.ok
         ? {
@@ -389,7 +390,10 @@ const nearestDirectoryWritable = async (
       return { ok: true };
     } catch (cause: unknown) {
       const parent = dirname(candidate);
-      const absent = isMissing(cause) ? await entryAbsent(candidate) : false;
+      const absent =
+        systemCodeFromError(cause) === "ENOENT"
+          ? await entryAbsent(candidate)
+          : false;
       if (absent !== true || parent === candidate)
         return {
           ok: false,
@@ -403,9 +407,6 @@ const nearestDirectoryWritable = async (
   }
 };
 
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
-
 /** True when nothing occupies `path`; otherwise why its name is unusable. */
 const entryAbsent = async (path: string): Promise<true | string> => {
   try {
@@ -413,7 +414,7 @@ const entryAbsent = async (path: string): Promise<true | string> => {
       ? `${path} is a symbolic link whose target does not exist.`
       : `${path} exists but cannot be resolved.`;
   } catch (cause: unknown) {
-    return isMissing(cause)
+    return systemCodeFromError(cause) === "ENOENT"
       ? true
       : `${path} cannot be inspected: ${errorMessage(cause)}`;
   }

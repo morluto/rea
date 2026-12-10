@@ -38,10 +38,6 @@ export class IntelIfdArtifactReader extends PositionalArtifactReader<IntelIfdMet
     super(path, "Intel IFD", admitted, "Intel SPI Flash Descriptor image");
   }
 
-  formatMetadata(): IntelIfdMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
   protected override entryEndedEarly(
     entry: PositionalArtifactEntry,
   ): ArtifactReaderFailure {

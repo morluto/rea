@@ -2,8 +2,10 @@ import { z } from "zod";
 
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { coverageStatusSchema } from "../coverage.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import { parameterBudgetLimit } from "../parameterBudget.js";
 import { managedInspectionBudgetShape } from "./managedInspectionLimits.js";
 
 /** Format identity for typed descriptor recovery failures. */
@@ -26,26 +28,22 @@ export const PROTOBUF_DESCRIPTOR_DEPTH = {
 /** The per-call control that stopped recovery, with the bounds the next call accepts. */
 export const protobufDescriptorBudgetLimit = (
   effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: "max_descriptor_bytes",
-  effective_value: effectiveValue,
-  unit: "bytes",
-  ...PROTOBUF_DESCRIPTOR_BUDGET,
-  applies_at: "next_call",
-});
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    "max_descriptor_bytes",
+    { ...PROTOBUF_DESCRIPTOR_BUDGET, unit: "bytes" },
+    effectiveValue,
+  );
 
 /** The nesting control that stopped recovery. */
 export const protobufDescriptorDepthLimit = (
   effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: "max_descriptor_depth",
-  effective_value: effectiveValue,
-  unit: "count",
-  ...PROTOBUF_DESCRIPTOR_DEPTH,
-  applies_at: "next_call",
-});
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    "max_descriptor_depth",
+    { ...PROTOBUF_DESCRIPTOR_DEPTH, unit: "count" },
+    effectiveValue,
+  );
 
 export const recoverProtobufDescriptorsInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
@@ -104,11 +102,7 @@ const descriptorSchema = z.strictObject({
 });
 
 export const protobufDescriptorsSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: count,
-  }),
+  artifact: artifactReportSourceSchema(count),
   descriptors: z.array(descriptorSchema),
   /**
    * A FileDescriptorSet of every recovered file, dependencies first, with

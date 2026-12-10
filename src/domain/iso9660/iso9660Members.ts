@@ -100,23 +100,6 @@ const decodeJolietIdentifier = (record: Iso9660DirectoryRecord): string => {
   return name;
 };
 
-const decodeIdentifier = (
-  record: Iso9660DirectoryRecord,
-  joliet: boolean,
-): Pick<Iso9660Member, "identifier" | "identifierCharset"> => {
-  if (joliet)
-    return {
-      identifier: decodeJolietIdentifier(record),
-      identifierCharset: "ucs-2",
-    };
-  return {
-    identifier: record.identifier.toString("latin1"),
-    identifierCharset: record.identifier.some((byte) => byte > 0x7f)
-      ? "undeclared"
-      : "ascii",
-  };
-};
-
 const memberName = (identifier: string, directory: boolean): string => {
   if (directory) return identifier;
   const unversioned = identifier.replace(/;\d+$/u, "");
@@ -155,12 +138,20 @@ const memberOf = (
   layout: Iso9660ExtentLayout,
   dataLengthDisagreements: readonly Iso9660DataLengthDisagreement[],
 ): Iso9660Member => {
-  const decoded = decodeIdentifier(first, joliet);
+  const identifier = joliet
+    ? decodeJolietIdentifier(first)
+    : first.identifier.toString("latin1");
+  const identifierCharset = joliet
+    ? "ucs-2"
+    : first.identifier.some((byte) => byte > 0x7f)
+      ? "undeclared"
+      : "ascii";
   const directory = (first.flags & ISO9660_FLAG_DIRECTORY) !== 0;
   return {
     recordOffset: first.offset,
-    ...decoded,
-    name: memberName(decoded.identifier, directory),
+    identifier,
+    identifierCharset,
+    name: memberName(identifier, directory),
     directory,
     flags: first.flags,
     recordingDate: first.recordingDate,

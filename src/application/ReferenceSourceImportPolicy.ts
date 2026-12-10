@@ -32,6 +32,7 @@ import {
   regularFileCancellation,
 } from "../filesystem/OwnedRegularFile.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { rootFilesystemFailure } from "../reference/ReferenceSourceFailureBuilders.js";
 
 /** Validated inputs ready for filesystem traversal. */
@@ -124,15 +125,7 @@ const readPolicyFile = async (
     try {
       await lstat(policyPath);
     } catch (cause: unknown) {
-      if (
-        !(
-          typeof cause === "object" &&
-          cause !== null &&
-          "code" in cause &&
-          cause.code === "ENOENT"
-        )
-      )
-        throw cause;
+      if (reportedSystemCode(cause) !== "ENOENT") throw cause;
       present = false;
     }
     if (signal?.aborted === true)

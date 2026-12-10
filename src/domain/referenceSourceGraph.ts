@@ -9,7 +9,7 @@ import {
   createReferenceSourcePathLookup,
   isPortableAbsoluteReferenceTarget,
 } from "./referenceSourcePathIdentity.js";
-import { firstNonIncreasingIndex } from "./canonicalOrdering.js";
+import { addSortedUniqueIssue } from "./zodCollectionSteps.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import { nonEmptyTextSchema } from "./textSchemas.js";
@@ -286,15 +286,7 @@ const checkSortedUnique = (
   values: readonly string[],
   field: string,
   context: z.RefinementCtx,
-): void => {
-  const index = firstNonIncreasingIndex(values);
-  if (index !== undefined)
-    context.addIssue({
-      code: "custom",
-      message: `${field} must be sorted and unique by Unicode code point`,
-      path: [field, index],
-    });
-};
+): void => addSortedUniqueIssue(values, [field], field, context);
 
 /** Derive the canonical language and manifest indexes from inventoried files. */
 export const historicalSourceIndexes = (

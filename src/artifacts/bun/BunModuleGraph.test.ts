@@ -128,9 +128,14 @@ it.each([
   },
 );
 
-it.each([0, 16])(
-  "decodes legacy Mach-O four-byte prefixes with %s padding bytes",
-  async (padding) => {
+it.each([
+  ["Mach-O", 0, machoBunSection, "mach-o-section"],
+  ["Mach-O", 16, machoBunSection, "mach-o-section"],
+  ["PE", 0, peBunSection, "pe-section"],
+  ["PE", 16, peBunSection, "pe-section"],
+] as const)(
+  "decodes legacy %s four-byte prefixes with %s padding bytes",
+  async (_label, padding, carrier, carrierName) => {
     const payload = bunModuleGraphPayload({
       revision: "bun-1.3.3",
       modules: [
@@ -139,16 +144,13 @@ it.each([0, 16])(
     });
     const prefix = Buffer.alloc(4);
     prefix.writeUInt32LE(payload.length);
-    const bytes = machoBunSection(
-      Buffer.concat([prefix, payload, Buffer.alloc(padding)]),
-    );
+    const section = Buffer.concat([prefix, payload, Buffer.alloc(padding)]);
+    const bytes = carrier(section);
     const result = await locate(bytes);
     if (result.status !== "present" || !result.graph)
       throw new Error("missing graph");
-    expect(result.graph.carrier).toBe("mach-o-section");
-    expect(result.graph.payloadOffset).toBe(
-      bytes.length - padding - payload.length,
-    );
+    expect(result.graph.carrier).toBe(carrierName);
+    expect(result.graph.payloadOffset).toBe(bytes.indexOf(section) + 4);
     expect(result.graph.payloadLength).toBe(payload.length);
     const module = (await decodeBunModuleGraph(result.graph)).modules[0]!;
     expect(module.nameText.text).toBe("/$bunfs/root/main.js");
@@ -163,9 +165,14 @@ it.each([0, 16])(
   },
 );
 
-it.each(["trailer", "byte_count"])(
-  "rejects legacy Mach-O prefixes with invalid %s",
-  async (field) => {
+it.each([
+  ["Mach-O", "trailer", machoBunSection],
+  ["Mach-O", "byte_count", machoBunSection],
+  ["PE", "trailer", peBunSection],
+  ["PE", "byte_count", peBunSection],
+] as const)(
+  "rejects legacy %s prefixes with invalid %s",
+  async (_label, field, carrier) => {
     const payload = bunModuleGraphPayload({
       revision: "bun-1.3.3",
       modules: [{ name: "/$bunfs/root/main.js" }],
@@ -179,7 +186,7 @@ it.each(["trailer", "byte_count"])(
     const prefix = Buffer.alloc(4);
     prefix.writeUInt32LE(payload.length);
     expect(
-      await locate(machoBunSection(Buffer.concat([prefix, payload]))),
+      await locate(carrier(Buffer.concat([prefix, payload]))),
     ).toMatchObject({ status: "present", failure: expect.anything() });
   },
 );

@@ -3,7 +3,7 @@ import type {
   JavaScriptModuleOrigin,
 } from "./javascriptSemanticIr.js";
 import type { JavaScriptSemanticPrimitive } from "./javascriptSemanticValueTypes.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { uniqueSortedBy } from "../canonicalOrdering.js";
 
 /** Construct exact local provenance without inventing module origins. */
 export const semanticLocalProvenance = (): JavaScriptBindingProvenance => ({
@@ -45,14 +45,7 @@ export const semanticOriginsProvenance = (
 /** Deduplicate and canonically order module origins. */
 export const uniqueSemanticOrigins = (
   origins: readonly JavaScriptModuleOrigin[],
-): JavaScriptModuleOrigin[] =>
-  [
-    ...new Map(
-      origins.map((origin) => [semanticOriginKey(origin), origin]),
-    ).values(),
-  ].sort((left, right) =>
-    compareUnicodeCodePoints(semanticOriginKey(left), semanticOriginKey(right)),
-  );
+): JavaScriptModuleOrigin[] => uniqueSortedBy(origins, semanticOriginKey);
 
 const semanticOriginKey = (origin: JavaScriptModuleOrigin): string =>
   JSON.stringify([

@@ -4,7 +4,7 @@ import {
   ArtifactResourceScope,
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
-  projectArtifactCloseFailure,
+  closeArtifactResources,
   projectStableArtifactFailure,
   withStableArtifactHandle,
 } from "../../resources/index.js";
@@ -28,16 +28,12 @@ export class FirmwareArchitectureCandidatesProvider implements FirmwareArchitect
   readonly identity = FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
-  async close(): Promise<void> {
-    try {
-      await this.#resources.close();
-    } catch (cause: unknown) {
-      throw projectArtifactCloseFailure(
-        cause,
-        FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER.id,
-        OPERATION,
-      );
-    }
+  close(): Promise<void> {
+    return closeArtifactResources(
+      () => this.#resources.close(),
+      FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER,
+      OPERATION,
+    );
   }
 
   async inspect(

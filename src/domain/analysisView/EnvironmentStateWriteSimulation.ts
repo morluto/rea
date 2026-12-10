@@ -717,7 +717,7 @@ export class EnvironmentStateWriteSimulation {
 
   /** The views as reads showed them. */
   views(views: readonly StateView[]): StateView[] {
-    return this.#sorted.views(this.omitted.views(views));
+    return views.map((view) => this.#viewOf(view));
   }
 
   #read(record: StateRecordFacts, index: number, tool: StateToolFacts): void {

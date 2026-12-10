@@ -183,7 +183,7 @@ export const sameMachoTargetSelection = (
 
 type MetadataReportContainer = {
   readonly format: "elf" | "pe" | "macho" | "wasm";
-  readonly selected_slice?: MachoTargetSelection;
+  readonly selected_slice?: MachoTargetSelection | undefined;
 };
 
 /**

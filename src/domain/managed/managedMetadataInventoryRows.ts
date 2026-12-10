@@ -20,6 +20,7 @@ import {
 } from "./managedMetadataLayout.js";
 import {
   metadataRowCursor,
+  type MetadataRowCursor,
   readManagedCompressedUnsigned,
   decodeMetadataCodedIndex,
   type ManagedCodedIndex,
@@ -110,6 +111,9 @@ export const readModule = (
     : { ...facts, name };
 };
 
+const readAssemblyVersion = (row: MetadataRowCursor) =>
+  [row.u16(), row.u16(), row.u16(), row.u16()].join(".");
+
 export const readAssembly = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -118,9 +122,7 @@ export const readAssembly = (
   if (table === undefined || table.rowCount === 0) return null;
   const cursor = metadataRowCursor(bytes, layout, 32, 1);
   const hashAlgorithm = cursor.u32();
-  const version = [cursor.u16(), cursor.u16(), cursor.u16(), cursor.u16()].join(
-    ".",
-  );
+  const version = readAssemblyVersion(cursor);
   const flags = cursor.u32();
   const key = readMetadataBlob(
     bytes,
@@ -148,12 +150,9 @@ const assemblyRefHeader = (
   row: number,
 ) => {
   const cursor = metadataRowCursor(bytes, layout, 35, row);
-  const version = [cursor.u16(), cursor.u16(), cursor.u16(), cursor.u16()].join(
-    ".",
-  );
   return {
     cursor,
-    version,
+    version: readAssemblyVersion(cursor),
     flags: cursor.u32(),
     keyIndex: cursor.readIndex(layout.blobIndexSize),
     name: cursor.readString(layout),
