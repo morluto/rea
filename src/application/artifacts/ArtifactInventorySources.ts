@@ -28,27 +28,24 @@ export interface ArtifactInventorySourceContext {
   readonly path: readonly (string | number)[];
 }
 
+const authenticateInventorySource = (
+  input: EvidenceInput,
+  lookup: EvidenceLookup | undefined,
+): Result<Evidence, AnalysisError> => {
+  const selected = resolveEvidenceInput(input, lookup);
+  return selected.ok ? readEvidence(selected.value) : selected;
+};
+
 /** Authenticate one selected source and resolve its exact complete inventory owner. */
 export const resolveArtifactInventoryEvidence = async (
   input: EvidenceInput,
   lookup: EvidenceLookup | undefined,
   context: ArtifactInventorySourceContext,
 ): Promise<Result<Evidence, AnalysisError>> => {
-  const selected = resolveEvidenceInput(input, lookup);
-  if (!selected.ok)
-    return err(
-      selected.error.retainDiagnostics({ input_path: [...context.path] }),
-    );
-  const authenticated = readEvidence(selected.value);
-  if (!authenticated.ok)
-    return err(
-      authenticated.error.retainDiagnostics({ input_path: [...context.path] }),
-    );
-  const resolved = await resolveCompleteArtifactInventory(
-    authenticated.value,
-    lookup,
-    context,
-  );
+  const source = authenticateInventorySource(input, lookup);
+  const resolved = source.ok
+    ? await resolveCompleteArtifactInventory(source.value, lookup, context)
+    : source;
   return resolved.ok
     ? resolved
     : err(resolved.error.retainDiagnostics({ input_path: [...context.path] }));
@@ -140,12 +137,10 @@ const resolveCompleteArtifactInventory = async (
         actual: null,
       }),
     );
-  const selected = resolveEvidenceInput(
+  const authenticated = authenticateInventorySource(
     { kind: "retained-evidence", evidence_id: parentId },
     () => parent,
   );
-  if (!selected.ok) return selected;
-  const authenticated = readEvidence(selected.value);
   if (!authenticated.ok) return authenticated;
   const owner = authenticated.value;
   const presentation = summaryPresentation(evidence, owner, summary.data);
