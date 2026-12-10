@@ -266,5 +266,31 @@ describe("IntelIfdArtifactReader", () => {
         hashCounts.unavailable +
         hashCounts.mismatched,
     ).toBeGreaterThan(0);
+
+    // UEFI BIOS region larger than the 1 MiB prefix exercises probeUefiFlashRegion's
+    // single-allocation extension path at a non-zero region offset.
+    const largeBiosSize = 0x11_0000; // 1 MiB + 64 KiB
+    const largeUefi = buildSyntheticUefiFvPayload(largeBiosSize);
+    const largePath = await writeImage(
+      "spi_large_uefi.bin",
+      buildIntelIfdImage({
+        version: "v2",
+        regions: [
+          { index: 0, base: 0x0000, limit: 0x0fff },
+          {
+            index: 1,
+            base: 0x1000,
+            limit: 0x1000 + largeBiosSize - 1,
+            bytes: largeUefi,
+          },
+        ],
+      }),
+    );
+    const largeSnap = await scanCanonicalArtifactInventory(largePath);
+    const largeRoot = largeSnap.occurrences.find((o) => o.logical_path === ".");
+    expect(largeRoot?.format_metadata).toMatchObject({
+      kind: "intel-ifd",
+      security: { bios_region_payload_hint: "uefi" },
+    });
   });
 });

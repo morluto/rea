@@ -19,10 +19,7 @@ import {
   malformedArtifact,
   type ArtifactReaderFailure,
 } from "../resources/index.js";
-import {
-  admitUefiFlashImage,
-  isUefiFlashProbeCandidate,
-} from "../uefi/UefiFormatProbe.js";
+import { probeUefiFlashRegion } from "../uefi/UefiFormatProbe.js";
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
@@ -93,23 +90,15 @@ export class IntelIfdArtifactReader extends PositionalArtifactReader<IntelIfdMet
       let hint = probeIntelIfdBiosPayloadHint(sample);
       if (
         hint === "unknown" &&
-        biosRegion.sizeBytes <= UEFI_FIRMWARE_LIMITS.inputBytes &&
-        isUefiFlashProbeCandidate(sample, biosRegion.sizeBytes)
+        biosRegion.sizeBytes <= UEFI_FIRMWARE_LIMITS.inputBytes
       ) {
-        let observed = sample;
-        if (biosRegion.sizeBytes > sample.length) {
-          const tail = await readArtifactFileBytes(
-            "intel-ifd",
-            handle,
-            biosRegion.baseAddress + sample.length,
-            biosRegion.sizeBytes - sample.length,
-            initial.size,
-            signal,
-          );
-          this.assertOpen(signal);
-          observed = Buffer.concat([sample, tail]);
-        }
-        const uefiAdmitted = admitUefiFlashImage(observed, sample.length);
+        const uefiAdmitted = await probeUefiFlashRegion(
+          handle,
+          biosRegion.baseAddress,
+          biosRegion.sizeBytes,
+          () => this.assertOpen(signal),
+          sample,
+        );
         hint = probeIntelIfdBiosPayloadHint(sample, { uefiAdmitted });
       }
       biosPayloadHint = hint;
