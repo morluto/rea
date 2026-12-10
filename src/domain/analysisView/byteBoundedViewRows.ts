@@ -10,7 +10,7 @@ import {
   viewPageBytesWithDigest,
   WIDEST_VIEW_PAGE_COVERAGE,
 } from "./analysisViewPageBudget.js";
-import { pageViewCoverage, selectedViewPage } from "./analysisViewCoverage.js";
+import { selectedViewPage } from "./analysisViewCoverage.js";
 import { orderedViewRowIndices, selectViewRows } from "./selectViewRows.js";
 
 /** These row pages reserve only the page status and full-width counters. */
@@ -210,10 +210,6 @@ export const createByteBoundedFacetSelector =
       },
     );
     if (!selected.ok) return selected;
-    const { rows: items, total } = selected.value;
-    return ok({
-      ...envelope,
-      page: { facet, items },
-      coverage: pageViewCoverage(view.offset, items.length, total),
-    });
+    const { items, coverage } = selectedViewPage(view.offset, selected.value);
+    return ok({ ...envelope, page: { facet, items }, coverage });
   };
