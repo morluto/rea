@@ -53,6 +53,26 @@ const copyModuleGraph = async (root: string, entry: string): Promise<void> => {
   }
 };
 
+const copyVerifier = async (root: string, mode: string): Promise<void> => {
+  await mkdir(join(root, "scripts"), { recursive: true });
+  await copyFile(
+    join(repository, "scripts/verify-windows-native-artifact.mjs"),
+    join(root, "scripts/verify-windows-native-artifact.mjs"),
+  );
+  if (mode === "preinstall source")
+    await copyModuleGraph(root, "scripts/lib/verifier-source-loader.mjs");
+  await copyModuleGraph(
+    root,
+    mode === "preinstall source"
+      ? "src/domain/windowsNativeArtifact.ts"
+      : "dist/domain/windowsNativeArtifact.js",
+  );
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({ type: "module", version: "1.0.0" }),
+  );
+};
+
 const delayImportFixture = () => {
   const { bytes: identity, manifest } = windowsNativeArtifactFixture();
   const optional = 88;
@@ -102,25 +122,100 @@ const delayImportFixture = () => {
 };
 
 for (const mode of ["preinstall source", "packed source-free"]) {
+  for (const missing of ["manifest.json", "rea-windows-x64.node"]) {
+    processTest(
+      `reports recovery and the filesystem cause for missing ${missing} from ${mode}`,
+      async ({ processes }) => {
+        const root = await createTestTempDirectory(
+          "rea-native-artifact-missing-",
+        );
+        await copyVerifier(root, mode);
+        const artifactRoot = join(root, "native/windows/build");
+        await mkdir(artifactRoot, { recursive: true });
+        if (missing !== "manifest.json") {
+          const { manifest } = windowsNativeArtifactFixture();
+          await writeFile(
+            join(artifactRoot, "manifest.json"),
+            JSON.stringify(manifest),
+          );
+        }
+
+        const result = await processes.run(
+          process.execPath,
+          [join(root, "scripts/verify-windows-native-artifact.mjs")],
+          { cwd: root },
+        );
+        expect(result.exitCode).not.toBe(0);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toContain(`native/windows/build/${missing}`);
+        expect(result.stderr).toContain("npm run build:windows-native");
+        expect(result.stderr).toContain("[cause]:");
+        expect(result.stderr).toContain("code: 'ENOENT'");
+        expect(result.stderr).toContain("syscall: 'open'");
+      },
+    );
+  }
+
+  processTest(
+    `preserves malformed manifest failures from ${mode}`,
+    async ({ processes }) => {
+      const root = await createTestTempDirectory(
+        "rea-native-artifact-read-failure-",
+      );
+      await copyVerifier(root, mode);
+      const artifactRoot = join(root, "native/windows/build");
+      await mkdir(artifactRoot, { recursive: true });
+      const manifestPath = join(artifactRoot, "manifest.json");
+      const run = () =>
+        processes.run(
+          process.execPath,
+          [join(root, "scripts/verify-windows-native-artifact.mjs")],
+          { cwd: root },
+        );
+      await writeFile(manifestPath, "{");
+      const malformed = await run();
+      expect(malformed.exitCode).not.toBe(0);
+      expect(malformed.stderr).toContain("SyntaxError:");
+      expect(malformed.stderr).not.toContain("npm run build:windows-native");
+      expect(malformed.stderr).not.toContain("[cause]:");
+    },
+  );
+
+  // FreeBSD reads directory contents instead of reporting EISDIR.
+  processTest.skipIf(process.platform === "freebsd")(
+    `preserves non-ENOENT read failures from ${mode}`,
+    async ({ processes }) => {
+      const root = await createTestTempDirectory(
+        "rea-native-artifact-read-failure-",
+      );
+      await copyVerifier(root, mode);
+      const artifactRoot = join(root, "native/windows/build");
+      await mkdir(artifactRoot, { recursive: true });
+      const { manifest } = windowsNativeArtifactFixture();
+      await writeFile(
+        join(artifactRoot, "manifest.json"),
+        JSON.stringify(manifest),
+      );
+      await mkdir(join(artifactRoot, manifest.artifact));
+      const unreadable = await processes.run(
+        process.execPath,
+        [join(root, "scripts/verify-windows-native-artifact.mjs")],
+        { cwd: root },
+      );
+      expect(unreadable.exitCode).not.toBe(0);
+      expect(unreadable.stderr).toContain("code: 'EISDIR'");
+      expect(unreadable.stderr).not.toContain("npm run build:windows-native");
+      expect(unreadable.stderr).not.toContain("[cause]:");
+    },
+  );
+
   processTest(
     `verifies native artifact identity from ${mode} without installed dependencies`,
     async ({ processes }) => {
       const root = await createTestTempDirectory(
         "rea-native-artifact-verifier-",
       );
-      await mkdir(join(root, "scripts"), { recursive: true });
-      await copyFile(
-        join(repository, "scripts/verify-windows-native-artifact.mjs"),
-        join(root, "scripts/verify-windows-native-artifact.mjs"),
-      );
-      if (mode === "preinstall source")
-        await copyModuleGraph(root, "scripts/lib/verifier-source-loader.mjs");
-      await copyModuleGraph(
-        root,
-        mode === "preinstall source"
-          ? "src/domain/windowsNativeArtifact.ts"
-          : "dist/domain/windowsNativeArtifact.js",
-      );
+      await copyVerifier(root, mode);
       await expect(access(join(root, "node_modules"))).rejects.toMatchObject({
         code: "ENOENT",
       });
@@ -132,10 +227,6 @@ for (const mode of ["preinstall source", "packed source-free"]) {
           access(join(root, "scripts/lib/verifier-source-loader.mjs")),
         ).rejects.toMatchObject({ code: "ENOENT" });
       }
-      await writeFile(
-        join(root, "package.json"),
-        JSON.stringify({ type: "module", version: "1.0.0" }),
-      );
       const artifactRoot = join(root, "native/windows/build");
       await mkdir(artifactRoot, { recursive: true });
       const {
