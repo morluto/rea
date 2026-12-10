@@ -1758,6 +1758,39 @@ running is recorded and acted on as soon as the listener and its providers are
 owned, so startup never ends without cleanup; a second signal during startup
 exits immediately.
 
+### Idle release for stdio
+
+Each client session spawns its own stdio server and keeps it until the session
+ends, whether or not a REA tool is ever called. Interactive clients do not
+respawn a stdio server that exits, so the server never exits on its own.
+`REA_MCP_IDLE_RELEASE_MS` (a positive whole number of milliseconds, at most
+`2147483647`) instead puts a thin front process between the client and the
+runtime for `rea mcp` over stdio. The front imports Node built-ins only. It
+answers `initialize`, `ping` and the first-page `tools/list`, `prompts/list`,
+`resources/list` and `resources/templates/list` from a per-user cache, starts
+the runtime as a child `rea mcp` on the first request it cannot answer, and
+forwards every frame unchanged while the child runs. When the child has no
+unanswered request in either direction for the configured time, the front ends
+the child's stdin, which drains and exits as on any stdin EOF; the next request
+starts a new child. The client keeps one connection throughout.
+
+Releasing the child ends the state it held: the active target and anything
+else not retained on disk. A request the child never answered, because it
+exited, receives a JSON-RPC error instead of silence. A listing after a
+`list_changed` notification is forwarded rather than served or cached, and
+after a release the front sends `list_changed` again so the client lists the
+baseline catalog. A child start compares the listings the session was served
+from the cache with its own and sends `list_changed` when they differ.
+
+The cache lives in `REA_MCP_IDLE_CACHE_DIR`, else
+`%LOCALAPPDATA%\rea\mcp-idle-front` on Windows,
+`~/Library/Caches/rea/mcp-idle-front` on macOS and
+`$XDG_CACHE_HOME/rea/mcp-idle-front` (default `~/.cache`) elsewhere. Entries
+are keyed by the child command, the package version, every `REA_*` and `MCP_*`
+variable, and the client's protocol version and capabilities. Unset, empty and
+`0` leave stdio unchanged; any other invalid value prints one warning on stderr
+and leaves stdio unchanged. `--http` ignores the variable.
+
 ## Progress and cancellation
 
 REA accepts ordinary `tools/call` progress tokens. The numeric `progress` counts
