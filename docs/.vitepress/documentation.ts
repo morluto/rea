@@ -65,6 +65,12 @@ export const documentationSections = [
     text: "Native binaries",
     items: [
       {
+        text: "Differential verification with an external oracle",
+        source:
+          "guides/native/differential-verification-with-external-oracle.md",
+        route: "/differential-verification-with-external-oracle",
+      },
+      {
         text: "Native binary investigation",
         source: "guides/native/native-investigation.md",
         route: "/native-investigation",
@@ -621,6 +627,11 @@ export const documentationSections = [
         text: "RISC-V ELF analysis through Ghidra",
         source: "providers/ghidra-riscv.md",
         route: "/ghidra-riscv",
+      },
+      {
+        text: "32-bit ARM (armhf) analysis through Ghidra",
+        source: "providers/ghidra-arm.md",
+        route: "/ghidra-arm",
       },
       {
         text: "Windows Ghidra P0",

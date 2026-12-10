@@ -241,7 +241,10 @@ parameter totals and accepts exact `types`. Tensor pages also accept `types`.
 Filters intersect; omitted filters mean all recorded rows and empty arrays mean
 none. Every row retains its source-scoped index. Names, keys and type labels
 follow field selection; `fields: []` returns only indices. Omitted fields return
-all recorded columns. Compact warnings use the shared bounded view budget and
+all recorded columns. Pages fit the analysis-view page byte budget: a page may
+end before `limit` and continue via `coverage.next_offset`, while a single row
+larger than the budget is returned on its own for transport delivery. Compact
+warnings use the shared bounded view budget and
 link to complete parent Evidence when messages are omitted. Page offsets count filtered
 matches, while row indices retain their original scope. Each page carries source
 identity, header coverage, array omissions, unknowns and parent Evidence links.

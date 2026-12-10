@@ -230,7 +230,6 @@ it("decides an ESP flash layout before the bootloader image it begins with", () 
 
 it("leaves bytes no recognizer claims to the native and named-format routes", () => {
   expect(recognize(Buffer.from("plain text content\n"))).toBeUndefined();
-  expect(recognize(Buffer.from("ANDROID"))).toBeUndefined();
 });
 
 it("yields the no-magic Qualcomm MBN check to native DOS MZ executables", () => {
@@ -252,6 +251,13 @@ it("recognizes Android boot and vendor boot image prefixes", () => {
       recognizedFormat("android-boot-image"),
     );
 });
+
+it.each(["", "ANDROID", "VNDRBOO", "android!", " ANDROID!", " VNDRBOOT"])(
+  "does not recognize non-matching Android boot image prefix %j",
+  (prefix) => {
+    expect(recognize(Buffer.from(prefix))).toBeUndefined();
+  },
+);
 
 it("recognizes Android DTBO partition table magic prefixes", () => {
   expect(recognize(Buffer.from([0xd7, 0xb7, 0xab, 0x1e]))).toMatchObject(

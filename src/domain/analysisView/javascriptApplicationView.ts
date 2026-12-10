@@ -7,7 +7,6 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
 import { jsonObjectSchema, type JsonValue } from "../jsonValue.js";
 import type { JavaScriptApplicationAnalysisResult } from "../javascript/javascriptApplicationAnalysis.js";
 import type { ApplicationNode } from "../javascript/javascriptApplicationGraphSchemas.js";
@@ -312,12 +311,9 @@ const parentFields = (
     ...analysis.graph.limitations,
     ...analysis.semantic_graph.limitations,
   ];
-  const mergedLimitations = uniqueSorted([
-    ...parent.limitations,
-    ...limitations,
-  ]);
+  const mergedLimitations = new Set([...parent.limitations, ...limitations]);
   return {
-    limitationCount: mergedLimitations.length,
+    limitationCount: mergedLimitations.size,
     fields: {
       ...viewParentIdentity(parent, "analyze_javascript_application"),
       artifact: {
@@ -325,7 +321,7 @@ const parentFields = (
         sha256: analysis.root_artifact_sha256,
       },
       limitations: boundedViewMessages(
-        mergedLimitations,
+        [...mergedLimitations],
         parent.evidenceId,
         "limitations",
       ),

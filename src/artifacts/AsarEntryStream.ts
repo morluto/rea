@@ -35,12 +35,14 @@ export const readValidatedAsarRange = (
     ended = true;
     output.destroy(asarFailure(archivePath, `read ${entryPath}`, cause));
   };
+  const cancelIfAborted = (): boolean => {
+    if (!signal?.aborted) return false;
+    fail(asarCancellationFailure(signal.reason));
+    return true;
+  };
   const pump = async (): Promise<void> => {
     while (remaining > 0 && !ended && !output.destroyed) {
-      if (signal?.aborted) {
-        fail(asarCancellationFailure(signal.reason));
-        return;
-      }
+      if (cancelIfAborted()) return;
       const length = Math.min(ASAR_READ_CHUNK_BYTES, remaining);
       const buffer = Buffer.allocUnsafe(length);
       readState = "pending";
@@ -70,23 +72,12 @@ export const readValidatedAsarRange = (
       remaining -= bytesRead;
       const chunk =
         bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead);
-      if (signal?.aborted) {
-        fail(asarCancellationFailure(signal.reason));
-        return;
-      }
+      if (cancelIfAborted()) return;
       const wantMore = output.push(chunk);
-      if (output.destroyed) return;
+      if (output.destroyed || cancelIfAborted()) return;
       if (remaining === 0) {
-        if (signal?.aborted) {
-          fail(asarCancellationFailure(signal.reason));
-          return;
-        }
         ended = true;
         output.push(null);
-        return;
-      }
-      if (signal?.aborted) {
-        fail(asarCancellationFailure(signal.reason));
         return;
       }
       if (!wantMore) break;

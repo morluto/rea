@@ -214,6 +214,10 @@ const browserParameters = (
         before_artifact_sha256: input.before.sha256,
         after_artifact_sha256: input.after.sha256,
         channel_threshold: input.channel_threshold,
+        ...(input.regions === undefined ? {} : { regions: input.regions }),
+        ...(input.max_region_pixel_visits === undefined
+          ? {}
+          : { max_region_pixel_visits: input.max_region_pixel_visits }),
       };
     throw new Error("Browser comparison input did not match a comparison type");
   }

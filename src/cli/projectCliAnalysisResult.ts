@@ -528,23 +528,32 @@ const cliFlagForOperations = (
  */
 export const cliRefusalSpelling = (
   context: CliCommandOutputProjectionContext,
-): AnalysisRefusalSpelling => ({
-  callerLifetime: "invocation",
-  control: (parameter, operation) => {
-    const operations = orderedOperations(context.operations, operation);
-    const flag = cliFlagForOperations(parameter, operations);
-    if (flag === undefined) return parameter;
-    return operations.some(({ flags }) => flags[parameter] === flag)
-      ? flag
-      : `${parameter} (in ${flag})`;
-  },
-  call: (operation) => {
-    const command = projectedCommand(context, operation);
-    return command === undefined
-      ? `the next ${operation} call`
-      : `the next ${command} run`;
-  },
-});
+): AnalysisRefusalSpelling => {
+  const controls = orderedOperations(context.operations, undefined);
+  return {
+    operationLabel: (operation) => projectedCommand(context, operation),
+    callerLifetime: "invocation",
+    control: (parameter, operation) => {
+      const operations = orderedOperations(context.operations, operation);
+      const flag = cliFlagForOperations(parameter, operations);
+      if (flag === undefined) return parameter;
+      return operations.some(({ flags }) => flags[parameter] === flag)
+        ? flag
+        : `${parameter} (in ${flag})`;
+    },
+    call: (operation) => {
+      const command = projectedCommand(context, operation);
+      return command === undefined
+        ? `the next ${operation} call`
+        : `the next ${command} run`;
+    },
+    providerSelection: (providerId) => {
+      const provider = cliFlagForOperations("provider_id", controls);
+      if (provider === undefined) return undefined;
+      return `${provider} ${providerId}`;
+    },
+  };
+};
 
 /** The reported per-call control with the flag that sets it. */
 const flaggedLimit = (

@@ -4,6 +4,8 @@ import { mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
+
 const EXPECTED_CHECKS = [
   "positive_decimal",
   "unsigned32_literal_not_rewritten",
@@ -79,6 +81,7 @@ export async function verifySwitchEvidenceControls({
       bridge,
       "-deleteProject",
     ],
+    env: await ghidraFixtureHome(join(workspace, "guard-home")),
     runId,
     expectedCommand: null,
     ...(signal === undefined ? {} : { signal }),
