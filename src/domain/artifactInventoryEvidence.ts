@@ -278,7 +278,9 @@ const parseInspectionInventoryPayload = (
     throw new ArtifactInventoryValidationError(
       "Artifact inspection substep count does not match its coverage declaration",
     );
-  const substeps = inspection.substeps.map((step, index) => {
+  const pages: ArtifactInventoryResult[] = [];
+  const evidenceIds: string[] = [];
+  for (const [index, step] of inspection.substeps.entries()) {
     const sealedStep = immutableJsonSnapshotMember(
       sealedSubsteps,
       String(index),
@@ -310,22 +312,16 @@ const parseInspectionInventoryPayload = (
       throw new ArtifactInventoryValidationError(
         "Artifact inspection substep evidence ID does not match nested Evidence",
       );
-    return {
-      evidenceId: evidence.evidence_id,
-      page: parseInventoryEvidencePage(evidence),
-    };
-  });
-  const firstPage = substeps[0]?.page;
+    pages.push(parseInventoryEvidencePage(evidence));
+    evidenceIds.push(evidence.evidence_id);
+  }
+  const firstPage = pages[0];
   if (firstPage === undefined)
     throw new ArtifactInventoryValidationError(
       "Artifact inspection requires inventory substeps",
     );
   validateInspectionSubject(subject, inspection, firstPage);
-  return {
-    inspection,
-    pages: substeps.map(({ page }) => page),
-    evidenceIds: substeps.map(({ evidenceId }) => evidenceId),
-  };
+  return { inspection, pages, evidenceIds };
 };
 
 /** Ensure the inspection declaration and carrier identify its inventory. */
