@@ -1194,9 +1194,19 @@ complete observation.
   has the same stored bytes as a placeholder, and the ivar list does not record
   the field's type, so its size is reported as unknown too.
   The `objc_class_list` facet states which classes the image lists, apart from
-  how fully each one decodes: its counters count examined `__objc_classlist`
-  slots and the non-meta classes found, and it is partial when the record budget
-  may have skipped a listed class or a listed class object could not be read.
+  how fully each one decodes. `examined` counts `__objc_classlist` slots and
+  `decoded` the established non-meta classes. It is partial with
+  `max_records_reached` when the record budget may have skipped a listed
+  class, `class_objects_unreadable` when a listed class object could not be
+  read, `class_list_slots_unresolved` when a slot is bound to another image's
+  symbol or its fixups are unknown, and `class_roles_unknown` when a listed
+  object's own class_ro_t and the path that first reached it disagree on
+  whether it is a metaclass; such a row has a null `is_meta_class`.
+  Class and protocol rows read from their image's own list carry
+  `list_membership`: `established` when any slot resolves to the record in this
+  image, `unresolved` when only slots whose fixups are unknown name it (its
+  bytes are read from their stored words). Records reached otherwise, such as
+  metaclasses and adopted protocols, carry no membership.
   Pointers are decoded through the image's fixups:
   - `LC_DYLD_CHAINED_FIXUPS` rebases and binds, including the authenticated
     arm64e formats;
@@ -1314,25 +1324,27 @@ deduplication against labels, because the program address of that class is
 unknown.
 
 `class_list_coverage` reports how much of the class list the metadata reader
-examined, separately from `identity_coverage`: `complete`, `partial` with
-`max_records_reached` when its record budget stopped the scan,
-`class_objects_unreadable` when listed class objects could not be read,
-`class_roles_unknown` when a listed object's own class_ro_t and the path that
-first reached it disagree on whether it is a metaclass (its row has a null
-`is_meta_class`), or `class_list_slots_unresolved` when a slot is bound to another image's symbol
-or its fixups are unknown, so the slot neither names a class nor establishes
-an empty one (a class read only from such slots' stored words has
-`list_membership: "unresolved"` in `inspect_native_dispatch_metadata`, is not
-listed here and is not counted in `decoded`); `unsupported` when no reader can decode the image, `unknown` when the list was
-not read for the analyzed image, and `not_applicable` for other formats.
-`examined` counts class-list slots and `decoded` the non-meta classes found. A
-filtered result with partial or unknown coverage does not establish that a
+examined, separately from `identity_coverage`. `examined` counts class-list
+slots and `decoded` the established non-meta classes. Its status is:
+
+- `complete` when every listed class was found;
+- `partial`, with the reasons of the `objc_class_list` facet above:
+  `max_records_reached`, `class_objects_unreadable`,
+  `class_list_slots_unresolved` (a class read only from such slots' stored
+  words has `list_membership: "unresolved"`, is not listed here and is not
+  counted in `decoded`) and `class_roles_unknown`;
+- `unsupported` when no reader can decode the image;
+- `unknown` when the list was not read for the analyzed image;
+- `not_applicable` for other formats.
+
+A filtered result with partial or unknown coverage does not establish that a
 class is absent. When the reader's input budget refuses a large image, the
 class labels are still returned, `class_list_coverage.failure` carries the
 refusal and its recovery, and `max_input_bytes` on `get_objc_classes` raises
 the budget as it does for `inspect_native_dispatch_metadata`. Cancellation,
-integrity and cleanup failures remain errors. It coalesces rows
-only when their exact selected-image pointer slots decode to the same class
+integrity and cleanup failures remain errors.
+
+`get_objc_classes` coalesces label rows only when their exact selected-image pointer slots decode to the same class
 import, including its binding stream, library ordinal, resolved library, weak status, and addend. Weak streams use
 the implicit weak-lookup ordinal `-3` until an opcode supplies another ordinal. A literal filter is
 applied to the original names before that join; if the filter selects only an
