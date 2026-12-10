@@ -6,13 +6,23 @@ import { expect } from "vitest";
 
 import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  fixturePathExists,
+} from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 cliTest(
   "keeps each extracted file's occurrence limitations on that file",
-  async ({ cli }) => {
+  async ({ cli, skip }) => {
     const root = await createTestTempDirectory("rea-zip-case-extraction-");
+    // Extraction refuses these colliding names on a case-insensitive
+    // destination, the macOS and Windows default, so it needs a sensitive one.
+    await writeFile(join(root, "case-probe"), "");
+    if (await fixturePathExists(join(root, "CASE-PROBE")))
+      skip(
+        "The temporary directory is case-insensitive; per-file limitations of a completed case-colliding extraction are unverified on this host",
+      );
     const archivePath = join(root, "case.zip");
     const writer = new ZipWriter(new Uint8ArrayWriter());
     // 50 pairs that collide under case folding, as R8-shrunk resources do.

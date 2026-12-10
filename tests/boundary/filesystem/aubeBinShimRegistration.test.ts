@@ -218,7 +218,8 @@ it.skipIf(process.platform === "win32")(
     const readProject = async () =>
       (
         await readClientRegistrationStatuses(home, entrypoint, {
-          platform: "linux",
+          // Project configuration is read only for the host's own platform.
+          platform: process.platform,
           environment: {},
           selectedClientIds: ["opencode"],
         })
@@ -516,14 +517,14 @@ it
   },
 );
 
-it.skipIf(process.platform === "win32").each([
+it.skipIf(process.platform === "win32").for([
   ["unbound", "unbound"],
   ["host-bound", "host-bound"],
   ["unbound", "host-bound"],
   ["host-bound", "unbound"],
 ] as const)(
   "keeps an independent Node alias when the Aube binding goes from %s to %s",
-  async (beforeBinding, afterBinding) => {
+  async ([beforeBinding, afterBinding], { skip }) => {
     const home = await createTestTempDirectory("rea-aube-node-upgrade-");
     const { entrypoint, shim } = await installWithMise(
       join(home, "installs", "rea"),
@@ -533,6 +534,15 @@ it.skipIf(process.platform === "win32").each([
     const oldRuntime = join(oldVersion, "node");
     await mkdir(oldVersion, { recursive: true });
     await copyFile(process.execPath, oldRuntime, constants.COPYFILE_FICLONE);
+    // A Node built against a shared libnode, such as Homebrew's, loads it
+    // relative to its own path, so a relocated copy cannot start.
+    try {
+      execFileSync(oldRuntime, ["--version"], { stdio: "ignore" });
+    } catch {
+      skip(
+        `${process.execPath} cannot run from another directory; relocated Node alias coverage is unverified with this runtime`,
+      );
+    }
 
     const bin = dirname(shim);
     const sibling = join(bin, "node");
