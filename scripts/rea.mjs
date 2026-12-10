@@ -49,6 +49,7 @@ const EXIT_DRAIN_GRACE_MS = 1_000;
 const SIGPIPE_EXIT_STATUS = 141;
 // Set once the reader of CLI output has closed the pipe.
 let stdoutClosed = false;
+let pendingStdoutWrite = Promise.resolve();
 const runtimeFiles = [
   builtinArgumentRuntime,
   ...(entry?.kind === "mcp-stdio" || entry?.kind === "mcp-http"
@@ -116,6 +117,7 @@ if (!(await compiledRuntimeExists(packageRoot, runtimeFiles))) {
       resultDestination: process.stdout,
       closedStdoutStatus: SIGPIPE_EXIT_STATUS,
       writeStdout,
+      finishStdout: () => pendingStdoutWrite,
       writeStderr: (text) => {
         process.stderr.write(text);
       },
@@ -236,5 +238,10 @@ function isClosedReaderFailure(cause) {
 }
 
 function writeStdout(output) {
-  if (!stdoutClosed) process.stdout.write(output);
+  if (stdoutClosed || output.length === 0) return;
+  // Writable callbacks run in order. The last real write covers earlier ones.
+  // guardClosedStdout owns stream errors and their process status.
+  pendingStdoutWrite = new Promise((done) => {
+    process.stdout.write(output, () => done());
+  });
 }
