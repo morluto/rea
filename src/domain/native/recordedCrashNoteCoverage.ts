@@ -18,6 +18,7 @@ type Padding = {
   readonly bytes_base64: string;
 };
 interface NumericSpan {
+  readonly segmentIndex: number;
   readonly start: bigint;
   readonly end: bigint;
 }
@@ -69,10 +70,8 @@ export function recordedNoteCoverageIssues(
   const issues: string[] = [];
   const bySegment = new Map<number, NumericSpan[]>();
   const all: NumericSpan[] = [];
-  const add = (segment: number, start: bigint, bytes: bigint) => {
-    const span: NumericSpan = { start, end: start + bytes };
-    appendToMapList(bySegment, segment, span);
-    all.push(span);
+  const add = (segmentIndex: number, start: bigint, bytes: bigint) => {
+    all.push({ segmentIndex, start, end: start + bytes });
   };
   for (let i = 0; i < notes.length; i += 1) {
     const note = notes[i]!;
@@ -94,10 +93,9 @@ export function recordedNoteCoverageIssues(
       );
     add(item.segment_index, start, bytes);
   }
-  all.sort(compareSpans);
   let end = 0n;
-  for (let i = 0; i < all.length; i += 1) {
-    const span = all[i]!;
+  for (const span of all.sort(compareSpans)) {
+    appendToMapList(bySegment, span.segmentIndex, span);
     if (span.start < end)
       issues.push("Physical recorded note/padding ranges overlap or repeat.");
     if (span.end > end) end = span.end;
@@ -108,9 +106,7 @@ export function recordedNoteCoverageIssues(
     let cursor = BigInt(segment.offset);
     const ranges = bySegment.get(segment.index);
     if (ranges !== undefined) {
-      ranges.sort(compareSpans);
-      for (let j = 0; j < ranges.length; j += 1) {
-        const span = ranges[j]!;
+      for (const span of ranges) {
         if (span.start !== cursor)
           issues.push(
             "Recorded note/padding ranges leave a gap or overlap in their segment.",

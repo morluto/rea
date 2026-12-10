@@ -14,9 +14,9 @@ import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { matchingViewFields, pickFields } from "./selectViewRows.js";
 import {
   itemsPageOwner,
-  measureByteBoundedRows,
-  selectByteBoundedViewRows,
+  selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
+import { createRowByteBudget } from "./analysisViewPageBudget.js";
 
 const mapping = sourceToBundleComparisonResultSchema.shape.items.element;
 const candidate = mapping.shape.candidates.element;
@@ -148,16 +148,13 @@ export const projectSourceToBundleView = (
           "mapped_node_count",
         ]
       : ["current_node_kind", "score", "confidence"]);
-  const owner = {
-    ...itemsPageOwner(
-      shared.parent_evidence_id,
-      `source-to-bundle ${view.collection}`,
-      { ...shared, kind: view.kind, view, ...context },
-    ),
-    allowOversizedSingleton: true,
-  };
+  const owner = itemsPageOwner(
+    shared.parent_evidence_id,
+    `source-to-bundle ${view.collection}`,
+    { ...shared, kind: view.kind, view, ...context },
+  );
   if (view.collection === "mappings") {
-    const page = selectByteBoundedViewRows(
+    const page = selectByteBoundedViewRowsWithSingleRowFallback(
       report.items,
       view,
       {
@@ -179,18 +176,13 @@ export const projectSourceToBundleView = (
       },
       owner,
     );
-    if (!page.ok) return page;
-    return selectedReportView(shared, view, context, page.value);
+    return selectedReportView(shared, view, context, page);
   }
-  const page =
-    measureByteBoundedRows<
-      Extract<
-        z.output<typeof sourceToBundleViewItemsSchema>[number],
-        { candidate_index: number }
-      >
-    >(owner);
-  if (!page.ok) return page;
-  const { rows, admit, isByteLimited, tooLarge } = page.value;
+  const budget = createRowByteBudget(owner.envelope, "retain");
+  const rows: Extract<
+    z.output<typeof sourceToBundleViewItemsSchema>[number],
+    { candidate_index: number }
+  >[] = [];
   let total = 0;
   for (const [source_index, row] of report.items.entries()) {
     if (matches !== undefined && !matches(row)) continue;
@@ -200,11 +192,11 @@ export const projectSourceToBundleView = (
       start + view.limit - rows.length,
     );
     total += row.candidates.length;
-    if (start >= end || isByteLimited()) continue;
+    if (start >= end || !budget.canAdmitMore()) continue;
     const mapped = new Set(row.current_node_ids);
     for (
       let candidate_index = start;
-      candidate_index < end;
+      candidate_index < end && budget.canAdmitMore();
       candidate_index++
     ) {
       const candidate = row.candidates[candidate_index]!;
@@ -217,8 +209,8 @@ export const projectSourceToBundleView = (
         current_node_id: candidate.current_node_id,
         mapped: mapped.has(candidate.current_node_id),
       };
-      if (!admit(item)) return tooLarge();
-      if (isByteLimited()) break;
+      if (!budget.admit(item)) break;
+      rows.push(item);
     }
   }
   return selectedReportView(shared, view, context, { rows, total });

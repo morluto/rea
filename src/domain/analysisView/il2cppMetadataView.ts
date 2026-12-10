@@ -1,10 +1,7 @@
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import {
-  filterSet,
-  pickSourceOrderedFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { z } from "zod";
 import {
   invalidAnalysisViewSubject,
@@ -41,7 +38,6 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { pageViewCoverage } from "./analysisViewCoverage.js";
 import { evidenceFileTarget } from "../evidence.js";
 
 const createStateCountsSchema = () =>
@@ -593,18 +589,10 @@ export const projectIl2cppMetadataView = (
     if (selectedFields === undefined) return { index, ...row };
     return { index, ...pickSourceOrderedFields(row, selectedFields) };
   };
-  const { rows: items, total } = selectViewRows(
-    rows,
-    view,
-    matches,
-    project,
-    filterSet(view.indices),
-  );
-  return ok({
+  const context = {
     kind: "il2cpp-metadata" as const,
     view,
     ...shared,
-    items,
     metadata_version: report.metadata_version,
     ...(report.binary == null
       ? {}
@@ -617,6 +605,13 @@ export const projectIl2cppMetadataView = (
           },
         }),
     counts,
-    coverage: pageViewCoverage(view.offset, items.length, total),
-  });
+  };
+  const page = selectViewPageWithSingleRowFallback(
+    rows,
+    view,
+    { matches, project, candidateIndices: filterSet(view.indices) },
+    context,
+    `IL2CPP metadata ${view.collection}`,
+  );
+  return ok({ ...context, ...page });
 };

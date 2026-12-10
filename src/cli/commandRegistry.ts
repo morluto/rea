@@ -40,6 +40,8 @@ export interface CliCommandRunContext<
    * and the command must not also render its own terminal presentation.
    */
   readonly structuredOutput: boolean;
+  /** Whether the selected result destination supports terminal presentation. */
+  readonly stdoutIsTerminal: boolean;
 }
 
 /** A command as its registrar defines it. */

@@ -1028,6 +1028,7 @@ it("reports scripts parsed after script capture as omitted, not silently absent"
       method: "Debugger.scriptParsed",
       params: { scriptId, url: pathToFileURL(path).href, hash: scriptId },
     });
+  let inventories = 0;
   const connection = {
     onEvent: events.onEvent,
     send: fakeCdpSend(async (method) => {
@@ -1043,7 +1044,7 @@ it("reports scripts parsed after script capture as omitted, not silently absent"
       // Worker capture runs after scripts were captured; the page keeps
       // loading code meanwhile.
       if (method === "Target.getTargets") {
-        parsed("late", late);
+        if (++inventories === 2) parsed("late", late);
         return { targetInfos: [] };
       }
       return {};
