@@ -8,6 +8,7 @@ import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import type { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import { withMachoTargetSource } from "./MachoTargetSource.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
 /**
  * Session limitations that the analyzed Mach-O slice's encryption state
@@ -50,7 +51,7 @@ export const readMachoTargetEncryptionLimitations = async (
       throw cause;
     return [
       machoEncryptionUnknownLimitation(
-        "the selected input could not be read against its admitted digest",
+        `the selected input could not be read against its admitted digest (${errorMessage(cause)})`,
       ),
     ];
   }
