@@ -100,6 +100,79 @@ const linkMetadataEvents: NonNullable<FakeOptions["commandEvents"]> = (
   ];
 };
 
+it("advertises the storage opt-in prerequisites for inspect_web_page", async () => {
+  const { client } = await connectBrowser("compact");
+  const advertised = (await client.listTools()).tools.find(
+    (tool) => tool.name === "inspect_web_page",
+  );
+  expect(advertised).toBeDefined();
+  const properties = advertised!.inputSchema.properties as Record<
+    string,
+    { description?: string }
+  >;
+  for (const field of [
+    "include_storage_fingerprints",
+    "include_cache_storage_entries",
+  ]) {
+    const guidance = [
+      advertised!.description,
+      properties[field]?.description,
+    ].join("\n");
+    expect(guidance, field).toMatch(/require/iu);
+    expect(guidance, field).toContain("include_storage_keys=true");
+  }
+  const entryGuidance = [
+    advertised!.description,
+    properties.include_cache_storage_entries?.description,
+  ].join("\n");
+  expect(entryGuidance).toContain("metadata");
+  expect(entryGuidance).toContain("response bodies");
+});
+
+it("keeps the page-only cache entry inventory out of analyze_web_bundle", async () => {
+  const { client } = await connectBrowser("compact");
+  const advertised = (await client.listTools()).tools.find(
+    (tool) => tool.name === "analyze_web_bundle",
+  );
+  expect(advertised).toBeDefined();
+  const properties = advertised!.inputSchema.properties as Record<
+    string,
+    { description?: string }
+  >;
+  expect(properties).not.toHaveProperty("include_cache_storage_entries");
+  const guidance = [
+    advertised!.description,
+    properties.include_storage_fingerprints?.description,
+  ].join("\n");
+  expect(guidance).toMatch(/require/iu);
+  expect(guidance).toContain("include_storage_keys=true");
+  expect(advertised!.description).not.toContain(
+    "include_cache_storage_entries",
+  );
+});
+
+it("refuses the page-only cache entry inventory on analyze_web_bundle", async () => {
+  const browser = await startFakeCdpBrowser();
+  retainBrowser(browser);
+  const { client } = await connectBrowser();
+  const result = await client.callTool({
+    name: "analyze_web_bundle",
+    arguments: {
+      cdp_endpoint: browser.endpoint,
+      allowed_origins: [browser.allowedOrigin],
+      target_id: "allowed-page",
+      observation_ms: 0,
+      include_storage_keys: true,
+      include_cache_storage_entries: true,
+    },
+  });
+  expect(result.isError).toBe(true);
+  expect(result.structuredContent).toBeUndefined();
+  expect(JSON.stringify(result.content)).toContain(
+    "include_cache_storage_entries",
+  );
+});
+
 it("preserves response header facts and Link context through the advertised MCP contract", async () => {
   const browser = await startFakeCdpBrowser({
     eventsBeforeReply: ["Network.enable"],
