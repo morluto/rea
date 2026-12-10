@@ -50,6 +50,7 @@ import {
   readBoundedZipMember,
   throwZipPackageFailure,
   zipDirectoryRecords,
+  zipEntryNameLimitations,
   zipEntryPath,
   zipListingCoverage,
   zipLocalRecord,
@@ -757,6 +758,11 @@ const parseSetup = async (
         limitations: finishLimitations(limitations, [entry]),
       };
     }
+    // A package payload's names are reported by its own NuGet read; a
+    // bundle's member names keep their raw bytes and encoding caveat here.
+    for (const { entry, name } of files)
+      for (const limitation of zipEntryNameLimitations(entry))
+        limitations.push(`ZIP member ${JSON.stringify(name)}: ${limitation}`);
     const members = files.map(({ entry, name, path }) => ({
       name,
       path,

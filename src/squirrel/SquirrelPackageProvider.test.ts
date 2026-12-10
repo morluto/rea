@@ -338,6 +338,52 @@ it("merges thousands of distinct package warnings in linear time", async () => {
   expect(elapsed).toBeLessThan(2_000);
 });
 
+it("keeps the raw name and encoding caveat of a CP437-named bundle member", async () => {
+  // A member name without the UTF-8 flag or a Unicode Path field is decoded
+  // as CP437; the report keeps its original bytes, as the NuGet reader does.
+  const fullPackage = await squirrelFullPackage();
+  const legacyName = "Update\u00e9.dat";
+  const writer = new ZipWriter(new Uint8ArrayWriter(), {
+    useUnicodeFileNames: false,
+    encodeText: (text) => Uint8Array.from(text, (char) => char.charCodeAt(0)),
+  });
+  const members: [string, Uint8Array][] = [
+    ["Update.exe", new TextEncoder().encode("MZ synthetic Update.exe")],
+    [legacyName, new Uint8Array(1)],
+    [
+      "RELEASES",
+      new TextEncoder().encode(
+        releasesText([
+          {
+            sha1: sha1Hex(fullPackage),
+            filename: "DemoApp-1.2.3-full.nupkg",
+            size: fullPackage.length,
+          },
+        ]),
+      ),
+    ],
+    ["DemoApp-1.2.3-full.nupkg", fullPackage],
+  ];
+  for (const [name, data] of members)
+    await writer.add(name, new Uint8ArrayReader(data), { level: 0 });
+  const bundle = Buffer.from(await writer.close());
+  const report = reportOf(
+    await inspectFile("Setup.exe", squirrelSetupImage(bundle)),
+  );
+  // 0xE9 is "Θ" in CP437.
+  expect(report.setup?.members.map(({ path }) => path)).toContain(
+    "Update\u0398.dat",
+  );
+  const rawHex = Buffer.from(legacyName, "latin1").toString("hex");
+  expect(
+    report.limitations.filter((limitation) =>
+      limitation.includes("CP437 fallback"),
+    ),
+  ).toEqual([
+    `ZIP member "Update\u0398.dat": ZIP name uses CP437 fallback; source encoding unverified; raw hex: ${rawHex}.`,
+  ]);
+});
+
 it("charges every package check to one shared max_file_bytes allowance", async () => {
   const root = await createTestTempDirectory("rea-squirrel-shared-allowance-");
   const first = new Uint8Array(600).fill(1);
