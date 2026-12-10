@@ -18,7 +18,8 @@ import { dirname, join, resolve } from "node:path";
  * session, even when no REA tool is ever called. Interactive clients do not
  * respawn a stdio server that exits, so the server cannot simply quit when
  * idle. This front stays connected to the client instead. It answers the
- * handshake and catalog listings from a per-user cache, starts the real
+ * handshake (`initialize`, or the stateless `server/discover` probe) and
+ * catalog listings from a per-user cache, starts the real
  * server (the backend) only when a request needs it, and stops the backend
  * again after a quiet period. Session state held by the backend, such as an
  * open target, ends when the backend is released.
@@ -33,8 +34,13 @@ export const IDLE_CACHE_DIR_ENV = "REA_MCP_IDLE_CACHE_DIR";
 /** Largest delay `setTimeout` honours; Node turns larger values into 1 ms. */
 export const MAX_IDLE_RELEASE_MS = 2_147_483_647;
 
-/** Listing methods whose first page is stable for one backend configuration. */
-const LIST_KIND_BY_METHOD = new Map([
+/**
+ * Requests whose result is stable for one backend configuration and client
+ * shape, mapped to the catalog kind whose `list_changed` invalidates them.
+ * `server/discover` is the stateless handshake probe and has no such kind.
+ */
+const CACHED_KIND_BY_METHOD = new Map([
+  ["server/discover", null],
   ["tools/list", "tools"],
   ["prompts/list", "prompts"],
   ["resources/list", "resources"],
@@ -42,6 +48,8 @@ const LIST_KIND_BY_METHOD = new Map([
 ]);
 const LIST_CHANGED_PATTERN =
   /^notifications\/(tools|prompts|resources)\/list_changed$/;
+const META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion";
+const META_CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
 const FRONT_REQUEST_PREFIX = "rea-idle-front:";
 /** REA drains running calls for up to 30 s after stdin EOF; allow a margin. */
 const BACKEND_STOP_GRACE_MS = 35_000;
@@ -122,6 +130,9 @@ class IdleFront {
 
     this.backend = undefined;
     this.cache = undefined;
+    /** Protocol version and capabilities the client announced; keys the cache. */
+    this.sessionShape = undefined;
+    /** Set only when the client uses the `initialize` handshake. */
     this.clientInitializeParams = undefined;
     this.loggingLevelParams = undefined;
     /** Client requests the backend has not answered: id key → { entryKey, backend }. */
@@ -187,8 +198,15 @@ class IdleFront {
   onClientRequest(message, line) {
     const { method } = message;
     if (method === "initialize") {
-      void this.onClientInitialize(message);
+      this.onClientInitialize(message);
       return;
+    }
+    if (method === "server/discover") {
+      const meta = message.params?._meta ?? {};
+      this.adoptSessionShape({
+        protocolVersion: meta[META_PROTOCOL_VERSION],
+        capabilities: meta[META_CLIENT_CAPABILITIES],
+      });
     }
     if (method === "ping" && !this.backendIsLive()) {
       this.replyResult(message.id, {});
@@ -203,7 +221,7 @@ class IdleFront {
     }
     const entryKey = listEntryKey(message);
     if (entryKey !== undefined) {
-      const kind = LIST_KIND_BY_METHOD.get(method);
+      const kind = CACHED_KIND_BY_METHOD.get(method);
       const cached = this.cache?.lists[entryKey];
       if (cached !== undefined && !this.backendListChanged(kind)) {
         this.servedFromCache.set(entryKey, message);
@@ -214,22 +232,35 @@ class IdleFront {
     this.forward(line, [message.id], entryKey);
   }
 
-  async onClientInitialize(message) {
-    this.clientInitializeParams = message.params ?? {};
-    this.cache = this.loadCache();
+  onClientInitialize(message) {
+    const params = message.params ?? {};
+    this.clientInitializeParams = params;
+    this.adoptSessionShape({
+      protocolVersion: params.protocolVersion,
+      capabilities: params.capabilities,
+    });
     if (this.cache.initialize !== undefined) {
       this.replyResultText(message.id, this.cache.initialize);
       return;
     }
-    try {
-      const backend = await this.ensureBackend();
-      this.replyResult(message.id, backend.initializeResult);
-    } catch (failure) {
-      this.replyError(
-        message.id,
-        `REA backend failed to start: ${text(failure)}`,
-      );
-    }
+    this.enqueue(async () => {
+      try {
+        const backend = await this.ensureBackend();
+        this.replyResult(message.id, backend.initializeResult);
+      } catch (failure) {
+        this.replyError(
+          message.id,
+          `REA backend failed to start: ${text(failure)}`,
+        );
+      }
+    });
+  }
+
+  /** The first handshake fixes which cache file this session uses. */
+  adoptSessionShape(shape) {
+    if (this.cache !== undefined) return;
+    this.sessionShape = shape;
+    this.cache = this.loadCache();
   }
 
   // ---- forwarding -------------------------------------------------------
@@ -241,35 +272,49 @@ class IdleFront {
         entryKey,
         backend: undefined,
       });
+    this.enqueue(() =>
+      this.ensureBackend()
+        .then((backend) => {
+          if (backend.state === "exited")
+            throw new Error("it stopped before the request was sent");
+          for (const id of requestIds) {
+            const pending = this.pendingClientRequests.get(idKey(id));
+            if (pending !== undefined) pending.backend = backend;
+          }
+          this.writeToBackend(backend, line);
+        })
+        .catch((failure) => {
+          for (const id of requestIds) {
+            this.pendingClientRequests.delete(idKey(id));
+            this.replyError(id, `REA backend is unavailable: ${text(failure)}`);
+          }
+        }),
+    );
+  }
+
+  /** Run backend work in arrival order; release waits until it is done. */
+  enqueue(task) {
     this.queuedForwards += 1;
     this.cancelIdleRelease();
-    this.forwardChain = this.forwardChain
-      .then(() => this.ensureBackend())
-      .then((backend) => {
-        if (backend.state === "exited")
-          throw new Error("it stopped before the request was sent");
-        for (const id of requestIds) {
-          const pending = this.pendingClientRequests.get(idKey(id));
-          if (pending !== undefined) pending.backend = backend;
-        }
-        this.writeToBackend(backend, line);
-      })
-      .catch((failure) => {
-        for (const id of requestIds) {
-          this.pendingClientRequests.delete(idKey(id));
-          this.replyError(id, `REA backend is unavailable: ${text(failure)}`);
-        }
-      })
-      .finally(() => {
-        this.queuedForwards -= 1;
-        this.scheduleIdleRelease();
-      });
+    this.forwardChain = this.forwardChain.then(task).finally(() => {
+      this.queuedForwards -= 1;
+      this.scheduleIdleRelease();
+    });
   }
 
   async ensureBackend() {
     if (this.backend?.state === "stopping") await this.backend.exited;
     const backend = (this.backend ??= this.startBackend());
     await backend.ready;
+    // A stateless client can fall back to `initialize` after its probe.
+    if (
+      this.clientInitializeParams !== undefined &&
+      backend.initializeResult === undefined
+    ) {
+      backend.ready = this.initializeBackend(backend);
+      backend.ready.catch(() => this.killBackend(backend));
+      await backend.ready;
+    }
     return backend;
   }
 
@@ -305,16 +350,28 @@ class IdleFront {
     });
     child.stdin.on("error", () => undefined); // a dead backend reports through exit
     readFrames(child.stdout, (line) => this.onBackendLine(backend, line));
-    backend.ready = this.handshake(backend);
+    backend.ready = this.prepareBackend(backend);
     backend.ready.catch(() => this.killBackend(backend));
     return backend;
   }
 
-  async handshake(backend) {
+  /**
+   * Make a new backend usable. A client that used `initialize` gets the same
+   * handshake replayed; a stateless client's requests carry their own
+   * protocol facts and need none.
+   */
+  async prepareBackend(backend) {
+    if (this.clientInitializeParams !== undefined)
+      await this.initializeBackend(backend);
+    backend.state = "live";
+    void this.recheckServedLists(backend);
+  }
+
+  async initializeBackend(backend) {
     const initializeResult = await this.frontRequest(
       backend,
       "initialize",
-      this.clientInitializeParams ?? {},
+      this.clientInitializeParams,
     );
     this.writeToBackend(backend, {
       jsonrpc: "2.0",
@@ -333,12 +390,10 @@ class IdleFront {
           ),
       );
     backend.initializeResult = initializeResult;
-    backend.state = "live";
     if (this.cache !== undefined) {
       this.cache.initialize = JSON.stringify(initializeResult);
       this.saveCache();
     }
-    void this.recheckServedLists(backend);
   }
 
   frontRequest(backend, method, params) {
@@ -369,7 +424,7 @@ class IdleFront {
   async recheckServedLists(backend) {
     const changedKinds = new Set();
     for (const [entryKey, request] of this.servedFromCache) {
-      const kind = LIST_KIND_BY_METHOD.get(request.method);
+      const kind = CACHED_KIND_BY_METHOD.get(request.method);
       if (backend.listChanged.has(kind)) continue;
       let fresh;
       try {
@@ -384,7 +439,7 @@ class IdleFront {
       const freshText = JSON.stringify(fresh);
       if (freshText === this.cache.lists[entryKey]) continue;
       this.cache.lists[entryKey] = freshText;
-      changedKinds.add(kind);
+      if (kind !== null) changedKinds.add(kind);
     }
     this.servedFromCache.clear();
     if (changedKinds.size === 0) return;
@@ -425,7 +480,7 @@ class IdleFront {
     const { entryKey } = pending;
     if (entryKey === undefined || message.result === undefined) return;
     if (this.cache === undefined) return;
-    const kind = LIST_KIND_BY_METHOD.get(entryKey.split(" ", 1)[0]);
+    const kind = CACHED_KIND_BY_METHOD.get(entryKey.split(" ", 1)[0]);
     // A listing after list_changed reflects this session only, not the baseline.
     if (backend.listChanged.has(kind)) return;
     this.cache.lists[entryKey] = JSON.stringify(message.result);
@@ -569,7 +624,7 @@ class IdleFront {
   cacheFile() {
     return join(
       this.cacheDirectory,
-      `${cacheKey(this.backendSpec, this.clientInitializeParams)}.json`,
+      `${cacheKey(this.backendSpec, this.sessionShape)}.json`,
     );
   }
 
@@ -612,7 +667,7 @@ class IdleFront {
  * handshake shape. Package versions of file arguments catch upgrades whose
  * launcher bytes did not change.
  */
-const cacheKey = (backendSpec, initializeParams) => {
+const cacheKey = (backendSpec, sessionShape) => {
   const configuration = Object.entries(backendSpec.env)
     .filter(([name]) => /^(REA|MCP)_/.test(name) && name !== IDLE_RELEASE_ENV)
     .sort(([left], [right]) => left.localeCompare(right));
@@ -621,8 +676,8 @@ const cacheKey = (backendSpec, initializeParams) => {
     args: backendSpec.args,
     packages: backendSpec.args.map(packageIdentityOf),
     configuration,
-    protocolVersion: initializeParams?.protocolVersion,
-    capabilities: initializeParams?.capabilities,
+    protocolVersion: sessionShape?.protocolVersion,
+    capabilities: sessionShape?.capabilities,
   };
   return createHash("sha256")
     .update(JSON.stringify(identity))
@@ -704,7 +759,7 @@ const requestIdsOf = (message) =>
 
 /** Cache key of a listing request, or undefined when it is not cacheable. */
 const listEntryKey = (message) => {
-  if (!LIST_KIND_BY_METHOD.has(message.method)) return undefined;
+  if (!CACHED_KIND_BY_METHOD.has(message.method)) return undefined;
   const { _meta, ...params } = message.params ?? {};
   void _meta; // progress tokens differ per request and do not change the page
   return `${message.method} ${JSON.stringify(params)}`;

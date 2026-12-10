@@ -16,11 +16,13 @@ import {
 } from "./mcp-idle-front.mjs";
 
 // A minimal MCP stdio server. It records every start in START_LOG and lets a
-// test steer it through tool arguments.
+// test steer it through tool arguments. Like REA, it rejects an initialize
+// without a protocol version and a call made before any handshake.
 const FAKE_BACKEND = `
 import { appendFileSync } from "node:fs";
 appendFileSync(process.env.START_LOG, "start\\n");
 let buffered = "";
+let initialized = false;
 let tools = [{ name: "echo", inputSchema: { type: "object" } }];
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
 process.stdin.setEncoding("utf8");
@@ -32,9 +34,17 @@ process.stdin.on("data", (chunk) => {
     buffered = buffered.slice(newline + 1);
     if (message.id === undefined) continue;
     const reply = (result) => send({ id: message.id, result });
-    if (message.method === "initialize")
+    const stateless = message.params?._meta?.["io.modelcontextprotocol/protocolVersion"] !== undefined;
+    if (message.method === "initialize" && typeof message.params?.protocolVersion !== "string")
+      send({ id: message.id, error: { code: -32602, message: "protocolVersion missing" } });
+    else if (message.method === "server/discover")
+      reply({ supportedVersions: ["2026-07-28"], capabilities: { tools: { listChanged: true } }, serverInfo: { name: "fake", version: "1" } });
+    else if (message.method !== "initialize" && !initialized && !stateless)
+      send({ id: message.id, error: { code: -32600, message: "no handshake" } });
+    else if (message.method === "initialize") {
+      initialized = true;
       reply({ protocolVersion: message.params.protocolVersion, capabilities: { tools: { listChanged: true } }, serverInfo: { name: "fake", version: "1" } });
-    else if (message.method === "tools/list") reply({ tools });
+    } else if (message.method === "tools/list") reply({ tools });
     else if (message.method === "tools/call") {
       const { action, ms } = message.params.arguments ?? {};
       if (action === "crash") process.exit(3);
@@ -110,13 +120,31 @@ const openSession = ({ idleReleaseMs = 60_000, name }) => {
     input.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
     return reply;
   };
+  // The stateless (2026-07-28) style Claude Code uses: a probe, then requests
+  // that carry their own protocol facts.
+  const meta = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientCapabilities": { roots: {} },
+  };
+  const discover = () => request("server/discover", { _meta: meta });
+  const statelessRequest = (method, params = {}) =>
+    request(method, { ...params, _meta: meta });
   const starts = async () =>
     (await readFile(startLog, "utf8")).split("\n").filter(Boolean).length;
   const close = async () => {
     input.end();
     return exited;
   };
-  return { request, initialize, starts, close, stderr, notifications };
+  return {
+    request,
+    initialize,
+    discover,
+    statelessRequest,
+    starts,
+    close,
+    stderr,
+    notifications,
+  };
 };
 
 const callTool = (session, args) =>
@@ -238,5 +266,42 @@ test("a changed catalog is forwarded live and never replaces the cached baseline
   );
   assert.equal(changedNotices.length, 2);
   assert.equal((await session.request("tools/list")).result.tools.length, 1);
+  await session.close();
+});
+
+test("a stateless client is served from the cache and calls without a handshake", async () => {
+  const first = openSession({ name: "stateless-first" });
+  assert.equal((await first.discover()).result.serverInfo.name, "fake");
+  assert.equal(
+    (await first.statelessRequest("tools/list")).result.tools.length,
+    1,
+  );
+  await first.close();
+  assert.equal(await first.starts(), 1);
+
+  const second = openSession({ name: "stateless-second" });
+  assert.equal((await second.discover()).result.serverInfo.name, "fake");
+  assert.equal(
+    (await second.statelessRequest("tools/list")).result.tools.length,
+    1,
+  );
+  assert.equal(
+    await second.starts(),
+    0,
+    "the probe and listing must not start a backend",
+  );
+  const call = await second.statelessRequest("tools/call", {
+    name: "echo",
+    arguments: {},
+  });
+  assert.match(call.result.content[0].text, /^pid /);
+  await second.close();
+});
+
+test("a client that probes and then initializes gets a real handshake", async () => {
+  const session = openSession({ name: "probe-then-initialize" });
+  await session.discover();
+  assert.equal((await session.initialize()).result.serverInfo.name, "fake");
+  assert.match((await callTool(session, {})).result.content[0].text, /^pid /);
   await session.close();
 });
