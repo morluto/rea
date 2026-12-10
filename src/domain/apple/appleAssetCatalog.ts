@@ -1,8 +1,10 @@
+import { coverageStatusSchema } from "../coverage.js";
 import { z } from "zod";
 import { bundleResourceBoundResultSchema } from "./bundleResourceRoot.js";
 
-import { jsonObjectSchema, jsonValueSchema } from "../jsonValue.js";
+import { jsonObjectSchema } from "../jsonValue.js";
 import { AnalysisOutputError } from "../analysisErrorCore.js";
+import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import {
   artifactInventoryCoverageSchema,
   type ArtifactInventoryCoverage,
@@ -32,10 +34,45 @@ export const appleResourceKeyFields = (
       entry[1].length > 0,
   );
 
-/** Caller-controlled page bounds for compiled Apple asset metadata. */
+/** Retained assetutil JSON when producer_limits.output_bytes is omitted. */
+export const DEFAULT_ASSETUTIL_OUTPUT_BYTES = 64 * 1024 * 1024;
+/**
+ * The largest accepted producer_limits.output_bytes. assetutil JSON is
+ * decoded in REA's own process and every catalog's records are retained, so
+ * this bounds that decode; raising it needs a streaming decoder.
+ */
+export const MAX_ASSETUTIL_OUTPUT_BYTES = 128 * 1024 * 1024;
+
+/** The assetutil output control, as the per-call parameter that raises it. */
+export const assetUtilOutputLimit = (
+  effectiveValue: number,
+): AnalysisParameterLimit => ({
+  control_kind: "parameter",
+  parameter: "producer_limits.output_bytes",
+  effective_value: effectiveValue,
+  unit: "bytes",
+  minimum: 1,
+  maximum: MAX_ASSETUTIL_OUTPUT_BYTES,
+  default_value: DEFAULT_ASSETUTIL_OUTPUT_BYTES,
+  applies_at: "next_call",
+});
+
+/** Caller-controlled page bounds and producer budget for compiled Apple asset metadata. */
 export const appleAssetCatalogInputSchema = z.strictObject({
   offset: z.int().min(0).default(0),
   limit: z.int().min(1).max(10_000).default(1_000),
+  producer_limits: z
+    .strictObject({
+      output_bytes: z
+        .int()
+        .positive()
+        .max(MAX_ASSETUTIL_OUTPUT_BYTES)
+        .optional(),
+    })
+    .optional()
+    .describe(
+      `Per-call producer limits in bytes. output_bytes bounds each assetutil stream and the JSON retained across all catalogs (default ${String(DEFAULT_ASSETUTIL_OUTPUT_BYTES)}, at most ${String(MAX_ASSETUTIL_OUTPUT_BYTES)}, the in-process decode bound). Applies on the next call; no restart.`,
+    ),
 });
 
 const catalogSchema = z.strictObject({
@@ -72,7 +109,7 @@ const resourceKeyMatchSchema = z.strictObject({
 });
 
 const analysisCoverageSchema = z.strictObject({
-  status: z.enum(["complete", "partial", "unknown"]),
+  status: coverageStatusSchema,
   reason: z.string().nullable(),
 });
 export type AppleAssetAnalysisCoverage = z.infer<typeof analysisCoverageSchema>;
@@ -103,13 +140,14 @@ export const appleAssetCatalogResultSchema = bundleResourceBoundResultSchema(
 );
 
 export type AppleAssetCatalogRecord = z.infer<typeof recordSchema>;
+type AssetRenditionMatch = z.infer<
+  typeof resourceKeyMatchSchema.shape.renditions.element
+>;
 
 /** Parse assetutil JSON records without discarding format-specific metadata. */
 export const parseAppleAssetCatalogRecords = (
   value: unknown,
-): readonly Readonly<
-  Record<string, ReturnType<typeof jsonValueSchema.parse>>
->[] => {
+): readonly Readonly<z.output<typeof jsonObjectSchema>>[] => {
   if (!Array.isArray(value))
     throw new AnalysisOutputError(
       "inspect_asset_catalog",
@@ -127,6 +165,9 @@ export const parseAppleAssetCatalogRecords = (
   });
 };
 
+const readRenditionName = (metadata: Readonly<Record<string, unknown>>) =>
+  typeof metadata.RenditionName === "string" ? metadata.RenditionName : null;
+
 /** Project catalog records and apply stable global pagination. */
 export const projectAppleAssetCatalogPage = (input: {
   readonly inventoryCoverage?: ArtifactInventoryCoverage;
@@ -137,9 +178,7 @@ export const projectAppleAssetCatalogPage = (input: {
   readonly catalogs: readonly {
     readonly path: string;
     readonly sha256: string;
-    readonly records: readonly Readonly<
-      Record<string, ReturnType<typeof jsonValueSchema.parse>>
-    >[];
+    readonly records: ReturnType<typeof parseAppleAssetCatalogRecords>;
   }[];
   readonly offset: number;
   readonly limit: number;
@@ -151,35 +190,52 @@ export const projectAppleAssetCatalogPage = (input: {
     readonly key: string;
   }[];
 }) => {
-  const all = input.catalogs.flatMap((catalog) =>
-    catalog.records.map((metadata, index): AppleAssetCatalogRecord => ({
-      catalog_path: catalog.path,
-      catalog_sha256: catalog.sha256,
-      index,
-      kind:
-        typeof metadata.RenditionName === "string" ||
-        typeof metadata.Name === "string"
-          ? "rendition"
-          : "catalog",
-      asset_name: typeof metadata.Name === "string" ? metadata.Name : null,
-      rendition_name:
-        typeof metadata.RenditionName === "string"
-          ? metadata.RenditionName
-          : null,
-      metadata,
-    })),
-  );
-  const records = all.slice(input.offset, input.offset + input.limit);
-  const next = input.offset + records.length;
-  const recordsByAssetName = new Map<string, typeof all>();
-  for (const record of all) {
-    if (record.kind !== "rendition" || record.asset_name === null) continue;
-    const matches = recordsByAssetName.get(record.asset_name) ?? [];
-    matches.push(record);
-    recordsByAssetName.set(record.asset_name, matches);
+  const references = input.resourceReferences ?? [];
+  const matchesByKey = new Map<string, AssetRenditionMatch[]>();
+  for (const { key } of references) matchesByKey.set(key, []);
+  const records: AppleAssetCatalogRecord[] = [];
+  let totalRecords = 0;
+  for (const catalog of input.catalogs) {
+    const start = Math.max(0, input.offset - totalRecords);
+    const end = Math.min(
+      catalog.records.length,
+      start + input.limit - records.length,
+    );
+    for (let index = start; index < end; index += 1) {
+      const metadata = catalog.records[index]!;
+      const assetName =
+        typeof metadata.Name === "string" ? metadata.Name : null;
+      const renditionName = readRenditionName(metadata);
+      records.push({
+        catalog_path: catalog.path,
+        catalog_sha256: catalog.sha256,
+        index,
+        kind:
+          assetName !== null || renditionName !== null
+            ? "rendition"
+            : "catalog",
+        asset_name: assetName,
+        rendition_name: renditionName,
+        metadata,
+      });
+    }
+    totalRecords += catalog.records.length;
+
+    // Joins still examine off-page renditions, but only retain requested keys.
+    if (matchesByKey.size === 0) continue;
+    for (const [index, metadata] of catalog.records.entries()) {
+      if (typeof metadata.Name !== "string") continue;
+      matchesByKey.get(metadata.Name)?.push({
+        catalog_path: catalog.path,
+        catalog_sha256: catalog.sha256,
+        record_index: index,
+        rendition_name: readRenditionName(metadata),
+      });
+    }
   }
-  const resourceKeyMatches = (input.resourceReferences ?? []).map((source) => {
-    const matches = recordsByAssetName.get(source.key) ?? [];
+  const next = input.offset + records.length;
+  const resourceKeyMatches = references.map((source) => {
+    const matches = matchesByKey.get(source.key)!;
     return {
       source_node_id: source.sourceNodeId,
       source_path: source.sourcePath,
@@ -192,12 +248,7 @@ export const projectAppleAssetCatalogPage = (input: {
           : matches.length === 1
             ? ("matched" as const)
             : ("ambiguous" as const),
-      renditions: matches.map((record) => ({
-        catalog_path: record.catalog_path,
-        catalog_sha256: record.catalog_sha256,
-        record_index: record.index,
-        rendition_name: record.rendition_name,
-      })),
+      renditions: matches,
     };
   });
   return appleAssetCatalogResultSchema.parse({
@@ -205,14 +256,8 @@ export const projectAppleAssetCatalogPage = (input: {
       scope: "container-entries",
       status: "unknown",
     },
-    catalog_coverage: input.catalogCoverage ?? {
-      status: "unknown",
-      reason: "catalog_coverage_not_reported",
-    },
-    resource_key_coverage: input.resourceKeyCoverage ?? {
-      status: "unknown",
-      reason: "resource_key_coverage_not_reported",
-    },
+    catalog_coverage: input.catalogCoverage ?? undefined,
+    resource_key_coverage: input.resourceKeyCoverage ?? undefined,
     target_sha256: input.targetSha256,
     ...(input.resourceRoot === undefined
       ? {}
@@ -224,13 +269,13 @@ export const projectAppleAssetCatalogPage = (input: {
         record_count: catalogRecords.length,
       }),
     ),
-    total_records: all.length,
+    total_records: totalRecords,
     offset: input.offset,
     limit: input.limit,
     records,
     resource_key_matches: resourceKeyMatches,
-    next_offset: next < all.length ? next : null,
-    truncated: records.length !== all.length,
+    next_offset: next < totalRecords ? next : null,
+    truncated: records.length !== totalRecords,
     limitations: [
       "Rendition metadata is reported as emitted by the installed assetutil version; private fields and platform-specific interpretations are not normalized.",
       "Asset catalog inspection does not decode or extract rendition image bytes.",

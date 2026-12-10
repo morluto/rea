@@ -1,3 +1,4 @@
+import { throwIfElectronInspectionCancelled } from "./CdpCaptureValues.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
 import type {
   ElectronPageInspection,
@@ -13,14 +14,13 @@ import type {
   ElectronScriptDraft,
   ElectronScriptFrameScope,
 } from "./CdpElectronScriptEvents.js";
-import { authorizedElectronFile } from "./ElectronFileScope.js";
-import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
-import { selectedCdpCommandTimeoutMs } from "../domain/browserDeadline.js";
 import {
-  cdpScriptSourceDeadlineOmissionReason,
-  CdpScriptSourceBudget,
-} from "./CdpScriptSourceBudget.js";
+  authorizedElectronFile,
+  type ElectronFileScope,
+} from "./ElectronFileScope.js";
+import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
+import { selectedCdpCommandTimeoutMs } from "../domain/browserDeadline.js";
+import { CdpScriptSourceBudget } from "./CdpScriptSourceBudget.js";
 
 interface ElectronScriptCaptureInput {
   readonly connection: CdpConnection;
@@ -33,6 +33,7 @@ interface ElectronScriptCaptureInput {
   ) => ElectronScriptFrameScope;
   readonly completeness: CdpCaptureCompleteness;
   readonly asarHeaderAdmission: AsarHeaderAdmission;
+  readonly files?: ElectronFileScope;
 }
 
 /** Normalize local script metadata and optionally approved source. */
@@ -46,15 +47,16 @@ export const captureElectronScripts = async (
   const commandTimeoutMs = selectedCdpCommandTimeoutMs(
     input.request.command_timeout_ms,
   );
-  const deadlineOmission =
-    cdpScriptSourceDeadlineOmissionReason(commandTimeoutMs);
+  // The scripts parsed by now are the capture; later scriptParsed events
+  // keep appending to the live list while this loop awaits.
+  const scripts = [...input.scripts];
   const sourceBudget =
-    input.request.include_script_sources && input.scripts.length > 0
+    input.request.include_script_sources && scripts.length > 0
       ? new CdpScriptSourceBudget(input.signal, commandTimeoutMs)
       : undefined;
   try {
-    for (const script of input.scripts) {
-      throwIfCallerCancelled(input.signal);
+    for (const script of scripts) {
+      throwIfElectronInspectionCancelled(input.signal);
       const frame = input.frameScopeForScript(script);
       if (frame.state === "excluded") {
         input.completeness.exclude("scripts", "out_of_target_scope");
@@ -65,6 +67,7 @@ export const captureElectronScripts = async (
         input.signal,
         "inspect_electron_page",
         input.asarHeaderAdmission,
+        input.files,
       );
       if (path === undefined) {
         input.completeness.exclude("scripts", "out_of_target_scope");
@@ -102,44 +105,21 @@ export const captureElectronScripts = async (
       seen.add(scriptKey);
       metadataBytes += retainedBytes;
       total += 1;
-      let source: ElectronPageInspection["scripts"]["items"][number]["source"] =
-        input.request.include_script_sources
+      const source =
+        sourceBudget === undefined
           ? {
-              included: false,
-              reason: deadlineOmission,
-            }
-          : {
-              included: false,
+              included: false as const,
               reason: "source capture was not selected",
-            };
-      if (
-        input.request.include_script_sources &&
-        isSourceDeadlineExpired(sourceBudget)
-      ) {
-        excludeScriptSource(input.completeness);
-      } else if (
-        input.request.include_script_sources &&
-        sourceBudget !== undefined
-      ) {
-        try {
-          source = await capturePassiveCdpScriptSource({
-            connection: input.connection,
-            sessionId: input.sessionId,
-            signal: input.signal,
-            operation: "inspect_electron_page",
-            scriptId: script.scriptId,
-            sourceBudget,
-            completeness: input.completeness,
-          });
-        } catch (cause: unknown) {
-          throwIfCallerCancelled(input.signal);
-          if (isSourceDeadlineExpired(sourceBudget)) {
-            excludeScriptSource(input.completeness);
-          } else {
-            throw cause;
-          }
-        }
-      }
+            }
+          : await capturePassiveCdpScriptSource({
+              connection: input.connection,
+              sessionId: input.sessionId,
+              signal: input.signal,
+              operation: "inspect_electron_page",
+              scriptId: script.scriptId,
+              sourceBudget,
+              completeness: input.completeness,
+            });
       items.push({ script_key: scriptKey, ...identity, source });
     }
   } finally {
@@ -154,18 +134,3 @@ export const captureElectronScripts = async (
     ),
   };
 };
-
-const excludeScriptSource = (completeness: CdpCaptureCompleteness): void => {
-  completeness.exclude("script_sources", "resource_budget_exhausted");
-};
-
-const throwIfCallerCancelled = (signal: AbortSignal | undefined): void => {
-  if (signal?.aborted === true)
-    throw new AnalysisCancelledError("inspect_electron_page", {
-      cause: signal.reason,
-    });
-};
-
-const isSourceDeadlineExpired = (
-  sourceBudget: CdpScriptSourceBudget | undefined,
-): boolean => sourceBudget?.timedOut === true;

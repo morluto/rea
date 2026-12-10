@@ -1,6 +1,8 @@
-import { functionCoordinateContextsEqual } from "./native/functionCoordinateContext.js";
 import { canonicalJson } from "./comparisonSemantics.js";
-import type { FunctionSnapshot } from "./functionDossierEvidence.js";
+import type {
+  FunctionSnapshotCoordinateContext,
+  FunctionSnapshot,
+} from "./functionDossierEvidence.js";
 import { sorted } from "./functionComparisonNormalization.js";
 import {
   hasStableNativeSymbol,
@@ -99,42 +101,35 @@ const endpoint = (
   coordinateContext: "common" | "cross-artifact" | "unknown",
   ambiguousNames: ReadonlySet<string>,
 ): Endpoint => {
+  let reason: Extract<Endpoint, { kind: "unknown" }>["reason"];
   if (coordinateContext === "common") {
     const parsed = nativeAddressInputSchema.safeParse(address);
     if (parsed.success) return { kind: "address", address: parsed.data };
+    reason = "unparsed_address";
+  } else if (coordinateContext === "unknown") {
+    reason = "coordinate_context";
+  } else if (
+    procedure !== null &&
+    hasStableNativeSymbol(procedure.name, procedure.symbol)
+  ) {
     return {
-      kind: "unknown",
-      reason: "unparsed_address",
-      reported_address: address,
-      reported_name: procedure?.name ?? null,
+      kind: "name",
+      name: procedure.name,
+      ambiguous: ambiguousNames.has(procedure.name),
     };
+  } else {
+    reason =
+      procedure === null || procedure.name.length === 0
+        ? "missing_name"
+        : nativeSymbolOrigin(procedure.symbol) === "generated"
+          ? "generated_name"
+          : "symbol_origin";
   }
-  if (coordinateContext === "unknown")
-    return {
-      kind: "unknown",
-      reason: "coordinate_context",
-      reported_address: address,
-      reported_name: procedure?.name ?? null,
-    };
-  if (
-    procedure === null ||
-    !hasStableNativeSymbol(procedure.name, procedure.symbol)
-  )
-    return {
-      kind: "unknown",
-      reason:
-        procedure === null || procedure.name.length === 0
-          ? "missing_name"
-          : nativeSymbolOrigin(procedure.symbol) === "generated"
-            ? "generated_name"
-            : "symbol_origin",
-      reported_address: address,
-      reported_name: procedure?.name ?? null,
-    };
   return {
-    kind: "name",
-    name: procedure.name,
-    ambiguous: ambiguousNames.has(procedure.name),
+    kind: "unknown",
+    reason,
+    reported_address: address,
+    reported_name: procedure?.name ?? null,
   };
 };
 
@@ -225,24 +220,11 @@ const constraints = (
 export const compareFunctionRelationships = (
   left: FunctionSnapshot,
   right: FunctionSnapshot,
+  coordinateContext: FunctionSnapshotCoordinateContext,
 ): {
   readonly calls: FunctionRelationshipComparison;
   readonly references: FunctionRelationshipComparison;
 } => {
-  // Provider coordinate commitments own loader/slice semantics. Missing context is not equality.
-  const sameArtifact =
-    left.subject.digest.sha256 === right.subject.digest.sha256;
-  const coordinateContext = !sameArtifact
-    ? "cross-artifact"
-    : left.subject.format === right.subject.format &&
-        left.subject.architecture !== null &&
-        left.subject.architecture === right.subject.architecture &&
-        functionCoordinateContextsEqual(
-          left.evidence.analysis_profile,
-          right.evidence.analysis_profile,
-        )
-      ? "common"
-      : "unknown";
   const ambiguousNames = ambiguousProcedureNames([left, right]);
   const compare = (dimension: "calls" | "references") =>
     compareRelationshipFacts(
@@ -292,29 +274,24 @@ const compareRelationshipFacts = (
     limitations.push(
       "At least one provider did not expose reference kinds, so compatible endpoints do not prove equal edge semantics.",
     );
+  const compatible = referenceFactsCompatible(
+    constraints(leftFacts),
+    constraints(rightFacts),
+  );
+  if (!compatible)
+    limitations.unshift(
+      "Known relationship facts cannot be paired without contradicting an endpoint or reference kind.",
+    );
   const context = {
     leftCount: leftFacts.length,
     rightCount: rightFacts.length,
     limitations,
   };
-  if (
-    !referenceFactsCompatible(constraints(leftFacts), constraints(rightFacts))
-  )
-    return {
-      ...context,
-      status: "changed",
-      left: sorted(leftFacts),
-      right: sorted(rightFacts),
-      limitations: [
-        "Known relationship facts cannot be paired without contradicting an endpoint or reference kind.",
-        ...limitations,
-      ],
-    };
-  if (unknownIdentity || ambiguousIdentity || unknownKinds)
+  if (compatible && (unknownIdentity || ambiguousIdentity || unknownKinds))
     return { ...context, status: "unknown" };
   return {
     ...context,
-    status: "unchanged",
+    status: compatible ? "unchanged" : "changed",
     left: sorted(leftFacts),
     right: sorted(rightFacts),
   };

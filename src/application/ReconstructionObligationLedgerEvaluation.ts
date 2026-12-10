@@ -1,3 +1,4 @@
+import { groupByNonNullKey } from "../domain/appendToMapList.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { ReconstructionObligationSources } from "./ReconstructionObligationLedgerRequest.js";
 import {
@@ -27,8 +28,6 @@ import {
 import {
   addObligationDiagnostic as addDiagnostic,
   contradictionDiagnostics,
-  groupManifestBindings,
-  groupManifestContradictions,
   uniqueObligationDiagnostics as uniqueDiagnostics,
 } from "./ReconstructionObligationLedgerDiagnostics.js";
 import {
@@ -41,6 +40,10 @@ import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 type Diagnostic = ReconstructionObligation["diagnostics"][number];
 type Binding = NonNullable<ReconstructionObligation["binding"]>;
 
+const groupByObligation = <T extends { readonly obligation_id: string }>(
+  entries: readonly T[],
+) => groupByNonNullKey(entries, ({ obligation_id }) => obligation_id);
+
 interface EvaluationContext {
   readonly candidates: ReadonlyMap<string, ReconstructionObligationCandidate>;
   readonly evidence: ReadonlyMap<string, Evidence>;
@@ -49,7 +52,10 @@ interface EvaluationContext {
     ReturnType<typeof parseReconstructionProofEvidence>
   >;
   readonly bindings: ReadonlyMap<string, readonly Binding[]>;
-  readonly contradictions: ReturnType<typeof groupManifestContradictions>;
+  readonly contradictions: ReadonlyMap<
+    string,
+    Readonly<ReconstructionObligationManifest["contradictions"]>
+  >;
 }
 
 export const evaluateReconstructionObligationLedger = ({
@@ -67,8 +73,12 @@ export const evaluateReconstructionObligationLedger = ({
   const candidates = [...candidatesInput].sort((left, right) =>
     compareUnicodeCodePoints(left.obligation_id, right.obligation_id),
   );
-  const orphanManifestIds = findOrphanManifestIds(candidates, manifest);
   const context = createEvaluationContext(candidates, records, manifest);
+  const orphanManifestIds = [
+    ...new Set([...context.bindings.keys(), ...context.contradictions.keys()]),
+  ]
+    .filter((id) => !context.candidates.has(id))
+    .sort();
   const obligations = applyDependencyDiagnostics(
     candidates.map((candidate) => evaluateObligation(candidate, context)),
     context,
@@ -80,6 +90,7 @@ export const evaluateReconstructionObligationLedger = ({
     generationLimitations,
     candidates.length,
     orphanManifestIds,
+    evidenceLinks.filter((id) => !records.has(id)).length,
   );
   const coverage = reconstructionObligationCoverage(limitations);
   const semantic = {
@@ -129,35 +140,15 @@ const createEvaluationContext = (
       parseReconstructionProofEvidence(record),
     ]),
   ),
-  bindings: groupManifestBindings(manifest),
-  contradictions: groupManifestContradictions(manifest),
+  bindings: groupByObligation(manifest.bindings),
+  contradictions: groupByObligation(manifest.contradictions),
 });
-
-const findOrphanManifestIds = (
-  candidates: readonly ReconstructionObligationCandidate[],
-  manifest: ReconstructionObligationManifest,
-): string[] => {
-  const candidateIds = new Set(
-    candidates.map(({ obligation_id: obligationId }) => obligationId),
-  );
-  return [
-    ...new Set(
-      [
-        ...manifest.bindings.map(
-          ({ obligation_id: obligationId }) => obligationId,
-        ),
-        ...manifest.contradictions.map(
-          ({ obligation_id: obligationId }) => obligationId,
-        ),
-      ].filter((obligationId) => !candidateIds.has(obligationId)),
-    ),
-  ].sort();
-};
 
 const ledgerLimitations = (
   generationLimitations: readonly string[],
   candidateCount: number,
   orphanManifestIds: readonly string[],
+  missingEvidenceCount: number,
 ): string[] =>
   [
     ...new Set([
@@ -170,6 +161,11 @@ const ledgerLimitations = (
       ...(orphanManifestIds.length > 0
         ? [
             `Manifest entries reference unknown obligations: ${orphanManifestIds.join(", ")}.`,
+          ]
+        : []),
+      ...(missingEvidenceCount > 0
+        ? [
+            `The ledger retains ${String(missingEvidenceCount)} Evidence reference(s) absent from the input bundle; closure cannot be claimed.`,
           ]
         : []),
     ]),
@@ -304,7 +300,7 @@ const evaluateBinding = (
       }),
     }));
     if (
-      qualifications.some(
+      qualifications.every(
         ({ authoritySatisfied, proofs }) =>
           authoritySatisfied && proofs.every((proof) => proof.ok),
       )

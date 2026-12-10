@@ -1,27 +1,41 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   nativeFunctionMatchingSchema,
   nativeFunctionMatchSchema,
   nativeFunctionMatchMemberSchema,
+  nativeFunctionByteSourceSchema,
+  nativeFunctionByteSourceGuidance,
   nativeMatchStateSchema,
   type NativeFunctionMatching,
 } from "../native/functionMatching.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { filterSet, selectViewRows } from "./selectViewRows.js";
 import {
-  boundedViewMessages,
-  completeWithinViewCoverage,
+  ANALYSIS_VIEW_PAGE_ALLOWANCE,
+  ANALYSIS_VIEW_PAGE_BYTES,
+  ANALYSIS_VIEW_REFUSAL_PARENT_NOTE,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
+import { VIEW_PROJECTION_BYTES } from "./analysisViewPageBudget.js";
+import {
+  boundedViewLimitations,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { err, ok, type Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import type {
-  AnalysisViewParent,
-  AnalysisViewRequest,
-  UnsignedAnalysisView,
-} from "./analysisView.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
+import {
+  ownedView,
+  type AdmittedView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
 import type { JsonValue } from "../jsonValue.js";
+import { jsonValueByteLength } from "../jsonValueByteLength.js";
+import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../fixedAllowanceRemediation.js";
 
 const matchRow = nativeFunctionMatchSchema.extend({
   left_count: z.number().int().nonnegative(),
@@ -55,9 +69,18 @@ export const nativeFunctionMatchingViewRequestSchema = z.discriminatedUnion(
       names: z.array(z.string()).optional(),
       fields: z.array(functionRow.keyof()).optional(),
     }),
+    z.strictObject({
+      kind: z.literal("function-matches"),
+      collection: z.literal("byte-sources"),
+      sides: z.array(z.enum(["left", "right"])).optional(),
+      evidence_ids: z.array(z.string()).optional(),
+      offset: z.number().int().nonnegative().default(0),
+      limit: z.number().int().positive().default(64),
+    }),
   ],
 );
 export const nativeFunctionMatchingViewItemsSchema = z.union([
+  z.array(nativeFunctionByteSourceSchema),
   z.array(
     matchRow.partial().required({
       match_id: true,
@@ -90,21 +113,20 @@ interface Checked {
   functions?: readonly FunctionRow[];
   recent?: { readonly key: string; readonly rows: readonly number[] };
 }
-const checked = new WeakMap<object, Checked>();
+const cachedCheckedReport = cachedImmutableJsonIndex(
+  (report: NativeFunctionMatching): Checked => ({ report }),
+);
 const readReport = createAnalysisViewResultReader(nativeFunctionMatchingSchema);
 
 type Request = z.output<typeof nativeFunctionMatchingViewRequestSchema>;
+type MatchRequest = Exclude<Request, { collection: "byte-sources" }>;
 const checkedReport = (
   parent: AnalysisViewParent,
 ): Result<Checked, AnalysisError> => {
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const cached = checked.get(report);
-  if (cached !== undefined) return ok(cached);
-  const entry: Checked = { report };
-  if (isImmutableJsonSnapshot(report)) checked.set(report, entry);
-  return ok(entry);
+  return ok(cachedCheckedReport(report) ?? { report });
 };
 const functionRows = (entry: Checked): readonly FunctionRow[] => {
   if (entry.functions !== undefined) return entry.functions;
@@ -125,22 +147,18 @@ const sharedContext = (
   parent: AnalysisViewParent,
   report: NativeFunctionMatching,
 ) => ({
-  parent_evidence_id: parent.evidenceId,
-  parent_operation: "match_native_functions" as const,
-  parent_digest: parent.evidenceId.slice(3),
+  ...viewParentIdentity(parent, "match_native_functions"),
   artifact: null,
-  limitations: boundedViewMessages(
-    [...parent.limitations, ...report.limitations],
-    parent.evidenceId,
-    "limitations",
+  limitations: boundedViewLimitations(
+    parent,
+    report.limitations,
+    report.byte_sources_count ? [nativeFunctionByteSourceGuidance] : [],
   ),
   unknowns: [
     "Unpaired observations and page exhaustion do not establish binary-wide function absence or behavioral equivalence.",
   ],
 });
-const selected = (values: readonly string[] | undefined) =>
-  values === undefined ? undefined : new Set(values);
-const filterRows = (entry: Checked, view: Request): readonly number[] => {
+const filterRows = (entry: Checked, view: MatchRequest): readonly number[] => {
   const key = JSON.stringify([
     view.collection,
     view.states,
@@ -150,11 +168,11 @@ const filterRows = (entry: Checked, view: Request): readonly number[] => {
     view.collection === "functions" ? view.names : null,
   ]);
   if (entry.recent?.key === key) return entry.recent.rows;
-  const states = selected(view.states),
-    ids = selected(view.match_ids),
-    functions = selected(view.function_ids),
-    sides = selected(view.collection === "functions" ? view.sides : undefined),
-    names = selected(view.collection === "functions" ? view.names : undefined);
+  const states = filterSet<string>(view.states),
+    ids = filterSet(view.match_ids),
+    functions = filterSet(view.function_ids),
+    sides = filterSet(view.collection === "functions" ? view.sides : undefined),
+    names = filterSet(view.collection === "functions" ? view.names : undefined);
   const matchesIdentity = (row: { state: string; match_id: string }): boolean =>
     (states === undefined || states.has(row.state)) &&
     (ids === undefined || ids.has(row.match_id));
@@ -164,9 +182,8 @@ const filterRows = (entry: Checked, view: Request): readonly number[] => {
       if (
         matchesIdentity(row) &&
         (functions === undefined ||
-          [...row.left, ...row.right].some((member) =>
-            functions.has(member.function_id),
-          ))
+          row.left.some((member) => functions.has(member.function_id)) ||
+          row.right.some((member) => functions.has(member.function_id)))
       )
         rows.push(index);
     });
@@ -185,12 +202,18 @@ const filterRows = (entry: Checked, view: Request): readonly number[] => {
   if (key.length <= Math.max(256, count * 8)) entry.recent = { key, rows };
   return rows;
 };
+const isUnfilteredMatchRequest = (view: MatchRequest): boolean =>
+  view.states === undefined &&
+  view.match_ids === undefined &&
+  view.function_ids === undefined &&
+  (view.collection !== "functions" ||
+    (view.sides === undefined && view.names === undefined));
+
 const selectedItems = (
   entry: Checked,
-  view: Request,
-  rows: readonly number[],
+  view: MatchRequest,
+  indices: readonly number[] | undefined,
 ) => {
-  const indices = rows.slice(view.offset, view.offset + view.limit);
   const defaults =
     view.collection === "matches"
       ? [
@@ -216,61 +239,68 @@ const selectedItems = (
           "body_bytes",
           "dossier_evidence_id",
           "evidence_links",
+          "limitations",
         ];
   const fields = new Set<string>(view.fields ?? defaults);
   const columns = (row: Readonly<Record<string, JsonValue>>) =>
     Object.fromEntries([...fields].map((field) => [field, row[field]!]));
   if (view.collection === "matches")
-    return indices.map((index) => {
-      const row = entry.report.matches[index]!,
-        left_count = row.left.length,
-        right_count = row.right.length;
+    return selectViewRows(
+      entry.report.matches,
+      view,
+      undefined,
+      (row) => {
+        const left_count = row.left.length;
+        const right_count = row.right.length;
+        return {
+          ...columns({ ...row, left_count, right_count }),
+          match_id: row.match_id,
+          state: row.state,
+          left_count,
+          right_count,
+        };
+      },
+      indices,
+    );
+  return selectViewRows(
+    functionRows(entry),
+    view,
+    undefined,
+    (row) => {
+      const member = row.member;
       return {
-        ...columns({ ...row, left_count, right_count }),
-        match_id: row.match_id,
-        state: row.state,
-        left_count,
-        right_count,
-      };
-    });
-  const functions = functionRows(entry);
-  return indices.map((index) => {
-    const row = functions[index]!,
-      member = row.member;
-    return {
-      ...columns({
-        ...member,
+        ...columns({
+          ...member,
+          match_id: row.match_id,
+          state: row.state,
+          side: row.side,
+        }),
+        function_id: member.function_id,
         match_id: row.match_id,
         state: row.state,
         side: row.side,
-      }),
-      function_id: member.function_id,
-      match_id: row.match_id,
-      state: row.state,
-      side: row.side,
-      inventory_evidence_id: member.inventory_evidence_id,
-      source_index: member.source_index,
-      address: member.address,
-      evidence_links: member.evidence_links,
-    };
-  });
+        inventory_evidence_id: member.inventory_evidence_id,
+        source_index: member.source_index,
+        address: member.address,
+        evidence_links: member.evidence_links,
+      };
+    },
+    indices,
+  );
 };
 
 /** Query immutable matching facts without copying full alias groups into selected pages. */
 export const projectNativeFunctionMatchingView = (
   parent: AnalysisViewParent,
-  view: AnalysisViewRequest,
-): Result<UnsignedAnalysisView, AnalysisError> => {
-  if (view.kind !== "summary" && view.kind !== "function-matches")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message:
-            "Native matching supports summary and function-matches pages",
-        },
-      ]),
+  admitted: AdmittedView,
+) => {
+  const view = ownedView<
+    | SummaryAnalysisView
+    | z.output<typeof nativeFunctionMatchingViewRequestSchema>
+  >(admitted, "summary", "function-matches");
+  if (view === undefined)
+    return invalidAnalysisView(
+      "Native matching supports summary and function-matches pages",
     );
   const parsed = checkedReport(parent);
   if (!parsed.ok) return parsed;
@@ -278,25 +308,106 @@ export const projectNativeFunctionMatchingView = (
   const {
     matches: _matches,
     limitations: _limitations,
+    byte_sources: _byteSources,
     ...context
   } = entry.report;
   const shared = sharedContext(parent, entry.report);
   if (view.kind === "summary")
-    return ok({
-      kind: "summary",
+    return completeSummaryView(shared, view, context);
+  if (view.collection === "byte-sources") {
+    if (entry.report.byte_sources === undefined)
+      return invalidAnalysisView(
+        "This historical report did not record byte-source qualifications; inspect its linked Evidence.",
+      );
+    const sides = filterSet(view.sides),
+      ids = filterSet(view.evidence_ids);
+    const items: z.output<typeof nativeFunctionByteSourceSchema>[] = [];
+    const fixed = {
+      kind: "function-matches" as const,
       view,
       ...shared,
-      summary: context,
-      coverage: completeWithinViewCoverage(1, 1),
+      ...context,
+    };
+    let bytes = jsonValueByteLength(
+      {
+        ...fixed,
+        items: [],
+        byte_limited: true,
+        coverage: pageViewCoverage(
+          Number.MAX_SAFE_INTEGER,
+          Number.MAX_SAFE_INTEGER,
+          Number.MAX_SAFE_INTEGER,
+        ),
+      } as JsonValue,
+      VIEW_PROJECTION_BYTES,
+    );
+    const tooLarge = (source?: { evidence_id: string; next_offset: number }) =>
+      err(
+        new AnalysisResourceConstraintError(
+          "inspect_analysis_view",
+          "transport",
+          "The selected byte-source view exceeds the projection allowance.",
+          {
+            parent_evidence_id: parent.evidenceId,
+            limit_bytes: ANALYSIS_VIEW_PAGE_BYTES,
+            ...(source === undefined
+              ? {}
+              : {
+                  source_evidence_id: source.evidence_id,
+                  next_offset: source.next_offset,
+                }),
+          },
+          fixedAllowanceOptions(ANALYSIS_VIEW_PAGE_ALLOWANCE, "bytes", {
+            limit: ANALYSIS_VIEW_PAGE_BYTES,
+            unit: "bytes",
+            narrowing:
+              source === undefined
+                ? `${ANALYSIS_VIEW_REFUSAL_PARENT_NOTE} Narrow the selection or inspect the original matching Evidence.`
+                : `${ANALYSIS_VIEW_REFUSAL_PARENT_NOTE} Inspect the original matching Evidence, or export it if retained; use next_offset to continue after the oversized source.`,
+          }),
+        ),
+      );
+    if (bytes > VIEW_PROJECTION_BYTES) return tooLarge();
+    let total = 0,
+      byteLimited = false;
+    for (const row of entry.report.byte_sources) {
+      if (
+        (sides !== undefined && !sides.has(row.side)) ||
+        (ids !== undefined && !ids.has(row.evidence_id))
+      )
+        continue;
+      if (total >= view.offset && items.length < view.limit && !byteLimited) {
+        const item = row;
+        const size =
+          jsonValueByteLength(
+            item,
+            Math.max(0, VIEW_PROJECTION_BYTES - bytes),
+          ) + 1;
+        if (bytes + size > VIEW_PROJECTION_BYTES) {
+          if (items.length === 0)
+            return tooLarge({
+              evidence_id: row.evidence_id,
+              next_offset: total + 1,
+            });
+          byteLimited = true;
+        } else {
+          items.push(item);
+          bytes += size;
+        }
+      }
+      total++;
+    }
+    return ok({
+      ...fixed,
+      items,
+      byte_limited: byteLimited,
+      coverage: pageViewCoverage(view.offset, items.length, total),
     });
-  const rows = filterRows(entry, view),
-    items = selectedItems(entry, view, rows);
-  return ok({
-    kind: "function-matches",
+  }
+  const selected = selectedItems(
+    entry,
     view,
-    ...shared,
-    ...context,
-    items,
-    coverage: pageViewCoverage(view.offset, items.length, rows.length),
-  });
+    isUnfilteredMatchRequest(view) ? undefined : filterRows(entry, view),
+  );
+  return selectedReportView(shared, view, context, selected);
 };

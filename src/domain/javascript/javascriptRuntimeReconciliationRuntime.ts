@@ -37,23 +37,16 @@ export interface RuntimeProjection {
 export const projectRuntimeCaptures = (
   captures: readonly ParsedRuntimeCapture[],
 ): RuntimeProjection => {
-  const all = captures.flatMap(projectCapture);
-  const retained = all;
-  const retainedIds = new Set(retained.map(({ node }) => node.node_id));
-  const nodes = retained.map(({ node }) => node);
-  const edges = captures
-    .flatMap((capture) => runtimeEdges(capture, all))
-    .filter(
-      ({ source_node_id: source, target_node_id: target }) =>
-        retainedIds.has(source) && retainedIds.has(target),
-    );
+  const entities = captures.flatMap(projectCapture);
+  const nodes = entities.map(({ node }) => node);
+  const edges = captures.flatMap((capture) => runtimeEdges(capture, entities));
   const targetNodeByEvidenceId = new Map(
-    retained
+    entities
       .filter(({ kind }) => kind === "target")
       .map(({ capture, node }) => [capture.evidence.evidence_id, node]),
   );
   return {
-    entities: retained,
+    entities,
     nodes,
     edges,
     targetNodeByEvidenceId,
@@ -94,16 +87,19 @@ const targetEntity = (
     frameKey: null,
     scriptKey: null,
     location,
-    staticKind: "renderer",
+    staticKind:
+      capture.kind === "v8-inspector" && target.type === "node"
+        ? "javascript"
+        : "renderer",
     sourceSha256: null,
     label: target.title,
     properties: {
       runtime_type: target.type,
-      ...(location.kind === "unresolved"
+      ...("unresolved_location" in target
         ? {
             reported_url: location.value,
             location_kind: "unresolved",
-            location_reason: "unverifiable-file-location",
+            location_reason: target.unresolved_location.reason,
           }
         : { location: location.value }),
       attached: target.attached,
@@ -273,6 +269,7 @@ const runtimeEntity = (
     identity: {
       strategy: "runtime-instance",
       stability: "capture-only",
+      capture_evidence_id: capture.evidence.evidence_id,
       capture_sha256: capture.captureSha256,
       runtime_key: input.runtimeKey,
     },
@@ -417,6 +414,9 @@ const runtimeSectionComplete = (
   if (section === "target") return true;
   if (section === "scripts") return capture.scriptsCompleteWithinScope;
   return (
+    !capture.inspection.completeness.attach_limited_sections.includes(
+      section,
+    ) &&
     !capture.inspection.completeness.truncated_sections.includes(section) &&
     !capture.inspection.completeness.unavailable_sections.includes(section)
   );

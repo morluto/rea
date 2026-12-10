@@ -1,11 +1,15 @@
+import type { JavaScriptMemberMutationAllowance } from "./javascript/javascriptSemanticWorkAllowance.js";
+import type { JavaScriptSemanticPrecisionInput } from "./javascript/javascriptSemanticPrecision.js";
 import {
   isBrowserNetworkRequest,
   createXhrOpenRequestQuery,
+  literalFetchRequestConstructorUrl,
 } from "./javascript/javascriptNetworkRequests.js";
 import type { JavaScriptSemanticAnalysisState } from "./javascript/javascriptSemanticState.js";
-import type {
-  AnalysisAccumulator,
-  IncludedScript,
+import {
+  createWebBundleAnalysisAccumulator,
+  type AnalysisAccumulator,
+  type IncludedScript,
 } from "./webBundleAnalyzerState.js";
 import * as t from "@babel/types";
 import { JavaScriptRouteScan } from "./javascript/javascriptRouteScan.js";
@@ -19,11 +23,12 @@ import {
   completeSemanticSteps,
 } from "./javascript/javascriptSemanticTraversal.js";
 import { indexJavaScriptBindingsWithReceiversSteps } from "./javascript/javascriptSemanticAnalysis.js";
-import type { JavaScriptOpenReceiverFact } from "./javascript/javascriptSemanticAnalysis.js";
-import { isIntrinsicMapLookup } from "./javascript/javascriptSemanticMapOperations.js";
+import type { JavaScriptOpenReceiverFact } from "./javascript/javascriptSemanticReceiverFacts.js";
+import { isIntrinsicMapLookup } from "./javascript/javascriptSemanticIntrinsicInstances.js";
+import { isUnmodifiedGlobalReference } from "./javascript/javascriptSemanticGlobalReference.js";
 import {
+  stringValue,
   semanticStaticPropertyKey,
-  semanticStaticPropertyName,
   isNullishJavaScriptSyntax,
   staticObjectProperty,
   staticObjectPropertyNames,
@@ -33,7 +38,6 @@ import {
   STATIC_ROUTE_CALL_NAMES,
   calleeName,
   endpointArgument,
-  stringValue,
 } from "./javascript/javascriptStaticAnalysisHelpers.js";
 import {
   location,
@@ -44,41 +48,53 @@ import {
 } from "./webBundleAnalyzerAst.js";
 import { createJavaScriptRpcScan } from "./javascript/javascriptRpcEndpoints.js";
 import { semanticStaticModuleSource } from "./javascript/javascriptModuleDeclaration.js";
-import { parseJavaScriptSource } from "./javascript/javascriptSourceParser.js";
+import { addFindingOnce } from "./javascript/javascriptStaticAnalysisFindings.js";
+import { parseCapturedJavaScriptSource } from "./javascript/javascriptSourceParser.js";
+import {
+  semanticPrecisionControl,
+  semanticResourceLimitFacts,
+  semanticResourceLimitReason,
+} from "./javascript/javascriptSemanticResourceLimits.js";
+import type { WebBundleSemanticLimit } from "./webBundleScriptAnalysis.js";
 
 type BundleObservations = WebBundleAnalysis["observations"];
 type ChunkEdge = BundleObservations["chunks"]["edges"][number];
-type Finding = BundleObservations["routes"][number];
 type WebMcpDeclaration = BundleObservations["webmcp_declarations"][number];
 type Inference = WebBundleAnalysis["inferences"][number];
 export const analyzeScript = (
   script: IncludedScript,
   accumulator: AnalysisAccumulator,
-): JavaScriptRouteSourceFacts | null => {
-  const file = parseJavaScriptSource(script.source.artifact.text);
+  precision?: JavaScriptSemanticPrecisionInput,
+  memberMutationAllowance?: JavaScriptMemberMutationAllowance,
+): {
+  readonly routeFacts: JavaScriptRouteSourceFacts | null;
+  readonly semanticLimits: readonly WebBundleSemanticLimit[];
+} => {
+  const file = parseCapturedJavaScriptSource(
+    script.source.artifact.text,
+    script.language,
+  );
   if (file === null) {
     accumulator.failedScripts.push(script.script_key);
-    return null;
+    return { routeFacts: null, semanticLimits: [] };
   }
   accumulator.parsedScripts += 1;
   if ((file.errors?.length ?? 0) > 0)
     accumulator.recoveredScripts.push(script.script_key);
   detectVendorFingerprints(script, accumulator);
   const index = completeSemanticSteps(
-    indexJavaScriptBindingsWithReceiversSteps(file.program),
+    indexJavaScriptBindingsWithReceiversSteps(
+      file.program,
+      undefined,
+      precision,
+      memberMutationAllowance,
+    ),
   );
   completeSemanticSteps(index.indexAmbientWritesSteps());
   const { receivers } = index;
   const routeScan = completeSemanticSteps(
-    JavaScriptRouteScan.createSteps(file, index, ({ node, value, mechanism }) =>
-      addFinding({
-        collection: accumulator.routes,
-        script,
-        rawValue: value,
-        mechanism,
-        node,
-        accumulator,
-      }),
+    JavaScriptRouteScan.createSteps(file, index, (finding) =>
+      addFinding(script, accumulator, "routes", finding),
     ),
   );
   const openReceiverFacts = receivers.openReceivers;
@@ -115,29 +131,32 @@ export const analyzeScript = (
       );
       const endpoint = rpc.inspect(node);
       if (endpoint !== undefined)
-        addFinding({
-          collection: accumulator.endpoints,
-          script,
-          rawValue: endpoint.value,
-          mechanism: endpoint.mechanism,
-          node,
-          accumulator,
-        });
+        addFinding(script, accumulator, "endpoints", { ...endpoint, node });
     },
   });
   for (const endpoint of rpc.finish())
     if (endpoint !== undefined)
-      addFinding({
-        collection: accumulator.endpoints,
-        script,
-        rawValue: endpoint.value,
-        mechanism: endpoint.mechanism,
-        node: endpoint.node,
-        accumulator,
-      });
-  if (index.bindings.returnedReferenceWidenings.size > 0)
+      addFinding(script, accumulator, "endpoints", endpoint);
+  if (index.bindings.observations.returnedReferenceWidenings.size > 0)
     accumulator.widenedScripts.push(script.script_key);
-  return completeSemanticSteps(routeScan.finishSteps());
+  // Finishing route recovery can itself exhaust a getter or alias budget.
+  // Snapshot the evaluator's facts only after every consumer has finished.
+  const routeFacts = completeSemanticSteps(routeScan.finishSteps());
+  const { bindings } = index;
+  const reached = new Set([
+    ...bindings.observations.valueResourceLimits,
+    ...bindings.observations.getterResourceLimits,
+  ]);
+  return {
+    routeFacts,
+    semanticLimits: [...reached].sort().map((resource) => ({
+      reason: semanticResourceLimitReason(resource, bindings.precision),
+      limit: semanticPrecisionControl(
+        semanticResourceLimitFacts(resource, bindings.precision).control,
+        bindings.precision,
+      ),
+    })),
+  };
 };
 
 const inspectNode = (
@@ -200,7 +219,10 @@ const inspectCall = (
 ): void => {
   const name = calleeName(node.callee);
   const first = stringValue(node.arguments[0]);
-  if ((name === "require" || name.endsWith(".require")) && first !== undefined)
+  if (
+    first !== undefined &&
+    isUnmodifiedGlobalReference(node.callee, bindings, "require")
+  )
     addEdge({
       script,
       specifier: first,
@@ -208,7 +230,13 @@ const inspectCall = (
       node,
       accumulator,
     });
-  if (name === "importScripts" || name.endsWith(".importScripts"))
+  if (
+    !t.isNewExpression(node) &&
+    (name === "importScripts" ||
+      name === "self.importScripts" ||
+      name === "globalThis.importScripts") &&
+    isUnmodifiedGlobalReference(node.callee, bindings, "importScripts")
+  )
     for (const argument of node.arguments) {
       const specifier = stringValue(argument);
       if (specifier === undefined) continue;
@@ -233,12 +261,21 @@ const inspectCall = (
     openReceiverFacts.get(node.start ?? -1),
   );
   const mapLookup = isMapLookup(node);
-  const knownRequest =
-    isBrowserNetworkRequest(node, bindings) || isXhrRequest(node);
+  const xhrRequest = isXhrRequest(node);
+  const knownRequest = isBrowserNetworkRequest(node, bindings) || xhrRequest;
   const networkEndpoint =
     endpoint !== undefined && !mapLookup
       ? { ...endpoint, kind: knownRequest ? "endpoint" : endpoint.kind }
       : undefined;
+  if (endpoint === undefined && knownRequest && !mapLookup)
+    addProvenRequestEndpoint(
+      script,
+      node,
+      name,
+      xhrRequest,
+      bindings,
+      accumulator,
+    );
   if (networkEndpoint?.kind === "candidate")
     addEndpointCandidate(
       script,
@@ -248,13 +285,10 @@ const inspectCall = (
       accumulator,
     );
   else if (networkEndpoint !== undefined)
-    addFinding({
-      collection: accumulator.endpoints,
-      script,
-      rawValue: networkEndpoint.value,
+    addFinding(script, accumulator, "endpoints", {
+      value: networkEndpoint.value,
       mechanism: `call:${name}`,
       node,
-      accumulator,
     });
   if (isWebMcpRegistrationCallee(node.callee))
     addWebMcpDeclaration(script, node, accumulator);
@@ -291,7 +325,7 @@ interface AddEdgeContext {
 
 const addEdge = (context: AddEdgeContext): void => {
   const key = `edge\0${context.script.script_key}\0${context.kind}\0${context.specifier}`;
-  addUnique(context.accumulator, key, () =>
+  addFindingOnce(context.accumulator, key, () =>
     context.accumulator.edges.push({
       from_script_key: context.script.script_key,
       kind: context.kind,
@@ -305,15 +339,6 @@ const addEdge = (context: AddEdgeContext): void => {
     }),
   );
 };
-
-interface AddFindingContext {
-  readonly collection: Finding[];
-  readonly script: IncludedScript;
-  readonly rawValue: string;
-  readonly mechanism: string;
-  readonly node: t.Node;
-  readonly accumulator: AnalysisAccumulator;
-}
 
 const addEndpointCandidate = (
   script: IncludedScript,
@@ -332,24 +357,78 @@ const addEndpointCandidate = (
   ]);
   // This is a per-script candidate inventory, not a callsite list. Keep the
   // first representative source position without multiplying inline records.
-  addUnique(accumulator, key, () =>
+  addFindingOnce(accumulator, key, () =>
     accumulator.inferences.push({
       kind: "endpoint_candidate",
       value,
       confidence: "low",
-      basis: [{ ...basis(script, detector), ...locationFields(node) }],
+      basis: [basis(script, detector, node)],
     }),
   );
 };
 
-const addFinding = (context: AddFindingContext): void => {
-  const value = sanitizeEndpointCandidate(context.rawValue);
-  const key = `finding\0${context.mechanism}\0${context.script.script_key}\0${value}`;
-  addUnique(context.accumulator, key, () =>
-    context.collection.push({
+/**
+ * A proven browser request whose URL the callee spelling did not classify:
+ * the URL is XMLHttpRequest `open`'s second argument, otherwise the first.
+ * A recoverable URL literal is an endpoint. Other present arguments retain
+ * an unknown endpoint at their call site.
+ */
+const addProvenRequestEndpoint = (
+  script: IncludedScript,
+  node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
+  name: string,
+  xhrRequest: boolean,
+  bindings: JavaScriptSemanticAnalysisState,
+  accumulator: AnalysisAccumulator,
+): void => {
+  const url = xhrRequest ? node.arguments[1] : node.arguments[0];
+  if (url === undefined) return;
+  const mechanism = `call:${name}`;
+  const literal =
+    stringValue(url) ?? literalFetchRequestConstructorUrl(node, url, bindings);
+  if (literal !== undefined) {
+    addFinding(script, accumulator, "endpoints", {
+      value: literal,
+      mechanism,
+      node,
+    });
+    return;
+  }
+  const site = location(script.script_key, node);
+  addFindingOnce(
+    accumulator,
+    compositeKey([
+      "unresolved-endpoint",
+      mechanism,
+      site.script_key,
+      String(site.line),
+      String(site.column),
+    ]),
+    () => accumulator.unresolvedEndpoints.push({ mechanism, location: site }),
+  );
+};
+
+const addFinding = (
+  script: IncludedScript,
+  accumulator: AnalysisAccumulator,
+  collection: "routes" | "endpoints",
+  {
+    value: rawValue,
+    mechanism,
+    node,
+  }: {
+    readonly value: string;
+    readonly mechanism: string;
+    readonly node: t.Node;
+  },
+): void => {
+  const value = sanitizeEndpointCandidate(rawValue);
+  const key = `finding\0${mechanism}\0${script.script_key}\0${value}`;
+  addFindingOnce(accumulator, key, () =>
+    accumulator[collection].push({
       value,
-      mechanism: context.mechanism,
-      location: location(context.script.script_key, context.node),
+      mechanism,
+      location: location(script.script_key, node),
     }),
   );
 };
@@ -422,13 +501,22 @@ const addWebMcpDeclaration = (
   // Property names are a variable-length source-derived list: NUL-joins
   // would collapse ["a\0b"] with ["a", "b"] and drop a declaration.
   const key = compositeKey(["webmcp", script.script_key, metadata]);
-  addUnique(accumulator, key, () =>
+  addFindingOnce(accumulator, key, () =>
     accumulator.webMcp.push({
       ...metadata,
       trust: "page-declared-untrusted",
       location: location(script.script_key, node),
     }),
   );
+};
+
+/** Inferences read from script text alone, without syntax or semantic facts. */
+export const scriptTextInferences = (
+  script: IncludedScript,
+): AnalysisAccumulator["inferences"] => {
+  const accumulator = createWebBundleAnalysisAccumulator();
+  detectVendorFingerprints(script, accumulator);
+  return accumulator.inferences;
 };
 
 const detectVendorFingerprints = (
@@ -439,7 +527,7 @@ const detectVendorFingerprints = (
   for (const detector of vendorDetectors) {
     if (!detector.patterns.some((pattern) => text.includes(pattern))) continue;
     const key = `vendor\0${script.script_key}\0${detector.value}`;
-    addUnique(accumulator, key, () =>
+    addFindingOnce(accumulator, key, () =>
       accumulator.inferences.push({
         kind: detector.kind,
         value: detector.value,
@@ -464,93 +552,59 @@ const addRouteFrameworkInference = (context: RouteFrameworkContext): void => {
       ? "React Router-compatible route API"
       : "Generic route registration API";
   const key = `route-framework\0${context.script.script_key}\0${value}`;
-  addUnique(context.accumulator, key, () =>
+  addFindingOnce(context.accumulator, key, () =>
     context.accumulator.inferences.push({
       kind: "route_framework",
       value,
       confidence: "medium",
-      basis: [
-        {
-          ...basis(context.script, `call:${context.name}`),
-          ...locationFields(context.node),
-        },
-      ],
+      basis: [basis(context.script, `call:${context.name}`, context.node)],
     }),
   );
 };
 
-const addUnique = (
-  accumulator: AnalysisAccumulator,
-  key: string,
-  add: () => void,
-): void => {
-  if (accumulator.seen.has(key)) return;
-  accumulator.seen.add(key);
-  add();
-};
-
-const basis = (script: IncludedScript, detector: string) => ({
+const basis = (script: IncludedScript, detector: string, node?: t.Node) => ({
   script_key: script.script_key,
   artifact_sha256: script.source.artifact.sha256,
-  line: null,
-  column: null,
+  ...(node === undefined ? { line: null, column: null } : locationFields(node)),
   detector,
 });
 
-const vendorDetectors: readonly {
-  readonly value: string;
-  readonly detector: string;
-  readonly patterns: readonly string[];
-  readonly confidence: Inference["confidence"];
-  readonly kind: Inference["kind"];
-}[] = [
-  {
-    value: "webpack",
-    detector: "webpack-runtime",
-    patterns: ["__webpack_require__"],
-    confidence: "high",
-    kind: "bundle_runtime",
-  },
-  {
-    value: "Vite",
-    detector: "vite-runtime",
-    patterns: ["__vite__", "import.meta.hot"],
-    confidence: "medium",
-    kind: "bundle_runtime",
-  },
-  {
-    value: "React",
-    detector: "react-runtime",
-    patterns: ["__REACT_DEVTOOLS_GLOBAL_HOOK__", "React.createElement"],
-    confidence: "medium",
-    kind: "vendor_fingerprint",
-  },
-  {
-    value: "Vue",
-    detector: "vue-runtime",
-    patterns: ["__VUE__", "createApp("],
-    confidence: "medium",
-    kind: "vendor_fingerprint",
-  },
-  {
-    value: "Next.js",
-    detector: "next-runtime",
-    patterns: ["__NEXT_DATA__", "/_next/"],
-    confidence: "high",
-    kind: "vendor_fingerprint",
-  },
-  {
-    value: "Angular",
-    detector: "angular-runtime",
-    patterns: ["ɵɵdefineComponent"],
-    confidence: "high",
-    kind: "vendor_fingerprint",
-  },
-  {
-    value: "Svelte",
-    detector: "svelte-runtime",
-    patterns: ["svelte/internal"],
-    confidence: "medium",
-    kind: "vendor_fingerprint",
-  },
-];
+const vendorDetector = (
+  value: string,
+  detector: string,
+  patterns: readonly string[],
+  confidence: Inference["confidence"],
+  kind: Inference["kind"] = "vendor_fingerprint",
+) => ({ value, detector, patterns, confidence, kind });
+
+const vendorDetectors = [
+  vendorDetector(
+    "webpack",
+    "webpack-runtime",
+    ["__webpack_require__"],
+    "high",
+    "bundle_runtime",
+  ),
+  vendorDetector(
+    "Vite",
+    "vite-runtime",
+    ["__vite__", "import.meta.hot"],
+    "medium",
+    "bundle_runtime",
+  ),
+  vendorDetector(
+    "React",
+    "react-runtime",
+    ["__REACT_DEVTOOLS_GLOBAL_HOOK__", "React.createElement"],
+    "medium",
+  ),
+  vendorDetector("Vue", "vue-runtime", ["__VUE__", "createApp("], "medium"),
+  vendorDetector(
+    "Next.js",
+    "next-runtime",
+    ["__NEXT_DATA__", "/_next/"],
+    "high",
+  ),
+  vendorDetector("Angular", "angular-runtime", ["ɵɵdefineComponent"], "high"),
+  vendorDetector("Svelte", "svelte-runtime", ["svelte/internal"], "medium"),
+] as const;

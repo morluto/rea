@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 
-import { analyzeJavaScriptStaticSource } from "./javascriptStaticAnalysis.js";
+import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 
 const cases = [
   {
@@ -70,7 +70,10 @@ it.each(cases)(
           module: new Module("assignment-loader.cjs"),
           flag: index === 1,
         });
-      if (expected === "throw") expect(execute).toThrow();
+      if (expected === "throw")
+        expect(execute).toThrow(
+          "Cannot read properties of null (reading 'require')",
+        );
       else {
         const result = execute();
         expect(result.join === path.join).toBe(expected === "host");

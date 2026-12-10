@@ -45,7 +45,7 @@ describe("readiness bundle authentication", () => {
     value.evidence_bundle.providers.push(provider);
 
     expect(() => createReconstructionReadinessReport(value)).toThrow(
-      /Evidence bundle manifests are not canonical/u,
+      /Evidence bundle sections are not canonical: providers$/u,
     );
   });
 
@@ -209,6 +209,28 @@ describe("readiness stage identity", () => {
 });
 
 describe("readiness closure history", () => {
+  const inputWithSecondObligation = (id: string, required: boolean) => {
+    const value = input();
+    const first = value.obligation_ledger.obligations[0]!;
+    const second = structuredClone(first);
+    second.obligation_id = id;
+    second.required = required;
+    second.binding!.obligation_id = id;
+    second.binding!.verifier!.enumerated_obligation_ids = [id];
+    const obligations = [first, second];
+    const ledger = {
+      ...value.obligation_ledger,
+      obligations,
+      summary: summarizeReconstructionObligations(obligations),
+      ownership_graph: reconstructionObligationOwnershipGraph(obligations),
+    };
+    value.obligation_ledger = {
+      ...ledger,
+      closure_digest: reconstructionObligationLedgerClosureDigest(ledger),
+    };
+    return value;
+  };
+
   it("rejects an earlier ready observation that still has required obligations open", () => {
     const value = input();
     value.closure_history[0]!.status = "ready";
@@ -256,48 +278,10 @@ describe("readiness closure history", () => {
     },
   );
 
-  it("does not count one obligation twice in a closure observation", () => {
-    const value = input();
-    value.closure_history[0]!.required_open = 2;
-    value.closure_history[1]!.newly_verified_obligation_ids = [
-      "obl.readiness",
-      "obl.readiness",
-    ];
-
-    const report = createReconstructionReadinessReport(value);
-    expect(report.status).toBe("fail");
-    expect(report.summary.passed_required_stages).toBe(8);
-    expect(report.findings).toContainEqual(
-      expect.objectContaining({
-        code: "invalid-obligation-closure-transition",
-        stage_id: "verify-reconstruction-closure",
-        status: "fail",
-        evidence_ids: value.closure_history[1]!.evidence_ids,
-      }),
-    );
-    expect(report.snapshot.closure_history).toEqual(value.closure_history);
-  });
-
   it.each([false, true])(
     "checks distinct obligations across closure observations (repeated: %s)",
     (repeated) => {
-      const value = input();
-      const first = value.obligation_ledger.obligations[0]!;
-      const second = structuredClone(first);
-      second.obligation_id = "obl.second";
-      second.binding!.obligation_id = "obl.second";
-      second.binding!.verifier!.enumerated_obligation_ids = ["obl.second"];
-      const obligations = [first, second];
-      const ledger = {
-        ...value.obligation_ledger,
-        obligations,
-        summary: summarizeReconstructionObligations(obligations),
-        ownership_graph: reconstructionObligationOwnershipGraph(obligations),
-      };
-      value.obligation_ledger = {
-        ...ledger,
-        closure_digest: reconstructionObligationLedgerClosureDigest(ledger),
-      };
+      const value = inputWithSecondObligation("obl.second", true);
       const [initial, final] = value.closure_history;
       value.closure_history = [
         { ...initial!, required_open: 2 },
@@ -329,24 +313,7 @@ describe("readiness closure history", () => {
   );
 
   it("does not close a required obligation with an optional obligation's verified proof", () => {
-    const value = input();
-    const first = value.obligation_ledger.obligations[0]!;
-    const optional = structuredClone(first);
-    optional.obligation_id = "obl.optional";
-    optional.required = false;
-    optional.binding!.obligation_id = "obl.optional";
-    optional.binding!.verifier!.enumerated_obligation_ids = ["obl.optional"];
-    const obligations = [first, optional];
-    const ledger = {
-      ...value.obligation_ledger,
-      obligations,
-      summary: summarizeReconstructionObligations(obligations),
-      ownership_graph: reconstructionObligationOwnershipGraph(obligations),
-    };
-    value.obligation_ledger = {
-      ...ledger,
-      closure_digest: reconstructionObligationLedgerClosureDigest(ledger),
-    };
+    const value = inputWithSecondObligation("obl.optional", false);
     value.closure_history[1]!.ledger_digest =
       value.obligation_ledger.closure_digest;
     value.closure_history[1]!.newly_verified_obligation_ids = ["obl.optional"];
@@ -742,12 +709,16 @@ describe("readiness retained observation accounting", () => {
     ];
     const report = createReconstructionReadinessReport(value);
     expect(report.status).toBe("fail");
+    expect(report.summary.passed_required_stages).toBe(8);
     expect(report.findings).toContainEqual(
       expect.objectContaining({
         code: "invalid-obligation-closure-transition",
         stage_id: "verify-reconstruction-closure",
+        status: "fail",
+        evidence_ids: value.closure_history[1]!.evidence_ids,
       }),
     );
+    expect(report.snapshot.closure_history).toEqual(value.closure_history);
     expect(
       report.snapshot.closure_history[1]!.newly_verified_obligation_ids,
     ).toEqual(["obl.readiness", "obl.readiness"]);

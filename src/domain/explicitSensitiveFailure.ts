@@ -1,3 +1,5 @@
+import { unescapeJsonPointerToken } from "./jsonPointer.js";
+import { redactSelectorRecovery } from "./selectorRecovery.js";
 import { BrowserObservationError } from "./browserObservationError.js";
 import { EvidenceFileError } from "./evidenceErrors.js";
 import type { AnalysisError } from "./analysisErrorBase.js";
@@ -5,6 +7,7 @@ import {
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   AnalysisInputError,
+  type AnalysisInputErrorOptions,
   type AnalysisInputIssue,
   AnalysisOutputError,
   AnalysisCapabilityUnavailableError,
@@ -12,6 +15,7 @@ import {
   resourceConstraintRecovery,
   AnalysisCancelledError,
   AnalysisTimeoutError,
+  cancelledBy,
 } from "./analysisErrorCore.js";
 import { redactExplicitText } from "./explicitSensitiveValues.js";
 import type { JsonValue } from "./jsonValue.js";
@@ -48,20 +52,13 @@ const excludeSnapshotIdentity = (
   return { ...snapshot, path, admitted_sha256 };
 };
 
-/** Keep a real JSON-pointer ancestor when a property identity is explicitly excluded. */
-export const redactExplicitPointer = (
-  pointer: string,
-  values: readonly string[],
-): string =>
-  redactSensitivePointer(pointer, (value) => redactExplicitText(value, values));
-
 const redactSensitivePointer = (
   pointer: string,
   text: (value: string) => string,
 ): string => {
   let parent = "";
   for (const segment of pointer.split("/").slice(1)) {
-    const decoded = segment.replaceAll("~1", "/").replaceAll("~0", "~");
+    const decoded = unescapeJsonPointerToken(segment);
     const child = `${parent}/${segment}`;
     if (text(decoded) !== decoded || text(child) !== child) return parent;
     parent = child;
@@ -91,7 +88,49 @@ export const redactSensitiveFailure = (
   // Other observation owners already apply their format-aware exclusions.
   if (redacted !== error && error.partialObservation !== undefined)
     redacted.retainPartialObservation(error.partialObservation);
+  if (redacted !== error)
+    for (const secondary of error.secondaryFailures)
+      redacted.retainSecondaryFailure(redactSensitiveFailure(secondary, text));
   return redacted === error ? error : mirrorCleanup(error, redacted, text);
+};
+
+/** An input refusal's own text and contract side, with sensitive values redacted. */
+const inputRefusalText = (
+  error: AnalysisInputError,
+  text: (value: string) => string,
+  json: (value: JsonValue) => JsonValue,
+): AnalysisInputErrorOptions => {
+  const userMessage =
+    error.userMessage === undefined ? undefined : text(error.userMessage);
+  const remediationAction =
+    error.remediationAction === undefined
+      ? undefined
+      : text(error.remediationAction);
+  if (error.ambiguousSelector !== undefined)
+    return {
+      // Candidates are target values and may hold an excluded one.
+      ambiguousSelector: {
+        field: error.ambiguousSelector.field,
+        candidates: error.ambiguousSelector.candidates.map(json),
+      },
+      ...(userMessage === undefined ? {} : { userMessage }),
+      ...(remediationAction === undefined ? {} : { remediationAction }),
+    };
+  // A conforming refusal always carries both; the constructor requires them.
+  if (error.conformsToInputContract && userMessage !== undefined) {
+    if (error.selectorRecovery !== undefined)
+      return {
+        conformsToInputContract: true,
+        userMessage,
+        selectorRecovery: redactSelectorRecovery(error.selectorRecovery, text),
+      };
+    if (remediationAction !== undefined)
+      return { conformsToInputContract: true, userMessage, remediationAction };
+  }
+  return {
+    ...(userMessage === undefined ? {} : { userMessage }),
+    ...(remediationAction === undefined ? {} : { remediationAction }),
+  };
 };
 
 const redactFailure = (
@@ -145,9 +184,40 @@ const redactFailure = (
       ? {}
       : { observed: visit(issue.observed) }),
   });
+  const guidance = error.continuingCallerGuidance;
   const context = {
     cause: error,
+    ...(error.selectorRecovery === undefined
+      ? {}
+      : {
+          selectorRecovery: redactSelectorRecovery(
+            error.selectorRecovery,
+            text,
+          ),
+        }),
     ...(error.limit === undefined ? {} : { limit: error.limit }),
+
+    ...(error.related === undefined ? {} : { related: error.related }),
+    ...(guidance === undefined
+      ? {}
+      : {
+          continuingCallerGuidance: {
+            ...(guidance.selectorRecovery === undefined
+              ? {}
+              : {
+                  selectorRecovery: redactSelectorRecovery(
+                    guidance.selectorRecovery,
+                    text,
+                  ),
+                }),
+            ...(guidance.userMessage === undefined
+              ? {}
+              : { userMessage: text(guidance.userMessage) }),
+            ...(guidance.remediationAction === undefined
+              ? {}
+              : { remediationAction: text(guidance.remediationAction) }),
+          },
+        }),
     ...(error.cleanupPrimary === undefined
       ? {}
       : {
@@ -156,6 +226,9 @@ const redactFailure = (
     ...(error.diagnostics === undefined
       ? {}
       : { diagnostics: diagnostics(error.diagnostics) }),
+    ...(error.invocationDiagnostics === undefined
+      ? {}
+      : { invocationDiagnostics: diagnostics(error.invocationDiagnostics) }),
     ...(error.capturedOutput === undefined
       ? {}
       : {
@@ -189,7 +262,14 @@ const redactFailure = (
     const publishedPath = identity(error.published?.path);
     return new EvidenceFileError(error.operation, error.reason, {
       ...context,
+      ...(error.systemCode === undefined ||
+      text(error.systemCode) !== error.systemCode
+        ? {}
+        : { systemCode: error.systemCode }),
       ...(retainedPath === undefined ? {} : { path: retainedPath }),
+      ...(error.detectedKind === undefined
+        ? {}
+        : { detectedKind: error.detectedKind }),
       ...(error.userMessage === undefined
         ? {}
         : { userMessage: text(error.userMessage) }),
@@ -206,11 +286,15 @@ const redactFailure = (
         : { contentIssues: error.contentIssues.map(issueProjection) }),
     });
   }
-  if (error instanceof AnalysisCancelledError)
-    return new AnalysisCancelledError(error.operation, {
-      ...context,
-      cause: error.cause,
+  if (error instanceof AnalysisCancelledError) {
+    const { cause: _redacted, ...cancellationContext } = context;
+    return cancelledBy(error.operation, error, {
+      ...cancellationContext,
+      ...(error.userMessage === undefined
+        ? {}
+        : { userMessage: text(error.userMessage) }),
     });
+  }
   if (error instanceof AnalysisTimeoutError)
     return new AnalysisTimeoutError(error.operation, error.timeoutMs, {
       ...context,
@@ -220,6 +304,9 @@ const redactFailure = (
       ...(error.remediationAction === undefined
         ? {}
         : { remediationAction: text(error.remediationAction) }),
+      ...(error.limit === undefined ? {} : { limit: error.limit }),
+
+      ...(error.related === undefined ? {} : { related: error.related }),
     });
   if (error instanceof AnalysisAccessDeniedError)
     return new AnalysisAccessDeniedError(
@@ -233,20 +320,28 @@ const redactFailure = (
       error.operation,
       text(error.path),
       text(error.reason),
-      context,
+      { ...context, integrityCheck: error.integrityCheck },
     );
   if (error instanceof AnalysisInputError)
     return new AnalysisInputError(
       error.operation,
-      context,
+      {
+        ...context,
+        ...inputRefusalText(error, text, visit),
+      },
       error.issues.map(issueProjection),
     );
   if (error instanceof AnalysisOutputError)
-    return new AnalysisOutputError(
-      error.operation,
-      text(error.reason),
-      context,
-    );
+    return new AnalysisOutputError(error.operation, text(error.reason), {
+      ...context,
+      ...(error.userMessage === undefined
+        ? {}
+        : { userMessage: text(error.userMessage) }),
+      ...(error.remediationAction === undefined
+        ? {}
+        : { remediationAction: text(error.remediationAction) }),
+      cleanupOnly: error.cleanupOnly,
+    });
   if (error instanceof AnalysisCapabilityUnavailableError)
     return new AnalysisCapabilityUnavailableError(
       error.providerId,
@@ -257,7 +352,28 @@ const redactFailure = (
         ...(error.userMessage === undefined
           ? {}
           : { userMessage: text(error.userMessage) }),
-        ...(error.retryable ? { retryable: true } : {}),
+        ...(error.remediationAction === undefined
+          ? {}
+          : { remediationAction: text(error.remediationAction) }),
+        ...(error.fallbackRemediationAction === undefined
+          ? {}
+          : {
+              fallbackRemediationAction: text(error.fallbackRemediationAction),
+            }),
+        ...(error.siblingOperations === undefined
+          ? {}
+          : { siblingOperations: error.siblingOperations }),
+        ...(error.siblingReasons === undefined
+          ? {}
+          : {
+              siblingReasons: Object.fromEntries(
+                Object.entries(error.siblingReasons).map(([op, msg]) => [
+                  op,
+                  text(msg),
+                ]),
+              ),
+            }),
+        retry: error.retry,
       },
     );
   if (error instanceof AnalysisResourceConstraintError)
@@ -266,7 +382,16 @@ const redactFailure = (
       error.resource,
       text(error.reason),
       error.reportedLimits === null ? null : diagnostics(error.reportedLimits),
-      { ...context, ...resourceConstraintRecovery(error, text) },
+      {
+        ...context,
+        ...resourceConstraintRecovery(error, text),
+        ...(error.limit === undefined ? {} : { limit: error.limit }),
+
+        ...(error.related === undefined ? {} : { related: error.related }),
+        ...(error.requestSent === undefined
+          ? {}
+          : { requestSent: error.requestSent }),
+      },
     );
   if (error instanceof ProviderCleanupError)
     return new ProviderCleanupError(
@@ -288,7 +413,7 @@ const redactFailure = (
         ? {}
         : { remediationAction: text(error.remediationAction) }),
     });
-  return error;
+  return error.redactOwnPresentation(text, context) ?? error;
 };
 
 const mirrorCleanup = <Value extends AnalysisError>(

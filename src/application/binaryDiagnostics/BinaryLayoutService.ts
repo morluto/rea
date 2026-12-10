@@ -1,8 +1,8 @@
-import type { ExecutionOptions } from "../AnalysisProvider.js";
-import type { BinaryLayoutPort } from "./BinaryLayoutPort.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
+import type { BinaryLayoutPort } from "../../ports/binaryDiagnostics/BinaryLayoutPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import {
   inspectBinaryLayoutInputSchema,
   binaryLayoutSchema,
@@ -10,10 +10,12 @@ import {
 import { err, type Result } from "../../domain/result.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 
 const OPERATION = "inspect_binary_layout";
 const EVIDENCE_ARCHITECTURES = {
   EM_X86_64: "x86_64",
+  EM_AARCH64: "arm64",
   EM_386: "x86",
   EM_ARM: "arm",
   EM_MIPS: "mips",
@@ -32,9 +34,7 @@ export class BinaryLayoutService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return this.#inspect(rawInput, options, (input) =>
-      this.provider.inspect(input, options),
-    );
+    return this.#inspect(rawInput, options, "inspect");
   }
 
   /** Complete the owned one-shot lifecycle before validating and publishing Evidence. */
@@ -42,17 +42,13 @@ export class BinaryLayoutService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return this.#inspect(rawInput, options, (input) =>
-      this.provider.inspectAndClose(input, options),
-    );
+    return this.#inspect(rawInput, options, "inspectAndClose");
   }
 
   async #inspect(
     rawInput: unknown,
     options: ExecutionOptions | undefined,
-    inspect: (
-      input: Parameters<BinaryLayoutPort["inspect"]>[0],
-    ) => ReturnType<BinaryLayoutPort["inspect"]>,
+    method: "inspect" | "inspectAndClose",
   ): Promise<Result<Evidence, AnalysisError>> {
     const input = parseAnalysisInput(
       OPERATION,
@@ -61,7 +57,7 @@ export class BinaryLayoutService {
       options?.signal,
     );
     if (!input.ok) return input;
-    const inspected = await inspect(input.value);
+    const inspected = await this.provider[method](input.value, options);
     if (!inspected.ok) return inspected;
     const diagnostics = binaryLayoutSchema.shape.diagnostics.safeParse(
       inspected.value.diagnostics,
@@ -80,28 +76,23 @@ export class BinaryLayoutService {
       );
     const value = report.data;
     return completeProviderEvidence(
-      createEvidence(
+      observedFileEvidence(
+        value,
+        this.provider.identity,
+        OPERATION,
         {
-          path: value.artifact.path,
+          path: input.value.path,
+          ...(input.value.producer_limits === undefined
+            ? {}
+            : { producer_limits: input.value.producer_limits }),
+          ...(input.value.pwntools_timeout_ms === undefined
+            ? {}
+            : { pwntools_timeout_ms: input.value.pwntools_timeout_ms }),
+        },
+        [],
+        {
           format: "elf",
           architecture: EVIDENCE_ARCHITECTURES[value.architecture.machine],
-          sha256: value.artifact.sha256,
-        },
-        this.provider.identity,
-        {
-          operation: OPERATION,
-          parameters: {
-            path: input.value.path,
-            ...(input.value.pwntools_timeout_ms === undefined
-              ? {}
-              : { pwntools_timeout_ms: input.value.pwntools_timeout_ms }),
-          },
-          result: value,
-          // The decoded report is the only representation; do not repeat it.
-          rawResult: null,
-          confidence: "observed",
-          limitations: value.limitations,
-          locations: [{ kind: "artifact-path", path: value.artifact.path }],
         },
       ),
       options?.signal,

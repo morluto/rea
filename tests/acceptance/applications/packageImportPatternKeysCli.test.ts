@@ -15,6 +15,8 @@ const resolvedPatterns = [
   ["fixture/other", "node_modules/fixture/dist/other.js"],
   // The exact key wins even though the pattern target also exists on disk.
   ["fixture/feature", "node_modules/fixture/exact-feature.js"],
+  ["#leading/ ../safe.js", " ../safe.js"],
+  ["app/leading/ ../safe.js", " ../safe.js"],
   ["#literal/x*", "safe.js"],
   ["fixture/literal/x*", "node_modules/fixture/safe.js"],
   ["fixture/trailing/x/", "node_modules/fixture/safe.js"],
@@ -62,9 +64,11 @@ const createPatternFixture = async () => {
   const files = {
     "package.json": JSON.stringify({
       name: "app",
+      exports: { "./leading/*": "./*" },
       imports: {
         "#exact": "./exact.cjs",
         "#internal/*": "./src/*.mjs",
+        "#leading/*": "./*",
         "#literal/*": "./safe.js",
         "#mode/*": { import: "./esm/*.mjs", require: "./cjs/*.cjs" },
       },
@@ -74,6 +78,7 @@ const createPatternFixture = async () => {
     "exact.cjs": "module.exports = 'exact';",
     "src/util.mjs": "export default 'util';",
     "safe.js": "module.exports = 'safe';",
+    " ../safe.js": "module.exports = 'leading-space directory';",
     "esm/x.mjs": "export default 1;",
     "cjs/x.cjs": "module.exports = 1;",
     "node_modules/fixture/package.json": JSON.stringify({
@@ -121,7 +126,9 @@ cliTest.skipIf(process.platform === "win32").for(["CLI", "stdio MCP"] as const)(
       expect(
         relative(root, nativeRequire.resolve(specifier)).replaceAll("\\", "/"),
       ).toBe(resolved);
-    expect(() => nativeRequire.resolve("#internal/../escape")).toThrow();
+    expect(() => nativeRequire.resolve("#internal/../escape")).toThrow(
+      expect.objectContaining({ code: "ERR_INVALID_MODULE_SPECIFIER" }),
+    );
     const specifiers = [
       ...runtimePatterns.map(([specifier]) => specifier),
       ...conditionalPatterns,

@@ -1,16 +1,20 @@
-import type { ExecutionOptions } from "../AnalysisProvider.js";
-import type { BeamPort } from "./BeamPort.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
+import type { BeamPort } from "../../ports/erlang/BeamPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import {
   inspectErlangBeamInputSchema,
   erlangBeamSchema,
   type ErlangBeam,
+  type InspectErlangBeamInput,
 } from "../../domain/erlang/beam.js";
-import { err, type Result } from "../../domain/result.js";
-import { completeProviderEvidence } from "../ProviderOperationExecution.js";
-import { parseAnalysisInput } from "../AnalysisInput.js";
+import type { Result } from "../../domain/result.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
+import {
+  artifactRangeLocation,
+  insideArtifact,
+} from "../binaryDiagnostics/artifactRange.js";
 
 const OPERATION = "inspect_erlang_beam";
 
@@ -22,80 +26,42 @@ export class BeamService {
     return this.provider.close();
   }
 
-  async inspect(
+  inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    const input = parseAnalysisInput(
-      OPERATION,
-      rawInput,
-      inspectErlangBeamInputSchema,
-      options?.signal,
-    );
-    if (!input.ok) return input;
-    const result = await this.provider.inspect(input.value, options);
-    if (!result.ok) return result;
-    const report = erlangBeamSchema.safeParse(result.value);
-    if (
-      !report.success ||
-      report.data.artifact.path !== input.value.path ||
-      !validReport(
-        report.data,
-        input.value.max_chunks,
-        input.value.max_atoms,
-        input.value.max_file_bytes,
-      )
-    )
-      return err(
-        new AnalysisOutputError(
-          OPERATION,
+    return inspection.executeArtifactInspection(
+      {
+        operation: OPERATION,
+        inputSchema: inspectErlangBeamInputSchema,
+        outputSchema: erlangBeamSchema,
+        provider: this.provider,
+        retainCompletedReport: true,
+        invalidOutputMessage:
           "BEAM provider returned malformed output or changed artifact identity.",
-        ),
-      );
-    const value = report.data;
-    return completeProviderEvidence(
-      createEvidence(
-        {
-          path: value.artifact.path,
-          format: "file",
-          sha256: value.artifact.sha256,
-        },
-        this.provider.identity,
-        {
-          operation: OPERATION,
-          parameters: input.value,
-          result: value,
-          confidence: "observed",
-          limitations: value.limitations,
-          locations: [
-            { kind: "artifact-path" as const, path: value.artifact.path },
-            {
-              kind: "file-offset-range" as const,
-              start: value.form.location.offset,
-              end: value.form.location.offset + value.form.location.bytes,
-            },
-          ],
-        },
-      ),
-      options?.signal,
+        validateReport: inspection.reportAtPath(validReport),
+        buildEvidence: (value, identity, parameters) =>
+          observedFileEvidence(value, identity, OPERATION, parameters, [
+            artifactRangeLocation(value.form.location),
+          ]),
+      },
+      rawInput,
+      options,
     );
   }
 }
 
 const validReport = (
   report: ErlangBeam,
-  maxChunks: number,
-  maxAtoms: number,
-  maxBytes: number,
+  { max_chunks, max_atoms, max_file_bytes }: InspectErlangBeamInput,
 ): boolean => {
-  const inside = ({ offset, bytes }: { offset: number; bytes: number }) =>
-    offset <= report.artifact.bytes - bytes;
+  const inside = insideArtifact(report.artifact.bytes);
   if (
-    report.artifact.bytes > maxBytes ||
-    report.coverage.examined_chunks > maxChunks ||
-    report.chunks.length > maxChunks ||
-    report.coverage.atoms > maxAtoms ||
-    (report.atoms !== null && report.atoms.length > maxAtoms)
+    report.artifact.bytes > max_file_bytes ||
+    report.coverage.examined_chunks > max_chunks ||
+    report.chunks.length > max_chunks ||
+    report.coverage.atoms > max_atoms ||
+    (report.atoms !== null && report.atoms.length > max_atoms)
   )
     return false;
   if (!inside(report.form.location)) return false;

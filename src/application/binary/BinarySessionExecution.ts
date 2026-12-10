@@ -4,20 +4,26 @@ import {
   type BinaryTarget,
 } from "../../domain/binaryTargetTypes.js";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
-import { NoBinaryOpenError } from "../../domain/configurationErrors.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { EvidenceSubjectTarget } from "../../domain/evidence.js";
+import { providerAlternativeRemediation } from "../../domain/providerAlternativeRecovery.js";
+import { binaryTargetSelection } from "../../domain/targetIdentity.js";
+import { targetSelectionInputs } from "../../domain/targetSelectionInputs.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import type {
   AnalysisClient,
   AnalysisExecution,
   AnalysisOperation,
   CapabilityDescriptor,
-} from "../AnalysisProvider.js";
+  ExecutionOptions,
+} from "../../ports/AnalysisProvider.js";
+import { offeredOperationAlternatives } from "../OperationAlternatives.js";
+import type { ProviderAlternative } from "../OperationAlternatives.js";
 import {
   isSnapshotCacheable,
+  requestsStandaloneDecompile,
   requiresNativeSourceAdmissionBeforeReplay,
 } from "./AnalysisSnapshotCache.js";
 import type { SessionProviderRoute } from "./SessionProviderRouter.js";
@@ -38,14 +44,29 @@ export interface PreparedSessionExecution {
 }
 
 interface PrepareSessionExecutionInput {
-  readonly active: ActiveExecutionBinding | undefined;
+  /** Session admission has already refused a call with no target open. */
+  readonly active: ActiveExecutionBinding;
   readonly operation: AnalysisOperation;
   readonly parameters: Readonly<Record<string, JsonValue>>;
+  readonly snapshotContext?: ExecutionOptions["snapshotContext"];
   readonly nativeSourceAdmitted: boolean;
+  /** Current availability as binary_session reports it, not the declaration. */
+  readonly isOperationAvailable: (operation: AnalysisOperation) => boolean;
+  readonly isOperationAdvertised:
+    | ((operation: AnalysisOperation) => boolean)
+    | undefined;
   readonly unboundOperationError: (
     operation: AnalysisOperation,
     route: SessionProviderRoute,
   ) => AnalysisError | undefined;
+  /**
+   * A configured provider, other than the selected one, that declares this
+   * operation available for the current target. Absent when none does, so the
+   * refusal falls back to the inventory guidance.
+   */
+  readonly alternativeProvider: (
+    operation: AnalysisOperation,
+  ) => ProviderAlternative | undefined;
   readonly lookupSnapshot: (
     target: BinaryTarget,
     profile: AnalysisProfileCommitment,
@@ -53,6 +74,101 @@ interface PrepareSessionExecutionInput {
     parameters: Readonly<Record<string, JsonValue>>,
   ) => AnalysisExecution | undefined;
 }
+
+/** Recovery for an operation absent from the selected binary route. */
+const undeclaredOperationGuidance = (
+  operation: string,
+  entryCommentAvailable: boolean,
+): string => {
+  const entryComment =
+    entryCommentAvailable &&
+    (operation === "set_comment" || operation === "set_inline_comment")
+      ? `If the address is exactly a function entry and an entry comment is intended, use MCP annotate_native_function with procedure set to that entry and ${operation === "set_comment" ? "comment" : "inline_comment"}, or CLI rea annotate-native-function with the target, entry and ${operation === "set_comment" ? "--comment" : "--inline-comment"}. This edits session metadata, not arbitrary-address comments; whether CLI edits persist after the invocation depends on the provider and selected checkpoint mode. `
+      : "";
+  return `${entryComment}In MCP, inspect binary_session with detail: "complete" for candidate availability, target support, and capabilities. If a suitable candidate is available, explicitly call open_binary with the same target and its provider_id. In CLI, use rea providers to inspect readiness and capabilities; target support remains unknown until a target is selected. Select an available candidate with --provider and check the result. Switching may discard provider session edits; retained Evidence does not restore them. Candidate availability does not guarantee support for this target.`;
+};
+
+/** A present but unavailable capability, the only variant carrying recovery. */
+type UnavailableCapability = Extract<
+  CapabilityDescriptor,
+  { readonly available: false }
+>;
+
+/** The refusal for an operation the selected provider cannot run here. */
+const capabilityRefusal = (
+  input: PrepareSessionExecutionInput,
+  capability: UnavailableCapability | undefined,
+): AnalysisError => {
+  const {
+    active,
+    operation,
+    isOperationAvailable,
+    isOperationAdvertised,
+    unboundOperationError,
+    alternativeProvider,
+  } = input;
+  const selectionError = unboundOperationError(operation, active.route);
+  if (selectionError !== undefined) return selectionError;
+  const providerId =
+    capability?.provider.id ??
+    active.route.binding?.identity.id ??
+    active.route.identity.id;
+  const reason =
+    capability?.reason ?? "operation is not declared by this provider";
+  // Both an omitted operation and an unavailable declaration may have a
+  // target-compatible sibling that already offered the operation.
+  const sibling = alternativeProvider(operation);
+  const providerRecovery =
+    sibling === undefined
+      ? undefined
+      : providerAlternativeRemediation({
+          operation,
+          providerId: sibling.providerId,
+          targetPath: artifactTargetSelectedPath(active.target),
+          selection: targetSelectionInputs(active.target),
+        });
+  if (capability === undefined) {
+    const annotate = active.route.capabilities.get("annotate_native_function");
+    const entryCommentAvailable =
+      active.route.binding !== null &&
+      annotate?.available === true &&
+      annotate.provider.id === active.route.binding.identity.id;
+    const offered = offeredOperationAlternatives(
+      operation,
+      (alternative) =>
+        isOperationAvailable(alternative) &&
+        (isOperationAdvertised?.(alternative) ?? true),
+    );
+    return new AnalysisCapabilityUnavailableError(
+      providerId,
+      operation,
+      reason,
+      {
+        userMessage: `The selected provider does not declare ${operation}.`,
+        fallbackRemediationAction: undeclaredOperationGuidance(
+          operation,
+          entryCommentAvailable,
+        ),
+        ...(offered === undefined ? {} : { alternatives: offered.operations }),
+        ...(providerRecovery !== undefined
+          ? { remediationAction: providerRecovery }
+          : offered === undefined
+            ? {}
+            : { remediationAction: offered.remediation }),
+      },
+    );
+  }
+  return new AnalysisCapabilityUnavailableError(providerId, operation, reason, {
+    ...(capability.userMessage === undefined
+      ? {}
+      : { userMessage: capability.userMessage }),
+    ...(providerRecovery !== undefined
+      ? { remediationAction: providerRecovery }
+      : capability.remediation === undefined
+        ? {}
+        : { remediationAction: capability.remediation }),
+  });
+};
 
 /** Resolve capability, profile, and snapshot state before invoking a provider. */
 export const prepareSessionExecution = (
@@ -63,21 +179,26 @@ export const prepareSessionExecution = (
     operation,
     parameters,
     nativeSourceAdmitted,
-    unboundOperationError,
     lookupSnapshot,
   } = input;
-  if (active === undefined) return err(new NoBinaryOpenError());
   const capability = active.route.capabilities.get(operation);
-  if (capability?.available !== true) {
-    const selectionError = unboundOperationError(operation, active.route);
-    if (selectionError !== undefined) return err(selectionError);
-    return err(
-      new AnalysisCapabilityUnavailableError(
-        active.route.binding?.identity.id ?? active.route.identity.id,
-        operation,
-        capability?.reason ?? "operation is not declared by this provider",
-      ),
-    );
+  if (capability?.available !== true)
+    return err(capabilityRefusal(input, capability));
+  if (requestsStandaloneDecompile(operation, parameters)) {
+    const callDestination = parameters.analysis === "call_destination";
+    const declared = callDestination
+      ? capability.callDestinationDecompile
+      : capability.independentDecompile;
+    if (declared !== true)
+      return err(
+        new AnalysisCapabilityUnavailableError(
+          capability.provider.id,
+          operation,
+          callDestination
+            ? "This provider does not declare call-destination decompilation."
+            : "This provider does not declare fresh independent decompilation.",
+        ),
+      );
   }
   const profile =
     active.profile !== null &&
@@ -86,7 +207,12 @@ export const prepareSessionExecution = (
       : undefined;
   const cacheable =
     profile !== undefined &&
-    isSnapshotCacheable(operation, capability, parameters);
+    isSnapshotCacheable(
+      operation,
+      capability,
+      parameters,
+      input.snapshotContext,
+    );
   const cached =
     cacheable &&
     (!requiresNativeSourceAdmissionBeforeReplay(capability.provider.id) ||
@@ -125,16 +251,15 @@ export const bindExecutionTarget = (
   target: BinaryTarget,
 ): Result<AnalysisExecution, AnalysisError> => {
   if (!result.ok) return result;
+  const selection = binaryTargetSelection(target);
   const subject: EvidenceSubjectTarget = {
     path: target.path,
     sha256: target.sha256,
-    format:
-      target.format === "analysis-database"
-        ? "analysis-database"
-        : target.format,
+    format: target.format,
     ...(target.architecture === undefined
       ? {}
       : { architecture: target.architecture }),
+    ...(selection === null ? {} : { selection }),
   };
   if (
     result.value.subject !== undefined &&
@@ -148,8 +273,17 @@ export const bindExecutionTarget = (
         `${operation}:subject`,
       ),
     );
-  return result.value.subject === undefined
-    ? ok({ ...result.value, subject })
+  const provided = result.value.subject;
+  if (provided === undefined) return ok({ ...result.value, subject });
+  // A provider subject naming the target's own bytes and format is the
+  // target, so it makes the target's selection, unless the provider stated
+  // one; a null selection is an observation of the whole file.
+  return provided !== null &&
+    provided.selection === undefined &&
+    selection !== null &&
+    provided.sha256 === target.sha256 &&
+    provided.format === target.format
+    ? ok({ ...result.value, subject: { ...provided, selection } })
     : result;
 };
 

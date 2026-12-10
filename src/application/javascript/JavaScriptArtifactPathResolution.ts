@@ -15,6 +15,7 @@ import {
   admitsCanonicalPathSyntax,
   hasScheme,
   htmlUrlText,
+  isDirectoryPathForm,
   looksExternal,
   percentDecodeUrlPath,
   stripQueryAndFragment,
@@ -22,7 +23,7 @@ import {
 import {
   classifyPackageImportSpecifier,
   classifyPackageImportTargetString,
-  lookupExactPackageImport,
+  lookupPackageImport,
 } from "../../domain/javascript/javascriptPackageImportAliases.js";
 import { selectPackageSubpathPattern } from "../../domain/javascript/javascriptPackageSubpathPatterns.js";
 import {
@@ -36,6 +37,7 @@ import {
 import type { JavaScriptModuleResolutionMode } from "../../domain/javascript/javascriptModuleResolutionMode.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import { isRecord } from "../../kernel/isRecord.js";
 
 type ArtifactPathResolutionContext =
   | "package-entrypoint"
@@ -58,6 +60,8 @@ interface ArtifactPathResolutionBase {
   readonly limitations: readonly string[];
   readonly conditional_resolutions?: readonly ConditionalModuleResolution[];
   readonly candidate_path?: string;
+  /** An external module can run code whose imports were not inventoried. */
+  readonly unexamined_module_imports?: true;
 }
 
 export interface ConditionalModuleResolution {
@@ -126,35 +130,36 @@ const EXTENSIONS = [
 // A private URL namespace for logical artifact paths, including root packages.
 // Encode inventory segments so filename punctuation remains literal in the base.
 const PACKAGE_ARTIFACT_ROOT_URL = new URL("file:///rea-artifact/");
-const encodePackageMetadataUrl = (path: string): URL =>
-  new URL(
-    path.split("/").map(encodeURIComponent).join("/"),
-    PACKAGE_ARTIFACT_ROOT_URL,
-  );
+const encodeArtifactPathUrl = (path: string, root: URL): URL =>
+  new URL(path.split("/").map(encodeURIComponent).join("/"), root);
 // URL identity cannot represent lone UTF-16 surrogates. Use request-local
 // opaque segments only for structural admission, never inventory lookup. A
 // target or capture cannot spell these identities after URL preprocessing.
-interface UnrepresentablePackageMetadataUrl {
+interface UnrepresentableArtifactPathUrl {
   readonly structuralUrl: URL;
   readonly structuralSegments: ReadonlySet<string>;
   readonly limitation: string;
 }
 
-const packageMetadataUrl = (
+const artifactPathUrl = (
   path: string,
   relativeTarget: string,
+  root: URL = PACKAGE_ARTIFACT_ROOT_URL,
   capture: string | null = null,
-): Result<URL, UnrepresentablePackageMetadataUrl> => {
+): Result<URL, UnrepresentableArtifactPathUrl> => {
   try {
-    return ok(encodePackageMetadataUrl(path));
+    return ok(encodeArtifactPathUrl(path, root));
   } catch (cause: unknown) {
     if (!(cause instanceof URIError)) throw cause;
     const expandedTarget =
       capture === null
         ? relativeTarget
         : relativeTarget.replaceAll("*", () => capture);
+    // Literal base segments participate in the later URL-wide expansion too.
+    const expandedBase =
+      capture === null ? path : path.replaceAll("*", () => capture);
     const reserved = new Set(
-      `${path}\n${relativeTarget}\n${expandedTarget}`
+      `${path}\n${expandedBase}\n${relativeTarget}\n${expandedTarget}`
         .replace(/[\t\n\r]/gu, "")
         .match(/rea-opaque-\d+/gu) ?? [],
     );
@@ -177,9 +182,9 @@ const packageMetadataUrl = (
       })
       .join("/");
     return err({
-      structuralUrl: new URL(structuralPath, PACKAGE_ARTIFACT_ROOT_URL),
+      structuralUrl: new URL(structuralPath, root),
       structuralSegments,
-      limitation: `Package metadata path ${JSON.stringify(path)} contains an unpaired UTF-16 surrogate and cannot be represented as a URL.`,
+      limitation: `Artifact path ${JSON.stringify(path)} contains an unpaired UTF-16 surrogate and cannot be represented as a URL.`,
     });
   }
 };
@@ -188,7 +193,7 @@ const packageMetadataUrl = (
 // expansion. Only surviving structural identities still prevent file lookup.
 const packageUrlLookupLimitation = (
   url: URL,
-  unrepresentableBase: UnrepresentablePackageMetadataUrl | undefined,
+  unrepresentableBase: UnrepresentableArtifactPathUrl | undefined,
 ): string | undefined =>
   unrepresentableBase !== undefined &&
   url.pathname
@@ -204,7 +209,7 @@ interface PackageFileTarget {
   /** Normalized URL retained until loader-specific validation and file lookup. */
   readonly url: URL;
   /** Structural validation remains possible when the inventory base has no URL identity. */
-  readonly unrepresentableBase?: UnrepresentablePackageMetadataUrl;
+  readonly unrepresentableBase?: UnrepresentableArtifactPathUrl;
 }
 
 interface PackageTargetContext {
@@ -217,6 +222,7 @@ type CandidateResolution = {
   readonly limitations: readonly string[];
   readonly candidatePath?: string;
   readonly conditionalResolutions?: readonly ConditionalModuleResolution[];
+  readonly unexaminedModuleImports?: true;
 } & (
   | { readonly resolvedPath: string; readonly status: "resolved" }
   | {
@@ -244,6 +250,9 @@ export const resolveArtifactPathByContext = (
       : {}),
     resolution_context: input.context,
     limitations: resolution.limitations,
+    ...(resolution.unexaminedModuleImports === true
+      ? { unexamined_module_imports: true as const }
+      : {}),
     ...(resolution.candidatePath === undefined
       ? {}
       : { candidate_path: resolution.candidatePath }),
@@ -364,6 +373,10 @@ const resolvePath = (input: ResolveArtifactPathInput): CandidateResolution => {
     return sameOutcome
       ? {
           ...imported,
+          ...(imported.unexaminedModuleImports === true ||
+          required.unexaminedModuleImports === true
+            ? { unexaminedModuleImports: true as const }
+            : {}),
           limitations: [
             ...new Set([
               ...imported.limitations,
@@ -446,14 +459,10 @@ const resolveExactUrlResource = (
   const confined = confineCandidate(urlContextCandidate);
   if (typeof confined !== "string") return confined;
   return (
-    resolveFileCandidates(input, [confined]) ?? {
-      resolvedPath: null,
-      status: "not-found",
-      candidatePath: confined,
-      limitations: [
-        `The exact URL resource ${confined} was not found among the selected application files.`,
-      ],
-    }
+    resolveFileCandidates(input, [confined]) ??
+    unresolvedFileCandidate("not-found", confined, [
+      `The exact URL resource ${confined} was not found among the selected application files.`,
+    ])
   );
 };
 
@@ -534,14 +543,10 @@ const resolveRuntimeEntrypoint = (
   );
   if (typeof candidate !== "string") return candidate;
   return (
-    resolveFileCandidates(input, [candidate]) ?? {
-      resolvedPath: null,
-      status: "not-found",
-      candidatePath: candidate,
-      limitations: [
-        `The declared Electron runtime entrypoint ${candidate} was not found as an exact file among the selected application files; extension and directory fallback were not attempted.`,
-      ],
-    }
+    resolveFileCandidates(input, [candidate]) ??
+    unresolvedFileCandidate("not-found", candidate, [
+      `The declared Electron runtime entrypoint ${candidate} was not found as an exact file among the selected application files; extension and directory fallback were not attempted.`,
+    ])
   );
 };
 
@@ -569,14 +574,9 @@ const resolveRuntimeSourceCandidates = (
     const selected = findFileCandidate(input, candidate.path);
     if (selected === null) continue;
     return candidate.kind === "declaration"
-      ? {
-          resolvedPath: null,
-          status: "unavailable",
-          candidatePath: candidate.path,
-          limitations: [
-            "Only a TypeScript declaration fallback was found; it does not establish the requested runtime module.",
-          ],
-        }
+      ? unresolvedFileCandidate("unavailable", candidate.path, [
+          "Only a TypeScript declaration fallback was found; it does not establish the requested runtime module.",
+        ])
       : selected;
   }
   return null;
@@ -665,7 +665,11 @@ const contextualCandidate = (
   }
   const hasUrlPathSemantics =
     context === "module-specifier" && input.moduleKind === "import";
-  if (hasUrlPathSemantics) declared = htmlUrlText(declared);
+  if (hasUrlPathSemantics) {
+    declared = htmlUrlText(declared);
+    if (isRelativeJavaScriptModuleSpecifier(input.declaredPath))
+      declared = declared.replaceAll("\\", "/");
+  }
   // Bare package specifiers carry loader-specific capture rules: exports keys
   // hold encoded separators and control characters verbatim, and pattern
   // captures hold raw backslashes, so canonical path-syntax gates wait until
@@ -706,7 +710,7 @@ const contextualCandidate = (
           return unresolvedCandidate("rejected", [
             "The module URL escapes the selected logical artifact root.",
           ]);
-        const sourceUrl = packageMetadataUrl(input.sourcePath, declared);
+        const sourceUrl = artifactPathUrl(input.sourcePath, declared);
         const base = sourceUrl.ok
           ? sourceUrl.value
           : sourceUrl.error.structuralUrl;
@@ -754,11 +758,15 @@ const contextualCandidate = (
     // after dot segments reach the root. Parse before percent decoding so an
     // encoded drive-like filename stays literal. The synthetic base establishes
     // only this ambiguity; it does not establish the source's runtime scheme.
-    const sourceUrlPath = input.sourcePath
-      .split("/")
-      .map(encodeURIComponent)
-      .join("/");
-    const fileReference = URL.parse(declared, `file:///${sourceUrlPath}`);
+    const sourceUrl = artifactPathUrl(
+      input.sourcePath,
+      declared,
+      new URL("file:///"),
+    );
+    const fileReference = URL.parse(
+      declared,
+      sourceUrl.ok ? sourceUrl.value : sourceUrl.error.structuralUrl,
+    );
     if (fileReference === null)
       return unresolvedCandidate("rejected", [
         "The URL reference cannot be parsed as a URL.",
@@ -772,6 +780,13 @@ const contextualCandidate = (
       return unresolvedCandidate("rejected", [
         "The URL reference path percent-decodes to NUL or to bytes that are not UTF-8.",
       ]);
+    if (
+      !sourceUrl.ok &&
+      fileReference.pathname
+        .split("/")
+        .some((segment) => sourceUrl.error.structuralSegments.has(segment))
+    )
+      return unresolvedCandidate("unavailable", [sourceUrl.error.limitation]);
     const candidate = urlRelativeCandidate(
       posix.dirname(input.sourcePath),
       decoded,
@@ -963,10 +978,21 @@ const bareModuleCandidate = (
       } else return packageResolution;
     }
   }
-  if (nearestNotFound !== null) return nearestNotFound;
-  return unresolvedCandidate("external", [
-    "No matching bare package was inventoried in an enclosing node_modules directory.",
-  ]);
+  if (nearestNotFound !== null)
+    return {
+      ...nearestNotFound,
+      ...(ELECTRON_MODULE.test(input.declaredPath)
+        ? {}
+        : { unexaminedModuleImports: true as const }),
+    };
+  return {
+    ...unresolvedCandidate("external", [
+      "No matching bare package was inventoried in an enclosing node_modules directory.",
+    ]),
+    ...(ELECTRON_MODULE.test(input.declaredPath)
+      ? {}
+      : { unexaminedModuleImports: true as const }),
+  };
 };
 
 function* packageLookupDirectories(
@@ -1027,7 +1053,7 @@ const resolvePackageImportAlias = (
     ]);
   if (metadata.kind === "unavailable")
     return unresolvedCandidate("unavailable", [metadata.limitation]);
-  const lookup = lookupExactPackageImport(metadata.imports, specifier);
+  const lookup = lookupPackageImport(metadata.imports, specifier);
   if (lookup.kind === "undefined-map")
     return unresolvedCandidate("external", [
       `Package metadata ${metadata.path} does not define package import alias ${specifier}.`,
@@ -1180,7 +1206,7 @@ const resolveLegacyEsmSubpath = (
   // Package resolution constructs a URL before loader finalization. Admit
   // only its surviving pathname: dot segments can remove encoded separators,
   // and encoded dots can normalize to another retained artifact file.
-  const metadataUrl = packageMetadataUrl(
+  const metadataUrl = artifactPathUrl(
     posix.join(directory, "package.json"),
     subpath,
   );
@@ -1210,7 +1236,7 @@ const resolveLegacyEsmSubpath = (
   if (typeof decoded !== "string") return decoded;
   const candidate = confineCandidate(decoded);
   if (typeof candidate !== "string") return candidate;
-  if (urlPathIsDirectory(url.pathname))
+  if (isDirectoryPathForm(url.pathname))
     return unresolvedCandidate("rejected", [
       `ESM package subpath ${JSON.stringify(input.declaredPath)} has URL directory form; directory imports are unsupported and no exact-file, package main or index lookup was attempted.`,
     ]);
@@ -1318,7 +1344,7 @@ const resolveExportTarget = (
     return withTargetSource(
       unresolvedCandidate("unavailable", [lookupLimitation]),
     );
-  if (urlPathIsDirectory(target.url.pathname))
+  if (isDirectoryPathForm(target.url.pathname))
     return withTargetSource(
       unresolvedCandidate(
         input.moduleKind === "require" ? "not-found" : "rejected",
@@ -1386,15 +1412,20 @@ const hasContainerDirectory = (
     )
   )
     return true;
-  // Inventory has files rather than directory entries. An admitted descendant
-  // establishes a package directory even without package.json.
+  // An admitted file can establish a directory without an explicit entry.
+  // Use the inventory's prefix range when available to avoid walking every
+  // analyzed file for each package searched along the ancestor chain.
   const prefix = `${candidate}/`;
-  for (const [path, file] of input.files)
+  const indexedPaths = input.unanalyzedFiles?.filePathsBelow?.(candidate);
+  for (const path of indexedPaths ?? input.files.keys()) {
+    if (indexedPaths === undefined && !path.startsWith(prefix)) continue;
+    const file = input.files.get(path);
     if (
-      path.startsWith(prefix) &&
+      file !== undefined &&
       admitsRuntimeContainer(input, path, file.container_sha256)
     )
       return true;
+  }
   const container = crossesRuntimeArchiveBoundary(input, `${candidate}/`)
     ? undefined
     : input.files.get(input.sourcePath)?.container_sha256;
@@ -1484,7 +1515,7 @@ const exactUrlPathCandidate = (
   candidate: string | CandidateResolution,
   kind: "HTML" | "URL" | "module URL",
 ): string | CandidateResolution => {
-  if (typeof candidate !== "string" || !urlPathIsDirectory(declared))
+  if (typeof candidate !== "string" || !isDirectoryPathForm(declared))
     return candidate;
   const confined = confineCandidate(candidate);
   if (typeof confined !== "string") return confined;
@@ -1492,14 +1523,6 @@ const exactUrlPathCandidate = (
     `The ${kind} reference resolves to directory ${confined || "."}, not an exact selected application file.`,
   ]);
 };
-
-/** Whether a URL path retains directory form after dot-segment normalization. */
-const urlPathIsDirectory = (path: string): boolean =>
-  path.endsWith("/") ||
-  path.endsWith("/.") ||
-  path.endsWith("/..") ||
-  path === "." ||
-  path === "..";
 
 const confineCandidate = (candidate: string): string | CandidateResolution => {
   const normalized = normalizeJoinedLogicalPath(candidate);
@@ -1584,10 +1607,7 @@ const readPackageMetadata = (
         ? exports
         : undefined,
     // Import maps must be non-array objects; other shapes are not a map.
-    imports:
-      typeof imports === "object" && imports !== null && !Array.isArray(imports)
-        ? imports
-        : undefined,
+    imports: isRecord(imports) ? imports : undefined,
     main:
       input.moduleKind !== undefined && typeof main !== "string"
         ? undefined
@@ -1631,8 +1651,7 @@ const resolveCandidate = (
 const commonJsDirectoryRequest = (input: ResolveArtifactPathInput): boolean =>
   input.context === "module-specifier" &&
   input.moduleKind === "require" &&
-  (input.declaredPath.endsWith("/") ||
-    /(?:^|\/)\.{1,2}$/u.test(input.declaredPath));
+  isDirectoryPathForm(input.declaredPath);
 
 const resolveDirectory = (
   input: ResolveArtifactPathInput,
@@ -1769,21 +1788,19 @@ const resolveFileCandidates = (
     if (selected === null) continue;
     return selected.status === "resolved" &&
       isRuntimeDeclarationPath(input, path)
-      ? {
-          resolvedPath: null,
-          status: "unavailable",
-          candidatePath: path,
-          limitations: [
-            `The TypeScript declaration ${path} is compile-time evidence and cannot identify a runtime module implementation.`,
-          ],
-        }
+      ? unresolvedFileCandidate("unavailable", path, [
+          `The TypeScript declaration ${path} is compile-time evidence and cannot identify a runtime module implementation.`,
+        ])
       : selected;
   }
   return null;
 };
 
+const ASAR_SEGMENT_PATTERN = /\.asar\//iu;
+
 /** Classify the extension as inventory does; retain exact archive occurrence bytes. */
 const runtimeArchiveRoot = (path: string): string | undefined => {
+  if (!ASAR_SEGMENT_PATTERN.test(path)) return undefined;
   const components = path.split("/");
   const archive = components.findLastIndex(
     (component, index) =>
@@ -1847,39 +1864,24 @@ const findFileCandidate = (
   )
     return { resolvedPath: path, status: "resolved", limitations: [] };
   if (target !== undefined && isNodeFilesystemLookup(input))
-    return {
-      resolvedPath: null,
-      status: "unavailable",
-      candidatePath: path,
-      limitations: [
-        "The inventoried module crosses an artifact container boundary; its runtime loader mapping has not been established.",
-      ],
-    };
+    return unresolvedFileCandidate("unavailable", path, [
+      "The inventoried module crosses an artifact container boundary; its runtime loader mapping has not been established.",
+    ]);
   const unanalyzed = input.unanalyzedFiles?.get(path);
   if (
     unanalyzed !== undefined &&
     admitsRuntimeContainer(input, path, unanalyzed.container_sha256)
   )
-    return {
-      resolvedPath: null,
-      status: "unavailable",
-      candidatePath: path,
-      limitations: [
-        ...(unanalyzed.limitations ?? []),
-        unanalyzed.kind === undefined
-          ? `${path} exists in the inventoried artifact container (sha256 ${unanalyzed.sha256 ?? "unknown"}, ${unanalyzed.bytes === null ? "unknown size" : `${String(unanalyzed.bytes)} bytes`}) but is not a JavaScript, JSON, HTML, source map, or native add-on file; its contents were not analyzed.`
-          : `${path} is an inventoried ${unanalyzed.kind} file, but its bytes are unavailable (hash status ${unanalyzed.hash_status ?? "unknown"}); resolution cannot be confirmed.`,
-      ],
-    };
+    return unresolvedFileCandidate("unavailable", path, [
+      ...(unanalyzed.limitations ?? []),
+      unanalyzed.kind === undefined
+        ? `${path} exists in the inventoried artifact container (sha256 ${unanalyzed.sha256 ?? "unknown"}, ${unanalyzed.bytes === null ? "unknown size" : `${String(unanalyzed.bytes)} bytes`}) but is not a JavaScript, JSON, HTML, source map, or native add-on file; its contents were not analyzed.`
+        : `${path} is an inventoried ${unanalyzed.kind} file, but its bytes are unavailable (hash status ${unanalyzed.hash_status ?? "unknown"}); resolution cannot be confirmed.`,
+    ]);
   if (input.unanalyzedFiles?.coverage.status === "unknown")
-    return {
-      resolvedPath: null,
-      status: "unavailable",
-      candidatePath: path,
-      limitations: [
-        `Artifact path ${path} was not observed, and artifact traversal is incomplete; its absence is unknown.`,
-      ],
-    };
+    return unresolvedFileCandidate("unavailable", path, [
+      `Artifact path ${path} was not observed, and artifact traversal is incomplete; its absence is unknown.`,
+    ]);
   return null;
 };
 
@@ -1937,7 +1939,7 @@ const selectPackageExport = (
   let target = value;
   let declared: string[] = [];
   let capture: string | null = null;
-  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+  if (isRecord(value)) {
     const keys = Object.keys(value);
     const hasSubpaths = keys.some((key) => key.startsWith("."));
     if (hasSubpaths && keys.some((key) => !key.startsWith(".")))
@@ -1948,9 +1950,10 @@ const selectPackageExport = (
       };
     declared = keys;
     if (hasSubpaths) {
+      // A trailing slash excludes exact keys, but can still match a wildcard.
       if (
-        !subpath.includes("*") &&
         !subpath.endsWith("/") &&
+        !subpath.includes("*") &&
         Object.hasOwn(value, subpath)
       ) {
         target = Reflect.get(value, subpath);
@@ -2066,7 +2069,12 @@ const selectStringPackageTarget = (
       `contains forbidden path segment ${JSON.stringify(forbidden)} before URL normalization`,
       mapKind,
     );
-  const metadataUrl = packageMetadataUrl(packagePath, value, capture);
+  const metadataUrl = artifactPathUrl(
+    packagePath,
+    value,
+    PACKAGE_ARTIFACT_ROOT_URL,
+    capture,
+  );
   const packageUrl = metadataUrl.ok
     ? metadataUrl.value
     : metadataUrl.error.structuralUrl;
@@ -2117,14 +2125,17 @@ const expandPatternString = (
       limitation: `The package ${mapKind === "imports" ? "import" : "exports"} pattern capture ${JSON.stringify(capture)} for declared target ${JSON.stringify(selected.value)} contains forbidden path segment ${JSON.stringify(forbidden)} before URL normalization.`,
     };
   const expandedValue = selected.value.replaceAll("*", () => capture);
-  const expandedUrlText = selected.url.href.replaceAll("*", () => capture);
+  // Trim the whole URL input: leading path spaces are literal filename data.
+  const expandedUrlText = htmlUrlText(
+    selected.url.href.replaceAll("*", () => capture),
+  );
   const expandedPath = expandedUrlText.slice(
     PACKAGE_ARTIFACT_ROOT_URL.href.length,
   );
   if (
     applyUrlReference(
       urlDirectoryState(""),
-      stripQueryAndFragment(htmlUrlText(expandedPath)).replaceAll("\\", "/"),
+      stripQueryAndFragment(expandedPath).replaceAll("\\", "/"),
       true,
     ).escapes > 0
   )
@@ -2219,16 +2230,39 @@ const selectExportTarget = (
  * built-in resolver that owns installed-package imports and requires. The
  * supported Node runtimes also activate "module-sync" for both loaders.
  */
+const EXPORT_CONDITIONS_DEFAULT: ReadonlySet<string> = new Set([
+  "node",
+  "node-addons",
+  "module-sync",
+  "default",
+]);
+const EXPORT_CONDITIONS_BY_KIND = new Map<string, ReadonlySet<string>>([
+  [
+    "import",
+    new Set(["node", "node-addons", "module-sync", "import", "default"]),
+  ],
+  [
+    "require",
+    new Set(["node", "node-addons", "module-sync", "require", "default"]),
+  ],
+  [
+    "compiler-dependent",
+    new Set([
+      "node",
+      "node-addons",
+      "module-sync",
+      "compiler-dependent",
+      "default",
+    ]),
+  ],
+]);
+
 const packageExportConditions = (
   moduleKind: ResolveArtifactPathInput["moduleKind"],
 ): ReadonlySet<string> =>
-  new Set([
-    "node",
-    "node-addons",
-    "module-sync",
-    ...(moduleKind === undefined ? [] : [moduleKind]),
-    "default",
-  ]);
+  moduleKind === undefined
+    ? EXPORT_CONDITIONS_DEFAULT
+    : (EXPORT_CONDITIONS_BY_KIND.get(moduleKind) ?? EXPORT_CONDITIONS_DEFAULT);
 
 const notFoundCandidate = (): Extract<
   CandidateResolution,
@@ -2243,7 +2277,7 @@ const notFoundCandidate = (): Extract<
 
 const exactPackageTargetNotFound = (
   path: string,
-  targetKind: "exports" | "imports" | "ESM subpath" | "CommonJS subpath",
+  targetKind: "exports" | "imports" | "ESM subpath",
 ): CandidateResolution => ({
   resolvedPath: null,
   status: "not-found",
@@ -2283,3 +2317,14 @@ const unresolvedCandidate = (
   status: UnresolvedArtifactPathStatus,
   limitations: readonly string[],
 ): CandidateResolution => ({ resolvedPath: null, status, limitations });
+
+const unresolvedFileCandidate = (
+  status: "not-found" | "unavailable",
+  candidatePath: string,
+  limitations: readonly string[],
+): CandidateResolution => ({
+  resolvedPath: null,
+  status,
+  candidatePath,
+  limitations,
+});

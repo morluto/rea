@@ -1,16 +1,23 @@
 import { ProviderProcessSupervisor } from "../../src/process/ProviderProcess.js";
 import { systemUpdateHost } from "../../src/application/UpdateRuntime.js";
-import {
-  UpdateCommandRunner,
-  UPDATE_COMMAND_OUTPUT_BYTES,
-} from "../../src/application/UpdateCommandRunner.js";
-import { spawn, type ChildProcess } from "node:child_process";
+import { UpdateCommandRunner } from "../../src/application/UpdateCommandRunner.js";
+import type { ChildProcess, spawn } from "node:child_process";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { Writable } from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 
+const UPDATE_COMMAND_OUTPUT_BYTES = 4 * 1024 * 1024;
 const execution = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("cross-spawn", () => ({ default: execution.spawn }));
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:child_process")>()),
+  spawn: execution.spawn,
+}));
+const { spawn: spawnFixture } =
+  await vi.importActual<typeof import("node:child_process")>(
+    "node:child_process",
+  );
 let child: ChildProcess | undefined;
 beforeEach(() => {
   execution.spawn.mockReset();
@@ -22,7 +29,7 @@ beforeEach(() => {
     ) => {
       if (executable !== process.execPath)
         throw new Error("Only owned Node fixtures may execute");
-      child = spawn(executable, [...args], options);
+      child = spawnFixture(executable, [...args], options);
       return child;
     },
   );
@@ -55,7 +62,9 @@ it.each(["stdout", "stderr"])(
     );
     expect(result).toMatchObject({
       ok: false,
-      error: expect.stringContaining("complete-output retention budget"),
+      error: {
+        detail: expect.stringContaining("complete-output retention budget"),
+      },
     });
     expect(child?.exitCode).toBe(0);
   },
@@ -83,7 +92,7 @@ it("refuses malformed UTF-8 instead of interpreting replacement text", async () 
     ),
   ).toMatchObject({
     ok: false,
-    error: expect.stringContaining("invalid UTF-8"),
+    error: { detail: expect.stringContaining("invalid UTF-8") },
   });
 });
 
@@ -104,7 +113,10 @@ it("waits for physical close after an early process error", async () => {
   expect(settled).toBe(false);
   expect(await pending).toEqual({
     ok: false,
-    error: expect.stringContaining("controlled process error"),
+    error: {
+      kind: "execution",
+      detail: expect.stringContaining("controlled process error"),
+    },
   });
   expect(child?.exitCode).toBe(0);
 });
@@ -145,7 +157,7 @@ it("joins the final human progress write before reporting success", async () => 
   acknowledge(new Error("final progress refused"));
   expect(await pending).toMatchObject({
     ok: false,
-    error: expect.stringContaining("final progress refused"),
+    error: { detail: expect.stringContaining("final progress refused") },
   });
   expect(destination.writableEnded).toBe(false);
   await nextTurn();
@@ -169,10 +181,12 @@ const nextChildReady = (script?: string): Promise<void> =>
         args: readonly string[],
         options: Parameters<typeof spawn>[2],
       ) => {
-        child = spawn(
+        child = spawnFixture(
           script === undefined ? executable : process.execPath,
           script === undefined ? [...args] : ["-e", script],
-          options,
+          script === undefined
+            ? options
+            : { ...options, windowsVerbatimArguments: false },
         );
         child.stdout!.once("data", () => resolve());
         return child;
@@ -186,11 +200,19 @@ it("stops and joins metadata discovery when the update host closes", async () =>
   const ready = nextChildReady(hangingProbe);
   const host = systemUpdateHost(process.cwd(), process.cwd(), process.env);
   const probing = host.installation();
-  await ready;
-  expect(child?.exitCode).toBeNull();
-  expect(await host.close?.()).toBeUndefined();
-  await probing;
-  expect(child?.signalCode).not.toBeNull();
+  try {
+    await awaitAcknowledgement(ready, probing, "update probe readiness");
+    expect(child?.exitCode).toBeNull();
+    expect(host.close).toBeTypeOf("function");
+    if (host.close === undefined) throw new Error("Missing update host close");
+    expect(await host.close()).toBeUndefined();
+    // Close must join the probe itself, not rely on the later probe deadline.
+    expect(child?.signalCode).not.toBeNull();
+    await probing;
+  } finally {
+    await host.close?.();
+    await probing;
+  }
 });
 
 it("bounds a stalled metadata probe and keeps the runner usable", async () => {
@@ -198,13 +220,13 @@ it("bounds a stalled metadata probe and keeps the runner usable", async () => {
   updateCommands = new UpdateCommandRunner(2000);
   const ready = nextChildReady();
   const pending = updateCommands.runProbe(command(hangingProbe), process.env);
-  await ready;
+  await awaitAcknowledgement(ready, pending, "update probe readiness");
   const result = await pending;
   expect(result).toMatchObject({
     ok: false,
-    error: expect.stringContaining("timed out"),
+    error: { detail: expect.stringContaining("timed out") },
   });
-  if (!result.ok) expect(result.error).toContain("probe-ready");
+  if (!result.ok) expect(result.error.detail).toContain("probe-ready");
   expect(child?.signalCode).not.toBeNull();
   expect(
     await updateCommands.runProbe(
@@ -227,7 +249,7 @@ it("does not launch probes after close, including a queued launch", async () => 
 it("retains incomplete probe cleanup until a later close succeeds", async () => {
   const ready = nextChildReady();
   const pending = updateCommands.runProbe(command(hangingProbe), process.env);
-  await ready;
+  await awaitAcknowledgement(ready, pending, "update probe readiness");
   const stop = vi
     .spyOn(ProviderProcessSupervisor.prototype, "stop")
     .mockResolvedValue({
@@ -240,7 +262,7 @@ it("retains incomplete probe cleanup until a later close succeeds", async () => 
     );
     expect(await pending).toMatchObject({
       ok: false,
-      error: expect.stringContaining("Cleanup incomplete"),
+      error: { detail: expect.stringContaining("Cleanup incomplete") },
     });
     expect(child?.signalCode).toBeNull();
   } finally {
@@ -261,20 +283,25 @@ it("joins an install past the metadata deadline without cancelling it", async ()
     process.env,
     "structured",
   );
-  await ready;
+  await awaitAcknowledgement(ready, pending, "update install readiness");
   await updateCommands.close();
   expect(await pending).toEqual({ ok: true, value: "" });
   expect(child?.exitCode).toBe(0);
 });
 
 it("preserves cancellation during final progress acknowledgement", async () => {
-  let acknowledge!: () => void;
+  let acknowledge: (() => void) | undefined;
+  let releasing = false;
   let writing!: () => void;
   const started = new Promise<void>((resolve) => {
     writing = resolve;
   });
   const destination = new Writable({
     write(_chunk, _encoding, callback) {
+      if (releasing) {
+        callback();
+        return;
+      }
       acknowledge = callback;
       writing();
     },
@@ -287,12 +314,80 @@ it("preserves cancellation during final progress acknowledgement", async () => {
     process.env,
     "human",
   );
-  await started;
-  const closing = updateCommands.close();
-  acknowledge();
-  expect(await pending).toMatchObject({
-    ok: false,
-    error: expect.stringContaining("cancelled"),
+  try {
+    await awaitAcknowledgement(started, pending, "update progress write");
+    const closing = updateCommands.close();
+    acknowledge?.();
+    acknowledge = undefined;
+    expect(await pending).toMatchObject({
+      ok: false,
+      error: { detail: expect.stringContaining("cancelled") },
+    });
+    await closing;
+  } finally {
+    releasing = true;
+    acknowledge?.();
+    try {
+      await updateCommands.close();
+    } finally {
+      await pending;
+    }
+  }
+});
+
+it("drains a real child after a progress writer closes before acknowledging its write", async () => {
+  let acknowledge: (() => void) | undefined;
+  let enter!: () => void;
+  const writing = new Promise<void>((resolve) => {
+    enter = resolve;
   });
-  await closing;
+  const destination = new Writable({
+    highWaterMark: 1024,
+    write(_chunk, _encoding, callback) {
+      acknowledge = callback;
+      enter();
+    },
+  });
+  vi.spyOn(process, "stderr", "get").mockReturnValue(
+    destination as typeof process.stderr,
+  );
+  let settled = false;
+  const pending = updateCommands
+    .runProbe(
+      command(
+        "process.stdout.write('x'.repeat(1024*1024));process.stderr.write('finished')",
+      ),
+      process.env,
+      "human",
+    )
+    .then((result) => {
+      settled = true;
+      return result;
+    });
+  try {
+    await awaitAcknowledgement(writing, pending, "update progress write");
+    const closed = new Promise<void>((resolve) =>
+      destination.once("close", resolve),
+    );
+    destination.destroy();
+    await closed;
+    await expect.poll(() => settled).toBe(true);
+    expect(await pending).toMatchObject({
+      ok: false,
+      error: { detail: expect.stringContaining("progress destination closed") },
+    });
+    expect(child?.exitCode).toBe(0);
+    expect(destination.listenerCount("error")).toBe(1);
+  } finally {
+    destination.destroy();
+    acknowledge?.();
+    try {
+      await updateCommands.close();
+    } finally {
+      await pending;
+    }
+  }
+  await nextTurn();
+  expect(destination.listenerCount("error")).toBe(0);
+  expect(destination.listenerCount("close")).toBe(0);
 });

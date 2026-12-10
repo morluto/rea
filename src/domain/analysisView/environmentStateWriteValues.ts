@@ -82,21 +82,14 @@ export const readClock = (
   if (typeof value === "string") return readIsoClock(value);
   if (typeof value !== "number" || !Number.isSafeInteger(value))
     return undefined;
-  if (value >= 1e9 && value < 1e10)
-    return {
-      ms: value * 1000,
-      subMillisecond: 0,
-      format: { kind: "epoch", unit: "s" },
-      fixedWidth: true,
-    };
-  if (value >= 1e12 && value < 1e13)
-    return {
-      ms: value,
-      subMillisecond: 0,
-      format: { kind: "epoch", unit: "ms" },
-      fixedWidth: true,
-    };
-  return undefined;
+  const seconds = value >= 1e9 && value < 1e10;
+  if (!seconds && (value < 1e12 || value >= 1e13)) return undefined;
+  return {
+    ms: seconds ? value * 1000 : value,
+    subMillisecond: 0,
+    format: { kind: "epoch", unit: seconds ? "s" : "ms" },
+    fixedWidth: true,
+  };
 };
 
 const pad = (value: number, width: number): string =>
@@ -114,18 +107,20 @@ const isoText = (
   return `${pad(year, 4)}-${pad(at.getUTCMonth() + 1, 2)}-${pad(at.getUTCDate(), 2)}${separator}${pad(at.getUTCHours(), 2)}:${pad(at.getUTCMinutes(), 2)}:${pad(at.getUTCSeconds(), 2)}${digits === "" ? "" : `.${digits}`}${zone}`;
 };
 
-/** An instant in a recorded format; undefined outside its four-digit ISO year range. Fraction digits past milliseconds are zeros. */
+/** An instant in a recorded format; undefined outside its four-digit ISO year range. Fraction digits past milliseconds are `subMillisecond`'s, else zeros. */
 export const formatClock = (
   ms: number,
   format: ClockFormat,
+  subMillisecond = 0,
 ): JsonValue | undefined => {
   if (format.kind === "epoch")
     return format.unit === "s" ? Math.floor(ms / 1000) : ms;
   const at = new Date(ms + zoneMinutesForFormat(format.zone) * MINUTE_MS);
-  const digits = `${pad(at.getUTCMilliseconds(), 3)}${"0".repeat(9)}`.slice(
-    0,
-    format.fraction,
-  );
+  const digits =
+    `${pad(at.getUTCMilliseconds(), 3)}${pad(subMillisecond, 6)}`.slice(
+      0,
+      format.fraction,
+    );
   return isoText(
     at,
     format.separator,
@@ -146,26 +141,16 @@ export const respellClock = (
   const clock = readClock(value);
   if (clock === undefined) return value;
   if (format.kind === "epoch") return formatClock(clock.ms, format) ?? value;
-  const millis = ((clock.ms % 1000) + 1000) % 1000;
   // An epoch value's fraction is its milliseconds, without trailing zeros.
-  const digits =
-    clock.format.kind === "epoch"
-      ? pad(millis, 3).replace(/0+$/u, "")
-      : `${pad(millis, 3)}${pad(clock.subMillisecond, 6)}`.slice(
-          0,
-          clock.format.fraction,
-        );
-  const at = new Date(
-    clock.ms - millis + zoneMinutesForFormat(format.zone) * MINUTE_MS,
-  );
+  const sourceFraction =
+    clock.format.kind === "iso"
+      ? clock.format.fraction
+      : pad(clock.ms % 1000, 3).replace(/0+$/u, "").length;
   return (
-    isoText(
-      at,
-      format.separator,
-      format.trimmed === true
-        ? digits.replace(/0+$/u, "")
-        : digits.padEnd(format.fraction, "0"),
-      format.zone,
+    formatClock(
+      clock.ms,
+      { ...format, fraction: Math.max(format.fraction, sourceFraction) },
+      clock.subMillisecond,
     ) ?? value
   );
 };
@@ -248,6 +233,13 @@ export const nextSequence = (
   taken: number | undefined,
 ): number =>
   taken === undefined ? (held ?? 1) : Math.max(held ?? taken + 1, taken + 1);
+
+/** The next held integer of a sequence that never goes below its `start`. */
+export const startedSequence = (
+  held: number | undefined,
+  start: number | undefined,
+): number | undefined =>
+  start === undefined ? held : Math.max(held ?? start, start);
 
 /** An integer spelled as the recorded value spells integers: a number, or a string of digits. */
 export const spelledLike = (exemplar: JsonValue, value: number): JsonValue =>
@@ -381,32 +373,36 @@ export const replaceDelimited = (
   return result + text.slice(from);
 };
 
-/** Whether any string inside a value holds `token` delimited. */
-export const containsDelimited = (value: JsonValue, token: string): boolean => {
-  const pending: JsonValue[] = [value];
+/** Whether any scalar in a JSON value passes the test. */
+export const someJsonScalar = (
+  value: JsonValue | undefined,
+  test: (scalar: string | number | boolean | null) => boolean,
+): boolean => {
+  const pending: JsonValue[] = value === undefined ? [] : [value];
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    if (typeof next === "string") {
-      if (delimitedOffsets(next, token).length > 0) return true;
-    } else if (typeof next === "object" && next !== null)
-      // One at a time: spreading a wide array into push overflows the call stack.
+    if (typeof next === "object" && next !== null) {
+      // Push each child separately so wide arrays do not exceed the argument limit.
       for (const child of Array.isArray(next) ? next : Object.values(next))
         pending.push(child);
+    } else if (test(next)) return true;
   }
   return false;
 };
 
+/** Whether any string inside a value holds `token` delimited. */
+export const containsDelimited = (value: JsonValue, token: string): boolean =>
+  someJsonScalar(
+    value,
+    (scalar) =>
+      typeof scalar === "string" && delimitedOffsets(scalar, token).length > 0,
+  );
+
 /** Whether any number inside a value spells `digits`. */
-export const containsNumber = (value: JsonValue, digits: string): boolean => {
-  const pending: JsonValue[] = [value];
-  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    if (typeof next === "number") {
-      if (String(next) === digits) return true;
-    } else if (typeof next === "object" && next !== null)
-      for (const child of Array.isArray(next) ? next : Object.values(next))
-        pending.push(child);
-  }
-  return false;
-};
+export const containsNumber = (value: JsonValue, digits: string): boolean =>
+  someJsonScalar(
+    value,
+    (scalar) => typeof scalar === "number" && String(scalar) === digits,
+  );
 
 /** SHA-256 bytes of a seed, extended by counter blocks to the requested length. */
 const seededBytes = (seed: string, length: number): Uint8Array => {

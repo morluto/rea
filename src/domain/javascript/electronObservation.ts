@@ -6,7 +6,7 @@ import { browserCompletenessSchema } from "../browserCompleteness.js";
 import { browserEndpointSchema } from "../browserObservation.js";
 import { browserVersionSchema } from "../browserObservationSchemas.js";
 import {
-  cdpDomNodeSchema,
+  cdpDomSnapshotSchema,
   cdpScriptSourceSchema,
   cdpScriptMetadataSchema,
 } from "../cdpObservationSchemas.js";
@@ -31,16 +31,10 @@ const inspectElectronPageFacts = {
   observation_ms: z.int().min(0).default(100),
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
 } as const;
-export const inspectElectronPageInputSchema = z.union([
-  z.strictObject({
-    ...inspectElectronPageFacts,
-    include_script_sources: z.literal(false).default(false),
-  }),
-  z.strictObject({
-    ...inspectElectronPageFacts,
-    include_script_sources: z.literal(true),
-  }),
-]);
+export const inspectElectronPageInputSchema = z.strictObject({
+  ...inspectElectronPageFacts,
+  include_script_sources: z.boolean().default(false),
+});
 export type InspectElectronPageInput = z.infer<
   typeof inspectElectronPageInputSchema
 >;
@@ -96,10 +90,7 @@ export const electronPageInspectionSchema = z.object({
       file_path: z.string(),
     }),
   ),
-  dom: z.object({
-    total_nodes: z.int().min(0),
-    nodes: z.array(cdpDomNodeSchema),
-  }),
+  dom: cdpDomSnapshotSchema,
   scripts: z.object({
     total: z.int().min(0),
     items: z.array(

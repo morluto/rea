@@ -10,6 +10,14 @@ import {
   equalJsonText,
 } from "./jsonSerialization.js";
 
+const expectComparisonError = (
+  left: unknown,
+  right: unknown,
+  reason: string,
+) => {
+  expect(() => equalJsonText(left, right)).toThrow(reason);
+};
+
 /** Compact and pretty streamed JSON must equal native JSON. */
 const expectNativeJson = (value: unknown): void => {
   const text = JSON.stringify(value);
@@ -33,6 +41,15 @@ describe("streamed JSON representation", () => {
     JSON.parse('{"__proto__":{"value":1},"constructor":2,"10":3,"2":4}'),
   ])("matches native JSON for ordinary values: %j", expectNativeJson);
 
+  it("measures exact UTF-8 bytes at the budget and stops after exceeding it", () => {
+    const value = ["雪", "x".repeat(20_000)];
+    const exact = Buffer.byteLength(JSON.stringify(value), "utf8");
+    expect(jsonByteLength(value, exact)).toBe(exact);
+    const bounded = jsonByteLength(value, 2);
+    expect(bounded).toBeGreaterThan(2);
+    expect(bounded).toBeLessThan(exact);
+  });
+
   it("preserves surrogate pairs across string and buffer boundaries", () => {
     const value = { text: `${"x".repeat(8190)}😀${'中文\n"'.repeat(20000)}` };
     expectNativeJson(value);
@@ -43,8 +60,14 @@ describe("streamed JSON representation", () => {
     expect(JSON.parse(parts.join(""))).toEqual(value);
   });
 
+  it("preserves escaped UTF-16 code units in saved keys and values", () => {
+    expect([...canonicalJsonParts({ "\ud800": "\udc00" })].join("")).toBe(
+      '{"\\ud800":"\\udc00"}',
+    );
+  });
+
   it("matches existing canonical bytes for numeric keys, Unicode, and shared values", () => {
-    const shared = { z: -0, a: [1e-7, 1e30, "雪😀\ud800"] };
+    const shared = { z: -0, a: [1e-7, 1e30, "雪😀"] };
     const ownKeys: unknown = JSON.parse(
       '{"__proto__":1,"constructor":2,"10":3,"2":4}',
     );
@@ -85,6 +108,20 @@ describe("iterative JSON encoding", () => {
     expect(() => [...jsonParts({ value: new Date(0) })]).toThrow(
       "ordinary JSON objects",
     );
+  });
+
+  it("emits deep pretty JSON indentation in bounded parts", () => {
+    const depth = 10_000;
+    let value: unknown = 0;
+    for (let index = 0; index < depth; index += 1) value = [value];
+    let characters = 0;
+    let largestPart = 0;
+    for (const part of jsonParts(value, true)) {
+      characters += part.length;
+      largestPart = Math.max(largestPart, part.length);
+    }
+    expect(characters).toBe(2 * depth * depth + 4 * depth + 1);
+    expect(largestPart).toBeLessThanOrEqual(16 * 1024);
   });
 
   it("yields bounded parts before reading later members", () => {
@@ -134,5 +171,71 @@ describe("JSON text equality without whole-document strings", () => {
     expect(equalJsonText(left, right)).toBe(
       JSON.stringify(left) === JSON.stringify(right),
     );
+  });
+
+  it("matches native JSON equality and rejection semantics across identical references and invalid values", async () => {
+    const { freezeJsonSnapshot } = await import("./immutableJson.js");
+    const frozen = freezeJsonSnapshot({
+      nested: [1, { label: "ok", flags: [true, false, null] }],
+    });
+    const clone = structuredClone(frozen);
+    expect(equalJsonText(frozen, frozen)).toBe(true);
+    expect(equalJsonText(frozen, clone)).toBe(true);
+    expect(equalJsonText({ x: 1, y: {} }, { x: 1, y: [] })).toBe(false);
+    expect(equalJsonText([1], [1, 2])).toBe(false);
+    expectComparisonError([1, undefined], [1, 2], "ordinary JSON values");
+    expectComparisonError(
+      { v: Number.NaN },
+      { v: Number.NaN },
+      "ordinary JSON values",
+    );
+    expectComparisonError("x", new Date(0), "ordinary JSON objects");
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expectComparisonError(circular, circular, "circular reference");
+  });
+
+  it("rejects non-JSON values and cycles across unequal keys, extra elements, and type mismatches", async () => {
+    const { freezeJsonSnapshot } = await import("./immutableJson.js");
+    const frozen = freezeJsonSnapshot({ nested: [1, "ok"] });
+    expect(equalJsonText([1, frozen], [2, frozen])).toBe(false);
+    expect(equalJsonText({ a: 1, omitted: undefined }, { b: 1 })).toBe(false);
+
+    // Invalid values behind unequal object keys or value mismatches
+    expectComparisonError({ a: Number.NaN }, { b: 1 }, "ordinary JSON values");
+    expectComparisonError(
+      { a: 1 },
+      { b: new Date(0) },
+      "ordinary JSON objects",
+    );
+    expectComparisonError(
+      { a: 1, b: Number.POSITIVE_INFINITY },
+      { a: 2, b: 1 },
+      "ordinary JSON values",
+    );
+    expectComparisonError({ a: 1n }, { b: 1 }, "ordinary JSON values");
+    expectComparisonError(
+      { a: 1, b: { nested: [1, undefined] } },
+      { a: 2, b: 3 },
+      "ordinary JSON values",
+    );
+
+    // Invalid extra elements in arrays or objects
+    expectComparisonError([], [new Date(0)], "ordinary JSON objects");
+    expectComparisonError([], [1, undefined], "ordinary JSON values");
+    expectComparisonError([1, Number.NaN], [1], "ordinary JSON values");
+    expectComparisonError([1, () => 1], [1], "ordinary JSON values");
+    expectComparisonError([1, Symbol("s")], [1], "ordinary JSON values");
+    expectComparisonError({}, { a: new Date(0) }, "ordinary JSON objects");
+
+    // Mismatched scalar / container types and cycles behind mismatches
+    expectComparisonError("x", Number.NaN, "ordinary JSON values");
+    expectComparisonError("x", { a: Number.NaN }, "ordinary JSON values");
+    expectComparisonError(1, [new Date(0)], "ordinary JSON objects");
+    expectComparisonError([new Date(0)], {}, "ordinary JSON objects");
+    expectComparisonError([], { a: Number.NaN }, "ordinary JSON values");
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expectComparisonError({ a: circular }, { b: 1 }, "circular reference");
   });
 });

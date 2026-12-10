@@ -1,3 +1,8 @@
+import {
+  coverageStatusSchema,
+  knownCoverageStatusSchema,
+} from "../coverage.js";
+import { CoverageAccumulator, knownCoverage } from "../coverageAccumulator.js";
 import { javascriptSourceRangeSchema } from "./javascriptSourceCoordinates.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { z } from "zod";
@@ -20,7 +25,7 @@ import {
   type NextAppSourceContext,
 } from "./javascriptRoutePaths.js";
 
-const sourceStatus = z.enum(["complete", "partial", "unavailable", "unknown"]);
+const sourceStatus = z.enum([...coverageStatusSchema.options, "unavailable"]);
 const confidence = javaScriptRouteCandidateSchema.shape.confidence;
 const sourceShape = {
   id: z.string().regex(/^jss:[a-f0-9]{32}$/u),
@@ -57,7 +62,7 @@ export const javaScriptRouteOccurrenceSchema = z.strictObject({
 });
 export const javaScriptInventoryRouteSchema = z.strictObject({
   id: z.string().regex(/^jsr:[a-f0-9]{32}$/u),
-  path: z.string().startsWith("/"),
+  path: z.string().regex(/^\//u),
   classification: z.enum(["page", "system", "unknown"]),
   classification_basis: z.enum([
     "next-app-page",
@@ -102,8 +107,8 @@ const inventoryShape = z.strictObject({
   unknowns: z.array(javaScriptRouteGapSchema),
   coverage: z.strictObject({
     scope: z.literal("provided-code-sources"),
-    source_parsing: z.enum(["complete", "partial", "unknown"]),
-    candidate_enumeration: z.enum(["complete", "partial"]),
+    source_parsing: coverageStatusSchema,
+    candidate_enumeration: knownCoverageStatusSchema,
     application_routes: z.literal("unknown"),
   }),
   statistics: z.strictObject({
@@ -118,15 +123,12 @@ const inventoryShape = z.strictObject({
 });
 export const javaScriptRouteInventorySchema = inventoryShape.superRefine(
   (value, context) => {
+    const fieldIssue = (field: keyof typeof value, message: string) => {
+      context.addIssue({ code: "custom", path: [field], message });
+    };
     const sources = new Set<string>(),
-      routes = new Map<
-        string,
-        z.infer<typeof javaScriptInventoryRouteSchema>
-      >(),
-      occurrences = new Map<
-        string,
-        z.infer<typeof javaScriptRouteOccurrenceSchema>
-      >();
+      routes = new Map<string, JavaScriptInventoryRoute>(),
+      occurrences = new Map<string, JavaScriptRouteOccurrence>();
     for (const source of value.sources) {
       if (
         sources.has(source.id) ||
@@ -142,21 +144,18 @@ export const javaScriptRouteInventorySchema = inventoryShape.superRefine(
               : [source.next_app_context]),
           ])
       )
-        context.addIssue({
-          code: "custom",
-          path: ["sources"],
-          message:
-            "Route source identity must be unique and bind source/content/applicability fields",
-        });
+        fieldIssue(
+          "sources",
+          "Route source identity must be unique and bind source/content/applicability fields",
+        );
       sources.add(source.id);
     }
     for (const route of value.routes) {
       if (routes.has(route.id) || route.id !== routeId(route.path))
-        context.addIssue({
-          code: "custom",
-          path: ["routes"],
-          message: "Route identity must uniquely bind its exact pattern",
-        });
+        fieldIssue(
+          "routes",
+          "Route identity must uniquely bind its exact pattern",
+        );
       routes.set(route.id, route);
     }
     const byRoute = new Map<string, typeof value.occurrences>();
@@ -175,12 +174,10 @@ export const javaScriptRouteInventorySchema = inventoryShape.superRefine(
             occurrence.segments,
           ])
       )
-        context.addIssue({
-          code: "custom",
-          path: ["occurrences"],
-          message:
-            "Route occurrences require unique identities and retained source/route owners",
-        });
+        fieldIssue(
+          "occurrences",
+          "Route occurrences require unique identities and retained source/route owners",
+        );
       occurrences.set(occurrence.id, occurrence);
       let rows = byRoute.get(occurrence.route_id);
       if (rows === undefined) {
@@ -207,23 +204,17 @@ export const javaScriptRouteInventorySchema = inventoryShape.superRefine(
         route.classification_basis !==
           classify(route.path, route.mechanisms).classification_basis
       )
-        context.addIssue({
-          code: "custom",
-          path: ["routes"],
-          message:
-            "Route aggregates and primary provenance must match their occurrences",
-        });
+        fieldIssue(
+          "routes",
+          "Route aggregates and primary provenance must match their occurrences",
+        );
     }
     if (
       value.statistics.sources_retained !== value.sources.length ||
       value.statistics.route_patterns !== value.routes.length ||
       value.statistics.occurrences !== value.occurrences.length
     )
-      context.addIssue({
-        code: "custom",
-        path: ["statistics"],
-        message: "Route statistics must count retained facts",
-      });
+      fieldIssue("statistics", "Route statistics must count retained facts");
     const gaps = new Set<string>();
     for (const gap of value.unknowns) {
       if (
@@ -231,34 +222,28 @@ export const javaScriptRouteInventorySchema = inventoryShape.superRefine(
         gap.id !== routeGapId(gap) ||
         (gap.source_id !== null && !sources.has(gap.source_id))
       )
-        context.addIssue({
-          code: "custom",
-          path: ["unknowns"],
-          message:
-            "An attributed route gap requires a unique content-bound identity and retained source",
-        });
+        fieldIssue(
+          "unknowns",
+          "An attributed route gap requires a unique content-bound identity and retained source",
+        );
       if (
         (gap.kind === "capture-omission") !==
           (gap.capture_omission !== undefined) ||
         (gap.kind === "capture-omission" &&
           (gap.source_id !== null || gap.source_range !== null))
       )
-        context.addIssue({
-          code: "custom",
-          path: ["unknowns"],
-          message:
-            "Capture omissions keep capture-level counts and have no invented source or range.",
-        });
+        fieldIssue(
+          "unknowns",
+          "Capture omissions keep capture-level counts and have no invented source or range.",
+        );
       gaps.add(gap.id);
     }
     const { inventory_id, ...body } = value;
     if (inventory_id !== `jsri:${hash(["javascript-routes-v1", body])}`)
-      context.addIssue({
-        code: "custom",
-        path: ["inventory_id"],
-        message:
-          "Inventory identity must bind all retained facts and coverage.",
-      });
+      fieldIssue(
+        "inventory_id",
+        "Inventory identity must bind all retained facts and coverage.",
+      );
   },
 );
 export type JavaScriptRouteInventory = z.infer<
@@ -699,14 +684,20 @@ export function* buildJavaScriptRouteInventorySteps(
     capacity,
     coverage: {
       scope: "provided-code-sources",
-      source_parsing:
-        sources.length === 0
-          ? "unknown"
-          : sources.some((source) => source.status !== "complete") ||
-              capacity !== null
-            ? "partial"
-            : "complete",
-      candidate_enumeration: partial ? "partial" : "complete",
+      source_parsing: (() => {
+        const acc = new CoverageAccumulator();
+        if (sources.length === 0) return acc.finalize().status;
+        acc.recordComplete();
+        if (sources.some((source) => source.status !== "complete"))
+          acc.recordOmission("one or more sources did not parse completely");
+        if (capacity !== null)
+          acc.recordOmission("route inventory capacity reached");
+        return acc.finalize().status;
+      })(),
+      candidate_enumeration: knownCoverage(
+        !partial,
+        "route enumeration partial",
+      ),
       application_routes: "unknown",
     },
     statistics: {

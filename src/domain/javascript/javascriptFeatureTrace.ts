@@ -1,3 +1,5 @@
+import { appendToMapList } from "../appendToMapList.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
@@ -12,14 +14,19 @@ import type {
 } from "./javascriptApplicationGraphSchemas.js";
 import {
   applicationFeatureTraceResultSchema,
+  featureSeedMatchMode,
   type ApplicationFeatureSeed,
   type ApplicationFeatureTraceResult,
   type TraceApplicationFeatureInput,
 } from "./javascriptFeatureTraceSchemas.js";
 import {
-  findApplicationFeatureSeeds,
+  findApplicationFeatureSeedsInGraph,
+  normalizeFeatureSeedText,
   type ApplicationFeatureSeedMatch,
 } from "./javascriptFeatureSeed.js";
+import type { JavaScriptSemanticGraph } from "./javascriptSemanticGraph.js";
+import type { JavaScriptSemanticGraphNode } from "./javascriptSemanticGraphSchemas.js";
+import { semanticCallLiteralValues } from "./javascriptSemanticCallLiterals.js";
 import {
   traverseApplicationFeature,
   type ApplicationFeatureTraversal,
@@ -30,6 +37,8 @@ import { buildJavaScriptNativeHandoffs } from "./javascriptNativeHandoff.js";
 export interface ApplicationFeatureTraceProjectionInput {
   readonly sourceEvidenceId: string;
   readonly graph: JavaScriptApplicationGraph;
+  readonly semanticGraph?: JavaScriptSemanticGraph | null;
+  readonly semanticPage?: { readonly offset: number; readonly limit: number };
   readonly nativeEvidence: readonly Evidence[];
   readonly seed: ApplicationFeatureSeed;
   readonly direction: TraceApplicationFeatureInput["direction"];
@@ -39,8 +48,8 @@ export interface ApplicationFeatureTraceProjectionInput {
 export const traceApplicationFeature = (
   input: ApplicationFeatureTraceProjectionInput,
 ): ApplicationFeatureTraceResult => {
-  const seedMatches = findApplicationFeatureSeeds(
-    input.graph.nodes,
+  const seedMatches = findApplicationFeatureSeedsInGraph(
+    input.graph,
     input.seed,
   );
   if (seedMatches.length === 0) return noMatchResult(input);
@@ -51,15 +60,19 @@ export const traceApplicationFeature = (
   );
   const graph = traceGraph(input, seedMatches, traversal);
   const paths = terminalPaths(traversal, seedMatches);
-  const nativeHandoffs = buildJavaScriptNativeHandoffs(
-    input.graph,
-    new Set(
-      traversal.nodes
-        .filter(({ kind }) => kind === "native-addon")
-        .map(({ node_id }) => node_id),
-    ),
-    input.nativeEvidence,
+  const nativeAddonIds = new Set(
+    traversal.nodes
+      .filter(({ kind }) => kind === "native-addon")
+      .map(({ node_id }) => node_id),
   );
+  const nativeHandoffs =
+    nativeAddonIds.size === 0
+      ? []
+      : buildJavaScriptNativeHandoffs(
+          input.graph,
+          nativeAddonIds,
+          input.nativeEvidence,
+        );
   const evidenceLinks = uniqueSorted([
     input.sourceEvidenceId,
     ...nativeHandoffs.flatMap(({ evidence_ids: ids }) => ids),
@@ -98,12 +111,14 @@ export const traceApplicationFeature = (
 const noMatchResult = (
   input: ApplicationFeatureTraceProjectionInput,
 ): ApplicationFeatureTraceResult => {
+  const discovery = discoverSemanticLabels(input);
   const semantic = {
     source_evidence_id: input.sourceEvidenceId,
     source_graph_id: input.graph.graph_id,
     seed: input.seed,
     direction: input.direction,
     seed_matches: [],
+    ...(discovery === undefined ? {} : { semantic_discovery: discovery }),
     graph: null,
     paths: [],
     native_handoffs: [],
@@ -113,10 +128,7 @@ const noMatchResult = (
       traced_edges: 0,
       terminal_paths: 0,
       native_handoffs: 0,
-      observed_facts: 0,
-      inferred_facts: 0,
-      unknown_facts: 0,
-      unavailable_facts: 0,
+      ...factSummary([], []),
     },
     coverage: {
       status: "no-match" as const,
@@ -125,7 +137,12 @@ const noMatchResult = (
     },
     evidence_links: [input.sourceEvidenceId],
     limitations: uniqueSorted([
-      "No graph entity matched the literal seed; this is not evidence that the feature is absent.",
+      "No application graph entity matched the literal seed; this is not evidence that the feature is absent.",
+      ...(discovery === undefined
+        ? []
+        : [
+            "Semantic discovery matches retained node labels and direct string call arguments; matches are starting points, not application-graph feature traces. Use trace_javascript_semantics with a returned trace_seed and the same application Evidence.",
+          ]),
       ...sourceCoverageLimitations(input.graph),
     ]),
   };
@@ -133,6 +150,164 @@ const noMatchResult = (
     ...semantic,
     trace_id: `jatr_${digestCanonicalValue(semantic, "Feature trace")}`,
   });
+};
+
+type SemanticDiscoveryMatch = NonNullable<
+  ApplicationFeatureTraceResult["semantic_discovery"]
+>["matches"][number];
+
+interface IndexedSemanticNodeLabels {
+  readonly match: SemanticDiscoveryMatch;
+  readonly rawTexts: readonly string[];
+}
+
+interface SemanticLabelCaseCache {
+  readonly normalizedEntries: readonly {
+    readonly match: SemanticDiscoveryMatch;
+    readonly texts: readonly string[];
+  }[];
+  readonly byExact: ReadonlyMap<string, readonly SemanticDiscoveryMatch[]>;
+}
+
+interface SemanticLabelIndex {
+  readonly entries: readonly IndexedSemanticNodeLabels[];
+  sensitive?: SemanticLabelCaseCache;
+  insensitive?: SemanticLabelCaseCache;
+}
+
+const extractNodeLabelTexts = (node: JavaScriptSemanticGraphNode): string[] => {
+  const texts: string[] = [];
+  if (node.label !== null) texts.push(node.label);
+  for (const literal of semanticCallLiteralValues(node))
+    if (typeof literal === "string") texts.push(literal);
+  return texts;
+};
+
+const getSemanticLabelIndex = cachedImmutableJsonIndex(
+  (graph: JavaScriptSemanticGraph): SemanticLabelIndex => {
+    const entries: IndexedSemanticNodeLabels[] = [];
+    for (const node of graph.nodes) {
+      const rawTexts = extractNodeLabelTexts(node);
+      if (rawTexts.length === 0) continue;
+      entries.push({
+        match: {
+          node_id: node.node_id,
+          kind: node.kind,
+          trace_seed: { kind: "semantic-node", node_id: node.node_id },
+        },
+        rawTexts,
+      });
+    }
+    return { entries };
+  },
+);
+
+const getSemanticLabelCaseCache = (
+  index: SemanticLabelIndex,
+  caseSensitive: boolean,
+): SemanticLabelCaseCache => {
+  const slot = caseSensitive ? "sensitive" : "insensitive";
+  const existing = index[slot];
+  if (existing !== undefined) return existing;
+  const normalizedEntries: SemanticLabelCaseCache["normalizedEntries"][number][] =
+    [];
+  const byExact = new Map<string, SemanticDiscoveryMatch[]>();
+  for (const entry of index.entries) {
+    const texts: string[] = [];
+    const seenTexts = new Set<string>();
+    for (const raw of entry.rawTexts) {
+      const normalized = normalizeFeatureSeedText(raw, caseSensitive);
+      texts.push(normalized);
+      if (!seenTexts.has(normalized)) {
+        seenTexts.add(normalized);
+        appendToMapList(byExact, normalized, entry.match);
+      }
+    }
+    normalizedEntries.push({ match: entry.match, texts });
+  }
+  const built: SemanticLabelCaseCache = { normalizedEntries, byExact };
+  index[slot] = built;
+  return built;
+};
+
+const semanticDiscoveryPage = (
+  graph: JavaScriptSemanticGraph,
+  offset: number,
+  limit: number,
+  total: number,
+  matches: SemanticDiscoveryMatch[],
+) => ({
+  source_graph_id: graph.graph_id,
+  source_coverage: graph.coverage.status,
+  total,
+  offset,
+  limit,
+  next_offset: offset + matches.length < total ? offset + matches.length : null,
+  matches,
+});
+
+/** Semantic discovery is independent of the application graph traversal. */
+const discoverSemanticLabels = (
+  input: ApplicationFeatureTraceProjectionInput,
+): ApplicationFeatureTraceResult["semantic_discovery"] => {
+  const graph = input.semanticGraph;
+  const seed = input.seed;
+  if (graph === undefined || graph === null || seed.kind !== "string")
+    return undefined;
+  const query = normalizeFeatureSeedText(seed.value, seed.case_sensitive);
+  const mode = featureSeedMatchMode(seed);
+  const { offset, limit } = input.semanticPage ?? { offset: 0, limit: 64 };
+  const indexed = getSemanticLabelIndex(graph);
+  if (indexed !== undefined) {
+    const cache = getSemanticLabelCaseCache(indexed, seed.case_sensitive);
+    if (mode === "exact") {
+      const all = cache.byExact.get(query) ?? [];
+      const matches = all.slice(offset, offset + limit);
+      return semanticDiscoveryPage(graph, offset, limit, all.length, matches);
+    }
+    const matches: SemanticDiscoveryMatch[] = [];
+    let total = 0;
+    for (const entry of cache.normalizedEntries) {
+      if (!entry.texts.some((value) => value.includes(query))) continue;
+      if (total >= offset && matches.length < limit) matches.push(entry.match);
+      total += 1;
+    }
+    return semanticDiscoveryPage(graph, offset, limit, total, matches);
+  }
+  const matches: SemanticDiscoveryMatch[] = [];
+  let total = 0;
+  for (const node of graph.nodes) {
+    if (!nodeMatchesSemanticLabel(node, query, mode, seed.case_sensitive))
+      continue;
+    if (total >= offset && matches.length < limit)
+      matches.push({
+        node_id: node.node_id,
+        kind: node.kind,
+        trace_seed: { kind: "semantic-node", node_id: node.node_id },
+      });
+    total += 1;
+  }
+  return semanticDiscoveryPage(graph, offset, limit, total, matches);
+};
+
+const nodeMatchesSemanticLabel = (
+  node: JavaScriptSemanticGraphNode,
+  query: string,
+  mode: "exact" | "contains",
+  caseSensitive: boolean,
+): boolean => {
+  if (node.label !== null) {
+    const normalized = normalizeFeatureSeedText(node.label, caseSensitive);
+    if (mode === "exact" ? normalized === query : normalized.includes(query))
+      return true;
+  }
+  for (const literal of semanticCallLiteralValues(node)) {
+    if (typeof literal !== "string") continue;
+    const normalized = normalizeFeatureSeedText(literal, caseSensitive);
+    if (mode === "exact" ? normalized === query : normalized.includes(query))
+      return true;
+  }
+  return false;
 };
 
 const traceGraph = (
@@ -219,9 +394,14 @@ const pathTo = (
 };
 
 const isTerminal = (node: ApplicationNode): boolean =>
-  ["endpoint", "storage", "native-addon", "native-export", "unknown"].includes(
-    node.kind,
-  ) ||
+  [
+    "endpoint",
+    "storage",
+    "url-scheme",
+    "native-addon",
+    "native-export",
+    "unknown",
+  ].includes(node.kind) ||
   (node.kind === "javascript-expression" &&
     node.observations.some((o) => o.properties.step_kind === "terminal"));
 
@@ -229,18 +409,17 @@ const factSummary = (
   nodes: readonly ApplicationNode[],
   edges: readonly ApplicationEdge[],
 ) => {
-  const states = [
-    ...nodes.flatMap(({ observations }) =>
-      observations.map(({ evidence }) => evidence.state),
-    ),
-    ...edges.map(({ evidence }) => evidence.state),
-  ];
-  return {
-    observed_facts: states.filter((state) => state === "observed").length,
-    inferred_facts: states.filter((state) => state === "inferred").length,
-    unknown_facts: states.filter((state) => state === "unknown").length,
-    unavailable_facts: states.filter((state) => state === "unavailable").length,
+  const summary = {
+    observed_facts: 0,
+    inferred_facts: 0,
+    unknown_facts: 0,
+    unavailable_facts: 0,
   };
+  for (const { observations } of nodes)
+    for (const { evidence } of observations)
+      summary[`${evidence.state}_facts`] += 1;
+  for (const { evidence } of edges) summary[`${evidence.state}_facts`] += 1;
+  return summary;
 };
 
 const traceCoverageStatus = (

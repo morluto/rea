@@ -27,7 +27,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     const control = await processes.run(
       process.execPath,
       [join(root, "entry.mjs"), "abc", " mode "],
-      { env: { REA_ENDPOINT: "endpoint" }, timeoutMs: 15_000 },
+      { env: { REA_ENDPOINT: "endpoint" } },
     );
     expect(control.exitCode, control.stderr).toBe(0);
     expect(JSON.parse(control.stdout)).toEqual([
@@ -53,6 +53,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       ["environment", "REA_ENDPOINT"],
       ["environment", "REA_MISSING"],
     ]);
+    expect(sources.length).toBeGreaterThan(0);
     expect(sources.every((node) => node.properties.value === null)).toBe(true);
     const endpoint = graph.nodes.find(
       (node) => node.kind === "binding" && node.label === "endpoint",

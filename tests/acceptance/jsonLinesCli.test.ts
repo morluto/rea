@@ -1,10 +1,9 @@
+import { writeDatabaseFixture } from "../fixtures/sqlite/writeDatabase.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 
 import { expect } from "vitest";
 
-import { JSON_LINES_SELECTION_REMEDIATION } from "../../src/cli/jsonLines.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { analysisViewJavaScriptEvidence } from "../fixtures/analysisView.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -126,14 +125,10 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-json-lines-sqlite-");
     const path = join(root, "config.sqlite");
-    const database = new DatabaseSync(path);
-    try {
-      database.exec(
-        "CREATE TABLE configInts(name TEXT PRIMARY KEY, value INTEGER); INSERT INTO configInts VALUES ('a', 1), ('b', 2);",
-      );
-    } finally {
-      database.close();
-    }
+    writeDatabaseFixture(
+      path,
+      "CREATE TABLE configInts(name TEXT PRIMARY KEY, value INTEGER); INSERT INTO configInts VALUES ('a', 1), ('b', 2);",
+    );
     const table = ["--table", "configInts", "--row-limit", "3"];
     const json = await cli.run({
       arguments: ["inspect-sqlite-database", path, ...table, "--json"],
@@ -174,7 +169,11 @@ cliTest(
           code: "invalid_request",
           category: "invalid_input",
           retryable: false,
-          remediation: { action: JSON_LINES_SELECTION_REMEDIATION },
+          remediation: {
+            action: expect.stringMatching(
+              /--format json.*record collection.*--filter-output/iu,
+            ),
+          },
           details: {
             operation: "inspect-sqlite-database",
             issues: [{ path: [option], reason: "invalid_value", observed }],
@@ -184,3 +183,54 @@ cliTest(
     }
   },
 );
+
+for (const full of [false, true]) {
+  cliTest(
+    `retains counted JSONL parser diagnostics (full: ${full})`,
+    async ({ cli }) => {
+      for (const extra of [[], ["--zzz-bogus"]]) {
+        const invalid = await cli.run({
+          arguments: [
+            "inspect-artifact",
+            "--format",
+            "jsonl",
+            "--token-count",
+            ...(full ? ["--full-output"] : []),
+            ...extra,
+          ],
+        });
+        expect(invalid.exitCode).toBe(1);
+        expect(invalid.stderr).toBe("");
+        const diagnostic =
+          extra.length === 0
+            ? {
+                code: "VALIDATION_ERROR",
+                fieldErrors: [
+                  expect.objectContaining({
+                    path: "path",
+                    missing: true,
+                    expected: "string",
+                  }),
+                ],
+              }
+            : {
+                code: "PARSE_ERROR",
+                message: "Unknown flag: --zzz-bogus",
+                retryable: false,
+              };
+        expect(JSON.parse(invalid.stdout)).toMatchObject({
+          $rea: "jsonl/v1",
+          type: "error",
+          ok: false,
+          result: full
+            ? {
+                ok: false,
+                error: diagnostic,
+                meta: { command: expect.any(String) },
+              }
+            : diagnostic,
+        });
+      }
+    },
+  );
+}

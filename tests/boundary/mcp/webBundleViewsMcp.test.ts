@@ -1,177 +1,74 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { browserUrlTargetIdentity } from "../../../src/domain/browserObservation.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
-import { createServer } from "../../../src/server/createServer.js";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
+import * as byteBoundedRows from "../../../src/domain/analysisView/byteBoundedViewRows.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import {
   webBundlePageViewResultSchema,
   webBundleSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisView.js";
-import type { WebBundleAnalysis } from "../../../src/domain/webBundleAnalysis.js";
+} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { sampleWebBundleAnalysis } from "../../fixtures/webBundleAnalysis.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 
-const sampleWebBundleAnalysis = (): WebBundleAnalysis => ({
-  capture: {
-    target_url: "https://example.test/app",
-    target_origin: "https://example.test",
-    scripts_observed: 3,
-    scripts_analyzed: 2,
-    source_artifacts: [],
-  },
-  observations: {
-    chunks: {
-      nodes: [
-        {
-          script_key: "app.js",
-          url: "https://example.test/app.js",
-          artifact_sha256: "a".repeat(64),
-          bytes: 1200,
-        },
-        {
-          script_key: "vendor.js",
-          url: "https://example.test/vendor.js",
-          artifact_sha256: "b".repeat(64),
-          bytes: 4500,
-        },
-      ],
-      edges: [],
-    },
-    routes: [],
-    endpoints: [
-      {
-        value: "/api/users",
-        mechanism: "call:fetch",
-        location: { script_key: "app.js", line: 10, column: 2 },
-      },
-      {
-        value: "/api/users",
-        mechanism: "call:fetch",
-        location: { script_key: "vendor.js", line: 42, column: 8 },
-      },
-      {
-        value: "/api/orders",
-        mechanism: "call:sendBeacon",
-        location: { script_key: "app.js", line: 85, column: 4 },
-      },
-    ],
-    webmcp_declarations: [],
-    source_maps: {
-      status: "not_requested",
-      requested: 0,
-      processed: 0,
-      items: [],
-    },
-  },
-  inferences: [
-    {
-      kind: "endpoint_candidate",
-      value: "/api/dynamic-user",
-      confidence: "low",
-      basis: [
-        {
-          script_key: "app.js",
-          artifact_sha256: "a".repeat(64),
-          line: 25,
-          column: 4,
-          detector: "call:client.get:unverified-network-receiver",
-        },
-      ],
-    },
-    {
-      kind: "vendor_fingerprint",
-      value: "React",
-      confidence: "high",
-      basis: [
-        {
-          script_key: "vendor.js",
-          artifact_sha256: "b".repeat(64),
-          line: 1,
-          column: 0,
-          detector: "vendor:react",
-        },
-      ],
-    },
-  ],
-  unknowns: [
-    {
-      dimension: "network",
-      reason: "Unverified client receiver",
-      affected_script_keys: ["app.js"],
-    },
-  ],
-  completeness: {
-    status: "partial",
-    parsed_scripts: 2,
-    parse_failures: 1,
-    visited_ast_nodes: 150,
-  },
-  limitations: ["Script evaluation was omitted"],
-});
+const schemaValidation = createMcpSchemaValidation();
+afterAll(() => schemaValidation.clear());
 
-const makeParent = () =>
+const makeParent = (result = sampleWebBundleAnalysis()) =>
   createEvidence(
-    undefined,
+    browserUrlTargetIdentity("https://example.test/app"),
     { id: "rea-browser", name: "REA Browser", version: "6.8.0" },
     {
       operation: "analyze_web_bundle",
       parameters: { target_url: "https://example.test/app" },
-      result: sampleWebBundleAnalysis(),
+      result,
     },
   );
 
 const connect = async () => {
-  const schemaValidation = createMcpSchemaValidation();
   const session = createTestBinarySession(() => {
     throw new Error("selected views must not start a deep provider");
   });
-  const server = createServer(
-    { kind: "session", session },
-    {
-      environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: "full" },
+  const { client } = await createApplicationMcpHarness({
+    session,
+    serverOptions: {
+      environment: { ...process.env },
     },
-  );
-  const client = new Client(
-    { name: "web-bundle-view-mcp", version: "1" },
-    { jsonSchemaValidator: schemaValidation },
-  );
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
+    clientIdentity: { name: "web-bundle-view-mcp", version: "1" },
+    schemaValidator: schemaValidation,
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  const schemas = await advertisedMcpToolSchemas(
+  const { toolDefinition } = await advertisedMcpToolSchemas(
     client,
     "inspect_analysis_view",
     schemaValidation.assertions,
   );
-  return { client, session, schemas };
+  const callView = (input: Record<string, unknown>) =>
+    client.callTool(
+      { name: toolDefinition.name, arguments: input },
+      { toolDefinition },
+    );
+  return { session, callView };
 };
 
 it("projects web bundle summary views over MCP using retained and inline sources", async () => {
-  const { client, session, schemas } = await connect();
+  const { session, callView } = await connect();
   const parent = makeParent();
   expect(session.recordEvidence(parent).ok).toBe(true);
 
-  const summaryCall = await client.callTool({
-    ...schemas.toolDefinition,
-    arguments: {
-      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-      view: { kind: "summary" },
-    },
+  const summaryCall = await callView({
+    source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+    view: { kind: "summary" },
   });
   expect(summaryCall.isError, JSON.stringify(summaryCall)).not.toBe(true);
-  expect(
-    schemas.ajv.validate(schemas.outputSchema, summaryCall.structuredContent),
-    JSON.stringify(schemas.ajv.errors),
-  ).toBe(true);
+  // A view names the page its parent observed.
+  expect(parseEvidence(summaryCall.structuredContent).subject).toEqual(
+    parent.subject,
+  );
+
   const summaryResult = webBundleSummaryViewResultSchema.parse(
     parseEvidence(summaryCall.structuredContent).normalized_result,
   );
@@ -183,21 +80,12 @@ it("projects web bundle summary views over MCP using retained and inline sources
     completeness: { status: "partial" },
   });
 
-  const collectionSummaryCall = await client.callTool({
-    ...schemas.toolDefinition,
-    arguments: {
-      source: { kind: "inline", evidence: parent },
-      view: { kind: "web-bundle", collection: "summary" },
-    },
+  const collectionSummaryCall = await callView({
+    source: { kind: "inline", evidence: parent },
+    view: { kind: "web-bundle", collection: "summary" },
   });
   expect(collectionSummaryCall.isError).not.toBe(true);
-  expect(
-    schemas.ajv.validate(
-      schemas.outputSchema,
-      collectionSummaryCall.structuredContent,
-    ),
-    JSON.stringify(schemas.ajv.errors),
-  ).toBe(true);
+
   const collectionSummaryResult = webBundlePageViewResultSchema.parse(
     parseEvidence(collectionSummaryCall.structuredContent).normalized_result,
   );
@@ -209,29 +97,23 @@ it("projects web bundle summary views over MCP using retained and inline sources
 });
 
 it("pages web bundle endpoints and inferences over MCP using evidence-file source", async () => {
-  const { client, schemas } = await connect();
+  const { callView } = await connect();
   const parent = makeParent();
   const tempDir = await createTestTempDirectory("rea-webbundle-mcp-");
   const evidenceFile = join(tempDir, "webbundle-evidence.json");
   await writeFile(evidenceFile, JSON.stringify(parent));
 
-  const page1Call = await client.callTool({
-    ...schemas.toolDefinition,
-    arguments: {
-      source: { kind: "evidence-file", path: evidenceFile },
-      view: {
-        kind: "web-bundle",
-        collection: "endpoints",
-        offset: 0,
-        limit: 2,
-      },
+  const page1Call = await callView({
+    source: { kind: "evidence-file", path: evidenceFile },
+    view: {
+      kind: "web-bundle",
+      collection: "endpoints",
+      offset: 0,
+      limit: 2,
     },
   });
   expect(page1Call.isError).not.toBe(true);
-  expect(
-    schemas.ajv.validate(schemas.outputSchema, page1Call.structuredContent),
-    JSON.stringify(schemas.ajv.errors),
-  ).toBe(true);
+
   const page1 = webBundlePageViewResultSchema.parse(
     parseEvidence(page1Call.structuredContent).normalized_result,
   );
@@ -253,23 +135,17 @@ it("pages web bundle endpoints and inferences over MCP using evidence-file sourc
   });
   expect(page1.completeness.status).toBe("partial");
 
-  const page2Call = await client.callTool({
-    ...schemas.toolDefinition,
-    arguments: {
-      source: { kind: "evidence-file", path: evidenceFile },
-      view: {
-        kind: "web-bundle",
-        collection: "endpoints",
-        offset: 2,
-        limit: 2,
-      },
+  const page2Call = await callView({
+    source: { kind: "evidence-file", path: evidenceFile },
+    view: {
+      kind: "web-bundle",
+      collection: "endpoints",
+      offset: 2,
+      limit: 2,
     },
   });
   expect(page2Call.isError).not.toBe(true);
-  expect(
-    schemas.ajv.validate(schemas.outputSchema, page2Call.structuredContent),
-    JSON.stringify(schemas.ajv.errors),
-  ).toBe(true);
+
   const page2 = webBundlePageViewResultSchema.parse(
     parseEvidence(page2Call.structuredContent).normalized_result,
   );
@@ -286,25 +162,16 @@ it("pages web bundle endpoints and inferences over MCP using evidence-file sourc
     exhausted: true,
   });
 
-  const candidatesCall = await client.callTool({
-    ...schemas.toolDefinition,
-    arguments: {
-      source: { kind: "evidence-file", path: evidenceFile },
-      view: {
-        kind: "web-bundle",
-        collection: "inferences",
-        kinds: ["endpoint_candidate"],
-      },
+  const candidatesCall = await callView({
+    source: { kind: "evidence-file", path: evidenceFile },
+    view: {
+      kind: "web-bundle",
+      collection: "inferences",
+      kinds: ["endpoint_candidate"],
     },
   });
   expect(candidatesCall.isError).not.toBe(true);
-  expect(
-    schemas.ajv.validate(
-      schemas.outputSchema,
-      candidatesCall.structuredContent,
-    ),
-    JSON.stringify(schemas.ajv.errors),
-  ).toBe(true);
+
   const candidatesPage = webBundlePageViewResultSchema.parse(
     parseEvidence(candidatesCall.structuredContent).normalized_result,
   );
@@ -317,23 +184,17 @@ it("pages web bundle endpoints and inferences over MCP using evidence-file sourc
     }),
   ]);
 
-  const emptyCall = await client.callTool({
-    ...schemas.toolDefinition,
-    arguments: {
-      source: { kind: "evidence-file", path: evidenceFile },
-      view: {
-        kind: "web-bundle",
-        collection: "endpoints",
-        offset: 100,
-        limit: 10,
-      },
+  const emptyCall = await callView({
+    source: { kind: "evidence-file", path: evidenceFile },
+    view: {
+      kind: "web-bundle",
+      collection: "endpoints",
+      offset: 100,
+      limit: 10,
     },
   });
   expect(emptyCall.isError).not.toBe(true);
-  expect(
-    schemas.ajv.validate(schemas.outputSchema, emptyCall.structuredContent),
-    JSON.stringify(schemas.ajv.errors),
-  ).toBe(true);
+
   const emptyPage = webBundlePageViewResultSchema.parse(
     parseEvidence(emptyCall.structuredContent).normalized_result,
   );
@@ -346,3 +207,136 @@ it("pages web bundle endpoints and inferences over MCP using evidence-file sourc
     exhausted: true,
   });
 });
+
+it.each(["endpoints", "inferences"] as const)(
+  "visits only selected indices while continuing %s pages",
+  async (collection) => {
+    const reads: number[][] = [];
+    const select = byteBoundedRows.selectByteBoundedViewRows;
+    const observeSelection: typeof select = (rows, view, selection, owner) => {
+      const visited: number[] = [];
+      reads.push(visited);
+      const observed = new Proxy(rows, {
+        get(target, property, receiver) {
+          if (
+            typeof property === "string" &&
+            /^(?:0|[1-9]\d*)$/u.test(property)
+          )
+            visited.push(Number(property));
+          return Reflect.get(target, property, receiver);
+        },
+      });
+      return select(observed, view, selection, owner);
+    };
+    const spy = vi
+      .spyOn(byteBoundedRows, "selectByteBoundedViewRows")
+      .mockImplementation(observeSelection);
+    onTestFinished(() => spy.mockRestore());
+    const values = Array.from({ length: 100 }, (_, index) =>
+      index === 0 || index === 99
+        ? `/api/${index}/${"x".repeat(700_000)}`
+        : `/api/${index}`,
+    );
+    // An unselected row also matches the combined filter below.
+    values[2] = values[1]!;
+    const original = sampleWebBundleAnalysis();
+    const result =
+      collection === "endpoints"
+        ? {
+            ...original,
+            observations: {
+              ...original.observations,
+              endpoints: values.map((value) => ({
+                ...original.observations.endpoints[0]!,
+                value,
+              })),
+            },
+          }
+        : {
+            ...original,
+            inferences: values.map((value) => ({
+              ...original.inferences[0]!,
+              value,
+            })),
+          };
+    const parent = makeParent(result);
+    const { session, callView } = await connect();
+    expect(session.recordEvidence(parent).ok).toBe(true);
+    for (const [offset, index] of [0, 99].entries()) {
+      const reply = await callView({
+        source: {
+          kind: "retained-evidence",
+          evidence_id: parent.evidence_id,
+        },
+        view: {
+          kind: "web-bundle",
+          collection,
+          indices: [99, 0, 99],
+          fields: ["value"],
+          offset,
+          limit: 2,
+        },
+      });
+      expect(reply.isError).not.toBe(true);
+      const page = webBundlePageViewResultSchema.parse(
+        parseEvidence(reply.structuredContent).normalized_result,
+      );
+      expect(page.items).toEqual([
+        { source_index: index, value: values[index] },
+      ]);
+      expect(page.coverage).toMatchObject({
+        total: 2,
+        next_offset: offset === 0 ? 1 : null,
+      });
+      expect(page.byte_limited).toBe(offset === 0);
+    }
+    expect(reads).toEqual([[0, 99], [99]]);
+    for (const emptySelection of [
+      { indices: [] },
+      { indices: [0, 99], values: [] },
+    ]) {
+      const reply = await callView({
+        source: {
+          kind: "retained-evidence",
+          evidence_id: parent.evidence_id,
+        },
+        view: {
+          kind: "web-bundle",
+          collection,
+          fields: ["value"],
+          ...emptySelection,
+        },
+      });
+      expect(reply.isError).not.toBe(true);
+      const page = webBundlePageViewResultSchema.parse(
+        parseEvidence(reply.structuredContent).normalized_result,
+      );
+      expect(page.items).toEqual([]);
+      expect(page.coverage).toMatchObject({ total: 0, next_offset: null });
+    }
+    expect(reads.slice(2)).toEqual([[], []]);
+    const filteredReply = await callView({
+      source: {
+        kind: "retained-evidence",
+        evidence_id: parent.evidence_id,
+      },
+      view: {
+        kind: "web-bundle",
+        collection,
+        indices: [99, 1, 0],
+        values: ["/api/1"],
+        fields: ["value"],
+      },
+    });
+    expect(filteredReply.isError).not.toBe(true);
+    const filteredPage = webBundlePageViewResultSchema.parse(
+      parseEvidence(filteredReply.structuredContent).normalized_result,
+    );
+    expect(filteredPage.items).toEqual([{ source_index: 1, value: "/api/1" }]);
+    expect(filteredPage.coverage).toMatchObject({
+      total: 1,
+      next_offset: null,
+    });
+    expect(reads.at(-1)).toEqual([0, 1, 99]);
+  },
+);

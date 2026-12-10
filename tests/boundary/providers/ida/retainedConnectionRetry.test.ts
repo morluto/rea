@@ -10,6 +10,7 @@ import { elf } from "../../../../src/domain/binaryTarget.fixture.js";
 import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import { createIdaMcpConnection } from "../../../../src/ida/IdaMcpConnection.js";
 import { IdaSessionClient } from "../../../../src/ida/IdaSessionClient.js";
+import { idaConnectionDependencies } from "../../../support/idaConnectionDependencies.js";
 
 /**
  * A headless IDA supervisor over real stdio that answers the session
@@ -92,19 +93,31 @@ describe("retained headless IDA connection in a long-lived host", () => {
       args: [supervisor],
       env: {},
       mode: "headless" as const,
+      protocol: "modern" as const,
       timeoutMs: 5000,
       workspaceRoot,
     };
-    const connection = createIdaMcpConnection(config, process.env);
+    const connection = createIdaMcpConnection(
+      config,
+      process.env,
+      idaConnectionDependencies(),
+    );
     // Close the supervisor even when an assertion fails before cleanup does.
     onTestFinished(() => connection.close().catch(() => undefined));
     const client = new IdaSessionClient(config, target, connection);
 
     expect((await client.execute("health", {})).ok).toBe(true);
     const failed = await client.close();
-    expect(failed.ok).toBe(false);
-    if (!failed.ok) expect(failed.error.cleanupIncomplete).toBe(true);
-    expect(await readdir(workspaceRoot)).toHaveLength(1);
+    const retained = await readdir(workspaceRoot);
+    expect(retained).toHaveLength(1);
+    // The failure names the private workspace it still owns.
+    expect(failed).toMatchObject({
+      ok: false,
+      error: {
+        cleanupIncomplete: true,
+        cleanupResources: [join(workspaceRoot, retained[0]!)],
+      },
+    });
 
     // The connection was detached when cleanup failed; it must still serve
     // the retry that confirms release and removes the private workspace.

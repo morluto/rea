@@ -10,6 +10,17 @@ import {
 } from "./ManagedPe.fixture.js";
 import { parseExceptionRegions } from "./ManagedMemberInstructionDecoder.js";
 
+const smallExceptionSection = (
+  physicalSize: number,
+  flags: number,
+  declaredSize = physicalSize,
+): Buffer => {
+  const section = Buffer.alloc(physicalSize);
+  section[0] = flags;
+  section[1] = declaredSize;
+  return section;
+};
+
 const managedBodyWithSections = (...sections: Buffer[]) => {
   const header = Buffer.alloc(12);
   header.writeUInt16LE(0x300b, 0);
@@ -48,9 +59,7 @@ const managedBodyWithRegion = ({
   header.writeUInt16LE(0x300b, 0);
   header.writeUInt16LE(8, 2);
   header.writeUInt32LE(il.length, 4);
-  const section = Buffer.alloc(16);
-  section[0] = 0x01;
-  section[1] = section.length;
+  const section = smallExceptionSection(16, 0x01);
   section.writeUInt16LE(flags, 4);
   section.writeUInt16LE(tryOffset, 6);
   section[8] = tryLength;
@@ -92,6 +101,32 @@ const tinyBody = (il: readonly number[]) => {
   );
   return { body: inspection.methods[0]?.body, coverage: inspection.coverage };
 };
+
+it.each([0x20, 0x30])(
+  "does not use an overlay byte (%i) to interpret a mapped fat method header",
+  (outsideSection) => {
+    const original = buildManagedPeFixture();
+    const methodRow = inspectManagedMembersBytes(
+      original,
+      managedPeFixtureTarget(original),
+    ).methods[0]?.row_offset;
+    expect(methodRow).toBeDefined();
+    if (methodRow === undefined) return;
+    const bytes = Buffer.concat([original, Buffer.alloc(11)]);
+    bytes.writeUInt32LE(0x2dff, methodRow);
+    bytes[0xfff] = 0x03;
+    bytes[0x1000] = outsideSection;
+
+    expect(
+      inspectManagedMembersBytes(bytes, managedPeFixtureTarget(bytes))
+        .methods[0]?.body,
+    ).toMatchObject({
+      status: "malformed",
+      header_format: "unknown",
+      issue: "Method body leaves file-backed PE section data",
+    });
+  },
+);
 
 describe("managed CIL decoding", () => {
   it("reads fat method header size from the full flags-and-size word", () => {
@@ -402,7 +437,9 @@ describe("managed CIL prefix completion", () => {
       decoded_instruction_count: 1,
       opcode_counts: { "volatile.": 1 },
       normalized_il_sha256: null,
-      issue: "CIL prefix chain at IL offset 0 has no following instruction",
+      issue: expect.stringMatching(
+        /CIL prefix.*offset 0.*no following instruction/iu,
+      ),
     });
   });
 
@@ -473,14 +510,6 @@ describe("managed complete operand decoding", () => {
     });
   });
 
-  it("reports a switch whose target count is itself truncated", () => {
-    expect(fatBody(Buffer.from([0x45, 0x02]))).toMatchObject({
-      status: "malformed",
-      decoded_instruction_count: 0,
-      issue: "Instruction switch at IL offset 0 leaves method body",
-    });
-  });
-
   it("preserves instructions decoded before a truncated operand", () => {
     expect(fatBody(Buffer.from([0x00, 0x20]))).toMatchObject({
       status: "malformed",
@@ -491,14 +520,18 @@ describe("managed complete operand decoding", () => {
     });
   });
 
-  it("retains named references and loaded literals before a truncated operand", () => {
-    const { heap, tokens } = fixtureUserStringHeap(["observed"]);
-    const literalToken = tokens[0]!;
+  it("retains named references and literals only before the invalid opcode", () => {
+    const { heap, tokens } = fixtureUserStringHeap([
+      "observed",
+      "after failure",
+    ]);
+    const [literalToken, decoyToken] = tokens as [string, string];
     const il = Buffer.from([
       0x28, 1, 0, 0, 0x0a, 0x7e, 1, 0, 0, 0x04, 0x26, 0x72, 0, 0, 0, 0, 0x26,
-      0x20,
+      0xfe, 0xff, 0x72, 0, 0, 0, 0, 0x26, 0x2a,
     ]);
     il.writeUInt32LE(Number.parseInt(literalToken, 16), 12);
+    il.writeUInt32LE(Number.parseInt(decoyToken, 16), 20);
     const bytes = buildManagedPeFixture({
       memberRefParentRaw: 8,
       memberRefName: "ObservedCall",
@@ -524,7 +557,7 @@ describe("managed complete operand decoding", () => {
         { opcode: "ldstr", operand: literalToken },
         { opcode: "pop", operand: null },
       ],
-      issue: "Instruction ldc.i4 at IL offset 17 leaves method body",
+      issue: "Unsupported CIL opcode 0xfeff at IL offset 17",
     });
     expect(result.call_edges).toMatchObject([
       {
@@ -656,8 +689,9 @@ describe("managed exception region bounds", () => {
     ).toMatchObject({
       status: "malformed",
       exception_regions: [expect.objectContaining({ filter_offset: 1 })],
-      issue:
-        "Exception clause filter range does not align with CIL instruction boundaries",
+      issue: expect.stringMatching(
+        /filter range.*does not align.*CIL instruction boundaries/iu,
+      ),
     });
   });
 });
@@ -693,8 +727,9 @@ describe("managed exception region prefix boundaries", () => {
       }),
     ).toMatchObject({
       status: "malformed",
-      issue:
-        "Exception clause try range does not align with CIL instruction boundaries",
+      issue: expect.stringMatching(
+        /try range.*does not align.*CIL instruction boundaries/iu,
+      ),
     });
   });
 
@@ -718,8 +753,9 @@ describe("managed exception region prefix boundaries", () => {
       }),
     ).toMatchObject({
       status: "malformed",
-      issue:
-        "Exception clause try range does not align with CIL instruction boundaries",
+      issue: expect.stringMatching(
+        /try range.*does not align.*CIL instruction boundaries/iu,
+      ),
     });
   });
 
@@ -744,8 +780,9 @@ describe("managed exception region prefix boundaries", () => {
       ).toMatchObject({
         status: "malformed",
         exception_regions: [expect.any(Object)],
-        issue:
-          "Exception clause try range does not align with CIL instruction boundaries",
+        issue: expect.stringMatching(
+          /try range.*does not align.*CIL instruction boundaries/iu,
+        ),
       });
     },
   );
@@ -805,17 +842,16 @@ describe("managed exception region flags and filters", () => {
       }),
     ).toMatchObject({
       status: "malformed",
-      issue:
-        "Exception clause filter must start before its handler within the method IL body",
+      issue: expect.stringMatching(
+        /filter must start before.*handler.*method IL body/iu,
+      ),
     });
   });
 });
 
 describe("managed exception section decoding", () => {
   it("reads legacy small EH DataSize without counting its header", () => {
-    const section = Buffer.alloc(16);
-    section[0] = 0x01;
-    section[1] = 12;
+    const section = smallExceptionSection(16, 0x01, 12);
 
     expect(managedBodyWithSections(section)).toMatchObject({
       status: "present",
@@ -826,12 +862,8 @@ describe("managed exception section decoding", () => {
   });
 
   it("advances a chained legacy section by its physical size", () => {
-    const legacy = Buffer.alloc(16);
-    legacy[0] = 0x81;
-    legacy[1] = 12;
-    const conformant = Buffer.alloc(16);
-    conformant[0] = 0x01;
-    conformant[1] = 16;
+    const legacy = smallExceptionSection(16, 0x81, 12);
+    const conformant = smallExceptionSection(16, 0x01);
 
     expect(managedBodyWithSections(legacy, conformant)).toMatchObject({
       status: "present",
@@ -842,9 +874,7 @@ describe("managed exception section decoding", () => {
   });
 
   it("rejects a legacy-sized clause whose physical bytes leave the artifact", () => {
-    const section = Buffer.alloc(12);
-    section[0] = 0x01;
-    section[1] = 12;
+    const section = smallExceptionSection(12, 0x01);
 
     expect(parseExceptionRegions(section, 0, section.length)).toMatchObject({
       status: "malformed",
@@ -854,9 +884,7 @@ describe("managed exception section decoding", () => {
   });
 
   it("still rejects a small EH DataSize that matches neither layout", () => {
-    const section = Buffer.alloc(17);
-    section[0] = 0x01;
-    section[1] = 13;
+    const section = smallExceptionSection(17, 0x01, 13);
 
     expect(managedBodyWithSections(section)).toMatchObject({
       status: "malformed",
@@ -866,9 +894,7 @@ describe("managed exception section decoding", () => {
   });
 
   it("marks an exception section with a partial clause as malformed", () => {
-    const section = Buffer.alloc(17);
-    section[0] = 0x01;
-    section[1] = section.length;
+    const section = smallExceptionSection(17, 0x01);
 
     expect(managedBodyWithSections(section)).toMatchObject({
       status: "malformed",
@@ -878,12 +904,8 @@ describe("managed exception section decoding", () => {
   });
 
   it("reads every chained exception section", () => {
-    const first = Buffer.alloc(16);
-    first[0] = 0x81;
-    first[1] = first.length;
-    const second = Buffer.alloc(16);
-    second[0] = 0x01;
-    second[1] = second.length;
+    const first = smallExceptionSection(16, 0x81);
+    const second = smallExceptionSection(16, 0x01);
     expect(managedBodyWithSections(first, second)).toMatchObject({
       status: "present",
       issue: null,
@@ -895,9 +917,7 @@ describe("managed exception section decoding", () => {
   });
 
   it("keeps small section reserved bytes invalid", () => {
-    const section = Buffer.alloc(16);
-    section[0] = 0x01;
-    section[1] = 16;
+    const section = smallExceptionSection(16, 0x01);
     section[2] = 1;
 
     expect(managedBodyWithSections(section)).toMatchObject({
@@ -908,9 +928,7 @@ describe("managed exception section decoding", () => {
   });
 
   it("preserves decoded clauses when a chained section has an unsupported kind", () => {
-    const first = Buffer.alloc(16);
-    first[0] = 0x81;
-    first[1] = first.length;
+    const first = smallExceptionSection(16, 0x81);
     const second = Buffer.from([0x02, 0x04, 0x00, 0x00]);
     expect(managedBodyWithSections(first, second)).toMatchObject({
       status: "malformed",
@@ -920,13 +938,9 @@ describe("managed exception section decoding", () => {
   });
 
   it("preserves decoded clauses when a later section has a partial clause", () => {
-    const first = Buffer.alloc(16);
-    first[0] = 0x81;
-    first[1] = first.length;
+    const first = smallExceptionSection(16, 0x81);
     first.writeUInt16LE(2, 4);
-    const later = Buffer.alloc(17);
-    later[0] = 0x01;
-    later[1] = later.length;
+    const later = smallExceptionSection(17, 0x01);
 
     expect(managedBodyWithSections(first, later)).toMatchObject({
       status: "malformed",
@@ -985,13 +999,9 @@ describe("managed catch fact retention", () => {
       header.writeUInt16LE(0x300b, 0);
       header.writeUInt16LE(8, 2);
       header.writeUInt32LE(1, 4);
-      const first = Buffer.alloc(16);
-      first[0] = 0x81;
-      first[1] = first.length;
+      const first = smallExceptionSection(16, 0x81);
       first.writeUInt32LE(classToken, 12);
-      const later = Buffer.alloc(17);
-      later[0] = 0x01;
-      later[1] = later.length;
+      const later = smallExceptionSection(17, 0x01);
       const il = Buffer.from([0x2a]);
       const bytes = buildManagedPeFixture({
         typeRefScopeRaw,

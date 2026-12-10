@@ -26,14 +26,17 @@ import {
 
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { exportWebScripts } from "../../../src/application/WebScriptExportService.js";
-import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
-import { ArtifactResourceScope } from "../../../src/artifacts/ArtifactResourceScope.js";
-import { publishWebScripts } from "../../../src/browser/assets/PublishWebScripts.js";
-import { DestinationCaseCollisionFailure } from "../../../src/artifacts/ArtifactPaths.js";
-import { ArtifactReaderFailure } from "../../../src/artifacts/ArtifactReader.js";
-import { SafeOutputTree } from "../../../src/artifacts/SafeOutputTree.js";
-import { SafeOutputTreeCreationFailure } from "../../../src/artifacts/SafeOutputTreeCreationFailure.js";
-import { selectScriptCapture } from "../../../src/browser/assets/ScriptCaptureAdapters.js";
+import {
+  AnalysisCancelledError,
+  AnalysisCapabilityUnavailableError,
+} from "../../../src/domain/analysisErrorCore.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { publishWebScripts } from "../../../src/application/PublishWebScripts.js";
+import { DestinationCaseCollisionFailure } from "../../../src/resources/ArtifactPaths.js";
+import { ArtifactReaderFailure } from "../../../src/resources/ArtifactReader.js";
+import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
+import { SafeOutputTreeCreationFailure } from "../../../src/resources/SafeOutputTreeCreationFailure.js";
+import { selectScriptCapture } from "../../../src/domain/webScriptCaptureAdapters.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { PLAYWRIGHT_RESPONSE_BODY_PROVENANCE_LIMITATION } from "../../../src/domain/browserNetworkEvidence.js";
@@ -47,6 +50,7 @@ import {
   scriptCaptureEvidenceFixture,
   scriptScenarioFixture,
 } from "../../fixtures/webScriptCapture.js";
+import { injectPublishedDirectoryCloseFailure } from "../../support/publishedDirectoryCloseFailure.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -66,6 +70,11 @@ beforeEach(async () => {
 
 afterEach(() => openMock.mockReset());
 
+const scriptSource = (url: string, source: string) => ({
+  url,
+  bytes: Buffer.from(source),
+});
+
 const setup = async (capture: unknown = scriptCaptureEvidenceFixture()) => {
   const root = await createTestTempDirectory("rea-web-script-export-");
   const resources = new ArtifactResourceScope();
@@ -81,18 +90,15 @@ const setup = async (capture: unknown = scriptCaptureEvidenceFixture()) => {
 describe("empty URL component publication", () => {
   it("isolates empty query and fragment identities while retaining durable script bytes", async () => {
     const scripts = [
-      {
-        url: "https://fixture.test/ordinary.js",
-        bytes: Buffer.from("export const ordinary = 1;"),
-      },
-      {
-        url: "https://fixture.test/query.js?",
-        bytes: Buffer.from("export const query = 2;"),
-      },
-      {
-        url: "https://fixture.test/fragment.js#",
-        bytes: Buffer.from("export const fragment = 3;"),
-      },
+      scriptSource(
+        "https://fixture.test/ordinary.js",
+        "export const ordinary = 1;",
+      ),
+      scriptSource("https://fixture.test/query.js?", "export const query = 2;"),
+      scriptSource(
+        "https://fixture.test/fragment.js#",
+        "export const fragment = 3;",
+      ),
     ];
     const { input, resources } = await setup(scriptScenarioFixture(scripts));
     const exported = await exportWebScripts(input, resources);
@@ -129,16 +135,14 @@ describe("empty URL component publication", () => {
 describe("captured script publication boundary", () => {
   it("verifies durable bytes, manifest, capture identity, and existing module analysis", async () => {
     const capture = scriptScenarioFixture([
-      {
-        url: "https://fixture.test/app/main.js",
-        bytes: Buffer.from(
-          "import { marker } from './lib/dep.js'; export const result = marker;\n",
-        ),
-      },
-      {
-        url: "https://fixture.test/app/lib/dep.js",
-        bytes: Buffer.from("export const marker = 'source-owned';\n"),
-      },
+      scriptSource(
+        "https://fixture.test/app/main.js",
+        "import { marker } from './lib/dep.js'; export const result = marker;\n",
+      ),
+      scriptSource(
+        "https://fixture.test/app/lib/dep.js",
+        "export const marker = 'source-owned';\n",
+      ),
     ]);
     const { input, resources } = await setup(capture);
     const exported = await exportWebScripts(input, resources);
@@ -333,8 +337,8 @@ describe("captured script publication failures and cleanup", () => {
     const { root, input, resources } = await setup();
     const capture = selectScriptCapture(
       scriptScenarioFixture([
-        { url: "https://fixture.test/a.js", bytes: Buffer.from("first") },
-        { url: "https://fixture.test/b.js", bytes: Buffer.from("second") },
+        scriptSource("https://fixture.test/a.js", "first"),
+        scriptSource("https://fixture.test/b.js", "second"),
       ]),
     );
     const second = capture.scripts[1];
@@ -390,78 +394,72 @@ describe("captured script output owner retry", () => {
     });
   });
 
-  it("returns completed output when retry closes a descriptor after commit", async () => {
-    const { input, resources } = await setup();
-    const createTree = SafeOutputTree.create.bind(SafeOutputTree);
-    const create = vi
-      .spyOn(SafeOutputTree, "create")
-      .mockImplementationOnce(async (outputRoot, platform) => {
-        const tree = await createTree(outputRoot, platform);
-        const commit = tree.commit.bind(tree);
-        vi.spyOn(tree, "commit").mockImplementation(async () => {
-          await commit();
-          throw new Error("injected descriptor close failure");
-        });
-        return tree;
-      });
-    try {
-      const result = await exportWebScripts(input, resources);
-      if (!result.ok) throw result.error;
-      const published = webScriptExportResultSchema.parse(
-        result.value.normalized_result,
+  // Windows commit does not open directory descriptors for fsync.
+  it.skipIf(process.platform === "win32")(
+    "returns completed output when retry closes a descriptor after commit",
+    async () => {
+      const { input, resources } = await setup();
+      const failure = await injectPublishedDirectoryCloseFailure(
+        input.output_directory,
       );
-      expect(published.manifest.path).toBe(
-        join(input.output_directory, "manifest.json"),
-      );
-      await expect(access(published.manifest.path)).resolves.toBeUndefined();
-    } finally {
-      create.mockRestore();
-    }
-  });
+      try {
+        const result = await exportWebScripts(input, resources);
+        if (!result.ok) throw result.error;
+        const published = webScriptExportResultSchema.parse(
+          result.value.normalized_result,
+        );
+        expect(published.manifest.path).toBe(
+          join(input.output_directory, "manifest.json"),
+        );
+        expect(failure.wasInjected()).toBe(true);
+        expect(failure.owners).toHaveLength(2);
+        expect(failure.owners[1]).toBe(failure.owners[0]);
+        expect(failure.owners[0]?.handle.fd).toBe(-1);
+        await expect(access(published.manifest.path)).resolves.toBeUndefined();
+      } finally {
+        failure.restore();
+      }
+    },
+  );
 
-  it("retains published output and its result while cleanup remains unresolved", async () => {
-    const { input, resources } = await setup();
-    const createTree = SafeOutputTree.create.bind(SafeOutputTree);
-    let cleanupAttempts = 0;
-    const create = vi
-      .spyOn(SafeOutputTree, "create")
-      .mockImplementationOnce(async (outputRoot, platform) => {
-        const tree = await createTree(outputRoot, platform);
-        const commit = tree.commit.bind(tree);
-        vi.spyOn(tree, "commit").mockImplementation(async () => {
-          await commit();
-          throw new Error("injected descriptor close failure");
+  it.skipIf(process.platform === "win32")(
+    "retains published output and its result while cleanup remains unresolved",
+    async () => {
+      const { input, resources } = await setup();
+      const failure = await injectPublishedDirectoryCloseFailure(
+        input.output_directory,
+        true,
+      );
+      try {
+        const result = await exportWebScripts(input, resources);
+        if (result.ok) throw new Error("Expected unresolved cleanup");
+        expect(result.error.cleanupIncomplete).toBe(true);
+        expect(result.error.userMessage).not.toContain("Remove the residual");
+        expect(result.error.partialObservation).toMatchObject({
+          kind: "web-script-export",
+          result: {
+            output_directory: input.output_directory,
+            manifest: { path: join(input.output_directory, "manifest.json") },
+          },
         });
-        const rollback = tree.rollback.bind(tree);
-        vi.spyOn(tree, "rollback").mockImplementation(async () => {
-          cleanupAttempts += 1;
-          if (cleanupAttempts === 1)
-            throw new Error("injected cleanup refusal");
-          return rollback();
-        });
-        return tree;
-      });
-    try {
-      const result = await exportWebScripts(input, resources);
-      if (result.ok) throw new Error("Expected unresolved cleanup");
-      expect(result.error.cleanupIncomplete).toBe(true);
-      expect(result.error.userMessage).not.toContain("Remove the residual");
-      expect(result.error.partialObservation).toMatchObject({
-        kind: "web-script-export",
-        result: {
-          output_directory: input.output_directory,
-          manifest: { path: join(input.output_directory, "manifest.json") },
-        },
-      });
-      await expect(
-        access(join(input.output_directory, "manifest.json")),
-      ).resolves.toBeUndefined();
-      await resources.close();
-      expect(cleanupAttempts).toBe(2);
-    } finally {
-      create.mockRestore();
-    }
-  });
+        await expect(
+          access(join(input.output_directory, "manifest.json")),
+        ).resolves.toBeUndefined();
+        expect(failure.wasInjected()).toBe(true);
+        expect(failure.owners[0]?.handle.fd).toBeGreaterThanOrEqual(0);
+        failure.allowCleanup();
+        await resources.close();
+        expect(failure.owners.length).toBeGreaterThan(1);
+        expect(
+          failure.owners.every((owner) => owner === failure.owners[0]),
+        ).toBe(true);
+        expect(failure.owners[0]?.handle.fd).toBe(-1);
+      } finally {
+        failure.allowCleanup();
+        failure.restore();
+      }
+    },
+  );
 });
 
 describe("captured script publication failures and cleanup", () => {
@@ -488,14 +486,8 @@ describe("captured script publication failures and cleanup", () => {
   it("keeps the exact caller reason when cancellation interrupts the first output write", async () => {
     const { input, resources } = await setup(
       scriptScenarioFixture([
-        {
-          url: "https://fixture.test/first.js",
-          bytes: Buffer.from("export const a = 1;"),
-        },
-        {
-          url: "https://fixture.test/second.js",
-          bytes: Buffer.from("export const b = 2;"),
-        },
+        scriptSource("https://fixture.test/first.js", "export const a = 1;"),
+        scriptSource("https://fixture.test/second.js", "export const b = 2;"),
       ]),
     );
     const controller = new AbortController();
@@ -600,10 +592,7 @@ describe("captured script cancellation finalization", () => {
   it("keeps the caller reason when rollback also fails after an interrupted write", async () => {
     const { input, resources } = await setup(
       scriptScenarioFixture([
-        {
-          url: "https://fixture.test/first.js",
-          bytes: Buffer.from("export const a = 1;"),
-        },
+        scriptSource("https://fixture.test/first.js", "export const a = 1;"),
       ]),
     );
     const controller = new AbortController();
@@ -640,10 +629,7 @@ describe("captured script cancellation finalization", () => {
   it("wraps a caller-owned cancellation reason under the export operation", async () => {
     const { input, resources } = await setup(
       scriptScenarioFixture([
-        {
-          url: "https://fixture.test/first.js",
-          bytes: Buffer.from("export const a = 1;"),
-        },
+        scriptSource("https://fixture.test/first.js", "export const a = 1;"),
       ]),
     );
     const controller = new AbortController();
@@ -761,7 +747,9 @@ describe("captured script final commit cancellation", () => {
       });
     },
   );
+});
 
+describe("captured script path validation", () => {
   it("identifies a missing capture file and rejected host path syntax", async () => {
     const { input, resources } = await setup();
     const missing = await exportWebScripts(
@@ -784,15 +772,65 @@ describe("captured script final commit cancellation", () => {
         ],
       },
     });
-    const relative = await exportWebScripts(
+    const relativeCapture = await exportWebScripts(
       {
         ...input,
         capture_path: "capture.json",
       },
       resources,
     );
-    if (relative.ok) throw new Error("Expected host path error");
-    expect(relative.error._tag).toBe("AnalysisInputError");
+    if (relativeCapture.ok) throw new Error("Expected host path error");
+    expect(relativeCapture.error).toMatchObject({
+      _tag: "AnalysisInputError",
+      issues: [
+        {
+          path: ["capture_path"],
+          reason: "invalid_format",
+          expected: "regex",
+        },
+      ],
+    });
+
+    const relativeOutput = await exportWebScripts(
+      {
+        ...input,
+        output_directory: "dist",
+      },
+      resources,
+    );
+    if (relativeOutput.ok) throw new Error("Expected host path error");
+    expect(relativeOutput.error).toMatchObject({
+      _tag: "AnalysisInputError",
+      issues: [
+        {
+          path: ["output_directory"],
+          reason: "invalid_format",
+          expected: "regex",
+        },
+      ],
+    });
+
+    const bothRelative = await exportWebScripts(
+      {
+        capture_path: "capture.json",
+        output_directory: "dist",
+      },
+      resources,
+    );
+    if (bothRelative.ok) throw new Error("Expected host path error");
+    expect(bothRelative.error).toMatchObject({
+      _tag: "AnalysisInputError",
+      issues: [
+        {
+          path: ["capture_path"],
+          reason: "invalid_format",
+        },
+        {
+          path: ["output_directory"],
+          reason: "invalid_format",
+        },
+      ],
+    });
   });
 });
 
@@ -987,6 +1025,7 @@ describe("capture read failure provenance", () => {
         new Error("physical capture read failed"),
         { code },
       );
+      const reason = sameReason ? physical : { request: "later cancellation" };
       const closeFailure = new Error("capture close failed");
       let handle: Awaited<ReturnType<typeof actualFs.open>> | undefined;
       let closeCalls = 0;
@@ -995,9 +1034,7 @@ describe("capture read failure provenance", () => {
         if (String(args[0]) !== input.capture_path) return opened;
         handle = opened;
         vi.spyOn(opened, "read").mockImplementation(async () => {
-          controller.abort(
-            sameReason ? physical : { request: "later cancellation" },
-          );
+          controller.abort(reason);
           throw physical;
         });
         const close = opened.close.bind(opened);
@@ -1031,6 +1068,11 @@ describe("capture read failure provenance", () => {
           errors: [physical, closeFailure],
         });
       else expect(primary.cause).toBe(physical);
+      expect(primary.secondaryFailures).toHaveLength(1);
+      expect(primary.secondaryFailures[0]?.cause).toBe(reason);
+      expect(
+        projectAnalysisError(result.error).details?.secondary_failures,
+      ).toEqual([expect.objectContaining({ code: "cancelled" })]);
       await expect(access(input.output_directory)).rejects.toMatchObject({
         code: "ENOENT",
       });
@@ -1260,14 +1302,8 @@ describe("capture handle ownership", () => {
 it("does not isolate a permission refusal just because a differently cased peer exists", async () => {
   const { input, resources } = await setup(
     scriptScenarioFixture([
-      {
-        url: "https://fixture.test/App.js",
-        bytes: Buffer.from("export const upper = 1;"),
-      },
-      {
-        url: "https://fixture.test/app.js",
-        bytes: Buffer.from("export const lower = 2;"),
-      },
+      scriptSource("https://fixture.test/App.js", "export const upper = 1;"),
+      scriptSource("https://fixture.test/app.js", "export const lower = 2;"),
     ]),
   );
   const denied = Object.assign(new Error("controlled selected-path denial"), {
@@ -1319,14 +1355,8 @@ it("does not choose collision recovery from an untyped diagnostic prefix", async
 
 it("isolates an observed exclusive-create alias using typed facts when diagnostic wording changes", async () => {
   const scripts = [
-    {
-      url: "https://fixture.test/App.js",
-      bytes: Buffer.from("export const upper = 1;"),
-    },
-    {
-      url: "https://fixture.test/app.js",
-      bytes: Buffer.from("export const lower = 2;"),
-    },
+    scriptSource("https://fixture.test/App.js", "export const upper = 1;"),
+    scriptSource("https://fixture.test/app.js", "export const lower = 2;"),
   ];
   const { input, resources } = await setup(scriptScenarioFixture(scripts));
   const native = Object.assign(
@@ -1398,4 +1428,98 @@ it("isolates an observed exclusive-create alias using typed facts when diagnosti
   } finally {
     write.mockRestore();
   }
+});
+
+it.each(["basename", "directory"])(
+  "isolates a destination-unrepresentable %s without losing peer scripts",
+  async (kind) => {
+    const long = "b".repeat(kind === "basename" ? 253 : 256);
+    const scripts = [
+      scriptSource(
+        "https://fixture.test/regular.js",
+        "export const regular = 1;",
+      ),
+      scriptSource(
+        `https://fixture.test/${"c".repeat(252)}.js`,
+        "export const boundary = 1;",
+      ),
+      scriptSource(
+        `https://fixture.test/${kind === "basename" ? `${long}.js` : `${long}/main.js`}`,
+        "export const long = 2;",
+      ),
+    ];
+    const { input, resources } = await setup(scriptScenarioFixture(scripts));
+    const exported = await exportWebScripts(input, resources);
+    if (!exported.ok) throw exported.error;
+    const result = webScriptExportResultSchema.parse(
+      exported.value.normalized_result,
+    );
+    expect(result.scripts).toHaveLength(3);
+    expect(result.scripts[0]?.content).toMatchObject({ layout: "url-path" });
+    expect(result.scripts[1]?.content).toMatchObject({ layout: "url-path" });
+    expect(result.scripts[2]?.content).toMatchObject({
+      layout: "isolated",
+      layout_reason: expect.stringContaining("cannot represent"),
+    });
+    for (const [index, script] of result.scripts.entries()) {
+      if (script.content.state !== "exported" || result.analysis_input === null)
+        throw new Error("Missing exported source");
+      expect(script.url).toBe(scripts[index]!.url);
+      expect(
+        (
+          await readFile(
+            join(
+              result.analysis_input.input_path,
+              script.content.relative_path,
+            ),
+          )
+        ).equals(scripts[index]!.bytes),
+      ).toBe(true);
+    }
+    expect(
+      JSON.parse(await readFile(result.manifest.path, "utf8")).scripts,
+    ).toEqual(result.scripts);
+  },
+);
+
+describe("captured script source retention", () => {
+  it("retains an inline capture before writing, and refuses without output when retention rejects it", async () => {
+    const root = await createTestTempDirectory("rea-script-source-retention-");
+    const capture = scriptCaptureEvidenceFixture();
+    const recorded: string[] = [];
+    const acceptedScope = new ArtifactResourceScope();
+    onTestFinished(() => acceptedScope.close());
+    const accepted = await exportWebScripts(
+      { capture, output_directory: join(root, "accepted") },
+      acceptedScope,
+      {},
+      {
+        recordEvidence: (evidence) => {
+          recorded.push(evidence.evidence_id);
+          return { ok: true, value: "added" };
+        },
+      },
+    );
+    expect(accepted.ok, JSON.stringify(accepted)).toBe(true);
+    expect(recorded).toEqual([capture.evidence_id]);
+
+    const full = new AnalysisCapabilityUnavailableError(
+      "rea",
+      "export_web_scripts",
+      "The session's Evidence retention allowance is full.",
+    );
+    const output = join(root, "refused");
+    const refusedScope = new ArtifactResourceScope();
+    onTestFinished(() => refusedScope.close());
+    const refused = await exportWebScripts(
+      { capture, output_directory: output },
+      refusedScope,
+      {},
+      { recordEvidence: () => ({ ok: false, error: full }) },
+    );
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.error).toBe(full);
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
+  });
 });

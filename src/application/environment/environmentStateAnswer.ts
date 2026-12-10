@@ -1,11 +1,12 @@
+import { isSuccessfulHttpStatus } from "../../domain/httpResponseStatus.js";
 import { hasRepeatedQueryArgument } from "./environmentTools.js";
 import { stateBodyJson } from "../../domain/analysisView/EnvironmentStateAccumulator.js";
 import {
+  isObject,
   ownMember,
   collectionMatch,
   collectionPathOf,
   decodedSegment,
-  allLines,
   listItems,
   listsAll,
   missingRequiredFields,
@@ -24,6 +25,7 @@ import {
 import { pageBound } from "../../domain/analysisView/environmentStatePaging.js";
 import { replayReason } from "../../domain/analysisView/environmentStateVariants.js";
 import { isAbsence } from "../../domain/analysisView/environmentStateWriteChecks.js";
+import { updatedEntity } from "../../domain/analysisView/environmentStateWriteApply.js";
 import {
   evaluateQuery,
   renderQueryList,
@@ -43,6 +45,7 @@ import {
   type ObservedQuery,
   type ReplayArguments,
   type ReplayResult,
+  type ReplaySelection,
 } from "./environmentReplay.js";
 import {
   ENVIRONMENT_SERVE_OPERATION,
@@ -55,8 +58,7 @@ import {
   callQuery,
   callSegments,
   checkedLine,
-  queryLine,
-  unfilteredLine,
+  fallbackListLine,
 } from "./environmentStateCallLines.js";
 import type { EnvironmentStateStore } from "./environmentStateStore.js";
 
@@ -73,36 +75,28 @@ export type StateProvenance =
         | "projection"
         | "variant";
     }
-  | {
+  | (Pick<StateEntity, "type" | "collection" | "id"> & {
       readonly source: "state";
       readonly view: "item";
-      readonly type: string;
-      readonly collection: string;
-      readonly id: string;
-    }
-  | {
+    })
+  | (Pick<StateEntity, "type" | "collection"> & {
       readonly source: "state";
       readonly view: "list";
-      readonly type: string;
-      readonly collection: string;
       readonly membership: "all" | "query" | "recorded";
       readonly listed: number;
-    }
+    })
   | {
       readonly source: "state";
       readonly view: "document" | "document-write";
       readonly path: string;
     }
-  | {
+  | (Pick<StateEntity, "type" | "collection" | "id"> & {
       readonly source: "state";
       /** A write applied to the state, or the recorded answer for an entity it does not hold. */
       readonly view: "create" | "update" | "delete" | "missing";
-      readonly type: string;
-      readonly collection: string;
-      readonly id: string;
       /** Every entity a bulk call wrote, in body order; `id` is the first. */
       readonly ids?: readonly string[];
-    };
+    });
 
 /** A replay answer that also says whether the state or a recording produced it. */
 export interface StateAnswer extends ReplayResult {
@@ -175,7 +169,7 @@ export const recordedJson = (
 /** The rendered body on the base record's status, content type and provenance; never cut. */
 export const stateAnswer = (
   serving: StateServing,
-  base: { readonly exchange: RecordedExchange; readonly exact: boolean },
+  base: ReplaySelection,
   body: JsonValue,
   state: StateProvenance,
 ): Result<StateAnswer, AnalysisError> => {
@@ -241,18 +235,17 @@ const startedWithItem = (
     );
 };
 
-/** The entity an item call names, preferring verbatim collection spellings as replay does; the id is tried percent-decoded, then as written, unless it is literal. */
-export const namedEntity = (
-  store: EnvironmentStateStore,
-  type: string,
+/** The first entity `find` gives for a collection an item call names, preferring verbatim spellings as replay does; the id is tried percent-decoded, then as written, unless it is literal. */
+const callNamed = (
+  collections: readonly string[],
   call: ItemCall,
+  find: (collection: string, id: string) => StateEntity | undefined,
 ): StateEntity | undefined => {
   const ids =
     call.literal === true
       ? [call.id]
       : [...new Set([decodedSegment(call.id), call.id])];
-  const candidates = store
-    .collectionsOf(type)
+  const candidates = collections
     .flatMap((collection) => {
       const verbatim = collectionMatch(collection, call.segments);
       return verbatim === undefined ? [] : [{ collection, verbatim }];
@@ -260,22 +253,78 @@ export const namedEntity = (
     .sort((left, right) => right.verbatim - left.verbatim);
   for (const { collection } of candidates)
     for (const id of ids) {
-      const entity = store.entity(type, collection, id);
+      const entity = find(collection, id);
       if (entity !== undefined) return entity;
     }
   return undefined;
+};
+
+/** The entity an item call names. */
+export const namedEntity = (
+  store: EnvironmentStateStore,
+  type: string,
+  call: ItemCall,
+): StateEntity | undefined =>
+  callNamed(store.collectionsOf(type), call, (collection, id) =>
+    store.entity(type, collection, id),
+  );
+
+/** The member a type's item view learned its reads set `true` on an entity the application soft-deleted, if any. */
+export const softDeleteFlag = (
+  serving: StateServing,
+  type: string,
+): string | undefined => {
+  for (const view of serving.store.state.views.values())
+    if (
+      view.shape === "item" &&
+      view.type === type &&
+      view.deleted_flag !== undefined
+    )
+      return view.deleted_flag;
+  return undefined;
+};
+
+/** Fields as a delete's answer shows them: with the type's deleted flag as its recorded answer `shown` gave it, if it did. */
+export const deleteAnswerFields = (
+  serving: StateServing,
+  type: string,
+  fields: JsonObject,
+  shown: JsonValue | undefined,
+): JsonObject => {
+  const flag = softDeleteFlag(serving, type);
+  const value =
+    flag === undefined || !isObject(shown) ? undefined : ownMember(shown, flag);
+  return value === undefined ? fields : { ...fields, [flag!]: value };
+};
+
+/** An entity a served delete removed, as an application that soft-deletes answers for it by id: with its deleted flag set. */
+const deletedEntity = (
+  serving: StateServing,
+  type: string,
+  call: ItemCall,
+): StateEntity | undefined => {
+  const { store } = serving;
+  const entity = callNamed(
+    store.knownCollectionsOf(type),
+    call,
+    (collection, id) => store.deleted(type, collection, id),
+  );
+  if (entity === undefined) return undefined;
+  const flag = softDeleteFlag(serving, type);
+  return flag === undefined
+    ? entity
+    : updatedEntity(entity, { ...entity.fields, [flag]: true });
 };
 
 /** The answer for an entity the state does not hold: the tool's latest recorded 400, 404 or 410, else a tool error. */
 export const missingAnswer = (
   serving: StateServing,
   tool: EnvironmentManifestTool,
-  missing: {
-    readonly type: string;
-    readonly collection: string;
-    readonly id: string;
-  },
+  type: string,
+  call: ItemCall,
 ): Result<StateAnswer, AnalysisError> => {
+  const { id, segments } = call;
+  const collection = `/${segments.map(({ text }) => text).join("/")}`;
   // A read also answers with a 2xx JSON null, the absence the write gate accepts; a write never does, as a 2xx would
   // report success for an entity that is not there.
   const nullAbsence = tool.method === "GET";
@@ -287,16 +336,14 @@ export const missingAnswer = (
           exchange !== undefined &&
           (isAbsence(exchange.status) ||
             (nullAbsence &&
-              exchange.status !== null &&
-              exchange.status >= 200 &&
-              exchange.status < 300 &&
+              isSuccessfulHttpStatus(exchange.status) &&
               recordedJson(exchange) === null)),
       )
       .at(-1);
   // The tool's own recorded absence first, else that of an item view of the type.
   const itemTools = new Set(
     [...serving.store.state.views.values()].flatMap((view) =>
-      view.shape === "item" && view.type === missing.type ? [view.tool] : [],
+      view.shape === "item" && view.type === type ? [view.tool] : [],
     ),
   );
   const recorded =
@@ -310,12 +357,12 @@ export const missingAnswer = (
     return err(
       refused(
         tool,
-        `The state holds no ${missing.type} entity ${missing.id} in ${missing.collection}.`,
+        `The state holds no ${type} entity ${id} in ${collection}.`,
       ),
     );
   return ok({
     ...replayAnswer(serving.source, recorded, false),
-    state: { source: "state", view: "missing", ...missing },
+    state: { source: "state", view: "missing", type, collection, id },
   });
 };
 
@@ -331,9 +378,14 @@ const answerItem = (
   const call = itemCall(tool, args);
   if (call === undefined)
     return err(refused(tool, `Tool ${tool.name} needs every path argument.`));
-  const entity = namedEntity(store, view.type, call);
+  const held = namedEntity(store, view.type, call);
   // A projection or another representation of an entity the state holds replays as the capture's reads did.
   const replayed = replayedCall(source, view, callQuery(tool, args));
+  const entity =
+    held ??
+    (replayed === undefined
+      ? deletedEntity(serving, view.type, call)
+      : undefined);
   if (entity === undefined) {
     // An item only a replayed line showed, which the state never held, answers with its own recording; a created
     // item may since have been deleted, so a type a served create added to keeps the missing answer.
@@ -341,15 +393,11 @@ const answerItem = (
       replayed !== undefined &&
       !store.createdInto(view.type) &&
       !startedWithItem(store, view.type, call) &&
-      selectReplayExchange(tool, source.exchanges, args, observedQuery)
+      selectReplayExchange(tool, source.exchanges, args, { observedQuery })
         ?.exact === true
     )
       return fromRecording(source, tool, args, replayed, observedQuery);
-    return missingAnswer(serving, tool, {
-      type: view.type,
-      collection: `/${call.segments.map(({ text }) => text).join("/")}`,
-      id: call.id,
-    });
+    return missingAnswer(serving, tool, view.type, call);
   }
   if (replayed !== undefined)
     return fromRecording(source, tool, args, replayed, observedQuery);
@@ -367,12 +415,10 @@ const answerItem = (
       refused(tool, `Tool ${tool.name} has no usable recorded envelope.`),
     );
   const exact =
-    selectReplayExchange(
-      tool,
-      new Map([[base.ordinal, base]]),
-      args,
+    selectReplayExchange(tool, source.exchanges, args, {
       observedQuery,
-    )?.exact === true;
+      eligibleOrdinals: new Set([base.ordinal]),
+    })?.exact === true;
   return stateAnswer(
     serving,
     { exchange: base, exact },
@@ -389,11 +435,12 @@ const answerItem = (
 
 type StateDocumentView = Extract<StateView, { shape: "document" }>;
 
-/** One tool call: the tool, the arguments it was called with, and whether they name the answering line exactly. */
-interface ToolCall {
+/** A list call can name checked lines without distinguishing their query order. */
+interface ListCall {
   readonly tool: EnvironmentManifestTool;
   readonly args: ReplayArguments;
-  readonly exact: boolean;
+  readonly observedQuery: ObservedQuery | undefined;
+  readonly named: boolean;
 }
 
 /**
@@ -403,7 +450,7 @@ interface ToolCall {
  */
 const listSelection = (
   store: EnvironmentStateStore,
-  { tool, args, exact }: ToolCall,
+  { tool, args, named }: ListCall,
   view: StateListView,
   line: {
     readonly base: RecordedExchange;
@@ -421,7 +468,7 @@ const listSelection = (
   // A named query line, or a call with query arguments answered on a line it did not name, evaluates the query.
   const queried =
     view.query !== undefined &&
-    (exact
+    (named
       ? view.query.record_ordinals.includes(line.base.ordinal)
       : values.size > 0);
   if (queried) {
@@ -451,19 +498,20 @@ const listSelection = (
 /** A list call renders the entities its line selects from the state into that line's recorded envelope. */
 const answerList = (
   serving: StateServing,
-  call: ToolCall,
+  call: ListCall,
   view: StateListView,
-  base: RecordedExchange,
+  match: ReplaySelection,
 ): Result<StateAnswer, AnalysisError> => {
   const { source, store } = serving;
-  const { tool, args, exact } = call;
+  const { tool, args, named, observedQuery } = call;
+  const base = match.exchange;
   const envelope = recordedJson(base);
   const recorded =
     envelope === undefined ? undefined : listItems(envelope, view.pointer);
   if (envelope === undefined || recorded === undefined)
-    return fromRecording(source, tool, args, "body-unusable");
+    return fromRecording(source, tool, args, "body-unusable", observedQuery);
   // A requested page the collection has outgrown is answered as recorded, never with more items than it asked for.
-  const size = exact
+  const size = named
     ? pageBound(base.query ?? undefined, recorded.length)
     : undefined;
   if (
@@ -471,10 +519,16 @@ const answerList = (
     size !== undefined &&
     store.inCollection(view.type, collectionPathOf(base, false)).length > size
   )
-    return fromRecording(source, tool, args, "page-exceeded");
+    return fromRecording(source, tool, args, "page-exceeded", observedQuery);
   const selection = listSelection(store, call, view, { base, recorded });
   if (selection === undefined)
-    return fromRecording(source, tool, args, "unrecorded-request");
+    return fromRecording(
+      source,
+      tool,
+      args,
+      "unrecorded-request",
+      observedQuery,
+    );
   const volatile = new Set(store.type(view.type)?.volatile_fields);
   const items: JsonObject[] = [];
   for (const entity of selection.members) {
@@ -491,7 +545,7 @@ const answerList = (
           items,
           selection.total,
         );
-  return stateAnswer(serving, { exchange: base, exact }, body, {
+  return stateAnswer(serving, match, body, {
     source: "state",
     view: "list",
     type: view.type,
@@ -505,12 +559,12 @@ const answerList = (
 const answerDocument = (
   serving: StateServing,
   tool: EnvironmentManifestTool,
-  base: RecordedExchange,
+  selection: ReplaySelection,
 ): Result<StateAnswer, AnalysisError> => {
   const current = serving.store.document(tool.name);
   if (current === undefined)
     return err(refused(tool, `The state holds no document for ${tool.name}.`));
-  return stateAnswer(serving, { exchange: base, exact: true }, current.value, {
+  return stateAnswer(serving, selection, current.value, {
     source: "state",
     view: "document",
     path: current.path,
@@ -539,15 +593,9 @@ const answerCheckedLine = (
     observedQuery,
   );
   const base =
-    named ??
+    named?.exchange ??
     (view.shape === "list"
-      ? (unfilteredLine(
-          serving.source,
-          tool,
-          allLines(view),
-          args,
-          observedQuery,
-        ) ?? queryLine(serving.source, tool, view, args, observedQuery))
+      ? fallbackListLine(serving.source, tool, view, args, observedQuery)
       : undefined);
   if (base === undefined)
     return fromRecording(
@@ -557,15 +605,15 @@ const answerCheckedLine = (
       "unrecorded-request",
       observedQuery,
     );
-  // An unfiltered call answers on a line it did not name, so its replay match is not exact.
+  const selection = named ?? { exchange: base, exact: false };
   return view.shape === "list"
     ? answerList(
         serving,
-        { tool, args, exact: named !== undefined },
+        { tool, args, observedQuery, named: named !== undefined },
         view,
-        base,
+        selection,
       )
-    : answerDocument(serving, tool, base);
+    : answerDocument(serving, tool, selection);
 };
 
 /** Answer one read tool call from the live state where its view is state-backed, else from its recordings. */
@@ -575,26 +623,17 @@ export const answerFromState = (
   args: ReplayArguments,
   observedQuery?: ObservedQuery,
 ): Result<StateAnswer, AnalysisError> => {
-  if (hasRepeatedQueryArgument(tool, args))
-    return fromRecording(
-      serving.source,
-      tool,
-      args,
-      "query-multiplicity",
-      observedQuery,
-    );
-  const view = serving.store.state.views.get(tool.name);
-  if (view === undefined)
-    return fromRecording(serving.source, tool, args, "no-view", observedQuery);
+  const repeated = hasRepeatedQueryArgument(tool, args);
+  const view = repeated ? undefined : serving.store.state.views.get(tool.name);
+  if (view === undefined || view.shape === "recorded") {
+    const reason = repeated
+      ? "query-multiplicity"
+      : view === undefined
+        ? "no-view"
+        : view.reason;
+    return fromRecording(serving.source, tool, args, reason, observedQuery);
+  }
   switch (view.shape) {
-    case "recorded":
-      return fromRecording(
-        serving.source,
-        tool,
-        args,
-        view.reason,
-        observedQuery,
-      );
     case "item":
       return answerItem(serving, tool, view, args, observedQuery);
     case "list":

@@ -25,7 +25,6 @@ import {
   type JavaScriptRuntimeTargetLocation,
 } from "./javascriptRuntimeObservation.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import type { Evidence } from "../evidence.js";
 import { parseActiveElectronCapture } from "./javascriptRuntimeReconciliationActive.js";
 import {
@@ -43,31 +42,12 @@ interface RuntimeCaptureBase {
 }
 
 interface NormalizedV8Inspection {
-  readonly target:
-    | {
-        readonly target_id: string;
-        readonly type: string;
-        readonly title: string;
-        readonly attached: boolean | null;
-        readonly file_path: string;
-      }
-    | {
-        readonly target_id: string;
-        readonly type: string;
-        readonly title: string;
-        readonly attached: boolean | null;
-        readonly url: string;
-      }
-    | {
-        readonly target_id: string;
-        readonly type: string;
-        readonly title: string;
-        readonly attached: boolean | null;
-        readonly unresolved_location: Extract<
-          JavaScriptRuntimeObservation["target"]["location"],
-          { kind: "unresolved" }
-        >;
-      };
+  readonly target: {
+    readonly target_id: string;
+    readonly type: string;
+    readonly title: string;
+    readonly attached: boolean | null;
+  } & ReturnType<typeof runtimeLocation>;
   readonly frames: readonly [];
   readonly scripts: {
     readonly items: readonly (Readonly<{
@@ -124,24 +104,9 @@ export type ParsedRuntimeCapture =
       };
     });
 
-/** Parse only supported passive web/Electron inspection Evidence. */
-export const parseRuntimeCaptures = (
-  observations: readonly Evidence[],
-  path: readonly (string | number)[] = ["runtime_observations"],
-): ParsedRuntimeCapture[] =>
-  observations
-    .map((observation, index) =>
-      parseRuntimeCapture(observation, [...path, index]),
-    )
-    .sort((left, right) =>
-      compareUnicodeCodePoints(
-        left.evidence.evidence_id,
-        right.evidence.evidence_id,
-      ),
-    );
-
-const parseRuntimeCapture = (
-  input: Evidence,
+/** Authenticate one source before interpreting its runtime capture. */
+export const parseRuntimeCapture = (
+  input: unknown,
   evidencePath: readonly (string | number)[],
 ): ParsedRuntimeCapture => {
   const evidence = authenticateRuntimeEvidence(input, evidencePath);

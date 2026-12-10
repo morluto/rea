@@ -9,19 +9,10 @@ import { calleeName } from "./javascriptStaticAnalysisHelpers.js";
 import type { JavaScriptBindingIndex } from "./javascriptSemanticState.js";
 import { createJavaScriptGraphqlScan } from "./javascriptGraphqlOperations.js";
 
-/** One RPC operation or transport URL recovered from client-side syntax. */
-export interface JavaScriptRpcEndpoint {
-  readonly value: string;
-  readonly mechanism: string;
-}
-
-/** Feed every AST node in pre-order, then drain finish() for Source findings. */
-export interface JavaScriptRpcScan {
-  inspect(node: t.Node): JavaScriptRpcEndpoint | undefined;
-  finish(): Iterable<
-    (JavaScriptRpcEndpoint & { readonly node: t.Node }) | void
-  >;
-}
+import type {
+  JavaScriptRpcEndpoint,
+  JavaScriptRpcScan,
+} from "./javascriptRpcEndpoint.js";
 
 // tRPC proxies preserve router and procedure names as property names, so they
 // survive identifier minification. Method names follow @trpc/react-query and
@@ -128,25 +119,12 @@ const objectKeys = (node: t.Node | undefined): readonly string[] =>
       })
     : [];
 
-/** Bundlers use `(0, imported.factory)` to call an import without a receiver. */
-const rpcFactoryName = (callee: t.Node): string => {
-  let current = unwrapJavaScriptExpression(callee).node;
-  while (t.isSequenceExpression(current)) {
-    const last = current.expressions.at(-1);
-    if (last === undefined) return "";
-    current = unwrapJavaScriptExpression(last).node;
-  }
-  return calleeName(current);
-};
-
 /** Whether an initializer has the syntax of a documented tRPC client factory. */
 export const isJavaScriptRpcClientFactory = (node: t.Node): boolean => {
   const call = unwrapJavaScriptExpression(node).node;
   return (
     (t.isCallExpression(call) || t.isOptionalCallExpression(call)) &&
-    TRPC_CLIENT_FACTORIES.has(
-      rpcFactoryName(call.callee).split(".").pop() ?? "",
-    )
+    TRPC_CLIENT_FACTORIES.has(calleeName(call.callee).split(".").pop() ?? "")
   );
 };
 
@@ -154,7 +132,7 @@ export const isJavaScriptRpcClientFactory = (node: t.Node): boolean => {
 const trpcLinkUrl = (
   node: t.CallExpression | t.OptionalCallExpression,
 ): JavaScriptRpcEndpoint | undefined => {
-  const name = rpcFactoryName(node.callee);
+  const name = calleeName(node.callee);
   const factory = name.slice(name.lastIndexOf(".") + 1);
   if (!TRPC_URL_LINKS.has(factory)) return undefined;
   const options = node.arguments[0];

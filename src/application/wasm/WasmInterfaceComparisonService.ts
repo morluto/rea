@@ -1,8 +1,9 @@
-import {
-  WASM_INTERFACE_REPRESENTATION_BYTES,
-  wasmInterfaceEntryRepresentationBytes,
-} from "../../domain/wasm/wasmInterface.js";
+import { unknownTarget } from "../../domain/targetIdentity.js";
+import { joinCoverageStatus } from "../../domain/coverage.js";
+import { wasmInterfaceEntryRepresentationBytes } from "../../domain/wasm/wasmInterface.js";
 import { setImmediate } from "node:timers/promises";
+import { constants as bufferConstants } from "node:buffer";
+import { requireAuthenticationHeadroom } from "../JsonAuthenticationHeadroom.js";
 import { ARTIFACT_COMPARISON_PROVIDER } from "../../domain/comparisonEvidenceIdentity.js";
 import {
   compareWasmInterfacesInputSchema,
@@ -10,7 +11,8 @@ import {
 } from "../../contracts/wasm/wasmComparisonContracts.js";
 import {
   createEvidence,
-  parseEvidence,
+  evidenceEnvelopeForAdmission,
+  evidenceFileTarget,
   type Evidence,
 } from "../../domain/evidence.js";
 import {
@@ -20,47 +22,74 @@ import {
 } from "../../domain/wasm/wasmArtifact.js";
 import type { WasmInterfaceEntry } from "../../domain/wasm/wasmInterface.js";
 import {
-  AnalysisCancelledError,
   AnalysisInputError,
-  AnalysisResourceConstraintError,
+  cancelledBy,
 } from "../../domain/analysisErrorCore.js";
-import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
+import { WasmInterfaceBudget } from "../../domain/wasm/wasmInterfaceBudget.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
-import { err, type Result } from "../../domain/result.js";
+import { err, ok, type Result } from "../../domain/result.js";
 import {
-  resolvePairedEvidenceRequest,
+  resolveEvidenceRequest,
   type EvidenceLookup,
 } from "../EvidenceInputResolver.js";
-import type { ExecutionOptions } from "../AnalysisProvider.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { z } from "zod";
+import {
+  readEvidence,
+  readEvidencePayload,
+} from "../../domain/evidenceValidation.js";
+import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
+import type { EvidenceInputPath } from "../../domain/evidenceInputContract.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
+import type { EvidenceWorkflowExecution } from "../investigation/EvidenceWorkflowExecution.js";
+import {
+  withEvidenceSources,
+  type AnalysisResultWithSources,
+} from "../investigation/recordEvidenceSources.js";
 
 const OPERATION = "compare_wasm_interfaces";
-const parseInspection = (
-  raw: unknown,
-): { evidence: Evidence; result: WasmArtifact } => {
-  const evidence = parseEvidence(raw);
-  if (evidence.operation !== "inspect_wasm_artifact")
-    throw new TypeError("Expected complete inspect_wasm_artifact Evidence");
-  const result = wasmArtifactSchema.parse(evidence.normalized_result);
+const PRODUCER = "inspect_wasm_artifact";
+
+/** Authenticate one side and require the inspection producer's record. */
+const admitInspection = (
+  input: unknown,
+  path: EvidenceInputPath,
+): Result<Evidence, AnalysisError> => {
+  const side = path[0] === "right" ? "right" : "left";
+  const record = readEvidence(input, { side });
+  if (!record.ok || record.value.operation === PRODUCER) return record;
+  const message = `Expected ${PRODUCER} Evidence, received ${record.value.operation}`;
+  return err(
+    new AnalysisInputError(OPERATION, { userMessage: message }, [
+      { path: [...path], reason: "invalid_value", message },
+    ]),
+  );
+};
+
+/** Read the inspection payload and bind it to the record's own subject. */
+const readInspection = (
+  evidence: Evidence,
+  side: "left" | "right",
+): Result<
+  { evidence: Evidence; result: WasmArtifact },
+  EvidenceIntegrityError
+> => {
+  const parsed = readEvidencePayload(
+    wasmArtifactSchema,
+    evidence.normalized_result,
+    { side, within: ["normalized_result"] },
+  );
+  if (!parsed.ok) return parsed;
+  const result = parsed.value;
   if (
-    !wasmArtifactMatchesSubject(
-      result.artifact,
-      evidence.subject === null
-        ? null
-        : {
-            path: evidence.subject.local_path,
-            sha256: evidence.subject.digest.sha256,
-            format: evidence.subject.format,
-          },
-    ) ||
-    evidence.parameters.path !== result.artifact.path
+    wasmArtifactMatchesSubject(result.artifact, evidenceFileTarget(evidence)) &&
+    evidence.parameters.path === result.artifact.path
   )
-    throw new TypeError(
-      "WASM Evidence subject/selection does not match normalized artifact identity",
-    );
-  return { evidence, result };
+    return ok({ evidence, result });
+  const message = `WASM Evidence ${evidence.evidence_id} subject or selected path does not match its normalized artifact identity`;
+  return err(
+    new EvidenceIntegrityError(message, { userMessage: message, side }),
+  );
 };
 
 /** Compare only producer-owned typed facts; no raw WAT or original file is reread. */
@@ -68,30 +97,34 @@ export const compareWasmInterfaces = async (
   rawInput: unknown,
   options?: ExecutionOptions,
   lookup?: EvidenceLookup,
-): Promise<Result<Evidence, AnalysisError>> => {
+): Promise<AnalysisResultWithSources<EvidenceWorkflowExecution>> => {
   if (options?.signal?.aborted)
-    return err(
-      new AnalysisCancelledError(OPERATION, { cause: options.signal.reason }),
-    );
-  const parsed = compareWasmInterfacesInputSchema.safeParse(rawInput);
-  if (!parsed.success)
-    return err(
-      analysisInputErrorFromIssues(OPERATION, parsed.error.issues, rawInput),
-    );
-  const resolved = resolvePairedEvidenceRequest(parsed.data, lookup);
+    return err(cancelledBy(OPERATION, options.signal));
+  const resolved = resolveEvidenceRequest(
+    OPERATION,
+    rawInput,
+    compareWasmInterfacesInputSchema,
+    lookup,
+    {
+      ...(options?.signal === undefined ? {} : { signal: options.signal }),
+      completeProducers: [PRODUCER],
+      readEvidence: admitInspection,
+    },
+  );
   if (!resolved.ok) return resolved;
   const assertActive = () => {
-    if (options?.signal?.aborted)
-      throw new AnalysisCancelledError(OPERATION, {
-        cause: options.signal.reason,
-      });
+    if (options?.signal?.aborted) throw cancelledBy(OPERATION, options.signal);
   };
   try {
     await setImmediate();
     assertActive();
-    const left = parseInspection(resolved.value.left);
-    const right = parseInspection(resolved.value.right);
-    const scope = parsed.data.scope;
+    const parsedLeft = readInspection(resolved.value.input.left, "left");
+    if (!parsedLeft.ok) return parsedLeft;
+    const parsedRight = readInspection(resolved.value.input.right, "right");
+    if (!parsedRight.ok) return parsedRight;
+    const left = parsedLeft.value;
+    const right = parsedRight.value;
+    const scope = resolved.value.input.scope;
     const selected = (entry: WasmInterfaceEntry): boolean =>
       scope === "both" ||
       entry.direction === (scope === "imports" ? "import" : "export");
@@ -103,28 +136,37 @@ export const compareWasmInterfaces = async (
         entry: WasmInterfaceEntry;
       }
     >();
+    const budget = new WasmInterfaceBudget(
+      resolved.value.input.max_interface_bytes,
+      OPERATION,
+    );
     let work = 0;
     for (const [side, inspection] of [
       ["left", left],
       ["right", right],
     ] as const) {
+      // optional-fact-default: inventory coverage records an absent interface as unknown.
       for (const entry of inspection.result.interface?.entries ?? []) {
         if (++work % 256 === 0) {
           await setImmediate();
           assertActive();
         }
         if (!selected(entry)) continue;
+        budget.reserve(wasmInterfaceEntryRepresentationBytes(entry));
         const key = JSON.stringify([entry.direction, entry.module, entry.name]);
         let group = groups.get(key);
         if (group === undefined) {
+          budget.reserve(512);
           group = { left: [], right: [], entry };
           groups.set(key, group);
         }
         group[side].push(entry);
       }
     }
-    const knownInventory = (inspection: typeof left): boolean =>
-      inspection.result.interface?.state === "complete";
+    const inventoryCoverage = joinCoverageStatus([
+      left.result.interface?.state ?? "unknown",
+      right.result.interface?.state ?? "unknown",
+    ]);
     const changes: z.infer<typeof wasmInterfaceComparisonSchema>["changes"] =
       [];
     const summary = {
@@ -134,29 +176,7 @@ export const compareWasmInterfaces = async (
       unchanged: 0,
       unknown: 0,
     };
-    let remaining = WASM_INTERFACE_REPRESENTATION_BYTES;
     for (const group of groups.values()) {
-      remaining -=
-        512 +
-        group.left.reduce(
-          (sum, entry) => sum + wasmInterfaceEntryRepresentationBytes(entry),
-          0,
-        ) +
-        group.right.reduce(
-          (sum, entry) => sum + wasmInterfaceEntryRepresentationBytes(entry),
-          0,
-        );
-      if (remaining < 0)
-        throw new AnalysisResourceConstraintError(
-          OPERATION,
-          "capacity",
-          "WASM comparison exceeds typed interface representation capacity",
-          { maximum_bytes: WASM_INTERFACE_REPRESENTATION_BYTES },
-          fixedAllowanceOptions(
-            "The WASM interface comparison inventory",
-            "bytes",
-          ),
-        );
       if (++work % 256 === 0) {
         await setImmediate();
         assertActive();
@@ -169,7 +189,7 @@ export const compareWasmInterfaces = async (
         state = "unknown";
         reason =
           "Duplicate interface names are ambiguous; all occurrences retained";
-      } else if (!knownInventory(left) || !knownInventory(right)) {
+      } else if (inventoryCoverage !== "complete") {
         state = "unknown";
         reason =
           "Incomplete interface inventories cannot establish per-key uniqueness or absence";
@@ -212,18 +232,17 @@ export const compareWasmInterfaces = async (
         compareText(a.module ?? "", b.module ?? "") ||
         compareText(a.name, b.name),
     );
+    const joined = joinCoverageStatus([
+      inventoryCoverage,
+      summary.unknown > 0 ? "partial" : "complete",
+    ]);
     const coverage =
-      left.result.interface === undefined &&
-      right.result.interface === undefined
-        ? "unknown"
-        : !knownInventory(left) || !knownInventory(right) || summary.unknown > 0
-          ? "partial"
-          : "complete-within-inputs";
+      joined === "complete" ? ("complete-within-inputs" as const) : joined;
     const limitations = [
       "Exact declared interface equality is not runtime/ABI compatibility, successful linking or original-source identity.",
       "Typed facts come from the selected validated WABT decoding; unsupported signature semantics and duplicate names remain unknown.",
     ];
-    const report = wasmInterfaceComparisonSchema.parse({
+    const observedReport = {
       left: {
         evidence_id: left.evidence.evidence_id,
         artifact: left.result.artifact,
@@ -237,33 +256,56 @@ export const compareWasmInterfaces = async (
       changes,
       summary,
       limitations,
-    });
-    const evidence = createEvidence(undefined, ARTIFACT_COMPARISON_PROVIDER, {
+    };
+    const observation = {
       operation: OPERATION,
       predicateType: "rea.wasm-interface-comparison",
       parameters: {
         left_evidence_id: left.evidence.evidence_id,
         right_evidence_id: right.evidence.evidence_id,
         scope,
+        ...(resolved.value.input.max_interface_bytes === undefined
+          ? {}
+          : { max_interface_bytes: resolved.value.input.max_interface_bytes }),
       },
-      result: report,
-      confidence: "derived",
-      authority: "analyst-inference",
+      result: observedReport,
+      confidence: "derived" as const,
+      authority: "analyst-inference" as const,
       limitations,
       evidenceLinks: [left.evidence.evidence_id, right.evidence.evidence_id],
-    });
+    };
+    const admission = requireAuthenticationHeadroom(
+      evidenceEnvelopeForAdmission(
+        unknownTarget("derived-from-linked-evidence"),
+        ARTIFACT_COMPARISON_PROVIDER,
+        observation,
+      ),
+      {
+        operation: OPERATION,
+        path: "selected WASM Evidence",
+        description: "Complete WASM comparison Evidence cannot be assembled",
+        serializedCodeUnitLimit: bufferConstants.MAX_STRING_LENGTH,
+      },
+    );
+    if (!admission.ok) return admission;
+    const report = wasmInterfaceComparisonSchema.parse(observedReport);
+    const evidence = createEvidence(
+      unknownTarget("derived-from-linked-evidence"),
+      ARTIFACT_COMPARISON_PROVIDER,
+      {
+        ...observation,
+        result: report,
+      },
+    );
     await setImmediate();
-    return completeProviderEvidence(evidence, options?.signal);
+    const completed = completeProviderEvidence(evidence, options?.signal);
+    const sources = [left.evidence, right.evidence];
+    return withEvidenceSources(
+      completed.ok ? ok({ evidence: completed.value, sources }) : completed,
+      sources,
+    );
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) return err(cause);
-    return err(
-      new AnalysisInputError(OPERATION, { cause }, [
-        {
-          path: [],
-          reason: "invalid_value",
-          message: cause instanceof Error ? cause.message : String(cause),
-        },
-      ]),
-    );
+    throw cause;
   }
 };

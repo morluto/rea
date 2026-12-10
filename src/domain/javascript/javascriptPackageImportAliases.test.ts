@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   classifyPackageImportSpecifier,
   classifyPackageImportTargetString,
-  lookupExactPackageImport,
+  lookupPackageImport,
 } from "./javascriptPackageImportAliases.js";
 
 describe("package import specifier classification", () => {
@@ -47,7 +47,7 @@ describe("package import specifier classification", () => {
 describe("exact package import lookup", () => {
   it("returns the exact target without falling through to another key", () => {
     expect(
-      lookupExactPackageImport(
+      lookupPackageImport(
         { "#config": "./config.cjs", "#other": "./other.cjs" },
         "#config",
       ),
@@ -60,7 +60,7 @@ describe("exact package import lookup", () => {
 
   it("names declared exact keys when the requested alias is absent", () => {
     expect(
-      lookupExactPackageImport({ "#config": "./config.cjs" }, "#missing"),
+      lookupPackageImport({ "#config": "./config.cjs" }, "#missing"),
     ).toEqual({
       kind: "missing-key",
       declared: ["#config"],
@@ -69,7 +69,7 @@ describe("exact package import lookup", () => {
 
   it("matches a pattern key and captures the enclosed substring", () => {
     expect(
-      lookupExactPackageImport({ "#internal/*": "./src/*.js" }, "#internal/a"),
+      lookupPackageImport({ "#internal/*": "./src/*.js" }, "#internal/a"),
     ).toEqual({
       kind: "pattern-found",
       target: "./src/*.js",
@@ -79,7 +79,7 @@ describe("exact package import lookup", () => {
   });
 
   it("matches a pattern key that lacks the hash prefix, like Node", () => {
-    expect(lookupExactPackageImport({ "*": "./src/*.js" }, "#foo")).toEqual({
+    expect(lookupPackageImport({ "*": "./src/*.js" }, "#foo")).toEqual({
       kind: "pattern-found",
       target: "./src/*.js",
       capture: "#foo",
@@ -89,7 +89,7 @@ describe("exact package import lookup", () => {
 
   it("reports a miss when no pattern key matches", () => {
     expect(
-      lookupExactPackageImport({ "#internal/*": "./src/*.js" }, "#other/a"),
+      lookupPackageImport({ "#internal/*": "./src/*.js" }, "#other/a"),
     ).toEqual({
       kind: "missing-key",
       declared: ["#internal/*"],
@@ -110,10 +110,7 @@ describe("exact package import lookup", () => {
     "matches only a single nonempty wildcard between its prefix and suffix: %s, %s",
     (pattern, specifier, kind) => {
       expect(
-        lookupExactPackageImport(
-          { [pattern]: "./unsupported/*.js" },
-          specifier,
-        ),
+        lookupPackageImport({ [pattern]: "./unsupported/*.js" }, specifier),
       ).toMatchObject({ kind, declared: [pattern] });
     },
   );
@@ -126,7 +123,7 @@ describe("exact package import lookup", () => {
     "preserves an exact target $target ahead of a matching wildcard",
     ({ target }) => {
       expect(
-        lookupExactPackageImport(
+        lookupPackageImport(
           { "#config": target, "#*": "./unsupported/*.js" },
           "#config",
         ),
@@ -140,7 +137,7 @@ describe("exact package import lookup", () => {
 
   it("still selects an exact key when the same map also has patterns", () => {
     expect(
-      lookupExactPackageImport(
+      lookupPackageImport(
         { "#config": "./config.cjs", "#internal/*": "./src/*.js" },
         "#config",
       ),
@@ -154,7 +151,7 @@ describe("exact package import lookup", () => {
   it.each([undefined, null, "./config.cjs", ["#config"], 7] as const)(
     "treats non-object imports value %j as an undefined map",
     (imports) => {
-      expect(lookupExactPackageImport(imports, "#config")).toEqual({
+      expect(lookupPackageImport(imports, "#config")).toEqual({
         kind: "undefined-map",
       });
     },
@@ -162,7 +159,7 @@ describe("exact package import lookup", () => {
 
   it("matches a literal star request by pattern capture rather than exact lookup", () => {
     expect(
-      lookupExactPackageImport({ "#internal/*": "./src/*.js" }, "#internal/*"),
+      lookupPackageImport({ "#internal/*": "./src/*.js" }, "#internal/*"),
     ).toEqual({
       kind: "pattern-found",
       target: "./src/*.js",

@@ -87,7 +87,8 @@ const createTypeRenderer = (
   };
   const pointer = (address: bigint, label: string): bigint => {
     const value = readSlot(image, address);
-    if (value === "unknown") return unresolved(address, label);
+    if (value === "unknown" || value === "imported")
+      return unresolved(address, label);
     return (
       value ?? fail(`${label} at 0x${address.toString(16)} is not file mapped`)
     );
@@ -106,6 +107,8 @@ const createTypeRenderer = (
       throw new Il2cppBinaryFormatFailure(
         "native-type-text-capacity",
         `rendered type text workspace exceeds ${TYPE_TEXT_BYTES} UTF-8 bytes`,
+        TYPE_TEXT_BYTES,
+        "bytes",
       );
     beforeText?.(bytes);
   };
@@ -131,6 +134,8 @@ const createTypeRenderer = (
       throw new Il2cppBinaryFormatFailure(
         "type-nesting-capacity",
         `type rendering exceeds ${TYPE_DEPTH} nested frames`,
+        TYPE_DEPTH,
+        "frames",
       );
     active.add(address);
     try {

@@ -1,4 +1,5 @@
 import { collectNumericIssues } from "./AdbNumericIssues.js";
+import { ADB_COMPONENT_PATTERN } from "../domain/adb/adbDeviceAnalysis.js";
 import type {
   AdbDisplayNumericIssues,
   AdbPackageNumericIssues,
@@ -319,15 +320,18 @@ export const parseWindowFocusOutput = (
   };
 };
 
-export interface AdbPackageDetails {
-  readonly versionName: string | null;
+interface ParsedPackageFields {
+  versionName: string | null;
   /** Signed 64-bit long version code exactly as Package Manager prints it. */
-  readonly versionCode: string | null;
-  readonly firstInstallTime: string | null;
-  readonly lastUpdateTime: string | null;
-  readonly installerPackageName: string | null;
-  readonly userId: number | null;
-  readonly pkgFlags: string | null;
+  versionCode: string | null;
+  firstInstallTime: string | null;
+  lastUpdateTime: string | null;
+  installerPackageName: string | null;
+  userId: number | null;
+  pkgFlags: string | null;
+}
+
+export interface AdbPackageDetails extends Readonly<ParsedPackageFields> {
   readonly requestedPermissions: number | null;
   readonly numericIssues: AdbPackageNumericIssues;
 }
@@ -353,15 +357,7 @@ const absentInstallerOrName = (value: string): string | null =>
 export const parseDumpsysPackageOutput = (
   stdout: string,
 ): AdbPackageDetails => {
-  const details: {
-    versionName: string | null;
-    versionCode: string | null;
-    firstInstallTime: string | null;
-    lastUpdateTime: string | null;
-    installerPackageName: string | null;
-    userId: number | null;
-    pkgFlags: string | null;
-  } = {
+  const details: ParsedPackageFields = {
     versionName: null,
     versionCode: null,
     firstInstallTime: null,
@@ -409,9 +405,16 @@ export const parseDumpsysPackageOutput = (
         parsedPackageAvailable = true;
     } else if (key === "versionName" && details.versionName === null)
       details.versionName = rawValue;
-    else if (key === "versionCode" && details.versionCode === null) {
-      const parsed = /^(-?\d+)/u.exec(value);
-      if (parsed !== null) details.versionCode = parsed[1]!;
+    else if (key === "versionCode") {
+      const parsed = /^(-?\d+)(?=\s|$)/u.exec(value);
+      if (parsed === null)
+        issues.add({
+          command: "dumpsys package",
+          field: "version_code",
+          reason: "invalid_format",
+          raw_line: line,
+        });
+      else if (details.versionCode === null) details.versionCode = parsed[1]!;
     } else if (key === "firstInstallTime" && details.firstInstallTime === null)
       details.firstInstallTime = value === "" ? null : value;
     else if (key === "lastUpdateTime" && details.lastUpdateTime === null)
@@ -422,7 +425,10 @@ export const parseDumpsysPackageOutput = (
     )
       details.installerPackageName = absentInstallerOrName(value);
     else if (key === "userId" || key === "appId") {
-      const parsed = /^(\d+)/u.exec(value);
+      // The decimal ID must end its token: Package Manager separates later
+      // fields with whitespace, so attached text makes the declaration
+      // malformed instead of admitting its digit prefix.
+      const parsed = /^(\d+)(?:\s|$)/u.exec(value);
       const admitted = parsed === null ? null : safeInteger(parsed[1]!);
       if (admitted === null)
         issues.add({
@@ -498,15 +504,22 @@ export const parsePackageChangeOutput = (
 };
 
 /**
- * Parse `cmd package resolve-activity --brief` output: the component is the
- * last non-empty line.
+ * Parse the final `cmd package resolve-activity --brief` line. Only a
+ * complete component belonging to the selected package can authorize start.
+ * Missing or malformed output does not establish that a launcher is absent.
  */
-export const parseResolveActivityOutput = (stdout: string): string | null => {
-  const lines = stdout
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !/^No activity found$/iu.test(line));
-  return lines.length === 0 ? null : lines[lines.length - 1]!;
+export const parseResolveActivityOutput = (
+  stdout: string,
+  packageName: string,
+):
+  | { readonly status: "resolved"; readonly component: string }
+  | { readonly status: "not_found" }
+  | { readonly status: "unknown" } => {
+  const line = stdout.trim().split(/\r?\n/u).at(-1)!.trim();
+  if (/^No activity found$/iu.test(line)) return { status: "not_found" };
+  if (ADB_COMPONENT_PATTERN.test(line) && line.startsWith(`${packageName}/`))
+    return { status: "resolved", component: line };
+  return { status: "unknown" };
 };
 
 /** Parsed facts and verdict from the full `am start -W` report. */
@@ -607,28 +620,5 @@ export const parseAmStartOutput = (
     reason:
       reason ??
       (text === "" ? "am start returned no activity" : text.slice(0, 512)),
-  };
-};
-
-const PNG_SIGNATURE = Buffer.from([
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-]);
-
-/** Read image dimensions from a PNG header, or null for other payloads. */
-export const parsePngDimensions = (
-  bytes: Uint8Array,
-): {
-  width: number | null;
-  height: number | null;
-} => {
-  if (
-    bytes.length < 24 ||
-    !Buffer.from(bytes.subarray(0, 8)).equals(PNG_SIGNATURE)
-  )
-    return { width: null, height: null };
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  return {
-    width: view.getUint32(16),
-    height: view.getUint32(20),
   };
 };

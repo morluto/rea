@@ -1,7 +1,5 @@
-import {
-  hasCompleteMethodRows,
-  type ManagedComparisonScope,
-} from "./managedMemberComparisonCoverage.js";
+import { groupByNonNullKey } from "../appendToMapList.js";
+import type { ManagedComparisonScope } from "./managedMemberComparisonCoverage.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import {
   managedMemberInspectionSchema,
@@ -12,10 +10,7 @@ import type {
   ManagedMemberComparisonResult,
   ManagedMemberComparisonSide,
 } from "./managedMemberComparison.js";
-import {
-  comparableSides,
-  signatureIdentity,
-} from "./managedMemberSignatureIdentity.js";
+import { signatureIdentity } from "./managedMemberSignatureIdentity.js";
 type Method = ManagedMemberInspection["methods"][number];
 type Field = ManagedMemberInspection["fields"][number];
 
@@ -49,14 +44,34 @@ interface Ambiguous<Item> {
   readonly basis: ConcreteMatchBasis;
 }
 
-/** A declared type: a historical bare name or a tagged observed nominal digest. */
-type DeclaredName = string | string[] | null;
-type DeclaredNameOf = (item: Method | Field) => DeclaredName;
-const keyMethod = (item: Method, declared: DeclaredNameOf): Keyed<Method> => ({
+/** A declared type's tagged observed nominal digest; null when unresolved. */
+type DeclaredName = readonly ["nominal-name-sha256", string] | null;
+const keyIdentity = (
+  item: Method | Field,
+  declaringType: DeclaredName,
+  kind: "method" | "field",
+) => {
+  const signatureId = signatureIdentity(item.signature);
+  return {
+    identity: digestCanonicalValue(
+      [declaringType, item.name],
+      "Managed comparison",
+    ),
+    identityUnavailable: declaringType === null,
+    signatureId,
+    signatureKey:
+      declaringType === null
+        ? null
+        : digestCanonicalValue(
+            [`${kind}-signature`, declaringType, item.name, signatureId],
+            "Managed comparison",
+          ),
+  };
+};
+
+const keyMethod = (item: Method, declared: DeclaredName): Keyed<Method> => ({
   item,
-  identity: identityOf({ declaring_type: declared(item), name: item.name }),
-  identityUnavailable: declared(item) === null,
-  signatureId: signatureIdentity(item.signature),
+  ...keyIdentity(item, declared, "method"),
   exactKey:
     item.body.status === "present" &&
     item.body.il_sha256 !== null &&
@@ -71,20 +86,6 @@ const keyMethod = (item: Method, declared: DeclaredNameOf): Keyed<Method> => ({
           "Managed comparison",
         )
       : null,
-  // The blob, with type operands named, is the exact signature; decoding
-  // only gates the shape keys.
-  signatureKey:
-    declared(item) === null
-      ? null
-      : digestCanonicalValue(
-          [
-            "method-signature",
-            declared(item),
-            item.name,
-            signatureIdentity(item.signature),
-          ],
-          "Managed comparison",
-        ),
   structuralKey:
     item.signature.parse_status === "decoded" && item.body.status === "present"
       ? digestCanonicalValue(
@@ -116,11 +117,9 @@ const keyMethod = (item: Method, declared: DeclaredNameOf): Keyed<Method> => ({
       : null,
 });
 
-const keyField = (item: Field, declared: DeclaredNameOf): Keyed<Field> => ({
+const keyField = (item: Field, declared: DeclaredName): Keyed<Field> => ({
   item,
-  identity: identityOf({ declaring_type: declared(item), name: item.name }),
-  identityUnavailable: declared(item) === null,
-  signatureId: signatureIdentity(item.signature),
+  ...keyIdentity(item, declared, "field"),
   exactKey:
     item.signature.parse_status === "decoded"
       ? digestCanonicalValue(
@@ -128,99 +127,52 @@ const keyField = (item: Field, declared: DeclaredNameOf): Keyed<Field> => ({
           "Managed comparison",
         )
       : null,
-  // Only an undecoded field reaches this round: a decoded field with the
-  // same signature already met its counterpart in the exact round.
-  signatureKey:
-    declared(item) === null
-      ? null
-      : digestCanonicalValue(
-          [
-            "field-signature",
-            declared(item),
-            item.name,
-            signatureIdentity(item.signature),
-          ],
-          "Managed comparison",
-        ),
-  structuralKey: digestCanonicalValue(
-    [
-      "field-structural",
-      item.signature.kind,
-      item.signature.field_type,
-      item.flags,
-    ],
-    "Managed comparison",
-  ),
+  // Field matching has no structural round: flags/type display strings do
+  // not establish a field signature identity.
+  structuralKey: null,
 });
 
-const matchMethods = (
-  left: readonly Keyed<Method>[],
-  right: readonly Keyed<Method>[],
+const matchMembers = <Item extends Declared>(
+  left: readonly Keyed<Item>[],
+  right: readonly Keyed<Item>[],
+  exactBasis: "exact-il-signature" | "field-signature",
   allowRemap: boolean,
-) =>
-  matchByKeys({
-    left,
-    right,
-    rounds: [
-      {
-        basis: "exact-il-signature",
-        key: declaredAs(({ exactKey }) => exactKey),
-      },
-      {
-        basis: "exact-signature",
-        key: ({ signatureKey }) => signatureKey,
-        competitionKey: ({ signatureId }) => signatureId,
-      },
-      {
-        basis: "structural-method-shape",
-        // An unresolved owner has no declared shape match to prove.
-        key: declaredAs((keyed) =>
-          keyed.identityUnavailable ? null : keyed.structuralKey,
-        ),
-        competitionKey: ({ structuralKey }) => structuralKey,
-      },
-      {
-        basis: "exact-il-signature",
-        key: ({ exactKey }) => (allowRemap ? exactKey : null),
-        remap: true,
-      },
-      {
-        basis: "structural-method-shape",
-        key: ({ structuralKey }) => (allowRemap ? structuralKey : null),
-        competitionKey: ({ structuralKey }) => structuralKey,
-        remap: true,
-      },
-    ],
+) => {
+  const structural = exactBasis === "exact-il-signature";
+  const rounds: MatchRound<Item>[] = [
+    { basis: exactBasis, key: declaredAs(({ exactKey }) => exactKey) },
+    {
+      basis: "exact-signature",
+      key: ({ signatureKey }) => signatureKey,
+      competitionKey: ({ signatureId }) => signatureId,
+    },
+  ];
+  if (structural)
+    rounds.push({
+      basis: "structural-method-shape",
+      // An unresolved owner has no declared shape match to prove.
+      key: declaredAs((keyed) =>
+        keyed.identityUnavailable ? null : keyed.structuralKey,
+      ),
+      competitionKey: ({ structuralKey }) => structuralKey,
+    });
+  rounds.push({
+    basis: exactBasis,
+    key: ({ exactKey }) => (allowRemap ? exactKey : null),
+    remap: true,
   });
+  if (structural)
+    rounds.push({
+      basis: "structural-method-shape",
+      key: ({ structuralKey }) => (allowRemap ? structuralKey : null),
+      competitionKey: ({ structuralKey }) => structuralKey,
+      remap: true,
+    });
+  return matchByKeys<Item>({ left, right, rounds });
+};
 
-const matchFields = (
-  left: readonly Keyed<Field>[],
-  right: readonly Keyed<Field>[],
-  allowRemap: boolean,
-) =>
-  matchByKeys({
-    left,
-    right,
-    rounds: [
-      {
-        basis: "field-signature",
-        key: declaredAs(({ exactKey }) => exactKey),
-      },
-      {
-        basis: "exact-signature",
-        key: ({ signatureKey }) => signatureKey,
-        competitionKey: ({ signatureId }) => signatureId,
-      },
-      {
-        basis: "field-signature",
-        key: ({ exactKey }) => (allowRemap ? exactKey : null),
-        remap: true,
-      },
-    ],
-  });
-
-export type ManagedMethodMatches = ReturnType<typeof matchMethods>;
-export type ManagedFieldMatches = ReturnType<typeof matchFields>;
+export type ManagedMethodMatches = ReturnType<typeof matchMembers<Method>>;
+export type ManagedFieldMatches = ReturnType<typeof matchMembers<Field>>;
 
 interface MatchRound<Item> {
   readonly basis: ConcreteMatchBasis;
@@ -242,15 +194,6 @@ interface MatchByKeysInput<Item> {
   readonly right: readonly Keyed<Item>[];
   readonly rounds: readonly MatchRound<Item>[];
 }
-
-export const identityOf = ({
-  declaring_type,
-  name,
-}: {
-  readonly declaring_type: DeclaredName;
-  readonly name: string;
-}): string =>
-  digestCanonicalValue([declaring_type, name], "Managed comparison");
 
 /** Narrow a key to members of one declared type and name. */
 const declaredAs =
@@ -296,13 +239,13 @@ const matchByKeys = <Item extends Declared>({
       round.remap === true
         ? ownerlessContested([openLeft, openRight], competitionKey)
         : new Set<string>();
-    const leftGroups = groupBy(
+    const leftGroups = groupByNonNullKey(
       round.remap === true
         ? remappable(openLeft, unpairedRight, competitionKey, remapContested)
         : openLeft.filter(declarable),
       round.key,
     );
-    const rightGroups = groupBy(
+    const rightGroups = groupByNonNullKey(
       round.remap === true
         ? remappable(openRight, unpairedLeft, competitionKey, remapContested)
         : openRight.filter(declarable),
@@ -380,8 +323,8 @@ const unresolvedSignatureAmbiguities = <Item extends Declared>(
 ): Ambiguous<Item>[] => {
   const key = (member: Keyed<Item>): string =>
     competitionIdentityKey(member, member.signatureId) ?? "";
-  const leftGroups = groupBy(left, key);
-  const rightGroups = groupBy(right, key);
+  const leftGroups = groupByNonNullKey(left, key);
+  const rightGroups = groupByNonNullKey(right, key);
   const groups: Ambiguous<Item>[] = [];
   for (const [signature, leftItems] of leftGroups) {
     const rightItems = rightGroups.get(signature);
@@ -477,21 +420,6 @@ const declaredCandidates = <Item extends Declared>(
   };
 };
 
-const groupBy = <Item>(
-  items: readonly Item[],
-  keyOf: (item: Item) => string | null,
-): Map<string, readonly Item[]> => {
-  const grouped = new Map<string, Item[]>();
-  for (const item of items) {
-    const key = keyOf(item);
-    if (key === null) continue;
-    const bucket = grouped.get(key) ?? [];
-    bucket.push(item);
-    grouped.set(key, bucket);
-  }
-  return grouped;
-};
-
 /**
  * Pair only members whose declaring type both sides observed. A member outside
  * the other side's selection stays one-sided, so a type selection never yields
@@ -529,62 +457,62 @@ const matchObserved = <Item extends Declared>(
 };
 
 export const keyMembers = (
-  observedLeft: ManagedMemberComparisonSide,
-  observedRight: ManagedMemberComparisonSide,
+  left: ManagedMemberComparisonSide,
+  right: ManagedMemberComparisonSide,
   scope: ManagedComparisonScope,
 ): {
-  readonly methodMatches: ReturnType<typeof matchMethods>;
-  readonly fieldMatches: ReturnType<typeof matchFields>;
+  readonly methodMatches: ManagedMethodMatches;
+  readonly fieldMatches: ManagedFieldMatches;
 } => {
-  const [left, right] = comparableSides(observedLeft, observedRight);
-  const modern =
-    left.result.nesting_read !== null && right.result.nesting_read !== null;
   const declared = (
     inspection: ManagedMemberInspection,
-    names: ReadonlyMap<string, string | null>,
-  ): DeclaredNameOf => {
+    side: ManagedComparisonScope["left"],
+  ): ((item: Method | Field) => DeclaredName) => {
     return (item) => {
-      if (inspection.nesting_read === false) return null;
-      const digest = names.get(item.declaring_type_token ?? "");
-      // A historical counterpart cannot repair an observed current name gap.
-      if (inspection.nesting_read !== null && digest == null) return null;
-      // Historical observations retain their explicitly limited bare-name mode.
-      if (!modern) return item.declaring_type;
+      if (!inspection.nesting_read || side.emptyMemberNames.has(item))
+        return null;
+      const digest = side.names.get(item.declaring_type_token ?? "");
       return digest == null ? null : ["nominal-name-sha256", digest];
     };
   };
-  const declaredLeft = declared(left.result, scope.left.names);
-  const declaredRight = declared(right.result, scope.right.names);
+  const declaredLeft = declared(left.result, scope.left);
+  const declaredRight = declared(right.result, scope.right);
+  const matchable = {
+    inLeft: (item: Method | Field) =>
+      !scope.right.emptyMemberNames.has(item) && scope.inLeft(item),
+    inRight: (item: Method | Field) =>
+      !scope.left.emptyMemberNames.has(item) && scope.inRight(item),
+  };
   return {
     methodMatches: matchObserved(
       left.result.methods,
       right.result.methods,
-      scope,
+      matchable,
       (a, b) =>
-        matchMethods(
+        matchMembers(
           a,
           b,
-          left.result.metadata.status === "complete" &&
-            right.result.metadata.status === "complete" &&
-            hasCompleteMethodRows(left.result) &&
-            hasCompleteMethodRows(right.result),
+          "exact-il-signature",
+          scope.left.inventoryComplete.method &&
+            scope.right.inventoryComplete.method,
         ),
-      (item) => keyMethod(item, declaredLeft),
-      (item) => keyMethod(item, declaredRight),
+      (item) => keyMethod(item, declaredLeft(item)),
+      (item) => keyMethod(item, declaredRight(item)),
     ),
     fieldMatches: matchObserved(
       left.result.fields,
       right.result.fields,
-      scope,
+      matchable,
       (a, b) =>
-        matchFields(
+        matchMembers(
           a,
           b,
-          left.result.metadata.status === "complete" &&
-            right.result.metadata.status === "complete",
+          "field-signature",
+          scope.left.inventoryComplete.field &&
+            scope.right.inventoryComplete.field,
         ),
-      (item) => keyField(item, declaredLeft),
-      (item) => keyField(item, declaredRight),
+      (item) => keyField(item, declaredLeft(item)),
+      (item) => keyField(item, declaredRight(item)),
     ),
   };
 };

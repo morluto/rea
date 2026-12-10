@@ -1,5 +1,8 @@
+import * as integer from "../../../src/native/BinaryInteger.fixture.js";
+import { writePeFixtureHeaders } from "./peFixtureHeaders.js";
+
 /** One PE export-address-table slot: code RVA, forwarder text, or unused. */
-export type PeFixtureFunction =
+type PeFixtureFunction =
   | { readonly rva: number }
   | { readonly forwarder: string }
   | null;
@@ -31,28 +34,17 @@ export const peExportImage = (options: {
 }): Buffer => {
   const bits = options.bits ?? 64;
   const bytes = Buffer.alloc(SECTION_OFFSET + SECTION_BYTES);
-  const wide = bits === 64;
-  bytes.write("MZ", 0, "ascii");
-  bytes.writeUInt32LE(128, 60);
-  bytes.write("PE\0\0", 128, "ascii");
-  bytes.writeUInt16LE(wide ? 0x8664 : 0x14c, 132);
-  bytes.writeUInt16LE(1, 134);
-  const directoriesAt = wide ? 112 : 96;
-  const optionalSize = directoriesAt + 16 * 8;
-  bytes.writeUInt16LE(optionalSize, 148);
-  const optional = 152;
-  bytes.writeUInt16LE(wide ? 0x20b : 0x10b, optional);
-  if (wide) bytes.writeBigUInt64LE(0x180000000n, optional + 24);
-  else bytes.writeUInt32LE(0x10000000, optional + 28);
-  bytes.writeUInt32LE(16, optional + directoriesAt - 4);
-  bytes.writeUInt32LE(HEADER_BYTES, optional + 60);
-  const section = optional + optionalSize;
-  bytes.write(".edata", section, "ascii");
-  bytes.writeUInt32LE(SECTION_BYTES, section + 8);
-  bytes.writeUInt32LE(SECTION_RVA, section + 12);
-  bytes.writeUInt32LE(SECTION_BYTES, section + 16);
-  bytes.writeUInt32LE(SECTION_OFFSET, section + 20);
-  bytes.writeUInt32LE(0x40000040, section + 36);
+  const { directories } = writePeFixtureHeaders(
+    bytes,
+    bits === 64,
+    ".edata",
+    SECTION_BYTES,
+    {
+      headerBytes: HEADER_BYTES,
+      sectionOffset: SECTION_OFFSET,
+      sectionRva: SECTION_RVA,
+    },
+  );
   if (options.exportDirectory === false) return bytes;
 
   const at = (rva: number) =>
@@ -74,8 +66,8 @@ export const peExportImage = (options: {
     else text += value.length + 1;
     return rva;
   };
-  bytes.writeUInt32LE(base, optional + directoriesAt);
-  bytes.writeUInt32LE(0x200, optional + directoriesAt + 4);
+  bytes.writeUInt32LE(base, directories);
+  bytes.writeUInt32LE(0x200, directories + 4);
   const directory = at(base);
   bytes.writeUInt32LE(0x5f5e0ff, directory + 4);
   bytes.writeUInt32LE(string("fixture.dll", false), directory + 12);
@@ -108,6 +100,16 @@ export const peExportImage = (options: {
   return bytes;
 };
 
+/** PE whose section stores every declared export-address-table slot. */
+export const peStoredExportTableImage = (declared: number): Buffer => {
+  const bytes = Buffer.alloc(SECTION_OFFSET + 0x40 + declared * 4);
+  peExportImage({ functions: [], declaredFunctions: declared }).copy(bytes);
+  const section = 152 + 240;
+  bytes.writeUInt32LE(bytes.length - SECTION_OFFSET, section + 8);
+  bytes.writeUInt32LE(bytes.length - SECTION_OFFSET, section + 16);
+  return bytes;
+};
+
 /** Compact PE whose name-table aliases all select one shared 4096-byte name. */
 export const peRepeatedExportNamesImage = (
   targetRva: number,
@@ -132,7 +134,7 @@ export const peRepeatedExportNamesImage = (
 };
 
 /** One `.dynsym` entry; `version` is its raw `.gnu.version` half-word. */
-export interface ElfFixtureSymbol {
+interface ElfFixtureSymbol {
   readonly name: string;
   readonly binding?: number;
   readonly type?: number;
@@ -145,7 +147,7 @@ export interface ElfFixtureSymbol {
   readonly nameOffset?: number;
 }
 
-export interface ElfFixtureVersionRequirement {
+interface ElfFixtureVersionRequirement {
   readonly index: number;
   readonly name: string;
 }
@@ -321,19 +323,7 @@ export const elfExportImage = (options: {
   const sectionAt = place(7 * sectionWidth);
   const bytes = Buffer.alloc(cursor);
 
-  const u16 = (offset: number, value: number) =>
-    little
-      ? bytes.writeUInt16LE(value, offset)
-      : bytes.writeUInt16BE(value, offset);
-  const u32 = (offset: number, value: number) =>
-    little
-      ? bytes.writeUInt32LE(value, offset)
-      : bytes.writeUInt32BE(value, offset);
-  const word = (offset: number, value: bigint) => {
-    if (!wide) u32(offset, Number(value));
-    else if (little) bytes.writeBigUInt64LE(value, offset);
-    else bytes.writeBigUInt64BE(value, offset);
-  };
+  const { u16, u32, ptr: word } = integer.integerWriter(bytes, bits, little);
   bytes.set([0x7f, 0x45, 0x4c, 0x46, wide ? 2 : 1, little ? 1 : 2, 1]);
   u16(16, 3);
   u16(18, options.machine ?? (wide ? 62 : 40));
@@ -410,6 +400,62 @@ export const elfExportImage = (options: {
   const nullOnly = options.sectionHeaders === "null-only";
   u16(wide ? 60 : 48, nullOnly ? 1 : sections.length);
   u16(wide ? 62 : 50, nullOnly ? 0 : sections.length - 1);
+  return bytes;
+};
+
+/** Small source table whose headers replay one shared maximum-length auxiliary chain. */
+export const elfAliasedVersionImage = (
+  kind: "requirements" | "definitions",
+  nameLength = 1,
+): Buffer => {
+  const name = "V".repeat(nameLength);
+  const original = elfExportImage({
+    symbols: [{ name: "versioned_export", version: 2 }],
+    versionDefinitions: ["BASE", name],
+  });
+  const sectionAt = Number(original.readBigUInt64LE(40));
+  const namesAt = Number(original.readBigUInt64LE(sectionAt + 2 * 64 + 24));
+  const nameOffset =
+    original.indexOf(Buffer.from(name + "\0"), namesAt) - namesAt;
+  if (nameOffset < 0) throw new Error("Version fixture name not found");
+  const headers = 10_000,
+    auxiliaries = 65_535;
+  const headerBytes = kind === "requirements" ? 16 : 20;
+  const auxBytes = kind === "requirements" ? 16 : 8;
+  const start = Math.ceil(original.length / 16) * 16;
+  const tableBytes = headers * headerBytes + auxiliaries * auxBytes;
+  const bytes = Buffer.alloc(start + tableBytes);
+  original.copy(bytes);
+  const section = sectionAt + (kind === "requirements" ? 5 : 4) * 64;
+  bytes.writeBigUInt64LE(BigInt(start), section + 24);
+  bytes.writeBigUInt64LE(BigInt(tableBytes), section + 32);
+  bytes.writeUInt32LE(headers, section + 44);
+  // The other version table is absent, so a refusal cannot recover through it.
+  const other = sectionAt + (kind === "requirements" ? 4 : 5) * 64;
+  bytes.writeUInt32LE(0, other + 4);
+  for (let index = 0; index < headers; index++) {
+    const at = start + index * headerBytes;
+    bytes.writeUInt16LE(1, at);
+    bytes.writeUInt16LE(auxiliaries, at + (kind === "requirements" ? 2 : 6));
+    if (kind === "definitions") bytes.writeUInt16LE(2, at + 4);
+    bytes.writeUInt32LE(
+      headers * headerBytes - index * headerBytes,
+      at + (kind === "requirements" ? 8 : 12),
+    );
+    bytes.writeUInt32LE(
+      index + 1 < headers ? headerBytes : 0,
+      at + (kind === "requirements" ? 12 : 16),
+    );
+  }
+  for (let index = 0; index < auxiliaries; index++) {
+    const at = start + headers * headerBytes + index * auxBytes;
+    if (kind === "requirements") bytes.writeUInt16LE(2, at + 6);
+    bytes.writeUInt32LE(nameOffset, at + (kind === "requirements" ? 8 : 0));
+    bytes.writeUInt32LE(
+      index + 1 < auxiliaries ? auxBytes : 0,
+      at + (kind === "requirements" ? 12 : 4),
+    );
+  }
   return bytes;
 };
 

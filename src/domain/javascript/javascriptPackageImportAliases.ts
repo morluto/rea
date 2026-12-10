@@ -16,7 +16,7 @@ export type PackageImportSpecifierClassification =
   | { readonly kind: "exact"; readonly key: string };
 
 /** Outcome of looking up one `#` key in a package `imports` object. */
-export type PackageImportExactLookup =
+export type PackageImportLookup =
   | { readonly kind: "undefined-map" }
   | {
       readonly kind: "missing-key";
@@ -67,10 +67,10 @@ export const isPackageImportPatternKey = (key: string): boolean =>
  * prefix is not a precondition for matching. A request no pattern matches is reported as missing, so unrelated
  * patterns do not create uncertainty about an undefined specifier.
  */
-export const lookupExactPackageImport = (
+export const lookupPackageImport = (
   imports: unknown,
   key: string,
-): PackageImportExactLookup => {
+): PackageImportLookup => {
   if (typeof imports !== "object" || imports === null || Array.isArray(imports))
     return { kind: "undefined-map" };
   const declared = Object.keys(imports);

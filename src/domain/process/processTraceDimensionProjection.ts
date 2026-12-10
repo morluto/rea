@@ -1,6 +1,7 @@
 import type { ProcessCapture } from "./processCaptureParsing.js";
 import type { ProcessObservationSource } from "./processObservation.js";
 import type { ProcessComparisonDimension } from "./processComparison.js";
+import { processSourceTruncated } from "./processCaptureCoverage.js";
 
 /** Map declared trace sources to process-comparison dimensions. */
 export const dimensionsForTraceSources = (
@@ -24,24 +25,29 @@ export const traceCoversObservedDimension = (
   left: ProcessCapture,
   right: ProcessCapture,
 ): boolean => {
-  const any = <Value>(
-    leftValues: readonly Value[],
-    rightValues: readonly Value[],
-  ): boolean => leftValues.length > 0 || rightValues.length > 0;
   switch (dimension) {
-    case "terminal":
+    case "terminal": {
+      const covers = (
+        source: "terminal_raw" | "terminal_rendered",
+        leftValues: readonly unknown[],
+        rightValues: readonly unknown[],
+      ): boolean =>
+        !(
+          leftValues.length > 0 ||
+          rightValues.length > 0 ||
+          processSourceTruncated(left, source) ||
+          processSourceTruncated(right, source)
+        ) || sources.has(source);
       return (
-        (!any(left.frames, right.frames) || sources.has("terminal_raw")) &&
-        (!any(left.rendered_frames, right.rendered_frames) ||
-          sources.has("terminal_rendered"))
+        covers("terminal_raw", left.frames, right.frames) &&
+        covers("terminal_rendered", left.rendered_frames, right.rendered_frames)
       );
-    case "interaction":
-      return sources.has("interaction");
+    }
     case "exit":
       return sources.has("lifecycle");
+    case "interaction":
     case "filesystem":
-      return sources.has("filesystem");
     case "process":
-      return sources.has("process");
+      return sources.has(dimension);
   }
 };
