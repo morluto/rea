@@ -7,7 +7,6 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
 import { jsonObjectSchema, type JsonValue } from "../jsonValue.js";
 import type { JavaScriptApplicationAnalysisResult } from "../javascript/javascriptApplicationAnalysis.js";
 import type { ApplicationNode } from "../javascript/javascriptApplicationGraphSchemas.js";
@@ -72,16 +71,17 @@ interface ModuleEntry {
   readonly paths: readonly string[];
 }
 
+const moduleEntry = (node: ModuleEntry["node"]): ModuleEntry => {
+  const paths = javascriptModulePaths(node);
+  return { node, path: paths[0] ?? null, paths };
+};
+
 /** One owner for the module kinds and path semantics of every module view. */
 function* moduleEntries(
   nodes: readonly ApplicationNode[],
 ): Generator<ModuleEntry> {
-  for (const node of nodes) {
-    if (isJavaScriptModuleUnit(node)) {
-      const paths = javascriptModulePaths(node);
-      yield { node, path: paths[0] ?? null, paths };
-    }
-  }
+  for (const node of nodes)
+    if (isJavaScriptModuleUnit(node)) yield moduleEntry(node);
 }
 
 interface ModuleIndex {
@@ -312,12 +312,9 @@ const parentFields = (
     ...analysis.graph.limitations,
     ...analysis.semantic_graph.limitations,
   ];
-  const mergedLimitations = uniqueSorted([
-    ...parent.limitations,
-    ...limitations,
-  ]);
+  const mergedLimitations = new Set([...parent.limitations, ...limitations]);
   return {
-    limitationCount: mergedLimitations.length,
+    limitationCount: mergedLimitations.size,
     fields: {
       ...viewParentIdentity(parent, "analyze_javascript_application"),
       artifact: {
@@ -325,7 +322,7 @@ const parentFields = (
         sha256: analysis.root_artifact_sha256,
       },
       limitations: boundedViewMessages(
-        mergedLimitations,
+        [...mergedLimitations],
         parent.evidenceId,
         "limitations",
       ),
@@ -343,17 +340,13 @@ const findSingleNodeById = (
   nodes: readonly ApplicationNode[],
   nodeId: string,
 ): ModuleEntry | undefined => {
-  let matched:
-    | (ApplicationNode & { readonly kind: JavaScriptModuleReference["kind"] })
-    | undefined;
+  let matched: ModuleEntry["node"] | undefined;
   for (const node of nodes) {
     if (!isJavaScriptModuleUnit(node) || node.node_id !== nodeId) continue;
     if (matched !== undefined) return undefined;
     matched = node;
   }
-  if (matched === undefined) return undefined;
-  const paths = javascriptModulePaths(matched);
-  return { node: matched, path: paths[0] ?? null, paths };
+  return matched === undefined ? undefined : moduleEntry(matched);
 };
 
 const selectModule = (

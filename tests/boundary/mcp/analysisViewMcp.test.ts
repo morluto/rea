@@ -63,6 +63,7 @@ import { BOOK_ROWS } from "../../fixtures/environmentStateWrites.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createLinkedIl2cppMetadataFixture } from "../../fixtures/il2cpp/metadata.js";
+import { ggufFixture } from "../../fixtures/model/model.js";
 import {
   createIl2cppBinaryFixture,
   FIXTURE_RETURN_TYPE_NAME,
@@ -161,6 +162,104 @@ it.each(["ordinary", "oversized-singleton"] as const)(
         Buffer.from(row.name.bytes_base64!, "base64").equals(originals[index]!),
       ),
     ).toEqual(originals.map(() => true));
+  },
+);
+
+it.each(["ordinary", "oversized-singleton"] as const)(
+  "preserves model artifact metadata rows across %s byte-bounded pages",
+  async (kind) => {
+    const root = await createTestTempDirectory("rea-model-view-mcp-");
+    const path = join(root, `${kind}.gguf`);
+    const lengths =
+      kind === "ordinary" ? Array<number>(16).fill(90_000) : [8, 1_200_000, 8];
+    const fixture = ggufFixture({
+      tensors: [],
+      metadata: lengths.map((length, index) => {
+        const value = Buffer.from(
+          `${String(index)}:${"é".repeat(Math.ceil(length / 2))}`,
+          "utf8",
+        );
+        return {
+          key: `custom.entry_${String(index).padStart(2, "0")}`,
+          type: 8,
+          value: Buffer.concat([
+            (() => {
+              const len = Buffer.alloc(8);
+              len.writeBigUInt64LE(BigInt(value.length));
+              return len;
+            })(),
+            value,
+          ]),
+        };
+      }),
+    });
+    await writeFile(path, fixture.bytes);
+    const { client } = await connect();
+    const initial = await client.callTool({
+      name: "inspect_model_artifact",
+      arguments: {
+        path,
+        detail: "summary",
+        view: { collection: "metadata", offset: 0, limit: lengths.length },
+      },
+    });
+    expect(initial.isError, JSON.stringify(initial)).not.toBe(true);
+    const first = analysisViewResultSchema.parse(
+      parseEvidence(initial.structuredContent).normalized_result,
+    );
+    if (first.kind !== "model-artifact" || first.view.collection !== "metadata")
+      throw new Error("Expected a model-artifact metadata page");
+    const pages = [first];
+    let next = first.coverage.next_offset;
+    const offsets: Array<number | null> = [next];
+    while (next !== null) {
+      const reply = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: first.parent_evidence_id,
+          },
+          view: {
+            kind: "model-artifact",
+            collection: "metadata",
+            offset: next,
+            limit: lengths.length,
+          },
+        },
+      });
+      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+      const page = analysisViewResultSchema.parse(
+        parseEvidence(reply.structuredContent).normalized_result,
+      );
+      if (page.kind !== "model-artifact" || page.view.collection !== "metadata")
+        throw new Error("Expected a model-artifact metadata page");
+      pages.push(page);
+      next = page.coverage.next_offset;
+      offsets.push(next);
+      expect(pages.length).toBeLessThanOrEqual(lengths.length);
+    }
+    for (const page of pages) {
+      expect(page.parent_evidence_id).toBe(first.parent_evidence_id);
+      expect(page.coverage.total).toBe(lengths.length);
+      expect(page.items.length).toBeGreaterThan(0);
+      if (kind === "ordinary")
+        expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+          1_048_576,
+        );
+    }
+    if (kind === "oversized-singleton") expect(offsets).toEqual([1, 2, null]);
+    else expect(offsets.length).toBeGreaterThan(1);
+    const rows = pages.flatMap((page) => page.items);
+    expect(rows).toHaveLength(lengths.length);
+    expect(
+      rows.map((row) => [row.index, "value" in row ? row.value : null]),
+    ).toEqual(
+      lengths.map((length, index) => [
+        index,
+        `${String(index)}:${"é".repeat(Math.ceil(length / 2))}`,
+      ]),
+    );
   },
 );
 

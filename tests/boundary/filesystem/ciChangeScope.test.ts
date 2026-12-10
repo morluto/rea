@@ -225,6 +225,14 @@ it.each([
   ["tests/support/analysis-efficiency/test_catalog_eval.py", "python"],
   ["scripts/run-python-tests.py", "python"],
   ["scripts/verify-browser-request.mjs", "browser"],
+  ["scripts/verify-screenshot-regions.mjs", "browser"],
+  ["scripts/fixtures/visual-coding-page.html", "browser"],
+  ["src/domain/pngVisualDiff.ts", "browser"],
+  ["src/domain/screenshotRegion.ts", "browser"],
+  ["src/domain/screenshotRegionDiff.ts", "browser"],
+  ["src/application/BrowserEvidence.ts", "browser"],
+  ["src/contracts/browserToolContracts.ts", "browser"],
+  ["src/cli/browserAdvancedCommands.ts", "browser"],
   ["scripts/lib/browser-request-e2e.mjs", "browser"],
   ["scripts/fixtures/browser-request-site.mjs", "browser"],
   ["scripts/lib/browser-nested-source-map-e2e.mjs", "web_source_map"],
@@ -1394,6 +1402,18 @@ it.each([
       evm: false,
       browser: false,
     },
+  ],
+  [
+    "scripts/verify-real-ghidra-arm.mjs",
+    { code: true, ghidra_bridge: true, runtime: false, package: false },
+  ],
+  [
+    "tests/conformance/ghidra/arm-fixture.mjs",
+    { code: true, ghidra_bridge: true, runtime: false, package: false },
+  ],
+  [
+    "src/application/ArmElfAttributes.ts",
+    { code: true, ghidra_bridge: true, runtime: true, package: false },
   ],
   [
     "scripts/verify-ghidra-bridge-sources.mjs",

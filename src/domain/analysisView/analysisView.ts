@@ -1,3 +1,4 @@
+import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
 import { projectWebSourceLocationView } from "./webSourceLocationView.js";
 import { projectNativeProcedureReferencesView } from "./nativeProcedureReferencesView.js";
@@ -286,6 +287,7 @@ const retainedViewProjectors = new Map<string, RetainedViewProjector>([
   retain("inspect_model_artifact", projectModelArtifactView),
   retain("inspect_gpu_code_objects", projectGpuCodeObjectsView),
   retain("match_native_functions", projectNativeFunctionMatchingView),
+  retain("cluster_artifacts", projectArtifactFamilyClusteringView),
   retain("compare_source_to_bundle", projectSourceToBundleView),
   retain("inspect_api_contract", projectApiContractView),
   retain("inspect_playwright_trace", projectPlaywrightTraceView),

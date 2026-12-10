@@ -489,12 +489,14 @@ const PATH_SCOPES = {
     "scripts/verify-real-browser.mjs",
     "scripts/verify-browser-network.mjs",
     "scripts/verify-browser-request.mjs",
+    "scripts/verify-screenshot-regions.mjs",
     "scripts/verify-browser-scripts.mjs",
     "scripts/verify-browser-modules.mjs",
     "scripts/verify-browser-dom-destinations.mjs",
     "scripts/lib/browser-*.mjs",
     "scripts/fixtures/browser-network-site.mjs",
     "scripts/fixtures/browser-request-site.mjs",
+    "scripts/fixtures/visual-coding-page.html",
     "scripts/fixtures/browser-script-site.mjs",
     "scripts/fixtures/browser-module-site.mjs",
     "scripts/fixtures/browser-verifier-site.mjs",
@@ -503,6 +505,8 @@ const PATH_SCOPES = {
     "src/domain/browser*.ts",
     "src/domain/webCaptureDiffSchemas.ts",
     "src/domain/webScreenshot.ts",
+    "src/domain/pngVisualDiff*.ts",
+    "src/domain/screenshotRegion*.ts",
     "src/domain/webScript*.ts",
     "src/domain/webModule*.ts",
     "src/domain/analysisView/environment*.ts",
@@ -524,6 +528,9 @@ const PATH_SCOPES = {
     "src/server/createServer.ts",
     "src/cli/webModuleCommands.ts",
     "src/cli/browserScenarioCommands.ts",
+    "src/application/BrowserEvidence.ts",
+    "src/contracts/browserToolContracts.ts",
+    "src/cli/browserAdvancedCommands.ts",
     "src/cli/environmentCommands.ts",
     "src/cli.ts",
     "src/contracts/cliCommandNames.ts",
@@ -765,6 +772,17 @@ const PATH_SCOPES = {
     ".github/workflows/nativeaot-fixtures.yml",
   ],
   ghidra_bridge: [
+    "scripts/verify-real-ghidra-arm.mjs",
+    "scripts/lib/arm-objcopy.*",
+    "tests/conformance/ghidra/arm-*",
+    "tests/conformance/c/arm.c",
+    "src/application/ArmElfAttributes.ts",
+    "src/application/ElfDeclarationReader.ts",
+    "src/application/BinaryTargetExecutableProbes.ts",
+    "src/domain/elfDeclaredRanges.ts",
+    "src/domain/elfSectionHeader.ts",
+    "src/ghidra/GhidraArmProfile.ts",
+    "src/ghidra/GhidraProcessorAdmission.ts",
     ...GHIDRA_PROJECT_COVERAGE_INPUTS,
     "bridge/ghidra/**",
     "src/ghidra/GhidraBridgeSources.ts",
@@ -910,7 +928,20 @@ export const CI_LANES = {
   agentenv: sameJobs(PATH_SCOPES.agentenv, ["agentenv"]),
   nativeaot: sameJobs(PATH_SCOPES.nativeaot, ["nativeaot"]),
   ghidra_bridge: sameJobs(PATH_SCOPES.ghidra_bridge, ["ghidra_bridge"], {
-    earlyInputs: GHIDRA_PROJECT_COVERAGE_INPUTS,
+    earlyInputs: [
+      ...GHIDRA_PROJECT_COVERAGE_INPUTS,
+      "scripts/verify-real-ghidra-arm.mjs",
+      "scripts/lib/arm-objcopy.*",
+      "tests/conformance/ghidra/arm-*",
+      "tests/conformance/c/arm.c",
+      "src/application/ArmElfAttributes.ts",
+      "src/application/ElfDeclarationReader.ts",
+      "src/application/BinaryTargetExecutableProbes.ts",
+      "src/domain/elfDeclaredRanges.ts",
+      "src/domain/elfSectionHeader.ts",
+      "src/ghidra/GhidraArmProfile.ts",
+      "src/ghidra/GhidraProcessorAdmission.ts",
+    ],
   }),
   go_binary: sameJobs(PATH_SCOPES.go_binary, ["go_binary"]),
   rizin_provider: sameJobs(PATH_SCOPES.rizin_provider, ["rizin_provider"], {
@@ -966,4 +997,7 @@ export const MANUAL_VERIFIERS = [
 
 // The OpenCode verifier also runs in the pull-request registration workflow.
 // Keep edits to it out of the manual-only verifier path.
-export const AUTOMATIC_VERIFIERS = ["scripts/verify-opencode-client.mjs"];
+export const AUTOMATIC_VERIFIERS = [
+  "scripts/verify-opencode-client.mjs",
+  "scripts/verify-real-ghidra-arm.mjs",
+];

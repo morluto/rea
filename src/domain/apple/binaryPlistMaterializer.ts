@@ -102,17 +102,23 @@ export const decodeBinaryPropertyList = (
   bytes: Buffer,
   plan: PlistDecodePreflight,
   metadata: BinaryPlistScalarMetadata = scanBinaryPlistScalars(bytes, plan),
+  options: { readonly exactIntegers?: boolean } = {},
 ): ParsedPropertyList => ({
-  value: decodeBinaryPlistValue(bytes, plan, metadata),
+  value: decodeBinaryPlistValue(bytes, plan, metadata, options),
   numberLiterals: metadata.literals,
   duplicateKeys: binaryPlistDuplicateKeys(plan),
 });
 
-/** Decode validated source containers without losing dictionary keys or alias occurrence identity. */
+/**
+ * Decode validated source containers without losing dictionary keys or alias occurrence identity.
+ * With `exactIntegers`, an integer object beyond the exact range of a JSON number decodes as its
+ * exact `bigint` source value instead of the pinned decoder's rounded number.
+ */
 export const decodeBinaryPlistValue = (
   bytes: Buffer,
   plan: PlistDecodePreflight,
   metadata: BinaryPlistScalarMetadata = scanBinaryPlistScalars(bytes, plan),
+  { exactIntegers = false }: { readonly exactIntegers?: boolean } = {},
 ): unknown => {
   const source = plan.binaryValuePlan;
   if (source === undefined)
@@ -124,6 +130,20 @@ export const decodeBinaryPlistValue = (
       source.scalars.map(({ object }) => object),
     ),
   ) as unknown[];
+  if (exactIntegers && metadata.exactIntegers.length > 0) {
+    const layout = readBinaryPlistLayout(bytes);
+    if (!layout.ok)
+      throw invariantViolation(
+        "binary plist trailer was not validated by its preflight",
+      );
+    const exact = new Map(
+      metadata.exactIntegers.map(({ offset, value }) => [offset, value]),
+    );
+    source.scalars.forEach(({ object }, index) => {
+      const value = exact.get(Number(layout.value.objectOffset(object)));
+      if (value !== undefined) scalars[index] = value;
+    });
+  }
   const scalarIndex = new Map(
     source.scalars.map((scalar, index) => [scalar.object, index]),
   );

@@ -133,7 +133,7 @@ const accessibilityDimension = (
   return compareDimension(
     accessibilityMap(before.accessibility, after.accessibility, textComparable),
     accessibilityMap(after.accessibility, before.accessibility, textComparable),
-    beforeAccess.complete && afterAccess.complete && rolesComplete,
+    textComparable && rolesComplete,
     reason,
   );
 };
@@ -1455,7 +1455,6 @@ const accessibilityComparable = (
 ): {
   readonly text: boolean;
   readonly nodes: boolean;
-  readonly complete: boolean;
 } => {
   const text =
     inspection.accessibility.text_capture.status === "included" &&
@@ -1478,8 +1477,7 @@ const accessibilityComparable = (
       textOnlyPolicyFilter) &&
     inspection.accessibility.total_nodes ===
       inspection.accessibility.nodes.length;
-  const complete = text && nodes;
-  return { text, nodes, complete };
+  return { text, nodes };
 };
 
 const accessibilityMap = (

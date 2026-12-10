@@ -3324,7 +3324,7 @@ msgstr "Content par jayein"
 #, python-brace-format
 msgctxt "page:contributors/index.html"
 msgid "{ph0}Home{ph1} / Contributors"
-msgstr "{ph0}Home{ph1} / Contributors"
+msgstr "{ph0}Home{ph1} / Muawineen"
 
 #: website/public/contributors/index.html:236
 msgctxt "page:contributors/index.html"
@@ -3358,22 +3358,22 @@ msgstr "Guftagu mein shamil hon →"
 #: website/public/contributors/index.html:258
 msgctxt "page:contributors/index.html"
 msgid "Contributors"
-msgstr "Contributors"
+msgstr "Muawineen"
 
 #: website/public/contributors/index.html:260
 msgctxt "page:contributors/index.html"
 msgid "Find a contributor"
-msgstr "Contributor dhoondein"
+msgstr "Muawin dhoondein"
 
 #: website/public/contributors/index.html:2497
 msgctxt "page:contributors/index.html"
 msgid "No matching contributors. Try another username."
-msgstr "Koi matching contributor nahi mila. Koi aur username aazmayein."
+msgstr "Koi milta julta muawin nahi mila. Koi aur username aazmayein."
 
 #: website/public/contributors/index.html:6
 msgctxt "page:contributors/index.html"
 msgid "Contributors · REA"
-msgstr "Contributors · REA"
+msgstr "Muawineen · REA"
 
 #: website/public/contributors/index.html:7
 msgctxt "page:contributors/index.html"
@@ -13988,7 +13988,7 @@ msgstr "Reference checks nahi chal sake. Dobara koshish karein."
 #, python-brace-format
 msgctxt "runtime"
 msgid "Contributors: {count}"
-msgstr "Contributors: {count}"
+msgstr "Muawineen: {count}"
 
 #: website/public/assets/dino-demo.js:77
 #, python-brace-format
@@ -15720,7 +15720,7 @@ msgstr "{ph0}X{ph1}"
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}Contributors{ph1}"
-msgstr "{ph0}Contributors{ph1}"
+msgstr "{ph0}Muawineen{ph1}"
 
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/LICENSE">
 #. {ph1}: </a>
@@ -17420,7 +17420,7 @@ msgstr ""
 #: website/public/showcase/th04/index.html:145
 msgctxt "shared"
 msgid "Contributors"
-msgstr "Contributors"
+msgstr "Muawineen"
 
 #: website/public/index.html:273
 msgctxt "page:index.html"
