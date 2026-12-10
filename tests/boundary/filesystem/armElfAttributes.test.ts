@@ -545,6 +545,23 @@ it("declares nothing from an attributes header in reserved section zero", async 
   });
 });
 
+it.each([0, 1])(
+  "retains the ThumbEE declaration %i before provider admission",
+  async (value) => {
+    const attributes = Buffer.concat([V7_ATTRIBUTES, Buffer.from([66, value])]);
+    attributes.writeUInt32LE(attributes.length - 1, 1);
+    attributes.writeUInt32LE(attributes.length - 11, 12);
+    const target = await resolveArm(armFixture(attributes));
+    expect(target).toMatchObject({
+      arm: {
+        cpuArch: 10,
+        cpuArchProfile: "A",
+        extensions: [{ tag: 66, value }],
+      },
+    });
+  },
+);
+
 it("retains declared hardware-divide extensions with the v7 declaration", async () => {
   const target = await resolveArm(armFixture(DIV_ATTRIBUTES));
   expect(target).toMatchObject({

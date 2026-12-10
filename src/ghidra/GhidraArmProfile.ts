@@ -13,8 +13,9 @@ const EF_ARM_ABI_FLOAT_HARD = 0x00000400;
 const ARM_CPU_ARCH_V7 = 10;
 /** Tag_CPU_arch_profile for Application, the only variant the build covers. */
 const ARM_CPU_ARCH_PROFILE_A = "A";
-/** Tag_DIV_use=2 and nonzero Tag_Virtualization_use enable instructions the build does not probe. */
+/** Tag_DIV_use=2 and nonzero Tag_T2EE_use/Tag_Virtualization_use enable instructions the build does not probe. */
 const TAG_DIV_USE = 44;
+const TAG_T2EE_USE = 66;
 const TAG_VIRTUALIZATION_USE = 68;
 
 const ARM_CPU_ARCH_PROFILE_NAMES: Readonly<Record<string, string>> = {
@@ -63,7 +64,7 @@ const armCpuArchName = (value: number): string =>
  * .ARM.attributes declare Tag_CPU_arch v7 with the Application profile, and
  * the refusal reasons name what the image declares instead. Only the
  * hard-float (armhf) convention the real build verifies is admitted, and the
- * hardware-divide and virtualization extensions it does not probe are
+ * hardware-divide, ThumbEE and virtualization extensions it does not probe are
  * refused; the import language
  * is pinned because Ghidra header auto-selection has several plausible wrong
  * answers for ARM/Thumb-2 interworked images, and neither the EABI version
@@ -108,10 +109,11 @@ export const ghidraArmUnsupportedReason = (
   const extension = metadata.extensions?.find(
     ({ tag, value }) =>
       (tag === TAG_DIV_USE && value === 2) ||
+      (tag === TAG_T2EE_USE && value !== 0) ||
       (tag === TAG_VIRTUALIZATION_USE && value !== 0),
   );
   if (extension !== undefined)
-    return `This Ghidra ARM lane admits armv7-a without the hardware-divide or virtualization extensions, and this image declares ${extension.tag === TAG_DIV_USE ? "Tag_DIV_use" : "Tag_Virtualization_use"}=${extension.value}; that extension needs its own verified build before admission.`;
+    return `This Ghidra ARM lane admits armv7-a without the hardware-divide, ThumbEE or virtualization extensions, and this image declares ${extension.tag === TAG_DIV_USE ? "Tag_DIV_use" : extension.tag === TAG_T2EE_USE ? "Tag_T2EE_use" : "Tag_Virtualization_use"}=${extension.value}; that extension needs its own verified build before admission.`;
   return null;
 };
 

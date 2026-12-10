@@ -17,7 +17,7 @@ import { readElfDeclarations } from "./ElfDeclarationReader.js";
 export interface ArmElfAttributesInspection {
   readonly cpuArch: number | null;
   readonly cpuArchProfile: string | null;
-  /** Declared Tag_DIV_use and Tag_Virtualization_use pairs, in payload order. */
+  /** Declared Tag_DIV_use, Tag_T2EE_use and Tag_Virtualization_use pairs, in payload order. */
   readonly extensions: readonly ArmIsaExtensionDeclaration[];
   readonly limitations: readonly string[];
 }
@@ -29,8 +29,8 @@ const ARM_ATTRIBUTES_MAX_TAGS = 4096;
 /** Tag_CPU_arch (6) and Tag_CPU_arch_profile (7), a one-byte character. */
 const TAG_CPU_ARCH = 6;
 const TAG_CPU_ARCH_PROFILE = 7;
-/** Tag_DIV_use (44) and Tag_Virtualization_use (68) declare ISA extensions. */
-const ISA_EXTENSION_TAGS = new Set([44, 68]);
+/** Tag_DIV_use (44), Tag_T2EE_use (66) and Tag_Virtualization_use (68) declare ISA extensions. */
+const ISA_EXTENSION_TAGS = new Set([44, 66, 68]);
 
 /** Read one ULEB128 value; null on truncation or an over-long encoding. */
 const readUleb128 = (

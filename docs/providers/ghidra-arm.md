@@ -19,9 +19,9 @@ The lane admits little-endian ELF32 `ET_EXEC` images declaring EABI5 whose
 variant the verification build covers. Only the hard-float (`armhf`,
 `EF_ARM_ABI_FLOAT_HARD`) convention is covered; `EF_ARM_ABI_FLOAT_SOFT` and an
 unspecified float convention are refused, as are images declaring
-`Tag_DIV_use=2` or a nonzero `Tag_Virtualization_use` (for example
-`-march=armv7ve`), because the build probes no hardware-divide or
-virtualization instruction. ELF64 AArch64 images use the separate
+`Tag_DIV_use=2`, nonzero `Tag_T2EE_use`, or nonzero `Tag_Virtualization_use` (for example
+`-march=armv7ve`), because the build probes no hardware-divide,
+ThumbEE or virtualization instruction. ELF64 AArch64 images use the separate
 `arm64` lane. Big-endian `armeb`, `EF_ARM_BE8` mixed-endian images, older or
 legacy ABIs, PIE (`ET_DYN`), shared images and relocatable objects are not
 covered, and neither are images declaring another ISA (for example `v8-A`) or

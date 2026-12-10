@@ -236,7 +236,7 @@ export interface ArmElfMetadata extends ElfFamilyMetadata {
    */
   readonly cpuArchProfile?: string | null;
   /**
-   * Tag_DIV_use and Tag_Virtualization_use declarations from any scope, as
+   * Tag_DIV_use, Tag_T2EE_use and Tag_Virtualization_use declarations from any scope, as
    * declared; undefined until the section table has been read.
    */
   readonly extensions?: readonly ArmIsaExtensionDeclaration[];

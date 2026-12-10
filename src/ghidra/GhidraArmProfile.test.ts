@@ -96,6 +96,7 @@ describe("bounded Ghidra ARM admission", () => {
     const value = target({
       extensions: [
         { tag: 44, value: 1 },
+        { tag: 66, value: 0 },
         { tag: 68, value: 0 },
       ],
     });
@@ -143,6 +144,7 @@ describe("bounded Ghidra ARM admission", () => {
     ],
     [{ extensions: [{ tag: 44, value: 2 }] }, "Tag_DIV_use=2"],
     [{ extensions: [{ tag: 68, value: 3 }] }, "Tag_Virtualization_use=3"],
+    [{ extensions: [{ tag: 66, value: 1 }] }, "Tag_T2EE_use=1"],
   ] satisfies [Partial<ArmElfMetadata>, string][])(
     "refuses an unverified ARM interpretation %j",
     async (change, reason) => {
