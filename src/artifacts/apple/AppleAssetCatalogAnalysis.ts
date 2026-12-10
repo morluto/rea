@@ -17,7 +17,6 @@ import {
   ArtifactReaderFailure,
   sameArtifactSourceIdentity,
   type ArtifactEntry,
-  type ArtifactReaderTraversal,
   type DirectoryArtifactReader,
   translateArtifactFailure,
 } from "../../resources/index.js";
@@ -128,10 +127,7 @@ export const analyzeAppleAssetCatalogs = async (input: {
     (value) => ({ ok: true, value }) as const,
     (error: unknown) => ({ ok: false, error }) as const,
   );
-  let catalogs: Awaited<ReturnType<typeof collectAssetCatalogs>>["catalogs"];
-  let uninspected: readonly string[];
-  let traversal: ArtifactReaderTraversal;
-  let catalogCoverage: AppleAssetAnalysisCoverage;
+  let collected: Awaited<ReturnType<typeof collectAssetCatalogs>>;
   try {
     const output = resolveProducerOutputBytes(
       page.producer_limits?.output_bytes,
@@ -146,19 +142,14 @@ export const analyzeAppleAssetCatalogs = async (input: {
       output.value.source === "runtime" || output.value.source === "setting"
         ? producerOutputBytesLimit(output.value, MAX_ASSETUTIL_OUTPUT_BYTES)
         : assetUtilOutputLimit(output.value.value);
-    ({
-      catalogs,
-      uninspected,
-      traversal,
-      coverage: catalogCoverage,
-    } = await resources.run(() =>
+    collected = await resources.run(() =>
       collectAssetCatalogs({
         ...input,
         resources,
         outputBytes: output.value.value,
         outputLimit,
       }),
-    ));
+    );
   } catch (cause: unknown) {
     interfaceBuilderCancel.abort(OwnerCancellation.noLongerNeeded);
     const joined = await interfaceBuilderAnalysis;
@@ -196,6 +187,12 @@ export const analyzeAppleAssetCatalogs = async (input: {
     }
     throw cause;
   }
+  const {
+    catalogs,
+    uninspected,
+    traversal,
+    coverage: catalogCoverage,
+  } = collected;
   const analyzed = await interfaceBuilderAnalysis;
   if (!analyzed.ok) throw analyzed.error;
   const interfaceBuilder = analyzed.value;
@@ -254,6 +251,9 @@ export const analyzeAppleAssetCatalogs = async (input: {
   };
 };
 
+const isAssetCatalogPath = (path: string): boolean =>
+  path === "Assets.car" || path.endsWith("/Assets.car");
+
 /** Inspect every regular Assets.car in the bundle; non-file entries are listed. */
 const collectAssetCatalogs = async (input: {
   readonly bundlePath: string;
@@ -287,20 +287,16 @@ const collectAssetCatalogs = async (input: {
         onOmission: (omission) => {
           traversal.omit(omission);
           const { path, kind } = omission;
-          if (path.split("/").at(-1) === "Assets.car")
-            uninspected.push(`${path} (${kind})`);
+          if (isAssetCatalogPath(path)) uninspected.push(`${path} (${kind})`);
         },
       })) {
-        if (
-          entry.kind === "symlink" &&
-          entry.path.split("/").at(-1) !== "Assets.car"
-        ) {
-          symlinks += 1;
-          firstSymlink ??= entry.path;
+        if (!isAssetCatalogPath(entry.path)) {
+          if (entry.kind === "symlink") {
+            symlinks += 1;
+            firstSymlink ??= entry.path;
+          }
+          continue;
         }
-        // Reader paths are `/`-separated; only an entry named exactly
-        // Assets.car is a compiled catalog, not e.g. NotAssets.car.
-        if (entry.path.split("/").at(-1) !== "Assets.car") continue;
         if (entry.kind !== "file") {
           uninspected.push(`${entry.path} (${entry.kind})`);
           continue;
@@ -347,8 +343,9 @@ const collectAssetCatalogs = async (input: {
       "path",
       `Asset catalog entries are not regular files and were not inspected: ${uninspected.join(", ")}`,
     );
+  const observedTraversal = traversal.snapshot();
   const coverage: AppleAssetAnalysisCoverage =
-    traversal.snapshot().status === "unknown" || symlinks > 0
+    observedTraversal.status === "unknown" || symlinks > 0
       ? {
           status: "unknown",
           reason: "source_names_or_symlink_targets_unexamined",
@@ -356,7 +353,7 @@ const collectAssetCatalogs = async (input: {
       : uninspected.length > 0
         ? { status: "partial", reason: "catalog_entries_uninspected" }
         : { status: "complete", reason: null };
-  return { catalogs, uninspected, traversal: traversal.snapshot(), coverage };
+  return { catalogs, uninspected, traversal: observedTraversal, coverage };
 };
 
 const inspectAssetCatalogEntry = async (input: {

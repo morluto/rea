@@ -74,22 +74,7 @@ const stemOf = (name: string): string => {
   return dot <= 0 ? name : name.slice(0, dot);
 };
 
-/**
- * Stems the release names as its own code: a host's `<name>.runtimeconfig.json`
- * or `<name>.deps.json`, and an assembly shipped with its `<name>.pdb`.
- */
-const applicationStems = (files: readonly DesktopFile[]): Set<string> => {
-  const stems = new Set<string>();
-  for (const file of files) {
-    if (file.kind !== "file") continue;
-    const name = baseName(file.path).toLowerCase();
-    const directory = parentPath(file.path).toLowerCase();
-    for (const suffix of [".runtimeconfig.json", ".deps.json", ".pdb"])
-      if (name.endsWith(suffix) && name.length > suffix.length)
-        stems.add(`${directory}/${name.slice(0, -suffix.length)}`);
-  }
-  return stems;
-};
+const COMPANION_SUFFIXES = [".runtimeconfig.json", ".deps.json", ".pdb"];
 
 /** Native executables a release starts from: the shallowest PE .exe or extensionless ELF/Mach-O images. */
 const mainExecutables = (files: readonly DesktopFile[]): DesktopFile[] => {
@@ -110,6 +95,8 @@ const mainExecutables = (files: readonly DesktopFile[]): DesktopFile[] => {
 const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
   const classified = {
     managed: [] as DesktopFile[],
+    /** Stems the release names as its own code through .NET companion files. */
+    applicationStems: new Set<string>(),
     /** Managed assemblies whose CLI header declares manifest resources. */
     managedResources: new Set<DesktopFile>(),
     /** Libraries exporting UniFFI scaffolding, with the namespace named. */
@@ -140,6 +127,14 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     let hasIl2cppLib = false;
     let hasNativeImage = false;
     if (file.kind === "directory") classified.directories.set(file.path, file);
+    if (file.kind === "file") {
+      const name = baseName(file.path).toLowerCase();
+      for (const suffix of COMPANION_SUFFIXES)
+        if (name.endsWith(suffix) && name.length > suffix.length)
+          classified.applicationStems.add(
+            `${parentPath(file.path).toLowerCase()}/${name.slice(0, -suffix.length)}`,
+          );
+    }
 
     for (const fact of file.facts) {
       switch (fact.kind) {
@@ -334,9 +329,8 @@ export const projectDesktopApplication = (
       'Inventory types, members and user strings of this predefined script assembly in a Unity IL2CPP backup folder; its correspondence to the shipped native code is unknown. Start with detail "summary" and page rows through inspect_analysis_view.',
       "application",
     );
-  const ownStems = applicationStems(files);
   const isOwn = (file: DesktopFile): boolean =>
-    ownStems.has(
+    classified.applicationStems.has(
       `${parentPath(file.path).toLowerCase()}/${stemOf(baseName(file.path)).toLowerCase()}`,
     );
   const defer = (

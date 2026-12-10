@@ -18,7 +18,11 @@ import {
 import { kernelCompressionCodecAt } from "./KernelCompressionCodec.js";
 import { hasElfMagic, BinaryReader } from "../../domain/binaryContainer.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
-import { bufferByteSource, type ByteSource } from "../../domain/byteSource.js";
+import {
+  bufferByteSource,
+  readByteSourceSlice,
+  type ByteSource,
+} from "../../domain/byteSource.js";
 
 interface ByteSpan {
   readonly size: number;
@@ -31,9 +35,7 @@ const sourceSpan = (source: ByteSource): ByteSpan => ({
     if (offset < 0 || length <= 0 || offset >= source.size)
       return Buffer.alloc(0);
     const clamped = Math.min(length, source.size - offset);
-    if (source.prefix !== undefined && offset + clamped <= source.prefix.length)
-      return source.prefix.subarray(offset, offset + clamped);
-    const bytes = await source.readRange(offset, clamped);
+    const bytes = await readByteSourceSlice(source, offset, clamped);
     if (bytes.length !== clamped)
       throw new ArtifactReaderFailure(
         "integrity",

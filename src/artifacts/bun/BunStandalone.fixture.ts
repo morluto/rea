@@ -1,5 +1,9 @@
 import type { FileHandle } from "node:fs/promises";
 import {
+  minimalElfImage,
+  writeMinimalElfHeader,
+} from "../../../tests/fixtures/nativeHeaders.js";
+import {
   loadBunStandaloneGraph,
   probeBunStandaloneGraph,
   type BunLayoutRevision,
@@ -212,18 +216,7 @@ export const peBunSection = (section: Buffer): Buffer => {
   return bytes;
 };
 
-export const elfPrefix = (): Buffer => {
-  const bytes = Buffer.alloc(64);
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = 2;
-  bytes[5] = 1;
-  bytes[6] = 1;
-  bytes.writeUInt16LE(2, 16);
-  bytes.writeUInt16LE(0x3e, 18);
-  bytes.writeUInt32LE(1, 20);
-  bytes.writeUInt16LE(64, 52);
-  return bytes;
-};
+export const elfPrefix = (): Buffer => minimalElfImage();
 
 /** ELF64 with e_shoff 0 so only an exact EOF trailer can carry the graph. */
 export const elfAppendedBunPayload = (payload: Buffer): Buffer =>
@@ -238,9 +231,8 @@ export const elfBunSection = (section: Buffer, nameOffset = 11): Buffer => {
   const sectionOffset = shstrOffset + shstr.length;
   const tableOffset = sectionOffset + section.length;
   const bytes = Buffer.alloc(tableOffset + 64 * 3);
-  elfPrefix().copy(bytes, 0);
+  writeMinimalElfHeader(bytes);
   bytes.writeBigUInt64LE(BigInt(tableOffset), 40);
-  bytes.writeUInt16LE(64, 52);
   bytes.writeUInt16LE(64, 58);
   bytes.writeUInt16LE(3, 60);
   bytes.writeUInt16LE(1, 62);

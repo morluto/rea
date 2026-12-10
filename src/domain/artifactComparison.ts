@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import {
   artifactOccurrenceRelationshipCoverage,
+  artifactRootOccurrence,
   type ArtifactNode,
   type ArtifactOccurrence,
 } from "./artifactGraph.js";
@@ -1017,12 +1018,8 @@ const applyRootHashChange = (
     };
     return;
   }
-  const leftRoot = left.occurrences.find(
-    (occurrence) => occurrence.logical_path === ".",
-  );
-  const rightRoot = right.occurrences.find(
-    (occurrence) => occurrence.logical_path === ".",
-  );
+  const leftRoot = artifactRootOccurrence(left);
+  const rightRoot = artifactRootOccurrence(right);
   changes.push({
     classification: "changed",
     logical_path: ".",

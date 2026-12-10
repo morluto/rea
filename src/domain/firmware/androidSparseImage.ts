@@ -134,29 +134,11 @@ export interface AndroidSparseImage {
   readonly limitations: readonly string[];
 }
 
-const malformed = (
-  detail: string,
-  offset?: number,
-  field?: string,
-): Result<never, AndroidSparseImageParseError> =>
-  err(
-    malformedInput(FORMAT, detail, {
-      ...(offset === undefined ? {} : { offset }),
-      ...(field === undefined ? {} : { field }),
-    }),
-  );
+const malformed = (detail: string, offset: number, field: string) =>
+  err(malformedInput(FORMAT, detail, { offset, field }));
 
-const truncated = (
-  detail: string,
-  offset?: number,
-  field?: string,
-): Result<never, AndroidSparseImageParseError> =>
-  err(
-    truncatedInput(FORMAT, detail, {
-      ...(offset === undefined ? {} : { offset }),
-      ...(field === undefined ? {} : { field }),
-    }),
-  );
+const truncated = (detail: string, offset: number, field: string) =>
+  err(truncatedInput(FORMAT, detail, { offset, field }));
 
 export const androidSparseUnsupportedMajor = (major: number): string =>
   `Android sparse image major version ${String(major)} is unsupported; this reader supports version 1 only`;
@@ -540,10 +522,12 @@ export class AndroidSparseImageAccumulator {
     const fillPatterns = [...this.#fillPatterns];
     const crc32Chunks = [...this.#crc32Chunks];
     if (this.#walked !== header.totalChunks)
-      return malformed(
-        `walked ${String(this.#walked)} chunks but total_chunks is ${String(header.totalChunks)}`,
-        undefined,
-        "total_chunks",
+      return err(
+        malformedInput(
+          FORMAT,
+          `walked ${String(this.#walked)} chunks but total_chunks is ${String(header.totalChunks)}`,
+          { field: "total_chunks" },
+        ),
       );
     if (this.#blocks !== BigInt(header.totalBlocks))
       return malformed(

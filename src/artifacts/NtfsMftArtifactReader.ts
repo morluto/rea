@@ -10,6 +10,7 @@ import {
 } from "../domain/windows/ntfsMft.js";
 import {
   ArtifactReaderFailure,
+  readArtifactFileChunks,
   malformedArtifact,
   type ArtifactEntry,
 } from "../resources/index.js";
@@ -17,7 +18,6 @@ import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
-import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
@@ -59,14 +59,11 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
     const decoder = createMftDecoder(initial.size);
     if (!decoder.ok) throw this.#failure(decoder.error);
     if (initial.size > 0)
-      for await (const chunk of readFileHandleChunks(handle, {
-        end: initial.size - 1,
-        signal,
-        cancellationFailure: (reason) =>
-          new ArtifactReaderFailure("cancelled", "$MFT stream read cancelled", {
-            cause: reason,
-          }),
-      }) as AsyncIterable<Buffer>) {
+      for await (const chunk of readArtifactFileChunks(
+        handle,
+        { end: initial.size - 1, signal },
+        () => "$MFT stream read cancelled",
+      ) as AsyncIterable<Buffer>) {
         this.assertOpen(signal);
         const written = decoder.value.write(chunk);
         if (!written.ok) throw await this.#stableFailure(written.error, signal);

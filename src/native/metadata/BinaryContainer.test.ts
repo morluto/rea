@@ -9,6 +9,7 @@ import {
   machoImage,
 } from "../../artifacts/apple/MachoImage.fixture.js";
 import { expect, it } from "vitest";
+import { writeMinimalElfHeader } from "../../../tests/fixtures/nativeHeaders.js";
 import {
   BinaryFormatFailure,
   BinaryMappingFailure,
@@ -323,6 +324,23 @@ it("reads strings across discontiguous file ranges up to the NUL before a zero-f
   expect(() => mappedFileOffset(ranges, 102n, 4)).toThrow(/ambiguous/);
 });
 
+it.each([
+  ["empty", () => Buffer.alloc(0)],
+  ["too long", (size: number) => Buffer.alloc(size + 1)],
+] as const)(
+  "refuses a positional string prefix that is %s",
+  async (_name, prefix) => {
+    const index = createFileMappingIndex(mappings);
+    await expect(
+      index.readCStringFromReader(
+        async (_offset, size) => prefix(size),
+        100n,
+        4,
+      ),
+    ).rejects.toMatchObject({ failure: { kind: "truncated" } });
+  },
+);
+
 it.each([0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY])(
   "preserves zero-span and invalid-size semantics for %s",
   (size) => {
@@ -417,12 +435,8 @@ it("requires an observed thin slice before identifying a FAT image", () => {
 /** An x86-64 ELF executable with one PT_LOAD declaring `fileSize` bytes. */
 const elfWithLoadSegment = (fileSize: bigint): Buffer => {
   const bytes = Buffer.alloc(64 + 56);
-  bytes.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
-  bytes.writeUInt16LE(2, 16); // ET_EXEC
-  bytes.writeUInt16LE(0x3e, 18); // EM_X86_64
-  bytes.writeUInt32LE(1, 20);
+  writeMinimalElfHeader(bytes);
   bytes.writeBigUInt64LE(64n, 32); // e_phoff
-  bytes.writeUInt16LE(64, 52);
   bytes.writeUInt16LE(56, 54);
   bytes.writeUInt16LE(1, 56); // e_phnum
   bytes.writeUInt16LE(64, 58);

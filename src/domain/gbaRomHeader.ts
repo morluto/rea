@@ -5,7 +5,11 @@ import type {
   GbaRomEntryMetadata,
   GbaRomMetadata,
 } from "./formatMetadata/handheldRomMetadata.js";
-import { handheldText, hex } from "./gameBoyRomHeader.js";
+import { hex } from "./gameBoyRomHeader.js";
+import {
+  nulTerminatedPrintableAscii,
+  printableAscii,
+} from "./printableAscii.js";
 import { malformedInput, truncatedInput } from "./parseFailure.js";
 
 export type { GbaRomMetadata };
@@ -267,19 +271,15 @@ export const parseGbaRom = (
   const [titleStart, titleEnd] = GBA_FIELD.title;
   const [gameStart, gameEnd] = GBA_FIELD.gameCode;
   const [makerStart, makerEnd] = GBA_FIELD.makerCode;
-  const fixedWidth = (bytes: Uint8Array): string =>
-    Array.from(bytes, (value) =>
-      value >= 0x20 && value <= 0x7e ? String.fromCharCode(value) : "?",
-    ).join("");
   const metadata = {
     kind: "gba-rom",
     rom_bytes: fileSize,
     entry,
     nintendo_logo: logo,
     title_raw_hex: hexBytes(header.subarray(titleStart, titleEnd)),
-    title: handheldText(header.subarray(titleStart, titleEnd)),
-    game_code: fixedWidth(header.subarray(gameStart, gameEnd)),
-    maker_code: fixedWidth(header.subarray(makerStart, makerEnd)),
+    title: nulTerminatedPrintableAscii(header.subarray(titleStart, titleEnd)),
+    game_code: printableAscii(header.subarray(gameStart, gameEnd)),
+    maker_code: printableAscii(header.subarray(makerStart, makerEnd)),
     fixed_value: fixedValue,
     unit_code: byte(GBA_FIELD.unitCode),
     device_type: byte(GBA_FIELD.deviceType),

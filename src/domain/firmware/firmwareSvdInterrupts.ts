@@ -1,16 +1,11 @@
 import type { ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
-import {
-  xmlChildrenNamed,
-  xmlFirstChildNamed,
-  xmlFirstChildTrimmedText,
-} from "../xmlDocument.js";
+import { xmlChildrenNamed, xmlFirstChildTrimmedText } from "../xmlDocument.js";
 import {
   createSvdExpansionCharge,
-  readSvdDeviceElement,
+  readSvdPeripherals,
   type SvdParseOptions,
 } from "./firmwareSvdXml.js";
-import { SVD_PARAMETER_BUDGETS } from "./firmwareSvdBudgets.js";
 
 export interface SvdInterruptCandidate {
   readonly irqNumber: number;
@@ -64,16 +59,9 @@ export const parseSvdInterruptMap = (
   svdXml: string,
   options?: SvdParseOptions,
 ): Result<SvdInterruptMap, SvdInterruptParseError> => {
-  const maxXmlNodes =
-    options?.maxXmlNodes ??
-    SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value;
-  const maxExpandedChars =
-    options?.maxExpandedChars ??
-    SVD_PARAMETER_BUDGETS.max_svd_expanded_chars.default_value;
-
-  const root = readSvdDeviceElement(svdXml, maxXmlNodes);
-  if (!root.ok) return root;
-  const peripheralsEl = xmlFirstChildNamed(root.value, "peripherals");
+  const parsed = readSvdPeripherals(svdXml, options);
+  if (!parsed.ok) return parsed;
+  const { peripheralsEl, maxExpandedChars } = parsed.value;
   const skipped: string[] = [];
   if (peripheralsEl === undefined) {
     return ok({ byIrq: new Map(), skipped });

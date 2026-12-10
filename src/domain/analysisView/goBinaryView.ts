@@ -1,3 +1,5 @@
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
+import type { JsonValue } from "../jsonValue.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import {
@@ -17,19 +19,18 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import {
   artifactReportContext,
   boundedViewMessages,
-  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  filterSet,
-  matchingViewFields,
-  pickFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+  ANALYSIS_VIEW_PAGE_BYTES,
+  analysisViewPageTooLarge,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
+import { filterSet, matchingViewFields, pickFields } from "./selectViewRows.js";
 
 const indexSchema = z.number().int().nonnegative();
 const count = z.number().int().nonnegative();
@@ -276,27 +277,44 @@ export const projectGoBinaryView = (
       fields === undefined
         ? fieldKeys
         : fieldKeys.filter((key) => fields.has(key));
-    const { items, coverage } =
-      rows === null
-        ? { items: [], coverage: unavailableViewCoverage() }
-        : selectedViewPage(
-            request.offset,
-            selectViewRows(
-              rows,
-              request,
-              matches,
-              (row, index) => ({ index, ...pickFields(row, selectedFields) }),
-              indices,
-            ),
-          );
     const collection: Request["collection"] = request.collection;
-    return ok({
+    type PageRow = Partial<Source> & { index: number };
+    const envelope = (rows: PageRow[]) => ({
       kind: "go" as const,
       view: request,
       ...shared,
-      page: { collection, rows: items },
-      coverage,
+      page: { collection, rows },
     });
+    const pageEnvelope = envelope([]);
+    const { items, coverage } =
+      rows === null
+        ? { items: [], coverage: unavailableViewCoverage() }
+        : selectViewPageWithSingleRowFallback(
+            rows,
+            request,
+            {
+              matches,
+              project: (row, index) => ({
+                index,
+                ...pickFields(row, selectedFields),
+              }),
+              candidateIndices: indices,
+            },
+            pageEnvelope,
+            `Go ${collection}`,
+          );
+    // Empty and single-row fallback pages still need room for their metadata.
+    if (
+      items.length <= 1 &&
+      viewPageBytesWithDigest({ ...pageEnvelope, coverage } as JsonValue) >
+        ANALYSIS_VIEW_PAGE_BYTES
+    )
+      return analysisViewPageTooLarge(
+        parent.evidenceId,
+        "The Go view exceeds the page byte allowance before adding any rows.",
+        { collection },
+      );
+    return ok({ ...envelope(items as unknown as PageRow[]), coverage });
   };
   if (view.collection === "string_literals") {
     if (stringLiterals === undefined)

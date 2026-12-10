@@ -39,7 +39,11 @@ import {
   type ElectronScriptMetadataRetention,
 } from "./CdpElectronScriptEvents.js";
 import { captureElectronScripts } from "./CdpElectronScripts.js";
-import { captureElectronWorkers } from "./CdpElectronWorkers.js";
+import { observeCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
+import {
+  captureElectronWorkers,
+  electronFrameSections,
+} from "./CdpElectronWorkers.js";
 import {
   authorizedElectronFile,
   type ElectronFileScope,
@@ -593,6 +597,14 @@ const captureElectronContent = async (
 > => {
   await reportCapture(context.progress, 2, "Capturing Electron structure");
   const frameIds = new Set(frames.map((frame) => frame.frame_id));
+  await observeCdpFrameTargetCoverage(
+    context,
+    context.target.id,
+    frameIds,
+    state.completeness,
+    state.limitations,
+    electronFrameSections,
+  );
   const resources = await captureResources(context, state.completeness);
   const dom = await captureDom(context, state.completeness);
   // Script capture snapshots this list before its first await.

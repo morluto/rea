@@ -1,3 +1,4 @@
+import { prefixedCanonicalId } from "../canonicalDigest.js";
 import {
   Kind,
   TypeInfo,
@@ -16,11 +17,7 @@ import type {
   GraphqlSpread,
 } from "./graphqlContract.js";
 import type { GraphqlSourceDocument } from "./GraphqlDocuments.js";
-import {
-  GraphqlInventory,
-  graphqlIdentity,
-  graphqlSource,
-} from "./GraphqlInventory.js";
+import { GraphqlInventory, graphqlSource } from "./GraphqlInventory.js";
 
 interface DefinitionContext {
   readonly progress: { examined: number };
@@ -61,7 +58,7 @@ const reference = (
             ? "parent-type-unavailable"
             : "unknown-field";
   return {
-    reference_id: graphqlIdentity("graphql_reference", source),
+    reference_id: prefixedCanonicalId("graphql_reference", source),
     definition_id: definitionId,
     parent_reference_id: parentId,
     field_name: node.name.value,
@@ -83,7 +80,7 @@ const spread = (
   const candidates = fragments.get(node.name.value) ?? [];
   const source = graphqlSource(input.artifact, "operations", node);
   const row: GraphqlSpread = {
-    spread_id: graphqlIdentity("graphql_spread", source),
+    spread_id: prefixedCanonicalId("graphql_spread", source),
     definition_id: definitionId,
     parent_reference_id: parentId,
     name: node.name.value,
@@ -159,7 +156,7 @@ export function* collectGraphqlOperationFacts(
     }
     const source = graphqlSource(input.artifact, "operations", definition);
     const row: GraphqlDefinition = {
-      definition_id: graphqlIdentity("graphql_definition", source),
+      definition_id: prefixedCanonicalId("graphql_definition", source),
       kind:
         definition.kind === Kind.FRAGMENT_DEFINITION
           ? "fragment"

@@ -28,7 +28,7 @@ export const compareJavaScriptApplicationVersions = (
     input.left.graph.nodes,
     input.right.graph.nodes,
   );
-  const projection = classifyJavaScriptApplicationVersions(matching, {
+  const items = classifyJavaScriptApplicationVersions(matching, {
     leftGraph: input.left.graph,
     rightGraph: input.right.graph,
     leftEvidenceId: input.left.evidenceId,
@@ -41,10 +41,10 @@ export const compareJavaScriptApplicationVersions = (
     right: input.right.graph,
     leftEvidenceId: input.left.evidenceId,
     rightEvidenceId: input.right.evidenceId,
-    items: projection.items,
+    items,
   });
   const evidenceLinks = uniqueSorted(
-    projection.items.flatMap(({ evidence_links: links }) => links),
+    items.flatMap(({ evidence_links: links }) => links),
   );
   const coverage = comparisonCoverage(input);
   const semantic = {
@@ -58,8 +58,8 @@ export const compareJavaScriptApplicationVersions = (
       graph_id: input.right.graph.graph_id,
       root_artifact_sha256: input.right.rootArtifactSha256,
     },
-    ...comparisonCounts(projection.items),
-    items: projection.items,
+    ...comparisonCounts(items),
+    items,
     graph: changeGraph.graph,
     coverage,
     evidence_links: evidenceLinks,

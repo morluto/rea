@@ -1,4 +1,4 @@
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import type { GoModule, GoModuleMetadata } from "../domain/go/goBinary.js";
 
 const escapes = new Map([
@@ -38,14 +38,8 @@ const quoted = (input: string): { value: string; end: number } | null => {
   for (let index = 1; index < input.length;) {
     const character = input[index];
     if (character === '"') {
-      try {
-        return {
-          value: decodeStrictUtf8(output.subarray(0, length), "preserve"),
-          end: index + 1,
-        };
-      } catch {
-        return null;
-      }
+      const value = decodeUtf8PreservingBomOrNull(output.subarray(0, length));
+      return value === null ? null : { value, end: index + 1 };
     }
     if (character === "\n") return null;
     if (character !== "\\") {
@@ -142,13 +136,8 @@ function* moduleSourceLines(source: Buffer): Generator<ModuleSourceLine> {
   while (start < source.length) {
     const newline = source.indexOf(10, start);
     const end = newline < 0 ? source.length : newline;
-    let line: string | Buffer;
     const bytes = source.subarray(start, end);
-    try {
-      line = decodeStrictUtf8(bytes, "preserve");
-    } catch {
-      line = bytes;
-    }
+    const line = decodeUtf8PreservingBomOrNull(bytes) ?? bytes;
     yield { line, terminated: newline >= 0 };
     if (newline < 0) return;
     start = newline + 1;

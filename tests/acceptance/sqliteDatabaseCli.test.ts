@@ -1,3 +1,4 @@
+import { writeDatabaseFixture } from "../fixtures/sqlite/writeDatabase.js";
 import { sha256 as digest } from "../support/sha256.js";
 import {
   lstat,
@@ -35,15 +36,6 @@ import {
   createSharedMcpSession,
   type TestCli,
 } from "../support/cli/cliFixture.js";
-
-const writeDatabaseFixture = (path: string, sql: string): void => {
-  const database = new DatabaseSync(path);
-  try {
-    database.exec(sql);
-  } finally {
-    database.close();
-  }
-};
 
 // These stateless parity cases use the same default admission settings. Keep
 // their server file-owned, while lifecycle and configuration cases use fresh
@@ -1505,16 +1497,14 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     const call = await parityMcp.session.call();
     for (const encoding of ["UTF-16le", "UTF-16be"]) {
       const path = join(root, `${encoding}.db`);
-      const producer = new DatabaseSync(path);
-      try {
-        producer.exec(`PRAGMA encoding = '${encoding}';
+      writeDatabaseFixture(
+        path,
+        `PRAGMA encoding = '${encoding}';
           CREATE TABLE "Ł_table"(id INTEGER);
           CREATE TABLE "š_table"(id INTEGER);
           CREATE TRIGGER first_trigger AFTER INSERT ON "Ł_TABLE" BEGIN SELECT 1; END;
-          CREATE TRIGGER second_trigger AFTER INSERT ON "š_TABLE" BEGIN SELECT 1; END;`);
-      } finally {
-        producer.close();
-      }
+          CREATE TRIGGER second_trigger AFTER INSERT ON "š_TABLE" BEGIN SELECT 1; END;`,
+      );
       const original = await readFile(path);
       const result = await cli.run(sqliteCliInput(path, "--json"));
       expect(result.exitCode, result.stderr).toBe(0);

@@ -39,7 +39,8 @@ assume work stopped; read the guide's
 When the MCP connection drops, REA could not start, or a call returns
 `cleanup_incomplete`, a retryable capacity limit or `configuration_invalid`,
 follow its [recovery ladder](references/connection-and-recovery.md#recovery-ladder)
-before retrying, restarting or repairing.
+before retrying, restarting or repairing. For a target failure, use the
+[reported failure kind and retry class](references/connection-and-recovery.md#target-failures).
 
 Choose the installation owner before repairing registration. Plugin installs use
 [plugin recovery](references/connection-and-recovery.md#rea-installed-as-a-client-plugin);
@@ -58,16 +59,17 @@ installation. Otherwise, including a setup made with `npx rea-agents setup`, run
 project. Show its setup plan, apply it only after their approval, then ask them
 to restart this agent so it loads the new version.
 
-A concrete CLI fallback for an operator-supplied JavaScript tree or ASAR is:
+For a JavaScript tree or ASAR, save the complete result in the authorized workspace:
 
 ```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
+npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --detail complete --json > app-evidence.json
 ```
 
-No MCP registration or native engine is required. Read the returned Evidence,
-graph, limitations, and unknowns with the same care as an MCP result; the CLI
-returns the Evidence record directly. This fallback does not establish that
-MCP is configured. Native CLI tasks still require their selected engine.
+Read a [summary or module page from the saved Evidence](references/connection-and-recovery.md#continue-through-an-installed-cli)
+to inspect the graph, limitations, and unknowns. Omitting `--detail` applies the
+agent result budget (32 KiB by default) and can return a summary that points to
+the complete Evidence. This JavaScript workflow runs without MCP registration
+or a native engine. Native CLI tasks still require their selected engine.
 Prefer an existing `rea` CLI. When none is installed and REA package acquisition
 is within the authorized scope, use `npx -y rea-agents@latest` in its place from a
 trusted directory outside the target project, with absolute target paths. Managed
@@ -130,8 +132,13 @@ explicit path or endpoint and do not need it.
   `extract_artifact` for selected members. Serialized objects are listed by
   type and never deserialized. See
   [.NET resource sets](https://github.com/morluto/rea/blob/main/docs/guides/managed/dotnet-resources.md).
-- UEFI firmware volumes and NVAR stores: use bundled `inspect_artifact`.
-  For external firmware scanning or extraction on Linux, use
+- UEFI firmware volumes and NVRAM stores: use `inspect_uefi_firmware` for a map,
+  `extract_uefi_firmware` for selected files, and `inspect_uefi_nvram` for variable
+  stores. MCP returns a summary of the map or extraction. Page its retained
+  Evidence using the [UEFI view examples](references/native-and-artifacts.md#uefi-firmware-and-nvram),
+  or request `detail: "complete"` for the full result inline. Use `inspect_artifact`
+  for session container inventory. For
+  external firmware scanning or extraction on Linux, use
   `inspect_firmware_regions` or `extract_firmware` with caller-supplied
   Binwalk or Unblob. Extraction needs a caller-selected new absolute output
   directory. See the [firmware guide](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-analysis.md).
