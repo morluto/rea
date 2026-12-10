@@ -123,7 +123,13 @@ const normalized = (name: string): string =>
 const sortKey = (
   value: string,
   names: readonly string[],
-): { readonly field: string; readonly descending: boolean } | undefined => {
+):
+  | {
+      readonly field: string;
+      readonly descending: boolean;
+      readonly nulls?: "first" | "last";
+    }
+  | undefined => {
   const field = (spelled: string) => {
     if (names.includes(spelled)) return spelled;
     const found = names.filter(
@@ -143,7 +149,13 @@ const sortKey = (
   if (postgrestOrder !== undefined) {
     const named = field(postgrestOrder.column);
     if (named !== undefined)
-      return { field: named, descending: postgrestOrder.descending };
+      return {
+        field: named,
+        descending: postgrestOrder.descending,
+        ...(postgrestOrder.nulls === undefined
+          ? {}
+          : { nulls: postgrestOrder.nulls }),
+      };
   }
   const suffixed = /^(.+?)[\s:_-](asc|desc)$/iu.exec(value);
   const named = suffixed === null ? undefined : field(suffixed[1]!);
@@ -166,6 +178,29 @@ const ascending = (
   const a = textOf(left) ?? JSON.stringify(left);
   const b = textOf(right) ?? JSON.stringify(right);
   return compare(a.toLowerCase(), b.toLowerCase());
+};
+
+/** Compare field values with explicit direction and SQL null placement (defaulting to nulls-last ASC, nulls-first DESC). */
+const compareSortValues = (
+  left: JsonValue | undefined,
+  right: JsonValue | undefined,
+  descending: boolean,
+  nulls?: "first" | "last",
+): number => {
+  const absentLeft = left === undefined || left === null;
+  const absentRight = right === undefined || right === null;
+  if (absentLeft || absentRight) {
+    if (absentLeft && absentRight) return 0;
+    const effectiveNulls = nulls ?? (descending ? "first" : "last");
+    return absentLeft
+      ? effectiveNulls === "first"
+        ? -1
+        : 1
+      : effectiveNulls === "first"
+        ? 1
+        : -1;
+  }
+  return (descending ? -1 : 1) * ascending(left, right);
 };
 
 const integer = (value: string): number | undefined => {
@@ -268,19 +303,16 @@ const sorted = (
     for (const name of Object.keys(entity.fields)) names.add(name);
   const key = sortKey(call.sort, [...names]);
   if (key === undefined) return undefined;
-  const sign = (
-    call.direction === undefined ? key.descending : call.direction === "desc"
-  )
-    ? -1
-    : 1;
+  const descending =
+    call.direction === undefined ? key.descending : call.direction === "desc";
   // The filter owns this array. Stable sort retains state order at ties.
-  matched.sort(
-    (left, right) =>
-      sign *
-      ascending(
-        ownMember(left.fields, key.field),
-        ownMember(right.fields, key.field),
-      ),
+  matched.sort((left, right) =>
+    compareSortValues(
+      ownMember(left.fields, key.field),
+      ownMember(right.fields, key.field),
+      descending,
+      key.nulls,
+    ),
   );
   const tied = (
     left: StateEntity | undefined,
@@ -288,9 +320,11 @@ const sorted = (
   ) =>
     left !== undefined &&
     right !== undefined &&
-    ascending(
+    compareSortValues(
       ownMember(left.fields, key.field),
       ownMember(right.fields, key.field),
+      descending,
+      key.nulls,
     ) === 0;
   return {
     entities: matched,

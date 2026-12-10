@@ -118,7 +118,9 @@ describe("supabase-js client SDK static endpoint detection", () => {
           argument_keys: ["upsert"],
         }),
         expect.objectContaining({
-          value: "https://proj123.supabase.co/storage/v1/object/avatars",
+          value:
+            "https://proj123.supabase.co/storage/v1/object/avatars/${dynamicPath}",
+          resolution: "partial",
           method: "GET",
           mechanism: "sdk:supabase-js:storage.download",
           target_name: "avatars",
@@ -339,5 +341,159 @@ describe("supabase-js client SDK static endpoint detection", () => {
       value: "/functions/v1/ping",
       binding_evidence: { origin_source: "unknown" },
     });
+  });
+
+  it("keeps dynamic client origins unknown even when a literal project URL appears elsewhere in the file or bundle", () => {
+    const sameFile = sdkEndpoints(`
+      import { createClient } from "@supabase/supabase-js";
+      const staticClient = createClient("https://staticproj.supabase.co", "eyJhbGciOiJIUzI1NiJ9.a.b");
+      const dynamicClient = createClient(runtimeUrl, runtimeKey);
+      staticClient.from("static_items").select("*");
+      dynamicClient.from("dynamic_items").select("*");
+    `);
+    const dynamicFinding = sameFile.find(
+      (endpoint) => endpoint.target_name === "dynamic_items",
+    );
+    expect(dynamicFinding).toMatchObject({
+      value: "/rest/v1/dynamic_items",
+      binding_evidence: { origin_source: "unknown", receiver: "dynamicClient" },
+    });
+
+    const exportedDynamic = analyzeJavaScriptStaticSource(`
+      import { createClient } from "@supabase/supabase-js";
+      export const sb = createClient(process.env.URL, process.env.KEY);
+    `);
+    const literalSibling = analyzeJavaScriptStaticSource(
+      `export const other = createClient("https://sibling.supabase.co", "eyJ1.a.b");`,
+    );
+    const consumer = analyzeJavaScriptStaticSource(`
+      import { sb } from "./dyn.js";
+      sb.from("rows").select("*");
+      sb.rpc("do_work", { ok: true });
+    `);
+    const resolved = resolveBundleClientSdkFindings([
+      {
+        id: "dyn.js",
+        endpoints: exportedDynamic.endpoints,
+        sdkClients: exportedDynamic.sdk_clients ?? [],
+        deferredCalls: exportedDynamic.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "sibling.js",
+        endpoints: literalSibling.endpoints,
+        sdkClients: literalSibling.sdk_clients ?? [],
+        deferredCalls: literalSibling.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "consumer.js",
+        endpoints: consumer.endpoints,
+        sdkClients: consumer.sdk_clients ?? [],
+        deferredCalls: consumer.deferred_sdk_calls ?? [],
+      },
+    ]);
+    expect(resolved[2]?.promotedCalls).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          resolvedValue: "/rest/v1/rows",
+          binding_evidence: expect.objectContaining({
+            resolved_source: "dyn.js",
+            origin_source: "unknown",
+          }),
+        }),
+        expect.objectContaining({
+          resolvedValue: "/rest/v1/rpc/do_work",
+          binding_evidence: expect.objectContaining({
+            resolved_source: "dyn.js",
+            origin_source: "unknown",
+          }),
+        }),
+      ]),
+    );
+  });
+
+  it("resolves stable option objects and leaves HTTP method unknown when options are dynamic", () => {
+    const found = sdkEndpoints(`
+      import { createClient } from "@supabase/supabase-js";
+      const supabase = createClient("https://proj123.supabase.co", "eyJhbGciOiJIUzI1NiJ9.a.b");
+      const getOpts = { get: true };
+      const headOpts = { head: true };
+      const invokeGet = { method: "GET", body: { page: 1 } };
+      supabase.rpc("count_items", { org_id: 1 }, getOpts);
+      supabase.from("items").select("*", headOpts);
+      supabase.functions.invoke("fetch-summary", invokeGet);
+      function callDynamic(dynOpts) {
+        supabase.rpc("dyn_rpc", { id: 1 }, dynOpts);
+        supabase.from("dyn_table").select("*", dynOpts);
+        supabase.functions.invoke("dyn-fn", dynOpts);
+        supabase.rpc("spread_rpc", {}, { ...dynOpts });
+      }
+    `);
+    expect(found).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          target_name: "count_items",
+          method: "GET",
+        }),
+        expect.objectContaining({
+          target_name: "items",
+          method: "HEAD",
+        }),
+        expect.objectContaining({
+          target_name: "fetch-summary",
+          method: "GET",
+          argument_keys: ["page"],
+        }),
+      ]),
+    );
+    for (const target of ["dyn_rpc", "dyn_table", "dyn-fn", "spread_rpc"]) {
+      const match = found.find((endpoint) => endpoint.target_name === target);
+      expect(match).toBeDefined();
+      expect(match?.method).toBeUndefined();
+    }
+  });
+
+  it("rejects foreign query/client packages and uncorroborated table builders", () => {
+    const foreignSource = `
+      import knex from "knex";
+      import { createClient } from "redis";
+      import { createClient as customCreate } from "other-sdk";
+      const db = knex({ client: "pg" });
+      db.from("items").select("*");
+      knex.from("orders").select("*");
+      const redis = createClient("https://redis.example.com", {});
+      const other = customCreate("https://custom.example.com", { timeout: 1000 });
+      const plain = createClient("https://plain.example.com", { timeout: 500 });
+    `;
+    const foreignAnalysis = analyzeJavaScriptStaticSource(foreignSource);
+    expect(
+      foreignAnalysis.endpoints.filter((e) => e.sdk_profile === "supabase-js"),
+    ).toEqual([]);
+
+    // Uncorroborated builder.from("rows").select("*") stays unpromoted even in a bundle that has Supabase elsewhere.
+    const sbChunk = analyzeJavaScriptStaticSource(`
+      import { createClient } from "@supabase/supabase-js";
+      export const sb = createClient("https://proj.supabase.co", "eyJhbGciOiJIUzI1NiJ9.a.b");
+    `);
+    const sqlChunk = analyzeJavaScriptStaticSource(`
+      export function query(builder) {
+        return builder.from("rows").select("*");
+      }
+    `);
+    const resolved = resolveBundleClientSdkFindings([
+      {
+        id: "sb.js",
+        endpoints: sbChunk.endpoints,
+        sdkClients: sbChunk.sdk_clients ?? [],
+        deferredCalls: sbChunk.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "sql.js",
+        endpoints: sqlChunk.endpoints,
+        sdkClients: sqlChunk.sdk_clients ?? [],
+        deferredCalls: sqlChunk.deferred_sdk_calls ?? [],
+      },
+    ]);
+    expect(resolved[1]?.endpoints).toEqual([]);
+    expect(resolved[1]?.promotedCalls).toEqual([]);
   });
 });

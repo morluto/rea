@@ -328,10 +328,13 @@ const appendDeduplicatedFindings = (
   seen: Map<string, BundleFinding>,
 ): void => {
   for (const finding of findings) {
-    const key =
-      finding.method === undefined
-        ? compositeKey([finding.value, finding.mechanism])
-        : compositeKey([finding.value, finding.mechanism, finding.method]);
+    const key = compositeKey([
+      finding.value,
+      finding.mechanism,
+      finding.method ?? null,
+      finding.resolution ?? null,
+      finding.binding_evidence ?? null,
+    ]);
     const retained = seen.get(key);
     if (retained === undefined) {
       seen.set(key, finding);

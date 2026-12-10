@@ -45,6 +45,7 @@ export const createJavaScriptClientSdkScan = (
 export interface BundleSdkEndpointLike {
   readonly value: string;
   readonly mechanism: string;
+  readonly resolution?: "partial";
   readonly sdk_profile?: string;
   readonly method?: JavaScriptSdkHttpMethod;
   readonly target_name?: string;
@@ -220,7 +221,14 @@ export const resolveBundleClientSdkFindings = <
         endpoint.binding_evidence.imported_name,
       );
       const bundleOrigin = uniqueOriginFor(profile);
-      const origin = resolvedImport?.origin ?? bundleOrigin;
+      // Do not overwrite an explicit or dynamic client factory binding (or a
+      // resolved cross-chunk factory with a dynamic URL) using another client's literal origin.
+      const origin =
+        endpoint.binding_evidence.basis === "client-factory-binding"
+          ? null
+          : resolvedImport !== undefined
+            ? resolvedImport.origin
+            : bundleOrigin;
       const alreadyHasOrigin = /^https?:\/\//iu.test(endpoint.value);
       const nextValue = alreadyHasOrigin
         ? endpoint.value
@@ -265,9 +273,20 @@ export const resolveBundleClientSdkFindings = <
         deferred.imported_name,
       );
       const bundlePresent = presenceByProfile.has(deferred.profile);
-      if (resolvedImport === undefined && !bundlePresent) continue;
+      // Table `.from(...)` chains require positive receiver evidence across chunks;
+      // never promote arbitrary `.from("x").select(...)` calls on bundle presence alone.
+      const isTableChain =
+        deferred.mechanism.endsWith(":from") ||
+        deferred.mechanism.includes(":from.");
+      if (isTableChain) {
+        if (resolvedImport === undefined) continue;
+      } else if (resolvedImport === undefined && !bundlePresent) {
+        continue;
+      }
       const origin =
-        resolvedImport?.origin ?? uniqueOriginFor(deferred.profile);
+        resolvedImport !== undefined
+          ? resolvedImport.origin
+          : uniqueOriginFor(deferred.profile);
       const resolvedValue = applyOrigin(deferred.value, origin);
       const basis: JavaScriptSdkBindingEvidence["basis"] =
         resolvedImport !== undefined

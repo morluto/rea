@@ -334,6 +334,8 @@ const findingSchema = z.object({
   value: z.string(),
   mechanism: z.string(),
   location: sourceLocationSchema,
+  /** Set when the endpoint target retains an unresolved dynamic expression. */
+  resolution: z.literal("partial").exactOptional(),
   /** HTTP method established by a recognized client SDK call shape. */
   method: sdkHttpMethodSchema.exactOptional(),
   /** Provider-neutral client SDK profile that recognized this endpoint. */

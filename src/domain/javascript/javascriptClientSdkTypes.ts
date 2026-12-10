@@ -70,6 +70,7 @@ export interface JavaScriptClientSdkEndpoint {
   readonly value: string;
   readonly mechanism: string;
   readonly sdk_profile: string;
+  readonly resolution?: "partial";
   readonly method?: JavaScriptSdkHttpMethod;
   readonly target_name: string;
   readonly argument_keys?: readonly string[];

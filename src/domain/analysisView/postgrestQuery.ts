@@ -166,62 +166,86 @@ const compareOrderValues = (
   return undefined;
 };
 
-/** Evaluate one parsed PostgREST filter against a single entity field value. */
+/** Evaluate one parsed PostgREST filter against a single entity field value, preserving SQL UNKNOWN for nulls before negation. */
 export const evaluatePostgrestFilter = (
   filter: PostgrestFilter,
   field: JsonValue | undefined,
   holds: (field: JsonValue | undefined, value: string) => boolean,
 ): boolean => {
-  let matched: boolean;
+  if (filter.operator === "is") {
+    const matched =
+      filter.value === "null" || filter.value === "unknown"
+        ? field === null || field === undefined
+        : filter.value === "true"
+          ? field === true
+          : field === false;
+    return filter.negated ? !matched : matched;
+  }
+  if (field === undefined || field === null) return false;
+  let outcome: boolean | undefined;
   switch (filter.operator) {
     case "eq":
-      matched = holds(field, filter.value);
+      outcome = holds(field, filter.value);
       break;
     case "neq":
-      matched = field !== undefined && !holds(field, filter.value);
+      outcome = !holds(field, filter.value);
       break;
     case "in":
-      matched = filter.values.some((value) => holds(field, value));
-      break;
-    case "is":
-      if (filter.value === "null" || filter.value === "unknown")
-        matched = field === null || field === undefined;
-      else if (filter.value === "true") matched = field === true;
-      else matched = field === false;
+      outcome = filter.values.some((value) => holds(field, value));
       break;
     case "gt":
     case "gte":
     case "lt":
     case "lte": {
       const order = compareOrderValues(field, filter.value);
-      if (order === undefined) matched = false;
-      else if (filter.operator === "gt") matched = order > 0;
-      else if (filter.operator === "gte") matched = order >= 0;
-      else if (filter.operator === "lt") matched = order < 0;
-      else matched = order <= 0;
+      if (order === undefined) outcome = undefined;
+      else if (filter.operator === "gt") outcome = order > 0;
+      else if (filter.operator === "gte") outcome = order >= 0;
+      else if (filter.operator === "lt") outcome = order < 0;
+      else outcome = order <= 0;
       break;
     }
     case "like":
     case "ilike":
-      matched =
-        typeof field === "string" &&
-        matchesLikePattern(field, filter.pattern, filter.operator === "ilike");
+      outcome =
+        typeof field === "string"
+          ? matchesLikePattern(
+              field,
+              filter.pattern,
+              filter.operator === "ilike",
+            )
+          : undefined;
       break;
   }
-  return filter.negated ? !matched : matched;
+  if (outcome === undefined) return false;
+  return filter.negated ? !outcome : outcome;
 };
 
 /** Parse a single-column PostgREST `order` value (`col.asc`, `col.desc`, optional `.nullsfirst`/`.nullslast`). */
 export const parsePostgrestOrder = (
   value: string,
-): { readonly column: string; readonly descending: boolean } | undefined => {
+):
+  | {
+      readonly column: string;
+      readonly descending: boolean;
+      readonly nulls?: "first" | "last";
+    }
+  | undefined => {
   const match =
-    /^([A-Za-z_][A-Za-z0-9_]*)\.(asc|desc)(?:\.(?:nullsfirst|nullslast))?$/iu.exec(
+    /^([A-Za-z_][A-Za-z0-9_]*)\.(asc|desc)(?:\.(nullsfirst|nullslast))?$/iu.exec(
       value,
     );
-  return match === null
-    ? undefined
-    : { column: match[1]!, descending: match[2]!.toLowerCase() === "desc" };
+  if (match === null) return undefined;
+  const nullModifier = match[3]?.toLowerCase();
+  return {
+    column: match[1]!,
+    descending: match[2]!.toLowerCase() === "desc",
+    ...(nullModifier === "nullsfirst"
+      ? { nulls: "first" as const }
+      : nullModifier === "nullslast"
+        ? { nulls: "last" as const }
+        : {}),
+  };
 };
 
 const pathSegments = (path: string): string[] => {

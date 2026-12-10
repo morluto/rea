@@ -16,7 +16,11 @@ import {
   type JavaScriptBindingIndex,
   type JavaScriptSemanticBindingState,
 } from "./javascriptSemanticState.js";
-import { calleeName, range } from "./javascriptStaticAnalysisHelpers.js";
+import {
+  calleeName,
+  range,
+  sourceSlice,
+} from "./javascriptStaticAnalysisHelpers.js";
 import type {
   JavaScriptClientSdkEndpoint,
   JavaScriptClientSdkScan,
@@ -336,6 +340,21 @@ const isSupabasePackage = (specifier: string): boolean =>
     (pkg) => specifier === pkg || specifier.startsWith(`${pkg}/`),
   );
 
+const isRelativeModuleSpecifier = (specifier: string): boolean =>
+  specifier.startsWith(".") || specifier.startsWith("/");
+
+const isExternalForeignBinding = (
+  binding: JavaScriptSemanticBindingState | undefined,
+): boolean =>
+  binding !== undefined &&
+  binding.runtimeImport &&
+  binding.directOrigins.length > 0 &&
+  !binding.directOrigins.some(
+    (origin) =>
+      isSupabasePackage(origin.specifier) ||
+      isRelativeModuleSpecifier(origin.specifier),
+  );
+
 /** Extract a clean HTTP(S) origin without credentials, path, or query. */
 const extractHttpOrigin = (raw: string): string | undefined => {
   if (!/^https?:\/\//iu.test(raw)) return undefined;
@@ -414,33 +433,156 @@ const payloadKeys = (node: t.Node | null | undefined): string[] => {
   return [];
 };
 
-const extractInvokeBodyKeys = (optionsNode: t.Node | undefined): string[] => {
-  if (optionsNode === undefined) return [];
-  const options = unwrapJavaScriptExpression(optionsNode).node;
-  if (!t.isObjectExpression(options)) return [];
+const resolveObjectExpression = (
+  node: t.Node | null | undefined,
+  index: JavaScriptBindingIndex,
+  seen = new Set<string>(),
+): t.ObjectExpression | undefined => {
+  if (node === null || node === undefined) return undefined;
+  const unwrapped = unwrapJavaScriptExpression(node).node;
+  if (t.isObjectExpression(unwrapped)) return unwrapped;
+  if (!t.isIdentifier(unwrapped)) return undefined;
+  const binding = resolveSemanticBindingState(
+    index.bindings,
+    unwrapped,
+    unwrapped.name,
+  );
+  if (binding === undefined || seen.has(binding.bindingId)) return undefined;
+  seen.add(binding.bindingId);
+  const init = semanticStableInitializer(binding, index.bindings);
+  if (init === undefined || init.projection.length !== 0) return undefined;
+  return resolveObjectExpression(init.node, index, seen);
+};
+
+const isExplicitNullish = (node: t.Node): boolean =>
+  t.isNullLiteral(node) || (t.isIdentifier(node) && node.name === "undefined");
+
+const hasDynamicObjectProperties = (obj: t.ObjectExpression): boolean =>
+  obj.properties.some(
+    (property) =>
+      t.isSpreadElement(property) ||
+      ((t.isObjectProperty(property) || t.isObjectMethod(property)) &&
+        semanticStaticPropertyKey(property.key, property.computed) === null),
+  );
+
+const resolveLiteralBoolean = (
+  node: t.Node | null | undefined,
+  index: JavaScriptBindingIndex,
+  seen = new Set<string>(),
+): boolean | undefined => {
+  if (node === null || node === undefined) return undefined;
+  const unwrapped = unwrapJavaScriptExpression(node).node;
+  if (t.isBooleanLiteral(unwrapped)) return unwrapped.value;
+  if (!t.isIdentifier(unwrapped)) return undefined;
+  const binding = resolveSemanticBindingState(
+    index.bindings,
+    unwrapped,
+    unwrapped.name,
+  );
+  if (binding === undefined || seen.has(binding.bindingId)) return undefined;
+  seen.add(binding.bindingId);
+  const init = semanticStableInitializer(binding, index.bindings);
+  if (init === undefined || init.projection.length !== 0) return undefined;
+  return resolveLiteralBoolean(init.node, index, seen);
+};
+
+const resolveBooleanOption = (
+  optionsObj: t.ObjectExpression,
+  key: string,
+  hasDynamic: boolean,
+  index: JavaScriptBindingIndex,
+):
+  | { readonly known: true; readonly value: boolean | undefined }
+  | { readonly known: false } => {
+  const valueNode = semanticFinalObjectProperty(optionsObj, key);
+  if (valueNode === undefined) {
+    return hasDynamic ? { known: false } : { known: true, value: undefined };
+  }
+  const unwrapped = unwrapJavaScriptExpression(valueNode).node;
+  if (isExplicitNullish(unwrapped)) return { known: true, value: undefined };
+  const literal = resolveLiteralBoolean(unwrapped, index);
+  return literal === undefined
+    ? { known: false }
+    : { known: true, value: literal };
+};
+
+const resolveSelectMethod = (
+  optionsNode: t.Node | undefined,
+  index: JavaScriptBindingIndex,
+): JavaScriptSdkHttpMethod | undefined => {
+  if (optionsNode === undefined) return "GET";
+  if (isExplicitNullish(unwrapJavaScriptExpression(optionsNode).node))
+    return "GET";
+  const optionsObj = resolveObjectExpression(optionsNode, index);
+  if (optionsObj === undefined) return undefined;
+  const head = resolveBooleanOption(
+    optionsObj,
+    "head",
+    hasDynamicObjectProperties(optionsObj),
+    index,
+  );
+  if (!head.known) return undefined;
+  return head.value === true ? "HEAD" : "GET";
+};
+
+const resolveRpcMethod = (
+  optionsNode: t.Node | undefined,
+  index: JavaScriptBindingIndex,
+): JavaScriptSdkHttpMethod | undefined => {
+  if (optionsNode === undefined) return "POST";
+  if (isExplicitNullish(unwrapJavaScriptExpression(optionsNode).node))
+    return "POST";
+  const optionsObj = resolveObjectExpression(optionsNode, index);
+  if (optionsObj === undefined) return undefined;
+  const hasDynamic = hasDynamicObjectProperties(optionsObj);
+  const head = resolveBooleanOption(optionsObj, "head", hasDynamic, index);
+  const get = resolveBooleanOption(optionsObj, "get", hasDynamic, index);
+  if (head.known && head.value === true) return "HEAD";
+  if (!head.known) return undefined;
+  if (get.known && get.value === true) return "GET";
+  if (!get.known) return undefined;
+  return "POST";
+};
+
+const resolveInvokeMethod = (
+  optionsNode: t.Node | undefined,
+  index: JavaScriptBindingIndex,
+): JavaScriptSdkHttpMethod | undefined => {
+  if (optionsNode === undefined) return "POST";
+  if (isExplicitNullish(unwrapJavaScriptExpression(optionsNode).node))
+    return "POST";
+  const optionsObj = resolveObjectExpression(optionsNode, index);
+  if (optionsObj === undefined) return undefined;
+  const hasDynamic = hasDynamicObjectProperties(optionsObj);
+  const methodProp = semanticFinalObjectProperty(optionsObj, "method");
+  if (methodProp === undefined) return hasDynamic ? undefined : "POST";
+  const unwrapped = unwrapJavaScriptExpression(methodProp).node;
+  if (isExplicitNullish(unwrapped)) return "POST";
+  const literal = resolveLiteralString(unwrapped, index)?.toUpperCase();
+  if (literal !== undefined && HTTP_METHODS.has(literal))
+    return literal as JavaScriptSdkHttpMethod;
+  return undefined;
+};
+
+const extractInvokeBodyKeys = (
+  optionsNode: t.Node | undefined,
+  index: JavaScriptBindingIndex,
+): string[] => {
+  const options = resolveObjectExpression(optionsNode, index);
+  if (options === undefined) return [];
   const body = semanticFinalObjectProperty(options, "body");
   if (body === undefined) return [];
+  const resolvedBody = resolveObjectExpression(body, index);
+  if (resolvedBody !== undefined) return objectLiteralKeys(resolvedBody);
   const unwrapped = unwrapJavaScriptExpression(body).node;
-  if (t.isObjectExpression(unwrapped)) return objectLiteralKeys(unwrapped);
   if (
     isCallNode(unwrapped) &&
     calleeName(unwrapped.callee) === "JSON.stringify"
-  )
-    return objectLiteralKeys(unwrapped.arguments[0]);
+  ) {
+    const argObj = resolveObjectExpression(unwrapped.arguments[0], index);
+    return objectLiteralKeys(argObj ?? unwrapped.arguments[0]);
+  }
   return [];
-};
-
-const booleanObjectProperty = (
-  optionsNode: t.Node | undefined,
-  key: string,
-): boolean | undefined => {
-  if (optionsNode === undefined) return undefined;
-  const options = unwrapJavaScriptExpression(optionsNode).node;
-  if (!t.isObjectExpression(options)) return undefined;
-  const value = semanticFinalObjectProperty(options, key);
-  if (value === undefined) return undefined;
-  const unwrapped = unwrapJavaScriptExpression(value).node;
-  return t.isBooleanLiteral(unwrapped) ? unwrapped.value : undefined;
 };
 
 const normalizeObjectPath = (raw: string | undefined): string | undefined => {
@@ -535,13 +677,28 @@ const isInnerChainedCall = (
 const classifyClientFactoryCall = (
   node: t.Node,
   index: JavaScriptBindingIndex,
-  hasSourceMarker: boolean,
+  foreignBindings: ReadonlySet<string>,
 ): ClientBindingFact | undefined => {
   const unwrapped = unwrapJavaScriptExpression(node).node;
   if (!isCallNode(unwrapped) && !t.isNewExpression(unwrapped)) return undefined;
   const name = calleeName(unwrapped.callee);
   const shortName = name.slice(name.lastIndexOf(".") + 1);
   if (NON_FACTORY_CALLEES.has(shortName)) return undefined;
+
+  // Reject factories whose callee or root object belongs to a foreign package.
+  const calleeNode = unwrapJavaScriptExpression(unwrapped.callee).node;
+  const calleeRoot = isMemberNode(calleeNode)
+    ? unwrapJavaScriptExpression(calleeNode.object).node
+    : calleeNode;
+  const calleeBinding = t.isIdentifier(calleeRoot)
+    ? resolveSemanticBindingState(index.bindings, calleeRoot, calleeRoot.name)
+    : undefined;
+  if (
+    calleeBinding !== undefined &&
+    (foreignBindings.has(calleeBinding.bindingId) ||
+      isExternalForeignBinding(calleeBinding))
+  )
+    return undefined;
 
   const firstArg = resolveLiteralString(unwrapped.arguments[0], index);
   const secondArg = resolveLiteralString(unwrapped.arguments[1], index);
@@ -550,14 +707,6 @@ const classifyClientFactoryCall = (
   const hostedOrigin =
     literalOrigin !== undefined && isHostedSupabaseOrigin(literalOrigin);
 
-  // Check if callee was imported directly from a @supabase/* package.
-  const calleeNode = unwrapJavaScriptExpression(unwrapped.callee).node;
-  const calleeRoot = isMemberNode(calleeNode)
-    ? unwrapJavaScriptExpression(calleeNode.object).node
-    : calleeNode;
-  const calleeBinding = t.isIdentifier(calleeRoot)
-    ? resolveSemanticBindingState(index.bindings, calleeRoot, calleeRoot.name)
-    : undefined;
   const importedFromSupabase =
     calleeBinding?.directOrigins.some((origin) =>
       isSupabasePackage(origin.specifier),
@@ -567,12 +716,7 @@ const classifyClientFactoryCall = (
     return { explicitFactory: true, origin: literalOrigin ?? null };
   }
   if (shortName === "createClient") {
-    if (
-      hostedOrigin ||
-      looksLikeSupabaseKey(secondArg) ||
-      hasSourceMarker ||
-      (literalOrigin !== undefined && unwrapped.arguments.length >= 2)
-    )
+    if (hostedOrigin || looksLikeSupabaseKey(secondArg))
       return { explicitFactory: true, origin: literalOrigin ?? null };
     return undefined;
   }
@@ -589,6 +733,7 @@ const classifyClientFactoryCall = (
 interface ReceiverResolution {
   readonly binding?: JavaScriptSemanticBindingState;
   readonly client?: ClientBindingFact;
+  readonly foreign?: boolean;
   readonly importSpecifier?: string;
   readonly importedName?: string;
   readonly name?: string;
@@ -604,9 +749,51 @@ export const createSupabaseSdkScan = (
     source.includes(marker),
   );
   const discoveredOrigins = new Set<string>();
+  const foreignBindings = new Set<string>();
   const clientBindings = new Map<string, ClientBindingFact>();
   const exportedClients = new Map<string, string | null>();
   const rawCalls: CallNode[] = [];
+
+  for (const binding of index.bindings.bindingsById.values()) {
+    if (isExternalForeignBinding(binding))
+      foreignBindings.add(binding.bindingId);
+  }
+  for (let pass = 0; pass < 3; pass += 1) {
+    for (const binding of index.bindings.bindingsById.values()) {
+      if (foreignBindings.has(binding.bindingId)) continue;
+      const init = semanticStableInitializer(binding, index.bindings);
+      if (init === undefined || init.projection.length !== 0) continue;
+      const unwrapped = unwrapJavaScriptExpression(init.node).node;
+      if (t.isIdentifier(unwrapped)) {
+        const target = resolveSemanticBindingState(
+          index.bindings,
+          unwrapped,
+          unwrapped.name,
+        );
+        if (target !== undefined && foreignBindings.has(target.bindingId))
+          foreignBindings.add(binding.bindingId);
+        continue;
+      }
+      if (isCallNode(unwrapped) || t.isNewExpression(unwrapped)) {
+        const calleeNode = unwrapJavaScriptExpression(unwrapped.callee).node;
+        const calleeRoot = isMemberNode(calleeNode)
+          ? unwrapJavaScriptExpression(calleeNode.object).node
+          : calleeNode;
+        if (t.isIdentifier(calleeRoot)) {
+          const calleeBinding = resolveSemanticBindingState(
+            index.bindings,
+            calleeRoot,
+            calleeRoot.name,
+          );
+          if (
+            calleeBinding !== undefined &&
+            foreignBindings.has(calleeBinding.bindingId)
+          )
+            foreignBindings.add(binding.bindingId);
+        }
+      }
+    }
+  }
 
   const registerClientBinding = (
     bindingId: string,
@@ -626,12 +813,13 @@ export const createSupabaseSdkScan = (
 
   // Pre-index client bindings from semantic binding initializers.
   for (const binding of index.bindings.bindingsById.values()) {
+    if (foreignBindings.has(binding.bindingId)) continue;
     const init = semanticStableInitializer(binding, index.bindings);
     if (init === undefined || init.projection.length !== 0) continue;
     const factory = classifyClientFactoryCall(
       init.node,
       index,
-      hasSourceMarker,
+      foreignBindings,
     );
     if (factory !== undefined)
       registerClientBinding(binding.bindingId, factory);
@@ -639,7 +827,11 @@ export const createSupabaseSdkScan = (
   // Propagate simple local aliases (const db = supabase).
   for (let pass = 0; pass < 3; pass += 1) {
     for (const binding of index.bindings.bindingsById.values()) {
-      if (clientBindings.has(binding.bindingId)) continue;
+      if (
+        foreignBindings.has(binding.bindingId) ||
+        clientBindings.has(binding.bindingId)
+      )
+        continue;
       const init = semanticStableInitializer(binding, index.bindings);
       if (init === undefined || init.projection.length !== 0) continue;
       const target = unwrapJavaScriptExpression(init.node).node;
@@ -665,7 +857,7 @@ export const createSupabaseSdkScan = (
     node: t.Node,
   ): ClientBindingFact | undefined => {
     const unwrapped = unwrapJavaScriptExpression(node).node;
-    const direct = classifyClientFactoryCall(unwrapped, index, hasSourceMarker);
+    const direct = classifyClientFactoryCall(unwrapped, index, foreignBindings);
     if (direct !== undefined) return direct;
     if (!t.isIdentifier(unwrapped)) return undefined;
     const binding = resolveSemanticBindingState(
@@ -717,15 +909,57 @@ export const createSupabaseSdkScan = (
     }
   };
 
+  const isForeignNode = (node: t.Node): boolean => {
+    const unwrapped = unwrapJavaScriptExpression(node).node;
+    if (t.isIdentifier(unwrapped)) {
+      const binding = resolveSemanticBindingState(
+        index.bindings,
+        unwrapped,
+        unwrapped.name,
+      );
+      return (
+        binding !== undefined &&
+        (foreignBindings.has(binding.bindingId) ||
+          isExternalForeignBinding(binding))
+      );
+    }
+    if (isCallNode(unwrapped) || t.isNewExpression(unwrapped)) {
+      const calleeNode = unwrapJavaScriptExpression(unwrapped.callee).node;
+      const calleeRoot = isMemberNode(calleeNode)
+        ? unwrapJavaScriptExpression(calleeNode.object).node
+        : calleeNode;
+      if (t.isIdentifier(calleeRoot)) {
+        const calleeBinding = resolveSemanticBindingState(
+          index.bindings,
+          calleeRoot,
+          calleeRoot.name,
+        );
+        return (
+          calleeBinding !== undefined &&
+          (foreignBindings.has(calleeBinding.bindingId) ||
+            isExternalForeignBinding(calleeBinding))
+        );
+      }
+    }
+    return false;
+  };
+
   const resolveReceiver = (node: t.Node): ReceiverResolution => {
     const unwrapped = unwrapJavaScriptExpression(node).node;
     const name = receiverName(unwrapped);
+    if (isForeignNode(unwrapped)) {
+      return {
+        foreign: true,
+        ...(name === undefined ? {} : { name }),
+        mentionsSupabase: false,
+      };
+    }
     const mentionsSupabase =
       name !== undefined && name.toLowerCase().includes("supabase");
     const directFactory = classifyClientFactoryCall(
       unwrapped,
       index,
-      hasSourceMarker,
+      foreignBindings,
     );
     if (directFactory !== undefined) {
       return {
@@ -786,7 +1020,7 @@ export const createSupabaseSdkScan = (
       }
       if (isCallNode(node)) {
         // Also collect literal origins from standalone createClient(...) calls.
-        const factory = classifyClientFactoryCall(node, index, hasSourceMarker);
+        const factory = classifyClientFactoryCall(node, index, foreignBindings);
         if (factory !== undefined && factory.origin !== null)
           discoveredOrigins.add(factory.origin);
         if (!isInnerChainedCall(node, index.bindings.parentsByNode))
@@ -798,10 +1032,12 @@ export const createSupabaseSdkScan = (
         discoveredOrigins.size === 1 ? [...discoveredOrigins][0]! : null;
       const corroboratedReceivers = new Set<string>();
       const endpoints: JavaScriptClientSdkEndpoint[] = [];
-      const pendingRpcCalls: {
+      const pendingCalls: {
         readonly call: CallNode;
-        readonly fnName: string;
-        readonly method: JavaScriptSdkHttpMethod;
+        readonly path: string;
+        readonly mechanism: string;
+        readonly targetName: string;
+        readonly method: JavaScriptSdkHttpMethod | undefined;
         readonly argumentKeys: readonly string[];
         readonly receiver: ReceiverResolution;
       }[] = [];
@@ -854,7 +1090,12 @@ export const createSupabaseSdkScan = (
         path: string,
         resolution: ReceiverResolution,
       ): { readonly value: string; readonly origin: string | null } => {
-        const origin = resolution.client?.origin ?? uniqueOrigin;
+        // When a local factory exists, keep its resolved origin (including explicit null)
+        // instead of falling back to another client's literal project URL.
+        const origin =
+          resolution.client !== undefined
+            ? resolution.client.origin
+            : uniqueOrigin;
         return {
           value: origin === null ? path : `${origin}${path}`,
           origin,
@@ -864,6 +1105,19 @@ export const createSupabaseSdkScan = (
       const markCorroborated = (resolution: ReceiverResolution): void => {
         const key = receiverKey(resolution);
         if (key !== null) corroboratedReceivers.add(key);
+      };
+
+      const hasLocalReceiverEvidence = (
+        resolution: ReceiverResolution,
+      ): boolean => {
+        const key = receiverKey(resolution);
+        return (
+          resolution.client !== undefined ||
+          resolution.mentionsSupabase ||
+          (resolution.importSpecifier !== undefined &&
+            isSupabasePackage(resolution.importSpecifier)) ||
+          (key !== null && corroboratedReceivers.has(key))
+        );
       };
 
       for (const outermost of rawCalls) {
@@ -892,39 +1146,30 @@ export const createSupabaseSdkScan = (
               );
               if (fnName !== undefined && VALID_FUNCTION_TARGET.test(fnName)) {
                 const resolution = resolveReceiver(clientRoot);
-                markCorroborated(resolution);
-                const opts = firstStep.call.arguments[1];
-                const declaredMethod =
-                  opts !== undefined &&
-                  t.isObjectExpression(unwrapJavaScriptExpression(opts).node)
-                    ? semanticFinalObjectStringProperty(
-                        unwrapJavaScriptExpression(opts)
-                          .node as t.ObjectExpression,
-                        "method",
-                      )?.toUpperCase()
-                    : undefined;
-                const method: JavaScriptSdkHttpMethod =
-                  declaredMethod !== undefined &&
-                  HTTP_METHODS.has(declaredMethod)
-                    ? (declaredMethod as JavaScriptSdkHttpMethod)
-                    : "POST";
-                const argumentKeys = uniqueSorted(extractInvokeBodyKeys(opts));
-                const { value, origin } = withOrigin(
-                  `/functions/v1/${fnName}`,
-                  resolution,
-                );
-                endpoints.push({
-                  node: firstStep.call,
-                  value,
-                  mechanism: `sdk:${SUPABASE_SDK_PROFILE}:functions.invoke`,
-                  sdk_profile: SUPABASE_SDK_PROFILE,
-                  method,
-                  target_name: fnName,
-                  ...(argumentKeys.length === 0
-                    ? {}
-                    : { argument_keys: argumentKeys }),
-                  binding_evidence: buildEvidence(resolution, origin),
-                });
+                if (!resolution.foreign) {
+                  markCorroborated(resolution);
+                  const opts = firstStep.call.arguments[1];
+                  const method = resolveInvokeMethod(opts, index);
+                  const argumentKeys = uniqueSorted(
+                    extractInvokeBodyKeys(opts, index),
+                  );
+                  const { value, origin } = withOrigin(
+                    `/functions/v1/${fnName}`,
+                    resolution,
+                  );
+                  endpoints.push({
+                    node: firstStep.call,
+                    value,
+                    mechanism: `sdk:${SUPABASE_SDK_PROFILE}:functions.invoke`,
+                    sdk_profile: SUPABASE_SDK_PROFILE,
+                    ...(method === undefined ? {} : { method }),
+                    target_name: fnName,
+                    ...(argumentKeys.length === 0
+                      ? {}
+                      : { argument_keys: argumentKeys }),
+                    binding_evidence: buildEvidence(resolution, origin),
+                  });
+                }
               }
             }
             continue;
@@ -951,51 +1196,70 @@ export const createSupabaseSdkScan = (
               );
               if (bucket !== undefined && VALID_BUCKET_TARGET.test(bucket)) {
                 const resolution = resolveReceiver(clientRoot);
-                const opStep = steps[1];
-                const spec =
-                  opStep === undefined
-                    ? undefined
-                    : STORAGE_METHOD_SPECS[opStep.method];
-                if (
-                  spec !== undefined ||
-                  resolution.client !== undefined ||
-                  resolution.mentionsSupabase ||
-                  hasSourceMarker
-                ) {
-                  markCorroborated(resolution);
-                  const rawObjectPath =
-                    spec !== undefined &&
-                    opStep !== undefined &&
-                    spec.pathArgIndex !== undefined
-                      ? resolveLiteralString(
-                          opStep.call.arguments[spec.pathArgIndex],
-                          index,
-                        )
-                      : undefined;
-                  const objectPath = normalizeObjectPath(rawObjectPath);
-                  const path =
-                    spec !== undefined
-                      ? spec.pathFor(bucket, objectPath)
-                      : `/storage/v1/object/${bucket}`;
-                  const optKeys =
-                    spec !== undefined && opStep !== undefined
-                      ? uniqueSorted(
-                          objectLiteralKeys(
+                if (!resolution.foreign) {
+                  const opStep = steps[1];
+                  const spec =
+                    opStep === undefined
+                      ? undefined
+                      : STORAGE_METHOD_SPECS[opStep.method];
+                  if (
+                    spec !== undefined ||
+                    hasLocalReceiverEvidence(resolution)
+                  ) {
+                    markCorroborated(resolution);
+                    let path: string;
+                    let isPartial = false;
+                    if (spec === undefined) {
+                      path = `/storage/v1/object/${bucket}`;
+                      isPartial = true;
+                    } else if (spec.pathArgIndex !== undefined) {
+                      const pathArgNode =
+                        opStep?.call.arguments[spec.pathArgIndex];
+                      const rawObjectPath = resolveLiteralString(
+                        pathArgNode,
+                        index,
+                      );
+                      const objectPath = normalizeObjectPath(rawObjectPath);
+                      if (objectPath !== undefined) {
+                        path = spec.pathFor(bucket, objectPath);
+                      } else {
+                        const rawExpr =
+                          pathArgNode !== undefined && t.isNode(pathArgNode)
+                            ? sourceSlice(source, pathArgNode).trim()
+                            : "";
+                        const placeholder =
+                          rawExpr.length > 0 ? `\${${rawExpr}}` : "${path}";
+                        path = spec.pathFor(bucket, placeholder);
+                        isPartial = true;
+                      }
+                    } else {
+                      path = spec.pathFor(bucket);
+                    }
+                    const resolvedOpts =
+                      spec !== undefined && opStep !== undefined
+                        ? resolveObjectExpression(
                             opStep.call.arguments[spec.optionsArgIndex],
-                          ),
-                        )
-                      : [];
-                  const { value, origin } = withOrigin(path, resolution);
-                  endpoints.push({
-                    node: opStep?.call ?? firstStep.call,
-                    value,
-                    mechanism: `sdk:${SUPABASE_SDK_PROFILE}:storage.${opStep !== undefined && spec !== undefined ? opStep.method : "from"}`,
-                    sdk_profile: SUPABASE_SDK_PROFILE,
-                    ...(spec === undefined ? {} : { method: spec.method }),
-                    target_name: bucket,
-                    ...(optKeys.length === 0 ? {} : { argument_keys: optKeys }),
-                    binding_evidence: buildEvidence(resolution, origin),
-                  });
+                            index,
+                          )
+                        : undefined;
+                    const optKeys = uniqueSorted(
+                      objectLiteralKeys(resolvedOpts),
+                    );
+                    const { value, origin } = withOrigin(path, resolution);
+                    endpoints.push({
+                      node: opStep?.call ?? firstStep.call,
+                      value,
+                      mechanism: `sdk:${SUPABASE_SDK_PROFILE}:storage.${opStep !== undefined && spec !== undefined ? opStep.method : "from"}`,
+                      sdk_profile: SUPABASE_SDK_PROFILE,
+                      ...(isPartial ? { resolution: "partial" as const } : {}),
+                      ...(spec === undefined ? {} : { method: spec.method }),
+                      target_name: bucket,
+                      ...(optKeys.length === 0
+                        ? {}
+                        : { argument_keys: optKeys }),
+                      binding_evidence: buildEvidence(resolution, origin),
+                    });
+                  }
                 }
               }
             }
@@ -1008,6 +1272,7 @@ export const createSupabaseSdkScan = (
         const entry = steps[offset];
         if (entry === undefined) continue;
         const resolution = resolveReceiver(root);
+        if (resolution.foreign) continue;
 
         // Pattern 3: client[.schema(...)].from("<table>").select/.insert/.update/.upsert/.delete(...)
         if (entry.method === "from") {
@@ -1045,47 +1310,62 @@ export const createSupabaseSdkScan = (
                       ? "DELETE"
                       : "POST";
               }
-              if (step.method !== "delete")
-                keys.push(...payloadKeys(step.call.arguments[0]));
+              if (step.method !== "delete") {
+                const payloadArg = step.call.arguments[0];
+                keys.push(
+                  ...payloadKeys(
+                    resolveObjectExpression(payloadArg, index) ?? payloadArg,
+                  ),
+                );
+              }
             } else if (step.method === "select") {
               if (primaryOp === undefined) {
                 primaryOp = "select";
-                method =
-                  booleanObjectProperty(step.call.arguments[1], "head") === true
-                    ? "HEAD"
-                    : "GET";
+                method = resolveSelectMethod(step.call.arguments[1], index);
               }
             } else if (POSTGREST_COLUMN_FILTERS.has(step.method)) {
               const col = resolveLiteralString(step.call.arguments[0], index);
               if (col !== undefined && VALID_IDENTIFIER_TARGET.test(col))
                 keys.push(col);
             } else if (step.method === "match") {
-              keys.push(...objectLiteralKeys(step.call.arguments[0]));
+              const matchArg = step.call.arguments[0];
+              keys.push(
+                ...objectLiteralKeys(
+                  resolveObjectExpression(matchArg, index) ?? matchArg,
+                ),
+              );
             }
           }
-          if (!validChain) continue;
-          if (
-            primaryOp === undefined &&
-            resolution.client === undefined &&
-            !resolution.mentionsSupabase
-          )
-            continue;
-          markCorroborated(resolution);
+          if (!validChain || primaryOp === undefined) continue;
+          const mechanism = `sdk:${SUPABASE_SDK_PROFILE}:from.${primaryOp}`;
           const sortedKeys = uniqueSorted(keys);
-          const { value, origin } = withOrigin(`/rest/v1/${table}`, resolution);
-          endpoints.push({
-            node: outermost,
-            value,
-            mechanism:
-              primaryOp === undefined
-                ? `sdk:${SUPABASE_SDK_PROFILE}:from`
-                : `sdk:${SUPABASE_SDK_PROFILE}:from.${primaryOp}`,
-            sdk_profile: SUPABASE_SDK_PROFILE,
-            ...(method === undefined ? {} : { method }),
-            target_name: table,
-            ...(sortedKeys.length === 0 ? {} : { argument_keys: sortedKeys }),
-            binding_evidence: buildEvidence(resolution, origin),
-          });
+          if (hasLocalReceiverEvidence(resolution)) {
+            markCorroborated(resolution);
+            const { value, origin } = withOrigin(
+              `/rest/v1/${table}`,
+              resolution,
+            );
+            endpoints.push({
+              node: outermost,
+              value,
+              mechanism,
+              sdk_profile: SUPABASE_SDK_PROFILE,
+              ...(method === undefined ? {} : { method }),
+              target_name: table,
+              ...(sortedKeys.length === 0 ? {} : { argument_keys: sortedKeys }),
+              binding_evidence: buildEvidence(resolution, origin),
+            });
+          } else {
+            pendingCalls.push({
+              call: outermost,
+              path: `/rest/v1/${table}`,
+              mechanism,
+              targetName: table,
+              method,
+              argumentKeys: sortedKeys,
+              receiver: resolution,
+            });
+          }
           continue;
         }
 
@@ -1097,19 +1377,18 @@ export const createSupabaseSdkScan = (
           const tail = steps.slice(offset + 1);
           if (!tail.every((step) => POSTGREST_CHAIN_MODIFIERS.has(step.method)))
             continue;
-          const opts = entry.call.arguments[2];
-          const method: JavaScriptSdkHttpMethod =
-            booleanObjectProperty(opts, "head") === true
-              ? "HEAD"
-              : booleanObjectProperty(opts, "get") === true
-                ? "GET"
-                : "POST";
+          const method = resolveRpcMethod(entry.call.arguments[2], index);
+          const argsArg = entry.call.arguments[1];
           const argumentKeys = uniqueSorted(
-            objectLiteralKeys(entry.call.arguments[1]),
+            objectLiteralKeys(
+              resolveObjectExpression(argsArg, index) ?? argsArg,
+            ),
           );
-          pendingRpcCalls.push({
+          pendingCalls.push({
             call: outermost,
-            fnName,
+            path: `/rest/v1/rpc/${fnName}`,
+            mechanism: `sdk:${SUPABASE_SDK_PROFILE}:rpc`,
+            targetName: fnName,
             method,
             argumentKeys,
             receiver: resolution,
@@ -1118,25 +1397,16 @@ export const createSupabaseSdkScan = (
       }
 
       const deferredCalls: JavaScriptSdkDeferredCall[] = [];
-      for (const pending of pendingRpcCalls) {
-        const key = receiverKey(pending.receiver);
-        const locallyCorroborated =
-          pending.receiver.client !== undefined ||
-          pending.receiver.mentionsSupabase ||
-          hasSourceMarker ||
-          (key !== null && corroboratedReceivers.has(key));
-        if (locallyCorroborated) {
-          const { value, origin } = withOrigin(
-            `/rest/v1/rpc/${pending.fnName}`,
-            pending.receiver,
-          );
+      for (const pending of pendingCalls) {
+        if (hasLocalReceiverEvidence(pending.receiver)) {
+          const { value, origin } = withOrigin(pending.path, pending.receiver);
           endpoints.push({
             node: pending.call,
             value,
-            mechanism: `sdk:${SUPABASE_SDK_PROFILE}:rpc`,
+            mechanism: pending.mechanism,
             sdk_profile: SUPABASE_SDK_PROFILE,
-            method: pending.method,
-            target_name: pending.fnName,
+            ...(pending.method === undefined ? {} : { method: pending.method }),
+            target_name: pending.targetName,
             ...(pending.argumentKeys.length === 0
               ? {}
               : { argument_keys: pending.argumentKeys }),
@@ -1145,10 +1415,10 @@ export const createSupabaseSdkScan = (
         } else {
           deferredCalls.push({
             profile: SUPABASE_SDK_PROFILE,
-            value: `/rest/v1/rpc/${pending.fnName}`,
-            mechanism: `sdk:${SUPABASE_SDK_PROFILE}:rpc`,
-            method: pending.method,
-            target_name: pending.fnName,
+            value: pending.path,
+            mechanism: pending.mechanism,
+            ...(pending.method === undefined ? {} : { method: pending.method }),
+            target_name: pending.targetName,
             ...(pending.argumentKeys.length === 0
               ? {}
               : { argument_keys: pending.argumentKeys }),
@@ -1169,7 +1439,7 @@ export const createSupabaseSdkScan = (
       }
 
       const clientSummaries: JavaScriptSdkClientSummary[] =
-        hasSourceMarker ||
+        clientBindings.size > 0 ||
         discoveredOrigins.size > 0 ||
         exportedClients.size > 0 ||
         endpoints.length > 0
@@ -1184,6 +1454,7 @@ export const createSupabaseSdkScan = (
                   .map(([export_name, origin]) => ({ export_name, origin })),
                 has_sdk_marker:
                   hasSourceMarker ||
+                  clientBindings.size > 0 ||
                   discoveredOrigins.size > 0 ||
                   exportedClients.size > 0 ||
                   endpoints.length > 0,

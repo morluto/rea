@@ -130,7 +130,74 @@ describe("postgrestQuery syntax parser and evaluator", () => {
     expect(parsePostgrestOrder("created_at.desc.nullslast")).toEqual({
       column: "created_at",
       descending: true,
+      nulls: "last",
     });
+    expect(parsePostgrestOrder("created_at.asc.nullsfirst")).toEqual({
+      column: "created_at",
+      descending: false,
+      nulls: "first",
+    });
+
+    // SQL three-valued NULL handling: negative/negated comparison filters exclude null/undefined, while `is` remains boolean.
+    const neqClosed = parsePostgrestFilter("neq.closed")!;
+    const notEqClosed = parsePostgrestFilter("not.eq.closed")!;
+    const notInClosed = parsePostgrestFilter("not.in.(closed,archived)")!;
+    const notGtFive = parsePostgrestFilter("not.gt.5")!;
+    const notIsTrue = parsePostgrestFilter("not.is.true")!;
+    expect(evaluatePostgrestFilter(neqClosed, null, holds)).toBe(false);
+    expect(evaluatePostgrestFilter(neqClosed, undefined, holds)).toBe(false);
+    expect(evaluatePostgrestFilter(neqClosed, "open", holds)).toBe(true);
+    expect(evaluatePostgrestFilter(notEqClosed, null, holds)).toBe(false);
+    expect(evaluatePostgrestFilter(notEqClosed, "open", holds)).toBe(true);
+    expect(evaluatePostgrestFilter(notInClosed, null, holds)).toBe(false);
+    expect(evaluatePostgrestFilter(notInClosed, "open", holds)).toBe(true);
+    expect(evaluatePostgrestFilter(notGtFive, null, holds)).toBe(false);
+    expect(evaluatePostgrestFilter(notGtFive, 3, holds)).toBe(true);
+    expect(evaluatePostgrestFilter(notIsTrue, null, holds)).toBe(true);
+    expect(evaluatePostgrestFilter(notIsTrue, false, holds)).toBe(true);
+    expect(evaluatePostgrestFilter(notIsTrue, true, holds)).toBe(false);
+
+    // Null placement modifiers override default asc/desc null placement in evaluateQuery.
+    const scoredEntities = [
+      {
+        type: "items",
+        collection: "/rest/v1/items",
+        id: "a",
+        fields: { id: "a", score: 10 },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+      {
+        type: "items",
+        collection: "/rest/v1/items",
+        id: "b",
+        fields: { id: "b", score: null },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+      {
+        type: "items",
+        collection: "/rest/v1/items",
+        id: "c",
+        fields: { id: "c", score: 20 },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+    ];
+    expect(
+      evaluateQuery(
+        { order: { role: "sort" } },
+        new Map([["order", "score.desc.nullslast"]]),
+        scoredEntities,
+      )?.page.map((e) => e.id),
+    ).toEqual(["c", "a", "b"]);
+    expect(
+      evaluateQuery(
+        { order: { role: "sort" } },
+        new Map([["order", "score.asc.nullsfirst"]]),
+        scoredEntities,
+      )?.page.map((e) => e.id),
+    ).toEqual(["b", "a", "c"]);
     expect(
       postgrestFilterTargets("?select=*&list_id=eq.list-2&id=in.(a,b)"),
     ).toEqual([

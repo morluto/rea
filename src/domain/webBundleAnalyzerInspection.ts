@@ -145,21 +145,29 @@ export const analyzeScript = (
       addFinding(script, accumulator, "endpoints", endpoint);
   const sdkResult = clientSdk.finish();
   for (const endpoint of sdkResult.endpoints) {
-    const value = sanitizeEndpointCandidate(endpoint.value);
+    const value =
+      endpoint.resolution === "partial"
+        ? endpoint.value
+        : sanitizeEndpointCandidate(endpoint.value);
     const key = compositeKey([
       "sdk-finding",
       script.script_key,
       endpoint.sdk_profile,
       endpoint.mechanism,
       endpoint.method ?? null,
+      endpoint.resolution ?? null,
       value,
       endpoint.argument_keys ?? [],
+      endpoint.binding_evidence,
     ]);
     addFindingOnce(accumulator, key, () =>
       accumulator.endpoints.push({
         value,
         mechanism: endpoint.mechanism,
         location: location(script.script_key, endpoint.node),
+        ...(endpoint.resolution === undefined
+          ? {}
+          : { resolution: endpoint.resolution }),
         sdk_profile: endpoint.sdk_profile,
         target_name: endpoint.target_name,
         binding_evidence: endpoint.binding_evidence,

@@ -929,6 +929,9 @@ export function* finishClientSdkScanSteps(
       sdkProfile: endpoint.sdk_profile,
       targetName: endpoint.target_name,
       bindingEvidence: endpoint.binding_evidence,
+      ...(endpoint.resolution === undefined
+        ? {}
+        : { resolution: endpoint.resolution }),
       ...(endpoint.method === undefined ? {} : { method: endpoint.method }),
       ...(endpoint.argument_keys === undefined
         ? {}
@@ -1102,7 +1105,15 @@ export const addEndpoint = (
     key:
       input.sdkProfile === undefined
         ? `endpoint\0${input.kind}\0${input.interpretation ?? "literal"}\0${input.resolution ?? "exact"}\0${input.value}`
-        : `endpoint\0sdk\0${input.sdkProfile}\0${input.method ?? ""}\0${input.mechanism}\0${input.value}\0${(input.argumentKeys ?? []).join(",")}`,
+        : `endpoint\0sdk\0${JSON.stringify([
+            input.sdkProfile,
+            input.method ?? null,
+            input.resolution ?? null,
+            input.mechanism,
+            input.value,
+            input.argumentKeys ?? [],
+            input.bindingEvidence ?? null,
+          ])}`,
     node: input.node,
     value: {
       kind: input.kind,
