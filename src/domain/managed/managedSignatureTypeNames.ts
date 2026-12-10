@@ -12,6 +12,9 @@ import type { ManagedTypeReferenceLookup } from "./managedTypeReferences.js";
 import type { ManagedMetadataLayout } from "./managedMetadataLayout.js";
 import { managedFailure, readManagedValue } from "./managedReaderFailure.js";
 
+export const fullName = (namespace: string, name: string): string =>
+  namespace.length === 0 ? name : `${namespace}.${name}`;
+
 const TYPE_REF = 1;
 const TYPE_DEF = 2;
 /** One type's own namespace and name, and its enclosing type's row if nested. */
@@ -131,10 +134,7 @@ export const nestedTypeNames = (
         step.link.name.length +
         Number(step.link.namespace.length > 0);
       retain(((inner?.name.length ?? -1) + 1 + ownLength) * 6 + 2);
-      const ownName =
-        step.link.namespace.length === 0
-          ? step.link.name
-          : `${step.link.namespace}.${step.link.name}`;
+      const ownName = fullName(step.link.namespace, step.link.name);
       const name = inner === null ? ownName : `${inner.name}/${ownName}`;
       inner = { digest: hash.digest(), name, depth };
       remember(step.row, inner);
