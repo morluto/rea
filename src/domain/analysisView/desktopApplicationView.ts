@@ -1,4 +1,5 @@
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { ok } from "../result.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
@@ -26,10 +27,7 @@ import {
 } from "./analysisViewShape.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
 import { filterSet, pickFields } from "./selectViewRows.js";
-import {
-  itemsPageOwner,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 
 // Bound diagnostic context independently of the retained report size. Previews
 // are display values; stable file IDs select the original paths and all issues.
@@ -297,8 +295,13 @@ export const projectDesktopApplicationView = (
     view.fields === undefined
       ? undefined
       : new Set<string>([idField, ...view.fields]);
-  const details = { source_coverage: report.coverage };
-  const selected = selectByteBoundedViewRows(
+  const context = {
+    ...shared,
+    kind: view.kind,
+    view,
+    source_coverage: report.coverage,
+  };
+  const page = selectViewPageWithSingleRowFallback(
     rows,
     view,
     {
@@ -308,15 +311,12 @@ export const projectDesktopApplicationView = (
           ? row
           : pickFields(row as Record<string, unknown>, fields),
     },
-    itemsPageOwner(
-      shared.parent_evidence_id,
-      `desktop application ${view.collection}`,
-      { ...shared, kind: view.kind, view, ...details },
-    ),
+    context,
+    `desktop application ${view.collection}`,
   );
-  if (!selected.ok) return selected;
-  return selectedReportView(shared, view, details, {
-    rows: desktopViewItemsSchema.parse(selected.value.rows),
-    total: selected.value.total,
+  return ok({
+    ...context,
+    items: desktopViewItemsSchema.parse(page.items),
+    coverage: page.coverage,
   });
 };
