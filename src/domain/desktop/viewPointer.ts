@@ -28,11 +28,6 @@ export type Located = ArraySteps &
     | { readonly kind: "unresolved"; readonly problem: string }
   );
 
-/** Where a step into an array leads, before the steps are attached. */
-type Stepped =
-  | { readonly kind: "none"; readonly reason?: string }
-  | { readonly kind: "unresolved"; readonly problem: string };
-
 /** Parent element of an XML view's child pointer, including named and positional selectors. */
 export const xmlParentPointer = (pointer: string): string | undefined =>
   /^(?<parent>.+)\/children\/[^/]+$/u.exec(pointer)?.groups?.parent;
@@ -170,40 +165,6 @@ export const selectorTest = (
     : (member) => selects(member, conditions, format);
 };
 
-/** One step into an array: by index, or by a selector that must match one member, or none when it is the last. */
-const arrayStep = (
-  items: readonly JsonValue[],
-  token: string,
-  last: boolean,
-  format: string | null | undefined,
-): { readonly member: JsonValue } | Stepped => {
-  if (INDEX.test(token)) {
-    const index = Number(token);
-    return index < items.length
-      ? { member: items[index] ?? null }
-      : { kind: "none" };
-  }
-  const conditions = selectorOf(token);
-  if (conditions === undefined)
-    return bracketed(token)
-      ? {
-          kind: "unresolved",
-          problem: `${token} is not a selector of the form [KEY=VALUE]`,
-        }
-      : { kind: "none" };
-  const matched = items.filter((item) => selects(item, conditions, format));
-  if (matched.length === 1) return { member: matched[0] ?? null };
-  if (matched.length > 1)
-    return {
-      kind: "unresolved",
-      problem: `${token} matches ${String(matched.length)} members, not one`,
-    };
-  const reason = `${token} matches no member`;
-  return last
-    ? { kind: "none", reason }
-    : { kind: "unresolved", problem: reason };
-};
-
 /**
  * Follow an RFC 6901 pointer through a view, where a segment applied to an
  * array may also be a selector: `[KEY=VALUE]` one or more times, naming the one
@@ -233,19 +194,41 @@ export const locatePointer = (
         .slice(0, position)
         .map((part) => `/${part}`)
         .join("");
-      const indexed = INDEX.test(token);
-      if (!indexed && selectorOf(token) !== undefined)
-        steps.searched.push(array);
-      const step = arrayStep(
-        current,
-        token,
-        position === segments.length - 1,
-        currentFormat,
+      if (INDEX.test(token)) {
+        const index = Number(token);
+        if (index >= current.length) return { kind: "none", ...steps };
+        const member = current[index] ?? null;
+        if (typeof member === "object" && member !== null)
+          steps.byPosition.push(array);
+        current = member;
+        continue;
+      }
+      const conditions = selectorOf(token);
+      if (conditions === undefined)
+        return bracketed(token)
+          ? {
+              kind: "unresolved",
+              problem: `${token} is not a selector of the form [KEY=VALUE]`,
+              ...steps,
+            }
+          : { kind: "none", ...steps };
+      steps.searched.push(array);
+      const matched = current.filter((item) =>
+        selects(item, conditions, currentFormat),
       );
-      if ("kind" in step) return { ...step, ...steps };
-      if (indexed && typeof step.member === "object" && step.member !== null)
-        steps.byPosition.push(array);
-      current = step.member;
+      if (matched.length > 1)
+        return {
+          kind: "unresolved",
+          problem: `${token} matches ${String(matched.length)} members, not one`,
+          ...steps,
+        };
+      if (matched.length === 0) {
+        const reason = `${token} matches no member`;
+        return position === segments.length - 1
+          ? { kind: "none", reason, ...steps }
+          : { kind: "unresolved", problem: reason, ...steps };
+      }
+      current = matched[0] ?? null;
     } else if (isRecord(current) && Object.hasOwn(current, token)) {
       // The archive entry is metadata until its view is entered.
       if (
