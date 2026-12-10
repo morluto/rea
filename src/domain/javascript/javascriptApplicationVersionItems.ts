@@ -1,5 +1,5 @@
 import { countValues } from "../valueCounts.js";
-import { sameOrderedStrings } from "../canonicalOrdering.js";
+import { sameOrderedStrings, uniqueSorted } from "../canonicalOrdering.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { absenceClaimable, canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
@@ -592,14 +592,12 @@ const itemEvidenceLinks = (
   right: ApplicationNode | undefined,
   context: ItemContext,
 ): string[] =>
-  [
-    ...new Set([
-      context.leftEvidenceId,
-      context.rightEvidenceId,
-      ...nativeLinks(left, context.leftNativeEvidenceByDigest),
-      ...nativeLinks(right, context.rightNativeEvidenceByDigest),
-    ]),
-  ].sort(compareUnicodeCodePoints);
+  uniqueSorted([
+    context.leftEvidenceId,
+    context.rightEvidenceId,
+    ...nativeLinks(left, context.leftNativeEvidenceByDigest),
+    ...nativeLinks(right, context.rightNativeEvidenceByDigest),
+  ]);
 
 const nativeLinks = (
   node: ApplicationNode | undefined,

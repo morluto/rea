@@ -1,13 +1,9 @@
 import { completeSummaryView } from "./analysisViewBase.js";
 import { nativeViewParentContext } from "./nativeViewContext.js";
-import {
-  filterSet,
-  pickSourceOrderedFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import {
   PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
+  selectByteBoundedViewRowsWithSingleRowFallback,
   type ByteBoundedPageOwner,
 } from "./byteBoundedViewRows.js";
 import type { JsonValue } from "../jsonValue.js";
@@ -192,21 +188,12 @@ const selectRows = (
     };
   };
   const candidateIndices = filterSet(view.indices);
-  const page = selectByteBoundedViewRows(
+  return selectByteBoundedViewRowsWithSingleRowFallback(
     source,
     view,
     { matches: undefined, project, candidateIndices },
     owner,
   );
-  return page.ok
-    ? page.value
-    : selectViewRows(
-        source,
-        { ...view, limit: 1 },
-        undefined,
-        project,
-        candidateIndices,
-      );
 };
 
 /** Query the owner's parsed observations without reopening the target. */

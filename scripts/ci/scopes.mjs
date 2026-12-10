@@ -771,6 +771,17 @@ const PATH_SCOPES = {
     ".github/workflows/nativeaot-fixtures.yml",
   ],
   ghidra_bridge: [
+    "scripts/verify-real-ghidra-arm.mjs",
+    "scripts/lib/arm-objcopy.*",
+    "tests/conformance/ghidra/arm-*",
+    "tests/conformance/c/arm.c",
+    "src/application/ArmElfAttributes.ts",
+    "src/application/ElfDeclarationReader.ts",
+    "src/application/BinaryTargetExecutableProbes.ts",
+    "src/domain/elfDeclaredRanges.ts",
+    "src/domain/elfSectionHeader.ts",
+    "src/ghidra/GhidraArmProfile.ts",
+    "src/ghidra/GhidraProcessorAdmission.ts",
     ...GHIDRA_PROJECT_COVERAGE_INPUTS,
     "bridge/ghidra/**",
     "src/ghidra/GhidraBridgeSources.ts",
@@ -916,7 +927,20 @@ export const CI_LANES = {
   agentenv: sameJobs(PATH_SCOPES.agentenv, ["agentenv"]),
   nativeaot: sameJobs(PATH_SCOPES.nativeaot, ["nativeaot"]),
   ghidra_bridge: sameJobs(PATH_SCOPES.ghidra_bridge, ["ghidra_bridge"], {
-    earlyInputs: GHIDRA_PROJECT_COVERAGE_INPUTS,
+    earlyInputs: [
+      ...GHIDRA_PROJECT_COVERAGE_INPUTS,
+      "scripts/verify-real-ghidra-arm.mjs",
+      "scripts/lib/arm-objcopy.*",
+      "tests/conformance/ghidra/arm-*",
+      "tests/conformance/c/arm.c",
+      "src/application/ArmElfAttributes.ts",
+      "src/application/ElfDeclarationReader.ts",
+      "src/application/BinaryTargetExecutableProbes.ts",
+      "src/domain/elfDeclaredRanges.ts",
+      "src/domain/elfSectionHeader.ts",
+      "src/ghidra/GhidraArmProfile.ts",
+      "src/ghidra/GhidraProcessorAdmission.ts",
+    ],
   }),
   go_binary: sameJobs(PATH_SCOPES.go_binary, ["go_binary"]),
   rizin_provider: sameJobs(PATH_SCOPES.rizin_provider, ["rizin_provider"], {
@@ -972,4 +996,7 @@ export const MANUAL_VERIFIERS = [
 
 // The OpenCode verifier also runs in the pull-request registration workflow.
 // Keep edits to it out of the manual-only verifier path.
-export const AUTOMATIC_VERIFIERS = ["scripts/verify-opencode-client.mjs"];
+export const AUTOMATIC_VERIFIERS = [
+  "scripts/verify-opencode-client.mjs",
+  "scripts/verify-real-ghidra-arm.mjs",
+];
