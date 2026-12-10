@@ -700,8 +700,9 @@ children. Signatures and digests are recorded and not verified. See
 
 `inspect-artifact` / `extract-artifact` recognize a legacy Qualcomm MBN boot
 image by its header and payload sizes, with pointer checks for version 3.
-The headers are 40 bytes for v3 and v5, and 48 for v6. Inventory lists the
-header, code, signature, certificate-chain and v6 metadata regions. An ELF image whose program
+The headers are 40 bytes for v3, v5 and v7, and 48 for v6; v7 is read only
+in an ELF hash segment. Inventory lists the header, code, signature,
+certificate-chain and v6 and v7 metadata regions. An ELF image whose program
 headers declare a Qualcomm hash segment is inventoried as `qualcomm-mbn` with its hash
 table and per program header hash offsets, while binary target resolution
 still reads it as ELF. Signatures and certificates are located, not verified,
