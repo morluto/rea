@@ -47,7 +47,6 @@ export class VisualBasicService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Visual Basic provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path && validReport(report),
         buildEvidence: (value, identity, parameters) =>
