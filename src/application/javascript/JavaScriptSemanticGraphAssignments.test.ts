@@ -24,7 +24,7 @@ it("retains nested initializer literals as uncertain candidates after a dynamic-
   for (const [value, pointer] of [
     ["before", "/nested/flag"],
     ["inside", "/nested/items/0"],
-  ]) {
+  ] as const) {
     const trace = traceLiteralWithAmbiguity(graph, value);
     const slot = trace.nodes.find(
       (node) =>
