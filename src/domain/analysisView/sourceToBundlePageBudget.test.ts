@@ -10,32 +10,33 @@ it.each(["mappings", "candidates"] as const)(
     const digest = (n: number) => n.toString(16).padStart(64, "0");
     const nodes = Array.from({ length: 40 }, (_, n) => `jag_node_${digest(n)}`);
     const detail = "src/" + "long-name/".repeat(3000) + "index.js";
-    const items: SourceToBundleComparisonResult["items"] = nodes.map(
-      (current_node_id, index) => ({
+    const candidate = (current_node_id: string) => ({
+      current_node_id,
+      current_node_kind: "javascript-module" as const,
+      score: 50,
+      confidence: "high" as const,
+      signals: [
+        {
+          kind: "source-map-original-path" as const,
+          weight: 50,
+          source_value: detail,
+          current_values: ["index.js"],
+        },
+      ],
+    });
+    const groups =
+      collection === "candidates" ? [nodes] : nodes.map((id) => [id]);
+    const items: SourceToBundleComparisonResult["items"] = groups.map(
+      (ids, index) => ({
         mapping_id: `stbc_item_${digest(index)}`,
         source_path: `src/file-${index}.js`,
         source_sha256: sha256,
         source_language: "javascript",
         status: "modified",
         confidence: "high",
-        current_node_ids: [current_node_id],
+        current_node_ids: ids,
         limitations: [detail],
-        candidates: [
-          {
-            current_node_id,
-            current_node_kind: "javascript-module",
-            score: 50,
-            confidence: "high",
-            signals: [
-              {
-                kind: "source-map-original-path",
-                weight: 50,
-                source_value: detail,
-                current_values: ["index.js"],
-              },
-            ],
-          },
-        ],
+        candidates: ids.map(candidate),
       }),
     );
     const report: SourceToBundleComparisonResult = {
@@ -86,7 +87,7 @@ it.each(["mappings", "candidates"] as const)(
           normalizedResult: report,
           limitations: [],
         },
-        { kind: "source-to-bundle", ...request, offset, limit: items.length },
+        { kind: "source-to-bundle", ...request, offset, limit: nodes.length },
       );
       if (!result.ok) throw result.error;
       const page = result.value;
@@ -103,11 +104,29 @@ it.each(["mappings", "candidates"] as const)(
     if (next === null) throw new Error("Expected a continuation offset");
     const last = read(next);
     const rows = [...first.items, ...last.items];
-    expect(rows.map((row) => row.mapping_id)).toEqual(
-      items.map((item) => item.mapping_id),
-    );
+    if (collection === "candidates") {
+      expect(next).toBeLessThan(nodes.length);
+      expect(last.items[0]).toMatchObject({
+        mapping_id: items[0]!.mapping_id,
+        candidate_index: next,
+        current_node_id: nodes[next],
+      });
+      expect(rows).toHaveLength(nodes.length);
+      nodes.forEach((current_node_id, candidate_index) =>
+        expect(rows[candidate_index]).toMatchObject({
+          mapping_id: items[0]!.mapping_id,
+          candidate_index,
+          current_node_id,
+        }),
+      );
+    } else {
+      expect(rows.map((row) => row.mapping_id)).toEqual(
+        items.map((item) => item.mapping_id),
+      );
+    }
+    expect(first.coverage.total).toBe(nodes.length);
     expect(last.coverage).toMatchObject({
-      total: items.length,
+      total: nodes.length,
       next_offset: null,
     });
   },
