@@ -1090,29 +1090,17 @@ const composedAvailabilityFor = (
   readonly availability: Availability;
   readonly missingOperations: readonly AnalysisOperation[];
 } => {
-  const unmet = requirements
-    .flatMap(stageSources)
-    .filter(
-      (source): source is RequiredCompositionSource => !optionalSource(source),
-    )
-    .map((requirement) => {
-      const operations = sourceOperations(requirement);
-      const observations = operations.map((operation) =>
-        descriptors.get(operation),
-      );
-      return {
-        requirement,
-        operations,
-        available: observations.some(
-          (descriptor) => descriptor?.available === true,
-        ),
-        unavailable: observations.find(
-          (descriptor): descriptor is UnavailableDescriptor =>
-            descriptor?.available === false,
-        ),
-      };
-    })
-    .filter((group) => !group.available);
+  const unmet = requirements.flatMap(stageSources).flatMap((requirement) => {
+    if (optionalSource(requirement)) return [];
+    const operations = sourceOperations(requirement);
+    let unavailable: UnavailableDescriptor | undefined;
+    for (const operation of operations) {
+      const descriptor = descriptors.get(operation);
+      if (descriptor?.available === true) return [];
+      if (descriptor?.available === false) unavailable ??= descriptor;
+    }
+    return [{ requirement, operations, unavailable }];
+  });
   const missingOperations = [
     ...new Set(unmet.flatMap((group) => group.operations)),
   ];
@@ -1159,18 +1147,15 @@ const availabilityForModes = (
       mode.requirements,
       descriptors,
     );
+    const name = mode.name;
+    const missing_operations = [...missingOperations];
     if (availability.reason === "available")
-      return {
-        name: mode.name,
-        available: true,
-        missing_operations: [],
-        remediation: null,
-      };
+      return { name, available: true, missing_operations, remediation: null };
     failures.push(availability);
     return {
-      name: mode.name,
+      name,
       available: false,
-      missing_operations: [...missingOperations],
+      missing_operations,
       remediation: availability.remediation,
     };
   });

@@ -16,6 +16,7 @@ import {
 } from "../../../src/artifacts/apple/NibArchive.fixture.js";
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { xcodeIbtoolAvailable } from "../../fixtures/ibtool.js";
+import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interfaceBuilderGraph.js";
@@ -29,6 +30,9 @@ import {
 } from "../../fixtures/interfaceBuilderEncoding.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { DirectoryArtifactReader } from "../../../src/resources/index.js";
+
+const APP_PLIST =
+  "<plist><dict><key>CFBundleExecutable</key><string>App</string></dict></plist>";
 
 const compile = async (
   command: string,
@@ -978,16 +982,10 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-nib-name-identity-");
     const bundle = join(root, "Example.app");
-    const resources = join(bundle, "Contents", "Resources");
-    await mkdir(resources, { recursive: true });
-    await mkdir(join(bundle, "Contents", "MacOS"), { recursive: true });
-    await writeFile(
-      join(bundle, "Contents", "MacOS", "App"),
-      thinMach(0xfeedfacf, 0x0100000c),
-    );
-    await writeFile(
-      join(bundle, "Contents", "Info.plist"),
-      "<plist><dict><key>CFBundleExecutable</key><string>App</string></dict></plist>",
+    const resources = await writeInterfaceBuilderBundle(
+      bundle,
+      "App",
+      APP_PLIST,
     );
     await writeFile(
       join(resources, "Identity.nib"),
@@ -1021,17 +1019,10 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-ib-binding-coverage-");
     const bundle = join(root, "Example.app");
-    const contents = join(bundle, "Contents");
-    const resources = join(contents, "Resources");
-    await mkdir(resources, { recursive: true });
-    await mkdir(join(contents, "MacOS"), { recursive: true });
-    await writeFile(
-      join(contents, "MacOS", "App"),
-      thinMach(0xfeedfacf, 0x0100000c),
-    );
-    await writeFile(
-      join(contents, "Info.plist"),
-      "<plist><dict><key>CFBundleExecutable</key><string>App</string></dict></plist>",
+    const resources = await writeInterfaceBuilderBundle(
+      bundle,
+      "App",
+      APP_PLIST,
     );
     await writeFile(
       join(resources, "MainMenu.nib"),
@@ -1105,17 +1096,10 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-ib-keyed-annotations-");
     const bundle = join(root, "Example.app");
-    const contents = join(bundle, "Contents");
-    const resources = join(contents, "Resources");
-    await mkdir(resources, { recursive: true });
-    await mkdir(join(contents, "MacOS"), { recursive: true });
-    await writeFile(
-      join(contents, "MacOS", "App"),
-      thinMach(0xfeedfacf, 0x0100000c),
-    );
-    await writeFile(
-      join(contents, "Info.plist"),
-      "<plist><dict><key>CFBundleExecutable</key><string>App</string></dict></plist>",
+    const resources = await writeInterfaceBuilderBundle(
+      bundle,
+      "App",
+      APP_PLIST,
     );
     await writeFile(
       join(resources, "Annotations.nib"),

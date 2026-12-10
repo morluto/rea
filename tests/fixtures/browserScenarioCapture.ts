@@ -247,6 +247,13 @@ const exchangeEvents = (
   return { events, next };
 };
 
+const completeScenarioCapture = () => ({
+  status: "complete",
+  equality_eligible: true,
+  missing_sections: [],
+  truncated_sections: [],
+});
+
 const step = (index: number) => ({
   step_index: index,
   step_id: index === 0 ? "initial" : "browse",
@@ -264,12 +271,7 @@ const step = (index: number) => ({
     history: { state: "not_requested" },
     storage: { state: "not_requested" },
   },
-  completeness: {
-    status: "complete",
-    equality_eligible: true,
-    missing_sections: [],
-    truncated_sections: [],
-  },
+  completeness: completeScenarioCapture(),
   status: "completed",
   error: null,
 });
@@ -318,12 +320,7 @@ export const scenarioCaptureFixture = (
         network_transaction_range: null,
       },
     },
-    completeness: {
-      status: "complete",
-      equality_eligible: true,
-      missing_sections: [],
-      truncated_sections: [],
-    },
+    completeness: completeScenarioCapture(),
     limitations: [],
   });
 };
@@ -395,12 +392,7 @@ export const scenarioCaptureFor = (
     event_sequence_start: 1,
     event_sequence_end: 0,
     artifacts: notRequestedArtifacts,
-    completeness: {
-      status: "complete",
-      equality_eligible: true,
-      missing_sections: [],
-      truncated_sections: [],
-    },
+    completeness: completeScenarioCapture(),
   });
   return browserScenarioCaptureSchema.parse({
     browser: {
@@ -426,12 +418,7 @@ export const scenarioCaptureFor = (
       ),
     ],
     events: emptyBrowserScenarioEvents(),
-    completeness: {
-      status: "complete",
-      equality_eligible: true,
-      missing_sections: [],
-      truncated_sections: [],
-    },
+    completeness: completeScenarioCapture(),
     limitations: [],
   });
 };

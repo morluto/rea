@@ -36,7 +36,6 @@ export class BinaryHardeningService {
         provider: this.provider,
         invalidOutputMessage:
           "Binary hardening provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) => {
           // Several slices have no single family; each image keeps its own.

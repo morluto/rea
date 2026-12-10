@@ -12,13 +12,12 @@ import {
 } from "../xmlDocument.js";
 import { readSvdDeviceElement } from "./firmwareSvdXml.js";
 import {
-  DEFAULT_SVD_XML_NODES,
   formatHexAddress,
-  MAX_SVD_XML_NODES,
   stripSvdLeadingZeros,
   type FirmwareLiteralPoolArchitecture,
   type FirmwareMmioRegionKind,
 } from "./firmwareMmio.js";
+import { SVD_PARAMETER_BUDGETS } from "./firmwareSvdBudgets.js";
 
 export interface SvdAddressInterval {
   readonly name: string;
@@ -537,7 +536,8 @@ interface UnnamedSlotCounter {
   nextId: number;
 }
 
-const MAX_MEASURABLE_SVD_WORK = BigInt(MAX_SVD_XML_NODES) + 1n;
+const MAX_MEASURABLE_SVD_WORK =
+  BigInt(SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.maximum) + 1n;
 const MAX_SVD_DERIVED_ITEM_DEPTH = 64;
 const MAX_INDEXED_DIM_LOOKUP_COUNT = 1_024;
 
@@ -1875,7 +1875,7 @@ function* measurePeripheralWorkSteps(
 /** Cooperative generator parsing CMSIS-SVD `<peripheral>` spans and multi-hop `derivedFrom` chains. */
 export function* parseSvdPeripheralSpansSteps(
   svdXml: string,
-  maxSvdNodes: number = DEFAULT_SVD_XML_NODES,
+  maxSvdNodes: number = SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value,
 ): Generator<
   "step",
   Result<SvdPeripheralProfile, SvdPeripheralParseError>,
@@ -1953,7 +1953,7 @@ export function* parseSvdPeripheralSpansSteps(
 /** Synchronous drain of `parseSvdPeripheralSpansSteps` for callers without an event loop. */
 export const parseSvdPeripheralSpans = (
   svdXml: string,
-  maxSvdNodes: number = DEFAULT_SVD_XML_NODES,
+  maxSvdNodes: number = SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value,
 ): Result<SvdPeripheralProfile, SvdPeripheralParseError> => {
   const steps = parseSvdPeripheralSpansSteps(svdXml, maxSvdNodes);
   let next = steps.next();

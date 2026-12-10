@@ -1,15 +1,10 @@
 import { deflateSync } from "node:zlib";
+import { uint32BE } from "../../../src/native/BinaryInteger.fixture.js";
 
 export interface BlockFixture {
   readonly ident: string;
   readonly sections: readonly Buffer[];
 }
-
-const u32 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeUInt32BE(value);
-  return bytes;
-};
 
 /**
  * Build one synthetic RSRC container with the header, block-info list, and
@@ -28,7 +23,7 @@ export const buildLabviewRsrc = (
     const starts: Buffer[] = [];
     for (const section of block.sections) {
       const at = dataLength;
-      dataParts.push(u32(section.length), section);
+      dataParts.push(uint32BE(section.length), section);
       dataLength += 4 + section.length;
       const pad = (4 - (dataLength % 4)) % 4;
       if (pad > 0) {
@@ -68,7 +63,7 @@ export const buildLabviewRsrc = (
     }),
   );
   const blockInfo = Buffer.concat([
-    u32(blocks.length - 1),
+    uint32BE(blocks.length - 1),
     ...blockHeaders,
     ...sectionArrays,
     nameBytes,
@@ -105,7 +100,7 @@ export const labviewZlibSection = (content: string | Buffer): Buffer => {
   const bytes =
     typeof content === "string" ? Buffer.from(content, "latin1") : content;
   const encoded = deflateSync(bytes);
-  return Buffer.concat([u32(bytes.length), encoded]);
+  return Buffer.concat([uint32BE(bytes.length), encoded]);
 };
 
 /**

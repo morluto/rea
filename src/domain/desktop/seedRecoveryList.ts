@@ -1,5 +1,5 @@
 import { xmlElementRanges } from "../xmlDocument.js";
-import { strictUtf8Decoder } from "../strictUtf8.js";
+import { decodeStrictUtf8 } from "../strictUtf8.js";
 
 /** LibreOffice's profile registry, where it lists the documents it has open while it runs. */
 const REGISTRY = "registrymodifications.xcu";
@@ -21,7 +21,7 @@ export const withoutRecoveryList = (
   if (home.split("/").at(-1) !== REGISTRY) return undefined;
   let text: string;
   try {
-    text = strictUtf8Decoder("preserve").decode(bytes);
+    text = decodeStrictUtf8(bytes, "preserve");
   } catch {
     return undefined;
   }

@@ -41,7 +41,6 @@ export class KernelBuildConfigService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Kernel build config provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(

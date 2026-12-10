@@ -1,6 +1,6 @@
 import {
-  byteBoundedItemsPageOwner,
-  selectByteBoundedViewRows,
+  itemsPageOwner,
+  selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
@@ -27,6 +27,7 @@ import { indexedRow, filterSet, pickFields } from "./selectViewRows.js";
 const peRow = pe.shape.exports.element;
 const elfRow = elf.shape.exports.element;
 const issue = pe.shape.issues.element;
+const fieldsByFormat = { pe: peRow.keyof(), elf: elfRow.keyof() };
 const sourceIndex = { source_index: z.int().nonnegative() };
 const page = analysisViewPageFields("native-exports");
 
@@ -47,7 +48,9 @@ export const nativeExportsViewRequestSchema = z.discriminatedUnion(
         "PE names or UTF-8 ELF source names; ELF names that are not valid UTF-8 never match",
       ),
       indices: z.array(z.int().nonnegative()).optional(),
-      fields: z.array(z.union([peRow.keyof(), elfRow.keyof()])).optional(),
+      fields: z
+        .array(z.union([fieldsByFormat.pe, fieldsByFormat.elf]))
+        .optional(),
     }),
     z.strictObject({
       ...page,
@@ -158,8 +161,8 @@ export const projectNativeExportsView = (
   if (view.kind === "summary")
     return completeSummaryView(shared, view, summary, exports.length);
   const details = { exports: summary };
-  const indices = filterSet(view.indices);
-  const owner = byteBoundedItemsPageOwner(
+  const candidateIndices = filterSet(view.indices);
+  const owner = itemsPageOwner(
     parent.evidenceId,
     `native export ${view.collection}`,
     { ...shared, kind: view.kind, view, ...details },
@@ -168,24 +171,22 @@ export const projectNativeExportsView = (
     rows: readonly Row[],
     project: (row: Row, sourceIndex: number) => Item,
     matches?: (row: Row) => boolean,
-  ) => {
-    const selected = selectByteBoundedViewRows(
-      rows,
+  ) =>
+    selectedReportView(
+      shared,
       view,
-      { matches, project, candidateIndices: indices },
-      owner,
+      details,
+      selectByteBoundedViewRowsWithSingleRowFallback(
+        rows,
+        view,
+        { matches, project, candidateIndices },
+        owner,
+      ),
     );
-    return selected.ok
-      ? selectedReportView(shared, view, details, selected.value)
-      : selected;
-  };
   if (view.collection === "issues") return deliverPage(issues, indexedRow);
-  const allowed =
-    report.format === "pe" ? peRow.keyof().options : elfRow.keyof().options;
-  const fields =
-    view.fields === undefined ? allowed : [...new Set(view.fields)];
-  const allowedFields: readonly string[] = allowed;
-  if (fields.some((field) => !allowedFields.includes(field)))
+  const allowed: readonly string[] = fieldsByFormat[report.format].options;
+  const fields = view.fields ?? allowed;
+  if (fields.some((field) => !allowed.includes(field)))
     return invalidAnalysisView(
       `Selected export fields do not belong to ${report.format}; available fields: ${allowed.join(", ")}.`,
     );
@@ -198,11 +199,8 @@ export const projectNativeExportsView = (
   const rows: readonly NativeExports["exports"][number][] = exports;
   const projectRow = (
     row: NativeExports["exports"][number],
-    source_index: number,
-  ) => ({
-    ...pickFields(row, columns),
-    source_index,
-  });
+    sourceIndex: number,
+  ) => indexedRow(pickFields(row, columns), sourceIndex);
   const matchesName = exportNameMatcher(view.names, view.name_prefixes);
   return deliverPage(rows, projectRow, matchesName);
 };

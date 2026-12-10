@@ -7,7 +7,6 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
 import { jsonObjectSchema, type JsonValue } from "../jsonValue.js";
 import type { JavaScriptApplicationAnalysisResult } from "../javascript/javascriptApplicationAnalysis.js";
 import type { ApplicationNode } from "../javascript/javascriptApplicationGraphSchemas.js";
@@ -23,6 +22,8 @@ import {
   javascriptStaticSourceCoverageSummary,
   type JavaScriptApplicationSourceCoverage,
 } from "./javascriptApplicationCoverage.js";
+import { PLACEHOLDER_COVERAGE } from "./byteBoundedViewRows.js";
+import { createRowByteBudget } from "./analysisViewPageBudget.js";
 import {
   projectJavaScriptFactGroups,
   projectJavaScriptFacts,
@@ -72,16 +73,17 @@ interface ModuleEntry {
   readonly paths: readonly string[];
 }
 
+const moduleEntry = (node: ModuleEntry["node"]): ModuleEntry => {
+  const paths = javascriptModulePaths(node);
+  return { node, path: paths[0] ?? null, paths };
+};
+
 /** One owner for the module kinds and path semantics of every module view. */
 function* moduleEntries(
   nodes: readonly ApplicationNode[],
 ): Generator<ModuleEntry> {
-  for (const node of nodes) {
-    if (isJavaScriptModuleUnit(node)) {
-      const paths = javascriptModulePaths(node);
-      yield { node, path: paths[0] ?? null, paths };
-    }
-  }
+  for (const node of nodes)
+    if (isJavaScriptModuleUnit(node)) yield moduleEntry(node);
 }
 
 interface ModuleIndex {
@@ -312,12 +314,9 @@ const parentFields = (
     ...analysis.graph.limitations,
     ...analysis.semantic_graph.limitations,
   ];
-  const mergedLimitations = uniqueSorted([
-    ...parent.limitations,
-    ...limitations,
-  ]);
+  const mergedLimitations = new Set([...parent.limitations, ...limitations]);
   return {
-    limitationCount: mergedLimitations.length,
+    limitationCount: mergedLimitations.size,
     fields: {
       ...viewParentIdentity(parent, "analyze_javascript_application"),
       artifact: {
@@ -325,7 +324,7 @@ const parentFields = (
         sha256: analysis.root_artifact_sha256,
       },
       limitations: boundedViewMessages(
-        mergedLimitations,
+        [...mergedLimitations],
         parent.evidenceId,
         "limitations",
       ),
@@ -343,17 +342,13 @@ const findSingleNodeById = (
   nodes: readonly ApplicationNode[],
   nodeId: string,
 ): ModuleEntry | undefined => {
-  let matched:
-    | (ApplicationNode & { readonly kind: JavaScriptModuleReference["kind"] })
-    | undefined;
+  let matched: ModuleEntry["node"] | undefined;
   for (const node of nodes) {
     if (!isJavaScriptModuleUnit(node) || node.node_id !== nodeId) continue;
     if (matched !== undefined) return undefined;
     matched = node;
   }
-  if (matched === undefined) return undefined;
-  const paths = javascriptModulePaths(matched);
-  return { node: matched, path: paths[0] ?? null, paths };
+  return matched === undefined ? undefined : moduleEntry(matched);
 };
 
 const selectModule = (
@@ -409,6 +404,21 @@ const selectModule = (
   );
 };
 
+const selectBoundedRows = <Source, Row>(
+  entries: readonly Source[],
+  project: (entry: Source) => Row,
+  envelope: JsonValue,
+): Row[] => {
+  const budget = createRowByteBudget(envelope, "retain");
+  const rows: Row[] = [];
+  for (const entry of entries) {
+    if (!budget.canAdmitMore()) break;
+    const row = project(entry);
+    if (budget.admit(row as unknown as JsonValue)) rows.push(row);
+  }
+  return rows;
+};
+
 /** Project one JavaScript application view without re-running reconstruction. */
 export const projectJavaScriptApplicationView = (
   parent: AnalysisViewParent,
@@ -461,19 +471,48 @@ export const projectJavaScriptApplicationView = (
     view.kind === "javascript-facts"
   ) {
     const cacheKey = isImmutableJsonSnapshot(analysis) ? analysis : undefined;
+    const envelope = {
+      ...shared,
+      kind: view.kind,
+      view,
+      rows: [],
+      source_coverage: sourceCoverage,
+      coverage: PLACEHOLDER_COVERAGE,
+    } as unknown as JsonValue;
     return view.kind === "javascript-fact-groups"
       ? page(
           view,
-          projectJavaScriptFactGroups(analysis.graph.nodes, view, cacheKey),
+          projectJavaScriptFactGroups(
+            analysis.graph.nodes,
+            view,
+            cacheKey,
+            envelope,
+          ),
         )
       : page(
           view,
-          projectJavaScriptFacts(analysis.graph.nodes, view, cacheKey),
+          projectJavaScriptFacts(
+            analysis.graph.nodes,
+            view,
+            cacheKey,
+            envelope,
+          ),
         );
   }
   if (view.kind === "javascript") {
     const { entries, total } = modulePage(analysis, view);
-    return page(view, { rows: entries.map(moduleReference), total });
+    const envelope = {
+      ...shared,
+      kind: view.kind,
+      view,
+      rows: [],
+      source_coverage: sourceCoverage,
+      coverage: PLACEHOLDER_COVERAGE,
+    } as unknown as JsonValue;
+    return page(view, {
+      rows: selectBoundedRows(entries, moduleReference, envelope),
+      total,
+    });
   }
   if (view.kind === "summary") {
     // Summary coverage counts modules. Graph nodes that are not modules stay
@@ -543,11 +582,22 @@ export const projectJavaScriptApplicationView = (
       "Section and symbol collections apply to inspect_binary_layout Evidence.",
     );
   const { entries, total } = modulePage(analysis, view);
-  const items = entries.map(({ node, path }) => ({
-    node_id: node.node_id,
-    kind: node.kind,
-    path,
-  }));
+  const envelope = {
+    kind: "page" as const,
+    view,
+    items: [],
+    coverage: PLACEHOLDER_COVERAGE,
+    ...shared,
+  } as unknown as JsonValue;
+  const items = selectBoundedRows(
+    entries,
+    ({ node, path }) => ({
+      node_id: node.node_id,
+      kind: node.kind,
+      path,
+    }),
+    envelope,
+  );
   return ok({
     kind: "page" as const,
     view,

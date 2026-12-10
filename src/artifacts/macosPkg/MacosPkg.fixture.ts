@@ -420,28 +420,20 @@ export const buildProductArchive = (
     ],
   });
 
-export const buildComponentPackage = (): Buffer =>
+export const buildComponentPackage = (payload?: Buffer): Buffer =>
   buildXar({
     files: [
       { path: "PackageInfo", bytes: Buffer.from(PACKAGE_INFO) },
       { path: "Bom", bytes: bomStub() },
       { path: "Scripts", bytes: scriptsArchive() },
-      { path: "Payload", bytes: payloadArchive() },
+      { path: "Payload", bytes: payload ?? payloadArchive() },
     ],
   });
 
 export const buildPbzxPayloadPackage = (): Buffer =>
-  buildXar({
-    files: [
-      { path: "PackageInfo", bytes: Buffer.from(PACKAGE_INFO) },
-      { path: "Bom", bytes: bomStub() },
-      { path: "Scripts", bytes: scriptsArchive() },
-      {
-        path: "Payload",
-        bytes: Buffer.concat([Buffer.from("pbzx"), Buffer.alloc(16, 1)]),
-      },
-    ],
-  });
+  buildComponentPackage(
+    Buffer.concat([Buffer.from("pbzx"), Buffer.alloc(16, 1)]),
+  );
 
 export const buildSignedProductArchive = (): Buffer =>
   buildProductArchive({

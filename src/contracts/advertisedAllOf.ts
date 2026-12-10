@@ -7,7 +7,7 @@ import { isRecord } from "../kernel/isRecord.js";
 
 type Schema = Record<string, unknown>;
 
-const isStringList = (value: unknown): value is readonly string[] =>
+export const isStringList = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
 
 // A full-match pattern over one negated class, such as `^[^\x00]*$`.

@@ -60,17 +60,17 @@ const sharedEntryArchiveBytes = (): Buffer => {
   return binaryPlistObjectTable(bytes, offsets, position);
 };
 
+const archiveFixture = (root: string, path: string, bytes: Buffer) => {
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  return { root, path, bytes, digest };
+};
+
 export const keyedArchiveSharedEntryFixture = async () => {
   const root = await createTestTempDirectory("rea-keyed-shared-entry-");
   const path = join(root, "archive.plist");
   const bytes = sharedEntryArchiveBytes();
   await writeFile(path, bytes);
-  return {
-    root,
-    path,
-    bytes,
-    digest: createHash("sha256").update(bytes).digest("hex"),
-  };
+  return archiveFixture(root, path, bytes);
 };
 
 /** Minimal valid NSKeyedArchiver with a 16-byte integer and an Int64 control. */
@@ -86,10 +86,5 @@ export const keyedArchiveWideIntegerFixture = async () => {
   const path = join(root, "archive.bin");
   const bytes = archiveBytes();
   await writeFile(path, bytes);
-  return {
-    root,
-    path,
-    bytes,
-    digest: createHash("sha256").update(bytes).digest("hex"),
-  };
+  return archiveFixture(root, path, bytes);
 };

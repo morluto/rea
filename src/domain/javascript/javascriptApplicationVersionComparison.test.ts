@@ -4,16 +4,16 @@ import { describe, expect, it } from "vitest";
 import { createEvidence } from "../evidence.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
-  createJavaScriptApplicationEdge,
   createJavaScriptApplicationGraph,
   type JavaScriptApplicationGraph,
 } from "./javascriptApplicationGraph.js";
 import {
   graphComparisonInput,
   artifactEvidence,
-  canonicalModuleNode,
+  canonicalModuleGraphFixture,
   fixtureNode,
   completeCoverage,
+  graphForNode,
 } from "./javascriptApplicationGraph.fixture.js";
 import { compareJavaScriptApplicationVersions } from "./javascriptApplicationVersionComparison.js";
 import {
@@ -27,9 +27,15 @@ const RIGHT_SHA = "b".repeat(64);
 const buildGraph = (
   artifactSha: string,
   version: number,
-): JavaScriptApplicationGraph => {
-  const nodes = ["a", "b", "c"].map((name) =>
-    canonicalModuleNode(artifactSha, `${name}.js`, {
+): JavaScriptApplicationGraph =>
+  canonicalModuleGraphFixture(
+    artifactSha,
+    ["a", "b", "c"],
+    [
+      ["a", "b", "imports"],
+      ["b", "c", "imports"],
+    ],
+    (name) => ({
       structural_fingerprint_sha256: name
         .charCodeAt(0)
         .toString(16)
@@ -40,33 +46,6 @@ const buildGraph = (
         .padStart(64, "0"),
     }),
   );
-  const [a, b, c] = nodes;
-  if (a === undefined || b === undefined || c === undefined)
-    throw new Error("Missing fixture node");
-  return createJavaScriptApplicationGraph({
-    schema: "JavaScriptApplicationGraph",
-    root_node_ids: [a.node_id],
-    nodes,
-    edges: [
-      createJavaScriptApplicationEdge({
-        source_node_id: a.node_id,
-        target_node_id: b.node_id,
-        relation: "imports",
-        properties: {},
-        evidence: artifactEvidence(artifactSha, "a.js"),
-      }),
-      createJavaScriptApplicationEdge({
-        source_node_id: b.node_id,
-        target_node_id: c.node_id,
-        relation: "imports",
-        properties: {},
-        evidence: artifactEvidence(artifactSha, "b.js"),
-      }),
-    ],
-    coverage: completeCoverage,
-    limitations: [],
-  });
-};
 
 const compare = () =>
   compareJavaScriptApplicationVersions(
@@ -128,14 +107,7 @@ const occurrenceGraph = (
     },
     artifactEvidence(sourceSha256, "main.js"),
   );
-  return createJavaScriptApplicationGraph({
-    schema: "JavaScriptApplicationGraph",
-    root_node_ids: [module.node_id],
-    nodes: [module],
-    edges: [],
-    coverage: completeCoverage,
-    limitations: [],
-  });
+  return graphForNode(module);
 };
 
 const occurrenceDifferences: readonly {

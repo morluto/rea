@@ -3,7 +3,7 @@ import { z } from "zod";
 import { boundedList } from "../boundedList.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import type { JsonValue } from "../jsonValue.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import {
   webBundleAnalysisSchema,
   type WebBundleAnalysis,
@@ -18,6 +18,7 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
   byteBoundedItemsPage,
@@ -25,7 +26,7 @@ import {
 import {
   ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
   analysisViewPageTooLarge,
-  analysisViewInputError,
+  invalidAnalysisViewOperation,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import {
@@ -150,23 +151,13 @@ export const projectWebBundleView = (
   if (selected === undefined)
     return invalidAnalysisView("Select a web-bundle or summary view.", "kind");
   if (parent.operation !== "analyze_web_bundle")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "operation"],
-          reason: "invalid_value",
-          message: "Web-bundle views require analyze_web_bundle Evidence.",
-        },
-      ]),
+    return invalidAnalysisViewOperation(
+      "Web-bundle views require analyze_web_bundle Evidence.",
     );
 
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report: WebBundleAnalysis = parsed.value;
-
-  const sourceLimitations = [
-    ...new Set([...parent.limitations, ...report.limitations]),
-  ];
 
   const shared = {
     ...viewParentIdentity(parent, "analyze_web_bundle"),
@@ -174,11 +165,7 @@ export const projectWebBundleView = (
     target_url: report.capture.target_url,
     target_origin: report.capture.target_origin,
     source_unknowns: viewSourceUnknowns(report.unknowns),
-    limitations: boundedViewMessages(
-      sourceLimitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: boundedViewMessages(
       [
         "Static bundle findings are observations or bounded inferences; REA does not execute captured JavaScript.",
@@ -220,7 +207,8 @@ export const projectWebBundleView = (
         routes: report.observations.routes.length,
       },
       completeness: report.completeness,
-      limitation_count: sourceLimitations.length,
+      limitation_count: new Set([...parent.limitations, ...report.limitations])
+        .size,
     };
 
     const coverage = completeWithinViewCoverage(1);

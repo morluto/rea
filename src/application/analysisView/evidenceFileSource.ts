@@ -41,7 +41,7 @@ export interface EvidenceFileSourceContext {
 export type EvidenceFileRecordResolver = (
   selected: Evidence,
   lookup: (evidenceId: string) => Evidence | undefined,
-) => Result<Evidence, AnalysisError>;
+) => Result<Evidence, AnalysisError> | Promise<Result<Evidence, AnalysisError>>;
 
 const ANALYSIS_VIEW_SOURCE: EvidenceFileSourceContext = {
   operation: INSPECT_ANALYSIS_VIEW_OPERATION,

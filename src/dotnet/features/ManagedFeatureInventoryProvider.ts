@@ -1,11 +1,10 @@
+import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY } from "./ManagedFeatureInventoryProviderIdentity.js";
 import {
   artifactFilePrimaryFacts,
   closeArtifactResources,
   projectStableArtifactFailure,
-  selectedFileRequirement,
   type StableArtifactSnapshot,
-  readStableArtifact,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { ManagedFeatureInventoryPort } from "../../ports/managed/ManagedFeatureInventoryPort.js";
@@ -21,14 +20,15 @@ import {
   managedFeatureInventoryBudgetLimit,
   type InventoryManagedFeaturesInput,
 } from "../../domain/managed/managedFeatureInventory.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
-import { err, ok } from "../../domain/result.js";
 import {
   isParseLimit,
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import {
+  artifactFileSizeConstraintFor,
+  offlineArtifactFailureDialect,
+} from "../../providers/offlineArtifactFailure.js";
 import { inventoryManagedFeatures } from "./ManagedFeatureInventory.js";
 
 const OPERATION = "inventory_managed_features";
@@ -69,24 +69,11 @@ const failureFor = (
             limit,
           });
         },
-        fileSize: (failure) =>
-          parseLimitConstraint(
-            OPERATION,
-            "file-size",
-            decodeLimit(
-              MANAGED_FEATURE_INVENTORY_FORMAT,
-              failure.message,
-              { name: "max_snapshot_bytes", maximum: snapshotBytes },
-              { cause: failure },
-            ),
-            {
-              retryable: false,
-              limit: {
-                ...managedSnapshotLimit(snapshotBytes),
-                ...selectedFileRequirement(failure),
-              },
-            },
-          ),
+        fileSize: artifactFileSizeConstraintFor(
+          OPERATION,
+          MANAGED_FEATURE_INVENTORY_FORMAT,
+          () => managedSnapshotLimit(snapshotBytes),
+        ),
       }),
     ),
     input.path,
@@ -109,34 +96,15 @@ export class ManagedFeatureInventoryProvider implements ManagedFeatureInventoryP
     );
   }
 
-  async inspect(
-    input: InventoryManagedFeaturesInput,
-    options?: ExecutionOptions,
-  ) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      snapshot = await this.#resources.run(() =>
-        readStableArtifact(
-          input.path,
-          input.max_snapshot_bytes ?? DEFAULT_MANAGED_SNAPSHOT_BYTES,
-          options?.signal,
-          undefined,
-          this.#resources,
-        ),
-      );
-      return ok(
-        inventoryManagedFeatures(
-          snapshot.bytes,
-          {
-            path: input.path,
-            sha256: snapshot.sha256,
-            bytes: snapshot.bytes.length,
-          },
-          input,
-        ),
-      );
-    } catch (cause) {
-      return err(failureFor(cause, input, snapshot));
-    }
+  inspect(input: InventoryManagedFeaturesInput, options?: ExecutionOptions) {
+    return inspectBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      (selected) =>
+        selected.max_snapshot_bytes ?? DEFAULT_MANAGED_SNAPSHOT_BYTES,
+      inventoryManagedFeatures,
+      failureFor,
+    );
   }
 }

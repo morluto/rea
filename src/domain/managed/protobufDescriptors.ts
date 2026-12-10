@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { coverageStatusSchema } from "../coverage.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { parameterBudgetLimit } from "../parameterBudget.js";
@@ -101,11 +102,7 @@ const descriptorSchema = z.strictObject({
 });
 
 export const protobufDescriptorsSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: count,
-  }),
+  artifact: artifactReportSourceSchema(count),
   descriptors: z.array(descriptorSchema),
   /**
    * A FileDescriptorSet of every recovered file, dependencies first, with

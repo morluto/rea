@@ -4,6 +4,7 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { analysisTextPage } from "./analysisViewText.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import type { FunctionDossier } from "../native/functionDossier.js";
 import { jsonValueSchema } from "../jsonValue.js";
@@ -180,23 +181,6 @@ const summarizeDossier = (dossier: FunctionDossier) => {
   };
 };
 
-const summaryView = (
-  view: SummaryAnalysisView,
-  dossier: FunctionDossier,
-  common: ReturnType<typeof parentFields>,
-) => ({
-  kind: "summary" as const,
-  view,
-  summary: summarizeDossier(dossier),
-  coverage: completeWithinViewCoverage(1),
-  ...common,
-  unknowns: uniqueSorted([
-    ...common.unknowns,
-    ...unavailableFacetUnknowns(dossier),
-    ...unrecordedFacetUnknowns(dossier),
-  ]),
-});
-
 /** Project bounded native function facets from complete retained Evidence without reanalysis. */
 export const projectNativeFunctionView = (
   parent: AnalysisViewParent,
@@ -218,18 +202,27 @@ export const projectNativeFunctionView = (
       "Native function Evidence requires an artifact-bound subject.",
     );
   const common = parentFields(parent, dossier, artifact);
-  if (view.kind === "summary") return ok(summaryView(view, dossier, common));
+  if (view.kind === "summary") {
+    const summary = summarizeDossier(dossier);
+    const unknowns = uniqueSorted([
+      ...common.unknowns,
+      ...unavailableFacetUnknowns(dossier),
+      ...unrecordedFacetUnknowns(dossier),
+    ]);
+    return completeSummaryView({ ...common, unknowns }, view, summary);
+  }
   const availability = facetAvailability(dossier, view.facet);
   if (availability?.available === false)
     common.unknowns = uniqueSorted([...common.unknowns, availability.reason]);
-  const singleton = (item: unknown) => ({
-    kind: "native" as const,
-    view,
-    item: jsonValueSchema.parse(item),
-    coverage: completeWithinViewCoverage(1),
-    ...common,
-  });
-  if (availability?.available === false) return ok(singleton(availability));
+  const facetPage = (item: unknown, coverage = completeWithinViewCoverage(1)) =>
+    ok({
+      kind: "native" as const,
+      view,
+      item: jsonValueSchema.parse(item),
+      coverage,
+      ...common,
+    });
+  if (availability?.available === false) return facetPage(availability);
   const flow = dossier.native_value_flow;
   if (
     view.facet === "procedure" ||
@@ -238,12 +231,10 @@ export const projectNativeFunctionView = (
   ) {
     if (view.offset !== 0)
       return invalidAnalysisView("Singleton native facets require offset 0.");
-    if (view.facet === "procedure") return ok(singleton(dossier.procedure));
+    if (view.facet === "procedure") return facetPage(dossier.procedure);
     if (view.facet === "native_api")
-      return ok(
-        singleton(
-          dossier.native_api ?? { available: false, reason: "not recorded" },
-        ),
+      return facetPage(
+        dossier.native_api ?? { available: false, reason: "not recorded" },
       );
     const status =
       flow === null
@@ -264,7 +255,7 @@ export const projectNativeFunctionView = (
               parameters: flow.parameters.length,
               parameter_uses: flow.parameter_uses.length,
             };
-    return ok(singleton(status));
+    return facetPage(status);
   }
   if (view.facet === "pseudocode") {
     const page = analysisTextPage(dossier.pseudocode, view.offset, view.limit);
@@ -274,24 +265,19 @@ export const projectNativeFunctionView = (
   }
   const rows = nativeRows(dossier, view.facet);
   if (rows === undefined)
-    return ok(
-      singleton({
-        available: false,
-        // Only value-flow facets inherit the value-flow failure reason; an
-        // older dossier simply has no unresolved_calls record, and a target
-        // whose provider does not decode Swift literals has no such record.
-        reason:
-          view.facet.startsWith("value_flow_") && flow?.available === false
-            ? flow.reason
-            : "not recorded",
-      }),
-    );
+    return facetPage({
+      available: false,
+      // Only value-flow facets inherit the value-flow failure reason; an
+      // older dossier simply has no unresolved_calls record, and a target
+      // whose provider does not decode Swift literals has no such record.
+      reason:
+        view.facet.startsWith("value_flow_") && flow?.available === false
+          ? flow.reason
+          : "not recorded",
+    });
   const items = rows.slice(view.offset, view.offset + view.limit);
-  return ok({
-    kind: "native" as const,
-    view,
-    item: jsonValueSchema.parse(items),
-    coverage: pageViewCoverage(view.offset, items.length, rows.length),
-    ...common,
-  });
+  return facetPage(
+    items,
+    pageViewCoverage(view.offset, items.length, rows.length),
+  );
 };

@@ -4,7 +4,10 @@ import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { localPathStringSchema } from "../localPath.js";
 import { MAX_JSON_DEPTH, jsonValueSchema } from "../jsonValue.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
-import { parameterBudgetLimit } from "../parameterBudget.js";
+import {
+  parameterBudgetDefaultsFor,
+  parameterBudgetLimit,
+} from "../parameterBudget.js";
 
 export const PLAYWRIGHT_TRACE_OPERATION = "inspect_playwright_trace" as const;
 export const PLAYWRIGHT_TRACE_PROVIDER = {
@@ -78,18 +81,9 @@ export type PlaywrightTraceLimitsInput = z.infer<
   typeof playwrightTraceLimitsSchema
 >;
 
-/** Omitted fields resolve to their defaults; explicit values are kept. */
-export const playwrightTraceLimits = (
-  selected?: PlaywrightTraceLimitsInput,
-): PlaywrightTraceLimits => {
-  const resolved: Record<string, number> = {};
-  for (const field of Object.keys(
-    PLAYWRIGHT_TRACE_LIMIT_BOUNDS,
-  ) as PlaywrightTraceLimitField[])
-    resolved[field] =
-      selected?.[field] ?? PLAYWRIGHT_TRACE_LIMIT_BOUNDS[field].default_value;
-  return resolved as PlaywrightTraceLimits;
-};
+export const playwrightTraceLimits = parameterBudgetDefaultsFor(
+  PLAYWRIGHT_TRACE_LIMIT_BOUNDS,
+);
 
 /** The per-call control that stopped a trace import. */
 export const playwrightTraceLimit = (

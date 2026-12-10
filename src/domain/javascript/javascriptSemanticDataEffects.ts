@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
 import { knownCoverage } from "../coverageAccumulator.js";
 import {
@@ -461,11 +462,8 @@ const collectResponseConsumers = (
         ({ bindingId }) => bindingId,
       ),
     ];
-    for (const bindingId of bindingIds) {
-      const existing = requestsByBinding.get(bindingId) ?? [];
-      existing.push(request);
-      requestsByBinding.set(bindingId, existing);
-    }
+    for (const bindingId of bindingIds)
+      appendToMapList(requestsByBinding, bindingId, request);
   }
   const output: JavaScriptSemanticRequestOperation[] = [];
   const visit = (node: t.Node): void => {

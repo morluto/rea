@@ -402,53 +402,58 @@ const unmatchedComparison = (): UnmatchedComparison => ({
   candidate_right_tokens: [],
 });
 
-const oneSidedItem = <
+function* oneSidedItems<
   Member extends Method | Field,
   Identity,
   Columns extends object,
 >(
-  { item, identity, identityUnavailable }: Unpaired<Member>,
-  side: "left" | "right",
+  matches: UnpairedSources<Member>,
   inventory: "method" | "field",
   identify: (member: Member) => Identity,
-  columns: Columns,
+  columns: () => Columns,
   context: ComparisonItemContext,
-  undecoded: Readonly<Record<"left" | "right", UnpairedNames>>,
-) => {
-  const opposite = side === "left" ? "right" : "left";
-  const observes =
-    opposite === "left" ? context.scope.inLeft : context.scope.inRight;
-  const limitations = absenceLimitations(item, identity, {
-    oppositeComplete:
-      context.scope[opposite].inventoryComplete[inventory] && observes(item),
-    unpaired: undecoded[opposite],
-    ownIdentityUnavailable: identityUnavailable,
-    ownNameUnavailable: context.scope[side].emptyMemberNames.has(item),
-    opposite,
-    inventory,
-  });
-  const itemId = `mmc_${inventory}_${digestCanonicalValue({ token: item.token, side }, "Managed comparison")}`;
-  const sides =
-    side === "left"
-      ? ({
-          status: limitations.length === 0 ? "removed" : "unknown",
-          left: identify(item),
-          right: null,
-        } as const)
-      : ({
-          status: limitations.length === 0 ? "added" : "unknown",
-          left: null,
-          right: identify(item),
-        } as const);
-  return {
-    item_id: itemId,
-    ...sides,
-    match: unmatchedComparison(),
-    ...columns,
-    evidence_links: [context.leftEvidenceId, context.rightEvidenceId],
-    limitations,
-  };
-};
+) {
+  const undecoded = undecodedOneSidedNames(matches);
+  for (const side of ["left", "right"] as const) {
+    const members = side === "left" ? matches.leftOnly : matches.rightOnly;
+    const opposite = side === "left" ? "right" : "left";
+    const observes =
+      opposite === "left" ? context.scope.inLeft : context.scope.inRight;
+    for (const { item, identity, identityUnavailable } of members) {
+      const limitations = absenceLimitations(item, identity, {
+        oppositeComplete:
+          context.scope[opposite].inventoryComplete[inventory] &&
+          observes(item),
+        unpaired: undecoded[opposite],
+        ownIdentityUnavailable: identityUnavailable,
+        ownNameUnavailable: context.scope[side].emptyMemberNames.has(item),
+        opposite,
+        inventory,
+      });
+      const itemId = `mmc_${inventory}_${digestCanonicalValue({ token: item.token, side }, "Managed comparison")}`;
+      const sides =
+        side === "left"
+          ? ({
+              status: limitations.length === 0 ? "removed" : "unknown",
+              left: identify(item),
+              right: null,
+            } as const)
+          : ({
+              status: limitations.length === 0 ? "added" : "unknown",
+              left: null,
+              right: identify(item),
+            } as const);
+      yield {
+        item_id: itemId,
+        ...sides,
+        match: unmatchedComparison(),
+        ...columns(),
+        evidence_links: [context.leftEvidenceId, context.rightEvidenceId],
+        limitations,
+      };
+    }
+  }
+}
 
 /**
  * Why a one-sided member's absence from the other inventory was not
@@ -565,14 +570,16 @@ interface Unpaired<Member extends Method | Field = Method | Field> {
   readonly identityUnavailable: boolean;
 }
 
-const undecodedOneSidedNames = (members: {
-  readonly leftOnly: readonly Unpaired[];
-  readonly rightOnly: readonly Unpaired[];
+interface UnpairedSources<Member extends Method | Field = Method | Field> {
+  readonly leftOnly: readonly Unpaired<Member>[];
+  readonly rightOnly: readonly Unpaired<Member>[];
   readonly ambiguous: readonly {
     readonly left: readonly Unpaired[];
     readonly right: readonly Unpaired[];
   }[];
-}) => {
+}
+
+const undecodedOneSidedNames = (members: UnpairedSources) => {
   const collect = (side: "left" | "right", oneSided: readonly Unpaired[]) => {
     const unknownOwners = new Set<string>();
     const undecoded = new Set<string>();
@@ -801,22 +808,14 @@ export const buildMethodItems = (
         dimensions: ["availability"] satisfies MethodItem["dimensions"],
       }),
     );
-  const undecoded = undecodedOneSidedNames(matches);
-  for (const side of ["left", "right"] as const) {
-    const members = side === "left" ? matches.leftOnly : matches.rightOnly;
-    for (const member of members)
-      items.push(
-        oneSidedItem(
-          member,
-          side,
-          "method",
-          methodIdentity,
-          { dimensions: ["availability"] satisfies MethodItem["dimensions"] },
-          context,
-          undecoded,
-        ),
-      );
-  }
+  for (const item of oneSidedItems(
+    matches,
+    "method",
+    methodIdentity,
+    () => ({ dimensions: ["availability"] satisfies MethodItem["dimensions"] }),
+    context,
+  ))
+    items.push(item);
   return items;
 };
 
@@ -852,21 +851,13 @@ export const buildFieldItems = (
   }
   for (const ambiguous of matches.ambiguous)
     items.push(ambiguousMemberItem(ambiguous, context, "field", {}));
-  const undecoded = undecodedOneSidedNames(matches);
-  for (const side of ["left", "right"] as const) {
-    const members = side === "left" ? matches.leftOnly : matches.rightOnly;
-    for (const member of members)
-      items.push(
-        oneSidedItem(
-          member,
-          side,
-          "field",
-          memberIdentity,
-          {},
-          context,
-          undecoded,
-        ),
-      );
-  }
+  for (const item of oneSidedItems(
+    matches,
+    "field",
+    memberIdentity,
+    () => ({}),
+    context,
+  ))
+    items.push(item);
   return items;
 };

@@ -1,5 +1,4 @@
-import { open, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { open } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { readElfBuildIds } from "../../../src/flutter/ElfBuildId.js";
 import {
@@ -11,7 +10,10 @@ import {
   appendElfRanges,
   engineFixtureImage,
 } from "../../../src/flutter/FlutterBuild.fixture.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
+
+const writeEngine = (prefix: string, contents: Buffer) =>
+  createTestTempFile(prefix, "engine.so", contents);
 
 const note = Buffer.from(
   "040000000800000003000000474e55000123456789abcdef",
@@ -36,9 +38,7 @@ it.each([32, 64] as const)(
           ]),
         });
         if (table === "section") image.writeUInt32LE(1, bits === 64 ? 64 : 52);
-        const root = await createTestTempDirectory("rea-flutter-alignment-");
-        const path = join(root, "engine.so");
-        await writeFile(path, image);
+        const path = await writeEngine("rea-flutter-alignment-", image);
         const file = await open(path, "r");
         try {
           expect(
@@ -76,9 +76,7 @@ it.each(
       "section",
       [{ type: 7, offset: compressed.length, size: note.length }],
     );
-    const root = await createTestTempDirectory("rea-flutter-compressed-notes-");
-    const path = join(root, "engine.so");
-    await writeFile(path, bytes);
+    const path = await writeEngine("rea-flutter-compressed-notes-", bytes);
     const file = await open(path, "r");
     const read = vi.spyOn(file, "read");
     try {
@@ -130,9 +128,7 @@ it.each(
     };
     writeAlignment(header + (bits === 64 ? 48 : 28), program);
     writeAlignment(noteSection + (bits === 64 ? 48 : 32), section);
-    const root = await createTestTempDirectory("rea-flutter-alignment-");
-    const path = join(root, "engine.so");
-    await writeFile(path, image);
+    const path = await writeEngine("rea-flutter-alignment-", image);
     const file = await open(path, "r");
     const read = vi.spyOn(file, "read");
     try {
@@ -168,9 +164,7 @@ it.each([
         size: 1,
       })),
     );
-    const root = await createTestTempDirectory("rea-flutter-notes-");
-    const path = join(root, "engine.so");
-    await writeFile(path, image);
+    const path = await writeEngine("rea-flutter-notes-", image);
     const file = await open(path, "r");
     const read = vi.spyOn(file, "read");
     try {
@@ -197,9 +191,7 @@ it("deduplicates shared program/section notes and skips empty ranges before char
     "section",
     ranges,
   );
-  const root = await createTestTempDirectory("rea-flutter-notes-");
-  const path = join(root, "engine.so");
-  await writeFile(path, image);
+  const path = await writeEngine("rea-flutter-notes-", image);
   const file = await open(path, "r");
   const read = vi.spyOn(file, "read");
   try {

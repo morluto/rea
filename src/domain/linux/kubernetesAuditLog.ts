@@ -10,6 +10,7 @@ import {
 } from "../artifactReaderLimits.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { isRecord } from "../../kernel/isRecord.js";
+import { detachText } from "../../kernel/detachText.js";
 import { ellipsisExcerpt } from "../excerpt.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import {
@@ -72,10 +73,6 @@ const stringArrayOrNull = (value: unknown): readonly string[] | null =>
   value.every((entry): entry is string => typeof entry === "string")
     ? value
     : null;
-
-/** Detach text from the potentially much larger JSON source string. */
-const detachedText = (value: string): string =>
-  Buffer.from(value, "utf16le").toString("utf16le");
 
 /** Charge UTF-16 storage plus an allowance for a string and its reference. */
 const retainedTextBytes = (value: string): number => 2 * value.length + 32;
@@ -501,7 +498,7 @@ class KubernetesAuditScanner extends AuditLogLines {
       this.#malformed.push({
         line: this.lineNumber,
         reason,
-        excerpt: detachedText(excerptOf(text)),
+        excerpt: detachText(excerptOf(text)),
       });
   }
 }

@@ -1,4 +1,6 @@
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { appendToMapList } from "../appendToMapList.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import {
   analysisViewInputError,
   invalidAnalysisView,
@@ -6,7 +8,7 @@ import {
 import type { AnalysisError } from "../analysisErrorBase.js";
 import {
   immutableJsonSnapshotMember,
-  isImmutableJsonSnapshot,
+  cachedImmutableJsonIndex,
 } from "../immutableJson.js";
 import type { BinaryLayout } from "../native/binaryLayout.js";
 import { err, ok, type Result } from "../result.js";
@@ -23,7 +25,6 @@ import {
   artifactReportContext,
   boundedViewMessages,
   completeWithinViewCoverage as completeCoverage,
-  pageViewCoverage as pageCoverage,
 } from "./analysisViewCoverage.js";
 
 type LayoutName = BinaryLayout["sections"][number]["name"];
@@ -43,17 +44,10 @@ const layoutUnknowns = (layout: BinaryLayout): readonly string[] => {
   return unknowns;
 };
 
-const layoutNameIndexes = new WeakMap<
-  readonly object[],
-  ReadonlyMap<string, readonly number[]>
->();
-
-const layoutNameIndex = <Row extends { readonly name: LayoutName }>(
-  rows: readonly Row[],
-): ReadonlyMap<string, readonly number[]> | undefined => {
-  if (!isImmutableJsonSnapshot(rows)) return undefined;
-  let index = layoutNameIndexes.get(rows);
-  if (index === undefined) {
+const layoutNameIndex = cachedImmutableJsonIndex(
+  (
+    rows: readonly { readonly name: LayoutName }[],
+  ): ReadonlyMap<string, readonly number[]> => {
     const built = new Map<string, number[]>();
     for (let i = 0; i < rows.length; i += 1) {
       const row = rows[i]!;
@@ -61,11 +55,9 @@ const layoutNameIndex = <Row extends { readonly name: LayoutName }>(
         continue;
       appendToMapList(built, row.name.bytes_base64, i);
     }
-    index = built;
-    layoutNameIndexes.set(rows, index);
-  }
-  return index;
-};
+    return built;
+  },
+);
 
 const namedRowIndices = (
   rows: readonly { readonly name: LayoutName }[],
@@ -184,18 +176,12 @@ export const projectBinaryLayoutView = (
     );
   if (view.kind === "summary") {
     assertOwnedView<SummaryAnalysisView>(view, "summary");
-    return ok({
-      kind: "summary" as const,
-      view,
-      summary: layoutSummary(layout),
-      coverage: completeCoverage(
-        layout.sections.length +
-          layout.segments.length +
-          layout.symbols.length +
-          layout.relocations.length,
-      ),
-      ...shared,
-    });
+    const examined =
+      layout.sections.length +
+      layout.segments.length +
+      layout.symbols.length +
+      layout.relocations.length;
+    return completeSummaryView(shared, view, layoutSummary(layout), examined);
   }
   if (view.kind === "facet") {
     assertOwnedView<FacetAnalysisView>(view, "facet");
@@ -232,14 +218,16 @@ export const projectBinaryLayoutView = (
       ...shared,
     });
   }
-  const items = rows.slice(view.offset, view.offset + view.limit);
-  return ok({
-    kind: "page" as const,
+  const base = { kind: "page" as const, view, ...shared };
+  type Row = (typeof rows)[number];
+  const page = selectViewPageWithSingleRowFallback<Row, Row>(
+    rows,
     view,
-    items,
-    coverage: pageCoverage(view.offset, items.length, rows.length),
-    ...shared,
-  });
+    { matches: undefined, project: (row) => row },
+    base,
+    `binary layout ${view.collection}`,
+  );
+  return ok({ ...base, ...page });
 };
 
 const selectLayoutItem = (

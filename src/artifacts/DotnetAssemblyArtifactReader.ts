@@ -133,7 +133,7 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
       this.#admitted = { state: "located", location: admitted.location };
   }
 
-  formatMetadata(): DotnetAssemblyMetadata | undefined {
+  override formatMetadata(): DotnetAssemblyMetadata | undefined {
     return this.snapshotMetadata((metadata) => ({
       ...metadata,
       linked_resources: metadata.linked_resources.map((row) => ({ ...row })),

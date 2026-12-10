@@ -10,6 +10,7 @@ import {
 import type { Result } from "../../domain/result.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
 import * as inspection from "../ArtifactInspectionExecution.js";
+import { artifactRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 
 const OPERATION = "inspect_v8_code_cache";
 
@@ -34,15 +35,10 @@ export class V8CodeCacheService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "V8 code cache provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(value, identity, OPERATION, parameters, [
-            {
-              kind: "file-offset-range",
-              start: value.payload.offset,
-              end: value.payload.offset + value.payload.bytes,
-            },
+            artifactRangeLocation(value.payload),
           ]),
       },
       rawInput,
