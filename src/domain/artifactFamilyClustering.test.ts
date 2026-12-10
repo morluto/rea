@@ -964,3 +964,53 @@ it("reserves one assembly for repeated authenticated records and keeps both memb
     ),
   ).toThrow(AnalysisResourceConstraintError);
 });
+
+it.each([
+  ["initial memory", { max_working_bytes: 1 }],
+  ["graph memory", { max_working_bytes: 16_000 }],
+  ["graph nodes", { max_index_nodes: 1 }],
+] as const)(
+  "does not present the %s subtotal as a complete retry requirement",
+  (_name, budgets) => {
+    const inputs = [
+      member("first", {
+        rootSha: sha("a"),
+        children: Array.from({ length: 32 }, (_, i) => ({
+          path: "child-" + i,
+          sha: (i + 100).toString(16).padStart(64, "0"),
+        })),
+      }),
+      member("second", { rootSha: sha("b") }),
+    ];
+    try {
+      cluster(inputs, { budgets });
+      throw new Error("Expected processing admission");
+    } catch (error) {
+      expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
+      if (!(error instanceof AnalysisResourceConstraintError)) throw error;
+      expect(error.limit).toBeDefined();
+      expect(error.limit).not.toHaveProperty("required_value");
+      expect(error.reportedLimits).not.toHaveProperty("required");
+    }
+  },
+);
+
+it("reports the complete selected-member count as its exact retry requirement", () => {
+  const inputs = ["first", "second", "third"].map((label) =>
+    member(label, { rootSha: sha("a") }),
+  );
+  try {
+    cluster(inputs, { budgets: { max_members: 2 } });
+    throw new Error("Expected member admission");
+  } catch (error) {
+    expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
+    if (!(error instanceof AnalysisResourceConstraintError)) throw error;
+    expect(error.limit).toMatchObject({
+      parameter: "max_members",
+      required_value: 3,
+    });
+  }
+  expect(
+    cluster(inputs, { budgets: { max_members: 3 } }).summary.members_examined,
+  ).toBe(3);
+});

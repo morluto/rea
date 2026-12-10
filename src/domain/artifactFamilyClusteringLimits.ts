@@ -63,7 +63,7 @@ export const selectedArtifactFamilyBudgets = parameterBudgetDefaultsFor(
 const constraint = (
   parameter: keyof ArtifactFamilyBudgets,
   budgets: ArtifactFamilyBudgets,
-  required: number | bigint,
+  required?: number | bigint,
 ) => {
   const measured =
     typeof required === "bigint" && required <= BigInt(Number.MAX_SAFE_INTEGER)
@@ -78,7 +78,7 @@ const constraint = (
       {
         name: `cluster_artifacts.${parameter}`,
         maximum: budgets[parameter],
-        required: measured,
+        ...(measured === undefined ? {} : { required: measured }),
       },
     ),
     {
@@ -127,7 +127,9 @@ export const admitArtifactFamilyIndex = (
   return Number(nodes);
 };
 
-/** Reserve parser representations before the owner clones or assembles graph rows. */
+/** Reserve parser representations before the owner clones or assembles graph rows.
+ * These checks see a subtotal, so they cannot promise an exact retry value.
+ */
 export const createArtifactFamilyGraphAdmission = (
   memberCount: number,
   budgets: ArtifactFamilyBudgets,
@@ -136,14 +138,14 @@ export const createArtifactFamilyGraphAdmission = (
   let bytes = BigInt(memberCount) * 256n;
   const checkMemory = () => {
     if (4096n + bytes > BigInt(budgets.max_working_bytes))
-      throw constraint("max_working_bytes", budgets, 4096n + bytes);
+      throw constraint("max_working_bytes", budgets);
   };
   checkMemory();
   return {
     admit(allocation: ArtifactInventoryAllocation): void {
       nodeEntries += allocation.nodeEntries;
       if (nodeEntries > BigInt(budgets.max_index_nodes))
-        throw constraint("max_index_nodes", budgets, nodeEntries);
+        throw constraint("max_index_nodes", budgets);
       bytes += allocation.records * 1024n;
       checkMemory();
     },
