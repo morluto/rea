@@ -328,11 +328,10 @@ const rowEntries = (
 const truncatedView = (view: JsonValue): boolean => {
   if (!isRecord(view)) return false;
   if (view.truncated === true || view.tables_truncated === true) return true;
-  return (
-    unreadTables(view).length > 0 ||
-    Object.values(tablesOf(view)).some(
-      (table) => isRecord(table) && table.truncated === true,
-    )
+  return Object.values(tablesOf(view)).some(
+    (table) =>
+      isRecord(table) &&
+      (typeof table.error === "string" || table.truncated === true),
   );
 };
 
