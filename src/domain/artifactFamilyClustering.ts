@@ -1,3 +1,5 @@
+import { AnalysisError } from "./analysisErrorBase.js";
+import { groupByNonNullKey } from "./appendToMapList.js";
 import { z } from "zod";
 
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
@@ -5,7 +7,7 @@ import type {
   ArtifactInventoryCoverage,
   ArtifactNode,
 } from "./artifactGraph.js";
-import type { Evidence } from "./evidence.js";
+import { isImmutableEvidence, type Evidence } from "./evidence.js";
 import {
   declaresCompleteInventory,
   parseArtifactInventoryEvidence,
@@ -18,6 +20,7 @@ import {
 
 import {
   selectedArtifactFamilyBudgets,
+  createArtifactFamilyGraphAdmission,
   admitArtifactFamilyMembers,
   type ArtifactFamilyBudgets,
 } from "./artifactFamilyClusteringLimits.js";
@@ -202,20 +205,49 @@ const repeatedValues = (
   return counts;
 };
 
-/** Parse every member once and record what blocks a comparable placement. */
+/** Reuse authenticated records within one call; the format owner admits every new graph first. */
 const parseMembers = (
   members: readonly { readonly label: string; readonly evidence: Evidence }[],
-): readonly (MemberInventory & { readonly reason: UnknownReason | null })[] =>
-  members.map((member, index) => {
-    const { inventory } = parseArtifactInventoryEvidence(member.evidence);
-    return {
-      index,
-      label: member.label,
-      evidenceId: member.evidence.evidence_id,
-      inventory,
-      reason: placementBlocker({ inventory }),
-    };
+  budgets: ArtifactFamilyBudgets,
+) => {
+  const admission = createArtifactFamilyGraphAdmission(members.length, budgets);
+  const inventories = new WeakMap<
+    Evidence,
+    { readonly inventory: InventorySet; readonly evidenceId: string }
+  >();
+  const parsed = members.map((member, index) => {
+    try {
+      let resolved = isImmutableEvidence(member.evidence)
+        ? inventories.get(member.evidence)
+        : undefined;
+      if (resolved === undefined) {
+        const parsed = parseArtifactInventoryEvidence(member.evidence, {
+          admitPhysicalInventory: (allocation) => admission.admit(allocation),
+        });
+        resolved = {
+          inventory: parsed.inventory,
+          evidenceId: parsed.evidence[0]!.evidence_id,
+        };
+        if (isImmutableEvidence(member.evidence))
+          inventories.set(member.evidence, resolved);
+      }
+      return {
+        index,
+        label: member.label,
+        evidenceId: resolved.evidenceId,
+        inventory: resolved.inventory,
+        reason: placementBlocker({ inventory: resolved.inventory }),
+      };
+    } catch (cause) {
+      if (cause instanceof AnalysisError)
+        throw cause.retainDiagnostics({
+          input_path: ["members", index, "evidence"],
+        });
+      throw cause;
+    }
   });
+  return { parsed, assemblyBytes: admission.bytes };
+};
 
 /**
  * Settle the one inventory scope a call may cluster over. Only a strict
@@ -266,31 +298,21 @@ const compareMemberRows = (left: MemberRow, right: MemberRow): number =>
 const buildFamilies = (
   complete: readonly MemberInventory[],
 ): ArtifactFamilyClusteringResult["families"] => {
-  const families: ArtifactFamilyClusteringResult["families"] = [
-    ...complete
-      .map((entry) => entry.inventory.manifest.root_sha256)
-      .reduce((counts, digest) => {
-        counts.set(digest, (counts.get(digest) ?? 0) + 1);
-        return counts;
-      }, new Map<string, number>())
-      .entries(),
+  return [
+    ...groupByNonNullKey(
+      complete,
+      (entry) => entry.inventory.manifest.root_sha256,
+    ),
   ]
-    .filter(([, count]) => count > 1)
-    .map(([digest]) => digest)
-    .sort(compareUnicodeCodePoints)
-    .map((digest) => ({
-      // The id is advertised identity, so it carries the complete digest:
-      // two distinct roots may share a 16-hex prefix and must stay apart.
+    .filter(([, members]) => members.length > 1)
+    .sort(([left], [right]) => compareUnicodeCodePoints(left, right))
+    .map(([digest, members]) => ({
       family_id: `root-${digest}`,
       tier: "root-sha256" as const,
       basis:
         "Identical root content digest; these members are byte-identical at the inspected root.",
-      members: complete
-        .filter((entry) => entry.inventory.manifest.root_sha256 === digest)
-        .map(memberRow)
-        .sort(compareMemberRows),
+      members: members.map(memberRow).sort(compareMemberRows),
     }));
-  return families;
 };
 
 const statusFor = (input: {
@@ -364,7 +386,7 @@ export const clusterArtifactFamilies = (
   const minimum = options.sharedMemberMinimum ?? members.length;
   const budgets = selectedArtifactFamilyBudgets(options.budgets);
   admitArtifactFamilyMembers(members.length, budgets);
-  const parsed = parseMembers(members);
+  const { parsed, assemblyBytes } = parseMembers(members, budgets);
   const { clustered, scopes, majorityScope } = comparableScope(parsed);
   const placed = clustered.filter((entry) => entry.reason === null);
   // Only complete comparable inventories can establish family placement.
@@ -386,7 +408,6 @@ export const clusterArtifactFamilies = (
     (entry) =>
       declaresCompleteInventory(entry.inventory) && !hasByteRootDigest(entry),
   ).length;
-  const families = buildFamilies(familyEligible);
 
   const index = buildMemberIndex({
     observed: clustered.filter(
@@ -399,7 +420,9 @@ export const clusterArtifactFamilies = (
     minimum,
     scope: majorityScope,
     budgets,
+    assemblyBytes,
   });
+  const families = buildFamilies(familyEligible);
   const limitations = clusteringLimitations({
     parsed,
     scopes,

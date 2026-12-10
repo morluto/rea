@@ -53,7 +53,6 @@ const SESSION_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "compare_process_captures",
   "compare_artifacts",
   "cluster_artifacts",
-  "cluster_artifacts",
   "match_native_functions",
 ]);
 

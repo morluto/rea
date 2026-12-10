@@ -83,8 +83,13 @@ export const buildMemberIndex = (input: {
   readonly minimum: number;
   readonly scope: ArtifactInventoryCoverage["scope"] | null;
   readonly budgets: ArtifactFamilyBudgets;
+  readonly assemblyBytes?: bigint;
 }): MemberIndex => {
-  const nodesExamined = admitArtifactFamilyIndex(input.counted, input.budgets);
+  const nodesExamined = admitArtifactFamilyIndex(
+    input.counted,
+    input.budgets,
+    input.assemblyBytes,
+  );
   const index = new Map<
     string,
     {

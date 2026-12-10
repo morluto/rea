@@ -346,3 +346,40 @@ it("summarizes zero families without hiding unplaced inventory observations", as
     complete.unplaced_members.map((member) => [member.label, member.reason]),
   ).toEqual([["partial", "incomplete-inventory"]]);
 });
+
+it("keeps the selected member path on malformed graph failures", async () => {
+  const { call } = await connectLocalToolsMcp();
+  const source = ARTIFACT_COMPARISON_EXAMPLE.left;
+  const graph = artifactInventoryResultSchema.parse(source.normalized_result);
+  const bad = createEvidence(
+    evidenceSubjectTarget(source.subject)!,
+    source.provider,
+    {
+      operation: "inventory_artifact",
+      parameters: {},
+      result: {
+        ...graph,
+        nodes: graph.nodes.map((node) => ({ ...node, sha256: "f".repeat(64) })),
+      },
+      confidence: "observed",
+      authority: "shipped-artifact",
+    },
+  );
+  expect(
+    parseMcpToolError(
+      await call("cluster_artifacts", {
+        members: [
+          { label: "valid", evidence: source },
+          { label: "invalid", evidence: bad },
+        ],
+      }),
+    ),
+  ).toMatchObject({
+    error: {
+      code: "evidence_integrity_mismatch",
+      details: {
+        diagnostics: { input_path: ["members", 1, "evidence"] },
+      },
+    },
+  });
+});

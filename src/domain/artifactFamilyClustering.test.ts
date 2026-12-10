@@ -1,3 +1,5 @@
+import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
+import { createArtifactInspection } from "./artifactInspection.js";
 import { artifactInventoryResultSchema } from "./artifactGraph.js";
 import type { ArtifactFamilyBudgets } from "./artifactFamilyClusteringLimits.js";
 import { AnalysisResourceConstraintError } from "./analysisErrorCore.js";
@@ -147,6 +149,13 @@ const inventory = (options: FixtureOptions) => {
       producer: null,
     });
   }
+  nodes.sort((a, b) => compareUnicodeCodePoints(a.artifact_id, b.artifact_id));
+  occurrences.sort(
+    (a, b) =>
+      compareUnicodeCodePoints(a.logical_path, b.logical_path) ||
+      compareUnicodeCodePoints(a.occurrence_id, b.occurrence_id),
+  );
+  edges.sort((a, b) => compareUnicodeCodePoints(a.edge_id, b.edge_id));
   const graphSha256 = artifactGraphDigest({
     nodes,
     occurrences,
@@ -789,4 +798,169 @@ it("counts only real families and retains unplaced members outside family pages"
   expect(paged.summary.families_returned).toBe(0);
   expect(paged.families).toEqual([]);
   expect(paged.unplaced_members).toEqual(none.unplaced_members);
+});
+
+it("attributes invalid graph facts to the selected roster member", () => {
+  const sample = member("bad", { rootSha: sha("a") });
+  const graph = artifactInventoryResultSchema.parse(
+    sample.evidence.normalized_result,
+  );
+  const bad = createEvidence(
+    { path: "bad", sha256: sha("a"), format: "file" },
+    provider,
+    {
+      operation: "inventory_artifact",
+      parameters: {},
+      result: {
+        ...graph,
+        nodes: graph.nodes.map((node) => ({ ...node, sha256: sha("b") })),
+      },
+      confidence: "observed",
+      authority: "shipped-artifact",
+    },
+  );
+  try {
+    cluster([
+      member("valid", { rootSha: sha("a") }),
+      { label: "bad", evidence: bad },
+    ]);
+    throw new Error("Expected graph integrity failure");
+  } catch (error) {
+    expect(error).toMatchObject({
+      diagnostics: { input_path: ["members", 1, "evidence"] },
+    });
+  }
+});
+
+it.each(["inventory", "inspection"])(
+  "admits %s graph assembly before validating or copying its rows",
+  (kind) => {
+    const sample = member("physical", {
+      rootSha: sha("a"),
+      children: Array.from({ length: 128 }, (_, i) => ({
+        path: "child-" + i,
+        sha: (i + 100).toString(16).padStart(64, "0"),
+      })),
+    });
+    const graph = artifactInventoryResultSchema.parse(
+      sample.evidence.normalized_result,
+    );
+    const bad = createEvidence(
+      { path: "physical", sha256: sha("a"), format: "file" },
+      provider,
+      {
+        operation: "inventory_artifact",
+        parameters: {},
+        result: {
+          ...graph,
+          nodes: graph.nodes.map((node) => ({ ...node, sha256: sha("b") })),
+        },
+        confidence: "observed",
+        authority: "shipped-artifact",
+      },
+    );
+    const selected =
+      kind === "inspection"
+        ? createEvidence(
+            { path: "physical", sha256: sha("a"), format: "file" },
+            provider,
+            {
+              operation: "inspect_artifact",
+              parameters: {},
+              result: createArtifactInspection(bad),
+              confidence: "observed",
+              authority: "shipped-artifact",
+            },
+          )
+        : bad;
+    const unsealed = structuredClone(selected);
+    unsealed.evidence_id = "ev_" + "0".repeat(64);
+    expect(() =>
+      cluster(
+        [
+          { label: "unsealed", evidence: unsealed },
+          member("valid", { rootSha: sha("a") }),
+        ],
+        {
+          budgets: { max_working_bytes: 16_000 },
+        },
+      ),
+    ).toThrow(AnalysisResourceConstraintError);
+
+    expect(() =>
+      cluster(
+        [
+          { label: "bad", evidence: selected },
+          member("valid", { rootSha: sha("a") }),
+        ],
+        {
+          budgets: { max_working_bytes: 16_000 },
+        },
+      ),
+    ).toThrow(AnalysisResourceConstraintError);
+    expect(() =>
+      cluster(
+        [
+          { label: "bad", evidence: selected },
+          member("valid", { rootSha: sha("a") }),
+        ],
+        {
+          budgets: { max_working_bytes: 1024 * 1024 },
+        },
+      ),
+    ).toThrow("Artifact node ID is not content-addressed");
+  },
+);
+
+it("reserves one assembly for repeated authenticated records and keeps both member observations", () => {
+  const sample = member("physical", {
+    rootSha: sha("a"),
+    children: Array.from({ length: 128 }, (_, i) => ({
+      path: "child-" + i,
+      sha: (i + 100).toString(16).padStart(64, "0"),
+    })),
+  });
+  const graph = artifactInventoryResultSchema.parse(
+    sample.evidence.normalized_result,
+  );
+  const result = graph;
+  const record = (parameters: Record<string, number>) =>
+    createEvidence(
+      { path: "physical", sha256: sha("a"), format: "file" },
+      provider,
+      {
+        operation: "inventory_artifact",
+        parameters,
+        result,
+        confidence: "observed",
+        authority: "shipped-artifact",
+      },
+      { immutable: true },
+    );
+  const first = record({});
+  const repeated = cluster(
+    [
+      { label: "a", evidence: first },
+      { label: "b", evidence: first },
+    ],
+    {
+      budgets: { max_working_bytes: 800_000 },
+    },
+  );
+  expect(repeated.families[0]!.members.map((row) => row.label)).toEqual([
+    "a",
+    "b",
+  ]);
+  expect(repeated.shared_members[0]!.member_count).toBe(2);
+  expect(() =>
+    cluster(
+      [
+        { label: "a", evidence: first },
+        { label: "b", evidence: record({ revision: 2 }) },
+      ],
+      {
+        budgets: { max_working_bytes: 800_000 },
+      },
+    ),
+  ).toThrow(AnalysisResourceConstraintError);
 });

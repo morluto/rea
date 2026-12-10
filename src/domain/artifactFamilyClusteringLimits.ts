@@ -1,4 +1,7 @@
-import type { InventorySet } from "./artifactInventoryEvidence.js";
+import type {
+  ArtifactInventoryAllocation,
+  InventorySet,
+} from "./artifactInventoryEvidence.js";
 import {
   parameterBudgetDefaultsFor,
   parameterBudgetLimit,
@@ -35,17 +38,22 @@ export type ArtifactFamilyBudgets = {
 export const artifactFamilyBudgetShape = {
   max_members: parameterBudgetSchema(ARTIFACT_FAMILY_BUDGETS.max_members)
     .removeDefault()
-    .optional(),
+    .optional()
+    .describe("Maximum number of selected members."),
   max_index_nodes: parameterBudgetSchema(
     ARTIFACT_FAMILY_BUDGETS.max_index_nodes,
   )
     .removeDefault()
-    .optional(),
+    .optional()
+    .describe("Maximum graph-node entries parsed and indexed across members."),
   max_working_bytes: parameterBudgetSchema(
     ARTIFACT_FAMILY_BUDGETS.max_working_bytes,
   )
     .removeDefault()
-    .optional(),
+    .optional()
+    .describe(
+      "Maximum estimated bytes for graph assembly and the member index.",
+    ),
 };
 
 export const selectedArtifactFamilyBudgets = parameterBudgetDefaultsFor(
@@ -93,7 +101,8 @@ export const admitArtifactFamilyMembers = (
 };
 
 /** Estimate new map, observation and result records before building the index.
- * Existing inventory buffers and wire serialization have separate owners.
+ * Retained input buffers and wire serialization have separate owners; parser
+ * assembly reservations are included before allocating the index.
  * This conservative representation reservation is not an RSS measurement.
  */
 export const admitArtifactFamilyIndex = (
@@ -102,9 +111,10 @@ export const admitArtifactFamilyIndex = (
     readonly inventory: InventorySet;
   }[],
   budgets: ArtifactFamilyBudgets,
+  assemblyBytes = 0n,
 ): number => {
   let nodes = 0n;
-  let workingBytes = 4096n;
+  let workingBytes = 4096n + assemblyBytes;
   for (const member of members) {
     const count = BigInt(member.inventory.nodes.length);
     nodes += count;
@@ -115,4 +125,30 @@ export const admitArtifactFamilyIndex = (
   if (workingBytes > BigInt(budgets.max_working_bytes))
     throw constraint("max_working_bytes", budgets, workingBytes);
   return Number(nodes);
+};
+
+/** Reserve parser representations before the owner clones or assembles graph rows. */
+export const createArtifactFamilyGraphAdmission = (
+  memberCount: number,
+  budgets: ArtifactFamilyBudgets,
+) => {
+  let nodeEntries = 0n;
+  let bytes = BigInt(memberCount) * 256n;
+  const checkMemory = () => {
+    if (4096n + bytes > BigInt(budgets.max_working_bytes))
+      throw constraint("max_working_bytes", budgets, 4096n + bytes);
+  };
+  checkMemory();
+  return {
+    admit(allocation: ArtifactInventoryAllocation): void {
+      nodeEntries += allocation.nodeEntries;
+      if (nodeEntries > BigInt(budgets.max_index_nodes))
+        throw constraint("max_index_nodes", budgets, nodeEntries);
+      bytes += allocation.records * 1024n;
+      checkMemory();
+    },
+    get bytes(): bigint {
+      return bytes;
+    },
+  };
 };

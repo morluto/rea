@@ -242,8 +242,10 @@ The member index is never paged away.
 `coverage.shared_member_minimum` reports the effective value.
 Processing budgets are adjustable per call: `max_members` defaults to 64,
 `max_index_nodes` to 250000, and `max_working_bytes` to 268435456.
-The working-memory budget reserves a conservative estimate for new index
-records, not measured process memory or serialized output. Exceeding a budget
+The working-memory budget reserves a conservative estimate for graph assembly
+and new index records, not measured process memory or serialized output. Graph
+array slots are admitted before parsing copies or assembles their records;
+repeated authenticated records share one parsed graph within the call. Exceeding a budget
 reports its effective limit and recovery; no computed index rows are withheld.
 
 MCP retains the complete clustering Evidence and its source closure.

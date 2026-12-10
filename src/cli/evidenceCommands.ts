@@ -21,7 +21,7 @@ import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { ok } from "../domain/result.js";
 import { logCliCommand } from "../cliLogging.js";
 import type { Logger } from "pino";
-import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
+import { CLI_COMMANDS, cliCommandFor } from "../contracts/cliCommandNames.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -72,7 +72,7 @@ export const registerEvidenceCommands = (
   });
   registerCliCommand(
     cli,
-    CLI_COMMANDS.clusterArtifacts,
+    cliCommandFor("cluster_artifacts"),
     {
       description:
         "Cluster artifact inventory Evidence files and retain complete results",
@@ -85,10 +85,14 @@ export const registerEvidenceCommands = (
           artifactFamilyClusteringInputSchema.shape.shared_member_minimum,
         offset: artifactFamilyClusteringInputSchema.shape.offset
           .removeDefault()
-          .optional(),
+          .optional()
+          .describe("First family row (zero-based)."),
         limit: artifactFamilyClusteringInputSchema.shape.limit
           .removeDefault()
-          .optional(),
+          .optional()
+          .describe(
+            "Maximum family rows; unplaced members and the member index stay complete.",
+          ),
         "max-members": artifactFamilyClusteringInputSchema.shape.max_members,
         "max-index-nodes":
           artifactFamilyClusteringInputSchema.shape.max_index_nodes,
