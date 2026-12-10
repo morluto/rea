@@ -145,6 +145,52 @@ it("keeps the verification failure and the cleanup failure", async () => {
   );
 });
 
+it.each([false, true])(
+  "retains a failed verification before cleanup (cleanup failure: %s)",
+  async (cleanupFails) => {
+    const primary = new Error("ARM assertion failed");
+    const cleanup = new Error("command cleanup failed");
+    const order: string[] = [];
+    const fixture = new VerifierFixture({
+      path: "/fixture/arm-proof",
+      close: async () => {
+        order.push("remove root");
+      },
+    });
+    fixture.releaseAfter(() => {
+      order.push("command");
+      if (cleanupFails) throw cleanup;
+    });
+    fixture.releaseAfter(() => {
+      order.push("lineage");
+    });
+    const failure: unknown = await withVerifierFixture(
+      fixture,
+      () => {
+        throw primary;
+      },
+      {
+        retainOnFailure:
+          "ARM verification failed; workspace: /fixture/arm-proof",
+      },
+    ).catch((cause: unknown) => cause);
+    expect(order).toEqual(["command", "lineage"]);
+    expect(fixture.released).toBe(false);
+    if (cleanupFails) {
+      expect(failure).toBeInstanceOf(AggregateError);
+      expect((failure as AggregateError).cause).toBe(primary);
+      expect((failure as AggregateError).errors[0]).toBe(primary);
+      const retained = (failure as AggregateError).errors[1] as AggregateError;
+      expect(retained.errors).toContain(cleanup);
+    } else {
+      expect(failure).toBe(primary);
+    }
+    expect((failure as { cleanupLeases?: unknown[] }).cleanupLeases).toEqual([
+      fixture,
+    ]);
+  },
+);
+
 it("runs a cleanup shared by two fixtures once it has confirmed", async () => {
   let attempts = 0;
   const closeClient = onceConfirmed(async () => {

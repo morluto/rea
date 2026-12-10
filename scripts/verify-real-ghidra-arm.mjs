@@ -80,7 +80,7 @@ let completed;
 let commandInterruption;
 let verificationFailed = false;
 try {
-  await withVerifierFixture(workspaceFixture, async () => {
+  const verifyArm = async () => {
     const connections = createVerifierMcpOwner();
     workspaceFixture.releaseAfter(() => connections.close());
     const runtime = join(workspace, "runtime");
@@ -538,13 +538,13 @@ try {
       refusals,
       status: "passed",
     });
+  };
+  await withVerifierFixture(workspaceFixture, verifyArm, {
+    retainOnFailure: "ARM verification failed; workspace: " + workspace,
   });
 } catch (cause) {
   verificationFailed = true;
-  throw workspaceFixture.retainedError(
-    "ARM verification failed; workspace: " + workspace,
-    { cause },
-  );
+  throw cause;
 } finally {
   const interrupted = commandInterruption?.finish();
   if (!verificationFailed && interrupted !== undefined) throw interrupted;
