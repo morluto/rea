@@ -1,4 +1,5 @@
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { ok } from "../result.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import {
@@ -15,12 +16,8 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";
-import {
-  indexedRow,
-  filterSet,
-  pickFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+import { indexedRow, filterSet, pickFields } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 
 const neededRow = elfDependenciesReportSchema.shape.needed.element;
 const importRow = elfDependenciesReportSchema.shape.imports.element;
@@ -188,12 +185,29 @@ export const projectElfDependenciesView = (
   if (view.kind === "summary")
     return completeSummaryView(shared, view, summary, report.needed.length);
   const indices = filterSet(view.indices);
-  const finishPage = <Row>(selected: { rows: Row[]; total: number }) =>
-    selectedReportView(shared, view, { dependencies: summary }, selected);
+  const context = {
+    ...shared,
+    kind: "elf-dependencies" as const,
+    view,
+    dependencies: summary,
+  };
+  const boundedPage = <Row, Item>(
+    rows: readonly Row[],
+    project: (row: Row, index: number) => Item,
+    matches?: (row: Row) => boolean,
+  ) =>
+    ok({
+      ...context,
+      ...selectViewPageWithSingleRowFallback(
+        rows,
+        view,
+        { matches, project, candidateIndices: indices },
+        context,
+        "ELF dependency " + view.collection,
+      ),
+    });
   if (view.collection === "issues")
-    return finishPage(
-      selectViewRows(report.issues, view, undefined, indexedRow, indices),
-    );
+    return boundedPage(report.issues, indexedRow);
   const fieldsOf = view.fields;
   const name = nameFilter(view.names, view.name_prefixes);
   const pageRows = <Row extends Record<string, unknown>>(
@@ -212,9 +226,7 @@ export const projectElfDependenciesView = (
       indexedRow(pickFields(row, columns), sourceIndex);
     const matchesName =
       name === undefined ? undefined : (row: Row) => name(nameOf(row));
-    return finishPage(
-      selectViewRows(rows, view, matchesName, projectRow, indices),
-    );
+    return boundedPage(rows, projectRow, matchesName);
   };
   switch (view.collection) {
     case "needed":

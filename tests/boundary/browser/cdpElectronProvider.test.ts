@@ -996,6 +996,34 @@ describe("CdpElectronProvider malformed inventory replies", () => {
     );
   });
 
+  it("discloses omitted out-of-process child documents without attaching to them", async () => {
+    const inspected = await inspectInventoryReplies({
+      "Target.getTargets": () => ({
+        targetInfos: [
+          {
+            type: "iframe",
+            targetId: "remote-child",
+            parentId: "electron-page",
+          },
+          { type: "iframe", targetId: "foreign-child", parentId: "other-page" },
+        ],
+      }),
+    });
+    expect(inspected.workers).toEqual([]);
+    expect(inspected.completeness.attach_limited_sections).toEqual(
+      expect.arrayContaining([
+        "frames",
+        "dom",
+        "scripts",
+        "script_sources",
+        "resources",
+      ]),
+    );
+    expect(inspected.limitations).toContainEqual(
+      expect.stringContaining("1 out-of-process child-frame"),
+    );
+  });
+
   it("retains valid workers and distinguishes malformed target facts from policy exclusions", async () => {
     const malformed = [
       { type: undefined },

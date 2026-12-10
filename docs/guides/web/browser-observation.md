@@ -431,6 +431,18 @@ Chromium replay may omit its older registrations. Later live registrations
 retain their frame ownership but do not establish recovery of those missing
 descriptors. REA does not reload, evaluate, or invoke tools to fill that gap.
 
+Passive page inspection observes one CDP page session. Chromium can put child
+iframes in separate processes and omit their documents from that session's frame
+tree, DOM, accessibility tree, scripts and resources. REA checks the browser target
+inventory and marks those sections and their derived metadata/source maps
+attach-limited when it finds an unobserved child-frame target. Missing target
+inventory or unattributed iframe targets also leave that coverage unknown. The
+capture retains its observed facts and explains the gap; capture comparison
+cannot report those incomplete dimensions as unchanged. REA does not attach to
+the child targets to fill the gap. Electron page inspection applies the same
+rule to its frame, DOM, script and resource sections. WebMCP discovery also
+leaves tool-registration coverage attach-limited for these omitted child targets.
+
 Accessibility names/descriptions, console primitive text, JSON body shapes, WebSocket shapes, script content, and storage key names are selected independently:
 
 ```bash
