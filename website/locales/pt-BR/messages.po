@@ -18571,7 +18571,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}we've been working on {ph2}{ph3} {ph4}learn more{ph5}{ph6}"
-msgstr ""
+msgstr "{ph0}{ph1}estamos trabalhando em {ph2}{ph3} {ph4}saiba mais{ph5}{ph6}"
 
 #~ msgctxt "page:get-started/index.html"
 #~ msgid ""

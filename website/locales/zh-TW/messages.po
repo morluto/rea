@@ -16798,7 +16798,7 @@ msgstr "如果顯示還沒有連線任何 AI 助手，請重新執行設定，�
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}we've been working on {ph2}{ph3} {ph4}learn more{ph5}{ph6}"
-msgstr ""
+msgstr "{ph0}{ph1}我們一直在做 {ph2}{ph3} {ph4}了解更多{ph5}{ph6}"
 
 #~ msgctxt "page:get-started/index.html"
 #~ msgid ""
