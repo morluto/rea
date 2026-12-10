@@ -11,7 +11,6 @@ import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { cdpOriginScopeRefusal } from "./CdpOriginScopeError.js";
-import { authorizedMainFrame } from "./CdpAuthorizedMainFrame.js";
 import type { CdpFrameTree } from "./protocol/CdpFrameTree.js";
 import {
   cdpRootDocument,
@@ -57,24 +56,25 @@ export const captureCdpScreenshot = async (
     context.sessionId,
     context.signal,
   );
-  const initial = await context.connection.send(
+  const before = await context.connection.send(
     "Page.getFrameTree",
     {},
     context.sessionId,
     context.signal,
   );
-  if (initial.root.url.kind === "missing")
-    throw new BrowserObservationError(screenshotOperation, "protocol_error");
-  const before = await authorizedMainFrame({
-    connection: context.connection,
-    sessionId: context.sessionId,
-    signal: context.signal,
-    allowedOrigins: origins,
-    operation: screenshotOperation,
-    initial,
-  });
   const beforeObservation = before.root.url;
   const beforeFacts = classifyCdpFrameUrl(beforeObservation, origins);
+  if (
+    beforeFacts.scope === "outside_policy" ||
+    beforeFacts.scope === "unsupported"
+  )
+    throw cdpOriginScopeRefusal(screenshotOperation, {
+      observedUrl:
+        beforeObservation.kind === "missing"
+          ? undefined
+          : beforeObservation.scopeUrl,
+      unreachableUrl: before.root.unreachableUrl,
+    });
   if (beforeObservation.kind !== "observed")
     throw new BrowserObservationError(screenshotOperation, "protocol_error");
   const beforeUrl = beforeFacts.url;
@@ -179,6 +179,7 @@ export const captureCdpScreenshot = async (
         afterObservation.kind === "missing"
           ? undefined
           : afterObservation.scopeUrl,
+      unreachableUrl: after.root.unreachableUrl,
     });
   if (afterObservation.kind !== "observed")
     throw new BrowserObservationError(screenshotOperation, "protocol_error");

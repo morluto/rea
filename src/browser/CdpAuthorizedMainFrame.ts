@@ -52,7 +52,10 @@ export const authorizedMainFrame = async ({
       observed.kind === "missing" ? undefined : observed.scopeUrl;
     const facts = classifyCdpFrameUrl(observed, allowedOrigins);
     if (facts.scope === "outside_policy")
-      throw cdpOriginScopeRefusal(operation, { observedUrl: lastObservedUrl });
+      throw cdpOriginScopeRefusal(operation, {
+        observedUrl: lastObservedUrl,
+        unreachableUrl: tree.root.unreachableUrl,
+      });
     if (facts.scope === "approved" && observed.kind === "invalid_fragment")
       throw new BrowserObservationError(operation, "protocol_error");
     if (facts.url !== undefined) return tree;
