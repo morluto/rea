@@ -19,12 +19,20 @@ export interface CorebootCbfsFixtureEntry {
     readonly memoryLength: number;
   };
   readonly sha256Hex?: string;
+  /** Optional explicit cbfs_file.offset (e.g. 4096 for aligned XIP stages/FSP). */
+  readonly dataOffset?: number;
+  /** Optional raw attribute bytes (overrides generated BCZL/StgH/hsaH attributes). */
+  readonly rawAttributes?: Buffer;
 }
 
 export interface CorebootCbfsFixtureOptions {
   readonly includeFmap?: boolean;
+  readonly fmapOffset?: number;
+  readonly cbfsStart?: number;
   readonly fmapName?: string;
   readonly includeMasterHeader?: boolean;
+  readonly writeEofPointer?: boolean;
+  readonly alignment?: number;
   readonly architecture?: number;
   readonly romSize?: number;
   readonly entries?: readonly CorebootCbfsFixtureEntry[];
@@ -40,65 +48,104 @@ const COMPRESSION_CODES: Record<
   zstd: 3,
 };
 
-/** Build a synthetic Coreboot SELF payload (`CODE` + `ENTR`) header + code body. */
+/**
+ * Build a synthetic Coreboot SELF payload (`CODE` + optional `DATA` + `ENTR`)
+ * using Coreboot's exact 28-byte `struct cbfs_payload_segment` layout.
+ */
 export const buildSyntheticSelfPayload = (
   entryPoint = 0x0010_0000n,
   codeBytes = Buffer.from([0x90, 0x90, 0xc3, 0x00]),
+  extraDataSegments: readonly Buffer[] = [],
 ): Buffer => {
-  const segCount = 2; // CODE + ENTR
-  const headerBytes = segCount * 24;
-  const buf = Buffer.alloc(headerBytes + codeBytes.length);
-  // Segment 0: CODE
+  const segBytes = 28;
+  const segCount = 1 + extraDataSegments.length + 1; // CODE + DATA* + ENTR
+  const headerBytes = segCount * segBytes;
+  const totalData =
+    codeBytes.length + extraDataSegments.reduce((s, d) => s + d.length, 0);
+  const buf = Buffer.alloc(headerBytes + totalData);
+  let dataCursor = headerBytes;
+
+  // Segment 0: CODE (28 bytes: type, compression, offset, load_addr[8], len, mem_len)
   buf.write("CODE", 0, "ascii");
   buf.writeUInt32BE(0, 4); // compression = none
-  buf.writeUInt32BE(headerBytes, 8); // offset
+  buf.writeUInt32BE(dataCursor, 8); // offset
   buf.writeBigUInt64BE(entryPoint, 12);
   buf.writeUInt32BE(codeBytes.length, 20);
-  // Segment 1: ENTR
-  buf.write("ENTR", 24, "ascii");
-  buf.writeUInt32BE(0, 28);
-  buf.writeUInt32BE(0, 32);
-  buf.writeBigUInt64BE(entryPoint, 36);
-  buf.writeUInt32BE(0, 44);
-  codeBytes.copy(buf, headerBytes);
+  buf.writeUInt32BE(codeBytes.length, 24); // mem_len
+  codeBytes.copy(buf, dataCursor);
+  dataCursor += codeBytes.length;
+
+  // Optional DATA segments
+  for (let i = 0; i < extraDataSegments.length; i++) {
+    const seg = extraDataSegments[i]!;
+    const segOff = (1 + i) * segBytes;
+    buf.write("DATA", segOff, "ascii");
+    buf.writeUInt32BE(0, segOff + 4);
+    buf.writeUInt32BE(dataCursor, segOff + 8);
+    buf.writeBigUInt64BE(entryPoint + BigInt(0x1000 * (i + 1)), segOff + 12);
+    buf.writeUInt32BE(seg.length, segOff + 20);
+    buf.writeUInt32BE(seg.length, segOff + 24);
+    seg.copy(buf, dataCursor);
+    dataCursor += seg.length;
+  }
+
+  // Final segment: ENTR
+  const entrOff = (1 + extraDataSegments.length) * segBytes;
+  buf.write("ENTR", entrOff, "ascii");
+  buf.writeUInt32BE(0, entrOff + 4);
+  buf.writeUInt32BE(0, entrOff + 8);
+  buf.writeBigUInt64BE(entryPoint, entrOff + 12);
+  buf.writeUInt32BE(0, entrOff + 20);
+  buf.writeUInt32BE(0, entrOff + 24);
   return buf;
 };
 
 const encodeLarchiveEntry = (entry: CorebootCbfsFixtureEntry): Buffer => {
   const nameBuf = Buffer.from(`${entry.name}\0`, "utf8");
   const nameAlignedLen = alignUp(24 + nameBuf.length, 4) - 24;
-  const attrParts: Buffer[] = [];
+  let attrsBuf: Buffer;
+  if (entry.rawAttributes !== undefined) {
+    attrsBuf = entry.rawAttributes;
+  } else {
+    const attrParts: Buffer[] = [];
+    if (
+      entry.compression !== undefined ||
+      entry.decompressedSize !== undefined
+    ) {
+      const attr = Buffer.alloc(16);
+      attr.write("BCZL", 0, "ascii");
+      attr.writeUInt32BE(16, 4);
+      attr.writeUInt32BE(COMPRESSION_CODES[entry.compression ?? "none"], 8);
+      attr.writeUInt32BE(entry.decompressedSize ?? entry.data.length, 12);
+      attrParts.push(attr);
+    }
+    if (entry.stageHeader !== undefined) {
+      const attr = Buffer.alloc(24);
+      attr.write("StgH", 0, "ascii");
+      attr.writeUInt32BE(24, 4);
+      attr.writeBigUInt64BE(entry.stageHeader.loadAddress, 8);
+      attr.writeUInt32BE(entry.stageHeader.entryOffset, 16);
+      attr.writeUInt32BE(entry.stageHeader.memoryLength, 20);
+      attrParts.push(attr);
+    }
+    if (entry.sha256Hex !== undefined) {
+      const digest = Buffer.from(entry.sha256Hex, "hex");
+      const attr = Buffer.alloc(12 + digest.length);
+      attr.write("hsaH", 0, "ascii");
+      attr.writeUInt32BE(attr.length, 4);
+      attr.writeUInt32BE(2, 8); // VB2_HASH_SHA256
+      digest.copy(attr, 12);
+      attrParts.push(attr);
+    }
+    attrsBuf = Buffer.concat(attrParts);
+  }
 
-  if (entry.compression !== undefined || entry.decompressedSize !== undefined) {
-    const attr = Buffer.alloc(16);
-    attr.write("BCZL", 0, "ascii");
-    attr.writeUInt32BE(16, 4);
-    attr.writeUInt32BE(COMPRESSION_CODES[entry.compression ?? "none"], 8);
-    attr.writeUInt32BE(entry.decompressedSize ?? entry.data.length, 12);
-    attrParts.push(attr);
-  }
-  if (entry.stageHeader !== undefined) {
-    const attr = Buffer.alloc(24);
-    attr.write("StgH", 0, "ascii");
-    attr.writeUInt32BE(24, 4);
-    attr.writeBigUInt64BE(entry.stageHeader.loadAddress, 8);
-    attr.writeUInt32BE(entry.stageHeader.entryOffset, 16);
-    attr.writeUInt32BE(entry.stageHeader.memoryLength, 20);
-    attrParts.push(attr);
-  }
-  if (entry.sha256Hex !== undefined) {
-    const digest = Buffer.from(entry.sha256Hex, "hex");
-    const attr = Buffer.alloc(12 + digest.length);
-    attr.write("hsaH", 0, "ascii");
-    attr.writeUInt32BE(attr.length, 4);
-    attr.writeUInt32BE(2, 8); // VB2_HASH_SHA256
-    digest.copy(attr, 12);
-    attrParts.push(attr);
-  }
-
-  const attrsBuf = Buffer.concat(attrParts);
   const attrOff = attrsBuf.length > 0 ? 24 + nameAlignedLen : 0;
-  const dataOff = alignUp(24 + nameAlignedLen + attrsBuf.length, 4);
+  const minDataOff = alignUp(24 + nameAlignedLen + attrsBuf.length, 4);
+  const dataOff =
+    entry.dataOffset !== undefined
+      ? Math.max(minDataOff, entry.dataOffset)
+      : minDataOff;
   const totalLen = dataOff + entry.data.length;
   const out = Buffer.alloc(totalLen, 0x00);
 
@@ -118,15 +165,23 @@ export const buildCorebootCbfsRom = (
   options: CorebootCbfsFixtureOptions = {},
 ): Buffer => {
   const includeFmap = options.includeFmap ?? true;
+  const fmapOffset = options.fmapOffset ?? 0;
   const includeMasterHeader = options.includeMasterHeader ?? true;
+  const writeEofPointer = options.writeEofPointer ?? true;
+  const alignment = options.alignment ?? COREBOOT_CBFS_DEFAULT_ALIGNMENT;
   const romSize = options.romSize ?? 0x4000;
-  const cbfsStart = includeFmap ? 0x200 : 0x000;
+  const cbfsStart = options.cbfsStart ?? (includeFmap ? 0x200 : 0x000);
   const rom = Buffer.alloc(romSize, 0xff);
 
   if (includeFmap) {
     const areas = [
       { name: "BIOS", offset: 0, size: romSize, flags: 0x01 },
-      { name: "FMAP", offset: 0, size: cbfsStart, flags: 0x05 },
+      {
+        name: "FMAP",
+        offset: fmapOffset,
+        size: cbfsStart - fmapOffset,
+        flags: 0x05,
+      },
       {
         name: "COREBOOT",
         offset: cbfsStart,
@@ -136,19 +191,22 @@ export const buildCorebootCbfsRom = (
     ];
     rom.fill(
       0,
-      0,
-      COREBOOT_FMAP_HEADER_BYTES + areas.length * COREBOOT_FMAP_AREA_BYTES,
+      fmapOffset,
+      fmapOffset +
+        COREBOOT_FMAP_HEADER_BYTES +
+        areas.length * COREBOOT_FMAP_AREA_BYTES,
     );
-    rom.write("__FMAP__", 0, "ascii");
-    rom[8] = 1;
-    rom[9] = 1;
-    rom.writeBigUInt64LE(0x0000_0000_ffff_c000n, 10);
-    rom.writeUInt32LE(romSize, 18);
-    rom.write(options.fmapName ?? "FLASH", 22, "ascii");
-    rom.writeUInt16LE(areas.length, 54);
+    rom.write("__FMAP__", fmapOffset, "ascii");
+    rom[fmapOffset + 8] = 1;
+    rom[fmapOffset + 9] = 1;
+    rom.writeBigUInt64LE(0x0000_0000_ffff_c000n, fmapOffset + 10);
+    rom.writeUInt32LE(romSize, fmapOffset + 18);
+    rom.write(options.fmapName ?? "FLASH", fmapOffset + 22, "ascii");
+    rom.writeUInt16LE(areas.length, fmapOffset + 54);
     for (let i = 0; i < areas.length; i++) {
       const a = areas[i]!;
-      const off = COREBOOT_FMAP_HEADER_BYTES + i * COREBOOT_FMAP_AREA_BYTES;
+      const off =
+        fmapOffset + COREBOOT_FMAP_HEADER_BYTES + i * COREBOOT_FMAP_AREA_BYTES;
       rom.writeUInt32LE(a.offset, off);
       rom.writeUInt32LE(a.size, off + 4);
       rom.write(a.name, off + 8, "ascii");
@@ -163,7 +221,7 @@ export const buildCorebootCbfsRom = (
     mh.writeUInt32BE(COREBOOT_CBFS_HEADER_VERSION2, 4);
     mh.writeUInt32BE(romSize, 8);
     mh.writeUInt32BE(0x100, 12);
-    mh.writeUInt32BE(COREBOOT_CBFS_DEFAULT_ALIGNMENT, 16);
+    mh.writeUInt32BE(alignment, 16);
     mh.writeUInt32BE(cbfsStart, 20);
     mh.writeUInt32BE(options.architecture ?? 0x0000_0001, 24); // x86
     const mhFile = encodeLarchiveEntry({
@@ -173,9 +231,11 @@ export const buildCorebootCbfsRom = (
     });
     const mhDataOff = cursor + mhFile.readUInt32BE(20);
     mhFile.copy(rom, cursor);
-    // Write x86 top-of-ROM relative pointer to ORBC at EOF - 4.
-    rom.writeInt32LE(mhDataOff - romSize, romSize - 4);
-    cursor = alignUp(cursor + mhFile.length, COREBOOT_CBFS_DEFAULT_ALIGNMENT);
+    if (writeEofPointer) {
+      // Write x86 top-of-ROM relative pointer to ORBC at EOF - 4.
+      rom.writeInt32LE(mhDataOff - romSize, romSize - 4);
+    }
+    cursor = alignUp(cursor + mhFile.length, alignment);
   }
 
   const entries: readonly CorebootCbfsFixtureEntry[] = options.entries ?? [
@@ -215,7 +275,7 @@ export const buildCorebootCbfsRom = (
   for (const entry of entries) {
     const encoded = encodeLarchiveEntry(entry);
     encoded.copy(rom, cursor);
-    cursor = alignUp(cursor + encoded.length, COREBOOT_CBFS_DEFAULT_ALIGNMENT);
+    cursor = alignUp(cursor + encoded.length, alignment);
   }
 
   return rom;

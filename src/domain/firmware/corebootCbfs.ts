@@ -10,6 +10,7 @@ import type {
   CorebootFmapSummary,
 } from "../formatMetadata/corebootCbfsMetadata.js";
 import {
+  decodeLimit,
   malformedInput,
   truncatedInput,
   unrecognizedInput,
@@ -29,7 +30,8 @@ import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 export const COREBOOT_FMAP_MAGIC = "__FMAP__";
 export const COREBOOT_FMAP_HEADER_BYTES = 56;
 export const COREBOOT_FMAP_AREA_BYTES = 42;
-export const COREBOOT_FMAP_MAX_AREAS = 128;
+export const COREBOOT_FMAP_MAX_AREAS = 1024;
+export const COREBOOT_FMAP_AREAS_LIMIT = "coreboot-fmap.area_count";
 
 export const COREBOOT_CBFS_HEADER_MAGIC = 0x4f524243; // 'ORBC' BE
 export const COREBOOT_CBFS_HEADER_VERSION1 = 0x31313131; // '1111' BE
@@ -40,14 +42,20 @@ export const COREBOOT_CBFS_FILE_MAGIC = "LARCHIVE";
 export const COREBOOT_CBFS_FILE_HEADER_BYTES = 24;
 export const COREBOOT_CBFS_LEGACY_STAGE_HEADER_BYTES = 28;
 export const COREBOOT_CBFS_METADATA_MAX_BYTES = 256;
+export const COREBOOT_CBFS_METADATA_EXTENDED_MAX_BYTES = 4096;
 export const COREBOOT_CBFS_DEFAULT_ALIGNMENT = 64;
-export const COREBOOT_CBFS_MAX_ENTRIES = 512;
+export const COREBOOT_CBFS_MAX_RECORDS = 16_384;
 export const COREBOOT_CBFS_PREFIX_SCAN_BYTES = 4096;
+export const COREBOOT_CBFS_SELF_SEGMENT_BYTES = 28;
+export const COREBOOT_CBFS_SELF_MAX_SEGMENTS = 64;
+export const COREBOOT_CBFS_SELF_HEADER_PROBE_BYTES =
+  COREBOOT_CBFS_SELF_MAX_SEGMENTS * COREBOOT_CBFS_SELF_SEGMENT_BYTES;
 
 const ATTR_TAG_UNUSED = 0x00000000;
 const ATTR_TAG_UNUSED2 = 0xffffffff;
 const ATTR_TAG_COMPRESSION = 0x42435a4c; // 'BCZL'
 const ATTR_TAG_HASH = 0x68736148; // 'hsaH'
+const ATTR_TAG_PADDING = 0x47444150; // 'GNDP'
 const ATTR_TAG_STAGEHEADER = 0x53746748; // 'StgH'
 
 const PAYLOAD_SEG_CODE = 0x434f4445; // 'CODE'
@@ -55,7 +63,6 @@ const PAYLOAD_SEG_DATA = 0x44415441; // 'DATA'
 const PAYLOAD_SEG_BSS = 0x42535320; // 'BSS '
 const PAYLOAD_SEG_ENTRY = 0x454e5452; // 'ENTR'
 const PAYLOAD_SEG_DEPRECATED_PARAMS = 0x50415241; // 'PARA'
-const PAYLOAD_SEG_BYTES = 24;
 
 export const COREBOOT_CBFS_INVENTORY_SCOPE =
   "Coreboot CBFS inventory parses FMAP (__FMAP__) area tables, CBFS master headers (ORBC), LARCHIVE file entries, extended attributes (compression, stage load/entry headers, declared hashes), and SELF payload segment headers, exposing non-empty CBFS members as raw carrier byte slices under cbfs/. Compressed members (LZMA, LZ4, Zstd) stay stored as-is and are not decompressed; declared hashes are recorded without verification and nothing is executed.";
@@ -172,17 +179,25 @@ const isPlausibleFmapAt = (bytes: Uint8Array, offset: number): boolean => {
   if (!hasAsciiAt(bytes, offset, COREBOOT_FMAP_MAGIC)) return false;
   const verMajor = bytes[offset + 8]!;
   const nareas = readLe16(bytes, offset + 54);
-  return verMajor === 1 && nareas >= 1 && nareas <= COREBOOT_FMAP_MAX_AREAS;
+  return verMajor === 1 && nareas >= 1;
 };
 
-const isPlausibleLarchiveAt = (bytes: Uint8Array, offset: number): boolean => {
+const isPlausibleLarchiveAt = (
+  bytes: Uint8Array,
+  offset: number,
+  fileSize?: number,
+): boolean => {
   if (offset + COREBOOT_CBFS_FILE_HEADER_BYTES > bytes.length) return false;
   if (!hasAsciiAt(bytes, offset, COREBOOT_CBFS_FILE_MAGIC)) return false;
   const dataOff = readBe32(bytes, offset + 20);
   const attrOff = readBe32(bytes, offset + 16);
+  // cbfs_file.offset may include alignment padding (e.g. 4096 bytes for XIP
+  // stages or FSP) well beyond CBFS_METADATA_MAX_SIZE.
+  const maxOffsetBound =
+    fileSize !== undefined ? fileSize - offset : 16 * 1024 * 1024;
   if (
     dataOff < COREBOOT_CBFS_FILE_HEADER_BYTES ||
-    dataOff > COREBOOT_CBFS_METADATA_MAX_BYTES ||
+    dataOff > maxOffsetBound ||
     dataOff % 4 !== 0
   ) {
     return false;
@@ -199,14 +214,20 @@ const isPlausibleLarchiveAt = (bytes: Uint8Array, offset: number): boolean => {
 };
 
 /**
- * Recognize a Coreboot CBFS / FMAP ROM prefix:
- * - FMAP (`__FMAP__`) at offset 0 (standard modern Coreboot ROMs)
- * - Direct CBFS `LARCHIVE` header at offset 0 (extracted `COREBOOT` area)
- * - 64-byte-aligned `__FMAP__` or `LARCHIVE` CBFS header within the first 4 KiB
+ * Recognize a Coreboot CBFS / FMAP ROM prefix using the exact same FMAP
+ * discovery rule as the reader:
+ * - FMAP (`__FMAP__`) via `findFmapOffset` (64-byte aligned, then 4-byte fallback)
+ * - Direct CBFS `LARCHIVE` header at offset 0 (including padded alignment offsets)
+ * - 64-byte-aligned `cbfs master header` (`0x02`) `LARCHIVE` with `ORBC` within 4 KiB
  */
-export const hasCorebootCbfsSignature = (prefix: Uint8Array): boolean => {
-  if (isPlausibleFmapAt(prefix, 0)) return true;
-  if (isPlausibleLarchiveAt(prefix, 0)) return true;
+export const hasCorebootCbfsSignature = (
+  prefix: Uint8Array,
+  fileSize?: number,
+): boolean => {
+  if (findFmapOffset(prefix, COREBOOT_CBFS_PREFIX_SCAN_BYTES) !== undefined) {
+    return true;
+  }
+  if (isPlausibleLarchiveAt(prefix, 0, fileSize)) return true;
 
   const limit = Math.min(prefix.length, COREBOOT_CBFS_PREFIX_SCAN_BYTES);
   for (
@@ -214,8 +235,7 @@ export const hasCorebootCbfsSignature = (prefix: Uint8Array): boolean => {
     off + COREBOOT_CBFS_FILE_HEADER_BYTES <= limit;
     off += 64
   ) {
-    if (isPlausibleFmapAt(prefix, off)) return true;
-    if (isPlausibleLarchiveAt(prefix, off)) {
+    if (isPlausibleLarchiveAt(prefix, off, fileSize)) {
       const type = readBe32(prefix, off + 12);
       const dataOff = readBe32(prefix, off + 20);
       if (
@@ -233,7 +253,8 @@ export const hasCorebootCbfsSignature = (prefix: Uint8Array): boolean => {
 export type CorebootCbfsParseFailure =
   | ParseFailureError<"unrecognized">
   | ParseFailureError<"malformed">
-  | ParseFailureError<"truncated">;
+  | ParseFailureError<"truncated">
+  | ParseFailureError<"limit">;
 
 /** Locate the first valid `__FMAP__` header offset in a prefix buffer, if any. */
 export const findFmapOffset = (
@@ -241,14 +262,10 @@ export const findFmapOffset = (
   maxOffset = bytes.length,
 ): number | undefined => {
   const limit = Math.min(bytes.length, maxOffset);
-  for (
-    let off = 0;
-    off + COREBOOT_FMAP_HEADER_BYTES <= limit;
-    off += off === 0 ? 64 : 64
-  ) {
+  for (let off = 0; off + COREBOOT_FMAP_HEADER_BYTES <= limit; off += 64) {
     if (isPlausibleFmapAt(bytes, off)) return off;
   }
-  // Fallback scan at 4-byte alignment if FMAP sits at an unusual offset (e.g. end of flash).
+  // Fallback scan at 4-byte alignment if FMAP sits at a non-64-byte offset.
   for (let off = 0; off + COREBOOT_FMAP_HEADER_BYTES <= limit; off += 4) {
     if (isPlausibleFmapAt(bytes, off)) return off;
   }
@@ -305,12 +322,22 @@ export const parseCorebootFmap = (
     );
   }
   const nareas = readLe16(bytes, offset + 54);
-  const areasToParse = Math.min(nareas, COREBOOT_FMAP_MAX_AREAS);
-  const omittedAreaCount = Math.max(0, nareas - areasToParse);
+  if (nareas > COREBOOT_FMAP_MAX_AREAS) {
+    return err(
+      decodeLimit(
+        "coreboot-cbfs",
+        `Coreboot FMAP declares ${String(nareas)} areas, exceeding the fixed ${String(COREBOOT_FMAP_MAX_AREAS)}-area representation allowance`,
+        {
+          name: COREBOOT_FMAP_AREAS_LIMIT,
+          maximum: COREBOOT_FMAP_MAX_AREAS,
+          required: nareas,
+        },
+        { offset: offset + 54, field: "fmap.nareas" },
+      ),
+    );
+  }
   const requiredBytes =
-    offset +
-    COREBOOT_FMAP_HEADER_BYTES +
-    areasToParse * COREBOOT_FMAP_AREA_BYTES;
+    offset + COREBOOT_FMAP_HEADER_BYTES + nareas * COREBOOT_FMAP_AREA_BYTES;
   if (requiredBytes > bytes.length) {
     return err(
       truncatedInput(
@@ -329,7 +356,7 @@ export const parseCorebootFmap = (
   }
 
   const areas: CorebootFmapArea[] = [];
-  for (let i = 0; i < areasToParse; i++) {
+  for (let i = 0; i < nareas; i++) {
     const aOff =
       offset + COREBOOT_FMAP_HEADER_BYTES + i * COREBOOT_FMAP_AREA_BYTES;
     const areaOffset = readLe32(bytes, aOff);
@@ -367,7 +394,7 @@ export const parseCorebootFmap = (
     declared_size: declaredSize,
     name: nameDecoded,
     area_count: nareas,
-    omitted_area_count: omittedAreaCount,
+    omitted_area_count: 0,
     areas,
   });
 };
@@ -412,6 +439,7 @@ export const parseCorebootCbfsMasterHeader = (
 export interface ParsedCorebootCbfsFileHeader {
   readonly headerOffset: number;
   readonly dataOffset: number;
+  readonly relativeDataOffset: number;
   readonly dataLength: number;
   readonly fileType: CorebootCbfsFileType;
   readonly fileTypeRaw: number;
@@ -423,12 +451,35 @@ export interface ParsedCorebootCbfsFileHeader {
   readonly memoryLength: number | null;
   readonly declaredHashAlgorithm: "sha1" | "sha256" | "sha512" | null;
   readonly declaredHashHex: string | null;
+  readonly attributeLimitations: readonly string[];
+  /** True when the filename or attribute chain extends past `headerSlice` before terminating. */
+  readonly metadataTruncatedBySlice: boolean;
 }
 
-/** Parse one `LARCHIVE` CBFS file header and its extended attributes from a <=256 B slice. */
+const isUniformPadding = (
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+): boolean => {
+  if (start >= end) return true;
+  const first = bytes[start]!;
+  if (first !== 0x00 && first !== 0xff) return false;
+  for (let i = start + 1; i < end; i++) {
+    if (bytes[i] !== first) return false;
+  }
+  return true;
+};
+
+/**
+ * Parse one `LARCHIVE` CBFS file header and its extended attributes.
+ * `cbfs_file.offset` (`dataOff`) is the total distance from `LARCHIVE` to the
+ * payload, which Coreboot may pad for alignment (e.g. 4096 bytes for XIP
+ * stages or FSP) without requiring the full padded gap to be buffered.
+ */
 export const parseCorebootCbfsFileHeader = (
   headerSlice: Uint8Array,
   fileOffset: number,
+  options: { readonly availableRegionBytes?: number } = {},
 ): Result<ParsedCorebootCbfsFileHeader, CorebootCbfsParseFailure> => {
   if (headerSlice.length < COREBOOT_CBFS_FILE_HEADER_BYTES) {
     return err(
@@ -453,11 +504,9 @@ export const parseCorebootCbfsFileHeader = (
   const fileTypeRaw = readBe32(headerSlice, 12);
   const attrOff = readBe32(headerSlice, 16);
   const dataOff = readBe32(headerSlice, 20);
+  const availableBytes = options.availableRegionBytes ?? headerSlice.length;
 
-  if (
-    dataOff < COREBOOT_CBFS_FILE_HEADER_BYTES ||
-    dataOff > COREBOOT_CBFS_METADATA_MAX_BYTES
-  ) {
+  if (dataOff < COREBOOT_CBFS_FILE_HEADER_BYTES || dataOff % 4 !== 0) {
     return err(
       malformedInput(
         "coreboot-cbfs",
@@ -466,7 +515,7 @@ export const parseCorebootCbfsFileHeader = (
       ),
     );
   }
-  if (dataOff > headerSlice.length) {
+  if (dataOff > availableBytes) {
     return err(
       truncatedInput(
         "coreboot-cbfs",
@@ -474,7 +523,7 @@ export const parseCorebootCbfsFileHeader = (
         {
           offset: fileOffset,
           extent: {
-            availableBytes: headerSlice.length,
+            availableBytes,
             requiredBytes: dataOff,
           },
         },
@@ -483,7 +532,9 @@ export const parseCorebootCbfsFileHeader = (
   }
   if (
     attrOff !== 0 &&
-    (attrOff < COREBOOT_CBFS_FILE_HEADER_BYTES || attrOff > dataOff)
+    (attrOff < COREBOOT_CBFS_FILE_HEADER_BYTES ||
+      attrOff > dataOff ||
+      attrOff % 4 !== 0)
   ) {
     return err(
       malformedInput(
@@ -495,8 +546,23 @@ export const parseCorebootCbfsFileHeader = (
   }
 
   const nameLimit = attrOff > 0 ? attrOff : dataOff;
-  const nameDecoded = decodeNulTerminatedText(
-    headerSlice.subarray(COREBOOT_CBFS_FILE_HEADER_BYTES, nameLimit),
+  const readableNameEnd = Math.min(nameLimit, headerSlice.length);
+  let nameNulIndex = -1;
+  for (let i = COREBOOT_CBFS_FILE_HEADER_BYTES; i < readableNameEnd; i++) {
+    if (headerSlice[i] === 0) {
+      nameNulIndex = i;
+      break;
+    }
+  }
+  let metadataTruncatedBySlice = false;
+  if (nameNulIndex < 0 && readableNameEnd < nameLimit) {
+    metadataTruncatedBySlice = true;
+  }
+  const nameDecoded = decodeUtf8PreservingBomOrNull(
+    headerSlice.subarray(
+      COREBOOT_CBFS_FILE_HEADER_BYTES,
+      nameNulIndex >= 0 ? nameNulIndex : readableNameEnd,
+    ),
   );
   if (nameDecoded === null) {
     return err(
@@ -509,37 +575,95 @@ export const parseCorebootCbfsFileHeader = (
   }
 
   let compression: CorebootCbfsCompression = "none";
+  let sawValidCompression = false;
   let decompressedSize: number | null = null;
   let loadAddress: string | null = null;
   let entryOffset: number | null = null;
   let memoryLength: number | null = null;
   let declaredHashAlgorithm: "sha1" | "sha256" | "sha512" | null = null;
   let declaredHashHex: string | null = null;
+  const attributeLimitations: string[] = [];
 
   if (attrOff > 0 && attrOff < dataOff) {
     let pos = attrOff;
-    while (pos + 8 <= dataOff) {
+    while (pos < dataOff) {
+      if (dataOff - pos < 8) {
+        if (headerSlice.length < dataOff) {
+          metadataTruncatedBySlice = true;
+        } else if (!isUniformPadding(headerSlice, pos, dataOff)) {
+          attributeLimitations.push(
+            `CBFS attribute chain at 0x${fileOffset.toString(16)} ends with ${String(dataOff - pos)} non-erased trailing byte(s); subsequent attributes are unknown.`,
+          );
+          if (!sawValidCompression) compression = "unknown";
+        }
+        break;
+      }
+      if (pos + 8 > headerSlice.length) {
+        metadataTruncatedBySlice = true;
+        break;
+      }
       const tag = readBe32(headerSlice, pos);
       const attrLen = readBe32(headerSlice, pos + 4);
       if (tag === ATTR_TAG_UNUSED || tag === ATTR_TAG_UNUSED2) break;
-      if (attrLen < 8 || pos + attrLen > dataOff) break;
+      if (attrLen < 8 || attrLen % 4 !== 0 || pos + attrLen > dataOff) {
+        attributeLimitations.push(
+          `CBFS attribute 0x${tag.toString(16)} at 0x${(fileOffset + pos).toString(16)} declares invalid length ${String(attrLen)} within header offset ${String(dataOff)}; remaining attributes (including compression) are unknown.`,
+        );
+        if (!sawValidCompression) compression = "unknown";
+        break;
+      }
+      if (tag === ATTR_TAG_PADDING) {
+        // Coreboot GNDP padding bridges alignment gaps to dataOff without requiring full buffering.
+        pos += attrLen;
+        continue;
+      }
+      if (pos + attrLen > headerSlice.length) {
+        metadataTruncatedBySlice = true;
+        break;
+      }
 
-      if (tag === ATTR_TAG_COMPRESSION && attrLen >= 16) {
-        const compRaw = readBe32(headerSlice, pos + 8);
-        compression = COMPRESSION_NAMES[compRaw] ?? "unknown";
-        decompressedSize = readBe32(headerSlice, pos + 12);
-      } else if (tag === ATTR_TAG_STAGEHEADER && attrLen >= 24) {
-        loadAddress = readHex64(headerSlice, pos + 8, false);
-        entryOffset = readBe32(headerSlice, pos + 16);
-        memoryLength = readBe32(headerSlice, pos + 20);
-      } else if (tag === ATTR_TAG_HASH && attrLen >= 12) {
-        const algoRaw = readBe32(headerSlice, pos + 8);
-        const info = HASH_ALGO_INFO[algoRaw];
-        if (info !== undefined && pos + 12 + info.bytes <= pos + attrLen) {
-          declaredHashAlgorithm = info.name;
-          declaredHashHex = bytesToHex(
-            headerSlice.subarray(pos + 12, pos + 12 + info.bytes),
+      if (tag === ATTR_TAG_COMPRESSION) {
+        if (attrLen < 16) {
+          compression = "unknown";
+          decompressedSize = null;
+          sawValidCompression = false;
+          attributeLimitations.push(
+            `CBFS BCZL compression attribute at 0x${(fileOffset + pos).toString(16)} is undersized (${String(attrLen)} < 16 bytes); compression is unknown.`,
           );
+        } else {
+          const compRaw = readBe32(headerSlice, pos + 8);
+          compression = COMPRESSION_NAMES[compRaw] ?? "unknown";
+          decompressedSize = readBe32(headerSlice, pos + 12);
+          sawValidCompression = true;
+        }
+      } else if (tag === ATTR_TAG_STAGEHEADER) {
+        if (attrLen < 24) {
+          attributeLimitations.push(
+            `CBFS StgH stage-header attribute at 0x${(fileOffset + pos).toString(16)} is undersized (${String(attrLen)} < 24 bytes); stage load metadata was not decoded.`,
+          );
+        } else {
+          loadAddress = readHex64(headerSlice, pos + 8, false);
+          entryOffset = readBe32(headerSlice, pos + 16);
+          memoryLength = readBe32(headerSlice, pos + 20);
+        }
+      } else if (tag === ATTR_TAG_HASH) {
+        if (attrLen < 12) {
+          attributeLimitations.push(
+            `CBFS hsaH hash attribute at 0x${(fileOffset + pos).toString(16)} is undersized (${String(attrLen)} < 12 bytes); declared hash was not decoded.`,
+          );
+        } else {
+          const algoRaw = readBe32(headerSlice, pos + 8);
+          const info = HASH_ALGO_INFO[algoRaw];
+          if (info === undefined || pos + 12 + info.bytes > pos + attrLen) {
+            attributeLimitations.push(
+              `CBFS hsaH hash attribute at 0x${(fileOffset + pos).toString(16)} declares unsupported or undersized digest (algorithm ${String(algoRaw)}, length ${String(attrLen)} bytes); declared hash was not decoded.`,
+            );
+          } else {
+            declaredHashAlgorithm = info.name;
+            declaredHashHex = bytesToHex(
+              headerSlice.subarray(pos + 12, pos + 12 + info.bytes),
+            );
+          }
         }
       }
       pos += attrLen;
@@ -549,6 +673,7 @@ export const parseCorebootCbfsFileHeader = (
   return ok({
     headerOffset: fileOffset,
     dataOffset: fileOffset + dataOff,
+    relativeDataOffset: dataOff,
     dataLength,
     fileType: FILE_TYPE_NAMES[fileTypeRaw] ?? "unknown",
     fileTypeRaw,
@@ -560,27 +685,38 @@ export const parseCorebootCbfsFileHeader = (
     memoryLength,
     declaredHashAlgorithm,
     declaredHashHex,
+    attributeLimitations,
+    metadataTruncatedBySlice,
   });
 };
 
-/** Parse Coreboot SELF payload segment headers (CBFS_TYPE_SELF = 0x20). */
-export const parseCorebootSelfPayloadHeader = (
-  bytes: Uint8Array,
-): {
+export interface ParsedCorebootSelfPayloadHeader {
   readonly entryPoint: string | null;
   readonly segmentCount: number;
-} | null => {
+  /** True when valid SELF segments filled the bounded probe without reaching an ENTR record. */
+  readonly truncatedByProbe: boolean;
+}
+
+/**
+ * Parse Coreboot SELF payload segment headers (CBFS_TYPE_SELF = 0x20).
+ * Each `struct cbfs_payload_segment` is 28 bytes (including trailing 4-byte `mem_len`).
+ */
+export const parseCorebootSelfPayloadHeader = (
+  bytes: Uint8Array,
+  totalPayloadLength = bytes.length,
+): ParsedCorebootSelfPayloadHeader | null => {
   let segmentCount = 0;
   let entryPoint: string | null = null;
+  let stoppedOnUnknownTag = false;
   for (
     let off = 0;
-    off + PAYLOAD_SEG_BYTES <= bytes.length;
-    off += PAYLOAD_SEG_BYTES
+    off + COREBOOT_CBFS_SELF_SEGMENT_BYTES <= bytes.length;
+    off += COREBOOT_CBFS_SELF_SEGMENT_BYTES
   ) {
     const segType = readBe32(bytes, off);
     if (segType === PAYLOAD_SEG_ENTRY) {
       entryPoint = readHex64(bytes, off + 12, false);
-      return { entryPoint, segmentCount };
+      return { entryPoint, segmentCount, truncatedByProbe: false };
     }
     if (
       segType === PAYLOAD_SEG_CODE ||
@@ -590,10 +726,14 @@ export const parseCorebootSelfPayloadHeader = (
     ) {
       segmentCount += 1;
     } else {
+      stoppedOnUnknownTag = true;
       break;
     }
   }
-  return segmentCount > 0 ? { entryPoint, segmentCount } : null;
+  if (segmentCount === 0) return null;
+  const truncatedByProbe =
+    !stoppedOnUnknownTag && totalPayloadLength > bytes.length;
+  return { entryPoint, segmentCount, truncatedByProbe };
 };
 
 export interface ParsedCorebootLegacyStageHeader {
@@ -640,11 +780,59 @@ export const parseCorebootLegacyStageHeader = (
   };
 };
 
-/** Normalize a CBFS filename into a safe relative POSIX path under `cbfs/`. */
+export interface CorebootCbfsPathRegistry {
+  readonly files: Set<string>;
+  readonly directories: Set<string>;
+}
+
+/** Track allocated CBFS POSIX paths and implied directories to prevent exact and prefix conflicts. */
+export const createCorebootCbfsPathRegistry = (): CorebootCbfsPathRegistry => ({
+  files: new Set<string>(),
+  directories: new Set<string>(["cbfs"]),
+});
+
+const ancestorDirectories = (path: string): string[] => {
+  const dirs: string[] = [];
+  let idx = path.indexOf("/");
+  while (idx >= 0) {
+    dirs.push(path.slice(0, idx));
+    idx = path.indexOf("/", idx + 1);
+  }
+  return dirs;
+};
+
+const pathConflicts = (
+  candidate: string,
+  registry: CorebootCbfsPathRegistry,
+): boolean => {
+  if (registry.files.has(candidate) || registry.directories.has(candidate)) {
+    return true;
+  }
+  for (const dir of ancestorDirectories(candidate)) {
+    if (registry.files.has(dir)) return true;
+  }
+  return false;
+};
+
+const registerAllocatedPath = (
+  path: string,
+  registry: CorebootCbfsPathRegistry,
+): void => {
+  registry.files.add(path);
+  for (const dir of ancestorDirectories(path)) {
+    registry.directories.add(dir);
+  }
+};
+
+/**
+ * Allocate a collision-free relative POSIX path under `cbfs/` for a flat CBFS
+ * key, avoiding exact duplicates, generated-suffix collisions, and file-vs-dir
+ * prefix conflicts (`a` vs `a/b`). The caller's `registry` is updated in place.
+ */
 export const normalizeCorebootCbfsEntryPath = (
   rawName: string,
   headerOffset: number,
-  usedPaths: ReadonlySet<string>,
+  registry: CorebootCbfsPathRegistry,
 ): { readonly path: string; readonly sanitized: boolean } => {
   const trimmed = rawName.replace(/^\/+/u, "");
   const parts = trimmed.split("/");
@@ -658,19 +846,38 @@ export const normalizeCorebootCbfsEntryPath = (
         part !== ".." &&
         !/[\x00-\x1f\x7f]/u.test(part),
     );
-  const base = safe
-    ? `cbfs/${trimmed}`
-    : `cbfs/entry_0x${headerOffset.toString(16)}.bin`;
-  if (!usedPaths.has(base)) {
+  const offsetTag = `0x${headerOffset.toString(16)}`;
+  const base = safe ? `cbfs/${trimmed}` : `cbfs/entry_${offsetTag}.bin`;
+  if (!pathConflicts(base, registry)) {
+    registerAllocatedPath(base, registry);
     return { path: base, sanitized: !safe };
   }
-  return {
-    path: `${base}__0x${headerOffset.toString(16)}`,
-    sanitized: true,
-  };
+
+  // Prefer keeping directory structure when no ancestor is already a file;
+  // flatten slashes into underscores when an ancestor prefix is already a file.
+  const firstFallback = `${base}__${offsetTag}`;
+  if (!pathConflicts(firstFallback, registry)) {
+    registerAllocatedPath(firstFallback, registry);
+    return { path: firstFallback, sanitized: true };
+  }
+
+  const flatStem = safe
+    ? `cbfs/${trimmed.replaceAll("/", "_")}__${offsetTag}`
+    : `cbfs/entry_${offsetTag}`;
+  if (!pathConflicts(flatStem, registry)) {
+    registerAllocatedPath(flatStem, registry);
+    return { path: flatStem, sanitized: true };
+  }
+  for (let suffix = 2; ; suffix += 1) {
+    const candidate = `${flatStem}_${String(suffix)}`;
+    if (!pathConflicts(candidate, registry)) {
+      registerAllocatedPath(candidate, registry);
+      return { path: candidate, sanitized: true };
+    }
+  }
 };
 
 export const alignUp = (value: number, alignment: number): number => {
-  const mask = alignment - 1;
-  return (value + mask) & ~mask;
+  if (alignment <= 1) return Math.max(0, value);
+  return Math.ceil(value / alignment) * alignment;
 };

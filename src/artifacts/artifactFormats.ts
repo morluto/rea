@@ -863,7 +863,11 @@ const NON_ZIP_FORMATS = {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation: COREBOOT_CBFS_INVENTORY_SCOPE,
     createReader: (path, options) =>
-      new CorebootCbfsArtifactReader(path, sourceOf(options)),
+      new CorebootCbfsArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
   }),
   "qualcomm-mbn": container("qualcomm-mbn", {
     ...EXTRACTABLE_ROLE_CONTAINER,

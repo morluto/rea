@@ -121,6 +121,16 @@
       "reason": "The 4 GiB Kubernetes audit log admission is a resource policy; issue #11352 tracks giving it a control as the reader grows past step 1."
     }
   },
+  "src/artifacts/CorebootCbfsArtifactReader.ts": {
+    "\"The Coreboot FMAP area allowance\"": {
+      "class": "representation",
+      "reason": "Bounds retained FMAP area descriptors (1,024 areas, ~42 KiB) before table allocation; real Coreboot and ChromeOS flash maps declare tens of areas."
+    },
+    "\"The Coreboot CBFS record allowance\"": {
+      "class": "representation",
+      "reason": "Bounds walked CBFS LARCHIVE records (16,384 records, including deleted and empty entries) before retaining inventory rows; real Coreboot ROMs contain tens to hundreds of entries."
+    }
+  },
   "src/artifacts/Image4ArtifactReader.ts": {
     "\"The Image4 DER depth allowance\"": {
       "class": "representation",

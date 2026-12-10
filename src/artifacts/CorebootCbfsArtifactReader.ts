@@ -1,4 +1,6 @@
+import type { FileHandle } from "node:fs/promises";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { readUint32At } from "../domain/binaryContainer.js";
 import { keyedBy, uniqueKeyed } from "../domain/keyedCollection.js";
 import {
@@ -7,13 +9,19 @@ import {
   COREBOOT_CBFS_FILE_MAGIC,
   COREBOOT_CBFS_HEADER_BYTES,
   COREBOOT_CBFS_LEGACY_STAGE_HEADER_BYTES,
-  COREBOOT_CBFS_MAX_ENTRIES,
+  COREBOOT_CBFS_MAX_RECORDS,
+  COREBOOT_CBFS_METADATA_EXTENDED_MAX_BYTES,
   COREBOOT_CBFS_METADATA_MAX_BYTES,
   COREBOOT_CBFS_PREFIX_SCAN_BYTES,
+  COREBOOT_CBFS_SELF_HEADER_PROBE_BYTES,
+  COREBOOT_CBFS_SELF_MAX_SEGMENTS,
+  COREBOOT_CBFS_SELF_SEGMENT_BYTES,
   COREBOOT_FMAP_AREA_BYTES,
+  COREBOOT_FMAP_AREAS_LIMIT,
   COREBOOT_FMAP_HEADER_BYTES,
   COREBOOT_FMAP_MAX_AREAS,
   alignUp,
+  createCorebootCbfsPathRegistry,
   findFmapOffset,
   normalizeCorebootCbfsEntryPath,
   parseCorebootCbfsFileHeader,
@@ -29,7 +37,9 @@ import type {
   CorebootFmapSummary,
 } from "../domain/formatMetadata/corebootCbfsMetadata.js";
 import {
+  artifactFixedLimitFailure,
   artifactParseFailure,
+  artifactReaderLimitFailure,
   malformedArtifact,
   type ArtifactReaderFailure,
 } from "../resources/index.js";
@@ -43,12 +53,52 @@ import {
 const FMAP_MAX_BYTES =
   COREBOOT_FMAP_HEADER_BYTES +
   COREBOOT_FMAP_MAX_AREAS * COREBOOT_FMAP_AREA_BYTES;
-const SELF_HEADER_PROBE_BYTES = 256;
+const TAIL_CHECK_CHUNK_BYTES = 64 * 1024;
 
 const hasLarchiveMagic = (buf: Uint8Array): boolean => {
   if (buf.length < 8) return false;
   for (let i = 0; i < 8; i++) {
     if (buf[i] !== COREBOOT_CBFS_FILE_MAGIC.charCodeAt(i)) return false;
+  }
+  return true;
+};
+
+/**
+ * Verify whether an unparsed CBFS region tail `[start, end)` consists strictly
+ * of uniform erased flash (`0xFF`) or zero padding (`0x00`).
+ */
+const isUniformErasedRange = async (
+  handle: Pick<FileHandle, "read">,
+  start: number,
+  end: number,
+  fileSize: number,
+  assertActive: () => void,
+  signal?: AbortSignal,
+): Promise<boolean> => {
+  if (start >= end) return true;
+  let fillByte: number | undefined;
+  let cursor = start;
+  while (cursor < end) {
+    const len = Math.min(TAIL_CHECK_CHUNK_BYTES, end - cursor);
+    const chunk = await readArtifactFileBytes(
+      "coreboot-cbfs",
+      handle,
+      cursor,
+      len,
+      fileSize,
+      signal,
+    );
+    assertActive();
+    for (let i = 0; i < chunk.length; i++) {
+      const byte = chunk[i]!;
+      if (fillByte === undefined) {
+        if (byte !== 0xff && byte !== 0x00) return false;
+        fillByte = byte;
+      } else if (byte !== fillByte) {
+        return false;
+      }
+    }
+    cursor += len;
   }
   return true;
 };
@@ -60,9 +110,16 @@ const hasLarchiveMagic = (buf: Uint8Array): boolean => {
  */
 export class CorebootCbfsArtifactReader extends PositionalArtifactReader<CorebootCbfsMetadata> {
   override readonly format = "coreboot-cbfs" as const;
+  readonly #expandedBytes: number | undefined;
 
-  constructor(path: string, admitted?: StableRegularFileDescriptor) {
+  /** `expandedBytes` is `artifact_limits.expanded_bytes`. */
+  constructor(
+    path: string,
+    admitted?: StableRegularFileDescriptor,
+    expandedBytes?: number,
+  ) {
     super(path, "Coreboot CBFS", admitted, "Coreboot CBFS ROM image");
+    this.#expandedBytes = expandedBytes;
   }
 
   protected override entryEndedEarly(
@@ -113,18 +170,31 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
             );
       this.assertOpen(signal);
       const parsedFmap = parseCorebootFmap(fmapSlice, 0, initial.size);
-      if (!parsedFmap.ok) throw artifactParseFailure(parsedFmap.error, signal);
-      fmap = { ...parsedFmap.value, offset: fmapOffset };
-      if (fmap.omitted_area_count > 0) {
-        coverageUnknown = true;
-        limitations.push(
-          `Coreboot FMAP declares ${String(fmap.area_count)} areas; only the first ${String(fmap.areas.length)} were retained.`,
-        );
+      if (!parsedFmap.ok) {
+        if (
+          parsedFmap.error.failure.kind === "limit" &&
+          parsedFmap.error.failure.limit.name === COREBOOT_FMAP_AREAS_LIMIT
+        ) {
+          throw artifactFixedLimitFailure(
+            {
+              name: "The Coreboot FMAP area allowance",
+              kind: "parser",
+              limit: parsedFmap.error.failure.limit.maximum,
+              unit: "areas",
+            },
+            parsedFmap.error.message,
+            "capacity",
+            { cause: parsedFmap.error },
+          );
+        }
+        throw artifactParseFailure(parsedFmap.error, signal);
       }
+      fmap = { ...parsedFmap.value, offset: fmapOffset };
     }
 
     // 2. Optional CBFS Master Header (ORBC) via x86 top-of-ROM relative pointer at EOF - 4.
     let masterHeader: CorebootCbfsMasterHeader | null = null;
+    let masterHeaderFromEofPointer = false;
     if (initial.size >= COREBOOT_CBFS_HEADER_BYTES + 4) {
       const tail = await readArtifactFileBytes(
         "coreboot-cbfs",
@@ -153,6 +223,7 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
         );
         this.assertOpen(signal);
         masterHeader = parseCorebootCbfsMasterHeader(hdrBytes, candOff);
+        masterHeaderFromEofPointer = masterHeader !== null;
       }
     }
 
@@ -199,28 +270,25 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
       }
     }
 
-    const alignment =
-      masterHeader?.alignment ?? COREBOOT_CBFS_DEFAULT_ALIGNMENT;
+    let alignment = masterHeader?.alignment ?? COREBOOT_CBFS_DEFAULT_ALIGNMENT;
     const entries: PositionalArtifactEntry[] = [];
-    const usedPaths = new Set<string>();
+    const pathRegistry = createCorebootCbfsPathRegistry();
 
     let fileCount = 0;
-    let omittedFileCount = 0;
     let emptyEntryCount = 0;
     let deletedEntryCount = 0;
     let compressedFileCount = 0;
     let stageCount = 0;
     let payloadCount = 0;
+    let totalDeclaredBytes = 0n;
+    const expansionBudget =
+      this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
 
     if (regionStart !== null && regionEnd !== null && regionEnd > regionStart) {
       let pos = regionStart;
-      let steps = 0;
-      const maxScanSteps = COREBOOT_CBFS_MAX_ENTRIES * 2;
-      while (
-        pos + COREBOOT_CBFS_FILE_HEADER_BYTES <= regionEnd &&
-        steps < maxScanSteps
-      ) {
-        steps += 1;
+      let recordsWalked = 0;
+      let stoppedOnError = false;
+      while (pos + COREBOOT_CBFS_FILE_HEADER_BYTES <= regionEnd) {
         const hdrLen = Math.min(
           COREBOOT_CBFS_METADATA_MAX_BYTES,
           regionEnd - pos,
@@ -236,13 +304,50 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
         this.assertOpen(signal);
 
         if (!hasLarchiveMagic(hdrSlice)) {
-          // Stop cleanly on erased 0xFF flash tail or bootblock gap; scan next aligned header only if inside region.
           break;
         }
 
-        const parsedEntry = parseCorebootCbfsFileHeader(hdrSlice, pos);
+        recordsWalked += 1;
+        if (recordsWalked > COREBOOT_CBFS_MAX_RECORDS) {
+          throw artifactFixedLimitFailure(
+            {
+              name: "The Coreboot CBFS record allowance",
+              kind: "parser",
+              limit: COREBOOT_CBFS_MAX_RECORDS,
+              unit: "records",
+            },
+            `Coreboot CBFS region exceeds the fixed ${String(COREBOOT_CBFS_MAX_RECORDS)}-record representation allowance`,
+            "capacity",
+          );
+        }
+
+        let parsedEntry = parseCorebootCbfsFileHeader(hdrSlice, pos, {
+          availableRegionBytes: regionEnd - pos,
+        });
+        if (parsedEntry.ok && parsedEntry.value.metadataTruncatedBySlice) {
+          const extendedLen = Math.min(
+            parsedEntry.value.relativeDataOffset,
+            COREBOOT_CBFS_METADATA_EXTENDED_MAX_BYTES,
+            regionEnd - pos,
+          );
+          if (extendedLen > hdrSlice.length) {
+            const extendedSlice = await readArtifactFileBytes(
+              "coreboot-cbfs",
+              handle,
+              pos,
+              extendedLen,
+              initial.size,
+              signal,
+            );
+            this.assertOpen(signal);
+            parsedEntry = parseCorebootCbfsFileHeader(extendedSlice, pos, {
+              availableRegionBytes: regionEnd - pos,
+            });
+          }
+        }
         if (!parsedEntry.ok) {
           coverageUnknown = true;
+          stoppedOnError = true;
           limitations.push(parsedEntry.error.failure.detail);
           break;
         }
@@ -250,13 +355,15 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
         const entryEnd = entry.dataOffset + entry.dataLength;
         if (entryEnd > regionEnd) {
           coverageUnknown = true;
+          stoppedOnError = true;
           limitations.push(
             `CBFS entry "${entry.name || `0x${pos.toString(16)}`}" extends past CBFS region end (0x${entryEnd.toString(16)} > 0x${regionEnd.toString(16)}) and was omitted.`,
           );
           break;
         }
 
-        // Capture CBFS master header if stored inside a cbfsheader entry.
+        // Capture CBFS master header if stored inside a cbfsheader entry and
+        // immediately adopt its alignment before computing nextPos.
         if (
           masterHeader === null &&
           entry.fileType === "cbfsheader" &&
@@ -271,10 +378,14 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
             signal,
           );
           this.assertOpen(signal);
-          masterHeader = parseCorebootCbfsMasterHeader(
+          const discovered = parseCorebootCbfsMasterHeader(
             mhBytes,
             entry.dataOffset,
           );
+          if (discovered !== null) {
+            masterHeader = discovered;
+            alignment = discovered.alignment;
+          }
         }
 
         const nextPos = alignUp(entryEnd, alignment);
@@ -289,29 +400,48 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
           let effectiveLoadAddress = entry.loadAddress;
           let effectiveEntryOffset = entry.entryOffset;
           let effectiveMemoryLength = entry.memoryLength;
+          const entryLimitations: string[] = [...entry.attributeLimitations];
+          if (entry.metadataTruncatedBySlice) {
+            const msg = `CBFS metadata at 0x${entry.headerOffset.toString(16)} exceeded the ${String(COREBOOT_CBFS_METADATA_EXTENDED_MAX_BYTES)}-byte metadata read window before terminating; remaining attributes (including compression) are unknown.`;
+            entryLimitations.push(msg);
+            if (effectiveCompression === "none") {
+              effectiveCompression = "unknown";
+            }
+          }
           if (
             entry.fileType === "legacy-stage" &&
-            entry.compression === "none" &&
-            entry.dataLength >= COREBOOT_CBFS_LEGACY_STAGE_HEADER_BYTES
+            effectiveCompression === "none"
           ) {
-            const stageHeaderBytes = await readArtifactFileBytes(
-              "coreboot-cbfs",
-              handle,
-              entry.dataOffset,
-              COREBOOT_CBFS_LEGACY_STAGE_HEADER_BYTES,
-              initial.size,
-              signal,
-            );
-            this.assertOpen(signal);
-            const legacyStage = parseCorebootLegacyStageHeader(
-              stageHeaderBytes,
-              entry.dataLength,
-            );
-            if (legacyStage !== null) {
-              effectiveCompression = legacyStage.compression;
-              effectiveLoadAddress ??= legacyStage.loadAddress;
-              effectiveEntryOffset ??= legacyStage.entryOffset;
-              effectiveMemoryLength ??= legacyStage.memoryLength;
+            if (entry.dataLength < COREBOOT_CBFS_LEGACY_STAGE_HEADER_BYTES) {
+              effectiveCompression = "unknown";
+              entryLimitations.push(
+                `Legacy CBFS stage subheader at 0x${entry.headerOffset.toString(16)} is truncated (${String(entry.dataLength)} < ${String(COREBOOT_CBFS_LEGACY_STAGE_HEADER_BYTES)} bytes); compression and load address are unknown.`,
+              );
+            } else {
+              const stageHeaderBytes = await readArtifactFileBytes(
+                "coreboot-cbfs",
+                handle,
+                entry.dataOffset,
+                COREBOOT_CBFS_LEGACY_STAGE_HEADER_BYTES,
+                initial.size,
+                signal,
+              );
+              this.assertOpen(signal);
+              const legacyStage = parseCorebootLegacyStageHeader(
+                stageHeaderBytes,
+                entry.dataLength,
+              );
+              if (legacyStage !== null) {
+                effectiveCompression = legacyStage.compression;
+                effectiveLoadAddress ??= legacyStage.loadAddress;
+                effectiveEntryOffset ??= legacyStage.entryOffset;
+                effectiveMemoryLength ??= legacyStage.memoryLength;
+              } else {
+                effectiveCompression = "unknown";
+                entryLimitations.push(
+                  `Legacy CBFS stage subheader at 0x${entry.headerOffset.toString(16)} is malformed; compression and load address are unknown.`,
+                );
+              }
             }
           }
 
@@ -327,103 +457,148 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
             payloadCount += 1;
           }
 
-          if (entries.length >= COREBOOT_CBFS_MAX_ENTRIES) {
-            omittedFileCount += 1;
-            coverageUnknown = true;
-          } else {
-            let payloadEntryPoint: string | null = null;
-            let payloadSegmentCount: number | null = null;
-            if (
-              entry.fileType === "self" &&
-              effectiveCompression === "none" &&
-              entry.dataLength >= 24
-            ) {
-              const probeLen = Math.min(
-                entry.dataLength,
-                SELF_HEADER_PROBE_BYTES,
-              );
-              const selfBytes = await readArtifactFileBytes(
-                "coreboot-cbfs",
-                handle,
-                entry.dataOffset,
-                probeLen,
-                initial.size,
-                signal,
-              );
-              this.assertOpen(signal);
-              const selfInfo = parseCorebootSelfPayloadHeader(selfBytes);
-              if (selfInfo !== null) {
-                payloadEntryPoint = selfInfo.entryPoint;
-                payloadSegmentCount = selfInfo.segmentCount;
+          totalDeclaredBytes += BigInt(entry.dataLength);
+          if (totalDeclaredBytes > BigInt(expansionBudget)) {
+            throw artifactReaderLimitFailure(
+              "artifact_limits.expanded_bytes",
+              expansionBudget,
+              "bytes",
+              totalDeclaredBytes,
+              "memory",
+            );
+          }
+
+          let payloadEntryPoint: string | null = null;
+          let payloadSegmentCount: number | null = null;
+          if (
+            entry.fileType === "self" &&
+            effectiveCompression === "none" &&
+            entry.dataLength >= COREBOOT_CBFS_SELF_SEGMENT_BYTES
+          ) {
+            const probeLen = Math.min(
+              entry.dataLength,
+              COREBOOT_CBFS_SELF_HEADER_PROBE_BYTES,
+            );
+            const selfBytes = await readArtifactFileBytes(
+              "coreboot-cbfs",
+              handle,
+              entry.dataOffset,
+              probeLen,
+              initial.size,
+              signal,
+            );
+            this.assertOpen(signal);
+            const selfInfo = parseCorebootSelfPayloadHeader(
+              selfBytes,
+              entry.dataLength,
+            );
+            if (selfInfo !== null) {
+              payloadEntryPoint = selfInfo.entryPoint;
+              payloadSegmentCount = selfInfo.segmentCount;
+              if (selfInfo.truncatedByProbe) {
+                entryLimitations.push(
+                  `SELF payload segment table at 0x${entry.headerOffset.toString(16)} reached the ${String(COREBOOT_CBFS_SELF_MAX_SEGMENTS)}-segment header probe without an ENTR terminator; entry point and remaining segments are unknown (full raw payload remains exposed).`,
+                );
               }
             }
-
-            const { path: logicalPath, sanitized } =
-              normalizeCorebootCbfsEntryPath(
-                entry.name,
-                entry.headerOffset,
-                usedPaths,
-              );
-            usedPaths.add(logicalPath);
-            const entryLimitations: string[] = [];
-            if (sanitized) {
-              entryLimitations.push(
-                `CBFS member name at 0x${entry.headerOffset.toString(16)} was normalized to ${logicalPath}.`,
-              );
-            }
-            if (effectiveCompression !== "none") {
-              entryLimitations.push(
-                `Stored payload uses CBFS ${effectiveCompression} compression and is exposed as compressed bytes without decompression.`,
-              );
-            }
-
-            const entryMetadata: CorebootCbfsEntryMetadata = {
-              kind: "coreboot-cbfs-entry",
-              cbfs_name: entry.name,
-              header_offset: entry.headerOffset,
-              cbfs_type: entry.fileType,
-              cbfs_type_raw: entry.fileTypeRaw,
-              compression: effectiveCompression,
-              decompressed_size: entry.decompressedSize,
-              load_address: effectiveLoadAddress,
-              entry_offset: effectiveEntryOffset,
-              memory_length: effectiveMemoryLength,
-              declared_hash_algorithm: entry.declaredHashAlgorithm,
-              declared_hash_hex: entry.declaredHashHex,
-              payload_entry_point: payloadEntryPoint,
-              payload_segment_count: payloadSegmentCount,
-            };
-
-            entries.push({
-              path: logicalPath,
-              sourcePath: entry.name.length > 0 ? entry.name : logicalPath,
-              kind: "file",
-              declaredSize: entry.dataLength,
-              compressedSize:
-                effectiveCompression !== "none" ? entry.dataLength : null,
-              executable:
-                entry.fileType === "stage" ||
-                entry.fileType === "legacy-stage" ||
-                entry.fileType === "bootblock" ||
-                entry.fileType === "self",
-              encrypted: false,
-              byteOffset: entry.dataOffset,
-              declaredIntegrity: null,
-              unpacked: false,
-              limitations: entryLimitations,
-              adapterKey: `coreboot-cbfs:0x${entry.headerOffset.toString(16)}:${logicalPath}`,
-              formatMetadata: entryMetadata,
-            });
           }
+
+          const { path: logicalPath, sanitized } =
+            normalizeCorebootCbfsEntryPath(
+              entry.name,
+              entry.headerOffset,
+              pathRegistry,
+            );
+          if (entryLimitations.length > 0) {
+            coverageUnknown = true;
+            for (const msg of entryLimitations) limitations.push(msg);
+          }
+          if (sanitized) {
+            entryLimitations.push(
+              `CBFS member name at 0x${entry.headerOffset.toString(16)} was normalized to ${logicalPath}.`,
+            );
+          }
+          if (effectiveCompression === "unknown") {
+            entryLimitations.push(
+              "Stored payload compression is unknown because CBFS metadata could not be completely decoded; bytes are exposed as-is without decompression.",
+            );
+          } else if (effectiveCompression !== "none") {
+            entryLimitations.push(
+              `Stored payload uses CBFS ${effectiveCompression} compression and is exposed as compressed bytes without decompression.`,
+            );
+          }
+
+          const entryMetadata: CorebootCbfsEntryMetadata = {
+            kind: "coreboot-cbfs-entry",
+            cbfs_name: entry.name,
+            header_offset: entry.headerOffset,
+            cbfs_type: entry.fileType,
+            cbfs_type_raw: entry.fileTypeRaw,
+            compression: effectiveCompression,
+            decompressed_size: entry.decompressedSize,
+            load_address: effectiveLoadAddress,
+            entry_offset: effectiveEntryOffset,
+            memory_length: effectiveMemoryLength,
+            declared_hash_algorithm: entry.declaredHashAlgorithm,
+            declared_hash_hex: entry.declaredHashHex,
+            payload_entry_point: payloadEntryPoint,
+            payload_segment_count: payloadSegmentCount,
+          };
+
+          entries.push({
+            path: logicalPath,
+            sourcePath: entry.name.length > 0 ? entry.name : logicalPath,
+            kind: "file",
+            declaredSize: entry.dataLength,
+            compressedSize:
+              effectiveCompression !== "none" ? entry.dataLength : null,
+            executable:
+              entry.fileType === "stage" ||
+              entry.fileType === "legacy-stage" ||
+              entry.fileType === "bootblock" ||
+              entry.fileType === "self",
+            encrypted: false,
+            byteOffset: entry.dataOffset,
+            declaredIntegrity: null,
+            unpacked: false,
+            limitations: entryLimitations,
+            adapterKey: `coreboot-cbfs:0x${entry.headerOffset.toString(16)}:${logicalPath}`,
+            formatMetadata: entryMetadata,
+          });
         }
 
-        if (nextPos <= pos) break;
+        if (nextPos <= pos) {
+          coverageUnknown = true;
+          stoppedOnError = true;
+          limitations.push(
+            `CBFS walk stopped at 0x${pos.toString(16)} because next entry offset did not advance.`,
+          );
+          break;
+        }
         pos = nextPos;
       }
-      if (omittedFileCount > 0) {
-        limitations.push(
-          `Coreboot CBFS contains ${String(fileCount)} non-empty entries; ${String(omittedFileCount)} entries past the ${String(COREBOOT_CBFS_MAX_ENTRIES)}-entry inline ceiling were omitted.`,
+
+      // Verify any remaining bytes in [pos, regionEnd) so completeness comes
+      // strictly from examined coverage rather than assuming a clean tail.
+      if (!stoppedOnError && pos < regionEnd) {
+        const tailEnd =
+          masterHeaderFromEofPointer && regionEnd === initial.size
+            ? Math.max(pos, regionEnd - 4)
+            : regionEnd;
+        const cleanTail = await isUniformErasedRange(
+          handle,
+          pos,
+          tailEnd,
+          initial.size,
+          () => this.assertOpen(signal),
+          signal,
         );
+        if (!cleanTail) {
+          coverageUnknown = true;
+          limitations.push(
+            `CBFS walk stopped at offset 0x${pos.toString(16)} without LARCHIVE magic; ${String(regionEnd - pos)} non-erased trailing byte(s) remain unexamined in the CBFS region.`,
+          );
+        }
       }
     } else if (fmap === null) {
       throw malformedArtifact(
@@ -449,7 +624,7 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
       cbfs_alignment: alignment,
       file_count: fileCount,
       exposed_file_count: entries.length,
-      omitted_file_count: omittedFileCount,
+      omitted_file_count: 0,
       empty_entry_count: emptyEntryCount,
       deleted_entry_count: deletedEntryCount,
       compressed_file_count: compressedFileCount,

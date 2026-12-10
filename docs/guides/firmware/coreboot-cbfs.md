@@ -28,15 +28,17 @@ volumes) through the existing `inspect_artifact`, `extract_artifact`, and
     subheaders) reporting `compression`, `load_address`, `entry_offset`, and
     `memory_length`.
   - `hsaH` declared hashes (`sha1`, `sha256`, `sha512`).
-- **SELF Payload Headers (`0x20`):** parses uncompressed `cbfs_payload_segment`
-  tables (`CODE`, `DATA`, `BSS `, `ENTR`) to report `payload_entry_point` and
-  `payload_segment_count`.
+- **SELF Payload Headers (`0x20`):** parses uncompressed 28-byte
+  `cbfs_payload_segment` tables (`CODE`, `DATA`, `BSS `, `ENTR`, up to 64
+  segments) to report `payload_entry_point` and `payload_segment_count` (marking
+  unterminated tables with an explicit limitation while keeping the full raw
+  payload extractable).
 
 ## CLI workflow
 
 ```sh
 rea inspect-artifact ./coreboot.rom --json
-rea extract-artifact ./coreboot.rom --json
+rea extract-artifact ./coreboot.rom --output-root "$PWD/extracted" --json
 rea compare-artifacts ./coreboot_v1.rom ./coreboot_v2.rom --json
 ```
 
@@ -52,6 +54,18 @@ components.
 `entry_offset`, `memory_length`, `declared_hash_algorithm`,
 `declared_hash_hex`, `payload_entry_point`, `payload_segment_count`) alongside
 each member's SHA-256 content digest.
+
+## Limits and bounds
+
+- Fixed representation ceilings (no runtime override): at most 1,024 FMAP areas
+  (`The Coreboot FMAP area allowance`) and 16,384 walked `LARCHIVE` records
+  (`The Coreboot CBFS record allowance`); inputs exceeding either are refused
+  with a structured fixed-ceiling failure rather than silently dropping entries.
+- Aggregate exposed member bytes count toward `artifact_limits.expanded_bytes`.
+- Uncompressed SELF payload segment tables probe up to 64 28-byte segments
+  (1,792 bytes); if no `ENTR` terminator is reached within that bound, the
+  member stays extractable in full and coverage is marked `unknown` with an
+  explicit limitation.
 
 ## Limitations
 

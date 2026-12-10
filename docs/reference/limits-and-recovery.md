@@ -930,6 +930,15 @@ representation ceilings with no runtime override. The aggregate instruction
 bytes also count toward `artifact_limits.expanded_bytes`. See
 [Lua precompiled chunks](../guides/artifacts/lua-bytecode.md).
 
+Coreboot CBFS and FMAP ROM inventory refuses an FMAP table beyond 1,024 areas
+(`The Coreboot FMAP area allowance`) or a CBFS chain beyond 16,384 `LARCHIVE`
+records (`The Coreboot CBFS record allowance`). Both are fixed representation
+ceilings with no runtime override. Aggregate exposed CBFS member bytes count
+toward `artifact_limits.expanded_bytes`, and uncompressed SELF payload header
+probing scans up to 64 28-byte segments (reporting an explicit limitation if
+unterminated while keeping the full payload extractable). See
+[Coreboot CBFS and FMAP ROM images](../guides/firmware/coreboot-cbfs.md).
+
 `artifact.member_count` (launch seed `REA_ARTIFACT_MEMBER_COUNT`, default
 100,000, range 1 to 2,147,483,647) is the session default for the per-call
 member counts `bun.module_count`, `dotnet_bundle.entry_count`,
