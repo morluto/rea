@@ -1,3 +1,4 @@
+import { artifactFamilyClusteringSummaryViewResultSchema } from "./summarySchemas/artifactFamilyClusteringSummarySchema.js";
 import {
   NATIVE_INVENTORY_OPERATIONS,
   nativeInventoryOperationSchema,
@@ -418,6 +419,7 @@ export {
   nativeExportsSummaryViewResultSchema,
   nativeFeatureTraceSummaryViewResultSchema,
   nativeFunctionMatchingSummaryViewResultSchema,
+  artifactFamilyClusteringSummaryViewResultSchema,
   nativeFunctionSummaryViewResultSchema,
   nativeInventorySummaryViewResultSchema,
   nativeLoadImageSummaryViewResultSchema,
@@ -893,6 +895,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     nativeProcedureReferencesSummaryViewResultSchema,
     nativeLoadImageSummaryViewResultSchema,
     nativeFunctionMatchingSummaryViewResultSchema,
+    artifactFamilyClusteringSummaryViewResultSchema,
     nativeFunctionSummaryViewResultSchema,
     sourceToBundleSummaryViewResultSchema,
     endpointComparisonSummaryViewResultSchema,
