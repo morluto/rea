@@ -1278,10 +1278,11 @@ const registrationOwnershipBlocker = (
     );
   }
   for (const entry of entries) {
-    const ownership =
-      currentCommandPath === undefined
-        ? clientRegistrationOwnership(entry.value, client)
-        : clientRegistrationOwnership(entry.value, client, currentCommandPath);
+    const ownership = clientRegistrationOwnership(
+      entry.value,
+      client,
+      currentCommandPath,
+    );
     if (ownership !== "owned")
       return clientRegistrationOwnershipRemediation(ownership, entry.paths);
   }

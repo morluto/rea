@@ -208,18 +208,29 @@ export const parseClientRegistrationLauncher = (
 export const clientRegistrationOwnership = (
   value: unknown,
   client: SetupClient,
-  /** The REA entry point that owns registrations; update names the new one. */
-  currentCommandPath: string | undefined = CURRENT_ENTRYPOINT_PATH,
+  /** Setup defaults to this process's entry point. Inspection supplies its own, even when unknown. */
+  currentCommandPath?: string,
+  context?: {
+    readonly document: ClientConfigurationDocument;
+    readonly environment: Readonly<NodeJS.ProcessEnv>;
+  },
 ): ClientRegistrationCommandIdentity => {
   const parsed = parseClientRegistrationLauncher(value, {
-    dialect: client.format ?? "json",
+    dialect: context?.document.dialect ?? client.format ?? "json",
     profile: client.registrationProfile,
   });
   if (!parsed.ok) return "unknown";
   return classifyClientRegistrationCommand(
     [parsed.value.command, ...parsed.value.args],
-    currentCommandPath,
-    clientRegistrationCommandLookup(value, client),
+    currentCommandPath === undefined && context === undefined
+      ? CURRENT_ENTRYPOINT_PATH
+      : currentCommandPath,
+    clientRegistrationCommandLookup(
+      value,
+      client,
+      context?.environment,
+      context?.document.environmentKey,
+    ),
   );
 };
 

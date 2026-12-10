@@ -76,7 +76,6 @@ import {
   clientRegistrationActivation,
   clientRegistrationOwnership,
   parseClientRegistrationPolicy,
-  parseClientRegistrationLauncher,
   clientRegistrationOwnershipRemediation,
   setupPreservesDisabledActivation,
   type ClientRegistration,
@@ -553,22 +552,12 @@ export const readClientRegistrationInspections = async (
       );
       if (!parsedRegistration.ok) {
         // Invalid readiness settings do not erase a usable launcher identity.
-        const launcher = parseClientRegistrationLauncher(raw, {
-          dialect: parsed.dialect,
-          profile: client.registrationProfile,
-        });
-        const commandIdentity = launcher.ok
-          ? inspectClientRegistrationCommand(
-              [launcher.value.command, ...launcher.value.args],
-              currentCommandPath,
-              clientRegistrationCommandLookup(
-                raw,
-                client,
-                options.environment ?? process.env,
-                parsed.environmentKey,
-              ),
-            ).identity
-          : "unknown";
+        const commandIdentity = clientRegistrationOwnership(
+          raw,
+          client,
+          currentCommandPath,
+          { document: parsed, environment: options.environment ?? process.env },
+        );
         record(
           invalidRegistrationStatus(
             client,
@@ -867,22 +856,12 @@ const duplicateServerOwnership = (
     parsed.duplicateServers?.[PRODUCT_IDENTITY.mcpServerKey] ?? [];
   let nonOwned: Exclude<ClientRegistrationCommandIdentity, "owned"> | undefined;
   for (const duplicate of duplicates) {
-    const launcher = parseClientRegistrationLauncher(duplicate, {
-      dialect: parsed.dialect,
-      profile: client.registrationProfile,
-    });
-    const identity = launcher.ok
-      ? inspectClientRegistrationCommand(
-          [launcher.value.command, ...launcher.value.args],
-          currentCommandPath,
-          clientRegistrationCommandLookup(
-            duplicate,
-            client,
-            environment,
-            parsed.environmentKey,
-          ),
-        ).identity
-      : "unknown";
+    const identity = clientRegistrationOwnership(
+      duplicate,
+      client,
+      currentCommandPath,
+      { document: parsed, environment },
+    );
     if (identity === "foreign")
       return { count: duplicates.length, nonOwned: "foreign" };
     if (identity === "unknown") nonOwned ??= "unknown";
