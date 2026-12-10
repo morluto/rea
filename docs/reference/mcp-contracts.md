@@ -224,7 +224,7 @@ The tool partitions inventories by exact root content digest
 (`root-sha256` is the only family tier) and indexes byte-identified content as
 shared, partially shared, unique or unresolved. A member whose inventory is
 incomplete, carries integrity contradictions, or declares a different
-`coverage.scope` than the strict majority is reported in `unknown_members`
+`coverage.scope` than the strict majority is reported in `unplaced_members`
 with its reason, never as different from the others. A re-packed container
 with identical members has no family and appears only in the member index.
 A member whose root digest no other member shares is counted in
@@ -235,7 +235,9 @@ A member whose root digest no other member shares is counted in
 establish absence. Observed singleton groups then appear in
 `unresolved_members`, counted by `summary.unresolved_member_groups`.
 
-`offset`/`limit` page family rows only. The member index is never paged away.
+`offset`/`limit` page actual byte-identity families only. Unplaced observations
+remain in `unplaced_members` on every page and do not inflate family counts.
+The member index is never paged away.
 `shared_member_minimum` defaults to every member;
 `coverage.shared_member_minimum` reports the effective value.
 Processing budgets are adjustable per call: `max_members` defaults to 64,

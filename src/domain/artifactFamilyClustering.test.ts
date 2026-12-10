@@ -319,12 +319,8 @@ describe("clusterArtifactFamilies", () => {
       member("gamma", { rootSha: sha("a") }),
     ]);
 
-    const unplaced = result.families.find(
-      ({ family_id }) => family_id === "unplaced",
-    );
-    expect(
-      unplaced?.unknown_members.map(({ label, reason }) => [label, reason]),
-    ).toEqual([
+    const unplaced = result.unplaced_members;
+    expect(unplaced.map(({ label, reason }) => [label, reason])).toEqual([
       ["alpha", "incomplete-inventory"],
       ["beta", "incomplete-inventory"],
     ]);
@@ -373,12 +369,10 @@ describe("clusterArtifactFamilies", () => {
       member("beta", { rootSha: sha("a"), coverageStatus: "unknown" }),
     ]);
 
-    const unplaced = result.families.find(
-      ({ family_id }) => family_id === "unplaced",
-    );
-    expect(
-      unplaced?.unknown_members.map(({ label, reason }) => [label, reason]),
-    ).toEqual([["beta", "incomplete-inventory"]]);
+    const unplaced = result.unplaced_members;
+    expect(unplaced.map(({ label, reason }) => [label, reason])).toEqual([
+      ["beta", "incomplete-inventory"],
+    ]);
     expect(result.families.flatMap(({ members }) => members)).toHaveLength(0);
     expect(result.status).toBe("partial");
     expect(result.summary.members_with_unknown_inventory).toBe(1);
@@ -536,11 +530,10 @@ describe("clusterArtifactFamilies member index and root identity", () => {
     const reversed = cluster([...members].reverse());
 
     expect(JSON.stringify(forward)).toBe(JSON.stringify(reversed));
-    expect(
-      forward.families
-        .flatMap(({ unknown_members }) => unknown_members)
-        .map(({ label }) => label),
-    ).toEqual(["dup", "dup"]);
+    expect(forward.unplaced_members.map(({ label }) => label)).toEqual([
+      "dup",
+      "dup",
+    ]);
   });
 
   it("reports member admission and permits a larger selected budget", () => {
@@ -583,12 +576,8 @@ describe("clusterArtifactFamilies coverage and paging", () => {
     expect(result.coverage.member_scope).toBeNull();
     expect(result.status).toBe("unknown");
     expect(result.families.flatMap(({ members }) => members)).toHaveLength(0);
-    const unplaced = result.families.find(
-      ({ family_id }) => family_id === "unplaced",
-    );
-    expect(
-      unplaced?.unknown_members.map(({ label, reason }) => [label, reason]),
-    ).toEqual([
+    const unplaced = result.unplaced_members;
+    expect(unplaced.map(({ label, reason }) => [label, reason])).toEqual([
       ["alpha", "incomparable-coverage-scope"],
       ["beta", "incomparable-coverage-scope"],
     ]);
@@ -648,10 +637,8 @@ describe("clusterArtifactFamilies coverage and paging", () => {
       "alpha",
       "beta",
     ]);
-    const unplaced = result.families.find(
-      ({ family_id }) => family_id === "unplaced",
-    );
-    expect(unplaced?.unknown_members[0]?.label).toBe("gamma");
+    const unplaced = result.unplaced_members;
+    expect(unplaced[0]?.label).toBe("gamma");
     expect(result.status).toBe("partial");
     // Scope and completeness are separate facts: gamma declares a complete
     // inventory and still sits outside the scope this call clustered over.
@@ -678,12 +665,8 @@ describe("clusterArtifactFamilies coverage and paging", () => {
     expect(result.summary.members_outside_member_scope).toBe(0);
     expect(result.summary.members_with_unknown_inventory).toBe(1);
     expect(result.summary.members_with_complete_inventory).toBe(2);
-    const unplaced = result.families.find(
-      ({ family_id }) => family_id === "unplaced",
-    );
-    expect(unplaced?.unknown_members[0]?.coverage_scope).toBe(
-      "container-entries",
-    );
+    const unplaced = result.unplaced_members;
+    expect(unplaced[0]?.coverage_scope).toBe("container-entries");
   });
 
   it("pages families while the counts and the member index stay complete", () => {
@@ -779,4 +762,31 @@ it("does not infer a graph-derived root from an omitted partial-page node", () =
   expect(
     result.limitations.some((item) => item.includes("root digest derived")),
   ).toBe(false);
+});
+
+it("counts only real families and retains unplaced members outside family pages", () => {
+  const incomplete = member("unplaced", {
+    rootSha: sha("b"),
+    coverageStatus: "unknown",
+  });
+  const none = cluster([
+    member("singleton", { rootSha: sha("a") }),
+    incomplete,
+  ]);
+  expect(none.summary.families).toBe(0);
+  expect(none.summary.families_returned).toBe(0);
+  expect(none.families).toEqual([]);
+  expect(none.unplaced_members.map((row) => row.label)).toEqual(["unplaced"]);
+  const paged = cluster(
+    [
+      member("alpha", { rootSha: sha("a") }),
+      member("beta", { rootSha: sha("a") }),
+      incomplete,
+    ],
+    { offset: 1, limit: 1 },
+  );
+  expect(paged.summary.families).toBe(1);
+  expect(paged.summary.families_returned).toBe(0);
+  expect(paged.families).toEqual([]);
+  expect(paged.unplaced_members).toEqual(none.unplaced_members);
 });

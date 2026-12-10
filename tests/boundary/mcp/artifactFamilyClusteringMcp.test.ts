@@ -7,6 +7,7 @@ import { ARTIFACT_COMPARISON_EXAMPLE } from "../../../src/contracts/artifactComp
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { agentBudgetDeliverySchema } from "../../../src/domain/agentResultBudget.js";
 import { MINIMUM_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
+import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
 import { artifactFamilyClusteringResultSchema } from "../../../src/domain/artifactFamilyClustering.js";
 import { artifactFamilyClusteringSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/artifactFamilyClusteringSummarySchema.js";
 import {
@@ -301,4 +302,47 @@ it("reports each per-call processing limit and succeeds when the caller raises i
   );
   expect(report.summary.members_examined).toBe(3);
   expect(report.families[0]!.members).toHaveLength(3);
+});
+
+it("summarizes zero families without hiding unplaced inventory observations", async () => {
+  const { call } = await connectLocalToolsMcp();
+  const source = ARTIFACT_COMPARISON_EXAMPLE.right;
+  const graph = artifactInventoryResultSchema.parse(source.normalized_result);
+  const partial = createEvidence(
+    evidenceSubjectTarget(source.subject)!,
+    source.provider,
+    {
+      operation: "inventory_artifact",
+      parameters: {},
+      result: { ...graph, coverage: { ...graph.coverage, status: "unknown" } },
+      confidence: "observed",
+      authority: "shipped-artifact",
+    },
+  );
+  const summaryEvidence = structuredEvidence(
+    await call("cluster_artifacts", {
+      members: [
+        { label: "complete", evidence: ARTIFACT_COMPARISON_EXAMPLE.left },
+        { label: "partial", evidence: partial },
+      ],
+      detail: "summary",
+    }),
+  );
+  const summary = artifactFamilyClusteringSummaryViewResultSchema.parse(
+    summaryEvidence.normalized_result,
+  );
+  expect(summary.summary.counts.families).toBe(0);
+  expect(summary.summary.counts.families_returned).toBe(0);
+  expect(summary.summary.counts.unique_members).toBeNull();
+  expect(summary.summary.source_coverage.members_with_unknown_inventory).toBe(
+    1,
+  );
+  const parent = await retainedRecord(call, summary.parent_evidence_id);
+  const complete = artifactFamilyClusteringResultSchema.parse(
+    parent.normalized_result,
+  );
+  expect(complete.families).toEqual([]);
+  expect(
+    complete.unplaced_members.map((member) => [member.label, member.reason]),
+  ).toEqual([["partial", "incomplete-inventory"]]);
 });

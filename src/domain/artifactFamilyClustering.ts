@@ -51,10 +51,9 @@ const unknownMemberRowSchema = memberRowSchema.extend({
 
 const familySchema = z.strictObject({
   family_id: z.string(),
-  tier: familyTierSchema.nullable(),
+  tier: familyTierSchema,
   basis: z.string(),
   members: z.array(memberRowSchema),
-  unknown_members: z.array(unknownMemberRowSchema),
 });
 
 /** Deterministic Evidence-backed partition of two or more artifact inventories. */
@@ -75,6 +74,7 @@ export const artifactFamilyClusteringResultSchema = z.strictObject({
     members_without_byte_root_digest: z.number().int().nonnegative(),
   }),
   families: z.array(familySchema),
+  unplaced_members: z.array(unknownMemberRowSchema),
   shared_members: z.array(memberIndexRowSchema),
   partially_shared_members: z.array(memberIndexRowSchema),
   unique_members: z.array(memberIndexRowSchema),
@@ -258,10 +258,13 @@ const comparableScope = (
   };
 };
 
-/** Build the family rows and the single unplaced row set. */
+const compareMemberRows = (left: MemberRow, right: MemberRow): number =>
+  compareUnicodeCodePoints(left.label, right.label) ||
+  compareUnicodeCodePoints(left.evidence_id, right.evidence_id);
+
+/** Build only byte-identity families; unplaced observations are not families. */
 const buildFamilies = (
   complete: readonly MemberInventory[],
-  unplaced: readonly (MemberRow & { readonly reason: UnknownReason })[],
 ): ArtifactFamilyClusteringResult["families"] => {
   const families: ArtifactFamilyClusteringResult["families"] = [
     ...complete
@@ -285,26 +288,8 @@ const buildFamilies = (
       members: complete
         .filter((entry) => entry.inventory.manifest.root_sha256 === digest)
         .map(memberRow)
-        .sort(
-          (left, right) =>
-            compareUnicodeCodePoints(left.label, right.label) ||
-            compareUnicodeCodePoints(left.evidence_id, right.evidence_id),
-        ),
-      unknown_members: [] as z.infer<typeof unknownMemberRowSchema>[],
+        .sort(compareMemberRows),
     }));
-  if (unplaced.length > 0)
-    families.push({
-      family_id: "unplaced",
-      tier: null,
-      basis:
-        "Members with no comparable placement; each row carries its own reason and no family claim.",
-      members: [],
-      unknown_members: [...unplaced].sort(
-        (left, right) =>
-          compareUnicodeCodePoints(left.label, right.label) ||
-          compareUnicodeCodePoints(left.evidence_id, right.evidence_id),
-      ),
-    });
   return families;
 };
 
@@ -392,7 +377,8 @@ export const clusterArtifactFamilies = (
       (entry): entry is MemberInventory & { readonly reason: UnknownReason } =>
         entry.reason !== null,
     )
-    .map((entry) => ({ ...memberRow(entry), reason: entry.reason }));
+    .map((entry) => ({ ...memberRow(entry), reason: entry.reason }))
+    .sort(compareMemberRows);
   // Only a producer digest of the root's own bytes can support a byte-identity
   // claim; the rest stay indexed and counted instead of being called identical.
   const familyEligible = complete.filter(hasByteRootDigest);
@@ -400,7 +386,7 @@ export const clusterArtifactFamilies = (
     (entry) =>
       declaresCompleteInventory(entry.inventory) && !hasByteRootDigest(entry),
   ).length;
-  const families = buildFamilies(familyEligible, unplaced);
+  const families = buildFamilies(familyEligible);
 
   const index = buildMemberIndex({
     observed: clustered.filter(
@@ -462,6 +448,7 @@ export const clusterArtifactFamilies = (
       members_without_byte_root_digest: withoutByteRootDigest,
     },
     families: page,
+    unplaced_members: unplaced,
     shared_members: index.shared,
     partially_shared_members: index.partiallyShared,
     unique_members: index.unique,
