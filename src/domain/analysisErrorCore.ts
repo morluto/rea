@@ -161,6 +161,22 @@ export class AnalysisResourceConstraintError extends AnalysisError {
   }
 }
 
+/** Refuse admission using the measured limits available to the operation. */
+export const measuredResourceConstraint = (
+  operation: string,
+  resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  options?: AnalysisErrorOptions & ResourceConstraintRecovery,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    resource,
+    reason,
+    reportedLimits,
+    options,
+  );
+
 /** Refuse a measured heap shortfall while retaining the producer's byte counts and recovery. */
 export const measuredHeapConstraint = (
   operation: string,
@@ -168,16 +184,10 @@ export const measuredHeapConstraint = (
   reportedLimits: Readonly<Record<string, JsonValue>>,
   remediationAction: string,
 ): AnalysisResourceConstraintError =>
-  new AnalysisResourceConstraintError(
-    operation,
-    "memory",
-    reason,
-    reportedLimits,
-    {
-      measuredExhaustion: true,
-      remediationAction,
-    },
-  );
+  measuredResourceConstraint(operation, "memory", reason, reportedLimits, {
+    measuredExhaustion: true,
+    remediationAction,
+  });
 
 const resourceConstraintRecoveryFrom = (
   options: ResourceConstraintRecovery | undefined,
