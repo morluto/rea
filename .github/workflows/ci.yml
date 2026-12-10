@@ -1258,7 +1258,7 @@ jobs:
         if: matrix.suite == 'package'
         run: >-
           node scripts/run-exact-tests.mjs run --project process-global
-          tests/process-global/portableCommand.test.ts -t "relays full-duplex"
+          tests/process-global/portableCommand.test.ts -t "relays full-duplex|keeps .*caller stdin|keeps SDK probe descendants owned"
       # Use the runtime prepared above. npm pack still runs prepack.
       - name: Verify real Node Inspector discovery and observation
         timeout-minutes: 10

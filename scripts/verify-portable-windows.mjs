@@ -3,9 +3,8 @@
 import assert from "node:assert/strict";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parse as parseToml } from "smol-toml";
 import {
   readPortableManifest,
@@ -148,45 +147,31 @@ try {
     );
   const launcher = (args) => powershell(directory, args);
 
-  const withMcpClient = async (invocation, verify) => {
-    const client = new Client({
-      name: "rea-portable-verifier",
-      version: "1.0.0",
-    });
-    const errors = [];
-    let closed = false;
-    client.onerror = (cause) => {
-      if (errors.length < 4) errors.push(String(cause).slice(0, 2048));
-    };
-    client.onclose = () => {
-      closed = true;
-    };
-    const transport = new StdioClientTransport({
-      ...invocation,
-      env: environment,
-      // Drain diagnostics exactly as real clients do; protocol uses stdout.
-      stderr: "inherit",
-    });
-    try {
-      await client.connect(transport);
-      await verify(client);
-    } catch (cause) {
-      console.error(
-        JSON.stringify({
-          portable_mcp: {
-            command: invocation.command,
-            mode: invocation.args.at(-1),
-            pid: transport.pid,
-            closed,
-            errors,
+  const runMcpProbe = async (invocation, mode) =>
+    JSON.parse(
+      (
+        await execute(
+          commands,
+          process.execPath,
+          [
+            fileURLToPath(
+              new URL("./lib/portable-mcp-probe.mjs", import.meta.url),
+            ),
+            mode,
+            JSON.stringify({
+              ...invocation,
+              ...(mode === "analysis" ? { input_path: sample } : {}),
+            }),
+          ],
+          {
+            cwd: process.cwd(),
+            env: environment,
+            timeout: 120_000,
+            maxBuffer: 8 * 1024 * 1024,
           },
-        }),
-      );
-      throw cause;
-    } finally {
-      await client.close();
-    }
-  };
+        )
+      ).stdout,
+    );
   // Use the shipped launcher unchanged with a controlled child to prove argv,
   // cleared npm context and exit-code forwarding independently of REA.
   const createLauncherProbe = async (name, source) => {
@@ -236,7 +221,7 @@ try {
       });
     `,
   );
-  await withMcpClient(
+  const pipeFacts = await runMcpProbe(
     {
       command: powershellExecutable,
       args: [
@@ -249,20 +234,15 @@ try {
         "mcp",
       ],
     },
-    async (client) => {
-      const result = await client.callTool({
-        name: "pipe_probe",
-        arguments: {},
-      });
-      assert.deepEqual(result.structuredContent, {
-        argv: ["mcp"],
-        stdinIsTTY: false,
-        stdoutIsTTY: false,
-        npmContext: false,
-        preload: true,
-      });
-    },
+    "pipe",
   );
+  assert.deepEqual(pipeFacts, {
+    argv: ["mcp"],
+    stdinIsTTY: false,
+    stdoutIsTTY: false,
+    npmContext: false,
+    preload: true,
+  });
 
   const capture = await createLauncherProbe(
     "argv %REA_PORTABLE_PROBE% & !NAME! 中文",
@@ -573,38 +553,22 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
     })),
   ]) {
     reportStage(`MCP ${invocation.command} ${invocation.args.at(-1)}`);
-    await withMcpClient(invocation, async (client) => {
-      const tools = await client.listTools();
-      assert.ok(
-        tools.tools.some(
-          ({ name }) => name === "analyze_javascript_application",
-        ),
-      );
-      const result = await client.callTool({
-        name: "analyze_javascript_application",
-        arguments: { input_path: sample },
-      });
-      assert.notEqual(result.isError, true, JSON.stringify(result));
-      const payload =
-        result.structuredContent ??
-        JSON.parse(result.content.find(({ type }) => type === "text").text);
-      assert.ok(payload.summary);
-      assert.equal(payload.summary.operation, "inspect_analysis_view");
-      assert.equal(payload.delivery?.kind, "agent-budget-summary");
-      // The MCP child is spawned by a different path, so prove the seed
-      // reached it too; without this the summary shape would still pass on
-      // the default budget and hide a regression.
-      assert.equal(payload.delivery?.budget_bytes, pinnedDeliveryBudgetBytes);
-      assert.equal(
-        payload.summary.normalized_result.parent_operation,
-        "analyze_javascript_application",
-      );
-      assert.deepEqual(
-        payload.summary.normalized_result,
-        cli.summary.normalized_result,
-      );
-      await client.ping();
-    });
+    const payload = await runMcpProbe(invocation, "analysis");
+    assert.ok(payload.summary);
+    assert.equal(payload.summary.operation, "inspect_analysis_view");
+    assert.equal(payload.delivery?.kind, "agent-budget-summary");
+    // The MCP child is spawned by a different path, so prove the seed
+    // reached it too; without this the summary shape would still pass on
+    // the default budget and hide a regression.
+    assert.equal(payload.delivery?.budget_bytes, pinnedDeliveryBudgetBytes);
+    assert.equal(
+      payload.summary.normalized_result.parent_operation,
+      "analyze_javascript_application",
+    );
+    assert.deepEqual(
+      payload.summary.normalized_result,
+      cli.summary.normalized_result,
+    );
   }
   assert.equal(await readFile(join(sample, "app.js"), "utf8"), source);
   reportStage("offline uninstall and cleanup");

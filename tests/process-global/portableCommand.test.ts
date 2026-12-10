@@ -307,3 +307,202 @@ it.skipIf(process.platform !== "win32").each([
     }
   },
 );
+
+it.skipIf(process.platform !== "win32").each([
+  ["powershell.exe", "mcp"],
+  ["powershell.exe", "-"],
+  ["pwsh.exe", "mcp"],
+  ["pwsh.exe", "-"],
+] as const)(
+  "%s keeps caller stdin after raw %s returns",
+  async (shell, mode) => {
+    const root = await createTestTempDirectory("rea-portable-caller-");
+    await prepareLauncherProbe(root, "process.exitCode = 17;\n");
+    const script = join(root, "rea.ps1").replaceAll("'", "''");
+    const child = createWindowsOwnedCommand({
+      WindowsOwnedProcess: await loadWindowsOwnedProcessClass(),
+      command:
+        shell === "powershell.exe"
+          ? join(
+              process.env.SystemRoot!,
+              "System32/WindowsPowerShell/v1.0/powershell.exe",
+            )
+          : shell,
+      arguments: [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        `& '${script}' '${mode}'; [Console]::Out.WriteLine('launcher-returned'); $line = [Console]::ReadLine(); [Console]::Out.WriteLine('caller:' + $line); exit 0`,
+      ],
+      cwd: root,
+      environment: process.env,
+      stdin: "pipe",
+    });
+    const lifecycle = superviseWindowsOwnedProcess(child);
+    const output: Buffer[] = [];
+    const errors: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => {
+      output.push(Buffer.from(chunk));
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      errors.push(Buffer.from(chunk));
+    });
+    const stdout = () => Buffer.concat(output).toString("utf8");
+    const diagnostic = () =>
+      Buffer.concat(errors).subarray(0, 8192).toString("utf8");
+    try {
+      await waitFor(() =>
+        expect(stdout(), diagnostic()).toContain("launcher-returned"),
+      );
+      if (child.stdin === null) throw new Error("Missing caller stdin");
+      await new Promise<void>((resolve, reject) => {
+        child.stdin!.write("read-after-return\n", (cause) =>
+          cause ? reject(cause) : resolve(),
+        );
+      });
+      await waitFor(() =>
+        expect(stdout(), diagnostic()).toContain("caller:read-after-return"),
+      );
+      child.stdin.end();
+      await expect(lifecycle.finished).resolves.toMatchObject({ code: 0 });
+    } finally {
+      lifecycle.requestCleanup();
+      await lifecycle.finished.catch(() => undefined);
+    }
+  },
+);
+
+it.skipIf(process.platform !== "win32").each(["powershell.exe", "pwsh.exe"])(
+  "%s keeps console caller stdin after raw return",
+  async (shell) => {
+    const root = await createTestTempDirectory("rea-portable-console-");
+    await prepareLauncherProbe(root, "process.exitCode = 17;\n");
+    const launcher = join(root, "rea.ps1").replaceAll("'", "''");
+    const caller = `& '${launcher}' '-'; [Console]::Out.WriteLine('launcher-returned'); $line = [Console]::ReadLine(); [Console]::Out.WriteLine('caller:' + $line); exit 0`;
+    const probe = `
+      import { spawn } from "@lydell/node-pty";
+      const terminal = spawn(process.argv[1], [
+        "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        "-Command", process.argv[2],
+      ], { name: "xterm-256color", cols: 120, rows: 30,
+        cwd: process.cwd(), env: process.env });
+      let output = "", sent = false, exited = false;
+      try {
+        await new Promise((resolve, reject) => {
+          terminal.onData((chunk) => {
+            process.stdout.write(chunk);
+            output += chunk;
+            if (!sent && output.includes("launcher-returned")) {
+              sent = true;
+              terminal.write("console-after\\r");
+            }
+          });
+          terminal.onExit(({ exitCode }) => {
+            exited = true;
+            setImmediate(() => {
+              if (exitCode === 0 && output.includes("caller:console-after")) resolve();
+              else reject(new Error("Console caller did not retain stdin: " + output));
+            });
+          });
+        });
+      } finally {
+        if (!exited) terminal.kill();
+      }
+    `;
+    const commands = await createVerifierCommands();
+    try {
+      const result = await executePortableCommand(
+        commands,
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          probe,
+          shell === "powershell.exe"
+            ? join(
+                process.env.SystemRoot!,
+                "System32/WindowsPowerShell/v1.0/powershell.exe",
+              )
+            : shell,
+          caller,
+        ],
+        {
+          cwd: process.cwd(),
+          env: process.env,
+          timeout: 30_000,
+          maxBuffer: 64 * 1024,
+        },
+      );
+      expect(result.stdout).toContain("caller:console-after");
+    } finally {
+      await commands.close();
+    }
+  },
+);
+
+it("keeps SDK probe descendants owned when verification fails", async () => {
+  const root = await createTestTempDirectory("rea-portable-sdk-owner-");
+  const activity = join(root, "descendant-activity");
+  const server = join(root, "server.mjs");
+  const worker = `setInterval(() => require("node:fs").appendFileSync(${JSON.stringify(activity)}, "active\\n"), 20);`;
+  await writeFile(
+    server,
+    `
+      import { spawn } from "node:child_process";
+      import { existsSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      import { setTimeout as delay } from "node:timers/promises";
+      spawn(process.execPath, ["-e", ${JSON.stringify(worker)}], { stdio: "ignore", windowsHide: true });
+      const input = createInterface({ input: process.stdin });
+      input.on("line", async (line) => {
+        const request = JSON.parse(line);
+        if (request.id === undefined) return;
+        let result = {};
+        if (request.method === "initialize") result = {
+          protocolVersion: request.params.protocolVersion,
+          capabilities: { tools: {} }, serverInfo: { name: "ownership-fixture", version: "1" },
+        };
+        if (request.method === "tools/list") result = {
+          tools: [{ name: "pipe_probe", inputSchema: { type: "object" } }],
+        };
+        if (request.method === "tools/call") {
+          while (!existsSync(${JSON.stringify(activity)})) await delay(10);
+          result = { isError: true, content: [{ type: "text", text: "controlled SDK probe failure" }] };
+        }
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\\n");
+      });
+    `,
+    "utf8",
+  );
+  const commands = await createVerifierCommands();
+  try {
+    await expect(
+      executePortableCommand(
+        commands,
+        process.execPath,
+        [
+          join(process.cwd(), "scripts/lib/portable-mcp-probe.mjs"),
+          "pipe",
+          JSON.stringify({ command: process.execPath, args: [server] }),
+        ],
+        {
+          cwd: process.cwd(),
+          env: process.env,
+          timeout: 10_000,
+          maxBuffer: 64 * 1024,
+        },
+      ),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("controlled SDK probe failure"),
+    });
+    const settled = await readFile(activity, "utf8");
+    expect(settled.length).toBeGreaterThan(0);
+    await delay(200);
+    expect(await readFile(activity, "utf8")).toBe(settled);
+  } finally {
+    await commands.close();
+  }
+});

@@ -24,69 +24,27 @@ if ($reaReadsStdin -and -not $reaMcp) {
   $reaObjectPipeline = $reaHasPipelineItem -or ($MyInvocation.PipelinePosition -gt 1)
 }
 if ($reaMcp -or ($reaReadsStdin -and -not $reaObjectPipeline)) {
-  if ($null -eq ('ReaPortableStreamRelay' -as [type])) {
-    Add-Type -TypeDefinition @'
-using System;
-using System.Diagnostics;
-using System.IO;
-using System.Text;
-using System.Threading.Tasks;
-
-public static class ReaPortableStreamRelay {
-  private static Process StartWithRawInput(ProcessStartInfo start) {
-    var encoding = Console.InputEncoding;
-    if (encoding.GetPreamble().Length == 0) return Process.Start(start);
-    // Framework's redirected StreamWriter flushes its BOM during Start,
-    // before the relay can write any caller bytes through BaseStream.
-    try {
-      Console.InputEncoding = new UTF8Encoding(false);
-      return Process.Start(start);
-    } finally {
-      Console.InputEncoding = encoding;
-    }
-  }
-
-  private static async Task CopyInput(Stream source, Stream destination) {
-    try {
-      var buffer = new byte[81920];
-      int count;
-      while ((count = await source.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false)) != 0) {
-        await destination.WriteAsync(buffer, 0, count).ConfigureAwait(false);
-        // Small pipe writes must reach the child before the caller sends more input.
-        await destination.FlushAsync().ConfigureAwait(false);
-      }
-    } finally {
-      destination.Close();
-    }
-  }
-
-  public static int Run(ProcessStartInfo start) {
-    using (var child = StartWithRawInput(start)) {
-      var output = child.StandardOutput.BaseStream.CopyToAsync(Console.OpenStandardOutput());
-      var error = child.StandardError.BaseStream.CopyToAsync(Console.OpenStandardError());
-      var input = CopyInput(Console.OpenStandardInput(), child.StandardInput.BaseStream);
-      // The child may exit while its caller keeps stdin open. Observe a later
-      // broken pipe without waiting for input EOF or closing borrowed streams.
-      input.ContinueWith(completed => { GC.KeepAlive(completed.Exception); },
-        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
-      child.WaitForExit();
-      Task.WaitAll(output, error);
-      return child.ExitCode;
-    }
-  }
-}
-'@
-  }
   $reaStart = [System.Diagnostics.ProcessStartInfo]::new()
   $reaStart.FileName = $reaNode
   $reaStart.UseShellExecute = $false
-  $reaStart.CreateNoWindow = $true
-  $reaStart.RedirectStandardInput = $true
-  $reaStart.RedirectStandardOutput = $true
+  $reaStart.CreateNoWindow = [Console]::IsInputRedirected -and [Console]::IsOutputRedirected
+  # One redirected handle makes Framework explicitly inherit stdin/stdout.
+  # The child owns its input reads; none remain in this PowerShell session.
+  $reaStart.RedirectStandardInput = $false
+  $reaStart.RedirectStandardOutput = $false
   $reaStart.RedirectStandardError = $true
   $reaStart.WorkingDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.Path
   $reaStart.Arguments = $reaQuotedArguments -join ' '
-  exit ([ReaPortableStreamRelay]::Run($reaStart))
+  $reaChild = [System.Diagnostics.Process]::Start($reaStart)
+  try {
+    $reaErrorCopy = $reaChild.StandardError.BaseStream.CopyToAsync([Console]::OpenStandardError())
+    $reaChild.WaitForExit()
+    $reaErrorCopy.GetAwaiter().GetResult()
+    $reaExitCode = $reaChild.ExitCode
+  } finally {
+    $reaChild.Dispose()
+  }
+  exit $reaExitCode
 }
 $reaPassing = $ExecutionContext.SessionState.PSVariable.Get('PSNativeCommandArgumentPassing')
 if ($null -eq $reaPassing -or $reaPassing.Value -eq 'Legacy') {
