@@ -337,14 +337,6 @@ const buildThumbRawBinarySuggestion = (
   byteOrder: FirmwareByteOrder,
   topBaseCandidate?: CortexMLoadBaseCandidate,
 ): RawBinarySuggestion => {
-  if (byteOrder === "big") {
-    return {
-      admitted_today: false,
-      open_binary_arguments: null,
-      rizin_decoder_hint: { asm_arch: "arm", asm_bits: 16 },
-      note: "Big-endian ARM is not admitted by raw-binary.",
-    };
-  }
   if (byteOrder === "little" && topBaseCandidate !== undefined) {
     const base = topBaseCandidate.base_address;
     const vtor = topBaseCandidate.vector_table_address;
@@ -366,7 +358,10 @@ const buildThumbRawBinarySuggestion = (
     admitted_today: false,
     open_binary_arguments: null,
     rizin_decoder_hint: { asm_arch: "arm", asm_bits: 16 },
-    note: "Thumb opcodes alone do not establish an ARM M-profile, base_address, or vector table; open_binary admits Thumb raw-binary images only when the caller supplies an M-profile architecture_variant, base_address, and an even entry_point (or a verified vector table).",
+    note:
+      byteOrder === "big"
+        ? "Big-endian ARM is not admitted by raw-binary."
+        : "Thumb opcodes alone do not establish an ARM M-profile, base_address, or vector table; open_binary admits Thumb raw-binary images only when the caller supplies an M-profile architecture_variant, base_address, and an even entry_point (or a verified vector table).",
   };
 };
 

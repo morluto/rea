@@ -1,3 +1,4 @@
+import { artifactFamilyClusteringSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactFamilyClusteringSummarySchema.js";
 import { coverageStatusSchema } from "../domain/coverage.js";
 import { discardedCheckpointEditsSchema } from "../domain/engineCloseReport.js";
 import { procedureReferencesSchema } from "../domain/native/procedureReferences.js";
@@ -45,6 +46,7 @@ import {
 } from "../domain/investigationLifecycle.js";
 import { jsonRecordSchema } from "../domain/jsonRecord.js";
 import { byteSearchResultSchema } from "../domain/native/bytePattern.js";
+import { instructionSearchResultSchema } from "../domain/native/nativeInstructionSearch.js";
 import {
   evidenceBundleSummarySchema,
   evidenceLinkInspectionSchema,
@@ -97,6 +99,7 @@ import { managedNativeVerificationResultSchema } from "../domain/managed/managed
 import { managedReconstructionImportResultSchema } from "../domain/managed/managedReconstruction.js";
 import { managedApplicationGraphResultSchema } from "../domain/managed/managedApplicationGraph.js";
 import { artifactComparisonResultSchema } from "../domain/artifactComparison.js";
+import { artifactFamilyClusteringResultSchema } from "../domain/artifactFamilyClustering.js";
 import { functionComparisonResultSchema } from "../domain/functionComparisonSchemas.js";
 import { bundleComparisonResultSchema } from "../domain/bundleComparison.js";
 import { changedBehaviorResultSchema } from "../domain/changedBehavior.js";
@@ -163,6 +166,7 @@ const inventoryOutput = <
 /** Exact structured-content schemas shared by direct analysis providers. */
 export const officialOutputSchemas = {
   search_bytes: evidenceResultOf(byteSearchResultSchema),
+  search_instructions: evidenceResultOf(instructionSearchResultSchema),
   annotate_native_function: evidenceResultOf(nativeFunctionAnnotationsSchema),
   inspect_native_load_image: analysisDetailOutputSchemaOf(
     nativeLoadImageSchema,
@@ -578,6 +582,10 @@ export const sessionOutputSchemas = {
   ),
   compare_process_captures: evidenceResultOf(processCaptureComparisonSchema),
   compare_artifacts: evidenceResultOf(artifactComparisonResultSchema),
+  cluster_artifacts: analysisDetailOutputSchemaOf(
+    artifactFamilyClusteringResultSchema,
+    artifactFamilyClusteringSummaryViewResultSchema,
+  ),
   compare_functions: evidenceResultOf(functionComparisonResultSchema),
   match_native_functions: analysisDetailOutputSchemaOf(
     nativeFunctionMatchingSchema,

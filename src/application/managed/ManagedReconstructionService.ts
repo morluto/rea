@@ -4,8 +4,6 @@ import {
   executeManagedReconstructionImport,
   managedReconstructionImportRequestSchema,
   resolveManagedReconstructionImport,
-  type ManagedReconstructionImportRequest,
-  type ManagedReconstructionImportResult,
 } from "../../domain/managed/managedReconstruction.js";
 import { ok, type Result } from "../../domain/result.js";
 import { MANAGED_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
@@ -33,20 +31,46 @@ export const importManagedReconstructionExecution = (
     rawInput,
     managedReconstructionImportRequestSchema,
     lookup,
-    options,
+    {
+      ...options,
+      // A detail-summary receipt is inspect_analysis_view Evidence; its
+      // parent_evidence_id is the inspect_managed_members record to lock.
+      completeProducers: ["inspect_managed_members"],
+    },
   );
   if (!request.ok) return request;
   const resolved = resolveManagedReconstructionImport(request.value.input);
   if (!resolved.ok) return resolved;
   const result = executeManagedReconstructionImport(resolved.value);
-  return ok({
-    evidence: createManagedReconstructionEvidence(
-      resolved.value.request,
-      result,
-    ),
-    sources: [resolved.value.staticEvidence],
-    unknown: undefined,
-  });
+  const { request: authenticatedRequest, staticEvidence } = resolved.value;
+  const {
+    artifact_path: artifactPath,
+    artifact_sha256: artifactSha256,
+    evidence_id: evidenceId,
+  } = result.static_observation;
+  const evidence = createEvidence(
+    { path: artifactPath, sha256: artifactSha256, format: "pe" },
+    MANAGED_WORKFLOW_PROVIDER,
+    {
+      predicateType: "rea.managed-reconstruction-import",
+      operation: OPERATION,
+      parameters: {
+        static_members_evidence_id: evidenceId,
+        decompiler: result.decompiler,
+        method_locks: authenticatedRequest.methods.map(
+          ({ token, signature_sha256, normalized_il_sha256 }) => ({
+            token,
+            signature_sha256,
+            normalized_il_sha256,
+          }),
+        ),
+        notes: authenticatedRequest.notes,
+      },
+      ...inferredWorkflowObservation(result),
+      locations: [{ kind: "artifact-path", path: artifactPath }],
+    },
+  );
+  return ok({ evidence, sources: [staticEvidence], unknown: undefined });
 };
 
 /** Validate the raw request envelope, then authenticate and import its source. */
@@ -62,39 +86,3 @@ export const importManagedReconstructionEvidence = (
   );
   return imported.ok ? ok(imported.value.evidence) : imported;
 };
-
-const createManagedReconstructionEvidence = (
-  input: ManagedReconstructionImportRequest,
-  result: ManagedReconstructionImportResult,
-): Evidence =>
-  createEvidence(
-    {
-      path: result.static_observation.artifact_path,
-      sha256: result.static_observation.artifact_sha256,
-      format: "pe",
-    },
-    MANAGED_WORKFLOW_PROVIDER,
-    {
-      predicateType: "rea.managed-reconstruction-import",
-      operation: OPERATION,
-      parameters: {
-        static_members_evidence_id: result.static_observation.evidence_id,
-        decompiler: result.decompiler,
-        method_locks: input.methods.map(
-          ({ token, signature_sha256, normalized_il_sha256 }) => ({
-            token,
-            signature_sha256,
-            normalized_il_sha256,
-          }),
-        ),
-        notes: input.notes,
-      },
-      ...inferredWorkflowObservation(result),
-      locations: [
-        {
-          kind: "artifact-path",
-          path: result.static_observation.artifact_path,
-        },
-      ],
-    },
-  );

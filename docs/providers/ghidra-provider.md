@@ -612,6 +612,46 @@ page. These blocks are never searched. Cancellation returns a typed error,
 discards the active Ghidra database, and does not return a successful partial page.
 Hopper byte search remains unavailable until its implementation is verified.
 
+## Instruction search
+
+`search_instructions`
+(`rea search-instructions PATH --scalar 0x5a827999 --provider ghidra`) finds
+analyzed instructions in Ghidra's Listing by mnemonic, operand text and decoded
+immediate value, without the decompiler. Supply at least one of `mnemonic`,
+`operand` and `scalar`; every supplied criterion must match one instruction.
+In `literal` mode (the default) `mnemonic` compares the whole mnemonic and
+`operand` finds text inside one operand's representation; `regex` mode uses
+Java Pattern and searches both. Matching ignores case unless `case_sensitive`
+is true.
+
+`scalar` accepts decimal or `0x` hexadecimal, optionally negated, within 64
+bits. It is compared with both the signed and unsigned reading of each decoded
+`Scalar` operand object, after the optional `scalar_mask`, so `-1` matches an
+all-ones immediate of any width and `0xffffffff` matches a 32-bit one. Only
+immediate (`Scalar`) operands match, including memory displacements such as
+the `-8` in `[rbp-8]`. Branch and call targets and RIP- or PC-relative
+addresses are address operands, not scalars, and never match. Each
+match reports the operand index and the immediate that matched. Constants built
+across instructions (`movz`/`movk`, `lui`/`addi`) or loaded from data are not
+reconstructed; use `search_bytes` for a known encoding.
+
+`procedure` limits the search to one function body; inclusive `start` and `end`
+select one address space, including an overlay. Without either, loaded,
+initialized, non-overlay memory is searched and other blocks are listed in
+`searched.skipped`. Bytes that auto-analysis did not disassemble are never
+searched, so an empty result does not establish absence.
+
+A page stops at `limit` matches (default 100, 1 to 1000) or after examining
+`ghidra.instruction_search_max_instructions` instructions (default 1000000,
+launch seed `REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS`). A page that
+reaches the budget returns its matches with `truncated: true`; `budget` names
+the setting and the value applied. Continue with `next_cursor`, or raise the
+setting with `update_analysis_settings` for the next page. The cursor is bound
+to the target, analysis profile, query, scope and document; a mismatch returns
+`invalid_request` on `cursor` without schema-repair recovery. Pages are not
+replayed from snapshots, because the budget changes their coverage. Other
+providers report the operation unavailable.
+
 MIPS16 shared-image admission requires examined dynamic REL declarations.
 RELR dynamic tags or nonempty `SHT_RELR` sections leave relocation coverage
 unavailable and the profile unsupported; REA does not infer an empty relocation

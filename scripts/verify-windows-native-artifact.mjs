@@ -25,16 +25,36 @@ const {
 const packageJson = JSON.parse(
   await readFile(new URL("package.json", root), "utf8"),
 );
+
+const BUILD_COMMAND = "npm run build:windows-native";
+
+/**
+ * Read one generated Win32 deliverable. A fresh clone has never run the build,
+ * so the absent file is the expected first failure and names the command that
+ * produces it instead of surfacing a bare ENOENT.
+ */
+const readBuildOutput = async (relativePath, encoding) => {
+  try {
+    return await readFile(new URL(relativePath, root), encoding);
+  } catch (cause) {
+    if (cause?.code !== "ENOENT") throw cause;
+    throw new Error(
+      `native/windows/build is incomplete: ${relativePath} is missing. Run \`${BUILD_COMMAND}\` first.`,
+      { cause },
+    );
+  }
+};
+
 const parsed = parseWindowsNativeManifest(
   JSON.parse(
-    await readFile(new URL("native/windows/build/manifest.json", root), "utf8"),
+    await readBuildOutput("native/windows/build/manifest.json", "utf8"),
   ),
   packageJson.version,
 );
 if (!parsed.ok) throw parsed.error;
 const manifest = parsed.value;
-const bytes = await readFile(
-  new URL(`native/windows/build/${WINDOWS_NATIVE_ARTIFACT.artifact}`, root),
+const bytes = await readBuildOutput(
+  `native/windows/build/${WINDOWS_NATIVE_ARTIFACT.artifact}`,
 );
 const valid = validateWindowsNativeArtifact(manifest, bytes);
 if (!valid.ok) throw valid.error;

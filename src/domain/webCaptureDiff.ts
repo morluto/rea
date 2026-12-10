@@ -133,7 +133,7 @@ const accessibilityDimension = (
   return compareDimension(
     accessibilityMap(before.accessibility, after.accessibility, textComparable),
     accessibilityMap(after.accessibility, before.accessibility, textComparable),
-    beforeAccess.complete && afterAccess.complete && rolesComplete,
+    textComparable && rolesComplete,
     reason,
   );
 };
@@ -457,13 +457,8 @@ const networkDimension = (
       "websocket_frames",
     ]),
   );
-  const webSocketInventoryComplete = [before, after].every(
-    (inspection) =>
-      networkInventoryComplete(inspection, [
-        "websocket_connections",
-        "websocket_frames",
-      ]) && webSocketOpcodesKnown(inspection),
-  );
+  const webSocketInventoryComplete =
+    webSocketFramesComplete && [before, after].every(webSocketOpcodesKnown);
   const requestIdentities = networkIdentityCoverage(before, after);
   const metadata = sharedNetworkMetadata(before, after);
   const selected = bodyShapesSelected(before) && bodyShapesSelected(after);
@@ -1460,7 +1455,6 @@ const accessibilityComparable = (
 ): {
   readonly text: boolean;
   readonly nodes: boolean;
-  readonly complete: boolean;
 } => {
   const text =
     inspection.accessibility.text_capture.status === "included" &&
@@ -1483,8 +1477,7 @@ const accessibilityComparable = (
       textOnlyPolicyFilter) &&
     inspection.accessibility.total_nodes ===
       inspection.accessibility.nodes.length;
-  const complete = text && nodes;
-  return { text, nodes, complete };
+  return { text, nodes };
 };
 
 const accessibilityMap = (

@@ -12,6 +12,7 @@ import { runSetup } from "./Setup.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 import { discoverSetupState } from "./SetupPlan.js";
+import type { DoctorReport } from "./Doctor.js";
 import type { SetupConfirmation } from "./SetupTypes.js";
 import type { MsixPackageView } from "./MsixPackageStorage.js";
 import {
@@ -357,6 +358,59 @@ describe("optional Hopper installation failures", () => {
 });
 
 describe("configured Linux Hopper selection", () => {
+  it.each([
+    {
+      label: "offers repair for a discovered broken launcher",
+      configured: false,
+      linkerOk: false,
+      repair: true,
+    },
+    {
+      label: "keeps an explicitly configured broken launcher",
+      configured: true,
+      linkerOk: false,
+      repair: false,
+    },
+    {
+      label: "keeps a healthy discovered launcher",
+      configured: false,
+      linkerOk: true,
+      repair: false,
+    },
+  ])("$label", async ({ configured, linkerOk, repair }) => {
+    const host = new FakeSetupHost("linux");
+    host.distribution = createSupportedUbuntu();
+    host.hopper = "/opt/hopper/bin/Hopper";
+    host.hopperLauncherConfigured = configured;
+    const initial = await host.initialSetupState();
+    expect(initial.providerConfigured).toBe(true);
+    // A linker failure ends discovery before version and demo probes run.
+    const doctor: DoctorReport = {
+      ...(await host.doctor()),
+      healthy: linkerOk,
+      environment_healthy: linkerOk,
+      checks: [
+        {
+          name: "hopper-shared-libraries",
+          ok: linkerOk,
+          classification: linkerOk ? "healthy" : "missing_dependency",
+          detail: linkerOk
+            ? "shared libraries available"
+            : "libQt5Core.so.5 => not found",
+        },
+      ],
+    };
+    const discovery = await discoverSetupState({
+      host,
+      providerConfigured: initial.providerConfigured,
+      forceHopperInstall: false,
+      proposeHopper: true,
+      hopperLauncherConfigured: configured,
+      initialDoctor: doctor,
+    });
+    expect(discovery.installHopper).toBe(repair);
+  });
+
   it("keeps an explicitly configured launcher even when demo checks fail", async () => {
     const host = new FakeSetupHost("linux");
     host.distribution = createSupportedUbuntu();

@@ -1,3 +1,4 @@
+import { isRecord } from "../kernel/isRecord.js";
 import { appendToMapList } from "./appendToMapList.js";
 import {
   canBorrowParsedJsonSnapshot,
@@ -7,6 +8,7 @@ import {
 } from "./immutableJson.js";
 import {
   artifactInventoryResultSchema,
+  artifactRootOccurrence,
   type ArtifactInventoryCoverage,
   type ArtifactInventoryResult,
   type ArtifactNode,
@@ -59,14 +61,23 @@ export interface InventorySet {
   readonly coverage: ArtifactInventoryCoverage;
 }
 
+/**
+ * Whether every graph member is present and the producer declares complete
+ * child coverage. A root whose children were not enumerated (a universal
+ * Mach-O on a host without a slice adapter, for instance) lists every node it
+ * observed and still declares `unknown` coverage: its counts match while its
+ * inventory is incomplete, so both facts are required.
+ */
+export const declaresCompleteInventory = (inventory: InventorySet): boolean =>
+  inventory.complete && inventory.coverage.status === "complete";
+
 /** Whether all graph members are present and the producer reports full coverage. */
 export const hasCompleteInventoryCoverage = (
   inventory: InventorySet,
   requiredScope: ArtifactInventoryCoverage["scope"],
 ): boolean =>
-  inventory.complete &&
-  inventory.coverage.scope === requiredScope &&
-  inventory.coverage.status === "complete";
+  declaresCompleteInventory(inventory) &&
+  inventory.coverage.scope === requiredScope;
 
 export interface ParsedInventorySet {
   readonly evidence: readonly Evidence[];
@@ -102,15 +113,82 @@ interface ParsedArtifactInspectionInventory {
   readonly evidenceIds: readonly string[];
 }
 
+/** Physical graph rows the parser will inspect and allocate, before deduplication. */
+export interface ArtifactInventoryAllocation {
+  readonly nodeEntries: bigint;
+  readonly records: bigint;
+}
+
+/** Count owned graph-array slots without copying or validating their contents. */
+const physicalInventoryAllocation = (
+  carriers: readonly unknown[],
+): ArtifactInventoryAllocation => {
+  let nodeEntries = 0n;
+  let records = BigInt(carriers.length);
+  const page = (value: unknown) => {
+    if (!isRecord(value)) return;
+    records += 1n;
+    for (const key of [
+      "nodes",
+      "occurrences",
+      "edges",
+      "provenance",
+      "integrity_contradictions",
+      "limitations",
+    ]) {
+      const rows = value[key];
+      if (!Array.isArray(rows)) continue;
+      records += BigInt(rows.length);
+      if (key === "nodes") nodeEntries += BigInt(rows.length);
+    }
+  };
+  for (const carrier of carriers) {
+    if (!isRecord(carrier)) continue;
+    if (carrier.operation === "inventory_artifact")
+      page(carrier.normalized_result);
+    else if (
+      carrier.operation === "inspect_artifact" &&
+      isRecord(carrier.normalized_result)
+    ) {
+      const steps = carrier.normalized_result.substeps;
+      if (!Array.isArray(steps)) continue;
+      records += BigInt(steps.length);
+      for (const key of [
+        "observations",
+        "hypotheses",
+        "contradictions",
+        "unexplored_branches",
+        "next_probes",
+        "limitations",
+      ]) {
+        const rows = carrier.normalized_result[key];
+        if (Array.isArray(rows)) records += BigInt(rows.length);
+      }
+      for (const step of steps) {
+        if (isRecord(step) && isRecord(step.evidence))
+          page(step.evidence.normalized_result);
+      }
+    }
+  }
+  return { nodeEntries, records };
+};
+
 /** Parse, merge, and verify inventory Evidence pages. */
 export const parseArtifactInventoryEvidence = (
   input: unknown,
+  options: {
+    readonly admitPhysicalInventory?: (
+      allocation: ArtifactInventoryAllocation,
+    ) => void;
+  } = {},
 ): ParsedInventorySet => {
   const carriers = Array.isArray(input) ? input : [input];
   if (carriers.length === 0)
     throw new ArtifactInventoryCarrierError(
       "Artifact inventory requires at least one Evidence carrier",
     );
+  // Admission precedes Evidence copies, page validation, assembly maps and sorting.
+  options.admitPhysicalInventory?.(physicalInventoryAllocation(carriers));
   const evidence = carriers.map((carrier) => {
     const parsed = readEvidence(carrier);
     if (!parsed.ok) throw parsed.error;
@@ -130,6 +208,8 @@ export const parseArtifactInventoryEvidence = (
         carrier.subject,
       );
     });
+    if (pageGroups.length === 1)
+      return { evidence, inventory: assembleInventoryResults(pageGroups[0]!) };
     for (const pages of pageGroups)
       if (pages.length > 1) assembleInventoryResults(pages);
     try {
@@ -139,7 +219,6 @@ export const parseArtifactInventoryEvidence = (
       };
     } catch (cause: unknown) {
       if (!(cause instanceof ArtifactInventoryCompositionError)) throw cause;
-      if (pageGroups.length === 1) throw cause;
       throw new ArtifactInventoryCarrierError(cause.message, undefined, {
         cause,
       });
@@ -657,10 +736,7 @@ const validateCompleteInventory = (
     throw new ArtifactInventoryValidationError(
       "Artifact root node does not match its manifest digest",
     );
-  const rootOccurrence = inventory.occurrences.find(
-    ({ logical_path }) => logical_path === ".",
-  );
-  if (rootOccurrence === undefined)
+  if (artifactRootOccurrence(inventory) === undefined)
     throw new ArtifactInventoryValidationError(
       "Artifact root occurrence does not match its manifest representation",
     );
