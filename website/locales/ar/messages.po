@@ -31,12 +31,12 @@ msgctxt "page:blog/index.html"
 msgid "Thoughts on reverse engineering."
 msgstr "أفكار حول الهندسة العكسية."
 
-#: website/public/blog/index.html:280
+#: website/public/blog/index.html:276
 msgctxt "page:blog/index.html"
 msgid "The industrial revolution in reverse engineering"
 msgstr "الثورة الصناعية في الهندسة العكسية"
 
-#: website/public/blog/index.html:281
+#: website/public/blog/index.html:277
 msgctxt "page:blog/index.html"
 msgid ""
 "What manual RE and reconstructing TH08, TH095 and TH04 taught me about "
@@ -45,19 +45,19 @@ msgstr ""
 "ما علّمتني إياه الهندسة العكسية اليدوية وإعادة بناء TH08 وTH095 وTH04 عن "
 "الوكلاء والتحقق والمعرفة التي تتراكم من مشروع إلى آخر."
 
-#: website/public/blog/index.html:259 website/public/blog/index.html:286
+#: website/public/blog/index.html:257 website/public/blog/index.html:282
 msgctxt "page:blog/index.html"
 msgid "Read the article"
 msgstr "اقرأ المقال"
 
-#: website/public/blog/index.html:289
+#: website/public/blog/index.html:285
 msgctxt "page:blog/index.html"
 msgid "By N0zoM1z0 · 10 October 2026"
 msgstr "بواسطة N0zoM1z0 · 10 أكتوبر 2026"
 
 #. {ph0}: <span aria-hidden="true">
 #. {ph1}: </span>
-#: website/public/blog/index.html:330
+#: website/public/blog/index.html:326
 #: website/public/blog/reverse-engineering-models/index.html:977
 #: website/public/blog/touhou-reconstruction/index.html:1141
 #: website/public/contributors/index.html:2538
@@ -77,7 +77,7 @@ msgstr "بواسطة N0zoM1z0 · 10 أكتوبر 2026"
 #: website/public/index.html:1612 website/public/showcase/aegis/index.html:876
 #: website/public/showcase/ctf/index.html:839
 #: website/public/showcase/dx-ball/index.html:846
-#: website/public/showcase/index.html:455
+#: website/public/showcase/index.html:443
 #: website/public/showcase/notion/index.html:694
 #: website/public/showcase/th04/index.html:864
 #, python-brace-format
@@ -234,7 +234,7 @@ msgctxt "shared"
 msgid "Follow REA on X"
 msgstr "تابع REA على X"
 
-#: website/public/blog/index.html:330
+#: website/public/blog/index.html:326
 msgctxt "page:blog/index.html"
 msgid "Back to top"
 msgstr "العودة إلى الأعلى"
@@ -8117,12 +8117,12 @@ msgstr ""
 "Android وألعاب وElectron وتحدي CTF، مع الكود والرسوم التوضيحية ونتائج جرى "
 "التحقق منها."
 
-#: website/public/showcase/index.html:253
+#: website/public/showcase/index.html:251
 msgctxt "page:showcase/index.html"
 msgid "How an authenticator generates a login code"
 msgstr "كيف يولّد تطبيق المصادقة رمز تسجيل الدخول"
 
-#: website/public/showcase/index.html:254
+#: website/public/showcase/index.html:252
 msgctxt "page:showcase/index.html"
 msgid ""
 "Find Aegis's six-digit code calculation in its released APK. Trace the "
@@ -8133,17 +8133,17 @@ msgstr ""
 "تتبّع الدوال المولِّدة باستخدام REA، ثم حرّك ساعة تجريبية لترى لماذا يتغير "
 "الرمز كل 30 ثانية."
 
-#: website/public/showcase/index.html:265
+#: website/public/showcase/index.html:263
 msgctxt "page:showcase/index.html"
 msgid "Read the Android case study"
 msgstr "اقرأ دراسة حالة Android"
 
-#: website/public/showcase/index.html:279
+#: website/public/showcase/index.html:275
 msgctxt "page:showcase/index.html"
 msgid "Solve a CTF flag checker"
 msgstr "حلّ مدقّق علم في تحدي CTF"
 
-#: website/public/showcase/index.html:280
+#: website/public/showcase/index.html:276
 msgctxt "page:showcase/index.html"
 msgid ""
 "Inspect an easy DownUnderCTF challenge with REA. Find its checking "
@@ -8154,17 +8154,17 @@ msgstr ""
 "الأقنعة والمجاميع إلى معادلات، ثم تحقق من العلم الذي توصلت إليه باستخدام "
 "البرنامج الأصلي."
 
-#: website/public/showcase/index.html:291
+#: website/public/showcase/index.html:287
 msgctxt "page:showcase/index.html"
 msgid "Read the CTF case study"
 msgstr "اقرأ دراسة حالة CTF"
 
-#: website/public/showcase/index.html:309
+#: website/public/showcase/index.html:303
 msgctxt "page:showcase/index.html"
 msgid "DX-Ball's sound-pan calculation"
 msgstr "حساب توزيع الصوت في DX-Ball"
 
-#: website/public/showcase/index.html:310
+#: website/public/showcase/index.html:304
 msgctxt "page:showcase/index.html"
 msgid ""
 "Recover a sound-pan calculation from a 1996 Windows game. REA's "
@@ -8175,17 +8175,17 @@ msgstr ""
 "ومراجع الدالة المستدعية والثوابت الرقمية إلى دالة C صغيرة، جرى التحقق منها "
 "مقابل السلوك الأصلي وجميع البايتات المترجمة الـ63."
 
-#: website/public/showcase/index.html:322
+#: website/public/showcase/index.html:316
 msgctxt "page:showcase/index.html"
 msgid "Read the DX-Ball case study"
 msgstr "اقرأ دراسة حالة DX-Ball"
 
-#: website/public/showcase/index.html:336
+#: website/public/showcase/index.html:328
 msgctxt "page:showcase/index.html"
 msgid "How Notion copies text and HTML"
 msgstr "كيف ينسخ Notion النص وHTML"
 
-#: website/public/showcase/index.html:337
+#: website/public/showcase/index.html:329
 msgctxt "page:showcase/index.html"
 msgid ""
 "Trace a page-facing API through Notion's packaged JavaScript. Follow its IPC"
@@ -8196,17 +8196,17 @@ msgstr ""
 "أغلفة IPC وصولًا إلى حافظة النظام، ثم شاهد كيف تُبقي علامة HTML صغيرة بيانات"
 " الكتل الغنية مرتبطة بالنسخة."
 
-#: website/public/showcase/index.html:348
+#: website/public/showcase/index.html:340
 msgctxt "page:showcase/index.html"
 msgid "Read the Notion case study"
 msgstr "اقرأ دراسة حالة Notion"
 
-#: website/public/showcase/index.html:362
+#: website/public/showcase/index.html:352
 msgctxt "page:showcase/index.html"
 msgid "How TH04 aims a ring of bullets"
 msgstr "كيف يصوّب TH04 حلقة من الرصاص"
 
-#: website/public/showcase/index.html:363
+#: website/public/showcase/index.html:353
 msgctxt "page:showcase/index.html"
 msgid ""
 "Inspect the original 16-bit angle helper with REA. Match its multiply, "
@@ -8217,17 +8217,17 @@ msgstr ""
 "عمليات الضرب والقسمة والإحداثيات مع كود C++ مقروء، ثم شاهد كيف تُنتج حلقة "
 "موجّهة نحو اللاعب."
 
-#: website/public/showcase/index.html:374
+#: website/public/showcase/index.html:364
 msgctxt "page:showcase/index.html"
 msgid "Read the TH04 case study"
 msgstr "اقرأ دراسة حالة TH04"
 
-#: website/public/showcase/index.html:411
+#: website/public/showcase/index.html:399
 msgctxt "page:showcase/index.html"
 msgid "Step-by-step guides"
 msgstr "أدلة خطوة بخطوة"
 
-#: website/public/showcase/index.html:412
+#: website/public/showcase/index.html:400
 msgctxt "page:showcase/index.html"
 msgid ""
 "The guides walk through a native calculation, an Electron export and a "
@@ -8236,12 +8236,12 @@ msgstr ""
 "تشرح الأدلة خطوة بخطوة حسابًا في برنامج بكود الآلة، وعملية تصدير في "
 "Electron، وطلبًا في المتصفح. يبدأ كل دليل بموجّه وهدف محدد."
 
-#: website/public/showcase/index.html:416
+#: website/public/showcase/index.html:404
 msgctxt "page:showcase/index.html"
 msgid "Read the guides"
 msgstr "اقرأ الأدلة"
 
-#: website/public/showcase/index.html:455
+#: website/public/showcase/index.html:443
 msgctxt "page:showcase/index.html"
 msgid "Back to top"
 msgstr "العودة إلى الأعلى"
@@ -10470,102 +10470,102 @@ msgctxt "page:showcase/dx-ball/index.html"
 msgid "Start with your own target"
 msgstr "ابدأ بهدفك الخاص"
 
-#: website/public/showcase/index.html:260
+#: website/public/showcase/index.html:258
 msgctxt "page:showcase/index.html"
 msgid "APK"
 msgstr "APK"
 
-#: website/public/showcase/index.html:261
+#: website/public/showcase/index.html:259
 msgctxt "page:showcase/index.html"
 msgid "Generating code"
 msgstr "الكود المولِّد"
 
-#: website/public/showcase/index.html:262
+#: website/public/showcase/index.html:260
 msgctxt "page:showcase/index.html"
 msgid "Recovered rule"
 msgstr "القاعدة المستخلصة"
 
-#: website/public/showcase/index.html:263
+#: website/public/showcase/index.html:261
 msgctxt "page:showcase/index.html"
 msgid "Adjustable clock"
 msgstr "ساعة قابلة للتعديل"
 
-#: website/public/showcase/index.html:286
+#: website/public/showcase/index.html:282
 msgctxt "page:showcase/index.html"
 msgid "Binary"
 msgstr "الملف الثنائي"
 
-#: website/public/showcase/index.html:287
+#: website/public/showcase/index.html:283
 msgctxt "page:showcase/index.html"
 msgid "Checking code"
 msgstr "كود التحقق"
 
-#: website/public/showcase/index.html:288
+#: website/public/showcase/index.html:284
 msgctxt "page:showcase/index.html"
 msgid "Equations"
 msgstr "المعادلات"
 
-#: website/public/showcase/index.html:289
+#: website/public/showcase/index.html:285
 msgctxt "page:showcase/index.html"
 msgid "Correct!"
 msgstr "صحيح!"
 
-#: website/public/showcase/index.html:317
+#: website/public/showcase/index.html:311
 msgctxt "page:showcase/index.html"
 msgid "Executable"
 msgstr "الملف التنفيذي"
 
-#: website/public/showcase/index.html:318
+#: website/public/showcase/index.html:312
 msgctxt "page:showcase/index.html"
 msgid "REA findings"
 msgstr "نتائج REA"
 
-#: website/public/showcase/index.html:319
+#: website/public/showcase/index.html:313
 msgctxt "page:showcase/index.html"
 msgid "Recovered C"
 msgstr "كود C المستخلص"
 
-#: website/public/showcase/index.html:320
+#: website/public/showcase/index.html:314
 msgctxt "page:showcase/index.html"
 msgid "Validation"
 msgstr "التحقق من الصحة"
 
-#: website/public/showcase/index.html:343
+#: website/public/showcase/index.html:335
 msgctxt "page:showcase/index.html"
 msgid "Packaged app"
 msgstr "التطبيق المُحزَّم"
 
-#: website/public/showcase/index.html:344
+#: website/public/showcase/index.html:336
 msgctxt "page:showcase/index.html"
 msgid "Exposed API"
 msgstr "واجهة API المكشوفة"
 
-#: website/public/showcase/index.html:345
+#: website/public/showcase/index.html:337
 msgctxt "page:showcase/index.html"
 msgid "IPC wrappers"
 msgstr "أغلفة IPC"
 
-#: website/public/showcase/index.html:346
+#: website/public/showcase/index.html:338
 msgctxt "page:showcase/index.html"
 msgid "Clipboard"
 msgstr "الحافظة"
 
-#: website/public/showcase/index.html:369
+#: website/public/showcase/index.html:359
 msgctxt "page:showcase/index.html"
 msgid "Original DOS code"
 msgstr "كود DOS الأصلي"
 
-#: website/public/showcase/index.html:370
+#: website/public/showcase/index.html:360
 msgctxt "page:showcase/index.html"
 msgid "REA instructions"
 msgstr "تعليمات REA"
 
-#: website/public/showcase/index.html:371
+#: website/public/showcase/index.html:361
 msgctxt "page:showcase/index.html"
 msgid "Angle calculation"
 msgstr "حساب الزاوية"
 
-#: website/public/showcase/index.html:372
+#: website/public/showcase/index.html:362
 msgctxt "page:showcase/index.html"
 msgid "Bullet ring"
 msgstr "حلقة الرصاص"
@@ -11069,12 +11069,12 @@ msgstr ""
 "تسجيل في REA دون اتصال، أو اربط خادم MCP في Everywhere لفحص حركة المرور "
 "المسجلة مع وكيلك."
 
-#: website/public/blog/index.html:254
+#: website/public/blog/index.html:252
 msgctxt "page:blog/index.html"
 msgid "Does reverse engineering need a bigger model?"
 msgstr "هل تحتاج الهندسة العكسية إلى نموذج أكبر؟"
 
-#: website/public/blog/index.html:255
+#: website/public/blog/index.html:253
 msgctxt "page:blog/index.html"
 msgid ""
 "What Touhou reconstruction suggests about general models, specialist models "
@@ -11083,7 +11083,7 @@ msgstr ""
 "أفكار من إعادة بناء Touhou حول النماذج العامة والمتخصصة والتعلم من نتائج "
 "المُصرّف."
 
-#: website/public/blog/index.html:262
+#: website/public/blog/index.html:260
 msgctxt "page:blog/index.html"
 msgid "By N0zoM1z0 · 13 October 2026"
 msgstr "بواسطة N0zoM1z0 · 13 أكتوبر 2026"
@@ -14737,12 +14737,12 @@ msgctxt "page:guides/rl-environments/index.html"
 msgid "{ph0}Check what works{ph1}"
 msgstr "{ph0}التحقق مما يعمل{ph1}"
 
-#: website/public/showcase/index.html:392
+#: website/public/showcase/index.html:380
 msgctxt "page:showcase/index.html"
 msgid "Build RL environments with REA"
 msgstr "بناء بيئات التعلم المعزز باستخدام REA"
 
-#: website/public/showcase/index.html:393
+#: website/public/showcase/index.html:381
 msgctxt "page:showcase/index.html"
 msgid ""
 "Record a web app session, turn its API into tools, and export an environment"
@@ -14757,7 +14757,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <a href="https://x.com/reatools/status/2112574822584918075?s=20" >
 #. {ph3}: </a >
-#: website/public/showcase/index.html:398
+#: website/public/showcase/index.html:386
 #, python-brace-format
 msgctxt "page:showcase/index.html"
 msgid "{ph0}Read the guide{ph1} · {ph2}Watch the video{ph3}"
@@ -15072,7 +15072,7 @@ msgstr ""
 "لتحديث اتصال وكيلك، شغّل أحدث أمر إعداد مجددًا، وراجع خطته ثم أعد تشغيل "
 "تطبيق الوكيل. يمكنك أيضًا أن تطلب من وكيلك تحديث REA نيابةً عنك."
 
-#: website/public/blog/index.html:304
+#: website/public/blog/index.html:300
 #: website/public/blog/reverse-engineering-models/index.html:951
 #: website/public/blog/touhou-reconstruction/index.html:1115
 #: website/public/contributors/index.html:2512
@@ -15092,7 +15092,7 @@ msgstr ""
 #: website/public/index.html:1586 website/public/showcase/aegis/index.html:850
 #: website/public/showcase/ctf/index.html:813
 #: website/public/showcase/dx-ball/index.html:820
-#: website/public/showcase/index.html:429
+#: website/public/showcase/index.html:417
 #: website/public/showcase/notion/index.html:668
 #: website/public/showcase/th04/index.html:838
 msgctxt "shared"
@@ -15103,7 +15103,7 @@ msgstr ""
 "افهم كيف يعمل أي تطبيق، بمساعدة وكيل البرمجة لديك. مجاني ومفتوح المصدر "
 "لأنظمة macOS وWindows وLinux."
 
-#: website/public/blog/index.html:307
+#: website/public/blog/index.html:303
 #: website/public/blog/reverse-engineering-models/index.html:954
 #: website/public/blog/touhou-reconstruction/index.html:1118
 #: website/public/contributors/index.html:2515
@@ -15123,7 +15123,7 @@ msgstr ""
 #: website/public/index.html:1589 website/public/showcase/aegis/index.html:853
 #: website/public/showcase/ctf/index.html:816
 #: website/public/showcase/dx-ball/index.html:823
-#: website/public/showcase/index.html:432
+#: website/public/showcase/index.html:420
 #: website/public/showcase/notion/index.html:671
 #: website/public/showcase/th04/index.html:841
 msgctxt "shared"
@@ -15132,7 +15132,7 @@ msgstr "المنتج"
 
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>
-#: website/public/blog/index.html:309
+#: website/public/blog/index.html:305
 #: website/public/blog/reverse-engineering-models/index.html:956
 #: website/public/blog/touhou-reconstruction/index.html:1120
 #: website/public/contributors/index.html:2517
@@ -15152,7 +15152,7 @@ msgstr "المنتج"
 #: website/public/index.html:1591 website/public/showcase/aegis/index.html:855
 #: website/public/showcase/ctf/index.html:818
 #: website/public/showcase/dx-ball/index.html:825
-#: website/public/showcase/index.html:434
+#: website/public/showcase/index.html:422
 #: website/public/showcase/notion/index.html:673
 #: website/public/showcase/th04/index.html:843
 #, python-brace-format
@@ -15162,7 +15162,7 @@ msgstr "{ph0}ابدأ هنا{ph1}"
 
 #. {ph0}: <a href="../guides/">
 #. {ph1}: </a>
-#: website/public/blog/index.html:310
+#: website/public/blog/index.html:306
 #: website/public/blog/reverse-engineering-models/index.html:957
 #: website/public/blog/touhou-reconstruction/index.html:1121
 #: website/public/contributors/index.html:2518
@@ -15182,7 +15182,7 @@ msgstr "{ph0}ابدأ هنا{ph1}"
 #: website/public/index.html:1592 website/public/showcase/aegis/index.html:856
 #: website/public/showcase/ctf/index.html:819
 #: website/public/showcase/dx-ball/index.html:826
-#: website/public/showcase/index.html:435
+#: website/public/showcase/index.html:423
 #: website/public/showcase/notion/index.html:674
 #: website/public/showcase/th04/index.html:844
 #, python-brace-format
@@ -15192,7 +15192,7 @@ msgstr "{ph0}الأدلة{ph1}"
 
 #. {ph0}: <a href="../showcase/">
 #. {ph1}: </a>
-#: website/public/blog/index.html:311
+#: website/public/blog/index.html:307
 #: website/public/blog/reverse-engineering-models/index.html:958
 #: website/public/blog/touhou-reconstruction/index.html:1122
 #: website/public/contributors/index.html:2519
@@ -15212,7 +15212,7 @@ msgstr "{ph0}الأدلة{ph1}"
 #: website/public/index.html:1593 website/public/showcase/aegis/index.html:857
 #: website/public/showcase/ctf/index.html:820
 #: website/public/showcase/dx-ball/index.html:827
-#: website/public/showcase/index.html:436
+#: website/public/showcase/index.html:424
 #: website/public/showcase/notion/index.html:675
 #: website/public/showcase/th04/index.html:845
 #, python-brace-format
@@ -15222,7 +15222,7 @@ msgstr "{ph0}دراسات الحالة{ph1}"
 
 #. {ph0}: <a href="https://github.com/morluto/rea/tree/main/docs">
 #. {ph1}: </a>
-#: website/public/blog/index.html:313
+#: website/public/blog/index.html:309
 #: website/public/blog/reverse-engineering-models/index.html:960
 #: website/public/blog/touhou-reconstruction/index.html:1124
 #: website/public/contributors/index.html:2521
@@ -15242,7 +15242,7 @@ msgstr "{ph0}دراسات الحالة{ph1}"
 #: website/public/index.html:1595 website/public/showcase/aegis/index.html:859
 #: website/public/showcase/ctf/index.html:822
 #: website/public/showcase/dx-ball/index.html:829
-#: website/public/showcase/index.html:438
+#: website/public/showcase/index.html:426
 #: website/public/showcase/notion/index.html:677
 #: website/public/showcase/th04/index.html:847
 #, python-brace-format
@@ -15250,7 +15250,7 @@ msgctxt "shared"
 msgid "{ph0}Docs{ph1}"
 msgstr "{ph0}الوثائق{ph1}"
 
-#: website/public/blog/index.html:317
+#: website/public/blog/index.html:313
 #: website/public/blog/reverse-engineering-models/index.html:964
 #: website/public/blog/touhou-reconstruction/index.html:1128
 #: website/public/contributors/index.html:2525
@@ -15270,7 +15270,7 @@ msgstr "{ph0}الوثائق{ph1}"
 #: website/public/index.html:1599 website/public/showcase/aegis/index.html:863
 #: website/public/showcase/ctf/index.html:826
 #: website/public/showcase/dx-ball/index.html:833
-#: website/public/showcase/index.html:442
+#: website/public/showcase/index.html:430
 #: website/public/showcase/notion/index.html:681
 #: website/public/showcase/th04/index.html:851
 msgctxt "shared"
@@ -15279,7 +15279,7 @@ msgstr "المجتمع"
 
 #. {ph0}: <a href="https://x.com/intent/follow?screen_name=reatools">
 #. {ph1}: </a>
-#: website/public/blog/index.html:321
+#: website/public/blog/index.html:317
 #: website/public/blog/reverse-engineering-models/index.html:968
 #: website/public/blog/touhou-reconstruction/index.html:1132
 #: website/public/contributors/index.html:2529
@@ -15299,7 +15299,7 @@ msgstr "المجتمع"
 #: website/public/index.html:1603 website/public/showcase/aegis/index.html:867
 #: website/public/showcase/ctf/index.html:830
 #: website/public/showcase/dx-ball/index.html:837
-#: website/public/showcase/index.html:446
+#: website/public/showcase/index.html:434
 #: website/public/showcase/notion/index.html:685
 #: website/public/showcase/th04/index.html:855
 #, python-brace-format
@@ -15309,7 +15309,7 @@ msgstr "{ph0}X{ph1}"
 
 #. {ph0}: <a href="../contributors/">
 #. {ph1}: </a>
-#: website/public/blog/index.html:322
+#: website/public/blog/index.html:318
 #: website/public/blog/reverse-engineering-models/index.html:969
 #: website/public/blog/touhou-reconstruction/index.html:1133
 #: website/public/contributors/index.html:2530
@@ -15329,7 +15329,7 @@ msgstr "{ph0}X{ph1}"
 #: website/public/index.html:1604 website/public/showcase/aegis/index.html:868
 #: website/public/showcase/ctf/index.html:831
 #: website/public/showcase/dx-ball/index.html:838
-#: website/public/showcase/index.html:447
+#: website/public/showcase/index.html:435
 #: website/public/showcase/notion/index.html:686
 #: website/public/showcase/th04/index.html:856
 #, python-brace-format
@@ -15339,7 +15339,7 @@ msgstr "{ph0}المساهمون{ph1}"
 
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/LICENSE">
 #. {ph1}: </a>
-#: website/public/blog/index.html:326
+#: website/public/blog/index.html:322
 #: website/public/blog/reverse-engineering-models/index.html:973
 #: website/public/blog/touhou-reconstruction/index.html:1137
 #: website/public/contributors/index.html:2534
@@ -15359,7 +15359,7 @@ msgstr "{ph0}المساهمون{ph1}"
 #: website/public/index.html:1608 website/public/showcase/aegis/index.html:872
 #: website/public/showcase/ctf/index.html:835
 #: website/public/showcase/dx-ball/index.html:842
-#: website/public/showcase/index.html:451
+#: website/public/showcase/index.html:439
 #: website/public/showcase/notion/index.html:690
 #: website/public/showcase/th04/index.html:860
 #, python-brace-format
