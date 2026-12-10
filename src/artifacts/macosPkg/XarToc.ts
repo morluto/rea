@@ -257,48 +257,20 @@ const walkFiles = (
       const range = heapRange(ea, "length");
       if (range !== undefined) state.metadataRanges.push(range);
     }
-    const refusalPath = prefix === "" ? null : prefix;
     const names = childElements(file, "name").map(decodeName);
-    if (names.length === 0) {
-      state.refusals.push({
-        path: refusalPath,
-        error: malformedInput(MACOS_PKG_FORMAT, "XAR TOC <file> omits <name>", {
-          field: "name",
-        }),
-      });
-      continue;
-    }
-    if (names.includes(null)) {
-      state.refusals.push({
-        path: refusalPath,
-        error: malformedInput(
-          MACOS_PKG_FORMAT,
-          "XAR TOC <name> is not valid base64-encoded UTF-8",
-          { field: "name" },
-        ),
-      });
-      continue;
-    }
-    if (names.some((name) => name !== names[0])) {
-      state.refusals.push({
-        path: refusalPath,
-        error: malformedInput(
-          MACOS_PKG_FORMAT,
-          "XAR TOC <file> has conflicting <name> declarations",
-          { field: "name" },
-        ),
-      });
-      continue;
-    }
     const name = names[0] ?? "";
-    if (unsafeName(name)) {
+    let refusal: string | undefined;
+    if (names.length === 0) refusal = "XAR TOC <file> omits <name>";
+    else if (names.includes(null))
+      refusal = "XAR TOC <name> is not valid base64-encoded UTF-8";
+    else if (names.some((value) => value !== name))
+      refusal = "XAR TOC <file> has conflicting <name> declarations";
+    else if (unsafeName(name))
+      refusal = `XAR TOC file name is not a single relative path component: ${ellipsisExcerpt(name, 128)}`;
+    if (refusal !== undefined) {
       state.refusals.push({
-        path: refusalPath,
-        error: malformedInput(
-          MACOS_PKG_FORMAT,
-          `XAR TOC file name is not a single relative path component: ${ellipsisExcerpt(name, 128)}`,
-          { field: "name" },
-        ),
+        path: prefix === "" ? null : prefix,
+        error: malformedInput(MACOS_PKG_FORMAT, refusal, { field: "name" }),
       });
       continue;
     }
