@@ -132,7 +132,7 @@ export const runCliCommand = async (
     throw new Error("Admitted CLI output has no output owner");
   output.begin(controls);
   const started = performance.now();
-  const stdoutIsTerminal = process.stdout.isTTY === true;
+  const stdoutIsTerminal = output.isTerminal;
   const structuredOutput = structuredOutputRequested(controls);
   const human = stdoutIsTerminal && !structuredOutput;
   const update = human
@@ -181,6 +181,7 @@ export const runCliCommand = async (
               entry.definition.run({
                 ...parsed.value,
                 structuredOutput,
+                stdoutIsTerminal,
               }),
           );
           const value = projectCliCommandOutput(rawValue, projection);

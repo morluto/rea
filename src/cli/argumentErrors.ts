@@ -162,5 +162,6 @@ export const renderCliCommandFailure = (
     { command: input.entry.name, duration: input.duration },
     cta,
     { ...presentation, tokenCount: false },
+    stdoutIsTerminal,
   );
 };

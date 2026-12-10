@@ -25,7 +25,7 @@ import { projectInputIssues } from "../domain/inputIssueProjection.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { isCliOperationFailure, logCliCommand } from "../cliLogging.js";
-import { CLI_COMMANDS, cliCommandFor } from "../contracts/cliCommandNames.js";
+import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import type { Logger } from "pino";
 import { registerCliCommand } from "./commandRegistry.js";
@@ -150,12 +150,8 @@ const registerNativeCommands = (register: NativeRegistrar): void => {
     sessionTarget: machoTarget,
     evidenceDelivery: true,
   });
-  for (const [command, tool] of [
-    [cliCommandFor("inspect_signature"), "inspect_signature"],
-    [cliCommandFor("list_architectures"), "list_architectures"],
-  ] as const)
+  for (const tool of ["inspect_signature", "list_architectures"] as const)
     register(contractNamed(NATIVE_TOOL_CONTRACTS, tool), {
-      command,
       description: `Run ${tool} without launching Hopper`,
       sessionTarget: machoTarget,
     });

@@ -182,6 +182,7 @@ const documentAnswer = (
 const presentDiscoveryAnswer = (
   result: DiscoveryAnswer,
   global: CliGlobalArguments,
+  stdoutIsTerminal: boolean,
 ): string => {
   if (result.kind === "rendered") return result.text;
   const controls = readCliOutputArguments(global);
@@ -198,7 +199,7 @@ const presentDiscoveryAnswer = (
         : result.value;
     encoded =
       result.format === "json" || result.format === "jsonl"
-        ? renderCliDocument(value, result.format, process.stdout.isTTY === true)
+        ? renderCliDocument(value, result.format, stdoutIsTerminal)
         : formatCliOutput(value, result.format);
   }
   const text = encoded.endsWith("\n") ? encoded : `${encoded}\n`;
@@ -251,6 +252,7 @@ const schemaAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
   started: number,
+  stdoutIsTerminal: boolean,
 ): DiscoveryAnswer | undefined => {
   const name = global.command[0]!;
   const entry = cliCommands(cli).find((command) => command.name === name);
@@ -276,6 +278,7 @@ const schemaAnswer = (
       { command, duration: `${Math.round(performance.now() - started)}ms` },
       cta,
       cliFailurePresentation(controls, false),
+      stdoutIsTerminal,
     );
   }
   if (!validation.ok)
@@ -340,6 +343,7 @@ const retiredMcpAnswer = (
       controls,
       invocation.stdoutIsTerminal && !controls.formatExplicit,
     ),
+    invocation.stdoutIsTerminal,
   );
 };
 
@@ -384,6 +388,7 @@ const unknownCommandAnswer = (
     },
     cta,
     cliFailurePresentation(controls, human, selectedFormat),
+    stdoutIsTerminal,
   );
 };
 
@@ -489,7 +494,12 @@ const discoveryAnswer = (
     );
   }
   if (flags.has("--schema"))
-    return schemaAnswer(cli, global, invocation.started);
+    return schemaAnswer(
+      cli,
+      global,
+      invocation.started,
+      invocation.stdoutIsTerminal,
+    );
   if (cliCommands(cli).some(({ name }) => name === command[0]))
     return undefined;
   return unknownCommandAnswer(cli, global, invocation);
@@ -507,6 +517,7 @@ export const serveDiscovery = (
   arguments_: readonly string[],
   options: ServeOptions,
   environment: UpdateEnvironment,
+  stdoutIsTerminal: boolean,
   parsed?: CliGlobalArguments,
 ): Promise<void> | undefined => {
   const global = parsed ?? parseCliGlobalArguments(arguments_);
@@ -519,12 +530,12 @@ export const serveDiscovery = (
     );
   const result = discoveryAnswer(cli, global, {
     environment,
-    stdoutIsTerminal: process.stdout.isTTY === true,
+    stdoutIsTerminal,
     started: performance.now(),
   });
   if (result === undefined) return undefined;
   (options.stdout ?? ((text: string) => process.stdout.write(text)))(
-    presentDiscoveryAnswer(result, global),
+    presentDiscoveryAnswer(result, global, stdoutIsTerminal),
   );
   // Set the exit code rather than exiting: a pipe on macOS drains stdout
   // asynchronously, and an immediate exit would truncate the answer.
