@@ -188,6 +188,47 @@ try {
     assert.equal(cause.stderr, "");
     return true;
   });
+  reportStage("PowerShell pipeline input");
+  await writeFile(
+    join(capture, "app/scripts/rea.mjs"),
+    "import { readFileSync } from 'node:fs';const args=process.argv.slice(2);const stdin=readFileSync(0,'utf8').trim();process.stdout.write(JSON.stringify({args,npm:process.env.npm_command??null,stdin}));process.exitCode=17;\n",
+    "utf8",
+  );
+  const pipelineScript = join(workspace, "portable-pipeline.ps1");
+  await writeFile(
+    pipelineScript,
+    `\uFEFF$payload = 'from-pipeline'\n$payload | & '${capture.replaceAll("'", "''")}\\rea.ps1' inspect -\nexit $LASTEXITCODE\n`,
+    "utf8",
+  );
+  await assert.rejects(
+    execute(
+      commands,
+      powershellExecutable,
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        pipelineScript,
+      ],
+      {
+        cwd: workspace,
+        env: environment,
+        timeout: 120_000,
+        maxBuffer: 8 * 1024 * 1024,
+      },
+    ),
+    (cause) => {
+      assert.equal(cause.code, 17);
+      assert.deepEqual(JSON.parse(cause.stdout), {
+        args: ["inspect", "-"],
+        npm: null,
+        stdin: "from-pipeline",
+      });
+      return true;
+    },
+  );
   reportStage("CLI help and offline setup/doctor");
   assert.match(
     (
