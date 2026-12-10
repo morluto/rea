@@ -54,6 +54,7 @@ import {
 import { err, ok, type Result } from "../../domain/result.js";
 import {
   bufferByteSource,
+  readByteSourceSlice,
   type ByteSource,
   type PrefixedByteSource,
 } from "../../domain/byteSource.js";
@@ -166,17 +167,6 @@ const sectionRefusalReason = <
 ): `${Kind}_${NonNullable<LocatedSection["reason"]>}` | null =>
   reason === null ? null : `${kind}_${reason}`;
 
-const readSourceSlice = async (
-  source: ByteSource,
-  offset: number,
-  length: number,
-): Promise<Buffer> =>
-  length === 0
-    ? Buffer.alloc(0)
-    : source.prefix !== undefined && offset + length <= source.prefix.length
-      ? source.prefix.subarray(offset, offset + length)
-      : source.readRange(offset, length);
-
 const readLinkName = async (
   source: ByteSource,
   location: NonNullable<LocatedSection["location"]>,
@@ -186,7 +176,11 @@ const readLinkName = async (
     location.bytes,
     MAX_ELF_DEBUG_LINK_NAME_BYTES + 1 + tailBytes,
   );
-  const prefix = await readSourceSlice(source, location.offset, prefixLength);
+  const prefix = await readByteSourceSlice(
+    source,
+    location.offset,
+    prefixLength,
+  );
   const found = prefix.indexOf(0);
   if (found >= 0 || prefix.length < prefixLength) return { prefix, nul: found };
 
@@ -197,7 +191,7 @@ const readLinkName = async (
       LINK_NAME_SCAN_CHUNK_BYTES,
       location.bytes - offset,
     );
-    const chunk = await readSourceSlice(
+    const chunk = await readByteSourceSlice(
       source,
       location.offset + offset,
       length,
@@ -219,7 +213,7 @@ const readLinkTail = (
 ): Promise<Buffer> =>
   offset + length <= prefix.length
     ? Promise.resolve(prefix.subarray(offset, offset + length))
-    : readSourceSlice(source, sectionOffset + offset, length);
+    : readByteSourceSlice(source, sectionOffset + offset, length);
 
 const closedDebuglink = (
   status: SectionStatus,
@@ -358,7 +352,7 @@ const parseDebugdata = async (
       xz_magic: null,
       reason: sectionRefusalReason("debugdata", located.reason),
     };
-  const magicBytes = await readSourceSlice(
+  const magicBytes = await readByteSourceSlice(
     source,
     location.offset,
     Math.min(location.bytes, XZ_MAGIC.length),
