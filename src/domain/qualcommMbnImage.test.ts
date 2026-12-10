@@ -436,6 +436,7 @@ describe("ELF MBN hash segments", () => {
       },
       limitations: [],
     });
+    if (inspection.kind !== "elf") throw new Error("expected ELF MBN");
     expect(
       qualcommMbnStoredRegions(inspection).map((region) => region.name),
     ).toEqual([

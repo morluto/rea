@@ -274,6 +274,112 @@ it("extracts an ELF MBN resolved as an ELF target", async () => {
   }
 });
 
+it("inventories and extracts a version 7 hash segment with common metadata", async () => {
+  const commonMetadata = Buffer.alloc(24, 1);
+  const oemMetadata = Buffer.alloc(224, 2);
+  const image = mbnElfWithHashSegment({
+    loads: 1,
+    version: 7,
+    signature: Buffer.alloc(104, 0x5a),
+    certificateChain: Buffer.alloc(96, 0xc3),
+    commonMetadata,
+    metadata0: Buffer.alloc(0),
+    metadata1: oemMetadata,
+  });
+  const path = await writeMbn("x1e-adsp.mbn", image);
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.manifest.root_format).toBe("qualcomm-mbn");
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === "."),
+  ).toMatchObject({
+    format_metadata: {
+      kind: "qualcomm-mbn",
+      layout: "elf",
+      header: {
+        version: 7,
+        image_size: null,
+        common_metadata_size: 24,
+        metadata1_size: 224,
+        ranges: {
+          common_metadata: { offset: 200, length: 24 },
+          metadata1: { offset: 224, length: 224 },
+        },
+      },
+      elf: { hash_size: 48, hash_count: 3 },
+    },
+  });
+  expect(
+    snapshot.occurrences
+      .map((row) => row.logical_path)
+      .filter((name) => name !== ".")
+      .sort(),
+  ).toEqual([
+    "certificate-chain.bin",
+    "common-metadata.bin",
+    "hash-table.bin",
+    "header.bin",
+    "metadata1.bin",
+    "signature.bin",
+  ]);
+  const directory = await createTestTempDirectory("rea-mbn-v7-out-");
+  const resourceScope = new ArtifactResourceScope();
+  try {
+    const extracted = await extractArtifact({
+      inputPath: path,
+      inputFormat: "elf",
+      outputRoot: join(directory, "out"),
+      environment: process.env,
+      integrityPolicy: "record-and-continue",
+      resourceScope,
+    });
+    expect(
+      (
+        await readFile(join(extracted.output_root, "common-metadata.bin"))
+      ).equals(commonMetadata),
+    ).toBe(true);
+    expect(
+      (await readFile(join(extracted.output_root, "metadata1.bin"))).equals(
+        oemMetadata,
+      ),
+    ).toBe(true);
+  } finally {
+    await resourceScope.close();
+  }
+});
+
+it("omits version 7 regions that cross a shortened hash-segment p_filesz", async () => {
+  const image = mbnElfWithHashSegment({
+    loads: 1,
+    version: 7,
+    signature: Buffer.alloc(104, 0x5a),
+    certificateChain: Buffer.alloc(96, 0xc3),
+    commonMetadata: Buffer.alloc(24, 1),
+    metadata1: Buffer.alloc(224, 2),
+  });
+  image.writeUInt32LE(40, 52 + 32 + 16);
+  const reader = new QualcommMbnArtifactReader(
+    await writeMbn("short-v7.mdt", image),
+  );
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map((entry) => entry.path)).toEqual(["header.bin"]);
+    expect(coverage).toMatchObject([{ status: "unknown" }]);
+    expect(reader.formatMetadata()).toMatchObject({
+      header: {
+        version: 7,
+        common_metadata_size: 24,
+        ranges: {
+          common_metadata: { offset: 200, length: 24 },
+          code: { offset: 448, length: 144 },
+        },
+      },
+      elf: { hash_segment_file_size: 40 },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
 it("keeps an ELF without a hash segment classified as ELF", async () => {
   const snapshot = await scanCanonicalArtifactInventory(
     await writeMbn(
