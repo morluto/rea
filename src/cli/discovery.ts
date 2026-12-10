@@ -11,6 +11,7 @@ import {
   CLI_DOCUMENT_OUTPUT_FORMATS,
   CLI_OUTPUT_FORMATS,
   readCliOutputArguments,
+  structuredOutputRequested,
   renderCliDocument,
   renderCliOutputArgumentError,
   type CliOutputFormat,
@@ -269,7 +270,7 @@ const schemaAnswer = (
       commandIndex: 0,
       suggestion,
     });
-    if (!formatExplicit || !validation.ok)
+    if (!structuredOutputRequested(controls) || !validation.ok)
       return answer(`Error: ${failure.message}`, 1);
     // A selected format receives the same structured diagnostic as any
     // other unknown command, not terminal text.
@@ -310,7 +311,7 @@ const updateRefusalAnswer = (
       declaredSensitiveValues(global.command),
     ),
   };
-  return invocation.stdoutIsTerminal && !controls.formatExplicit
+  return invocation.stdoutIsTerminal && !structuredOutputRequested(controls)
     ? answer(`Error (${failure.code}): ${failure.message}`, 1)
     : documentAnswer(failure, controls.format, false, 1);
 };
@@ -341,7 +342,7 @@ const retiredMcpAnswer = (
     },
     cliFailurePresentation(
       controls,
-      invocation.stdoutIsTerminal && !controls.formatExplicit,
+      invocation.stdoutIsTerminal && !structuredOutputRequested(controls),
     ),
     invocation.stdoutIsTerminal,
   );
@@ -359,7 +360,7 @@ const unknownCommandAnswer = (
 ): DiscoveryAnswer | undefined => {
   const controls = readCliOutputArguments(global);
   const selectedFormat = controls.formatExplicit ? controls.format : "toon";
-  const human = stdoutIsTerminal && !controls.formatExplicit;
+  const human = stdoutIsTerminal && !structuredOutputRequested(controls);
   const unknown = global.command[0]!;
   const suggestion = suggestCommand(unknown, [
     ...cliCommands(cli).map(({ name }) => name),

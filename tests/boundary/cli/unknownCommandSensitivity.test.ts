@@ -205,3 +205,20 @@ cliTest.skipIf(HOST_PLATFORM.platform === "win32")(
     expect(result.stdout.trim()).toBe("planned");
   },
 );
+
+cliTest.skipIf(HOST_PLATFORM.platform === "win32").for([
+  { arguments_: ["missing-fixture"], code: "COMMAND_NOT_FOUND" },
+  { arguments_: ["missing-fixture", "--schema"], code: "COMMAND_NOT_FOUND" },
+  { arguments_: ["inspect-artifact", "--mcp"], code: "MCP_MODE_REMOVED" },
+  { arguments_: ["mcp", "missing-fixture"], code: "COMMAND_NOT_FOUND" },
+])(
+  "keeps a structured terminal diagnostic for filtered discovery ($arguments_)",
+  async ({ arguments_, code }, { cli }) => {
+    const result = await cli.run({
+      arguments: [...arguments_, "--filter-output", "status"],
+      terminal: true,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(decode(result.stdout)).toMatchObject({ code });
+  },
+);
