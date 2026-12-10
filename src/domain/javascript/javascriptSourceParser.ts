@@ -3,7 +3,10 @@ import { parse, type ParserOptions, type ParserPlugin } from "@babel/parser";
 import * as t from "@babel/types";
 import { isRecord } from "../../kernel/isRecord.js";
 import { lowerBoundNumber } from "../../kernel/lowerBoundNumber.js";
-import { isJavaScriptSourcePath } from "./javascriptArtifactFiles.js";
+import {
+  isJavaScriptGrammarPath,
+  isJavaScriptSourcePath,
+} from "./javascriptArtifactFiles.js";
 import { ParseFailureError } from "../parseFailure.js";
 import { javaScriptDefinitionExpression } from "./javascriptAstValues.js";
 import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
@@ -518,7 +521,7 @@ export const isTypeScriptSourcePath = (sourcePath?: string): boolean =>
  */
 const parserPluginsForPath = (sourcePath?: string): ParserPlugin[] => {
   const path = sourcePath ?? "";
-  if (/\.(?:js|jsbundle|jsx|mjs|cjs)$/iu.test(path)) return javaScriptPlugins();
+  if (isJavaScriptGrammarPath(path)) return javaScriptPlugins();
   const suffix = typeScriptSourceSuffix.exec(path)?.groups;
   const jsx = suffix?.jsx !== undefined;
   const dts = suffix?.declaration !== undefined && !jsx;

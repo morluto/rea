@@ -20,12 +20,16 @@ export type JavaScriptFileOccurrence = z.infer<
 >;
 
 /**
- * Whether an inventoried path has a source extension read by the analyzer.
- * `.jsbundle` is the React Native iOS bundle; Hermes bytecode under that name
- * is recognized from its bytes by inventory, not by this suffix.
+ * Whether a path's extension selects JavaScript grammar. `.jsbundle` is the
+ * React Native iOS bundle; Hermes bytecode under that name is recognized from
+ * its bytes by inventory, not by this suffix.
  */
+export const isJavaScriptGrammarPath = (path: string): boolean =>
+  /\.(?:cjs|mjs|js|jsbundle|jsx)$/iu.test(path);
+
+/** Whether an inventoried path has a source extension read by the analyzer. */
 export const isJavaScriptSourcePath = (path: string): boolean =>
-  /\.(?:cjs|cts|mjs|mts|js|jsbundle|jsx|ts|tsx)$/iu.test(path);
+  isJavaScriptGrammarPath(path) || /\.(?:cts|mts|ts|tsx)$/iu.test(path);
 
 /** Relevant file categories projected from the complete artifact inventory. */
 export type JavaScriptArtifactFileKind =
