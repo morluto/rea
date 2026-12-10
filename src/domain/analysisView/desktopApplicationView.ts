@@ -25,7 +25,11 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
-import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
+import { filterSet, pickFields } from "./selectViewRows.js";
+import {
+  itemsPageOwner,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 
 // Bound diagnostic context independently of the retained report size. Previews
 // are display values; stable file IDs select the original paths and all issues.
@@ -293,18 +297,26 @@ export const projectDesktopApplicationView = (
     view.fields === undefined
       ? undefined
       : new Set<string>([idField, ...view.fields]);
-  const selected = selectViewRows(rows, view, matches, (row) =>
-    fields === undefined
-      ? row
-      : pickFields(row as Record<string, unknown>, fields),
-  );
-  return selectedReportView(
-    shared,
+  const details = { source_coverage: report.coverage };
+  const selected = selectByteBoundedViewRows(
+    rows,
     view,
-    { source_coverage: report.coverage },
     {
-      rows: desktopViewItemsSchema.parse(selected.rows),
-      total: selected.total,
+      matches,
+      project: (row) =>
+        fields === undefined
+          ? row
+          : pickFields(row as Record<string, unknown>, fields),
     },
+    itemsPageOwner(
+      shared.parent_evidence_id,
+      `desktop application ${view.collection}`,
+      { ...shared, kind: view.kind, view, ...details },
+    ),
   );
+  if (!selected.ok) return selected;
+  return selectedReportView(shared, view, details, {
+    rows: desktopViewItemsSchema.parse(selected.value.rows),
+    total: selected.value.total,
+  });
 };
