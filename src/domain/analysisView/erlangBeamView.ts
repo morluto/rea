@@ -17,11 +17,12 @@ import {
   selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import {
-  filterSet,
-  pickSourceOrderedFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+  type ByteBoundedPageOwner,
+} from "./byteBoundedViewRows.js";
 
 const atom = erlangBeamSchema.shape.atoms.unwrap().element;
 const exported = erlangBeamSchema.shape.exports.unwrap().element;
@@ -104,7 +105,11 @@ type Row = NonNullable<ErlangBeam[Table]>[number];
 type BeamView = z.infer<typeof erlangBeamViewRequestSchema>;
 
 /** Select already parsed rows; original atom/lambda indexes are never repurposed. */
-const selectRows = (source: readonly Row[], view: BeamView) => {
+const selectRows = (
+  source: readonly Row[],
+  view: BeamView,
+  owner: ByteBoundedPageOwner,
+) => {
   const names = filterSet(view.names);
   const indices = filterSet(view.indices);
   const modules = filterSet(
@@ -126,7 +131,12 @@ const selectRows = (source: readonly Row[], view: BeamView) => {
                 modules.has(row.module)))
           );
         };
-  return selectViewRows(source, view, matches, project, indices);
+  return selectByteBoundedViewRows(
+    source,
+    view,
+    { matches, project, candidateIndices: indices },
+    owner,
+  );
 };
 
 /** Project retained BEAM facts without reopening files or reinterpreting chunks. */
@@ -167,17 +177,21 @@ export const projectErlangBeamView = (
   };
   if (view.kind === "summary")
     return completeSummaryView(shared, view, summary, summary.counts.chunks);
+  const context = { ...shared, kind: "beam" as const, view, beam: summary };
   const rows = parsed.value[view.collection];
-  const { items, coverage } =
-    rows === null
-      ? { items: [], coverage: unavailableViewCoverage() }
-      : selectedViewPage(view.offset, selectRows(rows, view));
-  return ok({
-    ...shared,
-    kind: "beam" as const,
-    view,
-    beam: summary,
-    page: { collection: view.collection, items },
-    coverage,
+  const emptyPage = { collection: view.collection, items: [] };
+  if (rows === null)
+    return ok({
+      ...context,
+      page: emptyPage,
+      coverage: unavailableViewCoverage(),
+    });
+  const selected = selectRows(rows, view, {
+    parentEvidenceId: context.parent_evidence_id,
+    facet: `BEAM ${view.collection}`,
+    envelope: { ...context, page: emptyPage, coverage: PLACEHOLDER_COVERAGE },
   });
+  if (!selected.ok) return selected;
+  const { items, coverage } = selectedViewPage(view.offset, selected.value);
+  return ok({ ...context, page: { ...emptyPage, items }, coverage });
 };
