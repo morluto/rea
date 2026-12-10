@@ -1,5 +1,9 @@
 import { inlineLinkedSessionLimitations } from "#dist/application/binary/SessionLimitationContext.js";
-import { parseEvidence } from "#dist/domain/evidence.js";
+import {
+  evidenceTargetIdentity,
+  parseEvidence,
+} from "#dist/domain/evidence.js";
+import { sameTargetIdentity } from "#dist/domain/targetIdentity.js";
 import { requireMcpLifecycleResult } from "./mcp-verifier-results.mjs";
 
 /**
@@ -30,9 +34,20 @@ export const linkedSessionLimitationReader = (reply) => {
     return records.get(id);
   };
   return async (evidence) => {
+    const target = evidenceTargetIdentity(evidence);
     const sourceEvidence = [];
-    for (const id of evidence.evidence_links)
-      sourceEvidence.push(await record(id));
+    for (const id of evidence.evidence_links) {
+      const source = await record(id);
+      const sourceTarget = evidenceTargetIdentity(source);
+      if (
+        target !== null &&
+        sourceTarget !== null &&
+        sameTargetIdentity(target, sourceTarget) &&
+        evidence.provider.id === source.provider.id &&
+        evidence.analysis_profile?.digest === source.analysis_profile?.digest
+      )
+        sourceEvidence.push(source);
+    }
     const delivered = inlineLinkedSessionLimitations({
       limitations: evidence.limitations,
       sourceEvidence,
