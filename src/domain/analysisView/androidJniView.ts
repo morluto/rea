@@ -10,6 +10,7 @@ import {
   androidJniViewItemsSchema,
   androidJniViewRequestSchema,
 } from "../android/androidJniQuery.js";
+import { boundedList } from "../boundedList.js";
 import type { JsonValue } from "../jsonValue.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { ok } from "../result.js";
@@ -95,9 +96,11 @@ const previewRows = <Row>(
   rows: readonly Row[],
   admit: (row: Row) => boolean,
 ) => {
-  const preview = rows.slice(0, SUMMARY_PREVIEW);
-  const firstExcluded = preview.findIndex((row) => !admit(row));
-  if (firstExcluded !== -1) preview.length = firstExcluded;
+  const preview: Row[] = [];
+  for (const row of boundedList(rows, SUMMARY_PREVIEW).items) {
+    if (!admit(row)) break;
+    preview.push(row);
+  }
   return preview;
 };
 
