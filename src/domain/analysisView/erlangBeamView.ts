@@ -1,6 +1,7 @@
 import { completeSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { erlangBeamSchema, type ErlangBeam } from "../erlang/beam.js";
+import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -189,7 +190,11 @@ export const projectErlangBeamView = (
   const selected = selectRows(rows, view, {
     parentEvidenceId: context.parent_evidence_id,
     facet: `BEAM ${view.collection}`,
-    envelope: { ...context, page: emptyPage, coverage: PLACEHOLDER_COVERAGE },
+    envelope: {
+      ...context,
+      page: emptyPage,
+      coverage: PLACEHOLDER_COVERAGE,
+    } as JsonValue,
   });
   if (!selected.ok) return selected;
   const { items, coverage } = selectedViewPage(view.offset, selected.value);
