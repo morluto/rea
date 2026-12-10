@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, expect, it, vi } from "vitest";
@@ -77,6 +77,38 @@ it("identifies which selected IL2CPP file is missing", async () => {
     await provider.close();
   }
 });
+
+it.each(["path", "binary_path"] as const)(
+  "keeps a directory selected as %s a caller-input refusal",
+  async (field) => {
+    const root = await createTestTempDirectory("rea-il2cpp-directory-");
+    const path = join(root, "global-metadata.dat");
+    const directory = join(root, "directory");
+    await writeFile(path, createIl2cppMetadataFixture({ version: 31 }).bytes);
+    await mkdir(directory);
+    const provider = new Il2cppMetadataProvider();
+    try {
+      const result = await provider.inspect(
+        field === "path"
+          ? { path: directory }
+          : { path, binary_path: directory },
+      );
+      if (result.ok) throw new Error("Expected a directory selection refusal");
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisInputError",
+        issues: [{ path: [field] }],
+      });
+      const projected = projectAnalysisError(result.error);
+      expect(projected.code).toBe("invalid_request");
+      expect(projected.details).not.toHaveProperty("limit");
+      const recovered = await provider.inspect({ path });
+      if (!recovered.ok) throw recovered.error;
+      expect(recovered.value.artifact.path).toBe(path);
+    } finally {
+      await provider.close();
+    }
+  },
+);
 
 /** Synthetic v108 header: checks bounded observations, not record-layout compatibility. */
 const version108Header = (stringBytes: Buffer) => {

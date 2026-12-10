@@ -183,8 +183,8 @@ bounds Android APS2 packed relocation tables (both compressed input bytes and
 equivalent unpacked REL/RELA work).
 
 `inspect_go_binary`, `inspect_rust_binary` and `inspect_il2cpp_metadata` accept
-it for their ELF directory and Mach-O load commands (`inspect_il2cpp_metadata`
-requires `binary_path`).
+it for their ELF directory, Mach-O load commands, and PE optional headers and
+section tables (`inspect_il2cpp_metadata` requires `binary_path`).
 
 `inspect_rust_binary` also accepts `max_wasm_sections` (WebAssembly sections
 walked; default 65,536, at most 16,777,216). The walk stops at the first excess,

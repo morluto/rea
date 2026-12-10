@@ -31,6 +31,7 @@ import {
   artifactFilePrimaryFacts,
   type ArtifactFilePrimaryFacts,
   artifactFileCompletion,
+  selectedFileRequirement,
   withArtifactCleanupFailure,
   assertArtifactReadActive,
 } from "../resources/index.js";
@@ -197,11 +198,6 @@ const failureForPrimary = (
     cause instanceof ArtifactReaderFailure
   ) {
     if (cause.reason === "limit") {
-      const requiredBytes =
-        cause.observedBytes !== undefined &&
-        cause.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-          ? Number(cause.observedBytes)
-          : undefined;
       return new AnalysisResourceConstraintError(
         OPERATION,
         "file-size",
@@ -218,7 +214,7 @@ const failureForPrimary = (
           limit: il2cppBudgetLimit(
             field === "binary_path" ? "max_binary_bytes" : "max_file_bytes",
             maximum,
-            requiredBytes,
+            selectedFileRequirement(cause).required_value,
           ),
         },
       );
