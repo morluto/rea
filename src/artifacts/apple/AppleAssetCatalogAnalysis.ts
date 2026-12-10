@@ -251,6 +251,9 @@ export const analyzeAppleAssetCatalogs = async (input: {
   };
 };
 
+const isAssetCatalogPath = (path: string): boolean =>
+  path === "Assets.car" || path.endsWith("/Assets.car");
+
 /** Inspect every regular Assets.car in the bundle; non-file entries are listed. */
 const collectAssetCatalogs = async (input: {
   readonly bundlePath: string;
@@ -284,20 +287,16 @@ const collectAssetCatalogs = async (input: {
         onOmission: (omission) => {
           traversal.omit(omission);
           const { path, kind } = omission;
-          if (path.split("/").at(-1) === "Assets.car")
-            uninspected.push(`${path} (${kind})`);
+          if (isAssetCatalogPath(path)) uninspected.push(`${path} (${kind})`);
         },
       })) {
-        if (
-          entry.kind === "symlink" &&
-          entry.path.split("/").at(-1) !== "Assets.car"
-        ) {
-          symlinks += 1;
-          firstSymlink ??= entry.path;
+        if (!isAssetCatalogPath(entry.path)) {
+          if (entry.kind === "symlink") {
+            symlinks += 1;
+            firstSymlink ??= entry.path;
+          }
+          continue;
         }
-        // Reader paths are `/`-separated; only an entry named exactly
-        // Assets.car is a compiled catalog, not e.g. NotAssets.car.
-        if (entry.path.split("/").at(-1) !== "Assets.car") continue;
         if (entry.kind !== "file") {
           uninspected.push(`${entry.path} (${entry.kind})`);
           continue;
