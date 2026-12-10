@@ -1,11 +1,7 @@
 import { cachedImmutableJsonIndex } from "../immutableJson.js";
-import {
-  byteBoundedItemsPageOwner,
-  selectByteBoundedViewRows,
-  type ByteBoundedPageOwner,
-} from "./byteBoundedViewRows.js";
-import { selectViewRows } from "./selectViewRows.js";
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { ok } from "../result.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
 import { namedCountRowsSchema, namedCounts } from "./analysisViewCounts.js";
@@ -271,23 +267,20 @@ const selectedRows = (
   view: UefiFirmwareView,
   r: UefiInspectResult,
   index: FirmwareIndex,
-  owner: ByteBoundedPageOwner,
+  context: { readonly parent_evidence_id: string },
 ) => {
   const page = <Row, Item>(
     rows: readonly Row[],
     matches: ((row: Row) => boolean) | undefined,
     project: (row: Row, sourceIndex: number) => Item,
-  ) => {
-    const selected = selectByteBoundedViewRows(
+  ) =>
+    selectViewPageWithSingleRowFallback(
       rows,
       view,
       { matches, project },
-      owner,
+      context,
+      `UEFI firmware ${view.collection}`,
     );
-    return selected.ok
-      ? selected.value
-      : selectViewRows(rows, { ...view, limit: 1 }, matches, project);
-  };
   switch (view.collection) {
     case "volumes":
       return page(r.firmware_volumes, undefined, (v, i) => {
@@ -360,21 +353,11 @@ export const projectUefiFirmwareView = (
       firmwareSummary(r, index),
       r.firmware_volumes.length,
     );
-  const details = { uefi_firmware: index.context };
-  const selected = selectedRows(
+  const envelope = {
+    ...shared,
+    kind: view.kind,
     view,
-    r,
-    index,
-    byteBoundedItemsPageOwner(
-      parent.evidenceId,
-      `UEFI firmware ${view.collection}`,
-      {
-        ...shared,
-        kind: view.kind,
-        view,
-        ...details,
-      },
-    ),
-  );
-  return selectedReportView(shared, view, details, selected);
+    uefi_firmware: index.context,
+  };
+  return ok({ ...envelope, ...selectedRows(view, r, index, envelope) });
 };
