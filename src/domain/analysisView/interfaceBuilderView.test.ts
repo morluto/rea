@@ -315,6 +315,10 @@ it.each([false, true])(
       if (!page.ok) throw page.error;
       if (page.value.kind !== "interface-builder")
         throw new Error("Expected an Interface Builder page");
+      expect(page.value).toMatchObject({
+        source_truncated: decoded.graph.truncated,
+      });
+      expect(page.value).not.toHaveProperty("byte_limited");
       if (oversized && offset === 0) {
         expect(page.value.items).toEqual([nodes[0]]);
         expect(Buffer.byteLength(JSON.stringify(page.value))).toBeGreaterThan(

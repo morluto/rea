@@ -1,4 +1,4 @@
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { countValues } from "../valueCounts.js";
@@ -22,11 +22,7 @@ import {
 } from "../native/nativeInvestigationGraph.js";
 import { ok, type Result } from "../result.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  byteBoundedItemsPageOwner,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -214,24 +210,20 @@ export const projectInterfaceBuilderView = (
       ? undefined
       : (row: InterfaceBuilderReport["graph"]["nodes" | "edges"][number]) =>
           row.evidence.some((evidence) => evidence.artifact_path === document);
-  const details = { source_truncated: graph.truncated };
-  const pageOwner = byteBoundedItemsPageOwner(
-    shared.parent_evidence_id,
-    `Interface Builder ${view.collection}`,
-    { ...shared, kind: view.kind, view, ...details },
-  );
-  const select = <Row>(rows: readonly Row[], match?: (row: Row) => boolean) => {
-    const project = (row: Row) => row;
-    const selected = selectByteBoundedViewRows(
+  const context = {
+    ...shared,
+    kind: view.kind,
+    view,
+    source_truncated: graph.truncated,
+  };
+  const select = <Row>(rows: readonly Row[], matches?: (row: Row) => boolean) =>
+    selectViewPageWithSingleRowFallback(
       rows,
       view,
-      { matches: match, project },
-      pageOwner,
+      { matches, project: (row) => row },
+      context,
+      `Interface Builder ${view.collection}`,
     );
-    return selected.ok
-      ? selected.value
-      : selectViewRows(rows, { ...view, limit: 1 }, match, project);
-  };
   const selected =
     view.collection === "nodes"
       ? select(graph.nodes, matches)
@@ -240,5 +232,5 @@ export const projectInterfaceBuilderView = (
         : view.collection === "documents"
           ? select(report.documents)
           : select(graph.coverage);
-  return selectedReportView(shared, view, details, selected);
+  return ok({ ...context, ...selected });
 };
