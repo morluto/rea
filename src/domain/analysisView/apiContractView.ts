@@ -80,21 +80,20 @@ const selectRows = (
     required: Readonly<Record<Key, true>>,
   ) => {
     const fields = [...(view.fields ?? defaults), ...Object.keys(required)];
+    const referenceFields =
+      view.collection === "path-item-references"
+        ? [...fields, "reason"]
+        : fields;
     return selectViewPageWithSingleRowFallback(
       rows,
       view,
       {
         matches: matchingViewFields(filters),
-        project: (row) => {
-          const selected = pickFields(row, fields) as Partial<Row> &
-            Pick<Row, Key>;
-          if (
-            view.collection === "path-item-references" &&
-            row.reason !== undefined
-          )
-            Object.assign(selected, { reason: row.reason });
-          return selected;
-        },
+        project: (row) =>
+          pickFields(
+            row,
+            row.reason === undefined ? fields : referenceFields,
+          ) as Partial<Row> & Pick<Row, Key>,
       },
       context,
       `OpenAPI ${view.collection}`,
