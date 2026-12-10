@@ -15,7 +15,7 @@ export interface CdpWorkerTarget extends CdpWorkerRelationships {
 }
 
 /** Admit protocol facts before either consumer applies target or URL policy. */
-export const parseCdpWorkerTarget = (
+const parseCdpWorkerTarget = (
   input: unknown,
 ): Result<
   CdpWorkerTarget | { readonly kind: "non_worker" },
@@ -53,7 +53,7 @@ export const parseCdpWorkerTarget = (
 };
 
 /** Optional CDP relationships establish ownership only when supplied. */
-export const workerTargetOwnership = (
+const workerTargetOwnership = (
   relationships: CdpWorkerRelationships,
   selectedTargetId: string,
   frameIds: ReadonlySet<string>,
@@ -67,4 +67,26 @@ export const workerTargetOwnership = (
   return openerTargetId === null && parentFrameId === null
     ? "unknown"
     : "foreign";
+};
+
+/** Project a target-list row to its selected worker or its exclusion reason. */
+export const observedWorkerTarget = (
+  entry: unknown,
+  targetId: string,
+  frameIds: ReadonlySet<string>,
+):
+  | CdpWorkerTarget
+  | "invalid_protocol_value"
+  | "unattributed_target"
+  | "out_of_target_scope"
+  | undefined => {
+  const parsed = parseCdpWorkerTarget(entry);
+  if (!parsed.ok) return "invalid_protocol_value";
+  const target = parsed.value;
+  if (target.kind === "non_worker") return undefined;
+  const ownership = workerTargetOwnership(target, targetId, frameIds);
+  if (ownership === "selected") return target;
+  return ownership === "unknown"
+    ? "unattributed_target"
+    : "out_of_target_scope";
 };
