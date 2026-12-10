@@ -74,7 +74,7 @@ workspaceCliTest(
     expect(unknown.exitCode).toBe(1);
     expect(unknown.stdout).toContain("'no-such-command' is not a command");
     expect(unknownCount.exitCode).toBe(1);
-    expect(unknownCount.stdout).toBe(unknown.stdout);
+    expect(unknownCount.stdout).toMatch(/^[1-9]\d*\n$/u);
     const structuredWindow = await cli.run({
       arguments: ["--llms-full", "--format", "json", "--token-limit", "1"],
     });

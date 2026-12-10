@@ -1427,6 +1427,18 @@ it.each([
     },
   ],
   [
+    "scripts/verify-real-ghidra-arm.mjs",
+    { code: true, ghidra_bridge: true, runtime: false, package: false },
+  ],
+  [
+    "tests/conformance/ghidra/arm-fixture.mjs",
+    { code: true, ghidra_bridge: true, runtime: false, package: false },
+  ],
+  [
+    "src/application/ArmElfAttributes.ts",
+    { code: true, ghidra_bridge: true, runtime: true, package: false },
+  ],
+  [
     "scripts/verify-ghidra-bridge-sources.mjs",
     { code: true, ghidra_bridge: true, runtime: false, package: false },
   ],
