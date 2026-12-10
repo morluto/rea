@@ -33,6 +33,54 @@ const findingContext = {
   module_runtime: z.string().optional(),
   location: range,
 };
+const sdkHttpMethodSchema = z.enum([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+]);
+const sdkBindingEvidenceSchema = z.strictObject({
+  state: z.enum(["observed", "inferred"]),
+  basis: z.enum([
+    "client-factory-binding",
+    "imported-client-binding",
+    "sdk-call-shape",
+    "bundle-corroborated-receiver",
+  ]),
+  receiver: z.string().exactOptional(),
+  import_specifier: z.string().exactOptional(),
+  imported_name: z.string().exactOptional(),
+  resolved_source: z.string().exactOptional(),
+  origin_source: z.enum(["literal-factory", "bundle-literal", "unknown"]),
+});
+const sdkClientSummarySchema = z.strictObject({
+  profile: z.string(),
+  origins: strings,
+  exported_clients: z.array(
+    z.strictObject({
+      export_name: z.string(),
+      origin: z.string().nullable(),
+    }),
+  ),
+  has_sdk_marker: z.boolean(),
+});
+const sdkDeferredCallSchema = z.strictObject({
+  module_key: z.string().nullable(),
+  module_runtime: z.string().exactOptional(),
+  location: range,
+  profile: z.string(),
+  value: z.string(),
+  mechanism: z.string(),
+  method: sdkHttpMethodSchema.exactOptional(),
+  target_name: z.string(),
+  argument_keys: strings.exactOptional(),
+  receiver: z.string().exactOptional(),
+  import_specifier: z.string().exactOptional(),
+  imported_name: z.string().exactOptional(),
+});
 const electronFindingContext = {
   ...findingContext,
   loader_authority: z.literal("candidate").exactOptional(),
@@ -417,6 +465,11 @@ export const javaScriptWorkerStaticAnalysisSchema = z
         mechanism: z.string(),
         interpretation: z.literal("candidate").exactOptional(),
         resolution: z.literal("partial").exactOptional(),
+        method: sdkHttpMethodSchema.exactOptional(),
+        sdk_profile: z.string().exactOptional(),
+        target_name: z.string().exactOptional(),
+        argument_keys: strings.exactOptional(),
+        binding_evidence: sdkBindingEvidenceSchema.exactOptional(),
       }),
     ),
     storage: z.array(
@@ -477,6 +530,8 @@ export const javaScriptWorkerStaticAnalysisSchema = z
       z.strictObject({ declared_url: z.string(), location: range }),
     ),
     vendors: strings,
+    sdk_clients: z.array(sdkClientSummarySchema).exactOptional(),
+    deferred_sdk_calls: z.array(sdkDeferredCallSchema).exactOptional(),
     electron,
     loaderCondition: z.string().min(1).exactOptional(),
     limitations: strings,

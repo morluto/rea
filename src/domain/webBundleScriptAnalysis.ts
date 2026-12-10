@@ -14,6 +14,37 @@ import type { AnalysisError } from "./analysisErrorBase.js";
 import { AnalysisResourceConstraintError } from "./analysisErrorCore.js";
 import { analysisErrorRemediationAction } from "./analysisErrorPresentation.js";
 
+const sdkClientSummarySchema = z.strictObject({
+  profile: z.string(),
+  origins: z.array(z.string()),
+  exported_clients: z.array(
+    z.strictObject({
+      export_name: z.string(),
+      origin: z.string().nullable(),
+    }),
+  ),
+  has_sdk_marker: z.boolean(),
+});
+
+const sdkDeferredCallSchema = z.strictObject({
+  profile: z.string(),
+  value: z.string(),
+  mechanism: z.string(),
+  method: z
+    .enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
+    .exactOptional(),
+  target_name: z.string(),
+  argument_keys: z.array(z.string()).exactOptional(),
+  receiver: z.string().exactOptional(),
+  import_specifier: z.string().exactOptional(),
+  imported_name: z.string().exactOptional(),
+  location: z.strictObject({
+    script_key: z.string(),
+    line: z.int().min(1).nullable(),
+    column: z.int().min(0).nullable(),
+  }),
+});
+
 const observationsSchema = z.strictObject({
   edges: webBundleAnalysisSchema.shape.observations.shape.chunks.shape.edges,
   routes: webBundleAnalysisSchema.shape.observations.shape.routes,
@@ -22,6 +53,10 @@ const observationsSchema = z.strictObject({
     webBundleAnalysisSchema.shape.observations.shape.webmcp_declarations,
   /** Browser requests whose URL argument could not be resolved statically. */
   unresolved_endpoints: z.array(webBundleCallSiteSchema),
+  /** Per-script client SDK summaries for cross-script origin and export resolution. */
+  sdk_clients: z.array(sdkClientSummarySchema).exactOptional(),
+  /** Uncorroborated SDK calls awaiting bundle-level corroboration across scripts. */
+  deferred_sdk_calls: z.array(sdkDeferredCallSchema).exactOptional(),
 });
 
 /**
@@ -145,6 +180,15 @@ export const webBundleScriptAnalysisSchema = z
       checkScriptKey(declaration.location.script_key, [
         "observations",
         "webmcp_declarations",
+        index,
+        "location",
+        "script_key",
+      ]),
+    );
+    result.observations.deferred_sdk_calls?.forEach((call, index) =>
+      checkScriptKey(call.location.script_key, [
+        "observations",
+        "deferred_sdk_calls",
         index,
         "location",
         "script_key",

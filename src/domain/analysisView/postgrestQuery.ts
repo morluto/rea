@@ -1,0 +1,313 @@
+import type { JsonValue } from "../jsonValue.js";
+import { iterateUrlQueryParameters } from "../recordedTransportUrl.js";
+import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
+
+/** One parsed PostgREST horizontal filter expression (e.g. `eq.42`, `in.(a,b)`, `not.is.null`). */
+export type PostgrestFilter =
+  | {
+      readonly operator: "eq" | "neq";
+      readonly value: string;
+      readonly negated: boolean;
+    }
+  | {
+      readonly operator: "in";
+      readonly values: readonly string[];
+      readonly negated: boolean;
+    }
+  | {
+      readonly operator: "is";
+      readonly value: "null" | "true" | "false" | "unknown";
+      readonly negated: boolean;
+    }
+  | {
+      readonly operator: "gt" | "gte" | "lt" | "lte";
+      readonly value: string;
+      readonly negated: boolean;
+    }
+  | {
+      readonly operator: "like" | "ilike";
+      readonly pattern: string;
+      readonly negated: boolean;
+    };
+
+/** Parse the parenthesized list inside a PostgREST `in.(...)` filter value. */
+export const parsePostgrestInValues = (
+  inner: string,
+): readonly string[] | undefined => {
+  if (inner.length === 0) return [];
+  const values: string[] = [];
+  let index = 0;
+  while (index <= inner.length) {
+    if (inner[index] === '"') {
+      index += 1;
+      let current = "";
+      let closed = false;
+      while (index < inner.length) {
+        const ch = inner[index]!;
+        if (ch === "\\" && index + 1 < inner.length) {
+          current += inner[index + 1]!;
+          index += 2;
+        } else if (ch === '"') {
+          if (inner[index + 1] === '"') {
+            current += '"';
+            index += 2;
+          } else {
+            index += 1;
+            closed = true;
+            break;
+          }
+        } else {
+          current += ch;
+          index += 1;
+        }
+      }
+      if (!closed) return undefined;
+      values.push(current);
+      if (index === inner.length) break;
+      if (inner[index] !== ",") return undefined;
+      index += 1;
+    } else {
+      const comma = inner.indexOf(",", index);
+      if (comma === -1) {
+        values.push(inner.slice(index));
+        break;
+      }
+      values.push(inner.slice(index, comma));
+      index = comma + 1;
+    }
+  }
+  return values;
+};
+
+/** Parse a PostgREST horizontal filter query parameter value, or undefined for ordinary values. */
+export const parsePostgrestFilter = (
+  raw: string,
+): PostgrestFilter | undefined => {
+  const negated = raw.startsWith("not.");
+  const expr = negated ? raw.slice(4) : raw;
+  const dot = expr.indexOf(".");
+  if (dot <= 0) return undefined;
+  const op = expr.slice(0, dot);
+  const rest = expr.slice(dot + 1);
+  if (op === "eq" || op === "neq")
+    return { operator: op, value: rest, negated };
+  if (op === "in") {
+    if (!rest.startsWith("(") || !rest.endsWith(")")) return undefined;
+    const values = parsePostgrestInValues(rest.slice(1, -1));
+    return values === undefined
+      ? undefined
+      : { operator: "in", values, negated };
+  }
+  if (op === "is") {
+    const lower = rest.toLowerCase();
+    if (
+      lower === "null" ||
+      lower === "true" ||
+      lower === "false" ||
+      lower === "unknown"
+    )
+      return { operator: "is", value: lower, negated };
+    return undefined;
+  }
+  if (op === "gt" || op === "gte" || op === "lt" || op === "lte") {
+    if (rest.length === 0) return undefined;
+    return { operator: op, value: rest, negated };
+  }
+  if (op === "like" || op === "ilike")
+    return { operator: op, pattern: rest, negated };
+  return undefined;
+};
+
+/** Linear-time glob match for PostgREST `like`/`ilike` (`*` or `%` matches any sequence, `_` matches one code unit). */
+const matchesLikePattern = (
+  text: string,
+  pattern: string,
+  caseInsensitive: boolean,
+): boolean => {
+  const source = caseInsensitive ? text.toLowerCase() : text;
+  const pat = caseInsensitive ? pattern.toLowerCase() : pattern;
+  let si = 0;
+  let pi = 0;
+  let starPi = -1;
+  let starSi = 0;
+  while (si < source.length) {
+    const pc = pat[pi];
+    if (pc === "*" || pc === "%") {
+      starPi = pi;
+      pi += 1;
+      starSi = si;
+    } else if (pc === "_" || pc === source[si]) {
+      si += 1;
+      pi += 1;
+    } else if (starPi !== -1) {
+      pi = starPi + 1;
+      starSi += 1;
+      si = starSi;
+    } else {
+      return false;
+    }
+  }
+  while (pi < pat.length && (pat[pi] === "*" || pat[pi] === "%")) pi += 1;
+  return pi === pat.length;
+};
+
+const compareOrderValues = (
+  field: JsonValue | undefined,
+  rawTarget: string,
+): number | undefined => {
+  if (field === undefined || field === null) return undefined;
+  if (typeof field === "number") {
+    const num = Number(rawTarget);
+    return Number.isFinite(num) && rawTarget.trim().length > 0
+      ? field - num
+      : undefined;
+  }
+  if (typeof field === "string") return compare(field, rawTarget);
+  return undefined;
+};
+
+/** Evaluate one parsed PostgREST filter against a single entity field value. */
+export const evaluatePostgrestFilter = (
+  filter: PostgrestFilter,
+  field: JsonValue | undefined,
+  holds: (field: JsonValue | undefined, value: string) => boolean,
+): boolean => {
+  let matched: boolean;
+  switch (filter.operator) {
+    case "eq":
+      matched = holds(field, filter.value);
+      break;
+    case "neq":
+      matched = field !== undefined && !holds(field, filter.value);
+      break;
+    case "in":
+      matched = filter.values.some((value) => holds(field, value));
+      break;
+    case "is":
+      if (filter.value === "null" || filter.value === "unknown")
+        matched = field === null || field === undefined;
+      else if (filter.value === "true") matched = field === true;
+      else matched = field === false;
+      break;
+    case "gt":
+    case "gte":
+    case "lt":
+    case "lte": {
+      const order = compareOrderValues(field, filter.value);
+      if (order === undefined) matched = false;
+      else if (filter.operator === "gt") matched = order > 0;
+      else if (filter.operator === "gte") matched = order >= 0;
+      else if (filter.operator === "lt") matched = order < 0;
+      else matched = order <= 0;
+      break;
+    }
+    case "like":
+    case "ilike":
+      matched =
+        typeof field === "string" &&
+        matchesLikePattern(field, filter.pattern, filter.operator === "ilike");
+      break;
+  }
+  return filter.negated ? !matched : matched;
+};
+
+/** Parse a single-column PostgREST `order` value (`col.asc`, `col.desc`, optional `.nullsfirst`/`.nullslast`). */
+export const parsePostgrestOrder = (
+  value: string,
+): { readonly column: string; readonly descending: boolean } | undefined => {
+  const match =
+    /^([A-Za-z_][A-Za-z0-9_]*)\.(asc|desc)(?:\.(?:nullsfirst|nullslast))?$/iu.exec(
+      value,
+    );
+  return match === null
+    ? undefined
+    : { column: match[1]!, descending: match[2]!.toLowerCase() === "desc" };
+};
+
+const pathSegments = (path: string): string[] => {
+  const parts = path.split("/");
+  if (parts[0] === "") parts.shift();
+  if (parts.at(-1) === "") parts.pop();
+  return parts;
+};
+
+/** Whether a path matches PostgREST's `/rest/v1/<table>` table endpoint. */
+export const isPostgrestTablePath = (path: string): boolean => {
+  const segments = pathSegments(path);
+  return (
+    segments.length === 3 &&
+    segments[0] === "rest" &&
+    segments[1] === "v1" &&
+    segments[2] !== "rpc"
+  );
+};
+
+/** Whether a path matches PostgREST's `/rest/v1/rpc/<fn>` RPC endpoint. */
+export const isPostgrestRpcPath = (path: string): boolean => {
+  const segments = pathSegments(path);
+  return (
+    segments.length === 4 &&
+    segments[0] === "rest" &&
+    segments[1] === "v1" &&
+    segments[2] === "rpc"
+  );
+};
+
+/** Whether a path matches Supabase's `/functions/v1/<name>` Edge Function endpoint. */
+export const isSupabaseEdgeFunctionPath = (path: string): boolean => {
+  const segments = pathSegments(path);
+  return (
+    segments.length >= 3 && segments[0] === "functions" && segments[1] === "v1"
+  );
+};
+
+/** Whether segment `position` in a literal path is a PostgREST table, RPC name, or Edge Function name. */
+export const isPostgrestNamedSegment = (
+  literals: readonly (string | undefined)[],
+  position: number,
+): boolean => {
+  // `/rest/v1/<table>`
+  if (
+    position === 2 &&
+    literals[0] === "rest" &&
+    literals[1] === "v1" &&
+    literals[2] !== "rpc"
+  )
+    return true;
+  // `/rest/v1/rpc/<fn>`
+  if (
+    position === 3 &&
+    literals[0] === "rest" &&
+    literals[1] === "v1" &&
+    literals[2] === "rpc"
+  )
+    return true;
+  // `/functions/v1/<name>`
+  if (position === 2 && literals[0] === "functions" && literals[1] === "v1")
+    return true;
+  return false;
+};
+
+/** Positive `eq.` and `in.(...)` filter targets parsed from one PostgREST query string. */
+export interface PostgrestFilterTarget {
+  readonly parameter: string;
+  readonly operator: "eq" | "in";
+  readonly values: readonly string[];
+}
+
+/** Extract positive `eq.` and `in.(...)` PostgREST filter targets from a URL query string. */
+export const postgrestFilterTargets = (
+  query: string | undefined,
+): readonly PostgrestFilterTarget[] => {
+  if (query === undefined || query.length === 0) return [];
+  const targets: PostgrestFilterTarget[] = [];
+  for (const [parameter, rawValue] of iterateUrlQueryParameters(query)) {
+    const parsed = parsePostgrestFilter(rawValue);
+    if (parsed === undefined || parsed.negated) continue;
+    if (parsed.operator === "eq")
+      targets.push({ parameter, operator: "eq", values: [parsed.value] });
+    else if (parsed.operator === "in" && parsed.values.length > 0)
+      targets.push({ parameter, operator: "in", values: parsed.values });
+  }
+  return targets;
+};

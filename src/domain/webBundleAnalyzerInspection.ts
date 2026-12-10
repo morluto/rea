@@ -46,6 +46,7 @@ import {
   resolveSpecifier,
   isUrlLikeModuleSpecifier,
 } from "./webBundleAnalyzerAst.js";
+import { createJavaScriptClientSdkScan } from "./javascript/javascriptClientSdkEndpoints.js";
 import { createJavaScriptRpcScan } from "./javascript/javascriptRpcEndpoints.js";
 import { semanticStaticModuleSource } from "./javascript/javascriptModuleDeclaration.js";
 import { addFindingOnce } from "./javascript/javascriptStaticAnalysisFindings.js";
@@ -116,6 +117,10 @@ export const analyzeScript = (
     receivers.rpcClientRoots,
     index,
   );
+  const clientSdk = createJavaScriptClientSdkScan(
+    script.source.artifact.text,
+    index,
+  );
   traverseJavaScriptAst(file, {
     enter: (node, parent) => {
       accumulator.visitedNodes += 1;
@@ -132,11 +137,66 @@ export const analyzeScript = (
       const endpoint = rpc.inspect(node);
       if (endpoint !== undefined)
         addFinding(script, accumulator, "endpoints", { ...endpoint, node });
+      clientSdk.inspect(node);
     },
   });
   for (const endpoint of rpc.finish())
     if (endpoint !== undefined)
       addFinding(script, accumulator, "endpoints", endpoint);
+  const sdkResult = clientSdk.finish();
+  for (const endpoint of sdkResult.endpoints) {
+    const value = sanitizeEndpointCandidate(endpoint.value);
+    const key = compositeKey([
+      "sdk-finding",
+      script.script_key,
+      endpoint.sdk_profile,
+      endpoint.mechanism,
+      endpoint.method ?? null,
+      value,
+      endpoint.argument_keys ?? [],
+    ]);
+    addFindingOnce(accumulator, key, () =>
+      accumulator.endpoints.push({
+        value,
+        mechanism: endpoint.mechanism,
+        location: location(script.script_key, endpoint.node),
+        sdk_profile: endpoint.sdk_profile,
+        target_name: endpoint.target_name,
+        binding_evidence: endpoint.binding_evidence,
+        ...(endpoint.method === undefined ? {} : { method: endpoint.method }),
+        ...(endpoint.argument_keys === undefined
+          ? {}
+          : { argument_keys: [...endpoint.argument_keys] }),
+      }),
+    );
+  }
+  for (const summary of sdkResult.clientSummaries)
+    accumulator.sdkClients.push(summary);
+  for (const deferred of sdkResult.deferredCalls)
+    accumulator.deferredSdkCalls.push({
+      profile: deferred.profile,
+      value: deferred.value,
+      mechanism: deferred.mechanism,
+      target_name: deferred.target_name,
+      ...(deferred.method === undefined ? {} : { method: deferred.method }),
+      ...(deferred.argument_keys === undefined
+        ? {}
+        : { argument_keys: [...deferred.argument_keys] }),
+      ...(deferred.receiver === undefined
+        ? {}
+        : { receiver: deferred.receiver }),
+      ...(deferred.import_specifier === undefined
+        ? {}
+        : { import_specifier: deferred.import_specifier }),
+      ...(deferred.imported_name === undefined
+        ? {}
+        : { imported_name: deferred.imported_name }),
+      location: {
+        script_key: script.script_key,
+        line: deferred.location.start.line,
+        column: deferred.location.start.column,
+      },
+    });
   if (index.bindings.observations.returnedReferenceWidenings.size > 0)
     accumulator.widenedScripts.push(script.script_key);
   // Finishing route recovery can itself exhaust a getter or alias budget.
@@ -607,4 +667,10 @@ const vendorDetectors = [
   ),
   vendorDetector("Angular", "angular-runtime", ["ɵɵdefineComponent"], "high"),
   vendorDetector("Svelte", "svelte-runtime", ["svelte/internal"], "medium"),
+  vendorDetector(
+    "Supabase",
+    "supabase-runtime",
+    ["@supabase/supabase-js", "supabase-js", "PostgrestClient"],
+    "medium",
+  ),
 ] as const;

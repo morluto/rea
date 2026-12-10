@@ -1,4 +1,10 @@
 import type { ElectronStaticFindings } from "./electronStaticAnalysisTypes.js";
+import type {
+  JavaScriptSdkBindingEvidence,
+  JavaScriptSdkClientSummary,
+  JavaScriptSdkDeferredCall,
+  JavaScriptSdkHttpMethod,
+} from "./javascriptClientSdkTypes.js";
 import type { JavaScriptRouteSourceFacts } from "./javascriptRouteFacts.js";
 import type { JavaScriptStaticCoverage } from "./javascriptStaticCoverage.js";
 
@@ -74,6 +80,16 @@ export interface JavaScriptStaticEndpoint {
   readonly interpretation?: "candidate";
   /** The request target is unresolved source text rather than an exact value. */
   readonly resolution?: "partial";
+  /** HTTP method established by a recognized client SDK call shape. */
+  readonly method?: JavaScriptSdkHttpMethod;
+  /** Provider-neutral client SDK profile that recognized this endpoint. */
+  readonly sdk_profile?: string;
+  /** Literal table, RPC, edge-function, or storage bucket name from an SDK call. */
+  readonly target_name?: string;
+  /** Literal argument, body, or filter keys observed statically at the call site. */
+  readonly argument_keys?: readonly string[];
+  /** Provenance for how the SDK receiver and base origin were recognized. */
+  readonly binding_evidence?: JavaScriptSdkBindingEvidence;
   readonly module_key: string | null;
   /** Recovered factory runtime; absent when no bundler factory runtime was recovered. */
   readonly module_runtime?: string;
@@ -164,6 +180,10 @@ export interface JavaScriptStaticAnalysis {
     readonly location: JavaScriptSourceRange;
   }[];
   readonly vendors: readonly string[];
+  /** Per-file client SDK summaries used for cross-chunk origin and binding resolution. */
+  readonly sdk_clients?: readonly JavaScriptSdkClientSummary[];
+  /** Uncorroborated SDK calls awaiting bundle-level client or marker corroboration. */
+  readonly deferred_sdk_calls?: readonly JavaScriptSdkDeferredCall[];
   readonly electron: ElectronStaticFindings;
   readonly loaderCondition?: string;
   readonly limitations: readonly string[];

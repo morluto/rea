@@ -906,6 +906,47 @@ export function* finishRpcScanSteps(
   }
 }
 
+/** Feed one AST node into the provider-neutral client SDK call-shape scanner. */
+export const inspectClientSdkNode = (
+  node: t.Node,
+  context: FindingContext,
+): void => {
+  context.clientSdkScan?.inspect(node);
+};
+
+/** Finalize client SDK endpoints, summaries, and deferred calls for one source. */
+export function* finishClientSdkScanSteps(
+  context: FindingContext,
+): Generator<void, void> {
+  if (context.clientSdkScan === undefined) return;
+  const result = context.clientSdkScan.finish();
+  for (const endpoint of result.endpoints) {
+    addEndpoint(context, {
+      node: endpoint.node,
+      kind: "network",
+      value: endpoint.value,
+      mechanism: endpoint.mechanism,
+      sdkProfile: endpoint.sdk_profile,
+      targetName: endpoint.target_name,
+      bindingEvidence: endpoint.binding_evidence,
+      ...(endpoint.method === undefined ? {} : { method: endpoint.method }),
+      ...(endpoint.argument_keys === undefined
+        ? {}
+        : { argumentKeys: endpoint.argument_keys }),
+    });
+    yield;
+  }
+  for (const summary of result.clientSummaries)
+    context.accumulator.sdkClients.push(summary);
+  for (const deferred of result.deferredCalls) {
+    const { offset, ...serializable } = deferred;
+    context.accumulator.deferredSdkCalls.push({
+      offset: offset ?? 0,
+      value: serializable,
+    });
+  }
+}
+
 const inspectStorageCall = (
   node: JavaScriptCallLike,
   name: string,
@@ -1058,7 +1099,10 @@ export const addEndpoint = (
 ): void =>
   addLocatedFinding(context, {
     collection: context.accumulator.endpoints,
-    key: `endpoint\0${input.kind}\0${input.interpretation ?? "literal"}\0${input.resolution ?? "exact"}\0${input.value}`,
+    key:
+      input.sdkProfile === undefined
+        ? `endpoint\0${input.kind}\0${input.interpretation ?? "literal"}\0${input.resolution ?? "exact"}\0${input.value}`
+        : `endpoint\0sdk\0${input.sdkProfile}\0${input.method ?? ""}\0${input.mechanism}\0${input.value}\0${(input.argumentKeys ?? []).join(",")}`,
     node: input.node,
     value: {
       kind: input.kind,
@@ -1073,6 +1117,19 @@ export const addEndpoint = (
       ...(input.resolution === undefined
         ? {}
         : { resolution: input.resolution }),
+      ...(input.method === undefined ? {} : { method: input.method }),
+      ...(input.sdkProfile === undefined
+        ? {}
+        : { sdk_profile: input.sdkProfile }),
+      ...(input.targetName === undefined
+        ? {}
+        : { target_name: input.targetName }),
+      ...(input.argumentKeys === undefined
+        ? {}
+        : { argument_keys: input.argumentKeys }),
+      ...(input.bindingEvidence === undefined
+        ? {}
+        : { binding_evidence: input.bindingEvidence }),
       module_key: null,
       location: range(input.node),
     },

@@ -1,0 +1,343 @@
+import { describe, expect, it } from "vitest";
+
+import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
+import { resolveBundleClientSdkFindings } from "./javascriptClientSdkEndpoints.js";
+
+const sdkEndpoints = (source: string) =>
+  analyzeJavaScriptStaticSource(source).endpoints.filter(
+    (endpoint) => endpoint.sdk_profile === "supabase-js",
+  );
+
+describe("supabase-js client SDK static endpoint detection", () => {
+  it("recognizes from, rpc, functions.invoke, and storage.from on an explicit createClient binding with literal origin", () => {
+    const source = `
+      import { createClient } from "@supabase/supabase-js";
+      const supabase = createClient("https://proj123.supabase.co", "eyJhbGciOiJIUzI1NiJ9.payload.sig");
+
+      await supabase.from("items").select("id,title").eq("list_id", listId).order("created_at", { ascending: false });
+      await supabase.from("items").select("id", { count: "exact", head: true });
+      await supabase.from("items").insert({ list_id: listId, title }).select().single();
+      await supabase.from("items").update({ done: true }).eq("id", itemId);
+      await supabase.from("items").upsert([{ id: itemId, title }]);
+      await supabase.from("items").delete().eq("id", itemId);
+      await supabase.schema("private").from("audit_logs").select("*").in("actor_id", ids);
+      await supabase.rpc("create_item", { list_id: listId, title });
+      await supabase.rpc("count_items", { org_id: orgId }, { get: true });
+      await supabase.functions.invoke("send-email", { body: { to: email, subject } });
+      await supabase.functions.invoke("health-check", { method: "GET" });
+      await supabase.storage.from("avatars").upload("users/1.png", file, { upsert: true });
+      await supabase.storage.from("avatars").download(dynamicPath);
+      supabase.storage.from("avatars").getPublicUrl("logo.png");
+      await supabase.storage.from("avatars").list("users");
+      await supabase.storage.from("avatars").remove(["old.png"]);
+    `;
+    const found = sdkEndpoints(source);
+    expect(found).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          value: "https://proj123.supabase.co/rest/v1/items",
+          method: "GET",
+          mechanism: "sdk:supabase-js:from.select",
+          target_name: "items",
+          argument_keys: ["created_at", "list_id"],
+          binding_evidence: expect.objectContaining({
+            state: "observed",
+            basis: "client-factory-binding",
+            receiver: "supabase",
+            origin_source: "literal-factory",
+          }),
+        }),
+        expect.objectContaining({
+          value: "https://proj123.supabase.co/rest/v1/items",
+          method: "HEAD",
+          mechanism: "sdk:supabase-js:from.select",
+        }),
+        expect.objectContaining({
+          value: "https://proj123.supabase.co/rest/v1/items",
+          method: "POST",
+          mechanism: "sdk:supabase-js:from.insert",
+          argument_keys: ["list_id", "title"],
+        }),
+        expect.objectContaining({
+          value: "https://proj123.supabase.co/rest/v1/items",
+          method: "PATCH",
+          mechanism: "sdk:supabase-js:from.update",
+          argument_keys: ["done", "id"],
+        }),
+        expect.objectContaining({
+          value: "https://proj123.supabase.co/rest/v1/items",
+          method: "POST",
+          mechanism: "sdk:supabase-js:from.upsert",
+          argument_keys: ["id", "title"],
+        }),
+        expect.objectContaining({
+          value: "https://proj123.supabase.co/rest/v1/items",
+          method: "DELETE",
+          mechanism: "sdk:supabase-js:from.delete",
+          argument_keys: ["id"],
+        }),
+        expect.objectContaining({
+          value: "https://proj123.supabase.co/rest/v1/audit_logs",
+          method: "GET",
+          target_name: "audit_logs",
+          argument_keys: ["actor_id"],
+        }),
+        expect.objectContaining({
+          value: "https://proj123.supabase.co/rest/v1/rpc/create_item",
+          method: "POST",
+          mechanism: "sdk:supabase-js:rpc",
+          target_name: "create_item",
+          argument_keys: ["list_id", "title"],
+        }),
+        expect.objectContaining({
+          value: "https://proj123.supabase.co/rest/v1/rpc/count_items",
+          method: "GET",
+          mechanism: "sdk:supabase-js:rpc",
+          target_name: "count_items",
+          argument_keys: ["org_id"],
+        }),
+        expect.objectContaining({
+          value: "https://proj123.supabase.co/functions/v1/send-email",
+          method: "POST",
+          mechanism: "sdk:supabase-js:functions.invoke",
+          target_name: "send-email",
+          argument_keys: ["subject", "to"],
+        }),
+        expect.objectContaining({
+          value: "https://proj123.supabase.co/functions/v1/health-check",
+          method: "GET",
+          mechanism: "sdk:supabase-js:functions.invoke",
+          target_name: "health-check",
+        }),
+        expect.objectContaining({
+          value:
+            "https://proj123.supabase.co/storage/v1/object/avatars/users/1.png",
+          method: "POST",
+          mechanism: "sdk:supabase-js:storage.upload",
+          target_name: "avatars",
+          argument_keys: ["upsert"],
+        }),
+        expect.objectContaining({
+          value: "https://proj123.supabase.co/storage/v1/object/avatars",
+          method: "GET",
+          mechanism: "sdk:supabase-js:storage.download",
+          target_name: "avatars",
+        }),
+        expect.objectContaining({
+          value:
+            "https://proj123.supabase.co/storage/v1/object/public/avatars/logo.png",
+          method: "GET",
+          mechanism: "sdk:supabase-js:storage.getPublicUrl",
+        }),
+        expect.objectContaining({
+          value: "https://proj123.supabase.co/storage/v1/object/list/avatars",
+          method: "POST",
+          mechanism: "sdk:supabase-js:storage.list",
+        }),
+        expect.objectContaining({
+          value: "https://proj123.supabase.co/storage/v1/object/avatars",
+          method: "DELETE",
+          mechanism: "sdk:supabase-js:storage.remove",
+        }),
+      ]),
+    );
+    expect(found).toHaveLength(16);
+  });
+
+  it("keeps origin unknown when client URL is dynamic and supports Promise .then chains", () => {
+    const source = `
+      import { createClient } from "@supabase/supabase-js";
+      const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_KEY);
+      supabase.from("tasks").select("*").eq("owner_id", uid).then((r) => r.data);
+      supabase.rpc("archive_task", { task_id: tid }).then(handle);
+      supabase.functions.invoke("notify", { body: JSON.stringify({ task_id: tid }) }).catch(log);
+    `;
+    const found = sdkEndpoints(source);
+    expect(found).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          value: "/rest/v1/tasks",
+          method: "GET",
+          argument_keys: ["owner_id"],
+          binding_evidence: expect.objectContaining({
+            state: "observed",
+            origin_source: "unknown",
+          }),
+        }),
+        expect.objectContaining({
+          value: "/rest/v1/rpc/archive_task",
+          method: "POST",
+          argument_keys: ["task_id"],
+          binding_evidence: expect.objectContaining({
+            state: "observed",
+            origin_source: "unknown",
+          }),
+        }),
+        expect.objectContaining({
+          value: "/functions/v1/notify",
+          method: "POST",
+          argument_keys: ["task_id"],
+          binding_evidence: expect.objectContaining({
+            state: "observed",
+            origin_source: "unknown",
+          }),
+        }),
+      ]),
+    );
+    expect(found).toHaveLength(3);
+  });
+
+  it("keeps minified receivers inferred while retaining binding evidence", () => {
+    const source = `
+      const u = "https://minproj.supabase.co";
+      const e = Ve(u, "eyJhbGciOiJIUzI1NiJ9.eyJ.sig");
+      e.from("lists").select("id,name").eq("user_id", a);
+      e.rpc("create_list", { name: b });
+      e.functions.invoke("sync-list", { body: { list_id: c } });
+    `;
+    const found = sdkEndpoints(source);
+    expect(found).toHaveLength(3);
+    for (const endpoint of found) {
+      expect(endpoint.value.startsWith("https://minproj.supabase.co/")).toBe(
+        true,
+      );
+      expect(endpoint.binding_evidence).toMatchObject({
+        state: "inferred",
+        basis: "client-factory-binding",
+        receiver: "e",
+        origin_source: "literal-factory",
+      });
+    }
+  });
+
+  it("avoids false positives on standard globals and uncorroborated non-Supabase rpc calls", () => {
+    const source = `
+      const arr = Array.from("items");
+      const buf = Buffer.from("hello");
+      const out = customTransport.rpc("ping", { ok: true });
+      const req = other.from("source").map((x) => x);
+    `;
+    const analysis = analyzeJavaScriptStaticSource(source);
+    expect(
+      analysis.endpoints.filter((e) => e.sdk_profile === "supabase-js"),
+    ).toEqual([]);
+    // Uncorroborated rpc stays deferred and is dropped when the bundle has no Supabase SDK.
+    const resolved = resolveBundleClientSdkFindings([
+      {
+        id: "app.js",
+        endpoints: analysis.endpoints,
+        sdkClients: analysis.sdk_clients ?? [],
+        deferredCalls: analysis.deferred_sdk_calls ?? [],
+      },
+    ]);
+    expect(resolved[0]?.promotedCalls).toEqual([]);
+  });
+
+  it("resolves cross-chunk minified client imports, deferred rpc calls, and unique bundle origins", () => {
+    const clientChunk = analyzeJavaScriptStaticSource(`
+      const r = "https://splitproj.supabase.co";
+      const s = Ve(r, "eyJhbGciOiJIUzI1NiJ9.eyJ.sig");
+      export { s as a };
+    `);
+    const rpcOnlyChunk = analyzeJavaScriptStaticSource(`
+      import { a as t } from "./supabase-chunk.js";
+      export async function create(x) {
+        await t.rpc("create_item", { list_id: x, title: "Hello" });
+      }
+    `);
+    const functionsChunk = analyzeJavaScriptStaticSource(`
+      import { a as t } from "./supabase-chunk.js";
+      export async function notify(x) {
+        await t.functions.invoke("notify-owner", { body: { list_id: x } });
+      }
+    `);
+    expect(rpcOnlyChunk.deferred_sdk_calls).toHaveLength(1);
+    const resolved = resolveBundleClientSdkFindings([
+      {
+        id: "assets/supabase-chunk.js",
+        endpoints: clientChunk.endpoints,
+        sdkClients: clientChunk.sdk_clients ?? [],
+        deferredCalls: clientChunk.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "assets/rpc-chunk.js",
+        endpoints: rpcOnlyChunk.endpoints,
+        sdkClients: rpcOnlyChunk.sdk_clients ?? [],
+        deferredCalls: rpcOnlyChunk.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "assets/functions-chunk.js",
+        endpoints: functionsChunk.endpoints,
+        sdkClients: functionsChunk.sdk_clients ?? [],
+        deferredCalls: functionsChunk.deferred_sdk_calls ?? [],
+      },
+    ]);
+    expect(resolved[1]!.promotedCalls).toContainEqual(
+      expect.objectContaining({
+        resolvedValue: "https://splitproj.supabase.co/rest/v1/rpc/create_item",
+        method: "POST",
+        target_name: "create_item",
+        argument_keys: ["list_id", "title"],
+        binding_evidence: expect.objectContaining({
+          state: "inferred",
+          basis: "imported-client-binding",
+          receiver: "t",
+          resolved_source: "assets/supabase-chunk.js",
+          origin_source: "literal-factory",
+        }),
+      }),
+    );
+    expect(resolved[2]!.endpoints).toContainEqual(
+      expect.objectContaining({
+        value: "https://splitproj.supabase.co/functions/v1/notify-owner",
+        method: "POST",
+        argument_keys: ["list_id"],
+        binding_evidence: expect.objectContaining({
+          state: "inferred",
+          basis: "imported-client-binding",
+          receiver: "t",
+          import_specifier: "./supabase-chunk.js",
+          imported_name: "a",
+          resolved_source: "assets/supabase-chunk.js",
+          origin_source: "literal-factory",
+        }),
+      }),
+    );
+  });
+
+  it("leaves origin unknown when multiple distinct Supabase origins exist across a bundle", () => {
+    const chunkA = analyzeJavaScriptStaticSource(
+      `export const a = createClient("https://one.supabase.co", "eyJ1.a.b");`,
+    );
+    const chunkB = analyzeJavaScriptStaticSource(
+      `export const b = createClient("https://two.supabase.co", "eyJ2.a.b");`,
+    );
+    const caller = analyzeJavaScriptStaticSource(
+      `function f(c) { return c.functions.invoke("ping", { body: { k: 1 } }); }`,
+    );
+    const resolved = resolveBundleClientSdkFindings([
+      {
+        id: "a.js",
+        endpoints: chunkA.endpoints,
+        sdkClients: chunkA.sdk_clients ?? [],
+        deferredCalls: chunkA.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "b.js",
+        endpoints: chunkB.endpoints,
+        sdkClients: chunkB.sdk_clients ?? [],
+        deferredCalls: chunkB.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "caller.js",
+        endpoints: caller.endpoints,
+        sdkClients: caller.sdk_clients ?? [],
+        deferredCalls: caller.deferred_sdk_calls ?? [],
+      },
+    ]);
+    expect(resolved[2]?.endpoints[0]).toMatchObject({
+      value: "/functions/v1/ping",
+      binding_evidence: { origin_source: "unknown" },
+    });
+  });
+});

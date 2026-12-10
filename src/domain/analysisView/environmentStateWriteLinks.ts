@@ -23,6 +23,11 @@ import {
 } from "./environmentStateRules.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 import {
+  isPostgrestRpcPath,
+  isSupabaseEdgeFunctionPath,
+  postgrestFilterTargets,
+} from "./postgrestQuery.js";
+import {
   pathValuesOf,
   pathParameterKeys,
   type FieldRule,
@@ -55,15 +60,16 @@ const unwrapped = (value: JsonValue): JsonValue =>
  */
 export const respondedIds = (body: JsonValue | undefined): string[] => {
   if (body === undefined || body === null) return [];
+  const target = unwrapped(body);
   const named = (value: JsonValue | undefined): string[] => {
     const text = scalarText(value);
     return text !== undefined && text.length >= MIN_ID_LENGTH ? [text] : [];
   };
-  if (!isObject(body)) return named(body);
-  const members = Object.values(body);
+  if (!isObject(target)) return named(target);
+  const members = Object.values(target);
   return [
     ...new Set([
-      ...identityValues(body),
+      ...identityValues(target),
       ...(members.length === 1 ? named(members[0]) : []),
       ...members.flatMap((member) => identityValues(unwrapped(member))),
     ]),
@@ -280,9 +286,11 @@ export const creationLimit = (
 
 /**
  * The state type and collection a POST whose path names none creates into: that of the first later
- * successful item read naming an id its first successful call returned, before any other tool's
- * write, when neither the initial state nor any read finished before the call of that id, its
- * type's lists or its collection showed that id. A short id may be any type's, so it links only to a type read before the call.
+ * successful item or list read showing an id its first successful call returned, before any other
+ * tool's write, when neither the initial state nor any read finished before the call of that id,
+ * its type's lists or its collection showed that id. A short id may be any type's, so it links only
+ * to a type read before the call (and on a list read, only when targeted by a PostgREST filter or
+ * returned alone).
  */
 export const linkedCreate = (input: {
   readonly tool: StateToolFacts;
@@ -304,67 +312,175 @@ export const linkedCreate = (input: {
   const post = records[first]!;
   const ids = new Set(input.respondedIds(post.ordinal));
   if (ids.size === 0) return undefined;
-  for (let index = first + 1; index < records.length; index++) {
-    const record = records[index]!;
-    // Another write may have made what a later read shows, so the search ends there.
-    if (!own.has(record.ordinal) && input.isWrite(record)) return undefined;
-    const view = input.viewOf(record.ordinal);
-    // A read naming the id but showing no entity, such as JSON null, says nothing of where the call created.
-    if (
-      record.method !== "GET" ||
-      !succeeded(record) ||
-      view?.shape !== "item" ||
-      !ids.has(lastSegmentValue(record.path)) ||
-      !input.showsItem(record.ordinal, lastSegmentValue(record.path))
-    )
-      continue;
-    const id = lastSegmentValue(record.path);
-    const collection = collectionPathOf(record, true);
-    // Only reads finished before the call began can show that the candidate already existed.
-    const before = records
-      .slice(0, first)
-      .filter((earlier) => input.chronology.completedBefore(earlier, post));
-    // An earlier read of the id under another type or collection names another entity.
+  // Only reads finished before the call began can show that the candidate already existed.
+  const before = records
+    .slice(0, first)
+    .filter((earlier) => input.chronology.completedBefore(earlier, post));
+  const heldBefore = (
+    type: string,
+    collection: string,
+    id: string,
+  ): boolean => {
     const readBefore = before.some((earlier) => {
       const read = input.viewOf(earlier.ordinal);
       return (
         earlier.method === "GET" &&
         succeeded(earlier) &&
         lastSegmentValue(earlier.path) === id &&
-        ((read?.shape === "item" && read.type === view.type) ||
+        ((read?.shape === "item" && read.type === type) ||
           normalizedPath(collectionPathOf(earlier, true)) ===
             normalizedPath(collection)) &&
         input.showsItem(earlier.ordinal, id)
       );
     });
-    const held =
+    return (
       readBefore ||
       input.entities.some(
-        (entity) => entity.type === view.type && entity.id === id,
+        (entity) => entity.type === type && entity.id === id,
       ) ||
       before.some((earlier) => {
         const read = input.viewOf(earlier.ordinal);
         return (
           earlier.method === "GET" &&
           succeeded(earlier) &&
-          ((read?.shape === "list" && read.type === view.type) ||
+          ((read?.shape === "list" && read.type === type) ||
             normalizedPath(earlier.path) === normalizedPath(collection)) &&
           input.shownIds(earlier.ordinal).has(id)
         );
+      })
+    );
+  };
+  const seenTypeBefore = (type: string): boolean =>
+    before.some((earlier) => {
+      const read = input.viewOf(earlier.ordinal);
+      return (
+        earlier.method === "GET" &&
+        succeeded(earlier) &&
+        (read?.shape === "item" || read?.shape === "list") &&
+        read.type === type
+      );
+    });
+  for (let index = first + 1; index < records.length; index++) {
+    const record = records[index]!;
+    // Another write may have made what a later read shows, so the search ends there.
+    if (!own.has(record.ordinal) && input.isWrite(record)) return undefined;
+    if (record.method !== "GET" || !succeeded(record)) continue;
+    const view = input.viewOf(record.ordinal);
+    if (view?.shape === "item") {
+      // A read naming the id but showing no entity, such as JSON null, says nothing of where the call created.
+      const id = lastSegmentValue(record.path);
+      if (!ids.has(id) || !input.showsItem(record.ordinal, id)) continue;
+      const collection = collectionPathOf(record, true);
+      const held = heldBefore(view.type, collection, id);
+      const unseen = id.length < MIN_ID_LENGTH && !seenTypeBefore(view.type);
+      return held || unseen ? undefined : { type: view.type, collection };
+    }
+    if (view?.shape === "list") {
+      const shown = input.shownIds(record.ordinal);
+      const matched = [...ids].filter((id) => shown.has(id));
+      if (matched.length === 0) continue;
+      const collection = collectionPathOf(record, false);
+      const filterValues = new Set(
+        postgrestFilterTargets(record.query).flatMap((target) => target.values),
+      );
+      const fresh = matched.filter((id) => {
+        if (heldBefore(view.type, collection, id)) return false;
+        if (id.length < MIN_ID_LENGTH)
+          return (
+            seenTypeBefore(view.type) &&
+            (shown.size === 1 || filterValues.has(id))
+          );
+        return true;
       });
-    const unseen =
-      id.length < MIN_ID_LENGTH &&
-      !before.some((earlier) => {
-        const read = input.viewOf(earlier.ordinal);
-        return (
-          earlier.method === "GET" &&
-          succeeded(earlier) &&
-          (read?.shape === "item" || read?.shape === "list") &&
-          read.type === view.type
-        );
-      });
-    return held || unseen ? undefined : { type: view.type, collection };
+      if (fresh.length > 0) return { type: view.type, collection };
+    }
   }
+  return undefined;
+};
+
+/** Explain why an RPC, edge-function, or PostgREST-related POST could not be linked to a modelled state target. */
+const diagnoseUnlinkedPost = (input: {
+  readonly tool: StateToolFacts;
+  readonly chronology: StateRecordChronology;
+  readonly records: readonly StateRecordFacts[];
+  readonly isWrite: (record: StateRecordFacts) => boolean;
+  readonly viewOf: (ordinal: number) => StateView | undefined;
+  readonly entities: readonly StateEntity[];
+  readonly respondedIds: (ordinal: number) => readonly string[];
+  readonly shownIds: (ordinal: number) => ReadonlySet<string>;
+}): string | undefined => {
+  const isSupabaseRpcOrFunction =
+    isPostgrestRpcPath(input.tool.path_template) ||
+    isSupabaseEdgeFunctionPath(input.tool.path_template);
+  const { tool, records } = input;
+  const own = new Set(tool.record_ordinals);
+  const first = records.findIndex(
+    (record) => own.has(record.ordinal) && succeeded(record),
+  );
+  if (first === -1)
+    return isSupabaseRpcOrFunction
+      ? "No successful call was recorded for this write, so no response identity could be linked to a PostgREST read."
+      : undefined;
+  const post = records[first]!;
+  const ids = new Set(input.respondedIds(post.ordinal));
+  if (ids.size === 0)
+    return isSupabaseRpcOrFunction
+      ? "The response returned no candidate entity identity, so it could not be linked to a modelled PostgREST read."
+      : undefined;
+
+  let filterRef:
+    | {
+        readonly path: string;
+        readonly parameter: string;
+        readonly operator: string;
+      }
+    | undefined;
+  let recordedViewMatch:
+    | { readonly path: string; readonly reason: string }
+    | undefined;
+  let existingType: string | undefined;
+
+  for (let index = first + 1; index < records.length; index++) {
+    const record = records[index]!;
+    if (!own.has(record.ordinal) && input.isWrite(record)) break;
+    if (record.method !== "GET" || !succeeded(record)) continue;
+    const view = input.viewOf(record.ordinal);
+    const shown = input.shownIds(record.ordinal);
+    const matchedInBody = [...ids].find((id) => shown.has(id));
+    if (matchedInBody !== undefined) {
+      if (view?.shape === "recorded") {
+        recordedViewMatch ??= { path: record.path, reason: view.reason };
+      } else if (view?.shape === "list" || view?.shape === "item") {
+        if (
+          input.entities.some(
+            (entity) =>
+              entity.type === view.type && entity.id === matchedInBody,
+          )
+        )
+          existingType ??= view.type;
+      }
+      continue;
+    }
+    for (const filter of postgrestFilterTargets(record.query)) {
+      if (filter.values.some((value) => ids.has(value))) {
+        filterRef ??= {
+          path: record.path,
+          parameter: filter.parameter,
+          operator: filter.operator,
+        };
+        break;
+      }
+    }
+  }
+
+  if (recordedViewMatch !== undefined)
+    return `Returned id appeared in later read ${recordedViewMatch.path}, but that view is recorded-only (${recordedViewMatch.reason}) and cannot serve as a modelled state target; record an initial baseline read before the write.`;
+  if (filterRef !== undefined)
+    return `Returned id matched PostgREST filter ${filterRef.parameter}=${filterRef.operator}.<id> on ${filterRef.path} rather than an entity identity in that table; record a read of the created object's own table showing that id.`;
+  if (existingType !== undefined && isSupabaseRpcOrFunction)
+    return `Returned id already existed in ${existingType} before this call, so it could not be linked as a create; non-create RPC or edge-function mutations require a direct resource target.`;
+  if (isSupabaseRpcOrFunction)
+    return "The response returned candidate id(s), but no later read before the next write showed any of them in a modelled collection or item view.";
   return undefined;
 };
 
@@ -461,23 +577,29 @@ export const linkedTarget = (
   readonly effect: WriteEffect;
   readonly target: string | null;
   readonly collection?: string;
+  readonly detail?: string;
 } => {
+  const linkInput = {
+    tool,
+    records: input.records,
+    chronology: input.chronology,
+    isWrite: input.isWrite,
+    viewOf: input.viewOf,
+    entities: input.entities,
+    respondedIds: (ordinal: number) => input.io.withBody(ordinal, respondedIds),
+    shownIds: (ordinal: number) => input.io.withBody(ordinal, listedIds),
+    showsItem: (ordinal: number, id: string) =>
+      input.io.withBody(ordinal, (body) => showsItem(body, id)),
+  };
   const link =
     classified.effect === "none" && tool.method === "POST"
-      ? linkedCreate({
-          tool,
-          records: input.records,
-          chronology: input.chronology,
-          isWrite: input.isWrite,
-          viewOf: input.viewOf,
-          entities: input.entities,
-          respondedIds: (ordinal) => input.io.withBody(ordinal, respondedIds),
-          shownIds: (ordinal) => input.io.withBody(ordinal, listedIds),
-          showsItem: (ordinal, id) =>
-            input.io.withBody(ordinal, (body) => showsItem(body, id)),
-        })
+      ? linkedCreate(linkInput)
       : undefined;
-  return link === undefined
-    ? classified
-    : { effect: "create", target: link.type, collection: link.collection };
+  if (link !== undefined)
+    return { effect: "create", target: link.type, collection: link.collection };
+  const detail =
+    classified.effect === "none" && tool.method === "POST"
+      ? diagnoseUnlinkedPost(linkInput)
+      : undefined;
+  return detail === undefined ? classified : { ...classified, detail };
 };

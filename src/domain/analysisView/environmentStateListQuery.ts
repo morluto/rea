@@ -5,6 +5,11 @@ import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js
 import { literalSubstringPredicate } from "../analysisSearch.js";
 import { directionOf, orderRole } from "./environmentStateOrderParameters.js";
 import {
+  evaluatePostgrestFilter,
+  parsePostgrestFilter,
+  parsePostgrestOrder,
+} from "./postgrestQuery.js";
+import {
   ownMember,
   isObject,
   recordedItemCount,
@@ -19,7 +24,11 @@ import { counterAt, withCounter } from "./environmentStateCounters.js";
 
 /** What one list query parameter does to a list, learned from the recorded lines it explains. */
 export type QueryParameter =
-  | { readonly role: "filter"; readonly field: string }
+  | {
+      readonly role: "filter";
+      readonly field: string;
+      readonly syntax?: "postgrest";
+    }
   | { readonly role: "search"; readonly fields: string[] }
   | { readonly role: "sort" }
   | { readonly role: "direction" }
@@ -130,6 +139,12 @@ const sortKey = (
   }
   const whole = field(value);
   if (whole !== undefined) return { field: whole, descending: false };
+  const postgrestOrder = parsePostgrestOrder(value);
+  if (postgrestOrder !== undefined) {
+    const named = field(postgrestOrder.column);
+    if (named !== undefined)
+      return { field: named, descending: postgrestOrder.descending };
+  }
   const suffixed = /^(.+?)[\s:_-](asc|desc)$/iu.exec(value);
   const named = suffixed === null ? undefined : field(suffixed[1]!);
   return named === undefined
@@ -186,11 +201,23 @@ const readCall = (
     const number = integer(value);
     if (parameter === undefined || taken.has(parameter.role)) return undefined;
     if (PAGING_ROLES.has(parameter.role)) taken.add(parameter.role);
-    if (parameter.role === "filter")
-      call.selections.push((entity) =>
-        holds(ownMember(entity.fields, parameter.field), value),
-      );
-    else if (parameter.role === "search") {
+    if (parameter.role === "filter") {
+      if (parameter.syntax === "postgrest") {
+        const parsed = parsePostgrestFilter(value);
+        if (parsed === undefined) return undefined;
+        call.selections.push((entity) =>
+          evaluatePostgrestFilter(
+            parsed,
+            ownMember(entity.fields, parameter.field),
+            holds,
+          ),
+        );
+      } else {
+        call.selections.push((entity) =>
+          holds(ownMember(entity.fields, parameter.field), value),
+        );
+      }
+    } else if (parameter.role === "search") {
       if (!plainSearch(value)) return undefined;
       call.selections.push(contains(parameter.fields, value));
     } else if (parameter.role === "sort") call.sort = value;
@@ -332,19 +359,37 @@ const filterFields = (
   items: readonly JsonObject[],
   name: string,
   value: string,
-): string[] =>
-  items.length === 0
-    ? []
-    : Object.keys(items[0]!)
-        .filter((field) =>
-          items.every((item) => holds(ownMember(item, field), value)),
-        )
-        .sort(
-          (left, right) =>
-            Number(normalized(right) === normalized(name)) -
-            Number(normalized(left) === normalized(name)),
-        )
-        .slice(0, 4);
+): { readonly field: string; readonly syntax?: "postgrest" }[] => {
+  if (items.length === 0) return [];
+  const postgrest = parsePostgrestFilter(value);
+  if (postgrest !== undefined) {
+    const matched = Object.keys(items[0]!)
+      .filter((field) =>
+        items.every((item) =>
+          evaluatePostgrestFilter(postgrest, ownMember(item, field), holds),
+        ),
+      )
+      .sort(
+        (left, right) =>
+          Number(normalized(right) === normalized(name)) -
+          Number(normalized(left) === normalized(name)),
+      )
+      .slice(0, 4);
+    if (matched.length > 0)
+      return matched.map((field) => ({ field, syntax: "postgrest" as const }));
+  }
+  return Object.keys(items[0]!)
+    .filter((field) =>
+      items.every((item) => holds(ownMember(item, field), value)),
+    )
+    .sort(
+      (left, right) =>
+        Number(normalized(right) === normalized(name)) -
+        Number(normalized(left) === normalized(name)),
+    )
+    .slice(0, 4)
+    .map((field) => ({ field }));
+};
 
 const isUrl = (value: string): boolean =>
   /^[a-z][a-z0-9+.-]*:\/\//iu.test(value);
@@ -396,8 +441,16 @@ const choicesFor = (
     if (fields.length > 0) choices.push({ role: "search", fields });
   }
   if (choices.length === 0 || SEARCH.has(key))
-    for (const field of filterFields(items, name, value))
-      choices.push({ role: "filter", field });
+    for (const candidate of filterFields(items, name, value))
+      choices.push(
+        candidate.syntax === undefined
+          ? { role: "filter", field: candidate.field }
+          : {
+              role: "filter",
+              field: candidate.field,
+              syntax: candidate.syntax,
+            },
+      );
   choices.push({ role: "inert", values: [value] });
   return choices;
 };
@@ -426,7 +479,7 @@ const listsAsRecorded = (
   );
 };
 
-/** A filter that keeps every entity of the line's collection shows nothing a flag would not: it stays inert for that value. */
+/** A filter that keeps every entity of the line's collection shows nothing a flag would not: it stays inert for that value, unless explicit PostgREST operator syntax names the matching column. */
 const withoutIdleFilters = (
   line: QueryLine,
   chosen: Record<string, QueryParameter>,
@@ -434,10 +487,25 @@ const withoutIdleFilters = (
   Object.fromEntries(
     Object.entries(chosen).map(([name, role]) => {
       const value = line.values.get(name)!;
-      return role.role === "filter" &&
-        line.entities.every((entity) =>
-          holds(ownMember(entity.fields, role.field), value),
-        )
+      if (role.role !== "filter") return [name, role];
+      if (role.syntax === "postgrest") {
+        const parsed = parsePostgrestFilter(value);
+        if (parsed !== undefined && namedLike(role.field, name))
+          return [name, role];
+        return parsed !== undefined &&
+          line.entities.every((entity) =>
+            evaluatePostgrestFilter(
+              parsed,
+              ownMember(entity.fields, role.field),
+              holds,
+            ),
+          )
+          ? [name, { role: "inert", values: [value] }]
+          : [name, role];
+      }
+      return line.entities.every((entity) =>
+        holds(ownMember(entity.fields, role.field), value),
+      )
         ? [name, { role: "inert", values: [value] }]
         : [name, role];
     }),
