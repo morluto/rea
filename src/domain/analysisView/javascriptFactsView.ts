@@ -1,9 +1,10 @@
 import { lowerBoundNumber } from "../../kernel/lowerBoundNumber.js";
 import { appendToMapList } from "../appendToMapList.js";
 import type { JsonValue } from "../jsonValue.js";
-import { jsonValueByteLength } from "../jsonValueByteLength.js";
-import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
-import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
+import {
+  createRowByteBudget,
+  type RowByteBudget,
+} from "./analysisViewPageBudget.js";
 import { z } from "zod";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
@@ -361,41 +362,6 @@ const selectMultiBucketPage = (
   return page;
 };
 
-export interface RowByteBudget {
-  readonly canAdmitMore: () => boolean;
-  readonly admit: (row: JsonValue) => boolean;
-}
-
-/**
- * Bound selected rows to ANALYSIS_VIEW_PAGE_BYTES beside `envelope`, admitting
- * a single oversized first row when it exceeds the budget on its own.
- */
-export const createRowByteBudget = (envelope: JsonValue): RowByteBudget => {
-  let bytes = viewPageBytesWithDigest(envelope);
-  let count = 0;
-  let full = false;
-  return {
-    canAdmitMore: () => !full,
-    admit: (row) => {
-      if (full) return false;
-      const remaining = Math.max(0, ANALYSIS_VIEW_PAGE_BYTES - bytes);
-      const size = jsonValueByteLength(row, remaining) + Number(count > 0);
-      if (bytes + size > ANALYSIS_VIEW_PAGE_BYTES) {
-        if (count === 0) {
-          full = true;
-          count = 1;
-          return true;
-        }
-        full = true;
-        return false;
-      }
-      bytes += size;
-      count += 1;
-      return true;
-    },
-  };
-};
-
 const selectFactsSlice = (
   entries: readonly FactEntry[],
   offset: number,
@@ -578,7 +544,9 @@ export const projectJavaScriptFacts = (
   if (selection === null) return { rows: [], total: 0 };
   const keys = [...new Set(view.property_keys)];
   const budget =
-    pageEnvelope === undefined ? undefined : createRowByteBudget(pageEnvelope);
+    pageEnvelope === undefined
+      ? undefined
+      : createRowByteBudget(pageEnvelope, "retain");
   const index = getFactsIndex(nodes, cacheOwner);
   if (index !== undefined && selection.properties === null)
     return projectIndexedFacts(
@@ -692,7 +660,9 @@ export const projectJavaScriptFactGroups = (
     },
   );
   const budget =
-    pageEnvelope === undefined ? undefined : createRowByteBudget(pageEnvelope);
+    pageEnvelope === undefined
+      ? undefined
+      : createRowByteBudget(pageEnvelope, "retain");
   const rows: FactGroupRow[] = [];
   for (const [, group] of factGroupPage(groups, view)) {
     if (budget !== undefined && !budget.canAdmitMore()) break;

@@ -23,8 +23,8 @@ import {
   type JavaScriptApplicationSourceCoverage,
 } from "./javascriptApplicationCoverage.js";
 import { PLACEHOLDER_COVERAGE } from "./byteBoundedViewRows.js";
+import { createRowByteBudget } from "./analysisViewPageBudget.js";
 import {
-  createRowByteBudget,
   projectJavaScriptFactGroups,
   projectJavaScriptFacts,
   javascriptFactGroupsViewRequestSchema,
@@ -409,7 +409,7 @@ const selectBoundedRows = <Source, Row>(
   project: (entry: Source) => Row,
   envelope: JsonValue,
 ): Row[] => {
-  const budget = createRowByteBudget(envelope);
+  const budget = createRowByteBudget(envelope, "retain");
   const rows: Row[] = [];
   for (const entry of entries) {
     if (!budget.canAdmitMore()) break;
