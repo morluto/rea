@@ -15,16 +15,15 @@ does not establish which server an approval wildcard covers. See
 
 ## Choose the remedy from the observed failure
 
-| Observation                                                                                                                      | Meaning and next step                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No REA tools in the active session                                                                                               | If REA was installed as a client plugin, follow the plugin section below. Otherwise inspect registration with `rea doctor --client codex --json`. A skill installation alone does not register MCP.                                                                                                                                                                                                                                                                                                                    |
-| Missing, malformed or stale registration                                                                                         | Prepare a scoped setup plan; apply only authorized changes with backups.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Aligned registration, but no connected tools                                                                                     | Restart/reconnect the client. Doctor checks registration; it cannot establish the current agent's connection. Inspect the client's launch error if reconnection fails.                                                                                                                                                                                                                                                                                                                                                 |
-| MCP connection dropped or REA could not start                                                                                    | Follow the [recovery ladder](#recovery-ladder). Doctor cannot restore a live connection by itself.                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `MCP tool call requires approval, but approval policy is never`                                                                  | Codex rejected the call before REA executed it. Do not install an engine or repeat setup to solve this client-policy decision. See the approval section below.                                                                                                                                                                                                                                                                                                                                                         |
-| REA returns `provider_unavailable` or an unavailable tool entry                                                                  | Read that operation's provider diagnostics or `binary_session.result.tool_availability`. Expand each group's tool names and inherit the shared client requirements unless overridden. Use the operation's availability, reason, and remediation; a complete tool catalog does not imply every operation is available. Request `{"detail": "complete"}` only for provider diagnostics.                                                                                                                                  |
-| `rea` is missing in a child shell, or Node is incompatible                                                                       | Inspect the actual shell PATH and launcher/runtime. A prefix installation may be absent from a login shell's PATH; this does not establish a broken MCP registration.                                                                                                                                                                                                                                                                                                                                                  |
-| Target, format, or partial refusal (`details.failure_kind`, `unsupported_target`, `input_conflict`, `host_io_failed`, `partial`) | Branch on `details.failure_kind` (replacing removed `details.format_failure`) and top-level `retry_class` (`never`, `change_first`, `same_call`; read `retry_class` rather than legacy `retry`). Read `details.path`, `details.reason`, `details.inputs` on conflicts, and `details.related_operations` when offered; `partial` means work stopped at a delivery or decode limit while `truncated` marks early EOF. See [target failures](https://github.com/morluto/rea/blob/main/docs/reference/target-failures.md). |
+| Observation                                                     | Meaning and next step                                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No REA tools in the active session                              | If REA was installed as a client plugin, follow the plugin section below. Otherwise inspect registration with `rea doctor --client codex --json`. A skill installation alone does not register MCP.                                                                                                                                                                                   |
+| Missing, malformed or stale registration                        | Prepare a scoped setup plan; apply only authorized changes with backups.                                                                                                                                                                                                                                                                                                              |
+| Aligned registration, but no connected tools                    | Restart/reconnect the client. Doctor checks registration; it cannot establish the current agent's connection. Inspect the client's launch error if reconnection fails.                                                                                                                                                                                                                |
+| MCP connection dropped or REA could not start                   | Follow the [recovery ladder](#recovery-ladder). Doctor cannot restore a live connection by itself.                                                                                                                                                                                                                                                                                    |
+| `MCP tool call requires approval, but approval policy is never` | Codex rejected the call before REA executed it. Do not install an engine or repeat setup to solve this client-policy decision. See the approval section below.                                                                                                                                                                                                                        |
+| REA returns `provider_unavailable` or an unavailable tool entry | Read that operation's provider diagnostics or `binary_session.result.tool_availability`. Expand each group's tool names and inherit the shared client requirements unless overridden. Use the operation's availability, reason, and remediation; a complete tool catalog does not imply every operation is available. Request `{"detail": "complete"}` only for provider diagnostics. |
+| `rea` is missing in a child shell, or Node is incompatible      | Inspect the actual shell PATH and launcher/runtime. A prefix installation may be absent from a login shell's PATH; this does not establish a broken MCP registration.                                                                                                                                                                                                                 |
 
 If the client cannot launch its shell/sandbox helper or read the installed skill,
 inspect its launch diagnostic. For example, Codex can refuse helper aliases when
@@ -120,7 +119,11 @@ is not a recommendation to change it. Do not invent a setting. Host memory and
 When `details.failure_kind` is present, use it to identify the failure and
 the top-level `retry_class` to decide whether to repeat the call. Use
 `details.path` to identify the affected input and `details.reason` to explain
-the failure to the user. Use the structured fields for decisions.
+the failure to the user. REA 7.0 replaced `details.format_failure` with
+`details.failure_kind`. For example, `unsupported_target` can identify a
+`malformed` or `truncated` input. A `host_io_failed` result identifies an I/O
+failure. For partial results, read the reported coverage and limits before
+deciding whether more work is needed.
 
 - `changed` (`artifact_changed`, `retry_class: "same_call"`): the input
   changed during the read. Wait for it to stabilize, then retry with backoff.
@@ -228,22 +231,18 @@ choice, not a prerequisite for every REA task.
 
 ## Repair an editable REA limit
 
-When a budget refusal returns `details.refusal` or `details.limit`, inspect its
-kind before retrying:
+When a budget refusal returns `details.refusal` or `details.limit`, use the
+reported control and `remediation.action` to choose the next step.
 
-- `details.refusal.kind: "fixed_ceiling"` (or non-editable limits): do not call
-  `update_analysis_settings`; narrow the selection or use the step named in
-  `details.refusal.narrowing` / `remediation.action`.
-- `control_kind: "parameter"` in `details.limit` (or `details.refusal.kind: "adjustable_budget"`
-  naming a `control` without a `setting`): pass at least `required_value` (when
-  reported) on the next call within the reported `minimum`..`maximum` bounds.
-- Editable runtime setting (`details.limit` or `details.refusal` names a
-  `setting` with `scope: "rea-runtime"`): call `update_analysis_settings`
-  directly with a `changes` entry containing `setting`, `action: "set"` and
-  `value` (at least `required_value` when present). `inspect_analysis_settings`
-  is optional when those facts are already present. Retry the same input after
-  work and cleanup settle. For `scope: "rea-invocation"` or launch-seeded
-  limits, set the named environment variable before starting a new invocation.
+- For `fixed_ceiling`, follow the reported narrowing advice. Also narrow the
+  request or choose a smaller input if an adjustable value is already at its
+  maximum or `required_value` exceeds that maximum.
+- For a per-call `parameter` or adjustable `control`, pass a larger value
+  within the reported range and at least `required_value` when present.
+- For an editable `rea-runtime` setting, use `update_analysis_settings` with a
+  `changes` entry naming the `setting`, `action: "set"` and `value`. For
+  `rea-invocation`, pass the reported `parameter` on the next command or set
+  the reported `environment` before launching it.
 
 Runtime defaults affect new work only; explicit per-call arguments take
 precedence and must be corrected directly when selected. Reset restores launch

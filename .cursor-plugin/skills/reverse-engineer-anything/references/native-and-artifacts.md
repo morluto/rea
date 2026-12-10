@@ -356,7 +356,8 @@ functions have an LSDA, or which ranges have no exact symbol. No
 `open_binary` or target execution is required. The CLI equivalent is
 `inspect-elf-unwind-ranges PATH`. Preserve artifact SHA-256, FDE start and
 end, containing section, exact symbol name, CIE index, LSDA, and personality.
-Page later ranges with `offset` and `limit`. A missing `.eh_frame` is
+The default page holds up to 64 ranges. Pass `page.next_offset` as `offset`
+when present, or set `limit` explicitly. A missing `.eh_frame` is
 observed absence of that declaration and of `PT_GNU_EH_FRAME`, not proof the
 image has no functions. Header disagreement is a limitation and does not drop
 decoded ranges. `.debug_frame` is reported present or absent and is not
@@ -1394,43 +1395,23 @@ with unavailable content. See
 
 ## UEFI firmware and NVRAM
 
-Use `inspect_uefi_firmware` (`rea inspect-uefi-firmware PATH --json`),
-`extract_uefi_firmware` (`rea extract-uefi-firmware PATH OUTPUT_DIR`), and
-`inspect_uefi_nvram` (`rea inspect-uefi-nvram PATH --json`) on local flash images.
-They map PI FFS2/FFS3 volumes, FFS files, section chains, LZMA-custom/LZMAF86/AMD-zlib
-nested streams, plausible AMD PSP directory tables, and AMI NVAR (`stores`) or
-TianoCore EDK2 / OVMF (`edk2_stores`) variable stores without Binwalk, Unblob,
-or target execution.
+Use `inspect_uefi_firmware` for a volume, file and section map and
+`inspect_uefi_nvram` for variable store headers, names and byte ranges.
+`extract_uefi_firmware` writes selected files to a new absolute
+`output_directory` whose parent already exists.
 
-Over MCP, `inspect_uefi_firmware` and `extract_uefi_firmware` default to
-`detail: "summary"` (the one-shot CLI returns complete Evidence).
+MCP returns summaries for map inspection and extraction. To page either result,
+call `inspect_analysis_view` with `source.kind` set to `"retained-evidence"`,
+`source.evidence_id` set to the summary's `normalized_result.parent_evidence_id`,
+and one of these views.
 
-- `inspect_uefi_firmware`: retains the complete map and returns volume, file,
-  and section counts with type tallies. Pass `view: {kind: "uefi-firmware", collection: ...}`
-  on the first call or through `inspect_analysis_view` with `normalized_result.parent_evidence_id`
-  (`volumes`, `files`, `sections`, `unknown-regions`, `integrity`, `psp-tables`,
-  or `psp-candidates`, paged with `offset`/`limit`; `files` filters by `guids`,
-  `ui_names`, `type_names`, `volume_path` and lists up to 32 sections plus
-  `section_count`), or pass `detail: "complete"` for every record inline.
-- `extract_uefi_firmware`: extracts `whole-image`, `volume`, `ffs-file`, or
-  `section` targets (identified by `offset` and `source_stream`; use
-  `source_stream: null` in MCP or `--source-stream flash` in CLI for the raw
-  image) into a new absent absolute `output_directory` whose parent exists. The
-  MCP summary returns counts, tallies, and the first 8 published files; page
-  `files` (`media_types`, `sources`, `ffs_guids`, `ffs_ui_names`, `ffs_type_names`,
-  `order: "source" | "size-desc"`), `derivations`, or `gaps` via `inspect_analysis_view`
-  with `view: {kind: "uefi-extraction"}`, or pass `detail: "complete"`. Repeating
-  extraction requires another absent `output_directory`. Pass extracted PE32
-  payloads to `open_binary` for native executable analysis.
-- `inspect_uefi_nvram`: reports variable store headers, names, hashes, links,
-  and data byte ranges without interpreting variable contents.
+- For firmware volumes, use `{"kind":"uefi-firmware","collection":"volumes"}`.
+  Use `files` or `sections` to page those collections instead.
+- For published files, use `{"kind":"uefi-extraction","collection":"files"}`.
+  Use `derivations` or `gaps` to inspect coverage without repeating extraction.
 
-UEFI operations accept up to 128 MiB per image (64 MiB per decoded stream,
-128 MiB total decode, 100,000 structural records, default nesting depth 3 for
-firmware and 2 for NVAR, 60-second deadline). If inspection raised `max_volumes`,
-`max_files`, or `max_depth`, pass the same limits to extraction. Inspect
-`coverage`, `limitations`, and `extraction_gaps` before relying on completeness.
-See [UEFI flash images and NVRAM stores](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-analysis.md#uefi-flash-images-and-nvram-variable-stores).
+Request `detail: "complete"` for full inline Evidence over MCP. The one-shot
+CLI returns complete Evidence. See the [firmware guide](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-analysis.md#uefi-flash-images-and-nvram-variable-stores).
 
 ## ESP images
 

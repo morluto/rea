@@ -14,30 +14,23 @@ own APK path and explicit selectors; do not open a native session first.
 Choose an `overload_index` from the class inventory when methods are ambiguous
 instead of guessing.
 
-For `inspect_android_package`, `inspect_android_class`, `inspect_android_method`,
-and `trace_android_references`, omitting `detail` returns complete Evidence
-inline when it fits the agent result budget, and otherwise returns a summary
-while retaining or caching the complete Evidence: over MCP `detail: "summary"`
-or over-budget omitted delivery retains it in the session (page with
-`normalized_result.parent_evidence_id` and `inspect_analysis_view`, or pass
-`view` alongside `detail: "summary"`); on the CLI, omitted `--detail` can also
-return an over-budget summary with the complete Evidence cached when cache
-retention is enabled even without `--evidence_output` (pass `--detail complete`
-when full inline output is required, or `--detail summary --evidence_output PATH`
-/ `--view` for explicit bundle/page delivery). When summary delivery runs over MCP:
+For package, class, method and reference inspection, omitted `detail` can
+return a summary when the complete result exceeds the agent result budget.
+Request `detail: "complete"` for a full inline result. Over MCP, request
+`detail: "summary"` to retain the complete Evidence and use
+`normalized_result.parent_evidence_id` with `inspect_analysis_view` for
+later pages. On the CLI, an explicit summary requires `--evidence_output`.
+This command writes a bundle and selects its component page.
 
-- `inspect_android_package` summary returns package/SDK/permission declarations
-  and counts instead of component rows and manifest text; page with
-  `view: {kind: "android", facet: ...}` (`components` with `kinds`, `actions`,
-  `names`, `exported`, and `fields`, `component-summary`, or UTF-16 `manifest`
-  pages).
-- `inspect_android_class` summary returns member counts and overloaded method
-  names with overload counts; page with `view: {kind: "android-class", facet: ...}`
-  (`methods`, `fields`, `inner-classes`, or `mapping-symbols` when `mapping_path`
-  is supplied).
-- `trace_android_references` summary returns `total` and counts by kind, top
-  class, and up to 32 packages; page with `view: {kind: "android-references", facet: ...}`
-  (`top-classes` or `references`).
+```sh
+rea inspect-android-package APK --detail summary --evidence_output PATH --view '{"kind":"android","facet":"components"}'
+```
+
+For a package summary, the `components` facet pages the component rows omitted
+from the counts. The `manifest` facet pages the manifest text. For class members,
+use `{"kind":"android-class","facet":"methods"}` or select `fields`,
+`inner-classes`, or `mapping-symbols` when a mapping was supplied. For individual
+static references, use `{"kind":"android-references","facet":"references"}`.
 
 For JNI implementations, discover `inspect_android_jni_bindings`. Select raw
 DEX class/method identities and optional descriptors, ABI or logical library
@@ -55,7 +48,7 @@ For an R8/ProGuard release build with its `mapping.txt`, pass the absolute
 `detail: "summary"` to receive normalized symbols or the selected body without
 duplicate raw class metadata. Complete Evidence stays retained under the linked
 parent ID and can be exported; CLI summary delivery requires `--evidence_output`.
-Omitted or complete detail preserves the full inline response. Keep
+Request complete detail when you need the full inline response. Keep
 selecting by observed names; the separate `mapping` block reports each symbol
 as `mapped`, `ambiguous` or `unmapped` after checking DEX types and prototypes.
 REA does not verify that the mapping belongs to the APK build.
