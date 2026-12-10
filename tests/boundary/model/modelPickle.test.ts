@@ -9,6 +9,7 @@ import {
   pickleSchema,
 } from "../../../src/domain/model/modelArtifact.js";
 import { ModelArtifactProvider } from "../../../src/model/ModelArtifactProvider.js";
+import { PickleWalker, PickleWork } from "../../../src/model/PickleWalker.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { ggufFixture } from "../../fixtures/model/model.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -228,10 +229,10 @@ it("does not name tensors through a shared Python 2 OrderedDict", async () => {
 });
 
 it("bounds constructor expansion when many OrderedDicts reuse a memoized pair list", async () => {
-  const fixture = (copies: number) =>
+  const fixture = (copies: number, module = "collections") =>
     pickle(
       op.proto(2),
-      op.global("collections", "OrderedDict"),
+      op.global(module, "OrderedDict"),
       op.binput(0),
       Buffer.from("0"),
       pairList(
@@ -249,8 +250,9 @@ it("bounds constructor expansion when many OrderedDicts reuse a memoized pair li
       op.appends,
       op.stop,
     );
-  expect((await inspected(fixture(255))).tensors).toHaveLength(0);
-  const error = await refusal(fixture(257));
+  expect((await inspected(fixture(254))).tensors).toHaveLength(0);
+  expect((await inspected(fixture(256, "other"))).tensors).toHaveLength(0);
+  const error = await refusal(fixture(256));
   expect(error).toMatchObject({
     code: "resource_constraint",
     details: {
@@ -258,6 +260,223 @@ it("bounds constructor expansion when many OrderedDicts reuse a memoized pair li
       reported_limits: { maximum_representation_bytes: 32 * 1024 * 1024 },
     },
   });
+});
+
+it("does not charge discarded duplicate constructor pairs as retained mappings", async () => {
+  const repeated = pickle(
+    op.emptyList,
+    op.mark,
+    Buffer.concat(Array.from({ length: 262145 }, () => op.binget(2))),
+    op.appends,
+  );
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.global("collections", "OrderedDict"),
+      tensorPair(op.unicode("w")),
+      op.binput(2),
+      Buffer.from("0"),
+      repeated,
+      op.tuple1,
+      op.reduce,
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([{ name: "w", parameter_count: "6" }]);
+  expect(report.tensors).toHaveLength(1);
+});
+
+it("reuses a failed constructor shape check without rescanning its pair list", () => {
+  const prefix = pickle(
+    op.proto(2),
+    op.global("collections", "OrderedDict"),
+    op.binput(0),
+    Buffer.from("0"),
+    pairList(pairList(op.unicode("w"), op.none), op.none),
+    op.binput(1),
+    // Expose the inert list through a recorded persistent ID, not a private walker field.
+    op.binpersid,
+    Buffer.from("0"),
+    op.binget(0),
+    op.binget(1),
+    op.tuple1,
+    op.reduce,
+    Buffer.from("0"),
+  );
+  const walker = new PickleWalker(
+    { fileOffset: 0, member: null },
+    new PickleWork({
+      max_pickle_opcodes: 10000,
+      max_pickle_memo_entries: 10000,
+    }),
+  );
+  expect(walker.feed(prefix, false)).toBe(false);
+  const id = walker.persistent[0];
+  if (id?.kind !== "persistent" || id.pid.kind !== "list")
+    throw new Error("Expected the observed list");
+  const pair = id.pid.items[0]!;
+  let reads = 0;
+  Object.defineProperty(pair, "kind", {
+    get: () => {
+      reads++;
+      return "list";
+    },
+  });
+  const suffix = pickle(
+    op.emptyList,
+    op.mark,
+    ...Array.from({ length: 1000 }, () =>
+      pickle(op.binget(0), op.binget(1), op.tuple1, op.reduce),
+    ),
+    op.appends,
+    op.stop,
+  );
+  expect(walker.feed(pickle(prefix, suffix), true)).toBe(true);
+  expect(reads).toBe(0);
+});
+
+it.each([
+  Buffer.of(0x55, 1, 0xe9),
+  Buffer.of(0x54, 1, 0, 0, 0, 0xe9),
+  Buffer.from("S'\\xe9'\n"),
+])(
+  "keeps Python 2 non-ASCII byte keys distinct from Unicode keys (%j)",
+  async (key) => {
+    const report = await inspected(
+      pickle(
+        orderedPairs(
+          tensorPair(key),
+          tensorPair(op.unicode("é"), SAMPLE_TENSORS[1]!),
+        ),
+        op.stop,
+      ),
+    );
+    expect(report.tensors).toMatchObject([
+      { name: "#0", type: "float32", parameter_count: "6" },
+      { name: "#1", type: "float16", parameter_count: "3" },
+    ]);
+    expect(report.tensors).toHaveLength(2);
+  },
+);
+
+it("still replaces equal Python 2 ASCII byte and Unicode keys", async () => {
+  const report = await inspected(
+    pickle(
+      orderedPairs(
+        tensorPair(Buffer.from("U\x01w", "latin1")),
+        tensorPair(op.unicode("w"), SAMPLE_TENSORS[1]!),
+      ),
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([
+    { name: "w", type: "float16", parameter_count: "3" },
+  ]);
+  expect(report.tensors).toHaveLength(1);
+});
+
+it.each([
+  op.newTrue,
+  pickle(Buffer.of(0x8b, 65, 0, 0, 0), Buffer.alloc(65, 1)),
+])(
+  "keeps every sibling unnamed when a constructor key has no supported identity (%j)",
+  async (key) => {
+    const report = await inspected(
+      pickle(
+        orderedPairs(
+          tensorPair(op.unicode("valid")),
+          tensorPair(key, SAMPLE_TENSORS[1]!),
+        ),
+        op.stop,
+      ),
+    );
+    expect(report.tensors).toMatchObject([{ name: "#0" }, { name: "#1" }]);
+    expect(report.tensors).toHaveLength(2);
+  },
+);
+
+it("extends cached constructor facts when its outer list grows", async () => {
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.global("collections", "OrderedDict"),
+      op.binput(0),
+      pairList(tensorPair(op.unicode("before"))),
+      op.binput(1),
+      op.tuple1,
+      op.reduce,
+      Buffer.from("0"),
+      op.binget(1),
+      op.mark,
+      tensorPair(op.unicode("after"), SAMPLE_TENSORS[1]!),
+      op.appends,
+      Buffer.from("0"),
+      op.binget(0),
+      op.binget(1),
+      op.tuple1,
+      op.reduce,
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([{ name: "before" }, { name: "after" }]);
+  expect(report.tensors).toHaveLength(2);
+});
+
+it.each([true, false])(
+  "keeps checked pair facts aligned with APPENDS (grows=%s)",
+  async (grows) => {
+    const report = await inspected(
+      pickle(
+        op.proto(2),
+        op.global("collections", "OrderedDict"),
+        op.binput(0),
+        pairList(pickle(tensorPair(op.unicode("w")), op.binput(2))),
+        op.binput(1),
+        op.tuple1,
+        op.reduce,
+        Buffer.from("0"),
+        op.binget(2),
+        op.mark,
+        ...(grows ? [op.none] : []),
+        op.appends,
+        Buffer.from("0"),
+        op.binget(0),
+        op.binget(1),
+        op.tuple1,
+        op.reduce,
+        op.stop,
+      ),
+    );
+    expect(report.tensors).toMatchObject([
+      { name: grows ? "#0" : "w", json_pointer: grows ? null : "/w" },
+    ]);
+  },
+);
+
+it("resumes a constructor shape check after an incomplete pair is filled", async () => {
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.global("collections", "OrderedDict"),
+      op.binput(0),
+      pairList(pickle(pairList(op.unicode("w")), op.binput(2))),
+      op.binput(1),
+      op.tuple1,
+      op.reduce,
+      Buffer.from("0"),
+      op.binget(2),
+      op.mark,
+      tensorRebuild(SAMPLE_TENSORS[0]!),
+      op.appends,
+      Buffer.from("0"),
+      op.binget(0),
+      op.binget(1),
+      op.tuple1,
+      op.reduce,
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([{ name: "w", json_pointer: "/w" }]);
 });
 
 it.each([
