@@ -2,7 +2,7 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { realpath, stat } from "node:fs/promises";
 import { homeDirectoryFromEnvironment } from "../config/homeDirectory.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lt, valid } from "semver";
 
@@ -295,6 +295,19 @@ export const systemUpdateHost = (
       return npmReleaseLookup(result.ok ? result : err(result.error.detail));
     },
     installVersion: async (installation, version, output) => {
+      if (platform === "win32" && installation.manager === "npm") {
+        const nodePath = await realpath(process.execPath);
+        const packageDirectory = win32.resolve(installation.packageRoot);
+        if (
+          win32
+            .resolve(nodePath)
+            .toLowerCase()
+            .startsWith(packageDirectory.toLowerCase() + win32.sep)
+        )
+          return err(
+            `This REA installation runs Node.js from inside the package that npm would replace. Open a terminal with a supported Node.js installation outside REA and check it with node --version. Confirm npm prefix --global reports ${installation.prefix}, then run npm install --global rea-agents. An agent can help select a compatible Node.js installation and check the npm prefix.`,
+          );
+      }
       const context = packageManagerContext(installation, environment);
       const result = await commands.runInstall(
         updateInstallCommand(installation, version),
@@ -306,11 +319,13 @@ export const systemUpdateHost = (
     },
     installedVersion: async (installation) => {
       const result = await commands.runProbe(
-        [
-          process.execPath,
-          join(installation.packageRoot, "scripts", "rea.mjs"),
-          "--version",
-        ],
+        platform === "win32" && installation.manager === "npm"
+          ? [win32.join(installation.prefix, "rea.cmd"), "--version"]
+          : [
+              process.execPath,
+              join(installation.packageRoot, "scripts", "rea.mjs"),
+              "--version",
+            ],
         environment,
       );
       return result.ok ? result : err(result.error.detail);

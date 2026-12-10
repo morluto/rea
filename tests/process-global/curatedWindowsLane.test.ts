@@ -92,6 +92,12 @@ describe("curated Windows test lane", () => {
     );
   });
 
+  it("keeps the real npm launcher upgrade regression in the Windows lane", async () => {
+    expect(await explicitPaths("windows")).toContain(
+      "src/application/UpdateRuntime.release.test.ts",
+    );
+  });
+
   it("keeps real Git dependency-patch admission in the Windows lane", async () => {
     expect(await explicitPaths("windows")).toContain(
       "tests/boundary/filesystem/releaseProposal.test.ts",
