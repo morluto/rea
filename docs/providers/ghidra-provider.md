@@ -218,6 +218,7 @@ the field address reaches a p-code `LOAD` or `STORE`, `address-of` when it
 flows elsewhere, `declaration` for typed data, parameters, locals and return
 types, and `unknown` otherwise; it describes the decompilation, not runtime
 behavior. Enum members match constant tokens the decompiler typed as the enum.
+Switch case labels on an operand typed as the enum also count.
 
 Candidate functions are those whose applied signature or variables use the
 type. `discover_types: true` adds their callers and functions that hold typed

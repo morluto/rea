@@ -128,9 +128,13 @@ const procedure = symbol("rea_session_total");
 const clearProcedure = symbol("rea_session_clear");
 const markProcedure = symbol("rea_session_mark");
 // Positive controls for the enum, union and typedef defined with session:
-// mode_busy compares with BUSY, value_int reads union member i, and
-// count_scale takes count_t while plain_scale takes its base type.
+// mode_busy compares with BUSY, mode_switch switches on enum mode with case
+// BUSY (while int_switch is a negative control switching on int), value_int
+// reads union member i, and count_scale takes count_t while plain_scale takes
+// its base type.
 const modeProcedure = symbol("rea_mode_busy");
+const modeSwitchProcedure = symbol("rea_mode_switch");
+const intSwitchProcedure = symbol("rea_int_switch");
 const valueProcedure = symbol("rea_value_int");
 const countProcedure = symbol("rea_count_scale");
 const plainProcedure = symbol("rea_plain_scale");
@@ -165,6 +169,41 @@ __attribute__((noinline)) unsigned rea_session_mark(struct session *s, unsigned 
   return before;
 }
 __attribute__((noinline)) int rea_mode_busy(int mode) { return mode == 5; }
+static volatile int rea_switch_sink;
+__attribute__((noinline)) int rea_mode_switch(int mode) {
+  switch (mode) {
+    case 0: rea_switch_sink += 3; return 1;
+    case 1: rea_switch_sink ^= 5; return 2;
+    case 2: rea_switch_sink *= 7; return 3;
+    case 3: rea_switch_sink -= 11; return 4;
+    case 4: rea_switch_sink |= 13; return 5;
+    case 5: rea_switch_sink &= 17; return 6;
+    case 6: rea_switch_sink += 19; return 7;
+    case 7: rea_switch_sink ^= 23; return 8;
+    case 8: rea_switch_sink *= 29; return 9;
+    case 9: rea_switch_sink -= 31; return 10;
+    case 10: rea_switch_sink |= 37; return 11;
+    case 11: rea_switch_sink &= 41; return 12;
+    default: rea_switch_sink = 0; return 0;
+  }
+}
+__attribute__((noinline)) int rea_int_switch(int mode) {
+  switch (mode) {
+    case 0: rea_switch_sink += 43; return 101;
+    case 1: rea_switch_sink ^= 47; return 102;
+    case 2: rea_switch_sink *= 53; return 103;
+    case 3: rea_switch_sink -= 59; return 104;
+    case 4: rea_switch_sink |= 61; return 105;
+    case 5: rea_switch_sink &= 67; return 106;
+    case 6: rea_switch_sink += 71; return 107;
+    case 7: rea_switch_sink ^= 73; return 108;
+    case 8: rea_switch_sink *= 79; return 109;
+    case 9: rea_switch_sink -= 83; return 110;
+    case 10: rea_switch_sink |= 89; return 111;
+    case 11: rea_switch_sink &= 97; return 112;
+    default: rea_switch_sink = 1; return 100;
+  }
+}
 __attribute__((noinline)) int rea_value_int(int *value) { return *value + 1; }
 __attribute__((noinline)) unsigned long rea_count_scale(unsigned long n) { return n * 3; }
 __attribute__((noinline)) unsigned long rea_plain_scale(unsigned long n) { return n * 5; }
@@ -174,7 +213,7 @@ int main(void) {
   int value = 4;
   unsigned long scaled = rea_count_scale(2) + rea_plain_scale(3);
   return (int)rea_session_total(&one, 16) + (int)before + rea_mode_busy(5) +
-    rea_value_int(&value) + (int)scaled;
+    rea_mode_switch(5) + rea_int_switch(5) + rea_value_int(&value) + (int)scaled;
 }
 `,
   );
@@ -1206,6 +1245,14 @@ struct rea_after { char c; int i; };`;
           modeProcedure,
           "int mode_busy(enum mode m)",
         );
+        const modeSwitchName = await annotate(
+          modeSwitchProcedure,
+          "int mode_switch(enum mode m)",
+        );
+        const intSwitchName = await annotate(
+          intSwitchProcedure,
+          "int int_switch(int m)",
+        );
         const valueName = await annotate(
           valueProcedure,
           "int value_int(union value *v)",
@@ -1220,7 +1267,17 @@ struct rea_after { char c; int i; };`;
         );
         const rows = (result, name) =>
           result.references.filter((row) => row.procedure?.name === name);
-        // The decompiler types 5 as BUSY where it is compared with an enum mode.
+        const modeSwitchCode = await first.call("procedure_pseudo_code", {
+          detail: "complete",
+          procedure: modeSwitchProcedure,
+        });
+        assert.match(
+          modeSwitchCode,
+          /switch\b[\s\S]*case\s+BUSY\s*:/u,
+          `mode_switch must decompile as a switch with case BUSY: ${modeSwitchCode}`,
+        );
+        // The decompiler types 5 as BUSY where it is compared with an enum mode
+        // or used as a switch case label on an enum mode operand.
         const member = await first.call("find_native_type_references", {
           type: "/rea_caller_defined/mode",
           field: "BUSY",
@@ -1234,7 +1291,26 @@ struct rea_after { char c; int i; };`;
           ),
           `BUSY must be matched in ${modeName}: ${memberRows}`,
         );
+        assert.ok(
+          rows(member, modeSwitchName).some(
+            (row) =>
+              row.matched === "BUSY" && row.source === "function-signature",
+          ),
+          `BUSY switch case must be matched in ${modeSwitchName}: ${memberRows}`,
+        );
+        assert.deepEqual(rows(member, intSwitchName), [], memberRows);
         assert.ok(member.coverage.complete, memberRows);
+        // An int-typed switch with case 5 is not reported as enum mode::BUSY.
+        const intSwitchMember = await first.call(
+          "find_native_type_references",
+          {
+            type: "/rea_caller_defined/mode",
+            field: "BUSY",
+            procedure: intSwitchProcedure,
+          },
+        );
+        assert.equal(intSwitchMember.coverage.functions_examined, 1);
+        assert.deepEqual(intSwitchMember.references, []);
         // A union member read through the annotated pointer is a field read.
         const field = await first.call("find_native_type_references", {
           type: "/rea_caller_defined/value",

@@ -2531,6 +2531,19 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 Address address = op != null ? op.getSeqnum().getTarget() : variable.getMinAddress();
                 if (address == null) address = function.getEntryPoint();
                 addTypeReference(rows, new TypeReferenceRow(address, function, "unknown", name, source));
+            } else if (node instanceof ClangCaseToken caseToken && enumeration) {
+                String name = caseToken.getText();
+                if (name == null || "default".equals(name)) continue;
+                PcodeOp op = caseToken.getPcodeOp();
+                if (op == null || op.getParent() == null) continue;
+                PcodeOp switchOp = caseToken.getSwitchOp();
+                Varnode switchValue = switchOp != null && switchOp.getNumInputs() > 0 ? switchOp.getInput(0) : null;
+                if (switchValue == null || switchValue.getHigh() == null) continue;
+                if (!usesType(switchValue.getHigh().getDataType(), target)) continue;
+                if (fieldName != null ? !fieldName.equals(name) : !((ghidra.program.model.data.Enum) target).contains(name)) continue;
+                Address address = op.getSeqnum() != null ? op.getSeqnum().getTarget() : caseToken.getMinAddress();
+                if (address == null) address = function.getEntryPoint();
+                addTypeReference(rows, new TypeReferenceRow(address, function, "unknown", name, source));
             }
         }
         if (fieldName != null || results.getHighFunction() == null) return;
