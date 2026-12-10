@@ -1,6 +1,11 @@
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { selectViewRows } from "./selectViewRows.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
+import type { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import type { z } from "zod";
 import {
   retainedBrowserScenarioCaptureSchema,
@@ -9,7 +14,7 @@ import {
 import type { BrowserScenarioStep as Step } from "../browserScenarioCaptureValues.js";
 import { incrementCount } from "../valueCounts.js";
 import { sortedCountEntries } from "./analysisViewCounts.js";
-import { ok } from "../result.js";
+import { ok, type Result } from "../result.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   pageViewCoverage,
@@ -172,12 +177,28 @@ const selectedPage = <Collection extends string, Input, Row>(
   },
   matches: (item: Input, index: number) => boolean,
   project: (item: Input, index: number) => Row,
+  context: { readonly parent_evidence_id: string },
 ) => {
-  const { rows, total } = selectViewRows(source, view, matches, project);
-  return {
+  const page = selectByteBoundedViewRows(
+    source,
+    view,
+    { matches, project },
+    {
+      parentEvidenceId: context.parent_evidence_id,
+      facet: `browser scenario ${view.collection}`,
+      envelope: {
+        ...context,
+        items: { collection: view.collection, rows: [] },
+        coverage: PLACEHOLDER_COVERAGE,
+      } as JsonValue,
+    },
+  );
+  if (!page.ok) return page;
+  const { rows, total } = page.value;
+  return ok({
     items: { collection: view.collection, rows },
     coverage: pageViewCoverage(view.offset, rows.length, total),
-  };
+  });
 };
 
 /** Text offsets are UTF-16 positions in the exact digest-bound retained artifact. */
@@ -218,10 +239,14 @@ const textPage = (
 const pageRecords = (
   capture: BrowserScenarioCapture,
   view: Exclude<BrowserScenarioViewRequest, { collection: "text" }>,
-): {
-  readonly items: z.infer<typeof browserScenarioViewItemsSchema>;
-  readonly coverage: AnalysisViewCoverage;
-} => {
+  context: { readonly parent_evidence_id: string },
+): Result<
+  {
+    readonly items: z.infer<typeof browserScenarioViewItemsSchema>;
+    readonly coverage: AnalysisViewCoverage;
+  },
+  AnalysisResourceConstraintError
+> => {
   const stepSelected = selected(view.step_indices);
   if (view.collection === "steps") {
     const artifacts = new Set(view.artifacts);
@@ -230,6 +255,7 @@ const pageRecords = (
       view,
       ({ step_index }) => stepSelected(step_index),
       (step) => stepRow(step, artifacts),
+      context,
     );
   }
   const kindSelected = selected(view.event_kinds);
@@ -265,6 +291,7 @@ const pageRecords = (
           omitted_events: omitted,
         };
       },
+      context,
     );
   }
   return selectedPage(
@@ -277,6 +304,7 @@ const pageRecords = (
         ("transaction_id" in event &&
           transactionSelected(event.transaction_id))),
     (event, item_index) => ({ item_index, event }),
+    context,
   );
 };
 
@@ -333,12 +361,7 @@ export const projectBrowserScenarioView = (
       "The selected step is not present in the retained capture.",
       "step_index",
     );
-  const page =
-    view.collection === "text"
-      ? textPage(capture, view)
-      : ok(pageRecords(capture, view));
-  if (!page.ok) return page;
-  return ok({
+  const context = {
     kind: "browser-scenario" as const,
     view,
     ...shared,
@@ -351,6 +374,11 @@ export const projectBrowserScenarioView = (
       transactions: capture.events.omissions.network_transactions.length,
       transaction_range: capture.events.omissions.network_transaction_range,
     },
-    ...page.value,
-  });
+  };
+  const page =
+    view.collection === "text"
+      ? textPage(capture, view)
+      : pageRecords(capture, view, context);
+  if (!page.ok) return page;
+  return ok({ ...context, ...page.value });
 };
