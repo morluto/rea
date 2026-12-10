@@ -225,7 +225,13 @@ describe("setup failure cleanup projection", () => {
         });
     }
     const host = new SetupHostWithCleanupFailure();
-    host.clients = [setupClientAt("codex", configPath)];
+    host.clients = [
+      {
+        name: "codex",
+        registrationProfile: supportedClientRegistrationProfile("codex"),
+        configPath,
+      },
+    ];
     host.inspectClientConfiguration = async () => {
       throw primary;
     };
@@ -306,7 +312,13 @@ describe("setup failure cleanup projection", () => {
         };
       }
       const host = new HostWithRetainedResource();
-      host.clients = [setupClientAt("codex", configPath)];
+      host.clients = [
+        {
+          name: "codex",
+          registrationProfile: supportedClientRegistrationProfile("codex"),
+          configPath,
+        },
+      ];
       host.inspectClientConfiguration = async () => {
         throw primary;
       };
