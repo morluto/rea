@@ -62,6 +62,48 @@ export const binaryPlistObjectTable = (
   return bytes;
 };
 
+export const binaryPlistInt64 = (value: bigint): Buffer => {
+  const bytes = Buffer.alloc(9);
+  bytes[0] = 0x13;
+  bytes.writeBigInt64BE(value, 1);
+  return bytes;
+};
+
+/** A UID object with the caller's declared byte width. */
+export const binaryPlistUid = (width: number, value: bigint): Buffer => {
+  const record = Buffer.alloc(width + 1);
+  record[0] = 0x80 | (width - 1);
+  let remaining = value;
+  for (let byte = width - 1; byte >= 0; byte -= 1) {
+    record[byte + 1] = Number(remaining & 0xffn);
+    remaining >>= 8n;
+  }
+  return record;
+};
+
+/** ASCII string object with a one-byte extended length for longer fixture strings. */
+export const binaryPlistAscii = (value: string): Buffer => {
+  const bytes = Buffer.from(value, "ascii");
+  return bytes.length < 15
+    ? Buffer.concat([Buffer.from([0x50 | bytes.length]), bytes])
+    : Buffer.concat([Buffer.from([0x5f, 0x10, bytes.length]), bytes]);
+};
+
+/** Lay out contiguous objects with a one-byte offset per entry and root object zero. */
+export const binaryPlistFromObjects = (objects: readonly Buffer[]): Buffer => {
+  const table =
+    8 + objects.reduce((length, object) => length + object.length, 0);
+  const bytes = Buffer.alloc(table + objects.length + 32);
+  let cursor = 8;
+  const offsets = objects.map((object) => {
+    const offset = cursor;
+    object.copy(bytes, cursor);
+    cursor += object.length;
+    return offset;
+  });
+  return binaryPlistObjectTable(bytes, offsets, table);
+};
+
 /** Date and empty-data objects deliberately share bytes in a valid offset table. */
 export const binaryPlistWithOverlappingDateAndData = (): Buffer => {
   const bytes = Buffer.alloc(55);

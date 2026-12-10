@@ -1,3 +1,4 @@
+import { fileSubjectTarget } from "../../../tests/fixtures/evidenceSubject.js";
 import { expect, it } from "vitest";
 
 import { inspectAnalysisView } from "../analysisView/AnalysisViewService.js";
@@ -5,6 +6,7 @@ import { ARTIFACT_COMPARISON_EXAMPLE } from "../../contracts/artifactComparisonE
 import { artifactInventorySummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import {
   createEvidence,
+  rebindEvidenceToTargetPath,
   evidenceSubjectTarget,
   parseEvidence,
   type Evidence,
@@ -15,6 +17,12 @@ import {
 } from "../../domain/evidenceErrors.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { resolveArtifactFamilyClusteringEvidence } from "./ArtifactFamilyClusteringEvidence.js";
+
+const resolveMember = (
+  evidence: Parameters<typeof resolveArtifactFamilyClusteringEvidence>[0],
+  lookup: Parameters<typeof resolveArtifactFamilyClusteringEvidence>[1],
+  index = 0,
+) => resolveArtifactFamilyClusteringEvidence(evidence, lookup, index);
 
 const artifactSummary = async () => {
   const parent = ARTIFACT_COMPARISON_EXAMPLE.left;
@@ -63,20 +71,20 @@ const recreateSummary = (
 
 it("resolves a retained Evidence ID to the retained inventory", async () => {
   const parent = ARTIFACT_COMPARISON_EXAMPLE.left;
-  const resolved = await resolveArtifactFamilyClusteringEvidence(
-    parent.evidence_id,
+  const resolved = await resolveMember(
+    { kind: "retained-evidence", evidence_id: parent.evidence_id },
     (id) => (id === parent.evidence_id ? parent : undefined),
-    "member-a",
+    0,
   );
   expect(resolved).toEqual({ ok: true, value: parent });
 });
 
 it("reports a missing retained Evidence ID", async () => {
   const parent = ARTIFACT_COMPARISON_EXAMPLE.left;
-  const resolved = await resolveArtifactFamilyClusteringEvidence(
-    parent.evidence_id,
+  const resolved = await resolveMember(
+    { kind: "retained-evidence", evidence_id: parent.evidence_id },
     undefined,
-    "member-a",
+    0,
   );
   expect(resolved.ok).toBe(false);
   if (!resolved.ok) {
@@ -88,10 +96,10 @@ it("reports a missing retained Evidence ID", async () => {
 it("reports an identity mismatch for a retained Evidence ID", async () => {
   const parent = ARTIFACT_COMPARISON_EXAMPLE.left;
   const otherParent = ARTIFACT_COMPARISON_EXAMPLE.right;
-  const resolved = await resolveArtifactFamilyClusteringEvidence(
-    parent.evidence_id,
+  const resolved = await resolveMember(
+    { kind: "retained-evidence", evidence_id: parent.evidence_id },
     () => otherParent,
-    "member-a",
+    0,
   );
   expect(resolved.ok).toBe(false);
   if (!resolved.ok) {
@@ -112,10 +120,10 @@ it("refuses a retained Evidence ID whose operation is not an artifact inventory"
       limitations: [],
     },
   );
-  const resolved = await resolveArtifactFamilyClusteringEvidence(
-    nonArtifact.evidence_id,
+  const resolved = await resolveMember(
+    { kind: "retained-evidence", evidence_id: nonArtifact.evidence_id },
     (id) => (id === nonArtifact.evidence_id ? nonArtifact : undefined),
-    "member-non-artifact",
+    0,
   );
   expect(resolved.ok).toBe(false);
   if (!resolved.ok) {
@@ -125,20 +133,17 @@ it("refuses a retained Evidence ID whose operation is not an artifact inventory"
 
 it("resolves an artifact summary to its exact retained parent inventory", async () => {
   const { parent, summary } = await artifactSummary();
-  const resolved = await resolveArtifactFamilyClusteringEvidence(
+  const resolved = await resolveMember(
     summary,
     (evidenceId) => (evidenceId === parent.evidence_id ? parent : undefined),
-    "member-summary",
+    0,
   );
   expect(resolved).toEqual({ ok: true, value: parent });
 });
 
 it("reports a missing retained parent instead of treating summary facts as inventory", async () => {
   const { summary } = await artifactSummary();
-  const resolved = await resolveArtifactFamilyClusteringEvidence(
-    summary,
-    undefined,
-  );
+  const resolved = await resolveMember(summary, undefined);
   expect(resolved.ok).toBe(false);
   if (!resolved.ok) {
     expect(resolved.error).toBeInstanceOf(EvidenceReferenceError);
@@ -149,10 +154,7 @@ it("reports a missing retained parent instead of treating summary facts as inven
 it("uses retained Evidence resolution to reject a mismatched parent identity", async () => {
   const { summary } = await artifactSummary();
   const otherParent = ARTIFACT_COMPARISON_EXAMPLE.right;
-  const resolved = await resolveArtifactFamilyClusteringEvidence(
-    summary,
-    () => otherParent,
-  );
+  const resolved = await resolveMember(summary, () => otherParent);
   expect(resolved.ok).toBe(false);
   if (!resolved.ok) {
     expect(resolved.error).toBeInstanceOf(EvidenceReferenceError);
@@ -176,9 +178,8 @@ it("rejects summary facts that do not reproject from the complete parent", async
     },
   };
   const forged = recreateSummary(summary, normalizedResult);
-  const resolved = await resolveArtifactFamilyClusteringEvidence(
-    forged,
-    (evidenceId) => (evidenceId === parent.evidence_id ? parent : undefined),
+  const resolved = await resolveMember(forged, (evidenceId) =>
+    evidenceId === parent.evidence_id ? parent : undefined,
   );
   expect(resolved.ok).toBe(false);
   if (!resolved.ok)
@@ -197,9 +198,30 @@ it("accepts display-only subject changes excluded from Evidence identity", async
       local_path: "/display-only/renamed.app",
     },
   });
-  const resolved = await resolveArtifactFamilyClusteringEvidence(
-    displayOnly,
-    (evidenceId) => (evidenceId === parent.evidence_id ? parent : undefined),
+  const resolved = await resolveMember(displayOnly, (evidenceId) =>
+    evidenceId === parent.evidence_id ? parent : undefined,
+  );
+  expect(resolved).toEqual({ ok: true, value: parent });
+});
+
+it("resolves a caller alias summary against its exact retained parent", async () => {
+  const parent = ARTIFACT_COMPARISON_EXAMPLE.left;
+  const alias = rebindEvidenceToTargetPath(parent, {
+    ...fileSubjectTarget(parent.subject),
+    path: "/selected/alias.bin",
+  });
+  const projected = await inspectAnalysisView(
+    {
+      source: { kind: "inline", evidence: alias },
+      view: { kind: "summary" },
+    },
+    () => parent,
+  );
+  if (!projected.ok) throw projected.error;
+  const resolved = await resolveMember(
+    projected.value,
+    (id) => (id === parent.evidence_id ? parent : undefined),
+    0,
   );
   expect(resolved).toEqual({ ok: true, value: parent });
 });

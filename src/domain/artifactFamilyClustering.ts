@@ -5,24 +5,22 @@ import type {
   ArtifactInventoryCoverage,
   ArtifactNode,
 } from "./artifactGraph.js";
-import { evidenceSchema, type Evidence } from "./evidence.js";
-import { prefixedDigestSchema } from "./digests.js";
+import type { Evidence } from "./evidence.js";
 import {
   declaresCompleteInventory,
   parseArtifactInventoryEvidence,
   type InventorySet,
 } from "./artifactInventoryEvidence.js";
 import {
-  DEFAULT_MEMBER_INDEX_JSON_BYTES,
-  MAX_EXAMINED_NODES,
   buildMemberIndex,
   memberIndexRowSchema,
 } from "./artifactFamilyClusteringIndex.js";
 
-/** Caller-selected maximum members; a real allocation bound for retained inventories. */
-export const ARTIFACT_FAMILY_MEMBER_LIMIT = 64;
-/** A member counts as shared only from two members upward. */
-const MINIMUM_SHARED_MEMBERS = 2;
+import {
+  selectedArtifactFamilyBudgets,
+  admitArtifactFamilyMembers,
+  type ArtifactFamilyBudgets,
+} from "./artifactFamilyClusteringLimits.js";
 
 /**
  * The only family tier that can exist: the inventory graph digest commits to
@@ -37,73 +35,6 @@ const unknownReasonSchema = z.enum([
   "incomparable-coverage-scope",
   "contradictory-integrity",
 ]);
-
-const evidenceIdSchema = prefixedDigestSchema("ev");
-
-/** One labelled inventory observation supplied by the caller: inline Evidence or retained reference. */
-export const artifactFamilyMemberSchema = z.union([
-  z.strictObject({
-    label: z
-      .string()
-      .min(1)
-      .max(200)
-      .describe(
-        "Caller label for this member, reported verbatim; it is never parsed as identity.",
-      ),
-    evidence: z
-      .union([evidenceSchema, evidenceIdSchema])
-      .describe(
-        "Authenticated artifact inventory Evidence, inspect_analysis_view summary, or retained Evidence ID.",
-      ),
-  }),
-  z.strictObject({
-    label: z
-      .string()
-      .min(1)
-      .max(200)
-      .describe(
-        "Caller label for this member, reported verbatim; it is never parsed as identity.",
-      ),
-    evidence_id: evidenceIdSchema.describe(
-      "Retained artifact inventory Evidence ID in this session.",
-    ),
-  }),
-]);
-
-/** Strict input boundary for deterministic artifact family clustering. */
-export const artifactFamilyClusteringInputSchema = z.strictObject({
-  members: z
-    .array(artifactFamilyMemberSchema)
-    .min(2)
-    .max(ARTIFACT_FAMILY_MEMBER_LIMIT)
-    .describe(
-      "Two or more authenticated artifact inventory Evidence records or retained Evidence references.",
-    ),
-  shared_member_minimum: z
-    .number()
-    .int()
-    .min(MINIMUM_SHARED_MEMBERS)
-    .max(ARTIFACT_FAMILY_MEMBER_LIMIT)
-    .optional()
-    .describe(
-      "How many members a graph member must appear in to count as shared; omitted means every member.",
-    ),
-  offset: z
-    .number()
-    .int()
-    .nonnegative()
-    .default(0)
-    .describe("First family row."),
-  limit: z
-    .number()
-    .int()
-    .positive()
-    .max(500)
-    .default(100)
-    .describe(
-      "Maximum family rows returned; the member index is never paged away.",
-    ),
-});
 
 const memberRowSchema = z.strictObject({
   label: z.string(),
@@ -135,7 +66,8 @@ export const artifactFamilyClusteringResultSchema = z.strictObject({
     families_returned: z.number().int().nonnegative(),
     shared_member_groups: z.number().int().nonnegative(),
     partially_shared_member_groups: z.number().int().nonnegative(),
-    unique_members: z.number().int().nonnegative(),
+    unique_members: z.number().int().nonnegative().nullable(),
+    unresolved_member_groups: z.number().int().nonnegative(),
     members_without_family: z.number().int().nonnegative(),
     members_with_complete_inventory: z.number().int().nonnegative(),
     members_with_unknown_inventory: z.number().int().nonnegative(),
@@ -146,6 +78,7 @@ export const artifactFamilyClusteringResultSchema = z.strictObject({
   shared_members: z.array(memberIndexRowSchema),
   partially_shared_members: z.array(memberIndexRowSchema),
   unique_members: z.array(memberIndexRowSchema),
+  unresolved_members: z.array(memberIndexRowSchema),
   coverage: z.strictObject({
     members_examined: z.number().int().positive(),
     members_with_complete_inventory: z.number().int().nonnegative(),
@@ -163,13 +96,12 @@ export const artifactFamilyClusteringResultSchema = z.strictObject({
      * not a scope settled, so an unmeasured count never publishes as zero.
      */
     members_without_byte_root_digest: z.number().int().nonnegative(),
-    /** Graph nodes in those complete members, whether or not rows were built. */
+    /** Graph nodes in every parsed inventory, including incomplete or out-of-scope members. */
     nodes_examined: z.number().int().nonnegative(),
     /** Directory nodes, whose identity is graph-derived, left out of the index. */
     nodes_without_byte_identity: z.number().int().nonnegative(),
     shared_member_minimum: z.number().int().positive(),
     member_scope: z.string().nullable(),
-    member_index_withheld: z.boolean(),
     /** First family row of the returned page; the member index is never paged. */
     families_offset: z.number().int().nonnegative(),
     families_limit: z.number().int().positive(),
@@ -397,11 +329,15 @@ const clusteringLimitations = (input: {
   readonly sharedMemberMinimum: number;
   readonly withoutByteRootDigest: number;
   readonly nodesWithoutByteIdentity: number;
-  readonly withheldBy: "node-count" | "serialized-size" | null;
-  readonly indexBudgetBytes: number;
+  readonly uniquenessComplete: boolean;
 }): string[] =>
   orderedUnique([
     ...fixedLimitations,
+    ...(input.uniquenessComplete
+      ? []
+      : [
+          "Unique members cannot be established while any selected inventory is incomplete, contradictory, or outside the comparable scope; observed shared content remains reported.",
+        ]),
     ...input.parsed.flatMap((entry) =>
       entry.inventory.limitations.map((item) => `${entry.label}: ${item}`),
     ),
@@ -422,15 +358,6 @@ const clusteringLimitations = (input: {
       : [
           `${input.nodesWithoutByteIdentity} directory nodes are excluded from the member index: their identity covers member names and child identities, not bytes, so it cannot support a shared or unique content claim.`,
         ]),
-    ...(input.withheldBy === "node-count"
-      ? [
-          `Examined graph nodes exceeded the ${MAX_EXAMINED_NODES} node budget; the shared and unique member index is withheld rather than reported partially.`,
-        ]
-      : input.withheldBy === "serialized-size"
-        ? [
-            `The serialized member index would exceed the ${input.indexBudgetBytes} byte budget; the shared and unique member index is withheld rather than reported partially. The complete inventory Evidence stays retained, so it remains readable through the retained-Evidence views and CLI JSON output.`,
-          ]
-        : []),
     ...(input.sharedMemberMinimum > input.memberCount
       ? []
       : [
@@ -444,30 +371,22 @@ export const clusterArtifactFamilies = (
   members: readonly { readonly label: string; readonly evidence: Evidence }[],
   options: {
     readonly sharedMemberMinimum?: number;
-    /** Serialized JSON budget for the member index; defaults to the domain bound. */
-    readonly indexBudgetBytes?: number;
+    readonly budgets?: Partial<ArtifactFamilyBudgets>;
     readonly offset: number;
     readonly limit: number;
   },
 ): ArtifactFamilyClusteringResult => {
   const minimum = options.sharedMemberMinimum ?? members.length;
-  const indexBudgetBytes =
-    options.indexBudgetBytes ?? DEFAULT_MEMBER_INDEX_JSON_BYTES;
+  const budgets = selectedArtifactFamilyBudgets(options.budgets);
+  admitArtifactFamilyMembers(members.length, budgets);
   const parsed = parseMembers(members);
   const { clustered, scopes, majorityScope } = comparableScope(parsed);
   const placed = clustered.filter((entry) => entry.reason === null);
-  // Family placement and the member index need one settled scope, and `placed`
-  // is exactly the members that have one: a tie leaves every member unplaced.
+  // Only complete comparable inventories can establish family placement.
   const complete = placed;
-  // Omissions are a separate axis from scope. Whether a root digest covers the
-  // root's own bytes, and whether a node's identity is graph-derived, are facts
-  // about every complete inventory this call read; counting them over the
-  // settled scope instead publishes exact-looking zeros whenever a tie settles
-  // no scope, so the producer-complete set carries that accounting while family
-  // and index claims stay scope-gated.
-  const counted = parsed.filter((entry) =>
-    declaresCompleteInventory(entry.inventory),
-  );
+  // Node visits and byte-identity facts describe observations, including partial
+  // inventories; completeness instead controls whether absence can be established.
+  const counted = parsed;
   const unplaced = clustered
     .filter(
       (entry): entry is MemberInventory & { readonly reason: UnknownReason } =>
@@ -477,16 +396,23 @@ export const clusterArtifactFamilies = (
   // Only a producer digest of the root's own bytes can support a byte-identity
   // claim; the rest stay indexed and counted instead of being called identical.
   const familyEligible = complete.filter(hasByteRootDigest);
-  const withoutByteRootDigest =
-    counted.length - counted.filter(hasByteRootDigest).length;
+  const withoutByteRootDigest = parsed.filter(
+    (entry) =>
+      declaresCompleteInventory(entry.inventory) && !hasByteRootDigest(entry),
+  ).length;
   const families = buildFamilies(familyEligible, unplaced);
 
   const index = buildMemberIndex({
-    complete,
+    observed: clustered.filter(
+      (entry) =>
+        entry.inventory.coverage.scope === majorityScope &&
+        entry.reason !== "contradictory-integrity",
+    ),
+    uniquenessComplete: complete.length === members.length,
     counted,
     minimum,
     scope: majorityScope,
-    budgetBytes: indexBudgetBytes,
+    budgets,
   });
   const limitations = clusteringLimitations({
     parsed,
@@ -496,8 +422,7 @@ export const clusterArtifactFamilies = (
     sharedMemberMinimum: minimum,
     withoutByteRootDigest,
     nodesWithoutByteIdentity: index.nodesWithoutByteIdentity,
-    withheldBy: index.withheldBy,
-    indexBudgetBytes,
+    uniquenessComplete: complete.length === members.length,
   });
 
   const placedMembers = families.reduce(
@@ -528,7 +453,8 @@ export const clusterArtifactFamilies = (
       families_returned: page.length,
       shared_member_groups: index.shared.length,
       partially_shared_member_groups: index.partiallyShared.length,
-      unique_members: index.unique.length,
+      unique_members: index.uniquenessComplete ? index.unique.length : null,
+      unresolved_member_groups: index.unresolved.length,
       members_without_family: compared - placedMembers,
       members_with_complete_inventory: completeInventories,
       members_with_unknown_inventory: members.length - completeInventories,
@@ -539,6 +465,7 @@ export const clusterArtifactFamilies = (
     shared_members: index.shared,
     partially_shared_members: index.partiallyShared,
     unique_members: index.unique,
+    unresolved_members: index.unresolved,
     coverage: {
       members_examined: members.length,
       members_with_complete_inventory: completeInventories,
@@ -549,36 +476,9 @@ export const clusterArtifactFamilies = (
       nodes_without_byte_identity: index.nodesWithoutByteIdentity,
       shared_member_minimum: minimum,
       member_scope: majorityScope,
-      member_index_withheld: index.withheld,
       families_offset: options.offset,
       families_limit: options.limit,
     },
     limitations,
   };
 };
-
-/**
- * Withhold a computed member index without deriving it again. A caller that
- * measured this result against its own transport has every family and every
- * coverage fact it can still ship, and dropping the rows here is the whole
- * change: re-clustering with a smaller index budget would reparse and revalidate
- * every nested inventory, recompute its graph commitments and rebuild the
- * examined-node map only to discard the rows it produced. The index is withheld
- * as a whole, so the rows and their group counts go together, and the caller
- * states the reason it measured in `limitations`.
- */
-export const withholdArtifactFamilyClusteringIndex = (
-  result: ArtifactFamilyClusteringResult,
-): ArtifactFamilyClusteringResult => ({
-  ...result,
-  summary: {
-    ...result.summary,
-    shared_member_groups: 0,
-    partially_shared_member_groups: 0,
-    unique_members: 0,
-  },
-  shared_members: [],
-  partially_shared_members: [],
-  unique_members: [],
-  coverage: { ...result.coverage, member_index_withheld: true },
-});

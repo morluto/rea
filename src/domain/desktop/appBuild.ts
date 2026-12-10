@@ -468,36 +468,25 @@ export const renderBuildBundle = (
     path: `${env}/${path}`,
     content,
   });
-  return {
-    name,
-    files: [
-      file("env.toml", renderEnvToml(plan)),
-      file(
-        appModuleFile(name),
-        renderBuildModule(request, entry, plan, install),
-      ),
-      file(
-        REA_INSTALL_SCRIPT,
-        renderReaInstallScript(install.packageFile?.path ?? undefined),
-      ),
-      ...(request.electron === true
-        ? [file(ELECTRON_LAUNCH_SCRIPT, renderElectronLaunchScript(entry))]
-        : []),
-      ...(install.packageFile === null
-        ? []
-        : [file(INSTALL_SCRIPT, renderInstallScript(install.packageFile))]),
-      ...(install.download === undefined
-        ? []
-        : downloadInstallFiles(install.download).map(({ path, content }) =>
-            file(path, content),
-          )),
-      ...(install.key === undefined
-        ? []
-        : [file(install.key.source.keyFile, install.key.bytes)]),
-      ...(payload.kind === "file"
-        ? [file(REA_PAYLOAD, { copyFrom: payload.path })]
-        : []),
-      { path: "tasks/smoke.json", content: renderSmokeTask(plan) },
-    ],
-  };
+  const files = [
+    file("env.toml", renderEnvToml(plan)),
+    file(appModuleFile(name), renderBuildModule(request, entry, plan, install)),
+    file(
+      REA_INSTALL_SCRIPT,
+      renderReaInstallScript(install.packageFile?.path ?? undefined),
+    ),
+  ];
+  if (request.electron === true)
+    files.push(file(ELECTRON_LAUNCH_SCRIPT, renderElectronLaunchScript(entry)));
+  if (install.packageFile !== null)
+    files.push(file(INSTALL_SCRIPT, renderInstallScript(install.packageFile)));
+  if (install.download !== undefined)
+    for (const { path, content } of downloadInstallFiles(install.download))
+      files.push(file(path, content));
+  if (install.key !== undefined)
+    files.push(file(install.key.source.keyFile, install.key.bytes));
+  if (payload.kind === "file")
+    files.push(file(REA_PAYLOAD, { copyFrom: payload.path }));
+  files.push({ path: "tasks/smoke.json", content: renderSmokeTask(plan) });
+  return { name, files };
 };

@@ -18,6 +18,7 @@ import {
 } from "./FfsSections.js";
 import {
   absoluteOffset,
+  hexOffset,
   isWindowUniform,
   localOffsetOf,
   type ScanRegion,
@@ -101,8 +102,6 @@ export type SectionBuilder = {
   -readonly [K in keyof UefiSectionRecord]: UefiSectionRecord[K];
 };
 
-export const hexOffset = (value: number): string => `0x${value.toString(16)}`;
-
 /** Mutable state, record budgets, gap/integrity accounting, and decode lane for one UEFI scan. */
 export class UefiScanContext {
   readonly payloads = new Map<string, UefiPayload>();
@@ -166,7 +165,8 @@ export class UefiScanContext {
 
   noteLimitations(lines: readonly string[]): void {
     for (const line of lines) {
-      if (this.limitations.length >= 512) break;
+      if (this.limitations.length >= UEFI_FIRMWARE_LIMITS.limitationLines)
+        break;
       this.limitations.push(line);
     }
   }
@@ -294,7 +294,7 @@ export class UefiScanContext {
         logicalPath,
         payload,
         "depth-limited",
-        `Decode depth limit reached under ${logicalPath}.`,
+        `max_depth ${this.limits.maxDepth} reached at a compressed stream under ${logicalPath}.`,
       );
     if (maxOutputBytes <= 0)
       return this.noteCarrierGap(

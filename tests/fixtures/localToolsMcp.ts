@@ -1,7 +1,4 @@
-import {
-  canonicalOutputSchema,
-  withCanonicalOutputSchema,
-} from "./canonicalOutputSchema.js";
+import { withCanonicalOutputSchema } from "./canonicalOutputSchema.js";
 import {
   Client,
   type CallToolRequestOptions,
@@ -16,6 +13,18 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, onTestFinished } from "vitest";
 import { createMcpSchemaValidation } from "./mcpSchemaValidation.js";
 import { createSharedMcpSession } from "../support/mcp/sharedMcpSession.js";
+import {
+  applyCompleteEvidenceByDefault,
+  type TestDelivery,
+} from "../support/completeEvidenceByDefault.js";
+import {
+  createTestWorkspace,
+  removeTestWorkspace,
+} from "../support/workspace/workspaceFixture.js";
+import {
+  childHomeEnvironment,
+  selectsChildHome,
+} from "../support/cli/childHome.js";
 
 /** Default to native tools while preserving explicit caller configuration. */
 export const localToolsMcpEnvironment = (
@@ -34,7 +43,13 @@ export async function connectLocalToolsMcp(
   registerCleanup: (cleanup: () => Promise<void>) => void = onTestFinished,
   transportOptions: Readonly<Pick<StdioServerParameters, "maxBufferSize">> = {},
   jsonSchemaValidator?: NonNullable<ClientOptions["jsonSchemaValidator"]>,
+  delivery: TestDelivery = "completeEvidenceByDefault",
 ) {
+  // Without a home the server resolves the account's real home and reads its
+  // saved REA configuration. A caller-selected home, even an empty one, wins.
+  const ownedHome = selectsChildHome(environment)
+    ? undefined
+    : await createTestWorkspace("rea-mcp-home-");
   const transport = new StdioClientTransport({
     ...transportOptions,
     command: process.execPath,
@@ -42,13 +57,19 @@ export async function connectLocalToolsMcp(
       fileURLToPath(new URL("../../scripts/rea.mjs", import.meta.url)),
       "mcp",
     ],
-    env: localToolsMcpEnvironment(environment),
+    env: localToolsMcpEnvironment({
+      ...(ownedHome === undefined ? {} : childHomeEnvironment(ownedHome.root)),
+      ...environment,
+    }),
     stderr: "pipe",
   });
   const validation = createMcpSchemaValidation();
-  const client = new Client(
-    { name: "local-tools-e2e", version: "1" },
-    { jsonSchemaValidator: jsonSchemaValidator ?? validation },
+  const client = applyCompleteEvidenceByDefault(
+    new Client(
+      { name: "local-tools-e2e", version: "1" },
+      { jsonSchemaValidator: jsonSchemaValidator ?? validation },
+    ),
+    delivery,
   );
   registerCleanup(async () => {
     await closeVerifierResources([
@@ -56,6 +77,8 @@ export async function connectLocalToolsMcp(
       () => transport.close(),
       () => validation.clear(),
     ]);
+    // Reached only after the server closed; a failed close keeps the home.
+    if (ownedHome !== undefined) await removeTestWorkspace(ownedHome.root);
   });
   await client.connect(transport);
   const tools = (await client.listTools()).tools;

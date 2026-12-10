@@ -1,9 +1,11 @@
+import { artifactInventoryResultSchema } from "./artifactGraph.js";
+import type { ArtifactFamilyBudgets } from "./artifactFamilyClusteringLimits.js";
+import { AnalysisResourceConstraintError } from "./analysisErrorCore.js";
 import { describe, expect, it } from "vitest";
 
 import {
   artifactFamilyClusteringResultSchema,
   clusterArtifactFamilies,
-  withholdArtifactFamilyClusteringIndex,
 } from "./artifactFamilyClustering.js";
 import {
   artifactEdgeId,
@@ -199,7 +201,7 @@ const cluster = (
   members: readonly { readonly label: string; readonly evidence: Evidence }[],
   options: {
     readonly sharedMemberMinimum?: number;
-    readonly indexBudgetBytes?: number;
+    readonly budgets?: Partial<ArtifactFamilyBudgets>;
     readonly offset?: number;
     readonly limit?: number;
   } = {},
@@ -208,9 +210,7 @@ const cluster = (
     ...(options.sharedMemberMinimum === undefined
       ? {}
       : { sharedMemberMinimum: options.sharedMemberMinimum }),
-    ...(options.indexBudgetBytes === undefined
-      ? {}
-      : { indexBudgetBytes: options.indexBudgetBytes }),
+    ...(options.budgets === undefined ? {} : { budgets: options.budgets }),
     offset: options.offset ?? 0,
     limit: options.limit ?? 100,
   });
@@ -328,18 +328,40 @@ describe("clusterArtifactFamilies", () => {
       ["alpha", "incomplete-inventory"],
       ["beta", "incomplete-inventory"],
     ]);
-    // Only the complete member is indexed; it has no partner, so it is counted
-    // as without a family rather than as a family of one.
+    // Incomplete peers remain unplaced, but their observed root bytes still
+    // corroborate gamma. Unknown contents cannot establish uniqueness.
     expect(result.families.flatMap(({ members }) => members)).toHaveLength(0);
     expect(result.summary.members_without_family).toBe(1);
     expect(
       result.unique_members.map(({ observations }) =>
         observations.map(({ label }) => label),
       ),
-    ).toEqual([["gamma"]]);
+    ).toEqual([]);
+    expect(
+      result.shared_members.map(({ observations }) =>
+        observations.map(({ label }) => label),
+      ),
+    ).toEqual([["alpha", "beta", "gamma"]]);
+    expect(result.summary.shared_member_groups).toBe(1);
     expect(result.status).toBe("partial");
     expect(result.summary.members_with_unknown_inventory).toBe(2);
     expect(result.summary.partially_shared_member_groups).toBe(0);
+  });
+
+  it("retains unmatched observations without claiming uniqueness against a partial peer", () => {
+    const result = cluster([
+      member("alpha", { rootSha: sha("a"), declareExtraNodes: 1 }),
+      member("beta", { rootSha: sha("b") }),
+    ]);
+    expect(result.unique_members).toEqual([]);
+    expect(result.summary.unique_members).toBeNull();
+    expect(
+      result.unresolved_members.map(({ observations }) =>
+        observations.map(({ label }) => label),
+      ),
+    ).toEqual([["alpha"], ["beta"]]);
+    expect(result.summary.unresolved_member_groups).toBe(2);
+    expect(result.coverage.nodes_examined).toBe(2);
   });
 
   it("keeps a member whose declared child coverage is unknown unplaced", () => {
@@ -521,26 +543,32 @@ describe("clusterArtifactFamilies member index and root identity", () => {
     ).toEqual(["dup", "dup"]);
   });
 
-  it("withholds a member index that would exceed its byte budget", () => {
-    const result = cluster(
-      [
-        member("alpha", { rootSha: sha("a") }),
-        member("beta", { rootSha: sha("a") }),
-      ],
-      { indexBudgetBytes: 8 },
+  it("reports member admission and permits a larger selected budget", () => {
+    const members = ["alpha", "beta", "gamma"].map((label) =>
+      member(label, { rootSha: sha("a") }),
     );
+    expect(() => cluster(members, { budgets: { max_members: 2 } })).toThrow(
+      AnalysisResourceConstraintError,
+    );
+    const result = cluster(members, { budgets: { max_members: 3 } });
+    expect(result.summary.members_examined).toBe(3);
+    expect(result.shared_members[0]?.member_count).toBe(3);
+  });
 
-    // The index is complete or absent, never partial because a budget ran out,
-    // and the families this call can hold are unaffected by the index budget.
-    expect(result.coverage.member_index_withheld).toBe(true);
-    expect(result.shared_members).toHaveLength(0);
-    expect(result.partially_shared_members).toHaveLength(0);
-    expect(result.unique_members).toHaveLength(0);
-    expect(result.summary.shared_member_groups).toBe(0);
-    expect(result.families).toHaveLength(1);
-    expect(
-      result.limitations.some((item) => item.includes("byte budget")),
-    ).toBe(true);
+  it("refuses insufficient index memory instead of dropping computed facts", () => {
+    const members = [
+      member("alpha", { rootSha: sha("a") }),
+      member("beta", { rootSha: sha("a") }),
+    ];
+    expect(() =>
+      cluster(members, { budgets: { max_working_bytes: 1 } }),
+    ).toThrow(AnalysisResourceConstraintError);
+    const result = cluster(members, {
+      budgets: { max_working_bytes: 1024 * 1024 },
+    });
+    expect(result.shared_members).toHaveLength(1);
+    expect(result.summary.shared_member_groups).toBe(1);
+    expect(result.coverage).not.toHaveProperty("member_index_withheld");
   });
 });
 
@@ -717,39 +745,38 @@ describe("clusterArtifactFamilies coverage and paging", () => {
   });
 });
 
-describe("withholdArtifactFamilyClusteringIndex", () => {
-  it("drops the member index and keeps what the call already measured", () => {
-    const result = cluster([
-      member("alpha", { rootSha: sha("a") }),
-      member("beta", { rootSha: sha("a") }),
-    ]);
-    const withheld = withholdArtifactFamilyClusteringIndex(result);
-
-    // The rows and their group counts go together, as they do when a budget
-    // withholds the index, and the flag states which representation shipped.
-    expect(withheld.coverage.member_index_withheld).toBe(true);
-    expect(withheld.shared_members).toHaveLength(0);
-    expect(withheld.partially_shared_members).toHaveLength(0);
-    expect(withheld.unique_members).toHaveLength(0);
-    expect(withheld.summary.shared_member_groups).toBe(0);
-    expect(withheld.summary.partially_shared_member_groups).toBe(0);
-    expect(withheld.summary.unique_members).toBe(0);
-    // Everything this call already measured still ships, so a caller that
-    // measured its own transport loses only the rows.
-    expect(withheld.families).toEqual(result.families);
-    expect(withheld.summary.families).toBe(result.summary.families);
-    expect(withheld.summary.families_returned).toBe(
-      result.summary.families_returned,
-    );
-    expect(withheld.coverage.nodes_examined).toBe(
-      result.coverage.nodes_examined,
-    );
-    expect(withheld.coverage.members_without_byte_root_digest).toBe(
-      result.coverage.members_without_byte_root_digest,
-    );
-    expect(withheld.limitations).toEqual(result.limitations);
-    expect(artifactFamilyClusteringResultSchema.parse(withheld)).toEqual(
-      withheld,
-    );
-  });
+it("does not infer a graph-derived root from an omitted partial-page node", () => {
+  const options = {
+    rootSha: sha("a"),
+    children: [{ path: "child", sha: sha("b") }],
+  };
+  const page = artifactInventoryResultSchema.parse(
+    inventory({ ...options, coverageStatus: "unknown" }),
+  );
+  const partial = createEvidence(
+    { path: "partial", sha256: options.rootSha, format: "file" },
+    provider,
+    {
+      operation: "inventory_artifact",
+      parameters: {},
+      result: {
+        ...page,
+        nodes: page.nodes.filter(
+          (node) => node.artifact_id !== page.manifest.root_artifact_id,
+        ),
+      },
+      confidence: "observed",
+      authority: "shipped-artifact",
+    },
+  );
+  const result = cluster([
+    member("complete", options),
+    { label: "partial", evidence: partial },
+  ]);
+  expect(result.coverage.members_with_unknown_inventory).toBe(1);
+  expect(result.coverage.nodes_examined).toBe(3);
+  expect(result.coverage.members_without_byte_root_digest).toBe(0);
+  expect(
+    result.limitations.some((item) => item.includes("root digest derived")),
+  ).toBe(false);
 });

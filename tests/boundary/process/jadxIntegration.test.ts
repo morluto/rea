@@ -3,6 +3,7 @@ import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { SdkErrorCode } from "@modelcontextprotocol/client";
 import { packagedJadxBridgeIdentity } from "../../support/packagedJadxBridge.js";
+import { processGroupHasStopped } from "../../support/process/observePosixProcess.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { expect, it as test, onTestFinished, vi } from "vitest";
 import {
@@ -21,7 +22,10 @@ import { fileURLToPath } from "node:url";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { AndroidAnalysisService } from "../../../src/application/android/AndroidAnalysisService.js";
 import { JadxProvider } from "../../../src/android/JadxProvider.js";
-import { JADX_RELEASE } from "../../../src/android/JadxRelease.js";
+import {
+  JADX_JAR_CONFIGURATION_REMEDIATION,
+  JADX_RELEASE,
+} from "../../../src/android/JadxRelease.js";
 import { JadxSession } from "../../../src/android/JadxSession.js";
 import { androidResultSchemas } from "../../../src/domain/android/androidAnalysis.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -32,10 +36,8 @@ import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { RegularFileCleanupFailure } from "../../../src/filesystem/OwnedRegularFile.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
-import {
-  createJadxProtocolFixture as setup,
-  verifyJadxFixtureCleanup as verifyCleanup,
-} from "../../fixtures/android/jadx.js";
+import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { createJadxProtocolFixture as setup } from "../../fixtures/android/jadx.js";
 import { writeJadxJarInventory } from "../../fixtures/android/jadxJar.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -197,7 +199,7 @@ it("retains a failed input hash descriptor until provider shutdown retries it", 
   } finally {
     fault.restore();
     await provider.close();
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   }
 });
 
@@ -221,7 +223,7 @@ it("clears hash cleanup uncertainty when the provider immediately retries the sa
   } finally {
     fault.restore();
     await provider.close();
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   }
 });
 
@@ -264,12 +266,12 @@ it("drains hash descriptors even when session shutdown fails and retains its wor
     fault.restore();
     await provider.close();
     expect(outcome.error.cleanupIncomplete).toBe(false);
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   } finally {
     sessionClose.mockRestore();
     fault.restore();
     await provider.close();
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   }
 });
 
@@ -298,7 +300,7 @@ it("cancels Android admission while hashing the selected APK", async () => {
   } finally {
     clearTimeout(timer);
     await provider.close();
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   }
 });
 
@@ -348,7 +350,7 @@ it("preserves cancellation cause when hashing succeeded but descriptor close fai
   } finally {
     close.mockRestore();
     await provider.close();
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   }
 });
 
@@ -411,7 +413,7 @@ it("reuses immutable engine state while keeping each Evidence observation separa
     ).engine.heap_limit_mib,
   ).toBe(8192);
   await provider.close();
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });
 
 it("does not cache failed or wrong-version rea_jvm_status and preserves engine_version on warm failures", async () => {
@@ -465,9 +467,17 @@ it("does not cache failed or wrong-version rea_jvm_status and preserves engine_v
             input: { path: apk },
           },
         }),
-      ).rejects.toMatchObject({ _tag: "AnalysisCapabilityUnavailableError" });
+      ).rejects.toMatchObject({
+        _tag: "AnalysisCapabilityUnavailableError",
+        reason: `Expected engine ${JADX_RELEASE.version}; JAR reported 0.7.0.`,
+        remediationAction: JADX_JAR_CONFIGURATION_REMEDIATION,
+        retry: "change_first",
+      });
       expect(wrongVersion.partialObservation()).toMatchObject({
-        provider_facts: { engine_version: "0.7.0" },
+        provider_facts: {
+          engine_version: "0.7.0",
+          jar_sha256: baseContext.jarHash,
+        },
         calls: [expect.objectContaining({ operation: "rea_jvm_status" })],
       });
     }
@@ -524,7 +534,7 @@ it("re-queries rea_jvm_status when JadxProvider replaces a session", async () =>
     ]) as unknown,
   });
   await provider.close();
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });
 
 it("bounds output per operation without repeating prerequisite probes for a retained session", async () => {
@@ -545,7 +555,7 @@ it("bounds output per operation without repeating prerequisite probes for a reta
   expect(launches).toHaveLength(1);
   expect(await javaProbeCount()).toBe(1);
   await provider.close();
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });
 
 it("retire sessions when APK bytes, engine bytes or JVM options change", async () => {
@@ -569,7 +579,7 @@ it("retire sessions when APK bytes, engine bytes or JVM options change", async (
   expect(fileIdentity(changed.subject).sha256).not.toBe(
     fileIdentity(first.subject).sha256,
   );
-  await verifyCleanup(launches.slice(0, 1));
+  await expectProviderLaunchCleanup(launches.slice(0, 1));
   await writeJadxJarInventory(jar, ["fixture/NewEngineMarker.class"]);
   await inspect();
   environment.JAVA_TOOL_OPTIONS = "-Xmx8g";
@@ -584,7 +594,7 @@ it("retire sessions when APK bytes, engine bytes or JVM options change", async (
   expect(launches[3]?.arguments).not.toContain("-Xmx512m");
   expect(launches[3]?.arguments).not.toContain("-XX:ActiveProcessorCount=1");
   await provider.close();
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });
 
 it("keeps one operation's JVM environment aligned with its retained session identity", async () => {
@@ -615,7 +625,7 @@ it("keeps one operation's JVM environment aligned with its retained session iden
   } finally {
     allocation.mockRestore();
     await provider.close();
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   }
 });
 
@@ -634,7 +644,7 @@ it("retires an idle engine and starts a fresh one for a later request", async ()
   await expect
     .poll(async () => {
       try {
-        await verifyCleanup(launches);
+        await expectProviderLaunchCleanup(launches);
         return true;
       } catch {
         return false;
@@ -645,7 +655,7 @@ it("retires an idle engine and starts a fresh one for a later request", async ()
   if (!later.ok) throw later.error;
   expect(launches).toHaveLength(2);
   await provider.close();
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });
 
 it("keeps idle retirement after refusing a mapping for a loaded engine", async () => {
@@ -670,7 +680,7 @@ it("keeps idle retirement after refusing a mapping for a loaded engine", async (
   await expect
     .poll(async () => {
       try {
-        await verifyCleanup(launches);
+        await expectProviderLaunchCleanup(launches);
         return true;
       } catch {
         return false;
@@ -686,6 +696,7 @@ it("completes large class inventories with exact case-sensitive search semantics
   const full = await service.execute("search_android_classes", {
     path: apk,
     query: "",
+    limit: 10_000,
   });
   if (!full.ok) throw full.error;
   const inventory = androidResultSchemas.search_android_classes.parse(
@@ -706,6 +717,7 @@ it("completes large class inventories with exact case-sensitive search semantics
   const filtered = await service.execute("search_android_classes", {
     path: apk,
     query: "Class",
+    limit: 10_000,
   });
   if (!filtered.ok) throw filtered.error;
   const matches = androidResultSchemas.search_android_classes.parse(
@@ -718,7 +730,7 @@ it("completes large class inventories with exact case-sensitive search semantics
   expect(matches.matches.at(-1)).toBe("fixture.Class8999");
   expect(launches).toHaveLength(1);
   await provider.close();
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });
 
 it("close cancels active and queued work and prevents later acquisition", async () => {
@@ -737,7 +749,7 @@ it("close cancels active and queued work and prevents later acquisition", async 
       error: { _tag: "AnalysisCancelledError" },
     });
   expect(launches).toHaveLength(1);
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });
 
 it("does not carry a factory instance's cleanup failure into another instance", async () => {
@@ -755,7 +767,7 @@ it("does not carry a factory instance's cleanup failure into another instance", 
   });
   expect(result.ok).toBe(true);
   await healthy.provider.close();
-  await verifyCleanup(healthy.launches);
+  await expectProviderLaunchCleanup(healthy.launches);
 });
 
 it("retains APK identity, original input, raw producer data and normalized observations", async () => {
@@ -777,7 +789,7 @@ it("retains APK identity, original input, raw producer data and normalized obser
     ]),
   });
   await provider.close();
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });
 
 it("preserves duplicate class-name rows and occurrence counts", async () => {
@@ -800,6 +812,7 @@ it("preserves duplicate class-name rows and occurrence counts", async () => {
   const full = await service.execute("search_android_classes", {
     path: apk,
     query: "",
+    limit: 10_000,
   });
   if (!full.ok) throw full.error;
   const fullResult = androidResultSchemas.search_android_classes.parse(
@@ -811,7 +824,7 @@ it("preserves duplicate class-name rows and occurrence counts", async () => {
     { name: "fixture.Target", occurrences: 2 },
   ]);
   await provider.close();
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });
 
 it("exposes overload candidates and executes only an explicitly selected ambiguous method", async () => {
@@ -886,7 +899,7 @@ it("exposes overload candidates and executes only an explicitly selected ambiguo
     reported_signature: "choose(int): void",
   });
   await provider.close();
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });
 
 it.each([
@@ -921,7 +934,7 @@ it.each([
       error: { _tag: "AnalysisOutputError" },
     });
     await provider.close();
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   },
 );
 
@@ -942,7 +955,7 @@ it("rejects fuzzy class resolution and unsupported upstream versions", async () 
       },
     });
     await provider.close();
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   }
 });
 
@@ -967,7 +980,7 @@ it.each(["truncated", "smali"])(
       expect(result.source?.reported_total_bytes).toBe(100);
     else expect(result.fell_back).toBe(true);
     await provider.close();
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   },
 );
 
@@ -998,7 +1011,7 @@ it("cancels active and queued requests, cleans ownership and never launches a qu
     error: { _tag: "AnalysisCancelledError" },
   });
   await provider.close();
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });
 
 it("ends each queued stalled operation at the caller-selected deadline and cleans ownership", async () => {
@@ -1035,7 +1048,7 @@ it("ends each queued stalled operation at the caller-selected deadline and clean
   }
   expect(launches).toHaveLength(2);
   // The deadline path itself releases ownership before provider shutdown.
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
   await provider.close();
 });
 
@@ -1051,7 +1064,7 @@ it("completes an operation under the largest accepted deadline", async () => {
   });
   expect(outcome.ok).toBe(true);
   await provider.close();
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });
 
 it.each(["", "2147483648"])(
@@ -1139,10 +1152,7 @@ it("bounds each upstream call by the selected deadline instead of a fixed limit"
     await session.close();
   }
   expect(pids).toHaveLength(1);
-  for (const pid of pids)
-    expect(() => process.kill(-pid, 0)).toThrowError(
-      expect.objectContaining({ code: "ESRCH" }),
-    );
+  for (const pid of pids) expect(await processGroupHasStopped(pid)).toBe(true);
 });
 
 it("reports missing explicit tools without trying to install or launch them", async () => {
@@ -1217,7 +1227,7 @@ it.each(["tool-error", "frame-overflow", "body-error", "heap-decoy"])(
       });
     }
     await provider.close();
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   },
 );
 
@@ -1250,7 +1260,7 @@ it.each(["heap-failure", "other-memory-failure"])(
         : "increasing heap alone may not help",
     );
     await provider.close();
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   },
 );
 
@@ -1310,7 +1320,7 @@ it("retains typed memory failure through failed cleanup and restores it after re
         reported_limits: { observed_max_heap_bytes: 67108864 },
       },
     });
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   } finally {
     rootClose.mockRestore();
     workspaceCloseFails = false;
@@ -1405,7 +1415,7 @@ it("resolves every reported shutdown cleanup failure after ownership recovers", 
     await closeAfterRecovery();
     expect(firstFailure).toMatchObject({ cleanupIncomplete: false });
     expect(secondFailure).toMatchObject({ cleanupIncomplete: false });
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
     expect(launches).toHaveLength(1);
   } finally {
     await closeAfterRecovery();
@@ -1456,7 +1466,7 @@ it.each(["idle", "target-change"])(
       if (!retried.ok) throw retried.error;
       expect(launches).toHaveLength(2);
       await provider.close();
-      await verifyCleanup(launches);
+      await expectProviderLaunchCleanup(launches);
     } finally {
       vi.useRealTimers();
       cleanupFails = false;
@@ -1530,7 +1540,7 @@ it("retains the execution failure while cleanup is pending and resumes after cle
         },
       },
     });
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   } finally {
     cleanupFails = false;
     await provider.close();
@@ -1557,7 +1567,7 @@ it("does not send a jadx-reported request failure to doctor", async () => {
     expect(projected.message).toContain("details.diagnostics.reason");
     for (const text of [projected.message, projected.remediation.action])
       expect(text).not.toContain("doctor");
-    await verifyCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   } finally {
     await provider.close();
   }
@@ -1583,7 +1593,7 @@ it("accepts exact selected-overload smali from the bridge", async () => {
     body_status: "available",
   });
   await provider.close();
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });
 
 it.each(["unavailable-body", "unavailable-wrong-descriptor"] as const)(
@@ -1627,7 +1637,7 @@ it.each(["unavailable-body", "unavailable-wrong-descriptor"] as const)(
       ).toBe(true);
     } finally {
       await provider.close();
-      await verifyCleanup(launches);
+      await expectProviderLaunchCleanup(launches);
     }
   },
 );
@@ -1647,7 +1657,7 @@ it("retains parsed native body absence without claiming an empty implementation"
   expect(result.source?.text).toBe("");
   expect(result.markers).toEqual(["native_method"]);
   await provider.close();
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });
 
 it("classifies a heap shortage that stops the bridge before the handshake", async () => {
@@ -1674,5 +1684,5 @@ it("classifies a heap shortage that stops the bridge before the handshake", asyn
     },
   });
   await provider.close();
-  await verifyCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });

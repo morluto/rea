@@ -1,101 +1,160 @@
-import type { EvidenceLookup } from "../EvidenceInputResolver.js";
-import { resolveEvidenceInput } from "../EvidenceInputResolver.js";
-import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
-import { artifactInventorySummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import {
-  EvidenceIntegrityError,
-  EvidenceReferenceError,
-} from "../../domain/evidenceErrors.js";
-import type { Evidence } from "../../domain/evidence.js";
+  callerAnalysisParameters,
+  parseAnalysisInput,
+} from "../AnalysisInput.js";
+import { artifactFamilyClusteringInputSchema } from "../../contracts/artifactFamilyClusteringContracts.js";
+import { clusterArtifactFamilies } from "../../domain/artifactFamilyClustering.js";
+import {
+  admitArtifactFamilyMembers,
+  selectedArtifactFamilyBudgets,
+} from "../../domain/artifactFamilyClusteringLimits.js";
+import { ARTIFACT_COMPARISON_PROVIDER } from "../../domain/comparisonEvidenceIdentity.js";
+import { unknownTarget } from "../../domain/targetIdentity.js";
+import type { InvestigationWorkflowExecution } from "../investigation/InvestigationWorkflows.js";
+
+import type { EvidenceLookup } from "../EvidenceInputResolver.js";
+import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import type { EvidenceInput } from "../../domain/evidenceReference.js";
+import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import {
+  collectArtifactInventorySourceEvidence,
+  resolveArtifactInventoryEvidence,
+} from "./ArtifactInventorySources.js";
 
-const isArtifactInventoryEvidence = (evidence: Evidence): boolean =>
-  evidence.operation === "inspect_artifact" ||
-  evidence.operation === "inventory_artifact";
-
-/** Resolve one clustering member, including an artifact summary's exact retained owner or retained Evidence reference. */
+/** Resolve and authenticate the inventory selected by one labelled member. */
 export const resolveArtifactFamilyClusteringEvidence = async (
-  memberInput: Evidence | string,
-  evidenceById: EvidenceLookup | undefined,
-  label?: string,
+  input: EvidenceInput,
+  lookup: EvidenceLookup | undefined,
+  memberIndex: number,
 ): Promise<Result<Evidence, AnalysisError>> => {
-  let evidence: Evidence;
-  if (typeof memberInput === "string") {
-    const resolvedInput = resolveEvidenceInput(
-      { kind: "retained-evidence", evidence_id: memberInput },
-      evidenceById,
-    );
-    if (!resolvedInput.ok) return resolvedInput;
-    evidence = resolvedInput.value;
-  } else {
-    evidence = memberInput;
-  }
-
-  if (evidence.operation === "inspect_analysis_view") {
-    const summary = artifactInventorySummaryViewResultSchema.safeParse(
-      evidence.normalized_result,
-    );
-    if (!summary.success)
-      return err(
-        new AnalysisInputError("cluster_artifacts", undefined, [
-          {
-            path: ["members"],
-            reason: "invalid_value",
-            message: `Member "${label ?? "unknown"}" is not an artifact inventory summary.`,
-          },
-        ]),
-      );
-
-    const parentId = summary.data.parent_evidence_id;
-    const parent = evidenceById?.(parentId);
-    if (parent === undefined)
-      return err(
-        new EvidenceReferenceError(parentId, "missing", {
-          expected: "retained complete artifact inventory Evidence",
-          actual: null,
-        }),
-      );
-    if (!isArtifactInventoryEvidence(parent))
-      return err(
-        new AnalysisInputError("cluster_artifacts", undefined, [
-          {
-            path: ["members"],
-            reason: "invalid_value",
-            message: `Member "${label ?? parentId}" parent Evidence has operation ${parent.operation}; artifact family clustering accepts only artifact inventories.`,
-          },
-        ]),
-      );
-    const { inspectAnalysisViewValidated } =
-      await import("../analysisView/AnalysisViewService.js");
-    const reprojected = inspectAnalysisViewValidated(
-      {
-        source: { kind: "retained-evidence", evidence_id: parentId },
-        view: { kind: "summary" },
-      },
-      (evidenceId) => (evidenceId === parentId ? parent : undefined),
-    );
-    if (!reprojected.ok) return reprojected;
-    if (reprojected.value.evidence_id !== evidence.evidence_id)
-      return err(
-        new EvidenceIntegrityError(
-          `Artifact summary for member "${label ?? evidence.evidence_id}" does not match its retained parent inventory.`,
-        ),
-      );
-    return ok(parent);
-  }
-
-  if (!isArtifactInventoryEvidence(evidence)) {
+  const path = ["members", memberIndex, "evidence"];
+  const resolved = await resolveArtifactInventoryEvidence(input, lookup, {
+    operation: "cluster_artifacts",
+    path,
+  });
+  if (!resolved.ok) return resolved;
+  const evidence = resolved.value;
+  if (
+    evidence.operation !== "inspect_artifact" &&
+    evidence.operation !== "inventory_artifact"
+  )
     return err(
       new AnalysisInputError("cluster_artifacts", undefined, [
         {
-          path: ["members"],
+          path,
           reason: "invalid_value",
-          message: `Member "${label ?? evidence.evidence_id}" references ${evidence.operation} Evidence; artifact family clustering accepts only artifact inventories.`,
+          message:
+            "Clustering requires artifact inventory Evidence or its summary.",
         },
-      ]),
+      ]).retainDiagnostics({ input_path: path }),
     );
-  }
+  return resolved;
+};
 
-  return ok(evidence);
+export interface ArtifactFamilyClusteringSources {
+  readonly members: readonly {
+    readonly label: string;
+    readonly evidence: Evidence;
+  }[];
+  readonly sourceEvidence: readonly Evidence[];
+  readonly options: Parameters<typeof clusterArtifactFamilies>[1];
+  readonly parameters: Readonly<Record<string, number>>;
+}
+
+/** Admit the roster once, then resolve every member through the shared source owner. */
+export const resolveArtifactFamilyClusteringSources = async (
+  input: unknown,
+  lookup: EvidenceLookup | undefined,
+  signal?: AbortSignal,
+): Promise<Result<ArtifactFamilyClusteringSources, AnalysisError>> => {
+  const request = parseAnalysisInput(
+    "cluster_artifacts",
+    input,
+    artifactFamilyClusteringInputSchema,
+    signal,
+  );
+  if (!request.ok) return request;
+  const budgets = selectedArtifactFamilyBudgets(request.value);
+  try {
+    admitArtifactFamilyMembers(request.value.members.length, budgets);
+    const members: { readonly label: string; readonly evidence: Evidence }[] =
+      [];
+    for (const [index, member] of request.value.members.entries()) {
+      const resolved = await resolveArtifactFamilyClusteringEvidence(
+        member.evidence,
+        lookup,
+        index,
+      );
+      if (!resolved.ok) return resolved;
+      members.push({ label: member.label, evidence: resolved.value });
+    }
+    const selected = callerAnalysisParameters(input)(request.value);
+    const parameters: Record<string, number> = {};
+    for (const key of [
+      "shared_member_minimum",
+      "offset",
+      "limit",
+      "max_members",
+      "max_index_nodes",
+      "max_working_bytes",
+    ] as const) {
+      const value = selected[key];
+      if (value !== undefined) parameters[key] = value;
+    }
+    return ok({
+      members,
+      sourceEvidence: collectArtifactInventorySourceEvidence(
+        members.map((member) => member.evidence),
+        lookup,
+      ),
+      options: {
+        budgets,
+        offset: request.value.offset,
+        limit: request.value.limit,
+        ...(request.value.shared_member_minimum === undefined
+          ? {}
+          : { sharedMemberMinimum: request.value.shared_member_minimum }),
+      },
+      parameters,
+    });
+  } catch (cause) {
+    if (cause instanceof AnalysisError) return err(cause);
+    throw cause;
+  }
+};
+
+/** Retain the complete selected result and source closure before delivery projection. */
+export const artifactFamilyClusteringExecution = (
+  sources: ArtifactFamilyClusteringSources,
+): Result<InvestigationWorkflowExecution, AnalysisError> => {
+  try {
+    const result = clusterArtifactFamilies(sources.members, sources.options);
+    const roster = sources.members.map(({ label, evidence }) => ({
+      label,
+      evidence_id: evidence.evidence_id,
+    }));
+    return ok({
+      evidence: createEvidence(
+        unknownTarget("derived-from-linked-evidence"),
+        ARTIFACT_COMPARISON_PROVIDER,
+        {
+          predicateType: "rea.artifact-family-clustering",
+          operation: "cluster_artifacts",
+          parameters: { ...sources.parameters, members: roster },
+          result,
+          confidence: "derived",
+          authority: "analyst-inference",
+          limitations: result.limitations,
+          evidenceLinks: roster.map((member) => member.evidence_id),
+        },
+      ),
+      sources: sources.sourceEvidence,
+      unknown: undefined,
+    });
+  } catch (cause) {
+    if (cause instanceof AnalysisError) return err(cause);
+    throw cause;
+  }
 };

@@ -10,6 +10,7 @@ import {
   releaseRootArtifact,
   abortIfNeeded,
   assertArtifactSelectedSource,
+  malformedArtifact,
 } from "../../resources/index.js";
 import { nesContainerFormat } from "../../domain/inesContainer.js";
 import {
@@ -44,6 +45,7 @@ import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.j
 import type { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 
 import { decodeNodeSeaBlob } from "../nodeSea/NodeSeaBlob.js";
+import { locatesQualcommMbnHashSegment } from "../QualcommMbnLocation.js";
 import { readNodeSeaBlob } from "../nodeSea/NodeSeaLocation.js";
 import { classifyArtifactContent } from "./ArtifactGraphConstruction.js";
 import {
@@ -59,6 +61,8 @@ import {
   zipRootPackageFormat,
 } from "../../domain/zipPackageFormat.js";
 import { artifactFormatDescriptor } from "../artifactFormats.js";
+import { admitEsp8266ImageHeader } from "../../domain/firmware/espImage.js";
+import { espImageReaderFailure } from "../EspImageArtifactReader.js";
 import { BinaryReader, hasXarMagic } from "../../domain/binaryContainer.js";
 import {
   classifyStableRootArtifactHandle,
@@ -111,6 +115,7 @@ export const classifyAndHashRootForInventory = async (
     | "selectedPath"
     | "expectedRootSha256"
     | "espFlashSelection"
+    | "selectedRootFormat"
     | "readerLimits"
   >,
   probeFacts?: ArtifactEmbeddedFormatProbeFacts,
@@ -128,7 +133,7 @@ export const classifyAndHashRootForInventory = async (
       "integrity",
       `Artifact root changed after target admission: expected an admitted file at ${path}, observed a directory`,
       {
-        integrityCheck: "container-identity",
+        integrityCheck: "admitted-identity",
         userMessage:
           "The opened file was replaced by a directory. Select the intended artifact and reopen it before retrying.",
       },
@@ -192,6 +197,7 @@ export const classifyAndHashRootForInventory = async (
       options.asarHeaderAdmission,
       options.selectedPath,
       options.espFlashSelection,
+      options.selectedRootFormat,
       options.readerLimits,
     );
     const format =
@@ -319,6 +325,21 @@ export const classifyEmbeddedExecutablePackage = async (
   return { status: "absent" };
 };
 
+/**
+ * Whether a PE's CLI header declares a Resources directory. A directory that
+ * cannot be located is refused with its reason, so extraction explains it.
+ */
+export const hasEmbeddedManagedResources = async (
+  probes: ArtifactEmbeddedFormatProbes,
+): Promise<boolean> => {
+  const managed = await probes.managedImage();
+  if (managed.state === "malformed")
+    throw malformedArtifact("dotnet-assembly", managed.reason, {
+      field: "cli-header",
+    });
+  return managed.state === "located" && managed.location.resources !== null;
+};
+
 const classifyRootFormat = async (
   path: string,
   source: RootInventorySource,
@@ -327,6 +348,7 @@ const classifyRootFormat = async (
   asarHeaderAdmission?: AsarHeaderAdmission,
   selectedPath?: string,
   espFlashSelection?: EspFlashSelection,
+  selectedRootFormat?: ArtifactInventoryOptions["selectedRootFormat"],
   readerLimits: ArtifactReaderLimits = resolveArtifactReaderLimits(),
 ): Promise<ArtifactOccurrence["artifact_format"] | ArtifactFormatAdmission> => {
   const { handle } = source;
@@ -382,6 +404,12 @@ const classifyRootFormat = async (
         `ESP flash image layout is not recognized: ${selected.error}`,
       );
     return { kind: "esp-flash-image", source, location: selected.value };
+  }
+  if (selectedRootFormat === "esp8266-image") {
+    const admitted = admitEsp8266ImageHeader(evidence.prefix, archiveBytes);
+    if (!admitted.ok)
+      throw espImageReaderFailure(admitted.error, "esp8266-image");
+    return "esp8266-image";
   }
   if (nesContainerFormat(evidence.prefix) !== undefined) return "ines";
   const classificationPath = artifactNameForClassification(
@@ -490,7 +518,8 @@ const classifyRootFormat = async (
       } catch (cause: unknown) {
         if (
           cause instanceof ArtifactReaderFailure &&
-          (cause.reason === "format" ||
+          (cause.reason === "malformed" ||
+            cause.reason === "truncated" ||
             (cause.reason === "limit" &&
               (cause.readerLimit?.parameter ===
                 "artifact_limits.node_sea.blob_bytes" ||
@@ -522,6 +551,21 @@ const classifyRootFormat = async (
         cookie: embedded.cookie,
         carrierPathDialect: format === "pe" ? "windows" : "posix",
       };
+    if (
+      format === "elf" &&
+      embedded === undefined &&
+      (await locatesQualcommMbnHashSegment(read, archiveBytes))
+    )
+      return "qualcomm-mbn";
+    // An assembly that embeds manifest resources lists them; a carried
+    // package or an unresolved recognition keeps its own classification.
+    if (format === "pe" && embeddedProbe.status === "absent") {
+      // A damaged CLI directory leaves the PE root; managed inspection, which
+      // leads its probes, reports the CLI header.
+      const managed = await embeddedProbes.managedImage();
+      if (managed.state === "located" && managed.location.resources !== null)
+        return { kind: "dotnet-assembly", source, location: managed.location };
+    }
   }
   if (
     format === "asar" &&
@@ -647,7 +691,7 @@ export const assertAdmittedRootDigest = (
       "integrity",
       `Artifact root changed after target admission at ${path}: expected ${expected}, observed ${observed}`,
       {
-        integrityCheck: "container-identity",
+        integrityCheck: "admitted-identity",
         userMessage:
           "The artifact changed after it was opened. Reopen the selected artifact, then retry.",
       },

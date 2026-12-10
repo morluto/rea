@@ -39,7 +39,8 @@ assume work stopped; read the guide's
 When the MCP connection drops, REA could not start, or a call returns
 `cleanup_incomplete`, a retryable capacity limit or `configuration_invalid`,
 follow its [recovery ladder](references/connection-and-recovery.md#recovery-ladder)
-before retrying, restarting or repairing.
+before retrying, restarting or repairing. For a target failure, use the
+[reported failure kind and retry class](references/connection-and-recovery.md#target-failures).
 
 Choose the installation owner before repairing registration. Plugin installs use
 [plugin recovery](references/connection-and-recovery.md#rea-installed-as-a-client-plugin);
@@ -51,6 +52,12 @@ REA setup never installs or upgrades Node.js, npm, Homebrew, Java, Ghidra, IDA,
 JADX, Kuna, Binwalk, or Unblob. Use existing prerequisites; do not install unrelated
 software to repair MCP registration. For an unsupported client, use manual stdio
 registration with an existing installation’s absolute runtime and entry script, or continue through the CLI.
+
+When a person asks you to update REA, run `rea update` for a global npm or Bun
+installation. Otherwise, including a setup made with `npx rea-agents setup`, run
+`npx rea-agents@latest setup` from a trusted directory outside the target
+project. Show its setup plan, apply it only after their approval, then ask them
+to restart this agent so it loads the new version.
 
 A concrete CLI fallback for an operator-supplied JavaScript tree or ASAR is:
 
@@ -110,14 +117,34 @@ explicit path or endpoint and do not need it.
 - Android APK code, classes, methods, or incoming references:
   `inspect_android_package`, then focused Android tools when advertised.
   Archive member inventory still uses the archive route above.
-- Managed PE/CLI assembly: `inspect_managed_artifact`.
-- UEFI firmware volumes and NVAR stores: use bundled `inspect_artifact`.
-  For external firmware scanning or extraction on Linux, use
+- Managed PE/CLI assembly: `inspect_managed_artifact`. One that embeds
+  manifest resources also inventories them with `inspect_artifact` as
+  `dotnet-assembly`; extract a `.g.resources` member and inspect it as a
+  resource set; decode its `.baml` views with `inspect_baml`. An assembly
+  that references Google.Protobuf: `recover_protobuf_descriptors` returns its
+  `.proto` files and a FileDescriptorSet for capture decoding. To map an
+  application's features, `inventory_managed_features` lists its enums,
+  the enum constants its calls pass (such as localization keys) and its
+  GUID literals, with CIL sites.
+- .NET resource set (`.resources`, such as a WPF assembly's `.g.resources`
+  holding BAML): `inspect_artifact` without a provider, then
+  `extract_artifact` for selected members. Serialized objects are listed by
+  type and never deserialized. See
+  [.NET resource sets](https://github.com/morluto/rea/blob/main/docs/guides/managed/dotnet-resources.md).
+- UEFI firmware volumes and NVRAM stores: use `inspect_uefi_firmware` for a map,
+  `extract_uefi_firmware` for selected files, and `inspect_uefi_nvram` for variable
+  stores. MCP returns a summary of the map or extraction. Page its retained
+  Evidence using the [UEFI view examples](references/native-and-artifacts.md#uefi-firmware-and-nvram),
+  or request `detail: "complete"` for the full result inline. Use `inspect_artifact`
+  for session container inventory. For
+  external firmware scanning or extraction on Linux, use
   `inspect_firmware_regions` or `extract_firmware` with caller-supplied
   Binwalk or Unblob. Extraction needs a caller-selected new absolute output
   directory. See the [firmware guide](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-analysis.md).
 - ESP32-family app or bootloader image (`0xE9` magic): `inspect_artifact`
-  without a provider; see the ESP section of `references/native-and-artifacts.md`.
+  without a provider. An ESP8266 image shares the magic: open it with
+  `format: "esp8266-image"`. See the ESP section of
+  `references/native-and-artifacts.md`.
 - .NET NativeAOT PE/ELF: native Ghidra analysis. Native code can yield pseudocode;
   consult the NativeAOT workflow in `references/native-and-artifacts.md` for
   optional metadata recovery and its supported host/layout boundary.
@@ -218,6 +245,10 @@ explicit path or endpoint and do not need it.
   - Rust cargo-auditable dependencies: `inspect_rust_binary`; for selected
     crates, pass a `packages` `view` on the first call
     ([Rust binary guide](https://github.com/morluto/rea/blob/main/docs/rust-binaries.md)).
+  - A Rust library with `uniffi_*` / `UNIFFI_META_*` exports:
+    `inspect_uniffi_library` recovers its objects, methods, functions and
+    checksums without loading it
+    ([UniFFI guide](https://github.com/morluto/rea/blob/main/docs/guides/native/uniffi-libraries.md)).
   - Embedded CUDA/HIP code objects: `inspect_gpu_code_objects`; inventory
     targets first, then decode selected payloads.
   - GGUF or safetensors declarations: `inspect_model_artifact`; do not infer
@@ -260,14 +291,27 @@ explicit path or endpoint and do not need it.
     containers into a separate file with an external codec, then inspect the
     result ([kernel modules](https://github.com/morluto/rea/blob/main/docs/kernel-modules.md),
     [kernel build config](https://github.com/morluto/rea/blob/main/docs/guides/native/kernel-build-config.md)).
+  - Debian `.deb`: `inspect_deb_package` for control metadata and archive
+    inventory. See [Debian packages](references/native-and-artifacts.md#debian-packages).
   - CPython `.pyc`: `inspect_python_pyc`; Erlang `.beam`:
-    `inspect_erlang_beam`; NuGet `.nupkg`: `inspect_nuget_nupkg`
+    `inspect_erlang_beam`; NuGet `.nupkg`: `inspect_nuget_nupkg`; VS Code
+    `.vsix`: `inspect_vsix_package`
     ([pyc](https://github.com/morluto/rea/blob/main/docs/python-pyc.md),
     [BEAM](https://github.com/morluto/rea/blob/main/docs/erlang-beam.md),
-    [NuGet](https://github.com/morluto/rea/blob/main/docs/guides/managed/nuget-nupkg.md)).
+    [NuGet](https://github.com/morluto/rea/blob/main/docs/guides/managed/nuget-nupkg.md),
+    [VSIX](https://github.com/morluto/rea/blob/main/docs/guides/managed/vsix-package.md)).
+  - YARA rules the caller supplies against one local file:
+    `inspect_yara_matches` with the file and `rule_paths`, run by the installed
+    `yara` command ([YARA guide](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md)).
   - SQLite snapshot: `inspect_sqlite_database`; read the schema first and
     supply a quiescent snapshot rather than a live database/WAL pair
     ([SQLite guide](https://github.com/morluto/rea/blob/main/docs/guides/data/sqlite-databases.md)).
+  - OCI image-layout directory (`oci-layout`, `index.json`, `blobs/`):
+    `inspect_oci_image_layout` with the directory path. It does not unpack a
+    tar, decompress layers, execute the image or contact a registry; missing
+    blobs and digest mismatches are findings. Env values are kept unless
+    `include_env_values` is false
+    ([OCI image layouts guide](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/oci-image-layout.md)).
   - Linux ELF layout, symbols, relocations or static mitigations:
     `inspect_binary_layout` with caller-supplied pwntools
     ([offline binary guide](https://github.com/morluto/rea/blob/main/docs/guides/native/binary-diagnostics.md)).
@@ -352,6 +396,27 @@ before abandoning deep analysis or repeating the same cold import. The default
 `update_analysis_settings` using `ghidra.startup_timeout_ms`. Changing the
 server's launch environment instead requires a new REA process.
 
+## Continue when no route recognizes the file
+
+A `file_format_rejected` refusal means no REA format route reads the file, not
+that it cannot be analyzed. Keep working and keep the facts attributable:
+
+1. Start from `details.file_bytes` and `details.leading_bytes`, and identify
+   the magic from published specifications where you can.
+2. Run `inspect_byte_entropy` for the SHA-256 and its high- and low-entropy
+   ranges, as places to inspect. Entropy measures byte distribution only: it
+   does not establish plaintext, compression or encryption.
+   Use `inspect_yara_matches` when rules apply. Open with `raw-binary` only for
+   headerless machine code with a known architecture and entry point.
+3. When REA has no tool for the next step, continue with read-only local
+   means, such as a hex dump, `strings` or a short script that reads the file.
+   Never run the target. Compare several samples and any known inputs, such as
+   sources or build settings, before naming a field.
+4. Cite offsets and the SHA-256, and label each fact observed, derived or
+   inferred. Do not present a guessed layout as parsed.
+5. Offer a format request with the leading bytes, the layout found and where
+   samples come from, without attaching private samples.
+
 ## Work summary-first
 
 Start with the default result and use its inline Evidence and graph context.
@@ -423,38 +488,23 @@ observed client-policy rejection.
 
 ## Plan broader investigations
 
-For requests that span multiple features or subsystems, use a staged workflow:
+For requests that span multiple features or subsystems, inspect the current REA
+session, artifact identity, saved analysis database, bookmarks, and prior
+Evidence. Reuse only state that matches the target artifact and the request's
+constraints; do not open duplicate sessions or repeat identical analysis. Inspect packaged resources and configuration alongside code
+when they affect the question, with format-aware inventory and parsers rather
+than inferences from filenames, strings, or layout alone. Corroborate each
+conclusion with the evidence type it requires: use runtime observation only
+when static evidence cannot answer the question and the required host runtime
+and OS access are available, and probe JavaScript behavior against the actual
+app through the browser, Electron, or process capture workflow.
 
-1. Turn the request into a checklist of questions and the evidence each answer
-   needs. Resolve target identity and constraints from the conversation and
-   workspace before asking for information again.
-2. Inspect the current REA session, artifact identity, saved analysis database,
-   bookmarks, and prior evidence. Reuse matching state; do not open duplicate
-   sessions or repeat identical analysis.
-3. Start with the smallest useful overview or inventory. Follow each question
-   from its entry point through relevant data and state changes to its result.
-   Batch related operations around a specific hypothesis, then expand only when
-   the returned evidence leaves a concrete gap.
-4. Inspect relevant packaged resources and configuration alongside code when
-   they affect the question. Use format-aware inventory and parsers; do not
-   infer behavior from filenames, strings, or layout alone.
-5. Corroborate a conclusion with the evidence type it requires. Use runtime
-   observation only when static evidence cannot answer the question and the
-   required host runtime and OS access are available. For JavaScript behavior,
-   run probes against the actual app through the available browser, Electron,
-   or process capture workflow.
-6. Decompose work into independent questions. When parallel workers are
-   available and the questions do not depend on one another, assign distinct
-   scopes, point workers to existing evidence, and ask them to return sources,
-   conclusions, and unresolved gaps. Otherwise, work sequentially.
-7. Keep a concise finding ledger linking each conclusion to Evidence IDs,
-   confidence/evidence type, search boundary, and remaining unknowns. Update
-   the shared index or investigation report so later passes can reuse results.
-
-Before finishing, revisit the original checklist. Mark each question as
-answered, partially answered, or unresolved based on its evidence; keep
-bounded negative searches bounded, and do not describe a broad investigation
-as complete while required questions remain open.
+Keep a concise finding ledger linking each conclusion to Evidence IDs, confidence,
+evidence type, search boundary, and remaining unknowns, so later passes and parallel
+workers can reuse it. Before finishing, mark each question of the request as
+answered, partially answered, or unresolved; keep bounded negative searches
+bounded, and do not describe a broad investigation as complete while required
+questions remain open.
 
 ## Read only the relevant guide
 

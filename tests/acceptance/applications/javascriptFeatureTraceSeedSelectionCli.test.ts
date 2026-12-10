@@ -1,3 +1,4 @@
+import { javascriptDirectoryCliArguments } from "../../support/cli/javascriptApplication.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -135,13 +136,7 @@ const createSeedScenarios = (
 
 const analyzeFixture = async (cli: TestCli, root: string) => {
   const response = await cli.run({
-    arguments: [
-      "analyze-javascript-application",
-      root,
-      "--artifact-format",
-      "directory",
-      "--json",
-    ],
+    arguments: javascriptDirectoryCliArguments(root),
   });
   expect(response.exitCode).toBe(0);
   const evidence = toolContract(

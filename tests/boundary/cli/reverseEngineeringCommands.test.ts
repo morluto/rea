@@ -81,7 +81,7 @@ const runObjdump = async (
   if (command === undefined)
     throw new Error("objdump CLI command was not registered");
   return command.run({
-    formatExplicit: false,
+    structuredOutput: false,
     args: { path, operation: selection.operation ?? "file_headers" },
     options: {
       followDebugLinks: false,
@@ -161,7 +161,7 @@ it("lists objdump architectures without inventing an artifact path", async () =>
     throw new Error("architecture command was not registered");
 
   const result = await command.run({
-    formatExplicit: false,
+    structuredOutput: false,
     args: {},
     options: { detail: "complete" },
   });
@@ -394,18 +394,20 @@ it("returns cancellation with the completed observation when the caller interrup
   expect(process.exitCode).toBe(130);
 });
 
+const failObjdumpClose = async () => {
+  throw new ProviderCleanupError(
+    "objdump.command",
+    ["owned-run"],
+    { reason: "process cleanup remains incomplete" },
+    { operation: "inspect_with_objdump" },
+  );
+};
+
 it("retains completed objdump Evidence when final cleanup fails", async () => {
   const evidence = observation("complete");
   const result = await runObjdump({
     inspectWithObjdump: async () => ok(evidence),
-    close: async () => {
-      throw new ProviderCleanupError(
-        "objdump.command",
-        ["owned-run"],
-        { reason: "process cleanup remains incomplete" },
-        { operation: "inspect_with_objdump" },
-      );
-    },
+    close: failObjdumpClose,
   });
 
   expect(result).toMatchObject({
@@ -422,14 +424,7 @@ it("retains an unexpected operation failure and an independent cleanup failure",
     inspectWithObjdump: async () => {
       throw new AnalysisTimeoutError("inspect_with_objdump", 1_000);
     },
-    close: async () => {
-      throw new ProviderCleanupError(
-        "objdump.command",
-        ["owned-run"],
-        { reason: "process cleanup remains incomplete" },
-        { operation: "inspect_with_objdump" },
-      );
-    },
+    close: failObjdumpClose,
   });
 
   expect(result).toMatchObject({
@@ -505,7 +500,7 @@ it.each([false, true])(
       throw new Error("Rizin CLI command was not registered");
 
     await command.run({
-      formatExplicit: false,
+      structuredOutput: false,
       args: { path: "./sample.bin", command: "dr" },
       options: { inferiorTty: "/dev/pts/7" },
     });
@@ -658,7 +653,7 @@ it.each(["incomplete", "interrupt", "control"] as const)(
     try {
       process.exitCode = 0;
       const result = await command.run({
-        formatExplicit: false,
+        structuredOutput: false,
         args: { path: "./sample.bin", command: "dr" },
         options: { inferiorTty: "/dev/pts/7" },
       });

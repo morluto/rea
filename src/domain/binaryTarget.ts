@@ -1,4 +1,5 @@
 import { BinaryReader, hasElfMagic } from "./binaryContainer.js";
+import { formatBinaryGuid } from "./binaryGuid.js";
 import {
   resolveMappedFileOffset,
   type FileMapping,
@@ -15,6 +16,7 @@ import {
   type RiscvElfMetadata,
   type UniversalMachOSlice,
   type UniversalMachOSliceIdentity,
+  type XtensaElfMetadata,
 } from "./binaryTargetTypes.js";
 import { err, ok, type Result } from "./result.js";
 import {
@@ -24,8 +26,8 @@ import {
   readPeOptionalHeaderIdentity,
   readPeOptionalHeaderDirectory,
   readPeOptionalHeaderStructure,
+  type PeOptionalHeaderStructure,
 } from "./peOptionalHeader.js";
-import type { PeOptionalHeaderFacts } from "./peMachine.js";
 import { readPeCoffHeader } from "./peCoffHeader.js";
 import { readPeSectionHeader } from "./peSectionHeader.js";
 import { isStrictUtf8 } from "./strictUtf8.js";
@@ -36,7 +38,11 @@ import {
   type MzHeaderEvidence,
   type MzWindowsHeaderSignatureEvidence,
 } from "./dosMz.js";
-import { decodePeMachine, readPeOptionalHeader } from "./peMachine.js";
+import {
+  decodePeMachine,
+  readPeOptionalHeader,
+  type PeOptionalHeaderFacts,
+} from "./peMachine.js";
 import {
   classifyFatContainerEvidence,
   fatSliceOverlapReason,
@@ -87,6 +93,7 @@ export type ExecutableMetadata =
       readonly format: "elf";
       readonly architecture: "xtensa";
       readonly availableArchitectures: readonly "xtensa"[];
+      readonly xtensa: XtensaElfMetadata;
     }
   | {
       readonly format: "mach-o";
@@ -382,7 +389,7 @@ const parseFatMachO = (
     );
   }
   const alignmentIssue = inspectFatSliceAlignment(selected.declaration);
-  if (alignmentIssue !== null) return err(alignmentIssue.reason);
+  if (alignmentIssue !== null) return err(alignmentIssue.detail);
   const sliceIdentityError = fatSliceIdentityError(
     bytes,
     selected.declaration,
@@ -514,7 +521,7 @@ const fatIdentityError = (
   if (identity.state === "needs-slice-header")
     return "FAT slice identity is outside the bounded prefix";
   if (identity.state === "not-mach-o") return "unsupported binary format";
-  if (identity.state === "malformed") return identity.reason;
+  if (identity.state === "failed") return identity.failure.detail;
   return null;
 };
 
@@ -566,11 +573,13 @@ const parseElf = (
       architecture,
       availableArchitectures: [architecture],
     });
+  // Header facts only; target resolution adds what `.xtensa.info` declares.
   if (architecture === "xtensa")
     return ok({
       format: "elf",
       architecture,
       availableArchitectures: [architecture],
+      xtensa: { elfClass, byteOrder, type, flags },
     });
   return ok({
     format: "elf",
@@ -618,15 +627,17 @@ export const parseMzExecutableMetadata = (
     : parsed;
 };
 
+interface PeRecordStructure {
+  readonly machine: number;
+  readonly characteristics: number;
+  readonly optionalHeader: PeOptionalHeaderStructure;
+}
+
 /** Parse the CPU-agnostic PE structure needed by inventory classification. */
 export const parsePeRecordStructure = (
   record: Buffer,
 ): Result<
-  {
-    readonly machine: number;
-    readonly characteristics: number;
-    readonly optionalHeader: Buffer;
-  },
+  PeRecordStructure,
   | {
       readonly kind: "incomplete";
       readonly requiredBytes: number;
@@ -690,12 +701,12 @@ export const parsePeRecordStructure = (
       message: parsed.error.message,
     });
   }
-  return ok({ machine, characteristics, optionalHeader });
+  return ok({ machine, characteristics, optionalHeader: parsed.value });
 };
 
-/** Parse a bounded PE signature, COFF record, and optional header without I/O. */
+/** Admit a bounded PE record, using its parsed structure when already available. */
 export const parsePeRecordFacts = (
-  record: Buffer,
+  record: Buffer | PeRecordStructure,
   codeView: PeCodeViewRecord | undefined,
 ): Result<
   {
@@ -704,21 +715,23 @@ export const parsePeRecordFacts = (
   },
   string
 > => {
-  const structure = parsePeRecordStructure(record);
+  const structure = Buffer.isBuffer(record)
+    ? parsePeRecordStructure(record)
+    : ok(record);
   if (!structure.ok) return err(structure.error.message);
   const {
     machine: machineType,
     characteristics,
     optionalHeader,
   } = structure.value;
-  const machine = decodePeMachine(machineType);
-  if (machine === undefined)
-    return err(
-      `unsupported PE architecture (COFF machine 0x${machineType.toString(16).padStart(4, "0")})`,
-    );
   const facts = readPeOptionalHeader(optionalHeader, machineType);
   if (!facts.ok) return err(facts.error.message);
-  if (facts.value.machine === null) return err("unsupported PE architecture");
+  if (facts.value.machine === null)
+    return err(
+      decodePeMachine(machineType) === undefined
+        ? `unsupported PE architecture (COFF machine 0x${machineType.toString(16).padStart(4, "0")})`
+        : "unsupported PE architecture",
+    );
   const { architecture } = facts.value.machine;
   return ok({
     optionalHeader: facts.value,
@@ -760,12 +773,7 @@ export const parseCodeViewData = (
   const reader = new BinaryReader(buffer, true, "pe");
   const path = decodeCodeViewPath(buffer.subarray(pathOffset, end), magic);
   if (magic === "RSDS") {
-    const part1 = reader.u32(4).toString(16).padStart(8, "0");
-    const part2 = reader.u16(8).toString(16).padStart(4, "0");
-    const part3 = reader.u16(10).toString(16).padStart(4, "0");
-    const part4 = buffer.subarray(12, 14).toString("hex");
-    const part5 = buffer.subarray(14, 20).toString("hex");
-    const guid = `${part1}-${part2}-${part3}-${part4}-${part5}`;
+    const guid = formatBinaryGuid(reader, 4);
     const age = reader.u32(20);
     return { ...path, guid, age };
   }

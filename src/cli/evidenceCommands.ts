@@ -1,3 +1,7 @@
+import { ArtifactResourceScope } from "../resources/index.js";
+import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
+import { ARTIFACT_COMPARISON_PROVIDER } from "../domain/comparisonEvidenceIdentity.js";
+import type { Evidence } from "../domain/evidence.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
@@ -12,7 +16,9 @@ import {
   importEvidenceBundleCommand,
 } from "../application/EvidenceBundleCommands.js";
 import { clusterArtifactEvidenceCommand } from "../application/artifacts/ArtifactFamilyClusteringCommand.js";
-import { ARTIFACT_FAMILY_MEMBER_LIMIT } from "../domain/artifactFamilyClustering.js";
+import { artifactFamilyClusteringInputSchema } from "../contracts/artifactFamilyClusteringContracts.js";
+import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
+import { ok } from "../domain/result.js";
 import { logCliCommand } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
@@ -64,52 +70,107 @@ export const registerEvidenceCommands = (
         }),
       ),
   });
-  registerCliCommand(cli, CLI_COMMANDS.clusterArtifacts, {
-    description:
-      "Cluster artifact inventories into families and index shared members",
-    options: z.object({
-      member: z
-        .array(z.string())
-        .min(2)
-        // The CLI has no schema of its own to fall back on: every document is
-        // read and parsed before clustering, so the bound is enforced here too.
-        .max(ARTIFACT_FAMILY_MEMBER_LIMIT)
-        .describe(
-          "Evidence JSON path for one artifact inventory; repeat for every member",
+  registerCliCommand(
+    cli,
+    CLI_COMMANDS.clusterArtifacts,
+    {
+      description:
+        "Cluster artifact inventory Evidence files and retain complete results",
+      options: z.object({
+        member: z
+          .array(localPathStringSchema)
+          .min(2)
+          .describe("Evidence JSON file; repeat for each member"),
+        "shared-member-minimum":
+          artifactFamilyClusteringInputSchema.shape.shared_member_minimum,
+        offset: artifactFamilyClusteringInputSchema.shape.offset
+          .removeDefault()
+          .optional(),
+        limit: artifactFamilyClusteringInputSchema.shape.limit
+          .removeDefault()
+          .optional(),
+        "max-members": artifactFamilyClusteringInputSchema.shape.max_members,
+        "max-index-nodes":
+          artifactFamilyClusteringInputSchema.shape.max_index_nodes,
+        "max-working-bytes":
+          artifactFamilyClusteringInputSchema.shape.max_working_bytes,
+        detail: artifactFamilyClusteringInputSchema.shape.detail,
+        evidence_output: localPathStringSchema
+          .optional()
+          .describe(
+            "Write the complete result and source Evidence bundle; never overwrites",
+          ),
+      }),
+      run: ({ options }) =>
+        withCommandCancellation((signal) =>
+          logCliCommand(logger, "cluster-artifacts", async () => {
+            const resources = new ArtifactResourceScope();
+            let sourceEvidence: readonly Evidence[] = [];
+            const clustered = await finishAnalysisCommand(
+              async () => {
+                const execution = await clusterArtifactEvidenceCommand({
+                  memberPaths: options.member,
+                  ...(options["shared-member-minimum"] === undefined
+                    ? {}
+                    : {
+                        sharedMemberMinimum: options["shared-member-minimum"],
+                      }),
+                  ...(options.offset === undefined
+                    ? {}
+                    : { offset: options.offset }),
+                  ...(options.limit === undefined
+                    ? {}
+                    : { limit: options.limit }),
+                  budgets: {
+                    ...(options["max-members"] === undefined
+                      ? {}
+                      : { max_members: options["max-members"] }),
+                    ...(options["max-index-nodes"] === undefined
+                      ? {}
+                      : { max_index_nodes: options["max-index-nodes"] }),
+                    ...(options["max-working-bytes"] === undefined
+                      ? {}
+                      : { max_working_bytes: options["max-working-bytes"] }),
+                  },
+                  signal,
+                  resources,
+                });
+                if (!execution.ok) return execution;
+                sourceEvidence = execution.value.sources;
+                return ok(execution.value.evidence);
+              },
+              resources,
+              ARTIFACT_COMPARISON_PROVIDER.id,
+              "cluster_artifacts",
+              signal,
+            );
+            return publishCliAnalysisEvidence(clustered, {
+              operation: "cluster_artifacts",
+              signal,
+              detail: options.detail,
+              evidenceOutput: options.evidence_output,
+              sourceEvidence,
+            });
+          }),
         ),
-      "shared-member-minimum": z
-        .number()
-        .int()
-        .min(2)
-        .max(ARTIFACT_FAMILY_MEMBER_LIMIT)
-        .optional()
-        .describe(
-          "Members a graph member must appear in to count as shared; omitted means every member",
-        ),
-      offset: z.number().int().min(0).default(0).describe("First family row"),
-      limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(500)
-        .default(100)
-        .describe("Maximum family rows returned"),
-    }),
-    run: ({ options }) =>
-      withCommandCancellation(() =>
-        logCliCommand(logger, "cluster-artifacts", async () => {
-          const clustered = await clusterArtifactEvidenceCommand({
-            memberPaths: options.member,
-            ...(options["shared-member-minimum"] === undefined
-              ? {}
-              : { sharedMemberMinimum: options["shared-member-minimum"] }),
-            offset: options.offset,
-            limit: options.limit,
-          });
-          return clustered.ok ? clustered.value : cliError(clustered.error);
-        }),
-      ),
-  });
+    },
+    {
+      operations: [
+        {
+          name: "cluster_artifacts",
+          flags: {
+            members: "--member",
+            shared_member_minimum: "--shared-member-minimum",
+            offset: "--offset",
+            limit: "--limit",
+            max_members: "--max-members",
+            max_index_nodes: "--max-index-nodes",
+            max_working_bytes: "--max-working-bytes",
+          },
+        },
+      ],
+    },
+  );
   registerCliCommand(
     cli,
     CLI_COMMANDS.compare,
@@ -168,7 +229,7 @@ export const registerEvidenceCommands = (
       operations: [
         {
           name: "compare_bundles",
-          flags: { record_pairs: "--record_pairs" },
+          flags: { record_pairs: "--record-pairs" },
         },
       ],
     },

@@ -1,7 +1,6 @@
 import { jsonObjectSchema, jsonValueSchema } from "../jsonValue.js";
 import {
   partialApplicationCoverage,
-  truncatedApplicationCoverage,
   type ApplicationCoverage,
 } from "./javascriptApplicationEvidenceSchemas.js";
 import type {
@@ -33,24 +32,14 @@ export const projectJavaScriptExportReturnShapes = (input: {
     ({ callableId }) => callableId === input.link.callableId,
   );
   if (callable === undefined) return null;
-  const projection = projectReturnSites(callable);
-  const projectionOmitted =
-    projection.omittedSites +
-    projection.omittedFields +
-    projection.omittedCoverage;
+  const shapes = projectReturnSites(callable);
   const semanticOmitted = callable.returnCoverage.omittedCount;
-  const complete =
+  const omittedSites = semanticOmitted === 0 ? 0 : semanticOmitted;
+  const coverage =
     input.baseCoverage.status === "complete" &&
-    callable.returnCoverage.status === "complete" &&
-    projectionOmitted === 0;
-  const limits = input.baseCoverage.limits;
-  const omitted =
-    semanticOmitted === null ? null : semanticOmitted + projectionOmitted;
-  const coverage = complete
-    ? input.baseCoverage
-    : projectionOmitted > 0
-      ? truncatedApplicationCoverage(limits, omitted)
-      : partialApplicationCoverage(limits, omitted);
+    callable.returnCoverage.status === "complete"
+      ? input.baseCoverage
+      : partialApplicationCoverage(input.baseCoverage.limits, omittedSites);
   const limitations = [
     ...input.ir.limitations,
     "Return shapes are inferred from inert syntax and do not prove runtime behavior.",
@@ -67,17 +56,14 @@ export const projectJavaScriptExportReturnShapes = (input: {
       exported_name: input.link.exportedName,
       callable_id: callable.callableId,
       callable_kind: callable.kind,
-      static_return_shapes: projection.shapes,
+      static_return_shapes: shapes,
       return_shape_coverage: {
         status: callable.returnCoverage.status,
-        retained_return_sites: projection.shapes.length,
-        omitted_return_sites:
-          semanticOmitted === null
-            ? null
-            : semanticOmitted + projection.omittedSites,
-        omitted_fields: projection.omittedFields,
-        omitted_property_coverage: projection.omittedCoverage,
-        projection_complete: projectionOmitted === 0,
+        retained_return_sites: shapes.length,
+        omitted_return_sites: omittedSites,
+        omitted_fields: 0,
+        omitted_property_coverage: 0,
+        projection_complete: true,
       },
     }),
     range: callable.location,
@@ -86,9 +72,8 @@ export const projectJavaScriptExportReturnShapes = (input: {
   };
 };
 
-const projectReturnSites = (callable: JavaScriptSemanticCallable) => {
-  const retainedSites = callable.returnSites;
-  const shapes = retainedSites.map((site) => {
+const projectReturnSites = (callable: JavaScriptSemanticCallable) =>
+  callable.returnSites.map((site) => {
     const flattened = flattenSemanticReturnValue(site.value);
     const fields = flattened.fields.map((field) => ({
       ...field,
@@ -102,10 +87,3 @@ const projectReturnSites = (callable: JavaScriptSemanticCallable) => {
       property_coverage: propertyCoverage,
     };
   });
-  return {
-    shapes,
-    omittedSites: 0,
-    omittedFields: 0,
-    omittedCoverage: 0,
-  };
-};

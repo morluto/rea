@@ -1,66 +1,73 @@
-import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
-import { jsonValueSchema, type JsonValue } from "../../domain/jsonValue.js";
-import { err, ok, type Result } from "../../domain/result.js";
-import { immutableEvidence, type Evidence } from "../../domain/evidence.js";
-import { clusterArtifactFamilies } from "../../domain/artifactFamilyClustering.js";
+import type { ArtifactResourceScope } from "../../resources/index.js";
+import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import type { InvestigationWorkflowExecution } from "../investigation/InvestigationWorkflows.js";
+import type { Evidence } from "../../domain/evidence.js";
+import { readEvidence } from "../../domain/evidenceValidation.js";
+import { err, type Result } from "../../domain/result.js";
+import {
+  admitArtifactFamilyMembers,
+  selectedArtifactFamilyBudgets,
+  type ArtifactFamilyBudgets,
+} from "../../domain/artifactFamilyClusteringLimits.js";
 import { readJsonFile } from "../JsonFiles.js";
+import {
+  artifactFamilyClusteringExecution,
+  resolveArtifactFamilyClusteringSources,
+} from "./ArtifactFamilyClusteringEvidence.js";
 
-/**
- * Cluster artifact inventories supplied as Evidence JSON files. The CLI has no
- * session, so each member is one complete Evidence document read from disk;
- * retained references and summaries stay MCP-only.
- */
+/** Read caller-selected Evidence files and use the same clustering workflow as MCP. */
 export const clusterArtifactEvidenceCommand = async (input: {
   readonly memberPaths: readonly string[];
   readonly sharedMemberMinimum?: number;
-  readonly offset: number;
-  readonly limit: number;
-}): Promise<Result<JsonValue, AnalysisError>> => {
+  readonly offset?: number;
+  readonly limit?: number;
+  readonly budgets?: Partial<ArtifactFamilyBudgets>;
+  readonly signal?: AbortSignal;
+  readonly resources?: ArtifactResourceScope;
+}): Promise<Result<InvestigationWorkflowExecution, AnalysisError>> => {
   try {
+    admitArtifactFamilyMembers(
+      input.memberPaths.length,
+      selectedArtifactFamilyBudgets(input.budgets),
+    );
     const members: { readonly label: string; readonly evidence: Evidence }[] =
       [];
-    // Read in the caller's order so the reported labels match the supplied
-    // paths, and seal each document before the next read: only the sealed
-    // Evidence stays live, so a member set of large inventories never holds
-    // every decoded document alongside its sealed copy.
-    for (const path of input.memberPaths) {
-      const document = await readJsonFile(path);
+    for (const [index, path] of input.memberPaths.entries()) {
+      const document = await readJsonFile(
+        path,
+        input.signal,
+        input.resources,
+        "cluster_artifacts",
+      );
       if (!document.ok) return document;
-      members.push({
-        // The path is the caller's own label; it is never parsed as identity.
-        label: path,
-        // Sealing on admission makes the domain's own authentication pass a
-        // snapshot hit instead of a second full re-hash of the inventory.
-        evidence: immutableEvidence(document.value),
-      });
+      const evidence = readEvidence(document.value);
+      if (!evidence.ok)
+        return err(
+          evidence.error.retainDiagnostics({
+            input_path: ["members", index, "evidence"],
+            member_path: path,
+          }),
+        );
+      members.push({ label: path, evidence: evidence.value });
     }
-    const clustered = clusterArtifactFamilies(members, {
-      ...(input.sharedMemberMinimum === undefined
-        ? {}
-        : { sharedMemberMinimum: input.sharedMemberMinimum }),
-      offset: input.offset,
-      limit: input.limit,
-    });
-    return ok(
-      jsonValueSchema.parse({
-        ...clustered,
-        // The CLI has no session ledger to retain the roster in, so the
-        // caller's path-to-Evidence mapping travels in the output itself; MCP
-        // keeps the same roster in its retained record's parameters instead.
-        // It survives the inputs that carry no index rows at all: a set whose
-        // inventories are all graph-derived, or an index withheld on budget.
-        members: members.map(({ label, evidence }) => ({
-          label,
-          evidence_id: evidence.evidence_id,
-        })),
-      }),
+    const sources = await resolveArtifactFamilyClusteringSources(
+      {
+        members,
+        ...input.budgets,
+        ...(input.sharedMemberMinimum === undefined
+          ? {}
+          : { shared_member_minimum: input.sharedMemberMinimum }),
+        ...(input.offset === undefined ? {} : { offset: input.offset }),
+        ...(input.limit === undefined ? {} : { limit: input.limit }),
+      },
+      undefined,
+      input.signal,
     );
-  } catch (cause: unknown) {
-    return err(
-      new EvidenceIntegrityError("Artifact family clustering failed", {
-        cause,
-      }),
-    );
+    return sources.ok
+      ? artifactFamilyClusteringExecution(sources.value)
+      : sources;
+  } catch (cause) {
+    if (cause instanceof AnalysisError) return err(cause);
+    throw cause;
   }
 };

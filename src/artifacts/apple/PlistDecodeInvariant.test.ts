@@ -4,40 +4,24 @@ import { join } from "node:path";
 import { buildBinary } from "plist";
 import { afterEach, expect, it, vi } from "vitest";
 
-import {
-  InternalInvariantError,
-  invariantViolation,
-} from "../../domain/internalInvariant.js";
+import { InternalInvariantError } from "../../domain/internalInvariant.js";
 import { analyzeInterfaceBuilderBundle } from "./InterfaceBuilderAnalysis.js";
 import { inspectBundleKeyedArchive } from "./KeyedArchiveReader.js";
+import { parsePlistBinary } from "../../native/parsers/plist.js";
 import { ArtifactProvider } from "../ArtifactProvider.js";
 import { DeferredAnalysisClient } from "../../providers/DeferredAnalysisClient.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 
-/**
- * No input reaches an invariant site today, so the shared binary plist
- * decoder is replaced with one that reports a broken internal assumption.
- */
 const decoder = vi.hoisted(() => ({ broken: false }));
 
 vi.mock(
-  "../../domain/apple/binaryPlistMaterializer.js",
+  import("../../domain/apple/binaryPlistMaterializer.js"),
   async (importOriginal) => {
-    const actual =
-      await importOriginal<
-        typeof import("../../domain/apple/binaryPlistMaterializer.js")
-      >();
-    return {
-      ...actual,
-      decodeBinaryPropertyList: (
-        ...args: Parameters<typeof actual.decodeBinaryPropertyList>
-      ) => {
-        if (decoder.broken)
-          throw invariantViolation("Binary plist source plan is missing");
-        return actual.decodeBinaryPropertyList(...args);
-      },
-    };
+    const actual = await importOriginal();
+    const { mockBinaryPlistInvariant } =
+      await import("../../../tests/fixtures/plistDecodeInvariant.js");
+    return mockBinaryPlistInvariant(actual, decoder);
   },
 );
 
@@ -53,6 +37,14 @@ const archive = Buffer.from(
     $top: { root: { CF$UID: 1 } },
   }),
 );
+
+it("rethrows an invariant violation instead of reporting plist output", () => {
+  const bytes = Buffer.from(buildBinary({ CFBundleIdentifier: "example" }));
+  expect(parsePlistBinary(bytes).ok).toBe(true);
+
+  decoder.broken = true;
+  expect(() => parsePlistBinary(bytes)).toThrow(InternalInvariantError);
+});
 
 it("rethrows an invariant violation instead of reporting a damaged keyed archive", async () => {
   const root = await createTestTempDirectory("rea-keyed-invariant-");

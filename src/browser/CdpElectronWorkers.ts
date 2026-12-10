@@ -1,3 +1,4 @@
+import { throwIfElectronInspectionCancelled } from "./CdpCaptureValues.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
 import type {
   ElectronPageInspection,
@@ -7,9 +8,11 @@ import type { CdpConnection } from "./CdpConnection.js";
 import { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
 import type { CdpEndpointTarget } from "./CdpEndpoint.js";
 import { optionalCdpCommand } from "./CdpOptionalCommand.js";
-import { authorizedElectronFile } from "./ElectronFileScope.js";
+import {
+  authorizedElectronFile,
+  type ElectronFileScope,
+} from "./ElectronFileScope.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
 import {
   parseCdpWorkerTarget,
   workerTargetOwnership,
@@ -25,6 +28,7 @@ export const captureElectronWorkers = async (input: {
   readonly completeness: CdpCaptureCompleteness;
   readonly limitations: string[];
   readonly asarHeaderAdmission: AsarHeaderAdmission;
+  readonly files?: ElectronFileScope;
 }): Promise<ElectronPageInspection["workers"]> => {
   const result = await optionalCdpCommand(
     {
@@ -46,7 +50,7 @@ export const captureElectronWorkers = async (input: {
   const workers: ElectronPageInspection["workers"] = [];
   const { targetInfos } = result.value;
   for (const entry of targetInfos) {
-    throwIfElectronWorkerCaptureCancelled(input.signal);
+    throwIfElectronInspectionCancelled(input.signal);
     const parsed = parseCdpWorkerTarget(entry);
     if (!parsed.ok) {
       input.completeness.exclude("workers", "invalid_protocol_value");
@@ -71,6 +75,7 @@ export const captureElectronWorkers = async (input: {
       input.signal,
       "inspect_electron_page",
       input.asarHeaderAdmission,
+      input.files,
     );
     if (path === undefined) {
       input.completeness.exclude("workers", "out_of_target_scope");
@@ -88,9 +93,4 @@ export const captureElectronWorkers = async (input: {
   return workers.sort((left, right) =>
     compareUnicodeCodePoints(left.target_id, right.target_id),
   );
-};
-
-const throwIfElectronWorkerCaptureCancelled = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
-    throw cancelledBy("inspect_electron_page", signal);
 };

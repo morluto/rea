@@ -213,9 +213,9 @@ describe("CLI advertised input schemas", () => {
     expect(args({})).toBe(false);
     expect(options({})).toBe(true);
     expect(options({ limit: 0 })).toBe(false);
-    expect(advertised.args?.properties?.["archive"]).toMatchObject({
-      default: ".",
-    });
+    expect(advertised.args?.properties?.["archive"]).not.toHaveProperty(
+      "default",
+    );
     expect(advertised.options?.properties?.["limit"]).toMatchObject({
       default: 20_000,
       anyOf: expect.arrayContaining([
@@ -237,7 +237,7 @@ describe("CLI advertised input schemas", () => {
       "Usage: rea inspect-keyed-archive <path> [archive] [options]",
     );
     expect(help.stdout).toContain(
-      "archive  Relative archive path when the target is a bundle (default: .)",
+      "archive  Relative archive path (required for bundles; omit for a standalone archive)",
     );
   });
 
@@ -910,85 +910,53 @@ interface SelectorDiscovery {
   }[];
 }
 
+const addressProcedureDiscovery = (
+  command: string,
+  procedureHelp: string,
+  rejectedValue: string | number,
+): SelectorDiscovery => ({
+  command,
+  guidance: ADDRESS_OR_PROCEDURE,
+  choice: "at least one",
+  fields: [
+    { group: "args", name: "address" },
+    {
+      group: "options",
+      name: "procedure",
+      preserved: [procedureHelp],
+    },
+  ],
+  representable: [
+    { args: { path: TARGET, address: "main" }, options: {} },
+    { args: { path: TARGET }, options: { procedure: "--help" } },
+    {
+      args: { path: TARGET, address: "main" },
+      options: { procedure: "main" },
+    },
+  ],
+  omitted: { args: { path: TARGET }, options: {} },
+  rejected: [
+    { args: { path: TARGET, address: rejectedValue } },
+    { options: { procedure: rejectedValue } },
+  ],
+});
+
 const selectorDiscovery: readonly SelectorDiscovery[] = [
-  {
-    command: "inspect-native-api",
-    guidance: ADDRESS_OR_PROCEDURE,
-    choice: "at least one",
-    fields: [
-      { group: "args", name: "address" },
-      {
-        group: "options",
-        name: "procedure",
-        preserved: ["symbols beginning with a dash"],
-      },
-    ],
-    representable: [
-      { args: { path: TARGET, address: "main" }, options: {} },
-      { args: { path: TARGET }, options: { procedure: "--help" } },
-      {
-        args: { path: TARGET, address: "main" },
-        options: { procedure: "main" },
-      },
-    ],
-    omitted: { args: { path: TARGET }, options: {} },
-    rejected: [
-      { args: { path: TARGET, address: 1 } },
-      { options: { procedure: 1 } },
-    ],
-  },
-  {
-    command: "function",
-    guidance: ADDRESS_OR_PROCEDURE,
-    choice: "at least one",
-    fields: [
-      { group: "args", name: "address" },
-      {
-        group: "options",
-        name: "procedure",
-        preserved: ["use --procedure=<value> for leading dashes"],
-      },
-    ],
-    representable: [
-      { args: { path: TARGET, address: "main" }, options: {} },
-      { args: { path: TARGET }, options: { procedure: "--help" } },
-      {
-        args: { path: TARGET, address: "main" },
-        options: { procedure: "main" },
-      },
-    ],
-    omitted: { args: { path: TARGET }, options: {} },
-    rejected: [
-      { args: { path: TARGET, address: "" } },
-      { options: { procedure: "" } },
-    ],
-  },
-  {
-    command: "instructions",
-    guidance: ADDRESS_OR_PROCEDURE,
-    choice: "at least one",
-    fields: [
-      { group: "args", name: "address" },
-      {
-        group: "options",
-        name: "procedure",
-        preserved: ["use --procedure=<value> for leading dashes"],
-      },
-    ],
-    representable: [
-      { args: { path: TARGET, address: "main" }, options: {} },
-      { args: { path: TARGET }, options: { procedure: "--help" } },
-      {
-        args: { path: TARGET, address: "main" },
-        options: { procedure: "main" },
-      },
-    ],
-    omitted: { args: { path: TARGET }, options: {} },
-    rejected: [
-      { args: { path: TARGET, address: "" } },
-      { options: { procedure: "" } },
-    ],
-  },
+  addressProcedureDiscovery(
+    "inspect-native-api",
+    "symbols beginning with a dash",
+    1,
+  ),
+  addressProcedureDiscovery(
+    "function",
+    "use --procedure=<value> for leading dashes",
+    "",
+  ),
+  addressProcedureDiscovery(
+    "instructions",
+    "use --procedure=<value> for leading dashes",
+    "",
+  ),
   {
     command: "decompile",
     guidance: DECOMPILE_SELECTORS,

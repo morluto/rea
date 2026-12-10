@@ -2,16 +2,17 @@ import { insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeResourcesPort } from "../../ports/binaryDiagnostics/PeResourcesPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import {
   inspectPeResourcesInputSchema,
   peResourcesSchema,
   type PeResources,
+  type InspectPeResourcesInput,
   type PeResourceIdentity,
 } from "../../domain/native/peResources.js";
-import { peSubjectArchitecture } from "../../domain/peMachine.js";
+import { observedPeEvidence } from "./observedPeEvidence.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_pe_resources";
 
@@ -27,7 +28,7 @@ export class PeResourcesService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectPeResourcesInputSchema,
@@ -35,33 +36,9 @@ export class PeResourcesService {
         provider: this.provider,
         invalidOutputMessage:
           "PE resource provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters.max_entries),
-        buildEvidence: (value, identity, parameters) => {
-          const architecture = peSubjectArchitecture(
-            value.machine,
-            value.format,
-          );
-          return createEvidence(
-            {
-              path: value.artifact.path,
-              format: "pe",
-              sha256: value.artifact.sha256,
-              ...(architecture === undefined ? {} : { architecture }),
-            },
-            identity,
-            {
-              operation: OPERATION,
-              parameters,
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations: [{ kind: "artifact-path", path: value.artifact.path }],
-            },
-          );
-        },
+        validateReport: inspection.reportAtPath(validReport),
+        buildEvidence: (value, identity, parameters) =>
+          observedPeEvidence(value, identity, OPERATION, parameters),
       },
       rawInput,
       options,
@@ -70,13 +47,16 @@ export class PeResourcesService {
 }
 
 /** Check cross-field invariants before provider output becomes public Evidence. */
-const validReport = (report: PeResources, maxEntries: number): boolean => {
+const validReport = (
+  report: PeResources,
+  { max_entries }: InspectPeResourcesInput,
+): boolean => {
   const inside = insideArtifact(report.artifact.bytes);
   const identityInside = (identity: PeResourceIdentity): boolean =>
     identity.kind === "id" || inside(identity.location);
   if (
     report.coverage.resources !== report.resources.length ||
-    report.coverage.examined_entries > maxEntries ||
+    report.coverage.examined_entries > max_entries ||
     report.coverage.examined_entries !==
       report.directories.reduce(
         (sum, item) => sum + item.named_entries + item.id_entries,

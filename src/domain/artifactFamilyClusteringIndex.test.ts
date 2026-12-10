@@ -7,10 +7,10 @@ import type {
 import type { InventorySet } from "./artifactInventoryEvidence.js";
 import {
   buildMemberIndex,
-  DEFAULT_MEMBER_INDEX_JSON_BYTES,
-  MAX_EXAMINED_NODES,
   type MemberIndexMember,
 } from "./artifactFamilyClusteringIndex.js";
+import { selectedArtifactFamilyBudgets } from "./artifactFamilyClusteringLimits.js";
+import { AnalysisResourceConstraintError } from "./analysisErrorCore.js";
 
 const artifactNode = (
   id: string,
@@ -62,54 +62,89 @@ const member = (label: string, inventory: InventorySet): MemberIndexMember => ({
   inventory,
 });
 
-it("counts omitted nodes when the node cap withholds the index", () => {
-  const directory = artifactNode("art_directory", "directory");
-  const nodes = Array.from({ length: MAX_EXAMINED_NODES + 1 }, () => directory);
-  const complete = [member("first", inventorySet({ nodes }))];
-  const index = buildMemberIndex({
-    complete,
-    // One settled scope, so the complete set is also what is counted.
-    counted: complete,
+it("reports the selected node budget before building the index", () => {
+  const nodes = [
+    artifactNode("art_a", "directory"),
+    artifactNode("art_b", "directory"),
+  ];
+  const observed = [member("first", inventorySet({ nodes }))];
+  const input = {
+    observed,
+    counted: observed,
     minimum: 2,
-    scope: "root",
-    budgetBytes: DEFAULT_MEMBER_INDEX_JSON_BYTES,
+    scope: "root" as const,
+    uniquenessComplete: true,
+  };
+  expect(() =>
+    buildMemberIndex({
+      ...input,
+      budgets: selectedArtifactFamilyBudgets({ max_index_nodes: 1 }),
+    }),
+  ).toThrow(AnalysisResourceConstraintError);
+  const index = buildMemberIndex({
+    ...input,
+    budgets: selectedArtifactFamilyBudgets({ max_index_nodes: 2 }),
   });
-
-  expect(index.withheld).toBe(true);
-  expect(index.withheldBy).toBe("node-count");
-  expect(index.nodesExamined).toBe(MAX_EXAMINED_NODES + 1);
-  // The omission is measured even though the index itself never ran: a capped
-  // input must not publish an exact-looking zero for nodes it never examined.
-  expect(index.nodesWithoutByteIdentity).toBe(MAX_EXAMINED_NODES + 1);
+  expect(index.nodesExamined).toBe(2);
+  expect(index.nodesWithoutByteIdentity).toBe(2);
   expect(index.shared).toEqual([]);
   expect(index.unique).toEqual([]);
+});
+
+it("reports working-memory admission separately from delivery", () => {
+  const node = artifactNode("art_a", "file");
+  const observed = ["first", "second"].map((label) =>
+    member(label, inventorySet({ nodes: [node] })),
+  );
+  const input = {
+    observed,
+    counted: observed,
+    minimum: 2,
+    scope: "root" as const,
+    uniquenessComplete: true,
+  };
+  expect(() =>
+    buildMemberIndex({
+      ...input,
+      budgets: selectedArtifactFamilyBudgets({ max_working_bytes: 4096 }),
+    }),
+  ).toThrow(AnalysisResourceConstraintError);
+  const index = buildMemberIndex({
+    ...input,
+    budgets: selectedArtifactFamilyBudgets({ max_working_bytes: 1024 * 1024 }),
+  });
+  expect(index.shared).toHaveLength(1);
+  expect(index.shared[0]?.observations.map(({ label }) => label)).toEqual([
+    "first",
+    "second",
+  ]);
 });
 
 it("counts omitted nodes when no coverage scope settled", () => {
   const counted = [
     member(
       "first",
-      inventorySet({ nodes: [artifactNode("art_directory", "directory")] }),
+      inventorySet({
+        nodes: [artifactNode("art_directory", "directory")],
+      }),
     ),
   ];
   const index = buildMemberIndex({
-    // No scope settled, so the caller has no row domain at all and still
-    // counts what the complete members it read omitted.
-    complete: [],
+    observed: [],
     counted,
-    minimum: 1,
+    minimum: 2,
     scope: null,
-    budgetBytes: DEFAULT_MEMBER_INDEX_JSON_BYTES,
+    uniquenessComplete: false,
+    budgets: selectedArtifactFamilyBudgets(),
   });
-
-  expect(index.withheld).toBe(false);
   expect(index.shared).toEqual([]);
   expect(index.nodesWithoutByteIdentity).toBe(1);
+  expect(index.uniquenessComplete).toBe(false);
 });
 
-it("keeps a manifest-declared directory root out of the index while counting it", () => {
+it("keeps a manifest-declared directory root out of byte identity claims", () => {
   const root = artifactNode("art_root", "file");
-  const complete = ["first", "second"].map((label) =>
+  const observed = ["first", "second"].map((label) =>
     member(
       label,
       inventorySet({
@@ -120,16 +155,13 @@ it("keeps a manifest-declared directory root out of the index while counting it"
     ),
   );
   const index = buildMemberIndex({
-    complete,
-    counted: complete,
+    observed,
+    counted: observed,
     minimum: 2,
     scope: "root",
-    budgetBytes: DEFAULT_MEMBER_INDEX_JSON_BYTES,
+    uniquenessComplete: true,
+    budgets: selectedArtifactFamilyBudgets(),
   });
-
-  // The manifest says the root is a directory, so its digest is graph-derived
-  // however the root node is classified: no row may claim it, and both
-  // members' observations of it stay visible as counted omissions.
   expect(index.shared).toEqual([]);
   expect(index.partiallyShared).toEqual([]);
   expect(index.unique).toEqual([]);

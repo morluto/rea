@@ -15,31 +15,43 @@ import type {
   CliEvidenceDeliveryChoice,
   CliOnlyOption,
   CliOptionShape,
-  CliSessionTarget,
+  CliContractProjection,
   CliViewDelivery,
   ContractCliSessionTarget,
   ContractField,
   DocumentContract,
+  ProjectedContract,
 } from "./contractCliDescriptionTypes.js";
 import {
   admitsOmission,
   core,
+  describeCliOnlyOption,
   describeSessionTarget,
   projectedCommand,
+  selectCliOptionValues,
   viewOptionHelp,
 } from "./contractCliSchemaProjection.js";
 
 /**
  * The CLI spelling of a contract whose whole input is one JSON document:
  * inline JSON, a JSON file path, or `-` for standard input.
+ * If a session target is configured, its path precedes the document.
+ * Omitted fields stay out of `--schema`. Delivery fields taken as CLI
+ * options (`detail` and `view`) are refused inside the document.
  */
 export interface CliDocumentProjection<
   Field extends string,
   CliOptions extends CliOptionShape = CliOptionShape,
+> extends Pick<
+  CliContractProjection<Field, CliOptions>,
+  | "command"
+  | "description"
+  | "omit"
+  | "cliOptions"
+  | "sessionTarget"
+  | "evidenceDelivery"
+  | "viewDelivery"
 > {
-  /** Omitted for the contract's own command; see `CliContractProjection`. */
-  readonly command?: string;
-  readonly description: string;
   /** Help for the document argument. */
   readonly document: string;
   /**
@@ -47,31 +59,6 @@ export interface CliDocumentProjection<
    * there that is not a URL is resolved against the working directory.
    */
   readonly callerPaths?: readonly (readonly string[])[];
-  /**
-   * Optional top-level fields this one-shot command does not admit, each with
-   * the reason; `--schema` leaves them out of the document.
-   */
-  readonly omit?: { readonly [Key in Field]?: string };
-  /** Options no contract field owns, keyed by their CLI key. */
-  readonly cliOptions?: CliOptions;
-  /**
-   * The operation runs on the target an MCP session holds open. The CLI takes
-   * it as the `path` positional before the document.
-   */
-  readonly sessionTarget?: CliSessionTarget;
-  /**
-   * The contract's optional `detail` field is taken as `--detail` beside the
-   * document, with `--evidence_output`: the command delivers complete
-   * Evidence or a summary saved beside a bundle. The document refuses
-   * `detail`.
-   */
-  readonly evidenceDelivery?: true;
-  /**
-   * With `evidenceDelivery`, the contract's optional `view` field is taken as
-   * `--view` JSON text beside the document and admitted by the contract
-   * field's schema before the handler runs. The document refuses `view`.
-   */
-  readonly viewDelivery?: CliViewDelivery;
 }
 
 /** A complete, framework-neutral CLI command whose input is one JSON document. */
@@ -192,10 +179,11 @@ const DOCUMENT_KEY = "inputJson";
  * page is selected from a retained summary, so it needs summary delivery.
  */
 const admitDocumentDelivery = (
-  operation: string,
+  contract: Pick<ProjectedContract, "name" | "effects">,
   viewDelivery: (CliViewDelivery & { readonly schema: z.ZodType }) | undefined,
   values: Readonly<Record<string, unknown>>,
 ): Result<CliEvidenceDeliveryChoice, AnalysisInputError> => {
+  const operation = contract.name;
   let view: AnalysisViewRequest | undefined;
   if (viewDelivery !== undefined) {
     const decoded = parseCliJsonOption(
@@ -228,10 +216,11 @@ const admitDocumentDelivery = (
   }
   const detail =
     (values.detail as "complete" | "summary" | undefined) ??
-    (view === undefined ? "complete" : "summary");
+    (view === undefined ? undefined : "summary");
   const delivery: CliEvidenceDeliveryChoice = {
     detail,
     evidenceOutput: values.evidence_output as string | undefined,
+    rerunRecoversResult: contract.effects?.idempotent !== false,
     ...(view === undefined ? {} : { view }),
   };
   const refused = cliEvidenceDeliveryInputError({ ...delivery, operation });
@@ -308,11 +297,7 @@ export const describeContractDocumentCommand = <
       : {
           view: z.string().optional().describe(viewOptionHelp(viewDelivery)),
         }),
-  }).map(([key, schema]: [string, z.ZodType]) => ({
-    key,
-    description: schema.description,
-    schema,
-  }));
+  }).map(describeCliOnlyOption);
   const sessionTarget = describeSessionTarget(projection.sessionTarget);
   const keys = [
     DOCUMENT_KEY,
@@ -353,7 +338,7 @@ export const describeContractDocumentCommand = <
     admitDelivery: (values) =>
       evidenceDelivery
         ? admitDocumentDelivery(
-            contract.name,
+            contract,
             viewDelivery === undefined
               ? undefined
               : { ...viewDelivery, schema: viewSchema },
@@ -361,16 +346,7 @@ export const describeContractDocumentCommand = <
           )
         : ok(undefined),
     sessionTarget,
-    cliOnlyOptions: Object.entries(cliOptions).map(([key, schema]) => ({
-      key,
-      description: schema.description,
-      schema,
-    })),
-    cliOptionValues: (values) =>
-      Object.fromEntries(
-        Object.keys(cliOptions).flatMap((key) =>
-          values[key] === undefined ? [] : [[key, values[key]]],
-        ),
-      ),
+    cliOnlyOptions: Object.entries(cliOptions).map(describeCliOnlyOption),
+    cliOptionValues: (values) => selectCliOptionValues(cliOptions, values),
   };
 };

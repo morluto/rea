@@ -14,7 +14,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { expect, it, vi } from "vitest";
+import { scopeChecksOf } from "../application/Doctor.fixture.js";
 
+import { commandOutput } from "../../tests/fixtures/commandOutput.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { runDoctor, systemDoctorHost } from "../application/Doctor.js";
 import { readDesktopBuildFacts } from "./DesktopBuildDoctorFacts.js";
@@ -32,15 +34,6 @@ import {
   defaultBuildComputerArchive,
   resolveBuildComputerEnvironment,
 } from "./BuildComputerEnvironment.js";
-
-/** The explicit scope's checks; an audit-wide report has none. */
-const scopeChecksOf = <Check>(report: {
-  readonly scope_checks?: readonly Check[];
-}): readonly Check[] => {
-  if (report.scope_checks === undefined)
-    throw new Error("Expected an explicit-scope doctor report");
-  return report.scope_checks;
-};
 
 const execute = promisify(execFile);
 
@@ -110,12 +103,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
         signal: new AbortController().signal,
         run: async (_command, args) => {
           const stdout = args[0] === "info" ? `${directory}\n` : "";
-          return {
-            stdout,
-            stderr: "",
-            stdoutBytes: Buffer.byteLength(stdout),
-            stderrBytes: 0,
-          };
+          return commandOutput(stdout);
         },
         clientIds: [],
         registrations: async () => [],
@@ -305,12 +293,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
                   search_path: [{ path: config, exists: true }],
                 })
               : "agent-env 0.9.1485\n";
-          return {
-            stdout,
-            stderr: "",
-            stdoutBytes: Buffer.byteLength(stdout),
-            stderrBytes: 0,
-          };
+          return commandOutput(stdout);
         },
         clientIds: [],
         registrations: async () => [],
@@ -610,9 +593,10 @@ it.skipIf(process.platform === "win32")(
       const stdout = path === runner ? "agent-env 0.9.1485" : root;
       return { stdout, stderr: "", stdoutBytes: stdout.length, stderrBytes: 0 };
     });
+    // Project registrations are read only for the platform REA runs on.
     const host = systemDoctorHost({
       environment: { HOME: home, USERPROFILE: home, PATH: "" },
-      platform: "linux",
+      platform: process.platform,
       architecture: "x64",
       execFileOutput: probe,
       desktopBuildFacts: readDesktopBuildFacts,
@@ -1015,12 +999,7 @@ it.skipIf(process.platform === "win32")(
             await slowReleased;
           }
           const stdout = "agent-env 0.9.1431\n";
-          return {
-            stdout,
-            stderr: "",
-            stdoutBytes: Buffer.byteLength(stdout),
-            stderrBytes: 0,
-          };
+          return commandOutput(stdout);
         },
         clientIds: ["a", "b"],
         registrations: async (_clients, _settings, _owned, observe) => {

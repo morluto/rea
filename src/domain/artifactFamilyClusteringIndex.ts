@@ -7,14 +7,10 @@ import type {
 } from "./artifactGraph.js";
 import type { InventorySet } from "./artifactInventoryEvidence.js";
 
-/** Total retained graph nodes examined before the member index is withheld. */
-export const MAX_EXAMINED_NODES = 250_000;
-/**
- * Default serialized JSON budget for the member index, in bytes. The index is
- * reported complete or withheld, so this bounds the whole array rather than a
- * single row; a caller with its own transport budget passes the smaller value.
- */
-export const DEFAULT_MEMBER_INDEX_JSON_BYTES = 4 * 1024 * 1024;
+import {
+  admitArtifactFamilyIndex,
+  type ArtifactFamilyBudgets,
+} from "./artifactFamilyClusteringLimits.js";
 
 /**
  * One member's observation of an indexed graph member. A label is caller text
@@ -50,10 +46,10 @@ export interface MemberIndex {
   readonly shared: MemberIndexRow[];
   readonly partiallyShared: MemberIndexRow[];
   readonly unique: MemberIndexRow[];
+  readonly unresolved: MemberIndexRow[];
   readonly nodesExamined: number;
   readonly nodesWithoutByteIdentity: number;
-  readonly withheld: boolean;
-  readonly withheldBy: "node-count" | "serialized-size" | null;
+  readonly uniquenessComplete: boolean;
 }
 
 /**
@@ -71,29 +67,24 @@ const supportsByteIdentity = (
     inventory.manifest.root_format !== "directory");
 
 /**
- * Partition every examined member exactly once: shared, partially shared, or
- * unique. Nothing is dropped for falling under the shared threshold, and the
- * rows are reported complete or withheld together.
+ * Index observed content sharing. A singleton is unique only when every
+ * selected inventory can establish absence; otherwise its status is unresolved.
  */
 export const buildMemberIndex = (input: {
-  /** Members whose rows this index may build: complete and inside a settled scope. */
-  readonly complete: readonly MemberIndexMember[];
+  /** Trustworthy observations inside the settled scope, including incomplete inventories. */
+  readonly observed: readonly MemberIndexMember[];
+  /** Absence is established only when every selected inventory is complete and comparable. */
+  readonly uniquenessComplete: boolean;
   /**
-   * Members whose omissions are counted whether or not rows can be built. A
-   * caller passes the producer-complete set here, which is a superset of
-   * `complete`, so a tie that settles no scope or an exhausted node budget
-   * still measures what this call examined instead of reporting zero.
+   * Every parsed member whose observed nodes must be counted, including
+   * incomplete inventories and members outside the settled scope.
    */
   readonly counted: readonly MemberIndexMember[];
   readonly minimum: number;
   readonly scope: ArtifactInventoryCoverage["scope"] | null;
-  readonly budgetBytes: number;
+  readonly budgets: ArtifactFamilyBudgets;
 }): MemberIndex => {
-  const nodesExamined = input.counted.reduce(
-    (total, entry) => total + entry.inventory.nodes.length,
-    0,
-  );
-  const nodeBudgetExhausted = nodesExamined > MAX_EXAMINED_NODES;
+  const nodesExamined = admitArtifactFamilyIndex(input.counted, input.budgets);
   const index = new Map<
     string,
     {
@@ -110,8 +101,8 @@ export const buildMemberIndex = (input: {
     for (const node of entry.inventory.nodes)
       if (!supportsByteIdentity(node, entry.inventory))
         nodesWithoutByteIdentity += 1;
-  if (!nodeBudgetExhausted && input.scope !== null)
-    for (const entry of input.complete)
+  if (input.scope !== null)
+    for (const entry of input.observed)
       for (const node of entry.inventory.nodes) {
         // A directory node's identity covers member names and child identities
         // rather than bytes, and unread entries are not committed, so it cannot
@@ -138,12 +129,7 @@ export const buildMemberIndex = (input: {
         }
       }
   const rows: MemberIndexRow[] = [];
-  // The array is the retained representation, so account its UTF-8 JSON size
-  // while building it: the index is reported complete or withheld, never
-  // partial because a budget ran out.
-  let serializedBytes = 2;
-  let sizeBudgetExhausted = false;
-  buildRows: for (const entry of index.values()) {
+  for (const entry of index.values()) {
     const row: MemberIndexRow = {
       artifact_id: entry.node.artifact_id,
       sha256: entry.node.sha256,
@@ -156,13 +142,6 @@ export const buildMemberIndex = (input: {
       ),
       member_count: entry.observations.length,
     };
-    const additionalBytes =
-      Buffer.byteLength(JSON.stringify(row)) + (rows.length > 0 ? 1 : 0);
-    if (serializedBytes + additionalBytes > input.budgetBytes) {
-      sizeBudgetExhausted = true;
-      break buildRows;
-    }
-    serializedBytes += additionalBytes;
     rows.push(row);
   }
   rows.sort(
@@ -170,27 +149,21 @@ export const buildMemberIndex = (input: {
       right.member_count - left.member_count ||
       compareUnicodeCodePoints(left.artifact_id, right.artifact_id),
   );
-  const withheldBy = nodeBudgetExhausted
-    ? "node-count"
-    : sizeBudgetExhausted
-      ? "serialized-size"
-      : null;
-  const withheld = withheldBy !== null;
   return {
     nodesExamined,
     nodesWithoutByteIdentity,
-    withheld,
-    withheldBy,
-    shared: withheld
+    shared: rows.filter(
+      (row) => row.member_count > 1 && row.member_count >= input.minimum,
+    ),
+    partiallyShared: rows.filter(
+      (row) => row.member_count > 1 && row.member_count < input.minimum,
+    ),
+    unique: !input.uniquenessComplete
       ? []
-      : rows.filter(
-          (row) => row.member_count > 1 && row.member_count >= input.minimum,
-        ),
-    partiallyShared: withheld
+      : rows.filter((row) => row.member_count === 1),
+    unresolved: input.uniquenessComplete
       ? []
-      : rows.filter(
-          (row) => row.member_count > 1 && row.member_count < input.minimum,
-        ),
-    unique: withheld ? [] : rows.filter((row) => row.member_count === 1),
+      : rows.filter((row) => row.member_count === 1),
+    uniquenessComplete: input.uniquenessComplete,
   };
 };
