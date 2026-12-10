@@ -57,26 +57,6 @@ export const compareWebCaptures = (
   });
 };
 
-const compareIdentities = (
-  before: ReadonlyMap<string, string>,
-  after: ReadonlyMap<string, string>,
-): Change[] => {
-  const changes: Change[] = [];
-  for (const [identity, fingerprint] of before) {
-    const next = after.get(identity);
-    if (next === undefined) changes.push({ identity, change: "removed" });
-    else if (next !== fingerprint)
-      changes.push({ identity, change: "modified" });
-  }
-  for (const identity of after.keys())
-    if (!before.has(identity)) changes.push({ identity, change: "added" });
-  return changes.sort(
-    (left, right) =>
-      compareUnicodeCodePoints(left.identity, right.identity) ||
-      compareUnicodeCodePoints(left.change, right.change),
-  );
-};
-
 const finishDimension = (
   changes: Change[],
   incompleteReason: string | null,
@@ -106,14 +86,26 @@ const compareDimension = (
   inventoryComplete: boolean | ((identity: string) => boolean) = complete,
 ): Dimension => {
   // Membership evidence can be complete even when selected content is unknown.
-  const all = compareIdentities(before, after).filter(
-    ({ identity, change }) =>
-      change === "modified" ||
-      (typeof inventoryComplete === "boolean"
-        ? inventoryComplete
-        : inventoryComplete(identity)),
+  const membershipKnown =
+    typeof inventoryComplete === "boolean"
+      ? () => inventoryComplete
+      : inventoryComplete;
+  const changes: Change[] = [];
+  for (const [identity, fingerprint] of before) {
+    const next = after.get(identity);
+    if (next === undefined) {
+      if (membershipKnown(identity))
+        changes.push({ identity, change: "removed" });
+    } else if (next !== fingerprint)
+      changes.push({ identity, change: "modified" });
+  }
+  for (const identity of after.keys())
+    if (!before.has(identity) && membershipKnown(identity))
+      changes.push({ identity, change: "added" });
+  changes.sort((left, right) =>
+    compareUnicodeCodePoints(left.identity, right.identity),
   );
-  return finishDimension(all, complete ? null : reason);
+  return finishDimension(changes, complete ? null : reason);
 };
 
 const accessibilityDimension = (
