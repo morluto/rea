@@ -1,3 +1,4 @@
+import { accessSync, constants, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 
 import {
@@ -280,4 +281,38 @@ export const windowsPathCandidates = (
       }
     },
   });
+};
+
+/**
+ * The first executable file a bare command names on `environment`'s PATH, in
+ * launcher search order. Entries that depend on the working directory are
+ * skipped, and an invalid Windows PATHEXT finds nothing. Windows searches only
+ * `.com` and `.exe` images, so the result can be launched directly.
+ */
+export const findExecutableOnPath = (
+  command: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+): string | undefined => {
+  let candidates: Iterable<PathSearchCandidate> = [];
+  if (platform === "win32") {
+    const search = windowsPathCandidates(command, environment, {
+      relativeEntries: "skip",
+    });
+    if (search.ok) candidates = search.value;
+  } else {
+    candidates = posixPathCandidates(command, environment.PATH ?? "", {
+      relativeEntries: "skip",
+    });
+  }
+  for (const { path } of candidates) {
+    try {
+      if (platform !== "win32") accessSync(path, constants.X_OK);
+      if (statSync(path, { throwIfNoEntry: false })?.isFile() === true)
+        return path;
+    } catch {
+      // Not executable here; the launcher would try the next entry.
+    }
+  }
+  return undefined;
 };
