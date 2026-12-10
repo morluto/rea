@@ -222,6 +222,15 @@ export class AnalysisProviderRegistry {
     );
   }
 
+  /** Wait until no close is in progress, including closes that start meanwhile. */
+  async #settleClosing(): Promise<Result<null, AnalysisError>> {
+    while (this.#closing !== undefined) {
+      const closed = await this.#closing;
+      if (!closed.ok) return closed;
+    }
+    return ok(null);
+  }
+
   /** Close candidate-owned resources even when no target client was opened. */
   closeOwnedResources(): Promise<Result<null, AnalysisError>> {
     this.#closing ??= Promise.resolve()
@@ -450,8 +459,8 @@ export class AnalysisProviderRegistry {
     if (isAborted(options.signal))
       return err(cancelledBy("open_binary", options.signal));
     if (this.#closing !== undefined) {
-      const closed = await this.#closing;
-      if (!closed.ok) return closed;
+      const settled = await this.#settleClosing();
+      if (!settled.ok) return settled;
     }
     for (const failure of this.#selectionCleanup)
       if (!failure.cleanupIncomplete) this.#selectionCleanup.delete(failure);
@@ -471,6 +480,14 @@ export class AnalysisProviderRegistry {
     }
     if (isAborted(options.signal))
       return err(cancelledBy("open_binary", options.signal));
+    // Admission must follow the last close synchronously: a close that began
+    // while this caller awaited cleanup would not see this selection.
+    if (this.#closing !== undefined) {
+      const admitted = await this.#settleClosing();
+      if (!admitted.ok) return admitted;
+      if (isAborted(options.signal))
+        return err(cancelledBy("open_binary", options.signal));
+    }
     const selection = new SharedStartupAttempt<SelectionResult>(
       (signal) =>
         Promise.resolve().then(() =>
@@ -812,7 +829,7 @@ const projectCandidateStatus = async (
 ): Promise<AnalysisProviderCandidateStatus> => {
   return withCandidateRejections({
     provider: structuredClone(provider.identity()),
-    availability: cloneAvailability(readiness.availability),
+    availability: cloneCandidateObservation(readiness.availability),
     targetSupport:
       target === undefined
         ? {
@@ -821,7 +838,7 @@ const projectCandidateStatus = async (
             reason: "No target is open.",
             diagnostics: {},
           }
-        : cloneTargetSupport(
+        : cloneCandidateObservation(
             await (provider.inspectTargetSupportWithOptions?.(
               target,
               options,
@@ -924,18 +941,15 @@ const selectionRejections = (
 ): readonly ProviderSelectionRejection[] =>
   candidates.flatMap(({ rejections }) => rejections);
 
-const cloneAvailability = (
-  availability: AnalysisProviderCandidateStatus["availability"],
-): AnalysisProviderCandidateStatus["availability"] => ({
-  ...availability,
-  diagnostics: jsonObjectSchema.parse(availability.diagnostics),
-});
-
-const cloneTargetSupport = (
-  support: ProviderTargetSupport,
-): ProviderTargetSupport => ({
-  ...support,
-  diagnostics: jsonObjectSchema.parse(support.diagnostics),
+const cloneCandidateObservation = <
+  Observation extends
+    | AnalysisProviderCandidateStatus["availability"]
+    | ProviderTargetSupport,
+>(
+  observation: Observation,
+): Observation => ({
+  ...observation,
+  diagnostics: jsonObjectSchema.parse(observation.diagnostics),
 });
 
 /** Every terminal child remains attributed; cleanup is conjunctive across owners. */

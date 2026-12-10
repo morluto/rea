@@ -59,6 +59,8 @@ export interface ProviderFileDialect {
 export interface ProviderFailureDialect {
   readonly providerId: string;
   readonly operation: string;
+  /** A rejected close is cleanup, even when its cause describes a command launch. */
+  readonly phase?: "close";
   /**
    * Attribution for a typed failure a lower layer already classified, such as
    * the accepted operation and the redacted endpoint it reached. Without it a
@@ -272,6 +274,7 @@ export const classifyProviderFailure = (
 ): AnalysisError => {
   if (cause instanceof AnalysisError)
     return dialect.attribute?.(cause) ?? cause;
+  if (dialect.phase === "close") return dialect.unclassified(cause, {});
   const outcome = providerOutcomeOf(cause);
   if (outcome !== undefined && dialect.command !== undefined)
     return commandFailure(cause, outcome, dialect, dialect.command);

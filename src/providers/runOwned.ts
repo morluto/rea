@@ -25,7 +25,8 @@ import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { Result } from "../domain/result.js";
-import { errorMessage } from "../kernel/errorMessage.js";
+import { classifyProviderFailure } from "./classifyProviderFailure.js";
+import { artifactCloseFailureDialect } from "./artifactCloseFailure.js";
 
 /** What closing the work's owner established. */
 export type CleanupOutcome =
@@ -209,22 +210,15 @@ const closeFailure = (
     "providerId" | "operation" | "fallbackResource"
   >,
 ): AnalysisError => {
-  if (cause instanceof AnalysisError) return cause;
-  const observation =
-    cause instanceof ArtifactReaderFailure
-      ? ArtifactReaderFailure.cleanupObservation(
-          cause,
-          options.fallbackResource ?? `${options.operation} resources`,
-        )
-      : {
-          reason: errorMessage(cause),
-          resources: [],
-        };
-  return new ProviderCleanupError(
-    options.providerId,
-    observation.resources,
-    { reason: observation.reason },
-    { cause, operation: options.operation },
+  return classifyProviderFailure(
+    cause,
+    artifactCloseFailureDialect(
+      options.providerId,
+      options.operation,
+      cause instanceof ArtifactReaderFailure
+        ? (options.fallbackResource ?? `${options.operation} resources`)
+        : [],
+    ),
   );
 };
 

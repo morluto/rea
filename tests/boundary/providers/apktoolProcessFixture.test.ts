@@ -52,10 +52,14 @@ it
         await rm(fixture.markerPath);
         await mkdir(fixture.markerPath);
       }
-      await expect(fixture.readMarker()).rejects.toThrow();
+      const markerFailure =
+        failure === "malformed"
+          ? expect.any(SyntaxError)
+          : expect.objectContaining({ code: "EISDIR" });
+      await expect(fixture.readMarker()).rejects.toThrow(markerFailure);
       // No cancellation has run: fallback teardown must use the last valid
       // token owner even when the current marker cannot be read or parsed.
-      await expect(fixture.cleanup()).rejects.toThrow();
+      await expect(fixture.cleanup()).rejects.toThrow(markerFailure);
       await waitForPosixObservation(
         async () =>
           (await Promise.all(pids.map(observePosixProcess))).every(

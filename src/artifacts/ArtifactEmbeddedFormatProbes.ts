@@ -19,6 +19,11 @@ import {
   sameRegularFileState,
 } from "../filesystem/RegularFile.js";
 import { findDotnetBundleHeader } from "./dotnet/DotnetBundle.js";
+import {
+  locateManagedImage,
+  type ManagedImageLocationResult,
+} from "./dotnet/ManagedImageLocation.js";
+import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { ArtifactReaderFailure, abortIfNeeded } from "../resources/index.js";
 import { locateGodotPck, type GodotPckLocation } from "./GodotPckLocation.js";
 import {
@@ -48,6 +53,7 @@ export interface ArtifactEmbeddedFormatProbeFacts {
   readonly nodeSea?: NodeSeaLocation | null;
   readonly nodeSeaRecognitionFailure?: ArtifactReaderFailure;
   readonly dotnetBundleHeaderOffset?: number | null;
+  readonly managedImage?: ManagedImageLocationResult;
   readonly pyInstaller?: PyInstallerCookieObservation;
 }
 
@@ -169,6 +175,25 @@ export class ArtifactEmbeddedFormatProbes {
     abortIfNeeded(this.signal);
     this.#facts = { ...this.#facts, dotnetBundleHeaderOffset: header ?? null };
     return header;
+  }
+
+  /** Where a managed PE keeps its metadata and embedded resources. */
+  async managedImage(): Promise<ManagedImageLocationResult> {
+    abortIfNeeded(this.signal);
+    if (this.#facts.managedImage !== undefined) return this.#facts.managedImage;
+    const observed = await locateManagedImage(
+      (offset, length) =>
+        readFileHandleRange(
+          this.source.handle,
+          offset,
+          Math.max(0, Math.min(length, this.source.initial.size - offset)),
+          () => abortIfNeeded(this.signal),
+        ),
+      this.source.initial.size,
+    );
+    abortIfNeeded(this.signal);
+    this.#facts = { ...this.#facts, managedImage: observed };
+    return observed;
   }
 
   async bunStandalone(): Promise<BunStandaloneProbe> {

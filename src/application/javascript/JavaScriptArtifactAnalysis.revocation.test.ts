@@ -6,19 +6,8 @@ import {
   AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
-import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
+import { inventorySource as source } from "../../../tests/fixtures/javascriptWorkerSource.js";
 import { err, ok } from "../../domain/result.js";
-
-const source = (path: string): JavaScriptArtifactFile => ({
-  path,
-  container_sha256: "a".repeat(64),
-  sha256: "b".repeat(64),
-  bytes: 20,
-  inventory_artifact_id: path,
-  kind: "javascript",
-  unpacked: false,
-  text: { included: true, value: "export const x = 1;" },
-});
 
 it.each([false, true])(
   "marks only the earlier omitted projection when a later source %s is cancelled",

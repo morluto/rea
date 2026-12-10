@@ -1,4 +1,5 @@
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
   recordingProducerFailureDialect,
@@ -14,6 +15,10 @@ import {
   producerOutputBytesLimit,
   resolveProducerOutputBytes,
 } from "../config/producerOutputBytes.js";
+import {
+  sigrokHostSupported,
+  sigrokUnsupportedHostError,
+} from "./SigrokHostAdmission.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
@@ -40,16 +45,16 @@ import {
   type ExecutionOptions,
 } from "../ports/AnalysisProvider.js";
 import type { SignalRecordingPort } from "../ports/signals/SignalRecordingPort.js";
-import {
-  readerIntegrityFailure,
-  readStableArtifact,
-} from "../resources/index.js";
+import { readStableArtifact } from "../resources/index.js";
 import {
   ARTIFACT_PRODUCER_LIMITATION,
   ArtifactAnalysisResources,
   type ArtifactAnalysisRuntime,
 } from "../process/ArtifactAnalysisResources.js";
-import { createArtifactAnalysisResources } from "../providers/artifactResourceFailure.js";
+import {
+  createArtifactAnalysisResources,
+  finishArtifactRun,
+} from "../providers/artifactResourceFailure.js";
 import {
   assertArtifactCommandPath,
   selectArtifactCommandPath,
@@ -64,7 +69,7 @@ import {
   AnalysisOutputError,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
-import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
+import { observedExecutionEvidence } from "../domain/analysisObservation.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { windowAnnotationText } from "../domain/signals/annotationTextWindow.js";
 import {
@@ -72,7 +77,6 @@ import {
   signalRecordingSchema,
 } from "../domain/signals/signalRecording.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import { runOwnedCommand } from "../process/OwnedCommand.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 
@@ -81,8 +85,7 @@ const OPERATION = "decode_signal_recording";
 type Launcher = NonNullable<Parameters<typeof runOwnedCommand>[2]>["launcher"];
 
 /** Signal decoding runs only on Linux; discovery and execution share this check. */
-export const sigrokHostSupported = (platform: NodeJS.Platform): boolean =>
-  platform === "linux";
+export { sigrokHostSupported };
 
 /**
  * A nonzero version probe ran under the resource limiter, so the status is not
@@ -174,9 +177,7 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
       await this.#resources.release();
       if (!output.ok) throw output.error;
       if (!sigrokHostSupported(this.platform))
-        throw new Error(
-          "Signal decoding requires Linux with util-linux prlimit and REA_SIGROK_COMMAND so expanded recordings are processed under an enforced address-space limit.",
-        );
+        throw sigrokUnsupportedHostError(operation);
       const configured = environment.REA_SIGROK_COMMAND ?? "";
       if (!isAbsolute(configured))
         throw new Error(
@@ -466,32 +467,23 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
         },
         effectiveLimits,
         observedOutput: capturedOutput,
-        configurationHelp:
+        configurationHelp: toolSetupRemediation(
+          "sigrok",
           "On Linux, configure sigrok-cli 0.7.2 through REA_SIGROK_COMMAND and util-linux prlimit through REA_SIGROK_PRLIMIT_COMMAND (default /usr/bin/prlimit).",
+        ),
         configurationDiagnostics: (failure) =>
           failure instanceof UnattributedVersionProbeFailure
             ? { version_probe_status_owner: failure.statusOwner }
             : undefined,
-        readerIntegrity: (failure) =>
-          readerIntegrityFailure(operation, resourcePath, failure),
       });
       result = err(classifyProviderFailure(cause, dialect));
     }
-    const completed = result;
-    return finalizedResult(
-      await runOwned(async () => completed, {
-        providerId: this.#resources.providerId,
-        operation,
-        signal: options?.signal,
-        close: () => this.#resources.release(),
-        partial: (execution) =>
-          createAnalysisExecutionEvidence(
-            operation,
-            input,
-            execution,
-            "observed",
-          ),
-      }),
+    return finishArtifactRun(
+      this.#resources,
+      result,
+      observedExecutionEvidence(operation, input),
+      operation,
+      options?.signal,
     );
   }
 }

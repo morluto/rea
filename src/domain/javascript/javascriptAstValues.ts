@@ -78,6 +78,79 @@ export const unwrapJavaScriptExpression = (
   return { node: current, depth };
 };
 
+/**
+ * Whether evaluating `node` is provably free of runtime side effects and
+ * abrupt errors, admitting only literal expressions, safe unary forms,
+ * nested pure sequences, and caller-verified unshadowed `undefined`.
+ */
+export const isPureJavaScriptLiteralExpression = (
+  node: t.Node,
+  isUnshadowedUndefined?: (node: t.Identifier) => boolean,
+): boolean => {
+  const pending: t.Node[] = [node];
+  while (pending.length > 0) {
+    const current = unwrapJavaScriptExpression(pending.pop()!).node;
+    if (
+      t.isNumericLiteral(current) ||
+      t.isStringLiteral(current) ||
+      t.isBooleanLiteral(current) ||
+      t.isNullLiteral(current) ||
+      t.isBigIntLiteral(current) ||
+      (t.isTemplateLiteral(current) &&
+        current.expressions.length === 0 &&
+        current.quasis.every((quasi) => quasi.value.cooked !== null))
+    )
+      continue;
+    if (
+      t.isIdentifier(current, { name: "undefined" }) &&
+      isUnshadowedUndefined?.(current) === true
+    )
+      continue;
+    if (t.isUnaryExpression(current)) {
+      if (current.operator === "void" || current.operator === "!") {
+        pending.push(current.argument);
+        continue;
+      }
+      const argument = unwrapJavaScriptExpression(current.argument).node;
+      if (
+        (current.operator === "+" || current.operator === "-") &&
+        (t.isNumericLiteral(argument) ||
+          (current.operator === "-" && t.isBigIntLiteral(argument)))
+      )
+        continue;
+    }
+    if (t.isSequenceExpression(current) && current.expressions.length > 0) {
+      for (const expression of current.expressions) pending.push(expression);
+      continue;
+    }
+    return false;
+  }
+  return true;
+};
+
+/**
+ * Unwrap transparent expression wrappers and comma expressions with at least
+ * two operands whose leading expressions (`0 .. n-2`) are provably pure.
+ */
+export const unwrapPureJavaScriptSequenceExpression = (
+  node: t.Node,
+  isUnshadowedUndefined?: (node: t.Identifier) => boolean,
+): t.Node => {
+  let current = unwrapJavaScriptExpression(node).node;
+  while (
+    t.isSequenceExpression(current) &&
+    current.expressions.length >= 2 &&
+    current.expressions
+      .slice(0, -1)
+      .every((expression) =>
+        isPureJavaScriptLiteralExpression(expression, isUnshadowedUndefined),
+      )
+  ) {
+    current = unwrapJavaScriptExpression(current.expressions.at(-1)!).node;
+  }
+  return current;
+};
+
 /** Read one syntax-level primitive only when its value is exact. */
 export const readExactJavaScriptLiteral = (
   node: t.Node,
@@ -321,6 +394,9 @@ type StaticObjectMember =
       readonly key: string | null;
     };
 
+const isStaticObjectIndexMember = (member: StaticObjectMember) =>
+  member.kind === "primitive-indices" || member.kind === "array-indices";
+
 const UNKNOWN_STATIC_OBJECT_MEMBER: StaticObjectMember = { kind: "unknown" };
 
 /** Object-literal prototype setters are never ordinary own-property writes. */
@@ -511,8 +587,7 @@ const appendConditionalSpreadMembers = (
   }
   const indices: StaticObjectIndexMember[] = [];
   for (const member of copied) {
-    if (member.kind === "primitive-indices" || member.kind === "array-indices")
-      indices.push(member);
+    if (isStaticObjectIndexMember(member)) indices.push(member);
     else bounded = false;
   }
   if (!bounded) members.push(UNKNOWN_STATIC_OBJECT_MEMBER);
@@ -556,6 +631,15 @@ const indexMemberMayOwn = (
     : (member.firstSpread >= 0 && index >= member.firstSpread) ||
       (index < member.elements.length && member.elements[index] != null));
 
+const staticPropertyResult = (
+  property: t.ObjectProperty | t.ObjectMethod,
+): StaticObjectProperty => {
+  const value = objectDataPropertyValue(property);
+  return value === undefined
+    ? { status: "dynamic" }
+    : { status: "explicit", property, value };
+};
+
 const readStaticObjectProperty = (
   source: StaticObjectPropertySource,
   name: string,
@@ -570,10 +654,7 @@ const readStaticObjectProperty = (
       continue;
     }
     if (member.kind === "unknown") return { status: "dynamic" };
-    if (
-      member.kind === "primitive-indices" ||
-      member.kind === "array-indices"
-    ) {
+    if (isStaticObjectIndexMember(member)) {
       if (indexMemberMayOwn(member, nameIndex)) return { status: "dynamic" };
       continue;
     }
@@ -589,10 +670,7 @@ const readStaticObjectProperty = (
     const { property, key } = member;
     if (key === null) return { status: "dynamic" };
     if (key !== name) continue;
-    const value = objectDataPropertyValue(property);
-    return value === undefined
-      ? { status: "dynamic" }
-      : { status: "explicit", property, value };
+    return staticPropertyResult(property);
   }
   return prototypeMaySupply ? { status: "dynamic" } : { status: "missing" };
 };
@@ -628,10 +706,7 @@ const indexStaticObjectProperties = (
     const member = source[index]!;
     if (member.kind === "prototype-setter") {
       if (member.prototype === "unknown") fallback = "dynamic";
-    } else if (
-      member.kind === "primitive-indices" ||
-      member.kind === "array-indices"
-    ) {
+    } else if (isStaticObjectIndexMember(member)) {
       hasIndexedSpread = true;
     } else if (member.kind === "conditional-keys") {
       // A possibly copied key leaves any earlier definition unresolved.
@@ -642,14 +717,7 @@ const indexStaticObjectProperties = (
       fallback = "dynamic";
       break;
     } else if (!properties.has(member.key)) {
-      const { property, key } = member;
-      const value = objectDataPropertyValue(property);
-      properties.set(
-        key,
-        value === undefined
-          ? { status: "dynamic" }
-          : { status: "explicit", property, value },
-      );
+      properties.set(member.key, staticPropertyResult(member.property));
     }
   }
   return (name) =>
@@ -712,8 +780,7 @@ export const staticObjectPropertyNames = (
     if (member.kind === "prototype-setter") continue;
     if (
       member.kind === "unknown" ||
-      member.kind === "primitive-indices" ||
-      member.kind === "array-indices" ||
+      isStaticObjectIndexMember(member) ||
       member.kind === "conditional-keys"
     ) {
       // Indexed spread keys remain unenumerated; never claim a complete name

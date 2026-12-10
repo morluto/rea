@@ -154,8 +154,8 @@ it("reaches input admission when the workspace parent is usable", async () => {
 it.each([
   ["ENOSPC", "resource_constraint", "Free disk space or quota"],
   ["EDQUOT", "resource_constraint", "Free disk space or quota"],
-  ["EMFILE", "execution_failure", "open-file limit"],
-  ["ENFILE", "execution_failure", "open-file limit"],
+  ["EMFILE", "resource_constraint", "open-file limit"],
+  ["ENFILE", "resource_constraint", "open-file limit"],
   ["EROFS", "execution_failure", "TMPDIR"],
 ])(
   "classifies simulated %s allocation by its storage or descriptor cause",
@@ -168,9 +168,20 @@ it.each([
     );
     expect(error).toMatchObject({
       code: expected,
+      // Descriptor pressure clears once other work releases descriptors.
+      retryable: code === "EMFILE" || code === "ENFILE",
       remediation: { action: expect.stringContaining(recovery) as unknown },
     });
-    if (expected === "resource_constraint")
+    if (code === "EMFILE" || code === "ENFILE")
+      expect(error.details).toMatchObject({
+        resource: "capacity",
+        reported_limits: {
+          workspace_path: null,
+          path: template,
+          system_code: code,
+        },
+      });
+    else if (expected === "resource_constraint")
       expect(error.details).toMatchObject({
         resource: "file-size",
         reported_limits: {

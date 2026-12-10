@@ -9,6 +9,7 @@ import {
   AnalysisInputError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
+  cancelledBy,
   type AnalysisInputIssue,
 } from "../../domain/analysisErrorCore.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
@@ -422,15 +423,35 @@ const readerFailureError = (
 /** The package tarball's size after the same complete read and integrity check export uses. */
 export const packageTarballBytes = async (
   path: string,
+  operation: string,
+  signal?: AbortSignal,
 ): Promise<Result<number, AnalysisError>> => {
   try {
     return ok(
-      await withBundleTarball(path, async (tarball) => {
-        await bundleTarballDigest(tarball);
-        return tarball.size;
-      }),
+      await withBundleTarball(
+        path,
+        async (tarball) => {
+          await bundleTarballDigest(tarball, signal);
+          return tarball.size;
+        },
+        signal,
+      ),
     );
   } catch (cause: unknown) {
+    if (signal?.aborted === true && cause === signal.reason)
+      return err(cancelledBy(operation, signal));
+    if (
+      signal?.aborted === true &&
+      cause instanceof ArtifactFileCleanupFailure &&
+      cause.cancellation !== undefined &&
+      Object.is(cause.cancellation.reason, signal.reason)
+    ) {
+      const cancellation = cancelledBy(operation, signal, {
+        cleanup: cause.cleanup,
+      }).retainSecondaryFailure(readerFailureError(cause, undefined));
+      bindArtifactFileCleanup(cause, cancellation);
+      return err(cancellation);
+    }
     if (cause instanceof AnalysisError) return err(cause);
     if (cause instanceof RegularFileChangedError)
       return err(changedArtifact(cause));

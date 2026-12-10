@@ -37,7 +37,13 @@ it.each(["inspect_firmware_regions", "extract_firmware"] as const)(
         value,
       );
     for (const value of [0, -1, 0.5, 2_147_483_648, null, "120000"])
-      expect(() => parse({ analysis_timeout_ms: value })).toThrow();
+      expect(() => parse({ analysis_timeout_ms: value })).toThrow(
+        expect.objectContaining({
+          issues: [
+            expect.objectContaining({ path: ["input", "analysis_timeout_ms"] }),
+          ],
+        }),
+      );
   },
 );
 
@@ -82,7 +88,15 @@ it("defaults and preserves the caller's publication budget at the shared contrac
     publication_timeout_ms: 345_678,
   });
   for (const value of [0, -1, 0.5, 2_147_483_648, null, "120000"])
-    expect(() => parse({ publication_timeout_ms: value })).toThrow();
+    expect(() => parse({ publication_timeout_ms: value })).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["input", "publication_timeout_ms"],
+          }),
+        ],
+      }),
+    );
 });
 
 /** A selected-file read that the phase signal cancelled with `reason`. */

@@ -1,3 +1,4 @@
+import { parentPath } from "../inventoryParentPath.js";
 import type {
   DylibTreeEntry,
   DylibTreeView,
@@ -71,11 +72,6 @@ const segmentsOf = (path: string): string[] => {
   return segments;
 };
 
-export const directoryOf = (path: string): string => {
-  const index = path.lastIndexOf("/");
-  return index < 0 ? "" : path.slice(0, index);
-};
-
 export const joinPath = (directory: string, rest: string): string =>
   directory === "" ? rest : rest === "" ? directory : `${directory}/${rest}`;
 
@@ -117,7 +113,7 @@ export const expandPrefix = (
       ? { scope: "undetermined", path: raw, prefix: "executable_path" }
       : {
           scope: "target",
-          path: joinPath(directoryOf(context.executable), rest),
+          path: joinPath(parentPath(context.executable), rest),
           prefix: "executable_path",
         };
   }

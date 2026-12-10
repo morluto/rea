@@ -65,11 +65,20 @@ const required = reused
     : ["changes", "static"];
 if (outputs.tier === "full") required.push("static-deep");
 if (!warm)
-  for (const scope of selectedScopes)
+  for (const scope of selectedScopes) {
+    if (
+      scope === "apple" &&
+      testMode === "selected" &&
+      outputs.confirm_apple_tests === "true" &&
+      jobs.build?.result === "success" &&
+      jobs.build.outputs?.apple_test_gate === "false"
+    )
+      continue;
     required.push(
       ...((testMode === "selected" && CI_LANES[scope].selectedTests) ||
         CI_LANES[scope].required[outputs.tier]),
     );
+  }
 const matrix = testShardJob(
   process.env.GITHUB_EVENT_NAME,
   outputs.tier,

@@ -21,12 +21,23 @@ import {
   EvidenceIntegrityError,
   EvidenceReferenceError,
 } from "../../domain/evidenceErrors.js";
-import { resolveArtifactComparisonEvidence } from "./ArtifactComparisonEvidence.js";
+import { resolveArtifactInventoryEvidence } from "./ArtifactInventorySources.js";
+import { resolveArtifactComparisonSources } from "./ArtifactComparisonEvidence.js";
 import { artifactInventoryResultSchema } from "../../domain/artifactGraph.js";
 import {
   artifactGraphDigest,
   artifactManifestId,
 } from "../../domain/artifactIdentity.js";
+
+const resolveForComparison = (
+  evidence: Parameters<typeof resolveArtifactInventoryEvidence>[0],
+  lookup: Parameters<typeof resolveArtifactInventoryEvidence>[1],
+  path: readonly (string | number)[] = [],
+) =>
+  resolveArtifactInventoryEvidence(evidence, lookup, {
+    operation: "compare_artifacts",
+    path,
+  });
 
 const artifactSummary = async () => {
   const parent = ARTIFACT_COMPARISON_EXAMPLE.left;
@@ -69,7 +80,7 @@ const recreateSummary = (
 
 it("reports a missing retained parent instead of treating summary facts as inventory", async () => {
   const { summary } = await artifactSummary();
-  const resolved = await resolveArtifactComparisonEvidence(summary, undefined);
+  const resolved = await resolveForComparison(summary, undefined);
   expect(resolved.ok).toBe(false);
   if (!resolved.ok) {
     expect(resolved.error).toBeInstanceOf(EvidenceReferenceError);
@@ -80,10 +91,7 @@ it("reports a missing retained parent instead of treating summary facts as inven
 it("uses retained Evidence resolution to reject a mismatched parent identity", async () => {
   const { summary } = await artifactSummary();
   const otherParent = ARTIFACT_COMPARISON_EXAMPLE.right;
-  const resolved = await resolveArtifactComparisonEvidence(
-    summary,
-    () => otherParent,
-  );
+  const resolved = await resolveForComparison(summary, () => otherParent);
   expect(resolved.ok).toBe(false);
   if (!resolved.ok) {
     expect(resolved.error).toBeInstanceOf(EvidenceReferenceError);
@@ -101,9 +109,8 @@ it("rejects a summary that declares the wrong parent operation", async () => {
     parent_operation: "inspect_artifact",
   };
   const forged = recreateSummary(summary, normalizedResult);
-  const resolved = await resolveArtifactComparisonEvidence(
-    forged,
-    (evidenceId) => (evidenceId === parent.evidence_id ? parent : undefined),
+  const resolved = await resolveForComparison(forged, (evidenceId) =>
+    evidenceId === parent.evidence_id ? parent : undefined,
   );
   expect(resolved.ok).toBe(false);
   if (!resolved.ok)
@@ -116,9 +123,8 @@ it("rejects summary parameters that do not identify the projected parent", async
     ...summary.parameters,
     parent_evidence_id: `ev_${"f".repeat(64)}`,
   });
-  const resolved = await resolveArtifactComparisonEvidence(
-    forged,
-    (evidenceId) => (evidenceId === parent.evidence_id ? parent : undefined),
+  const resolved = await resolveForComparison(forged, (evidenceId) =>
+    evidenceId === parent.evidence_id ? parent : undefined,
   );
   expect(resolved.ok).toBe(false);
   if (!resolved.ok)
@@ -141,9 +147,8 @@ it("rejects summary facts that do not reproject from the complete parent", async
     },
   };
   const forged = recreateSummary(summary, normalizedResult);
-  const resolved = await resolveArtifactComparisonEvidence(
-    forged,
-    (evidenceId) => (evidenceId === parent.evidence_id ? parent : undefined),
+  const resolved = await resolveForComparison(forged, (evidenceId) =>
+    evidenceId === parent.evidence_id ? parent : undefined,
   );
   expect(resolved.ok).toBe(false);
   if (!resolved.ok)
@@ -161,9 +166,8 @@ it("accepts display-only subject changes excluded from Evidence identity", async
       local_path: "/display-only/renamed.app",
     }),
   });
-  const resolved = await resolveArtifactComparisonEvidence(
-    displayOnly,
-    (evidenceId) => (evidenceId === parent.evidence_id ? parent : undefined),
+  const resolved = await resolveForComparison(displayOnly, (evidenceId) =>
+    evidenceId === parent.evidence_id ? parent : undefined,
   );
   expect(resolved).toEqual({ ok: true, value: parent });
 });
@@ -277,10 +281,7 @@ it.each<SummaryEra>(["pre-ce1f4b1bb", "pre-b395190e4"])(
   "refuses the %s summary with recreate guidance",
   async (era) => {
     const { parent, summary } = await summaryAtEra(era);
-    const resolved = await resolveArtifactComparisonEvidence(
-      summary,
-      () => parent,
-    );
+    const resolved = await resolveForComparison(summary, () => parent);
     expect(resolved.ok).toBe(false);
     if (resolved.ok) return;
     expect(resolved.error).toBeInstanceOf(EvidenceIntegrityError);
@@ -297,9 +298,7 @@ it.each<SummaryEra>(["current"])(
     );
     expect(result.artifact?.path).toBe("/selected/alias.bin");
     expect(parent.subject?.local_path).toBe("historical-inventory");
-    expect(
-      await resolveArtifactComparisonEvidence(summary, () => parent),
-    ).toEqual({
+    expect(await resolveForComparison(summary, () => parent)).toEqual({
       ok: true,
       value: parent,
     });
@@ -315,9 +314,7 @@ it.each<SummaryEra>(["current"])(
       path: "/selected/alias.bin",
     });
     expect(rebound.evidence_id).toBe(parent.evidence_id);
-    expect(
-      await resolveArtifactComparisonEvidence(summary, () => rebound),
-    ).toEqual({
+    expect(await resolveForComparison(summary, () => rebound)).toEqual({
       ok: true,
       value: rebound,
     });
@@ -372,10 +369,7 @@ it.each([
         break;
     }
     const forged = recreateSummary(summary, resealSummary(result), parameters);
-    const resolved = await resolveArtifactComparisonEvidence(
-      forged,
-      () => parent,
-    );
+    const resolved = await resolveForComparison(forged, () => parent);
     expect(resolved.ok).toBe(false);
     if (!resolved.ok)
       expect(resolved.error).toBeInstanceOf(EvidenceIntegrityError);
@@ -389,10 +383,7 @@ it("rejects a recommitted current summary whose authority differs from its proje
     summary.normalized_result,
   );
   expect(forged.evidence_id).not.toBe(summary.evidence_id);
-  const resolved = await resolveArtifactComparisonEvidence(
-    forged,
-    () => parent,
-  );
+  const resolved = await resolveForComparison(forged, () => parent);
   expect(resolved).toMatchObject({
     ok: false,
     error: { _tag: "EvidenceIntegrityError" },
@@ -401,9 +392,7 @@ it("rejects a recommitted current summary whose authority differs from its proje
 
 it("authenticates a retained parent's content instead of trusting its original ID", async () => {
   const { parent, summary } = await summaryAtEra("current");
-  expect(
-    await resolveArtifactComparisonEvidence(summary, () => parent),
-  ).toEqual({
+  expect(await resolveForComparison(summary, () => parent)).toEqual({
     ok: true,
     value: parent,
   });
@@ -413,9 +402,7 @@ it("authenticates a retained parent's content instead of trusting its original I
     // omits it, so reprojection cannot detect this substitution.
     raw_result: { changed: true },
   };
-  expect(
-    await resolveArtifactComparisonEvidence(summary, () => tampered),
-  ).toMatchObject({
+  expect(await resolveForComparison(summary, () => tampered)).toMatchObject({
     ok: false,
     error: { _tag: "EvidenceIntegrityError", issuePath: ["evidence_id"] },
   });
@@ -431,10 +418,7 @@ it.each<SummaryEra>(["current"])(
       parentResult: JSON.stringify(parent.normalized_result),
       summaryResult: JSON.stringify(summary.normalized_result),
     };
-    const resolved = await resolveArtifactComparisonEvidence(
-      summary,
-      () => parent,
-    );
+    const resolved = await resolveForComparison(summary, () => parent);
     expect(resolved.ok).toBe(true);
     if (resolved.ok) expect(resolved.value.evidence_id).toBe(before.parentId);
     expect(parent.evidence_id).toBe(before.parentId);
@@ -470,7 +454,42 @@ it("authenticates an alias summary of a selected flash image against its retaine
   if (!summary.ok) throw summary.error;
   // The owner rebinds its retained parent to the alias with the selection, so
   // the reprojected summary names the same path and Evidence ID.
-  expect(
-    await resolveArtifactComparisonEvidence(summary.value, () => parent),
-  ).toEqual({ ok: true, value: parent });
+  expect(await resolveForComparison(summary.value, () => parent)).toEqual({
+    ok: true,
+    value: parent,
+  });
+});
+
+it("preserves cancellation while the current inventory owner resolves a retained summary", async () => {
+  const { parent, summary } = await artifactSummary();
+  const right = ARTIFACT_COMPARISON_EXAMPLE.right;
+  const records = new Map(
+    [parent, summary, right].map((record) => [record.evidence_id, record]),
+  );
+  const controller = new AbortController();
+  const reason = new Error("cancelled during inventory source resolution");
+  let parentReads = 0;
+  const result = await resolveArtifactComparisonSources(
+    {
+      left: { kind: "retained-evidence", evidence_id: summary.evidence_id },
+      right: { kind: "retained-evidence", evidence_id: right.evidence_id },
+    },
+    (id) => {
+      if (id === parent.evidence_id) {
+        parentReads += 1;
+        controller.abort(reason);
+      }
+      return records.get(id);
+    },
+    { signal: controller.signal },
+  );
+  expect(parentReads).toBeGreaterThan(0);
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisCancelledError",
+      operation: "compare_artifacts",
+      cause: reason,
+    },
+  });
 });

@@ -235,7 +235,10 @@ it("reserves prefix capacity atomically without declaring destination kinds", ()
   expect(() => registry.reservePath("z")).not.toThrow();
   expect(() => registry.reservePath("a/b")).not.toThrow();
   registry.add("a/b", "file");
-  expect(() => registry.add("a/b", "directory")).toThrow();
+  const collision = pathFailure(() => registry.add("a/b", "directory"));
+  expect(collision).toMatchObject({ reason: "path" });
+  expect(collision.message).toBe('Artifact path collision: "a/b"');
+  expect(collision.readerLimit).toBeUndefined();
 });
 
 it("reports a file prefix conflict without inserting the candidate", () => {
@@ -250,5 +253,11 @@ it("reports a file prefix conflict without inserting the candidate", () => {
   expect(registry.conflicts("a/b/c")).toBe(true);
   expect(registry.conflicts("a/c")).toBe(false);
   expect(registry.conflicts("z")).toBe(false);
-  expect(() => registry.reservePath("z")).toThrow();
+  // The refusal is the node budget, not a path collision.
+  const refused = pathFailure(() => registry.reservePath("z"));
+  expect(refused.reason).toBe("limit");
+  expect(refused.readerLimit).toMatchObject({
+    parameter: "artifact_limits.deno.path_nodes",
+    effective_value: 2,
+  });
 });

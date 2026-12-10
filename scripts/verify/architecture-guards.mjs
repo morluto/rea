@@ -43,25 +43,34 @@ import { findTypedScriptSiblingDeclarations } from "./typed-script-declarations-
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
-const listFiles = async (dir) => {
+// The source, test and vocabulary checks overlap within this invocation.
+const sourceTextByPath = new Map();
+const readSourceText = async (path) => {
+  const cached = sourceTextByPath.get(path);
+  if (cached !== undefined) return cached;
+  const source = await readFile(path, "utf8");
+  sourceTextByPath.set(path, source);
+  return source;
+};
+
+const isTestSource = (name) => /\.(?:test|spec|fixture)\.ts$/u.test(name);
+const isTypeScriptSource = (name) =>
+  name.endsWith(".ts") && !isTestSource(name);
+
+const listFiles = async (dir, acceptsName) => {
   const output = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) output.push(...(await listFiles(path)));
-    else if (
-      entry.name.endsWith(".ts") &&
-      !entry.name.endsWith(".test.ts") &&
-      !entry.name.endsWith(".spec.ts") &&
-      !entry.name.endsWith(".fixture.ts")
-    )
-      output.push(path);
+    if (entry.isDirectory())
+      output.push(...(await listFiles(path, acceptsName)));
+    else if (acceptsName(entry.name)) output.push(path);
   }
   return output;
 };
 
-const sources = await listFiles(join(root, "src"));
+const sources = await listFiles(join(root, "src"), isTypeScriptSource);
 const files = await mapWithConcurrency(sources, async (path) => {
-  const source = await readFile(path, "utf8");
+  const source = await readSourceText(path);
   return {
     path: relative(root, path).split(sep).join("/"),
     content: blankComments(source),
@@ -514,10 +523,10 @@ checkCounted(
   "slice to a named maximum (use boundedList or BoundedListCollector from src/domain/boundedList so the omitted count travels with the items, or mark a generation or sample cap with its reason)",
   "constant-maximum-slice",
   files,
-  (_content, file) =>
+  (content, file) =>
     unmarkedMatchCount(
       file.source,
-      /\.slice\(\s*0\s*,\s*[A-Z][A-Z0-9_]*\s*\)/gu,
+      content.matchAll(/\.slice\(\s*0\s*,\s*[A-Z][A-Z0-9_]*\s*\)/gu),
       ["generation-cap", "sample-cap"],
     ),
   ["src/domain/boundedList.ts"],
@@ -926,25 +935,15 @@ checkCounted(
 // process.platform or process.arch stops exercising its branch once the module
 // under test takes the host from HostPlatform, and still passes. Each module
 // migration switches its tests to injection and lowers this baseline.
-const listTestFiles = async (dir) => {
-  const output = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) output.push(...(await listTestFiles(path)));
-    else if (/\.(?:test|spec|fixture)\.ts$/u.test(entry.name))
-      output.push(path);
-  }
-  return output;
-};
 const testFiles = await mapWithConcurrency(
   [
-    ...(await listTestFiles(join(root, "src"))),
-    ...(await listFiles(join(root, "tests"))),
-    ...(await listTestFiles(join(root, "tests"))),
+    ...(await listFiles(join(root, "src"), isTestSource)),
+    ...(await listFiles(join(root, "tests"), isTypeScriptSource)),
+    ...(await listFiles(join(root, "tests"), isTestSource)),
   ],
   async (path) => ({
     path: relative(root, path).split(sep).join("/"),
-    content: await readFile(path, "utf8"),
+    content: await readSourceText(path),
   }),
 );
 checkCounted(
@@ -1007,7 +1006,7 @@ const verifierScripts = await mapWithConcurrency(
     ),
   async (path) => ({
     path: `scripts/${path}`,
-    content: blankComments(await readFile(join(root, "scripts", path), "utf8")),
+    content: blankComments(await readSourceText(join(root, "scripts", path))),
   }),
 );
 // The Windows native lane tests PrivateRuntimeRoot itself: it calls
@@ -1126,7 +1125,7 @@ const vocabularyFiles = await mapWithConcurrency(
   ],
   async (path) => ({
     path: relative(root, path).split(sep).join("/"),
-    content: await readFile(path, "utf8"),
+    content: await readSourceText(path),
   }),
 );
 const retiredVocabulary = vocabularyFiles.filter(

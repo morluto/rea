@@ -22,26 +22,28 @@ const expectedProcessMemoryLimitBytes =
     ? 704 * 1024 * 1024
     : null;
 
+const launchRealCodec = (
+  options: Parameters<typeof spawnOwnedProviderProcess>[0],
+) =>
+  spawnOwnedProviderProcess({
+    ...options,
+    arguments: options.arguments.map((argument) =>
+      argument.endsWith("/SourceMapCodecProcess.js") ||
+      argument.endsWith("\\SourceMapCodecProcess.js")
+        ? fileURLToPath(
+            new URL(
+              "../../../dist/javascript/sourceMaps/SourceMapCodecProcess.js",
+              import.meta.url,
+            ),
+          )
+        : argument,
+    ),
+  });
+
 const realDecoder = (dependencies: SourceMapDecoderDependencies = {}) =>
   new SourceMapDecoder({
     ...dependencies,
-    launcher:
-      dependencies.launcher ??
-      ((options) =>
-        spawnOwnedProviderProcess({
-          ...options,
-          arguments: options.arguments.map((argument) =>
-            argument.endsWith("/SourceMapCodecProcess.js") ||
-            argument.endsWith("\\SourceMapCodecProcess.js")
-              ? fileURLToPath(
-                  new URL(
-                    "../../../dist/javascript/sourceMaps/SourceMapCodecProcess.js",
-                    import.meta.url,
-                  ),
-                )
-              : argument,
-          ),
-        })),
+    launcher: dependencies.launcher ?? launchRealCodec,
   });
 
 const fixture = webSourceLocationFixture();
@@ -593,7 +595,18 @@ it("returns all point matches when they fit and reports output exhaustion otherw
     _tag: "ArtifactOperationError",
     reason: "limit",
     detail: expect.stringContaining("source_map_limits.output_bytes is 5500"),
+    limit: {
+      control_kind: "parameter",
+      parameter: "source_map_limits.output_bytes",
+      effective_value: 5500,
+      unit: "bytes",
+      minimum: 1,
+      maximum: 536_870_887,
+      default_value: 33_554_432,
+      applies_at: "next_call",
+    },
   });
+  expect(limited.error.limit).not.toHaveProperty("required_value");
   expect(limited.error.partialObservation).toBeUndefined();
 });
 it("admits a codec reply only from the selected runtime and memory envelope", async () => {
@@ -691,6 +704,16 @@ it.each([true, false])(
             reportedLimits: {
               codec_process_memory_limit_bytes: expectedProcessMemoryLimitBytes,
             },
+            limit: {
+              control_kind: "parameter",
+              parameter: "source_map_limits.codec_heap_mib",
+              effective_value: 192,
+              unit: "MiB",
+              minimum: 128,
+              maximum: 16384,
+              default_value: 192,
+              applies_at: "next_call",
+            },
             capturedOutput: { stderr: "panic: out of memory" },
           }
         : { diagnostics: { exit_code: 3, stderr: "panic: out of memory" } },
@@ -713,4 +736,42 @@ it("removes the private request when launching the codec fails", async () => {
   });
   if (path === undefined) throw new Error("runtime not acquired");
   await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("applies new maps and a reduced decode limit without relaunching the session codec", async () => {
+  const launcher = vi.fn(launchRealCodec);
+  const decoder = new SourceMapDecoder({ launcher }, true);
+  const map = JSON.parse(input.text);
+  const next = {
+    ...input,
+    text: JSON.stringify({
+      ...map,
+      sources: ["different.ts"],
+      mappings: "AAAA,CAAC",
+    }),
+  };
+  try {
+    const first = await decoder.trace(input);
+    const second = await decoder.trace(next);
+    if (!first.ok) throw first.error;
+    if (!second.ok) throw second.error;
+    expect(second.value).not.toEqual(first.value);
+    expect(JSON.stringify(second.value)).toContain("different.ts");
+
+    const limited = await decoder.trace({
+      ...next,
+      limits: { decoded_records: 1 },
+    });
+    if (limited.ok) throw new Error("Expected a decoded-records refusal");
+    expect(projectAnalysisError(limited.error).details?.limit).toMatchObject({
+      parameter: "source_map_limits.decoded_records",
+    });
+    expect(launcher).toHaveBeenCalledOnce();
+
+    // A refused request ends the session, so recovery starts a fresh codec.
+    expect(await decoder.trace(next)).toEqual(second);
+    expect(launcher).toHaveBeenCalledTimes(2);
+  } finally {
+    await decoder.close();
+  }
 });

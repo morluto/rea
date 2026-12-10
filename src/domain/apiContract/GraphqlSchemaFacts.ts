@@ -1,18 +1,16 @@
+import { prefixedCanonicalId } from "../canonicalDigest.js";
 import {
   Kind,
   isTypeDefinitionNode,
   isTypeExtensionNode,
   print,
   type DocumentNode,
+  type NamedTypeNode,
   type TypeNode,
 } from "graphql";
 import type { GraphqlType, GraphqlField } from "./graphqlContract.js";
 import type { GraphqlSourceDocument } from "./GraphqlDocuments.js";
-import {
-  GraphqlInventory,
-  graphqlIdentity,
-  graphqlSource,
-} from "./GraphqlInventory.js";
+import { GraphqlInventory, graphqlSource } from "./GraphqlInventory.js";
 
 const typeKinds: Partial<Record<Kind, GraphqlType["kind"]>> = {
   [Kind.OBJECT_TYPE_DEFINITION]: "object",
@@ -40,6 +38,9 @@ const namedType = (input: TypeNode): string => {
   return node.name.value;
 };
 
+const typeNames = (nodes?: readonly NamedTypeNode[]) =>
+  nodes?.map((node) => node.name.value) ?? [];
+
 /** Declaration occurrences remain separate even if SDL model construction rejects duplicates. */
 export function* collectGraphqlSchemaFacts(
   document: DocumentNode,
@@ -64,27 +65,21 @@ export function* collectGraphqlSchemaFacts(
       throw new Error("Missing GraphQL declaration kind.");
     const source = graphqlSource(input.artifact, "schema", definition);
     const row: GraphqlType = {
-      type_id: graphqlIdentity("graphql_type", source),
+      type_id: prefixedCanonicalId("graphql_type", source),
       name: definition.name.value,
       kind,
       extension: isTypeExtensionNode(definition),
       interfaces:
-        "interfaces" in definition
-          ? (definition.interfaces ?? []).map((node) => node.name.value)
-          : [],
-      members:
-        "types" in definition
-          ? (definition.types ?? []).map((node) => node.name.value)
-          : [],
+        "interfaces" in definition ? typeNames(definition.interfaces) : [],
+      members: "types" in definition ? typeNames(definition.types) : [],
       source,
     };
-    inventory.retain(row);
-    inventory.types.push(row);
+    inventory.retain(inventory.types, row);
     if ("fields" in definition) {
       for (const field of definition.fields ?? []) {
         const location = graphqlSource(input.artifact, "schema", field);
         const fact: GraphqlField = {
-          field_id: graphqlIdentity("graphql_field", location),
+          field_id: prefixedCanonicalId("graphql_field", location),
           field_key: row.name + "." + field.name.value,
           owner_type_id: row.type_id,
           owner_type_name: row.name,
@@ -94,8 +89,7 @@ export function* collectGraphqlSchemaFacts(
           named_type: namedType(field.type),
           source: location,
         };
-        inventory.retain(fact);
-        inventory.fields.push(fact);
+        inventory.retain(inventory.fields, fact);
         inventory.fieldIdsByStart.set(location.start_utf16, fact.field_id);
         if (++examined % 128 === 0) yield;
       }

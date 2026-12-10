@@ -17,12 +17,13 @@ import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import {
   marshalCode,
-  pythonPycHeader,
+  pythonPycWithCode,
 } from "../../../src/python/PythonPyc.fixture.js";
 import { fileSubjectTarget } from "../../fixtures/evidenceSubject.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type SharedMcpCall } from "../../support/cli/cliFixture.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
 
 const pycContract = toolContract("inspect_python_pyc");
 const viewContract = toolContract("inspect_analysis_view");
@@ -30,23 +31,20 @@ const viewContract = toolContract("inspect_analysis_view");
 const writeSameNamePyc = async (path: string): Promise<void> => {
   await writeFile(
     path,
-    Buffer.concat([
-      pythonPycHeader(3531),
-      marshalCode("py311", {
-        consts: [
-          marshalCode("py311", {
-            name: "same",
-            qualname: "First.same",
-            firstlineno: 11,
-          }),
-          marshalCode("py311", {
-            name: "same",
-            qualname: "Second.same",
-            firstlineno: 22,
-          }),
-        ],
-      }),
-    ]),
+    pythonPycWithCode(3531, "py311", {
+      consts: [
+        marshalCode("py311", {
+          name: "same",
+          qualname: "First.same",
+          firstlineno: 11,
+        }),
+        marshalCode("py311", {
+          name: "same",
+          qualname: "Second.same",
+          firstlineno: 22,
+        }),
+      ],
+    }),
   );
 };
 
@@ -265,13 +263,7 @@ cliTest(
     const { view_digest, ...content } = projected;
     expect(view_digest).toBe(digestCanonicalValue(content, "Analysis view"));
     const offline = await run({
-      arguments: [
-        "inspect-analysis-view",
-        JSON.stringify(request),
-        "--evidence-bundle",
-        bundle,
-        "--json",
-      ],
+      arguments: inspectViewBundleArgs(request, bundle),
     });
     expect(offline.exitCode, offline.stderr).toBe(0);
     expect(viewContract.outputSchema.parse(offline.json)).toEqual(page);

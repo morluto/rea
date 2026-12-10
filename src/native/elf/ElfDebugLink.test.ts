@@ -21,12 +21,12 @@ import {
   debugaltlinkSection,
   debuglinkSection,
   elfDebugCandidateFixture,
-  elfDebugLinkByteSource,
   elfDebugLinkFixture,
   FIXTURE_BUILD_ID_HEX,
   FIXTURE_DEBUG_NAME,
   XZ_DEBUGDATA_STUB,
 } from "./ElfDebugLink.fixture.js";
+import { elfFixtureByteSource } from "./ElfByteSource.fixture.js";
 
 const artifactPath = "/artifacts/prog";
 const digest = "ab".repeat(32);
@@ -37,11 +37,11 @@ const inputFor = (extra: { readonly max_entries?: number } = {}) =>
 const parse = async (
   bytes: Buffer,
   extra: { readonly max_entries?: number } = {},
-  readRange?: Parameters<typeof elfDebugLinkByteSource>[1],
+  readRange?: Parameters<typeof elfFixtureByteSource>[2],
 ) =>
   elfDebugLinkSchema.parse(
     await parseElfDebugLinkFromHandle(
-      elfDebugLinkByteSource(bytes, readRange),
+      elfFixtureByteSource(bytes, 4096, readRange),
       { path: artifactPath, sha256: digest, bytes: bytes.length },
       inputFor(extra),
     ),
@@ -199,12 +199,15 @@ it("keeps a Latin1 debuglink byte as untrusted text", async () => {
 
 it("does not decode a duplicate, compressed, or nobits debuglink", async () => {
   expect(
-    (await parse(elfDebugLinkFixture({ repeatDebuglink: true }))).debuglink,
+    await parse(elfDebugLinkFixture({ repeatDebuglink: true })),
   ).toMatchObject({
-    status: "malformed",
-    location: null,
-    crc32_hex: null,
-    reason: "debuglink_duplicate_section",
+    debuglink: {
+      status: "malformed",
+      location: null,
+      crc32_hex: null,
+      reason: "debuglink_duplicate_section",
+    },
+    coverage: { examined_sections: 2 },
   });
   expect(
     (await parse(elfDebugLinkFixture({ debuglinkFlags: 0x800 }))).debuglink,

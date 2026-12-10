@@ -5,6 +5,10 @@ import {
   verifyHopperStringObjects,
 } from "../../../../scripts/lib/real-hopper-search.mjs";
 
+/** The strict-assert failure for one observed value and its expectation. */
+const mismatch = (actual: unknown, expected: unknown) =>
+  expect.objectContaining({ actual, expected });
+
 const value = "REA_UTF8_é_😀";
 const address = "0x402020";
 const bytes = Buffer.from(`${value}\0`);
@@ -92,17 +96,36 @@ it("reports unrecognized source bytes without accepting identical text at anothe
 });
 
 it.each([
-  ["gap", [fragments[0], { ...fragments[1], address: "0x402025" }]],
-  ["overlap", [fragments[0], { ...fragments[1], address: "0x402023" }]],
-  ["missing prefix", [fragments[1]]],
-  ["wrong decoded value", [{ ...item, value: "X" + value.slice(1) }]],
-  ["missing tail", [fragments[0]]],
+  [
+    "gap",
+    [fragments[0], { ...fragments[1], address: "0x402025" }],
+    mismatch(0x402025n, 0x402024n),
+  ],
+  [
+    "overlap",
+    [fragments[0], { ...fragments[1], address: "0x402023" }],
+    mismatch(0x402023n, 0x402024n),
+  ],
+  ["missing prefix", [fragments[1]], mismatch(0x402024n, 0x402020n)],
+  [
+    "wrong decoded value",
+    [{ ...item, value: "X" + value.slice(1) }],
+    mismatch(
+      "5245415f555446385fc3a95ff09f988000",
+      "5845415f555446385fc3a95ff09f988000",
+    ),
+  ],
+  [
+    "missing tail",
+    [fragments[0]],
+    mismatch("missing", "present_or_not_required"),
+  ],
 ])(
   "rejects %s even when fragment recognition is optional",
-  async (_label, inventory) => {
+  async (_label, inventory, failure) => {
     await expect(
       verifyHopperStringFragments(fragmentBytes, inventory, expectation),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject(failure);
   },
 );
 
@@ -116,7 +139,7 @@ it("rejects incomplete source bytes even with no native string objects", async (
       [],
       expectation,
     ),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject(mismatch(false, true));
 });
 
 it("keeps source identity and unknown decoding when the same text exists elsewhere", async () => {
@@ -149,24 +172,35 @@ it("reuses source bytes and inventory while checking real address filters and se
 });
 
 it.each([
-  ["changed source bytes", { bytes_hex: "00" }, item],
-  ["incomplete source read", { complete: false }, item],
-  ["wrong decoded value", {}, { ...item, value: "wrong" }],
+  [
+    "changed source bytes",
+    { bytes_hex: "00" },
+    item,
+    mismatch("00", "5245415f555446385fc3a95ff09f988000"),
+  ],
+  ["incomplete source read", { complete: false }, item, mismatch(false, true)],
+  [
+    "wrong decoded value",
+    {},
+    { ...item, value: "wrong" },
+    mismatch("wrong", "REA_UTF8_é_😀"),
+  ],
   [
     "wrong decoded extent",
     {},
     { ...item, string: { ...item.string, byte_length: 1 } },
+    mismatch(1, 17),
   ],
 ])(
   "rejects %s even when native recognition is optional",
-  async (_label, override, decoded) => {
+  async (_label, override, decoded, failure) => {
     await expect(
       verifyHopperStringObjects(
         fixtureCall([], override),
         [expectation],
         [decoded],
       ),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject(failure);
   },
 );
 

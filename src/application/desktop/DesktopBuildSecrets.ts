@@ -97,6 +97,14 @@ export class DesktopBuildSecrets {
 
   /** Keep a withheld file's bytes, in base64, for a witness to supply, as a secret of their own: `handle`, or the first `handle-<n>` that holds no other value, never replacing one; the handle that keeps them. */
   async keep(handle: string, bytes: Buffer): Promise<string> {
+    // The handle comes from the computer's export report; refuse one that
+    // cannot name a file here rather than reporting that none is free.
+    if (!buildSecretHandleSchema.safeParse(handle).success)
+      throw new ProviderAdapterError(AGENTENV_PROVIDER, "build_secret_file", {
+        userMessage: `The computer named ${JSON.stringify(handle)} as a withheld file's handle, which is not a secret's handle; REA kept nothing.`,
+        remediationAction:
+          "Export again; a handle is lowercase letters, digits, dot, dash and underscore, at most 63 characters.",
+      });
     const value = bytes.toString("base64");
     for (let count = 1; count <= MAX_KEPT_HANDLES; count += 1) {
       const candidate = count === 1 ? handle : `${handle}-${String(count)}`;

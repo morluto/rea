@@ -109,6 +109,7 @@ const createFakeAdb = async () => {
   const stderrFile = join(directory, "stderr");
   const callsFile = join(directory, "calls");
   const exitCodeFile = join(directory, "exit-code");
+  const resolveOutputFile = join(directory, "resolve-output");
   const fakeAdbSource = `#!${process.execPath}
 const fs = require("node:fs");
 const [stdoutPath, stderrPath, callsPath, exitCodePath] = ${JSON.stringify([stdoutFile, stderrFile, callsFile, exitCodeFile])};
@@ -118,7 +119,7 @@ fs.appendFileSync(callsPath, args.join(" ") + "\\n");
 if (args[0] === "version") {
   process.stdout.write("Android Debug Bridge version 1.0.41\\nVersion 34.0.5-stub\\n");
 } else if (args.includes("resolve-activity")) {
-  process.stdout.write("com.example/.Main\\n");
+  process.stdout.write(fs.readFileSync(${JSON.stringify(resolveOutputFile)}, "utf8"));
 } else {
   process.stdout.write(fs.readFileSync(stdoutPath, "utf8"));
   process.stderr.write(fs.readFileSync(stderrPath, "utf8"));
@@ -127,9 +128,13 @@ if (args[0] === "version") {
 `;
   await writeFile(binary, fakeAdbSource);
   await chmod(binary, 0o755);
+  await writeFile(resolveOutputFile, "com.example/.Main\n");
   return {
     binary,
     calls: async () => (await readFile(callsFile, "utf8")).trim().split("\n"),
+    setResolveOutput: async (stdout: string) => {
+      await writeFile(resolveOutputFile, stdout);
+    },
     setReport: async (stdout: string, stderr: string, exitCode = 0) => {
       await writeFile(stdoutFile, stdout);
       await writeFile(stderrFile, stderr);
@@ -137,6 +142,139 @@ if (args[0] === "version") {
     },
   };
 };
+
+it
+  .skipIf(process.platform === "win32")
+  .each([
+    "Error: java.lang.SecurityException: permission denied\n",
+    "com.other/.Main\n",
+    "com.example.other/.Main\n",
+    "com.example/.Main unexpected text\n",
+    "com.example/.Main/Extra\n",
+    "\n",
+  ])(
+  "refuses an unresolved launcher before am start through MCP: %j",
+  async (stdout) => {
+    const fakeAdb = await createFakeAdb();
+    await fakeAdb.setResolveOutput(stdout);
+    await fakeAdb.setReport(
+      "Starting: Intent { cmp=com.example/.Main }\nStatus: ok\n",
+      "",
+    );
+    const server = createServer(
+      {
+        kind: "session",
+        session: createTestBinarySession(() => {
+          throw new Error("ADB start must not open a deep-analysis provider");
+        }),
+      },
+      {
+        adbDeviceAnalysis: new AdbProvider({
+          environment: { REA_ADB_PATH: fakeAdb.binary },
+        }),
+      },
+    );
+    onTestFinished(() => server.close());
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const client = new Client(
+      { name: "adb-resolve-boundary", version: "0.0.0" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
+    onTestFinished(() => client.close());
+    await client.connect(clientTransport);
+    const response = await artifactMcpCall(client, {
+      name: "start_adb_app",
+      arguments: { serial: "emulator-5554", package: "com.example" },
+    });
+    expect(parseMcpToolError(response).error).toMatchObject({
+      code: "unreadable_output",
+      details: {
+        captured_output: { stdout, stderr: "", truncated: false },
+      },
+    });
+    const deviceCalls = (await fakeAdb.calls()).filter((call) =>
+      call.startsWith("-s "),
+    );
+    expect(deviceCalls).toEqual([
+      "-s emulator-5554 shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER com.example",
+    ]);
+  },
+);
+
+it.skipIf(process.platform === "win32").each([
+  { component: "com.example/.Main", argument: "com.example/.Main" },
+  {
+    component: "com.example/com.example.Outer$InnerActivity",
+    argument: "'com.example/com.example.Outer$InnerActivity'",
+  },
+  {
+    component: "com.example/com.shared.LauncherAlias",
+    argument: "com.example/com.shared.LauncherAlias",
+  },
+  { component: null, argument: null },
+])(
+  "preserves the selected package's launcher resolution through MCP: $component",
+  async ({ component, argument }) => {
+    const fakeAdb = await createFakeAdb();
+    await fakeAdb.setResolveOutput(
+      component === null
+        ? "No activity found\r\n"
+        : `priority=0 preferredOrder=0 match=0x00108000 specificIndex=-1 isDefault=true\r\n${component}\r\n\r\n`,
+    );
+    await fakeAdb.setReport(
+      `Starting: Intent { cmp=${component} }\nStatus: ok\n`,
+      "",
+    );
+    const server = createServer(
+      {
+        kind: "session",
+        session: createTestBinarySession(() => {
+          throw new Error("ADB start must not open a deep-analysis provider");
+        }),
+      },
+      {
+        adbDeviceAnalysis: new AdbProvider({
+          environment: { REA_ADB_PATH: fakeAdb.binary },
+        }),
+      },
+    );
+    onTestFinished(() => server.close());
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const client = new Client(
+      { name: "adb-resolve-boundary", version: "0.0.0" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
+    onTestFinished(() => client.close());
+    await client.connect(clientTransport);
+    const response = await artifactMcpCall(client, {
+      name: "start_adb_app",
+      arguments: { serial: "emulator-5554", package: "com.example" },
+    });
+    const startCalls = (await fakeAdb.calls()).filter((call) =>
+      call.includes(" shell am start "),
+    );
+    if (component === null) {
+      expect(parseMcpToolError(response).error.code).toBe("unsupported_target");
+      expect(startCalls).toEqual([]);
+    } else {
+      expect(response.isError).not.toBe(true);
+      const evidence = toolContract("start_adb_app").outputSchema.parse(
+        parseEvidence(JSON.parse(responseText(response))),
+      );
+      expect(evidence.normalized_result).toMatchObject({
+        package_name: "com.example",
+        component,
+      });
+      expect(startCalls).toEqual([
+        `-s emulator-5554 shell am start -W -n ${argument}`,
+      ]);
+    }
+  },
+);
 
 const assertAdvertisedActivityExtras = async (
   client: Client,

@@ -1,12 +1,9 @@
 import { scheduler } from "node:timers/promises";
 import { assertArtifactReadActive } from "../resources/index.js";
 import {
-  BinaryFormatFailure,
   BinaryResourceFailure,
+  rejectMalformedBinary as rejectLz4,
 } from "../domain/binaryContainer.js";
-const rejectLz4 = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
 /**
  * Raw LZ4 blocks (CUDA's 0x2000 mode, UnityFS blocks); not an LZ4 frame
  * decoder. `maximumBytes` is the caller's decoded-output budget.

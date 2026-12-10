@@ -8,6 +8,7 @@ import {
   type TimedCaptureRow,
 } from "../../../tests/fixtures/analysisView.js";
 import {
+  compareRows,
   environmentServeSource,
   environmentStateServeFixture,
 } from "../../../tests/fixtures/environmentServe.js";
@@ -554,22 +555,6 @@ describe("what the comparison translates and learns", () => {
   });
 });
 
-const compareRows = async (
-  recorded: readonly TimedCaptureRow[],
-  probe: readonly TimedCaptureRow[],
-) => {
-  const capture = timedCaptureEvidence(recorded);
-  const built = environmentStateServeFixture(capture);
-  const report = await compareEnvironment({
-    source: environmentServeSource(built),
-    captureValue: capture,
-    probes: [{ label: "probe", value: timedCaptureEvidence(probe) }],
-    operation: "environment-compare",
-  });
-  if (!report.ok) throw report.error;
-  return report.value.probes[0]!;
-};
-
 it("learns ids from trailing-slash lists in the collection their item calls name", async () => {
   const item = (id: number, name: string) => ({ id, name });
   const probe = await compareRows(
@@ -797,8 +782,8 @@ const exchange = (
   request: { method, url },
   response: { status, content: { mimeType: "application/json" } },
 });
-const run = (value: unknown) =>
-  compareEnvironment({
+const run = async (value: unknown) =>
+  await compareEnvironment({
     source,
     captureValue: fixture.capture,
     probes: [{ label: "probe-1", value }],

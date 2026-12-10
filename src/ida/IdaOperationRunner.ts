@@ -250,8 +250,22 @@ export class IdaOperationRunner {
         userMessage: message,
         conformsToInputContract: true,
         related: { operations: ["list_procedures", "search_procedures"] },
-        remediationAction:
-          "Choose an observed name or address from the current IDA inventory. CLI: rea search <path> . --kind procedures --mode regex --provider ida. MCP: use search_procedures or list_procedures. An inventory miss leaves the function's presence in the artifact unknown.",
+        selectorRecovery: [
+          {
+            kind: "text",
+            text: "Choose an observed name or address from the current IDA inventory; ",
+          },
+          {
+            kind: "operations",
+            names: ["search_procedures", "list_procedures"],
+            prefix: "",
+            suffix: " reports them. ",
+          },
+          {
+            kind: "text",
+            text: "An inventory miss leaves the function's presence in the artifact unknown.",
+          },
+        ],
       },
       [
         {
@@ -447,11 +461,8 @@ export class IdaOperationRunner {
     return result.join("\n");
   }
 
-  async xrefs(
-    address: string,
-  ): Promise<
-    { address: string; type: string; function: IdaFunction | null }[]
-  > {
+  /** Source addresses referencing `address`, each listed once. */
+  async xrefs(address: string): Promise<string[]> {
     const page = (
       this.protocol === "native" ? nativeXrefsSchema : modernXrefsSchema
     ).parse(await this.call("xrefs_to", { addrs: [address], limit: 1000 }))[0];
@@ -464,11 +475,8 @@ export class IdaOperationRunner {
       this.limitations.push(
         "Upstream xrefs_to capped results at 1000 references; additional references remain unknown.",
       );
-    return page.xrefs.map((xref) => ({
-      address: xref.addr,
-      type: xref.type,
-      function: xref.fn,
-    }));
+    // Upstream rows are per (source, kind), so one source can appear as both code and data.
+    return [...new Set(page.xrefs.map(({ addr }) => addr))];
   }
 
   async relationships(
@@ -666,7 +674,7 @@ export class IdaOperationRunner {
     if (operation === "xrefs") {
       const inspectedAddress = idaAddressSchema.parse(parameters.address);
       this.locations.push({ kind: "address", address: inspectedAddress });
-      return (await this.xrefs(inspectedAddress)).map(({ address }) => address);
+      return this.xrefs(inspectedAddress);
     }
     const fn = await this.resolve(
       z.string().min(1).parse(parameters.procedure),

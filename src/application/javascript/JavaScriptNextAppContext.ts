@@ -4,6 +4,7 @@ import type { ArtifactInventoryCoverage } from "../../domain/artifactGraph.js";
 import type {
   JavaScriptArtifactFileSet,
   JavaScriptArtifactFile,
+  JavaScriptUnanalyzedArtifactFile,
 } from "../../domain/javascript/javascriptArtifactFiles.js";
 import type { NextAppSourceContext } from "../../domain/javascript/javascriptRoutePaths.js";
 import { compositeKey } from "../../domain/unicodeCodePointOrder.js";
@@ -12,6 +13,18 @@ import type { JavaScriptJsonDocuments } from "./JavaScriptJsonDocuments.js";
 /** Identify a package directory within its owning container. */
 const packageDirectoryKey = (container: string, directory: string): string =>
   compositeKey([container, directory]);
+
+type SourceFile = JavaScriptArtifactFile | JavaScriptUnanalyzedArtifactFile;
+
+function packageIndex<File extends SourceFile>(files: readonly File[]) {
+  const packages = new Map<string, File>();
+  for (const file of files) {
+    if (file.kind !== "package-json") continue;
+    const directory = posix.dirname(file.path);
+    packages.set(packageDirectoryKey(file.container_sha256, directory), file);
+  }
+  return packages;
+}
 
 /** Package declarations and inventoried directories own source-router applicability. */
 export const createJavaScriptNextAppContext = (
@@ -25,22 +38,8 @@ export const createJavaScriptNextAppContext = (
 ): ((
   file: Pick<JavaScriptArtifactFile, "path" | "container_sha256">,
 ) => NextAppSourceContext) => {
-  const packages = new Map(
-    fileSet.files
-      .filter(({ kind }) => kind === "package-json")
-      .map((file) => [
-        packageDirectoryKey(file.container_sha256, posix.dirname(file.path)),
-        file,
-      ]),
-  );
-  const unavailablePackages = new Map(
-    fileSet.unavailable_relevant_files
-      .filter(({ kind }) => kind === "package-json")
-      .map((file) => [
-        packageDirectoryKey(file.container_sha256, posix.dirname(file.path)),
-        file,
-      ]),
-  );
+  const packages = packageIndex(fileSet.files);
+  const unavailablePackages = packageIndex(fileSet.unavailable_relevant_files);
   const roots = new Map<JavaScriptArtifactFile, string | null>();
   return (file) => {
     for (

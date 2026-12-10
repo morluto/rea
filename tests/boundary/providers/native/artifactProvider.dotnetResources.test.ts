@@ -1,0 +1,195 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import {
+  dotnetResourcesFile,
+  resourceInt32,
+  resourceSerialized,
+  resourceStream,
+  resourceString,
+} from "../../../fixtures/dotnetResources.js";
+import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { withArtifactClient } from "../../../support/artifactClientScope.js";
+import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
+import { projectCliAnalysisResult } from "../../../../src/cli/projectCliAnalysisResult.js";
+import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
+import { artifactExtractionExecutionSchema } from "../../../../src/contracts/artifactToolContracts.js";
+import {
+  artifactExtractionResultSchema,
+  artifactInventoryResultSchema,
+} from "../../../../src/domain/artifactGraph.js";
+import { artifactInspectionResultSchema } from "../../../../src/domain/artifactInspection.js";
+import { parseEvidence } from "../../../../src/domain/evidence.js";
+
+const { runProviderAnalysis } = createDirectAnalysis({});
+
+const BAML = Buffer.concat([
+  Buffer.of(0x0c, 0, 0, 0),
+  Buffer.from("MSBAML", "utf16le"),
+]);
+
+const writeResourceSet = async (name = "App.g.resources") => {
+  const directory = await createTestTempDirectory("rea-dotnet-resources-");
+  const path = join(directory, name);
+  await writeFile(
+    path,
+    dotnetResourcesFile({
+      "views/mainwindow.baml": resourceStream(BAML),
+      "strings/title": resourceString("Listary"),
+      count: resourceInt32(3),
+      layout: resourceSerialized("Contoso.Layout, Contoso", Buffer.of(1, 2)),
+    }),
+  );
+  return { directory, path };
+};
+
+it("opens a .NET resource set as an archive target", async () => {
+  const { path } = await writeResourceSet();
+  const target = await parseBinaryTarget(path);
+  if (!target.ok) throw target.error;
+  expect(target.value).toMatchObject({
+    kind: "archive",
+    format: "dotnet-resources",
+  });
+});
+
+it("inventories each resource with its value facts", async () => {
+  const { path } = await writeResourceSet();
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  expect(inspection.subject.root_format).toBe("dotnet-resources");
+  const inventory = artifactInventoryResultSchema.parse(
+    inspection.substeps.find((step) => step.operation === "inventory_artifact")
+      ?.evidence.normalized_result,
+  );
+  expect(inventory.coverage.status).toBe("complete");
+  const row = (path: string) =>
+    inventory.occurrences.find(({ logical_path }) => logical_path === path);
+  expect(row("views/mainwindow.baml")).toMatchObject({
+    hash_status: "verified",
+    declared_size: BAML.length,
+    format_metadata: {
+      kind: "dotnet-resources-entry",
+      value_kind: "stream",
+      type_code_name: "Stream",
+    },
+  });
+  expect(row("count")?.format_metadata).toMatchObject({
+    value_kind: "scalar",
+    value: 3,
+  });
+  expect(row("layout")?.format_metadata).toMatchObject({
+    value_kind: "serialized",
+    user_type_name: "Contoso.Layout, Contoso",
+  });
+  expect(inspection.next_probes.map(({ operation }) => operation)).toEqual([
+    "extract_artifact",
+    "inspect_baml",
+  ]);
+  expect(row(".")?.format_metadata).toMatchObject({
+    kind: "dotnet-resources",
+    resource_count: 4,
+    type_names: ["Contoso.Layout, Contoso"],
+  });
+});
+
+it("extracts resource payloads to files", async () => {
+  const { directory, path } = await writeResourceSet();
+  const target = await parseBinaryTarget(path);
+  if (!target.ok) throw target.error;
+  const output = join(directory, "output");
+  const result = await withArtifactClient(target.value, (client) =>
+    client.execute(
+      "extract_artifact",
+      artifactExtractionExecutionSchema.parse({ output_root: output }),
+    ),
+  );
+  if (!result.ok) throw result.error;
+  expect(
+    artifactExtractionResultSchema.parse(result.value.result),
+  ).toMatchObject({ output_root: output, containment_verified: true });
+  expect(
+    (await readFile(join(output, "views/mainwindow.baml"))).equals(BAML),
+  ).toBe(true);
+  expect(await readFile(join(output, "strings/title"), "utf8")).toBe("Listary");
+});
+
+it("refuses a set over the resource count and names the limit to raise", async () => {
+  const { path } = await writeResourceSet();
+  const refused = projectCliAnalysisResult(
+    await runProviderAnalysis(path, "inspect_artifact", {
+      artifact_limits: { dotnet_resources: { resource_count: 3 } },
+    }),
+  );
+  expect(refused).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      reader_limit: {
+        parameter: "artifact_limits.dotnet_resources.resource_count",
+        effective_value: 3,
+        required_value: 4,
+      },
+    },
+  });
+  const raised = parseEvidence(
+    projectCliAnalysisResult(
+      await runProviderAnalysis(path, "inspect_artifact", {
+        artifact_limits: { dotnet_resources: { resource_count: 4 } },
+      }),
+    ),
+  );
+  expect(
+    artifactInspectionResultSchema.parse(raised.normalized_result).subject
+      .root_format,
+  ).toBe("dotnet-resources");
+});
+
+it("inventories flat names that collide as paths and extracts one at a time", async () => {
+  const directory = await createTestTempDirectory("rea-dotnet-resources-");
+  const path = join(directory, "Flat.resources");
+  await writeFile(
+    path,
+    dotnetResourcesFile({
+      a: resourceString("parent"),
+      "a/b": resourceString("child"),
+    }),
+  );
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inventory = artifactInventoryResultSchema.parse(
+    artifactInspectionResultSchema
+      .parse(evidence.normalized_result)
+      .substeps.find((step) => step.operation === "inventory_artifact")
+      ?.evidence.normalized_result,
+  );
+  const child = inventory.occurrences.find(
+    ({ logical_path }) => logical_path === "a/b",
+  );
+  expect(
+    inventory.occurrences.some(({ logical_path }) => logical_path === "a"),
+  ).toBe(true);
+  expect(child).toBeDefined();
+  const target = await parseBinaryTarget(path);
+  if (!target.ok) throw target.error;
+  const output = join(directory, "output");
+  const result = await withArtifactClient(target.value, (client) =>
+    client.execute(
+      "extract_artifact",
+      artifactExtractionExecutionSchema.parse({
+        output_root: output,
+        occurrence_ids: [child!.occurrence_id],
+      }),
+    ),
+  );
+  if (!result.ok) throw result.error;
+  expect(await readFile(join(output, "a/b"), "utf8")).toBe("child");
+});

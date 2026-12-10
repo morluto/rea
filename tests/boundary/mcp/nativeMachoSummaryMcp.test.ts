@@ -13,6 +13,7 @@ import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { ok } from "../../../src/domain/result.js";
+import { evidenceOf } from "../../fixtures/mcpEvidenceEnvelope.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
@@ -23,12 +24,6 @@ import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-const evidenceOf = <Schema extends z.ZodType>(schema: Schema) =>
-  z.object({
-    evidence_id: z.string(),
-    parameters: z.record(z.string(), z.unknown()),
-    normalized_result: schema,
-  });
 const countSchema = z.object({
   returned: z.number(),
   total: z.number().nullable(),
@@ -270,7 +265,7 @@ mcpTest(
 );
 
 mcpTest(
-  "pages ambiguous imports and exact exports under the advertised MCP schema",
+  "pages ambiguous imports and exact exports through the served MCP schema",
   async ({ mcp, onTestFinished }) => {
     const empty = { items: [], total: 0, exhaustive: true, limitations: [] };
     const imported = {
@@ -351,10 +346,11 @@ mcpTest(
         source: { kind: "inline", evidence: source },
         view: { kind: "macho", facet },
       };
-      expect(
-        schemas.ajv.validate(schemas.canonicalInputSchema, request),
-        JSON.stringify(schemas.ajv.errors),
-      ).toBe(true);
+      for (const schema of [schemas.inputSchema, schemas.canonicalInputSchema])
+        expect(
+          schemas.ajv.validate(schema, request),
+          JSON.stringify(schemas.ajv.errors),
+        ).toBe(true);
       const reply = await client.callTool(
         { name: "inspect_analysis_view", arguments: request },
         { toolDefinition: schemas.toolDefinition },

@@ -11,11 +11,8 @@ import {
 } from "../../domain/native/elfDependencies.js";
 import { readElfDependencies } from "../../domain/desktop/elfDependencies.js";
 import { readElfHardening } from "../hardening/ElfHardening.js";
-import {
-  elfDependencyByteSource,
-  elfDependencyFixture,
-  elfHash,
-} from "./ElfDependencies.fixture.js";
+import { elfDependencyFixture, elfHash } from "./ElfDependencies.fixture.js";
+import { elfFixtureByteSource } from "./ElfByteSource.fixture.js";
 import { parseElfDependenciesFromHandle } from "./ElfDependencyParser.js";
 import type { PrefixedByteSource } from "../../domain/byteSource.js";
 
@@ -31,7 +28,7 @@ const parse = async (
 ) =>
   elfDependenciesSchema.parse(
     await parseElfDependenciesFromHandle(
-      elfDependencyByteSource(bytes),
+      elfFixtureByteSource(bytes),
       {
         path: artifactPath,
         sha256: "ab".repeat(32),
@@ -210,13 +207,7 @@ it.each([false, true])(
     if (stringGap)
       shortenElf64IdentityLoad(original, bytes, headers, strtab + 2n);
     bytes.writeBigUInt64LE(BigInt(original.length), alias + 16);
-    expect((await parse(bytes)).imports.map(({ name }) => name)).toEqual([
-      "printf",
-      "memcpy",
-      "_ZSt4cout",
-      "abort",
-      "_exit",
-    ]);
+    expectImportNames((await parse(bytes)).imports.map(({ name }) => name));
 
     // The symbol table start stays mapped; a later symbol occupies both kinds of storage.
     bytes.writeBigUInt64LE(symtab + 24n, alias + 16);
@@ -387,6 +378,9 @@ it.each([
   },
 );
 
+const expectImportNames = (names: readonly (string | null)[]) =>
+  expect(names).toEqual(["printf", "memcpy", "_ZSt4cout", "abort", "_exit"]);
+
 it("keeps duplicate DT_NEEDED names in file order", async () => {
   const report = await parse(
     elfDependencyFixture({ needed: ["libc.so.6", "libc.so.6", "libm.so.6"] }),
@@ -432,13 +426,7 @@ it("falls back to PT_DYNAMIC and DT_* virtual addresses when section headers are
   expect(report.needed.map((entry) => entry.name)).toEqual(defaultNeeded);
   expect(report.dynamic.soname?.name).toBe("libdemo.so.1");
   expect(report.dynamic.runpath?.tokens).toEqual(["$ORIGIN"]);
-  expect(report.imports.map((entry) => entry.name)).toEqual([
-    "printf",
-    "memcpy",
-    "_ZSt4cout",
-    "abort",
-    "_exit",
-  ]);
+  expectImportNames(report.imports.map((entry) => entry.name));
   expect(report.version_requirements.files[0]?.file).toBe("libc.so.6");
 
   const blocked = await parse(
@@ -522,13 +510,7 @@ it("reads a stripped DT_HASH that crosses two adjacent PT_LOAD mappings", async 
     elfDependencyFixture({ stripped: true, splitLoadAtHash: true }),
   );
   expect(report.coverage.status).toBe("complete");
-  expect(report.imports.map((entry) => entry.name)).toEqual([
-    "printf",
-    "memcpy",
-    "_ZSt4cout",
-    "abort",
-    "_exit",
-  ]);
+  expectImportNames(report.imports.map((entry) => entry.name));
 });
 
 it("keeps the symbol section when the dynamic hash count is only file-backed", async () => {
@@ -561,18 +543,29 @@ it("keeps the symbol section when the dynamic hash count is only file-backed", a
   }
 });
 
+it.each([
+  { machine: 22, little: false },
+  { machine: 0x9026, little: true },
+] as const)(
+  "reads eight-byte DT_HASH entries for 64-bit machine $machine",
+  async ({ machine, little }) => {
+    for (const stripped of [false, true]) {
+      const report = await parse(
+        elfDependencyFixture({ machine, little, stripped }),
+      );
+      expect(report.issues).toEqual([]);
+      expect(report.coverage.status).toBe("complete");
+      expectImportNames(report.imports.map((entry) => entry.name));
+    }
+  },
+);
+
 it("counts stripped dynsym rows from DT_GNU_HASH when DT_HASH is absent", async () => {
   const report = await parse(
     elfDependencyFixture({ stripped: true, omitHash: true, gnuHash: true }),
   );
   expect(report.coverage.status).toBe("complete");
-  expect(report.imports.map((entry) => entry.name)).toEqual([
-    "printf",
-    "memcpy",
-    "_ZSt4cout",
-    "abort",
-    "_exit",
-  ]);
+  expectImportNames(report.imports.map((entry) => entry.name));
 });
 
 it("reports the symbol count as unavailable when a DT_GNU_HASH bucket precedes its first symbol", async () => {
@@ -1242,7 +1235,7 @@ const readFromSource = (
   onYield: () => Promise<void> = async () => {},
 ) =>
   parseElfDependenciesFromHandle(
-    elfDependencyByteSource(bytes, 64, readRange),
+    elfFixtureByteSource(bytes, 64, readRange),
     { path: artifactPath, sha256: "ab".repeat(32), bytes: bytes.length },
     inspectElfDependenciesInputSchema.parse({ path: artifactPath }),
     onYield,
@@ -1754,4 +1747,116 @@ it("keeps processor-specific symbol type 13 as an import outside SPARC", async (
     [null, "other"],
   ]);
   expect(report.coverage.status).toBe("partial");
+});
+
+it("marks version tables unreadable and coverage partial when DT_VERNEEDNUM or DT_VERDEFNUM has no table", async () => {
+  const unversionedImports = [{ name: "abort", version: 1 }];
+  const missingVerneed = await parse(
+    elfDependencyFixture({
+      stripped: true,
+      omitVerneedTag: true,
+      verdef: [],
+      imports: unversionedImports,
+    }),
+  );
+  expect(missingVerneed.version_requirements).toEqual({
+    status: "unreadable",
+    location: null,
+    files: [],
+  });
+  expect(missingVerneed.version_definitions).toEqual({
+    status: "absent",
+    location: null,
+    names: [],
+  });
+  expect(missingVerneed.coverage.status).toBe("partial");
+  expect(missingVerneed.issues).toEqual([
+    expect.objectContaining({
+      code: "table_unavailable",
+      location: `0x${missingVerneed.dynamic.location!.offset.toString(16)}`,
+      message: expect.stringContaining("DT_VERNEEDNUM"),
+    }),
+  ]);
+
+  const missingVerdef = await parse(
+    elfDependencyFixture({
+      stripped: true,
+      omitVerdefTag: true,
+      verneed: [],
+      imports: unversionedImports,
+    }),
+  );
+  expect(missingVerdef.version_definitions).toEqual({
+    status: "unreadable",
+    location: null,
+    names: [],
+  });
+  expect(missingVerdef.version_requirements).toEqual({
+    status: "absent",
+    location: null,
+    files: [],
+  });
+  expect(missingVerdef.coverage.status).toBe("partial");
+  expect(missingVerdef.issues).toEqual([
+    expect.objectContaining({
+      code: "table_unavailable",
+      location: `0x${missingVerdef.dynamic.location!.offset.toString(16)}`,
+      message: expect.stringContaining("DT_VERDEFNUM"),
+    }),
+  ]);
+
+  const zeroCounts = await parse(
+    elfDependencyFixture({
+      stripped: true,
+      verneed: [],
+      verdef: [],
+      verneedCount: 0,
+      verdefCount: 0,
+      imports: unversionedImports,
+    }),
+  );
+  expect(zeroCounts.version_requirements.status).toBe("absent");
+  expect(zeroCounts.version_definitions.status).toBe("absent");
+  expect(zeroCounts.issues).toEqual([]);
+  expect(zeroCounts.coverage.status).toBe("complete");
+
+  const sectionBacked = await parse(
+    elfDependencyFixture({
+      stripped: false,
+      omitVerneedTag: true,
+      omitVerdefTag: true,
+      imports: unversionedImports,
+    }),
+  );
+  expect(sectionBacked.version_requirements.status).toBe("present");
+  expect(sectionBacked.version_definitions.status).toBe("present");
+  expect(sectionBacked.issues).toEqual([]);
+  expect(sectionBacked.coverage.status).toBe("complete");
+});
+
+it("marks coverage partial when a hash table declares dynamic symbols without DT_SYMTAB or SHT_DYNSYM", async () => {
+  for (const options of [
+    { stripped: true, omitSymtabTag: true },
+    { stripped: true, omitHash: true, gnuHash: true, omitSymtabTag: true },
+  ]) {
+    const report = await parse(
+      elfDependencyFixture({
+        ...options,
+        imports: [{ name: "abort", version: 1 }],
+      }),
+    );
+    expect(report.imports).toEqual([]);
+    expect(report.coverage).toMatchObject({
+      status: "partial",
+      examined_imports: 0,
+    });
+    expect(report.issues).toEqual([
+      expect.objectContaining({
+        code: "table_unavailable",
+        location: `0x${report.dynamic.location!.offset.toString(16)}`,
+        message:
+          "Dynamic symbol table could not be located from section headers or DT_SYMTAB",
+      }),
+    ]);
+  }
 });

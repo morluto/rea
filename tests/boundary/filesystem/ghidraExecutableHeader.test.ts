@@ -19,14 +19,11 @@ const controls = vi.hoisted(() => ({
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return {
-    ...actual,
-    open: async (...args: Parameters<typeof actual.open>) => {
-      const handle = await actual.open(...args);
-      controls.file?.(handle, String(args[0]));
-      return handle;
-    },
-  };
+  const { withObservedOpens } =
+    await import("../../fixtures/descriptorCloseFailure.js");
+  return withObservedOpens(actual, {
+    opened: (path, handle) => controls.file?.(handle, String(path)),
+  });
 });
 afterEach(() => {
   controls.file = undefined;
@@ -206,7 +203,12 @@ it.each(["completed", "physical", "close"] as const)(
             reason: physical.message,
           },
         });
-      await expect(resources.close()).rejects.toThrow();
+      await expect(resources.close()).rejects.toMatchObject({
+        cleanup: {
+          reason: "controlled header close failure",
+          resources: [path],
+        },
+      });
       expect(closes).toBe(2);
       await rename(path, join(root, "retired"));
       await writeFile(path, "replacement");

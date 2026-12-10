@@ -25,6 +25,7 @@ import {
   primaryAnalysisError,
   type AnalysisErrorOptions,
 } from "../../domain/analysisErrorBase.js";
+import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import type {
   PartialProcessCaptureObservation,
   ProcessCaptureCleanupReport,
@@ -53,11 +54,11 @@ export class ProcessCaptureError extends AnalysisError {
     | PartialProcessCaptureObservation
     | undefined;
   override readonly cleanupReport: ProcessCaptureCleanupReport | undefined;
-  readonly #retryable: boolean;
-
-  get retryable(): boolean {
-    return this.#retryable && !this.cleanupIncomplete;
-  }
+  /**
+   * The producer's retry choice. Pending cleanup does not change it: the
+   * projection applies the cleanup rule once (`analysisErrorRetry`).
+   */
+  readonly retryable: boolean;
 
   constructor(message: string, options?: ProcessCaptureErrorOptions) {
     super(message, options);
@@ -70,7 +71,7 @@ export class ProcessCaptureError extends AnalysisError {
     this.executionFailure = options?.executionFailure ?? message;
     this.partialObservation = options?.partialObservation;
     this.cleanupReport = options?.cleanupReport;
-    this.#retryable = options?.retryable === true;
+    this.retryable = options?.retryable === true;
   }
 
   /** Add final capture observations while preserving primary facts and cleanup ownership. */
@@ -112,7 +113,7 @@ export class ProcessCaptureError extends AnalysisError {
       ...(executionFailure === undefined ? {} : { executionFailure }),
       ...(partialObservation === undefined ? {} : { partialObservation }),
       ...(cleanupReport === undefined ? {} : { cleanupReport }),
-      ...(this.#retryable ? { retryable: true } : {}),
+      ...(this.retryable ? { retryable: true } : {}),
     }).bindCleanupDependencies([
       this,
       ...(secondary === undefined ? [] : [secondary]),
@@ -121,6 +122,51 @@ export class ProcessCaptureError extends AnalysisError {
     return finalized;
   }
 }
+
+/**
+ * One `retryCleanup` promise rejects with one error, so overlapping closes
+ * observe that same instance. A close's completed facts have to live on a
+ * follower: writing them onto the shared error makes every close report them.
+ * The follower stays incomplete while this error's cleanup does.
+ */
+export const processCaptureFailureForClose = (
+  error: AnalysisError,
+): AnalysisError => {
+  if (!(error instanceof ProcessCaptureError)) return error;
+  const reported = new ProcessCaptureError(error.message, {
+    cleanupPrimary: error,
+    ...(error.cause === undefined ? {} : { cause: error.cause }),
+    ...(error.userMessage === undefined
+      ? {}
+      : { userMessage: error.userMessage }),
+    ...(error.userCategory === undefined
+      ? {}
+      : { userCategory: error.userCategory }),
+    reason: error.reason,
+    ...(error.executionFailure === undefined
+      ? {}
+      : { executionFailure: error.executionFailure }),
+    ...(error.cleanup === undefined ? {} : { cleanup: error.cleanup }),
+    ...(error.cleanupReport === undefined
+      ? {}
+      : { cleanupReport: error.cleanupReport }),
+    ...(error.partialObservation === undefined
+      ? {}
+      : { partialObservation: error.partialObservation }),
+    ...(error.capturedOutput === undefined
+      ? {}
+      : { capturedOutput: error.capturedOutput }),
+    ...(error.retryable ? { retryable: true } : {}),
+  });
+  // The follower completes when this cleanup does. It is not either source,
+  // so composition records that dependency on the follower.
+  return analysisErrorWithCleanupDependencies(
+    error,
+    error,
+    "close_binary",
+    () => reported,
+  );
+};
 
 /** Return one non-recursive, domain-neutral summary of an execution failure. */
 export const describeProcessCaptureExecutionFailure = (

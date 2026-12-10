@@ -9,8 +9,9 @@ import {
   androidManifestViewRequestSchema,
 } from "../../android/androidPackageQuery.js";
 import {
-  summaryViewResultBase,
+  producerSummarySchema,
   viewResultBaseFields,
+  viewPageVariants,
 } from "../analysisViewBase.js";
 import { androidJniSummarySchema } from "../androidJniView.js";
 import {
@@ -23,9 +24,16 @@ import {
 import { androidMethodSummarySchema } from "../androidSymbolView.js";
 import {
   androidClassSummarySchema,
-  androidClassViewItemsSchema,
+  androidClassFieldRowSchema,
+  androidClassMappingSymbolRowSchema,
+  androidClassMethodRowSchema,
 } from "../androidClassView.js";
-import { androidClassViewRequestSchema } from "../../android/androidClassQuery.js";
+import {
+  androidClassFieldsViewRequestSchema,
+  androidClassInnerClassesViewRequestSchema,
+  androidClassMappingSymbolsViewRequestSchema,
+  androidClassMethodsViewRequestSchema,
+} from "../../android/androidClassQuery.js";
 import {
   androidReferencesViewRequestSchema,
   androidReferenceTopClassesViewRequestSchema,
@@ -38,17 +46,15 @@ import {
 } from "../androidReferencesView.js";
 
 /** Exact package declarations with retained decoded manifest text. */
-export const androidPackageSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("inspect_android_package"),
-  summary: androidPackageSummarySchema,
-});
+export const androidPackageSummaryViewResultSchema = producerSummarySchema(
+  "inspect_android_package",
+  androidPackageSummarySchema,
+);
 
-export const androidJniSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("inspect_android_jni_bindings"),
-  summary: androidJniSummarySchema,
-});
+export const androidJniSummaryViewResultSchema = producerSummarySchema(
+  "inspect_android_jni_bindings",
+  androidJniSummarySchema,
+);
 
 export const androidJniPageViewResultSchema = z.strictObject({
   ...viewResultBaseFields,
@@ -64,18 +70,16 @@ export const androidJniPageViewResultSchema = z.strictObject({
 });
 
 /** Class identity and counts; members page through the android-class view. */
-export const androidClassSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("inspect_android_class"),
-  summary: androidClassSummarySchema,
-});
+export const androidClassSummaryViewResultSchema = producerSummarySchema(
+  "inspect_android_class",
+  androidClassSummarySchema,
+);
 
 /** Exact selected method body, source coverage and optional mapping facts. */
-export const androidMethodSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("inspect_android_method"),
-  summary: androidMethodSummarySchema,
-});
+export const androidMethodSummaryViewResultSchema = producerSummarySchema(
+  "inspect_android_method",
+  androidMethodSummarySchema,
+);
 
 /** One page of the retained manifest text. */
 export const androidManifestViewResultSchema = z.strictObject({
@@ -109,11 +113,10 @@ export const androidComponentSummaryViewResultSchema = z.strictObject({
 });
 
 /** Counts of one retained trace_android_references result. */
-export const androidReferencesSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("trace_android_references"),
-  summary: androidReferencesSummarySchema,
-});
+export const androidReferencesSummaryViewResultSchema = producerSummarySchema(
+  "trace_android_references",
+  androidReferencesSummarySchema,
+);
 
 const referencesPageBase = {
   ...viewResultBaseFields,
@@ -143,13 +146,31 @@ export const androidReferencesPageViewResultSchema = z.discriminatedUnion(
   ],
 );
 
-/** One page of a retained class inspection's methods, fields, inner classes or mapping symbols. */
-export const androidClassPageViewResultSchema = z.strictObject({
+const classPageBase = {
   ...viewResultBaseFields,
   kind: z.literal("android-class"),
   parent_operation: z.literal("inspect_android_class"),
-  view: androidClassViewRequestSchema,
-  class_name: z.string(),
-  items: androidClassViewItemsSchema,
-  byte_limited: z.boolean(),
-});
+};
+const classPage = <View extends z.ZodType, Row extends z.ZodType>(
+  view: View,
+  row: Row,
+) =>
+  z.strictObject({
+    ...classPageBase,
+    view,
+    class_name: z.string(),
+    items: z.array(row),
+    byte_limited: z.boolean(),
+  });
+
+/** Dispatch by kind and validate each member page against its selected facet. */
+export const androidClassPageViewResultSchema = viewPageVariants(
+  classPageBase.kind,
+  classPage(androidClassMethodsViewRequestSchema, androidClassMethodRowSchema),
+  classPage(androidClassFieldsViewRequestSchema, androidClassFieldRowSchema),
+  classPage(androidClassInnerClassesViewRequestSchema, z.string()),
+  classPage(
+    androidClassMappingSymbolsViewRequestSchema,
+    androidClassMappingSymbolRowSchema,
+  ),
+);

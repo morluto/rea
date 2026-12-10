@@ -8,6 +8,8 @@ export interface AdvertisedToolDescriptor {
 export interface AdvertisedToolCatalog {
   readonly tools: readonly AdvertisedToolDescriptor[];
   readonly discoveryAvailable: boolean;
+  /** In-scope tools discover_tools can load but this connection has not loaded. */
+  readonly unloadedTools?: ReadonlySet<string>;
 }
 
 /** Pre-normalized tool search text shared by discover_tools and unknown-tool hints. */
@@ -132,6 +134,14 @@ export const suggestAdvertisedTools = (
   return rankCatalogToolMatches(searchable, words, "any", true).slice(0, limit);
 };
 
+/**
+ * Build the JSON-RPC -32602 error message for an in-scope tool that a dynamic
+ * catalog has not loaded on this connection. The caller named a real tool, so
+ * the recovery is the one call that loads it, not a search.
+ */
+export const formatUnloadedMcpToolMessage = (requested: string): string =>
+  `MCP tool ${requested} is in scope but not loaded on this connection. Call discover_tools with names: [${JSON.stringify(requested)}] to load it and read its input schema, then call it again.`;
+
 /** Build the JSON-RPC -32602 error message for an unadvertised MCP tool name. */
 export const formatUnknownMcpToolMessage = (
   requested: string,
@@ -139,19 +149,16 @@ export const formatUnknownMcpToolMessage = (
 ): string => {
   const suggestions = suggestAdvertisedTools(requested, catalog.tools);
   const suggestionClause =
-    suggestions.length === 0
-      ? undefined
-      : suggestions.length === 1
-        ? `Closest advertised tool: ${suggestions[0]!}.`
-        : `Closest advertised tools: ${suggestions.join(", ")}.`;
+    suggestions.length > 0
+      ? `Closest advertised tool${suggestions.length === 1 ? "" : "s"}: ${suggestions.join(", ")}. `
+      : "";
+  const guidance = catalog.discoveryAvailable
+    ? suggestionClause === ""
+      ? "Call discover_tools to find and load an in-scope tool, then retry"
+      : "Select an advertised tool or call discover_tools to find and load other in-scope tools, then retry"
+    : suggestionClause === ""
+      ? "Call tools/list, select an advertised tool, and retry"
+      : "Select an advertised tool or call tools/list, and retry";
 
-  if (catalog.discoveryAvailable) {
-    return suggestionClause === undefined
-      ? "The requested MCP tool is not advertised by this REA server. Call discover_tools to find and load an in-scope tool, then retry; do not repeat the unknown tool name."
-      : `The requested MCP tool is not advertised by this REA server. ${suggestionClause} Select an advertised tool or call discover_tools to find and load other in-scope tools, then retry; do not repeat the unknown tool name.`;
-  }
-
-  return suggestionClause === undefined
-    ? "The requested MCP tool is not advertised by this REA server. Call tools/list, select an advertised tool, and retry; do not repeat the unknown tool name."
-    : `The requested MCP tool is not advertised by this REA server. ${suggestionClause} Select an advertised tool or call tools/list, and retry; do not repeat the unknown tool name.`;
+  return `The requested MCP tool is not advertised by this REA server. ${suggestionClause}${guidance}; do not repeat the unknown tool name.`;
 };
