@@ -105,6 +105,7 @@ export const selectByteBoundedViewRows = <Source, Row>(
       ? undefined
       : orderedViewRowIndices(rows.length, candidateIndices);
   const count = candidates?.length ?? rows.length;
+  let total = count;
   if (matches === undefined) {
     const start = Math.min(view.offset, count);
     const end = Math.min(count, start + view.limit);
@@ -112,20 +113,16 @@ export const selectByteBoundedViewRows = <Source, Row>(
       const index = candidates?.[position] ?? position;
       if (!admit(project(rows[index]!, index))) return tooLarge();
     }
-    return ok({
-      rows: selected,
-      total: count,
-      byte_limited: byteLimited,
-    });
-  }
-  let total = 0;
-  for (let position = 0; position < count; position += 1) {
-    const index = candidates?.[position] ?? position;
-    const row = rows[index]!;
-    if (!matches(row, index)) continue;
-    if (total >= view.offset && selected.length < view.limit && !byteLimited)
-      if (!admit(project(row, index))) return tooLarge();
-    total++;
+  } else {
+    total = 0;
+    for (let position = 0; position < count; position += 1) {
+      const index = candidates?.[position] ?? position;
+      const row = rows[index]!;
+      if (!matches(row, index)) continue;
+      if (total >= view.offset && selected.length < view.limit && !byteLimited)
+        if (!admit(project(row, index))) return tooLarge();
+      total++;
+    }
   }
   return ok({ rows: selected, total, byte_limited: byteLimited });
 };
