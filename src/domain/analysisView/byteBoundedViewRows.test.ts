@@ -4,6 +4,7 @@ import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import {
   PLACEHOLDER_COVERAGE,
   selectByteBoundedViewRows,
+  selectByteBoundedViewRowsWithSingleRowFallback,
   selectViewPageWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 
@@ -220,4 +221,34 @@ it("accounts for a nested page envelope without adding top-level items", () => {
       }),
     ),
   ).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+});
+
+it("retains the oversized-final-row flag only in contracts that expose it", () => {
+  const rows = ["x".repeat(ANALYSIS_VIEW_PAGE_BYTES)];
+  const view = { offset: 0, limit: 2 };
+  const selection = { matches: undefined, project: (row: string) => row };
+  expect(
+    selectByteBoundedViewRowsWithSingleRowFallback(
+      rows,
+      view,
+      selection,
+      owner,
+    ),
+  ).toEqual({
+    rows,
+    total: 1,
+    byte_limited: true,
+  });
+  const flat = selectViewPageWithSingleRowFallback(
+    rows,
+    view,
+    selection,
+    { parent_evidence_id: owner.parentEvidenceId },
+    owner.facet,
+  );
+  expect(flat).toMatchObject({
+    items: rows,
+    coverage: { total: 1, next_offset: null },
+  });
+  expect(flat).not.toHaveProperty("byte_limited");
 });

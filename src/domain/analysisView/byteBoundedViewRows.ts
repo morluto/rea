@@ -19,11 +19,11 @@ export const PLACEHOLDER_COVERAGE = {
   status: "page",
 } as const;
 
-/** A page of rows, the number of matching rows, and whether bytes ended it early. */
+/** A page of rows, the match count, and whether bytes affected delivery. */
 export interface ByteBoundedRows<Row> {
   readonly rows: Row[];
   readonly total: number;
-  /** Rows after these fit `limit` but not the analysis-view page bytes. */
+  /** Bytes ended this page early or required an oversized singleton. */
   readonly byte_limited: boolean;
 }
 
@@ -132,6 +132,30 @@ export const selectByteBoundedViewRows = <Source, Row>(
 };
 
 /**
+ * Keep an oversized retained row deliverable without losing the byte-limit
+ * fact used by page contracts that expose it.
+ */
+export const selectByteBoundedViewRowsWithSingleRowFallback = <Source, Row>(
+  rows: readonly Source[],
+  view: { readonly offset: number; readonly limit: number },
+  selection: ByteBoundedRowSelection<Source, Row>,
+  owner: ByteBoundedPageOwner,
+): ByteBoundedRows<Row> => {
+  const page = selectByteBoundedViewRows(rows, view, selection, owner);
+  if (page.ok) return page.value;
+  return {
+    ...selectViewRows(
+      rows,
+      { ...view, limit: 1 },
+      selection.matches,
+      selection.project,
+      selection.candidateIndices,
+    ),
+    byte_limited: true,
+  };
+};
+
+/**
  * When the first row exceeds the view allowance, leave its delivery to the
  * transport. Preserve the original match total and source indices. Nested
  * pages can supply their exact empty envelope without a top-level items field.
@@ -144,7 +168,7 @@ export const selectViewPageWithSingleRowFallback = <Source, Row>(
   facet: string,
   options?: Pick<ByteBoundedPageOwner, "envelope">,
 ) => {
-  const page = selectByteBoundedViewRows(
+  const selected = selectByteBoundedViewRowsWithSingleRowFallback(
     rows,
     view,
     selection,
@@ -156,15 +180,6 @@ export const selectViewPageWithSingleRowFallback = <Source, Row>(
           envelope: options.envelope,
         },
   );
-  const selected = page.ok
-    ? page.value
-    : selectViewRows(
-        rows,
-        { ...view, limit: 1 },
-        selection.matches,
-        selection.project,
-        selection.candidateIndices,
-      );
   return selectedViewPage(view.offset, selected);
 };
 
