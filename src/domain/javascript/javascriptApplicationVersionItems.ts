@@ -15,6 +15,7 @@ import { javaScriptFileOccurrenceSchema } from "./javascriptArtifactFiles.js";
 import { applicationEndpointCorrespondence } from "./javascriptApplicationEndpointCorrespondence.js";
 import type { ApplicationVersionComparisonItem } from "./javascriptApplicationVersionComparisonSchemas.js";
 import {
+  ipcReceiver,
   uniqueStringProperty,
   type ApplicationVersionMatchingProjection,
   type ApplicationVersionNodePair,
@@ -125,6 +126,7 @@ const matchedItem = (
     ownPresenceUncertain(left) || ownPresenceUncertain(right);
   const endpointTargetUncertain =
     unresolvedEndpointTarget(left) || unresolvedEndpointTarget(right);
+  const handlerSourceUncertain = unresolvedHandlerSource(pair);
   const observedChange =
     !ownEvidenceUncertain &&
     (dimensions.includes("content") || dimensions.includes("properties"));
@@ -144,6 +146,7 @@ const matchedItem = (
             !relationships.unresolved &&
             !relationships.coverageLimited &&
             !endpointTargetUncertain &&
+            !handlerSourceUncertain &&
             !sourceAnalysisUncertain
           ? "unchanged"
           : "unknown";
@@ -178,6 +181,8 @@ const matchedItem = (
     semantic.limitations.push(
       "Source file analysis was not complete on both sides; retained file identity does not establish equality of unexamined facts.",
     );
+  if (handlerSourceUncertain)
+    semantic.limitations.push(HANDLER_SOURCE_LIMITATION);
   if (status === "unknown" && !complete)
     semantic.limitations.push(
       "Incomplete graph coverage prevents a complete node-level conclusion.",
@@ -304,6 +309,19 @@ const ENDPOINT_TARGET_LIMITATION =
 const ENDPOINT_ABSENCE_LIMITATION =
   "An unresolved endpoint of the same kind on the opposite side prevents proving this endpoint target absent.";
 
+const HANDLER_SOURCE_LIMITATION =
+  "The IPC registration matches, but the handler function's source was not recorded on both sides, so its equality remains unknown.";
+
+/** Equal registrations do not establish equal handlers in an edited file. */
+const unresolvedHandlerSource = ({
+  left,
+  right,
+  basis,
+}: ApplicationVersionNodePair): boolean =>
+  left.kind === "ipc-handler" &&
+  basis !== "exact-node-identity" &&
+  (contentIdentity(left) === null || contentIdentity(right) === null);
+
 const unresolvedEndpointTarget = (node: ApplicationNode): boolean =>
   node.kind === "endpoint" &&
   applicationEndpointCorrespondence(node).targetResolution !== "exact";
@@ -363,10 +381,10 @@ const changedDimensions = (
       pair,
       ({ label, properties, source_map_reference }) => ({
         label,
-        properties: comparisonPropertyValues(
-          properties,
-          sourceAnalysisUncertain,
-        ),
+        properties:
+          pair.left.kind === "ipc-handler" || pair.left.kind === "ipc-channel"
+            ? ipcPropertyValues(properties)
+            : comparisonPropertyValues(properties, sourceAnalysisUncertain),
         source_map_reference,
       }),
     )
@@ -381,6 +399,8 @@ const contentIdentity = (node: ApplicationNode): string | null => {
     return `content:${node.identity.sha256}`;
   if (node.kind === "javascript-module")
     return uniqueStringProperty(node, "source_sha256");
+  if (node.kind === "ipc-handler")
+    return uniqueStringProperty(node, "handler_source_sha256");
   if (
     node.kind === "source-module" &&
     node.identity.strategy === "source-map-original"
@@ -437,6 +457,20 @@ const UNCERTAIN_SOURCE_OMITTED_KEYS = new Set([
   "json_top_level_keys",
   "omitted_json_top_level_keys",
 ]);
+
+/**
+ * Source coordinates inside IPC facts are not property changes, and
+ * `contentIdentity` compares the handler source, which older graphs lack.
+ */
+const ipcPropertyValues = (
+  values: ApplicationNode["observations"][number]["properties"],
+) => ({
+  ...values,
+  handler_location: null,
+  handler_source_sha256: null,
+  invocation_location: null,
+  receiver: ipcReceiver(values)?.kind ?? null,
+});
 
 const comparisonPropertyValues = (
   values: ApplicationNode["observations"][number]["properties"],
