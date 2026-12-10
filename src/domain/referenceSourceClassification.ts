@@ -200,6 +200,15 @@ const VENDOR_DIRECTORY_NAMES = new Set([
   "external",
 ]);
 
+const TEST_DIRECTORY_NAMES = new Set([
+  "tests",
+  "test",
+  "__tests__",
+  "spec",
+  "specs",
+  "testing",
+]);
+
 const SOURCE_DIRECTORY_NAMES = new Set([
   "src",
   "source",
@@ -219,22 +228,8 @@ const SOURCE_DIRECTORY_NAMES = new Set([
   "server",
   "contracts",
   "hopper",
-  "tests",
-  "test",
-  "__tests__",
-  "spec",
-  "specs",
-  "testing",
+  ...TEST_DIRECTORY_NAMES,
   "fixtures",
-]);
-
-const TEST_DIRECTORY_NAMES = new Set([
-  "tests",
-  "test",
-  "__tests__",
-  "spec",
-  "specs",
-  "testing",
 ]);
 
 const DOCUMENTATION_DIRECTORY_NAMES = new Set([
