@@ -334,7 +334,9 @@ it("decodes binary-serialized values by their known serializer", () => {
     ["#FF112233", "System.Windows.Markup.XamlBrushSerializer"],
     [null, "System.Windows.Markup.XamlPathDataSerializer"],
   ]);
-  expect(document.coverage.status).toBe("complete");
+  // The path data stays undecoded, so the report cannot claim complete coverage of
+  // the file it just said it did not read.
+  expect(document.coverage.status).toBe("partial");
   expect(document.limitations).toEqual([
     "1 binary-serialized value(s), such as path geometry or point collections, are named by serializer and not decoded.",
   ]);

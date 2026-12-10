@@ -1016,6 +1016,10 @@ export const decodeBaml = (
   if (unresolved.size > 0) coverage.recordOmission("undeclared IDs");
   if (unbalanced > 0) coverage.recordOmission("records outside an element");
   if (frames.length > 0) coverage.recordOmission("scopes open at DocumentEnd");
+  // A serializer's binary value that the decoder does not read leaves that part of
+  // the file unattributed, exactly like the omissions recorded above.
+  if (undecodedCustomValues > 0)
+    coverage.recordOmission("undecoded serializer values");
   const root = elements[0];
   const rootClass =
     root !== undefined &&
