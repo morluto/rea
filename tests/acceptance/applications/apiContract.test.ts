@@ -293,7 +293,7 @@ cliTest(
 );
 
 cliTest(
-  "lists operations from same-document Path Items through CLI and MCP",
+  "links operations and parameter references from same-document Path Items through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-path-item-reference-");
     const path = join(root, "contract.json");
@@ -303,13 +303,24 @@ cliTest(
         openapi: "3.1.0",
         info: { title: "Fixture", version: "1" },
         paths: {
-          "/direct": { get: { operationId: "direct" } },
+          "/direct": {
+            get: {
+              operationId: "direct",
+              parameters: [{ $ref: "#/components/parameters/Cursor" }],
+            },
+          },
           "/shared": { $ref: "#/components/pathItems/Shared" },
         },
         components: {
+          parameters: {
+            Cursor: { name: "cursor", in: "query", schema: { type: "string" } },
+          },
           pathItems: {
             Shared: {
-              get: { operationId: "readShared" },
+              get: {
+                operationId: "readShared",
+                parameters: [{ $ref: "#/components/parameters/Cursor" }],
+              },
               post: { operationId: "createShared" },
             },
           },
@@ -340,6 +351,7 @@ cliTest(
     expect(report.summary).toMatchObject({
       declared: 3,
       unresolved_path_items: 0,
+      parameter_references: 2,
     });
     const referencePage = await inspectRetainedView(call, retained(parent), {
       kind: "api-contract",
@@ -369,6 +381,29 @@ cliTest(
     expect(parseEvidence(cliResult.json)).toEqual({
       ...parent,
       caller_input_path: path,
+    });
+    await rm(path);
+    const sharedRead = report.operations.find(
+      (operation) => operation.declared_id === "readShared",
+    )!;
+    const parameters = await inspectRetainedView(call, retained(parent), {
+      kind: "api-contract",
+      collection: "parameter-references",
+      operation_ids: [sharedRead.operation_id],
+      states: ["resolved"],
+    });
+    expect(parameters).toMatchObject({
+      items: [
+        {
+          operation_id: sharedRead.operation_id,
+          path: "/shared",
+          source_pointer: "/components/pathItems/Shared/get/parameters/0/$ref",
+          target_pointer: "/components/parameters/Cursor",
+          name: "cursor",
+          in: "query",
+        },
+      ],
+      coverage: { total: 1, exhausted: true },
     });
   },
 );
@@ -402,6 +437,7 @@ cliTest(
     value.paths["/remote"] = { $ref: reference };
     value.paths["/pet"].$ref = "#/paths/~1pet";
     value.paths["/broken"] = { get: null };
+    value.paths["/pet/{petId}"].get.parameters.push({ $ref: reference });
     value.servers = [{ url: reference }];
     const bytes = JSON.stringify(value);
     await writeFile(path, bytes);
@@ -420,8 +456,17 @@ cliTest(
       declared: 17,
       unknown: 3,
       unresolved_path_items: 2,
+      parameter_references: 1,
       diagnostics: 1,
     });
+    expect(report.parameter_references).toMatchObject([
+      {
+        reference,
+        source_pointer: "/paths/~1pet~1{petId}/get/parameters/1/$ref",
+        state: "unresolved",
+        reason: "non-fragment-reference",
+      },
+    ]);
     const source = retained(parent);
     const refs = await inspectRetainedView(call, source, {
       kind: "api-contract",

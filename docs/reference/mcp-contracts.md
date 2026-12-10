@@ -874,7 +874,9 @@ after target content was read.
 
 `inspect_api_contract` reads local OpenAPI 3.0/3.1/3.2 JSON (default) or
 GraphQL SDL (`format: "graphql-sdl"`) without an active target or network requests.
-OpenAPI inventories inline path operations and unresolved Path Items. GraphQL
+OpenAPI inventories path operations, Path Item references and operation parameter
+references. Its `parameter-references` view selects references by operation ID
+and resolution state. GraphQL
 inventories type/field declarations; optional `operations_path` adds operation
 owners, aliases, SDL field bindings and explicit fragment-spread edges without
 expanding fragments. Unresolved bindings and unavailable models stay explicit.

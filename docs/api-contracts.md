@@ -11,7 +11,8 @@ The default profile reads one local OpenAPI
 authorized runtime behavior. YAML, AsyncAPI, callbacks/webhooks, schema graphs,
 contract diffs and traffic correlation are outside this version.
 
-The OpenAPI importer follows same-document Path Item JSON Pointers. Sibling documents,
+The OpenAPI importer follows same-document JSON Pointers for Path Items and
+references in an operation's `parameters` array. Sibling documents,
 remote references and declared servers are never opened, and examples are never evaluated. OpenAPI 3.2 `query` and
 `additionalOperations` follow the [Path Item contract](https://spec.openapis.org/oas/v3.2.1.html#path-item-object),
 including case-sensitive additional HTTP method spelling.
@@ -36,10 +37,14 @@ returns selected facts immediately, taking precedence over `detail`:
 `operations` supports exact `operation_ids`, `operation_keys`, `methods`,
 `paths`, `declared_ids` and `states` filters. Filters combine by intersection;
 empty arrays select nothing. `fields` chooses columns; identity, source pointer,
-state and unknown reason remain. The other collections are
-`path-item-references` (optional `reference_ids` and `states`; select
-`["unresolved","malformed"]` to skip resolved references) and `diagnostics`
-(optional `codes`), also with fields and offset/limit. The default page contains 64 rows.
+state and unknown reason remain. The other collections also support `fields`,
+`offset` and `limit`. The default page contains 64 rows.
+
+- `path-item-references` accepts `reference_ids` and `states`.
+- `parameter-references` accepts `operation_ids` and `states`. Copy the
+  `operation_id` from an operations row to select references for that operation.
+  Use `"states": ["unresolved", "malformed"]` to find references that need a closer look.
+- `diagnostics` accepts `codes`.
 
 Query a retained result with `inspect_analysis_view`, using the same view and
 `source: {"kind":"retained-evidence","evidence_id":"..."}`. Copy the complete
@@ -79,6 +84,20 @@ Missing and malformed paths are explicit, including the required OpenAPI 3.0
 `paths` field. Source coverage describes this operation inventory and records
 that full schema validation was skipped. Page exhaustion describes selected rows
 only.
+
+Each operation parameter reference identifies its owning `operation_id` and
+the exact `source_pointer` of its `$ref`. A resolved row gives the final
+Parameter Object's `target_pointer`, its declared `name` and its location
+(`in`). An unresolved or malformed row retains its reason, including when a
+page requests only selected fields. The collection covers references in the
+operation's own array. Inline Parameter Objects, Path Item parameter inheritance,
+request bodies, responses and schema references are outside its scope.
+A parameter reference that names a document (even its own OpenAPI 3.2
+`$self` URI) reports `non-fragment-reference`. Only a bare `#/…`
+pointer is followed.
+Older Evidence without this collection still supports its original views.
+To obtain parameter references for such a record, inspect the original document
+again.
 
 Structured transport userinfo credentials are excluded from reference URIs;
 `credential_redacted` reports that change, and an ambiguous credential span leaves
