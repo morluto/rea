@@ -340,6 +340,16 @@ displayed signatures. It reuses one bounded prototype inventory for the exact
 class/method selection in the current APK session; replacing the session or
 selection invalidates that retained result.
 
+`inspect_android_class` reports `superclass` (`null` when the class declares no
+superclass, such as `java.lang.Object`) and `interfaces` (directly implemented
+interfaces in DEX order, `[]` when none) from raw class-definition declarations
+without generating source, so generic type arguments stay erased to raw binary
+names and conflicting `@Signature` annotations do not alter the declared
+hierarchy. Synthetic placeholders without class-definition metadata fail
+explicitly instead of reporting absent hierarchy. Retained Evidence from before
+these fields existed omits `superclass` and `interfaces`, which means the
+hierarchy metadata is unknown rather than absent.
+
 Each method in `inspect_android_class` and `inspect_android_method` reports `access_flags`: the subset of `abstract`, `bridge`, `native`, `static` and `synthetic` declared for that method, so native JNI entry points and compiler-generated methods are identifiable without decompiling each one. An empty list means none of those five flags is declared; visibility and other modifiers are not reported. Retained Evidence from before this field existed omits `access_flags`, which means the flags are unknown rather than empty.
 
 `inspect_android_class` also reports `dex_static_value` for each `static final`
@@ -394,9 +404,10 @@ Class and method inspection follow the same budget. With `detail` omitted,
 REA returns the result inline when it fits and can return a summary for
 larger results. A method summary is
 the selected body with its normalized facts and mapping annotations. A class
-summary counts methods, constructors, overloaded method names, fields, encoded
-static values and inner classes, lists overloaded method names with their
-overload counts, and keeps the mapping's identity and record counts.
+summary reports `superclass` and `interfaces`, counts methods, constructors,
+overloaded method names, fields, encoded static values and inner classes, lists
+overloaded method names with their overload counts, and keeps the mapping's
+identity and record counts.
 Page members with
 `view: {kind: "android-class", facet: ...}`, in the call with `detail: "summary"`
 or later through `inspect_analysis_view`:

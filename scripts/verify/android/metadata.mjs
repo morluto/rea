@@ -125,6 +125,10 @@ export const verifyAndroidMetadata = async ({
     );
     assert.match(
       result.stdout,
+      /CLASS_HIERARCHY_REGRESSION_PASS superclass=true interfaces=true null_super=true generic_erased=true raw_dex=true placeholder_refused=true malformed_refused=true no_codegen=true/u,
+    );
+    assert.match(
+      result.stdout,
       /DIRECT_INVOKE_REGRESSION_PASS nodes=1 offsets=0,3 cross_dex=true/u,
     );
     assert.match(

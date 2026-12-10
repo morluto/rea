@@ -4,9 +4,15 @@ import { z } from "zod";
 import { androidResultSchemas } from "../android/androidAnalysis.js";
 import { androidClassViewRequestSchema } from "../android/androidClassQuery.js";
 import { boundedList } from "../boundedList.js";
+import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import { nameFilter } from "./namePrefixFilter.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
+  analysisViewPageTooLarge,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
@@ -38,6 +44,8 @@ const count = z.int().nonnegative();
 export const androidClassSummarySchema = z.strictObject({
   engine: shape.engine,
   class_name: shape.class_name,
+  superclass: shape.superclass,
+  interfaces: shape.interfaces,
   counts: z.strictObject({
     methods: count,
     constructors: count,
@@ -94,6 +102,8 @@ const summarize = (
   return {
     engine: value.engine,
     class_name: value.class_name,
+    ...(value.superclass === undefined ? {} : { superclass: value.superclass }),
+    ...(value.interfaces === undefined ? {} : { interfaces: value.interfaces }),
     counts: {
       methods: value.methods.length,
       constructors,
@@ -214,8 +224,17 @@ export const projectAndroidClassView = (
       "Static class and method analysis does not establish runtime behavior or APK authenticity.",
     ],
   };
-  if (admitted.kind === "summary")
-    return completeSummaryView(shared, admitted, summarize(value));
+  if (admitted.kind === "summary") {
+    const summary = completeSummaryView(shared, admitted, summarize(value));
+    return summary.ok &&
+      viewPageBytesWithDigest(summary.value as JsonValue) > PAGE_BYTES
+      ? analysisViewPageTooLarge(
+          parent.evidenceId,
+          "The complete Android class summary exceeds the analysis-view byte budget. Read complete parent Evidence.",
+          { narrowing: "Select complete detail." },
+        )
+      : summary;
+  }
   const view = admitted;
   const context = {
     ...shared,
