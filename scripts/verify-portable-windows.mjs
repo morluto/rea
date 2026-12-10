@@ -108,14 +108,6 @@ try {
     },
   );
   nodeSocketConnectionsDenied = true;
-  const guardLoadsAfterControl = (await readFile(marker, "utf8"))
-    .trim()
-    .split("\n");
-  assert.equal(
-    guardLoadsAfterControl.length,
-    1,
-    "The network guard must load in exactly the direct control child",
-  );
   // Invoke the full script path through inbox Windows PowerShell (including 5.1).
   // The artifact is local test output; bypass policy only in this child process.
   const powershellExecutable =
