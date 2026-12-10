@@ -1,3 +1,4 @@
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectView as project } from "../../../tests/fixtures/projectAnalysisView.js";
 import { UNKNOWN_EVIDENCE_SUBJECT } from "../../../tests/fixtures/evidenceSubject.js";
 import { expect, it } from "vitest";
@@ -355,4 +356,38 @@ it("returns an empty exhausted page without accepting malformed empty alias meta
   if (refused.ok)
     throw new Error("Expected malformed parent metadata to be rejected");
   expect(projectAnalysisError(refused.error).code).toBe("invalid_request");
+});
+
+it("continues large procedure inventories with stable source indices", () => {
+  const input = Array.from({ length: 6500 }, (_, index) => ({
+    address: `0x${(0x1000 + index * 4).toString(16)}`,
+    value: `app::${"namespace::".repeat(14)}method_${index}`,
+  }));
+  const source = parent(freezeJsonSnapshot(input));
+  const read = (offset: number) => {
+    const view = project(source, {
+      kind: "native-inventory",
+      offset,
+      limit: input.length,
+      fields: ["value"],
+    });
+    if (view.kind !== "native-inventory")
+      throw new Error("Expected inventory page");
+    expect(Buffer.byteLength(JSON.stringify(view))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    return view;
+  };
+  const first = read(0);
+  const next = first.coverage.next_offset;
+  expect(next).toBe(first.rows.length);
+  if (next === null) throw new Error("Expected a continuation offset");
+  const last = read(next);
+  expect([...first.rows, ...last.rows]).toEqual(
+    input.map((record, source_index) => ({ record, source_index })),
+  );
+  expect(last.coverage).toMatchObject({
+    total: input.length,
+    next_offset: null,
+  });
 });
