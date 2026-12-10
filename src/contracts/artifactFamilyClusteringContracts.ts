@@ -49,7 +49,3 @@ export const artifactFamilyClusteringInputSchema = z.strictObject({
       "Maximum family rows returned; the member index is never paged away.",
     ),
 });
-
-export type ArtifactFamilyClusteringInput = z.output<
-  typeof artifactFamilyClusteringInputSchema
->;
