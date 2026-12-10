@@ -721,3 +721,34 @@ it("continues large transaction pages without splitting transaction evidence", a
     next_offset: null,
   });
 });
+
+it("delivers an oversized DOM step on its own and continues after it", async () => {
+  const base = scenarioCaptureFixture([]);
+  const [initial, next] = base.steps;
+  if (initial === undefined || next === undefined)
+    throw new Error("Fixture lacks steps");
+  const dom = tree("x".repeat(ANALYSIS_VIEW_PAGE_BYTES));
+  const capture = {
+    ...base,
+    steps: [{ ...initial, artifacts: { ...initial.artifacts, dom } }, next],
+  };
+  const read = (offset: number) =>
+    view(capture, {
+      kind: "browser-scenario",
+      collection: "steps",
+      artifacts: ["dom"],
+      limit: 2,
+      offset,
+    });
+  expect(await read(0)).toMatchObject({
+    items: {
+      collection: "steps",
+      rows: [{ step_index: 0, artifacts: { dom } }],
+    },
+    coverage: { examined: 1, total: 2, next_offset: 1 },
+  });
+  expect(await read(1)).toMatchObject({
+    items: { collection: "steps", rows: [{ step_index: 1 }] },
+    coverage: { examined: 1, total: 2, next_offset: null },
+  });
+});

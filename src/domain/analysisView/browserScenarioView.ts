@@ -14,6 +14,7 @@ import {
 import type { BrowserScenarioStep as Step } from "../browserScenarioCaptureValues.js";
 import { incrementCount } from "../valueCounts.js";
 import { sortedCountEntries } from "./analysisViewCounts.js";
+import { selectViewRows } from "./selectViewRows.js";
 import { ok, type Result } from "../result.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
@@ -193,8 +194,9 @@ const selectedPage = <Collection extends string, Input, Row>(
       } as JsonValue,
     },
   );
-  if (!page.ok) return page;
-  const { rows, total } = page.value;
+  const { rows, total } = page.ok
+    ? page.value
+    : selectViewRows(source, { ...view, limit: 1 }, matches, project);
   return ok({
     items: { collection: view.collection, rows },
     coverage: pageViewCoverage(view.offset, rows.length, total),
