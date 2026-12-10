@@ -6,10 +6,10 @@
 
 #include <cmath>
 #include <cstddef>
-#include <cwchar>
 #include <iomanip>
 #include <limits>
 #include <sstream>
+#include <utility>
 
 namespace rea {
 
@@ -118,20 +118,31 @@ std::string formatHexAddress(uintptr_t address) {
   return out.str();
 }
 
-std::optional<std::wstring> mappedModulePath(HANDLE process, HMODULE module) {
-  const auto mapped = queryMappedImageNtPath(process, module);
-  if (!mapped.value.has_value()) return std::nullopt;
-  // Resolve the section's device coordinate without opening or redirecting the file.
+using ModuleDriveMap = std::vector<std::pair<std::wstring, std::wstring>>;
+
+ModuleDriveMap queryModuleDriveMap() {
+  ModuleDriveMap drives;
   std::wstring device(32768, L'\0');
   for (wchar_t letter = L'A'; letter <= L'Z'; ++letter) {
     const wchar_t drive[] = {letter, L':', L'\0'};
     if (QueryDosDeviceW(drive, device.data(),
                         static_cast<DWORD>(device.size())) == 0) continue;
-    const size_t length = std::wcslen(device.c_str());
+    drives.emplace_back(drive, device.c_str());
+  }
+  return drives;
+}
+
+std::optional<std::wstring> mappedModulePath(HANDLE process, HMODULE module,
+                                           const ModuleDriveMap& drives) {
+  const auto mapped = queryMappedImageNtPath(process, module);
+  if (!mapped.value.has_value()) return std::nullopt;
+  // Resolve the section's device coordinate without opening or redirecting the file.
+  for (const auto& [drive, device] : drives) {
+    const size_t length = device.size();
     if (mapped.value->size() > length && (*mapped.value)[length] == L'\\' &&
         CompareStringOrdinal(mapped.value->data(), static_cast<int>(length),
                              device.data(), static_cast<int>(length), TRUE) == CSTR_EQUAL) {
-      return std::wstring(drive) + mapped.value->substr(length);
+      return drive + mapped.value->substr(length);
     }
   }
   return std::nullopt;
@@ -445,11 +456,12 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
       uint32_t missingInfoModules = 0;
       BOOL wow64 = FALSE;
       const bool loaderPathReliable = IsWow64Process(process.get(), &wow64) && !wow64;
+      const auto drives = queryModuleDriveMap();
       std::wstring pathBuf(4096, L'\0');
       snap.modules.reserve(retainedCount);
       for (size_t i = 0; i < retainedCount; ++i) {
         HMODULE mod = handles[i];
-        const auto mappedPath = mappedModulePath(process.get(), mod);
+        const auto mappedPath = mappedModulePath(process.get(), mod, drives);
         DWORD pathLen = 0;
         // Loader paths are usable for native targets, but WOW64 may record System32
         // for a SysWOW64 image. Do not turn an unavailable mapped path into a guess.
