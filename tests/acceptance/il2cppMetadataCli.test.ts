@@ -2,6 +2,8 @@ import { evidenceResult } from "../support/mcp/toolResult.js";
 import { parseMetadata } from "../fixtures/il2cpp/report.js";
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { desktopSummarySchema } from "../../src/domain/analysisView/desktopApplicationView.js";
+import { analysisRefusalRemediation } from "../../src/domain/analysisRefusal.js";
+import { nativeStructureLimit } from "../../src/domain/native/nativeStructureBudget.js";
 import { createHash } from "node:crypto";
 import {
   mkdir,
@@ -40,6 +42,7 @@ import {
   createIl2cppDyldBindFixture,
   createIl2cppRegistrationTailFixture,
   createUniversalFixture,
+  createSplitPointerPeFixture,
   FIXTURE_BINARY_BASE,
   FIXTURE_METHOD_ADDRESSES,
   FIXTURE_RETURN_TYPE_NAME,
@@ -53,6 +56,65 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 const sharedMcp = lazyLocalToolsMcp();
+
+it("PE structure budget refuses linked metadata through MCP and recovers at the header size", async () => {
+  const root = await createTestTempDirectory("rea-il2cpp-pe-structure-");
+  const path = join(root, "global-metadata.dat");
+  const binaryPath = join(root, "GameAssembly.dll");
+  const binary = createSplitPointerPeFixture();
+  await writeFile(path, createLinkedIl2cppMetadataFixture().bytes);
+  await writeFile(binaryPath, binary);
+  const { client, call } = await sharedMcp();
+  const parameters = { path, binary_path: binaryPath, detail: "complete" };
+  const original = parseMetadata(
+    (await call("inspect_il2cpp_metadata", parameters)).structuredContent,
+  );
+  expect(original.binary?.artifact).toMatchObject({
+    path: binaryPath,
+    bytes: binary.length,
+    sha256: createHash("sha256").update(binary).digest("hex"),
+  });
+  expect(original.method_addresses[0]).toMatchObject({
+    state: "code",
+    address: "0x100000200",
+    rva: "0x200",
+  });
+  const { error } = parseMcpToolError(
+    await call("inspect_il2cpp_metadata", {
+      ...parameters,
+      max_structure_bytes: 64,
+    }),
+  );
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      limit: { parameter: "max_structure_bytes", effective_value: 64 },
+      refusal: {
+        kind: "adjustable_budget",
+        operation: "inspect_il2cpp_metadata",
+        control: "max_structure_bytes",
+      },
+    },
+  });
+  expect(error.remediation.action).toBe(
+    analysisRefusalRemediation({
+      kind: "adjustable_budget",
+      operation: "inspect_il2cpp_metadata",
+      budget: nativeStructureLimit(64),
+    }),
+  );
+  const recovered = parseMetadata(
+    (
+      await call("inspect_il2cpp_metadata", {
+        ...parameters,
+        max_structure_bytes: 240,
+      })
+    ).structuredContent,
+  );
+  expect(recovered.binary?.artifact).toEqual(original.binary?.artifact);
+  expect(recovered.method_addresses).toEqual(original.method_addresses);
+  await client.ping();
+});
 
 const inspectMetadataWithBinaryArguments = (
   path: string,
