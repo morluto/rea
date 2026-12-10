@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
+import { sameOrderedStrings, uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { canonicalJsonDigestSteps } from "../canonicalJsonDigestSteps.js";
 import {
@@ -768,13 +768,7 @@ function* checkCoverageSteps(
       message: "Omitted unknown occurrences require truncated partial coverage",
     });
   const families = graph.coverage.families.map(({ family }) => family);
-  if (
-    canonicalJson(families, "JavaScript semantic graph") !==
-    canonicalJson(
-      JAVASCRIPT_SEMANTIC_RELATION_FAMILIES,
-      "JavaScript semantic graph",
-    )
-  )
+  if (!sameOrderedStrings(families, JAVASCRIPT_SEMANTIC_RELATION_FAMILIES))
     context.addIssue({
       code: "custom",
       path: ["coverage", "families"],
