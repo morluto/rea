@@ -349,6 +349,32 @@ it("keeps an undeclared ID visible and marks coverage partial", () => {
   expect(document.limitations[0]).toMatch(/type 7/u);
 });
 
+it.each([1, 16])(
+  "marks coverage partial when %i trailing byte(s) follow DocumentEnd",
+  (trailingLength) => {
+    const cleanBytes = bamlDocument(
+      baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
+      baml.text("Hello"),
+      baml.elementEnd(),
+    );
+    const clean = decode(cleanBytes);
+    expect(clean.coverage.status).toBe("complete");
+    expect(clean.limitations).toEqual([]);
+
+    const withTrailing = decode(
+      Buffer.concat([cleanBytes, Buffer.alloc(trailingLength, 0xaa)]),
+    );
+    expect(withTrailing.elements).toEqual(clean.elements);
+    expect(withTrailing.coverage).toEqual({
+      ...clean.coverage,
+      status: "partial",
+    });
+    expect(withTrailing.limitations).toEqual([
+      `${String(trailingLength)} byte(s) follow DocumentEnd and were not read.`,
+    ]);
+  },
+);
+
 it("refuses input that is not a complete BAML 0.96 stream", () => {
   expect(failure(Buffer.from("not baml at all, really not"))).toMatchObject({
     kind: "malformed",
