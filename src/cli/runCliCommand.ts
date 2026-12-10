@@ -135,9 +135,12 @@ export const runCliCommand = async (
   const stdoutIsTerminal = output.isTerminal;
   const structuredOutput = structuredOutputRequested(controls);
   const human = stdoutIsTerminal && !structuredOutput;
-  const update = human
-    ? availableUpdate(cli.name, PRODUCT_IDENTITY.packageVersion, environment)
-    : undefined;
+  // Terminal notices may accompany an implicit full envelope.
+  const update =
+    stdoutIsTerminal &&
+    !structuredOutputRequested({ ...controls, fullOutput: false })
+      ? availableUpdate(cli.name, PRODUCT_IDENTITY.packageVersion, environment)
+      : undefined;
   const cta =
     update === undefined
       ? undefined
