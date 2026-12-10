@@ -43,11 +43,13 @@ for (const route of routes) {
   assert.equal(basename(edit), basename(route) + ".md");
 }
 const htmlPages = [];
+const publishedFiles = new Set();
 const directories = [output];
 while (directories.length > 0) {
   const directory = directories.pop();
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = resolve(directory, entry.name);
+    if (entry.isFile()) publishedFiles.add(path);
     if (entry.isDirectory()) directories.push(path);
     else if (entry.isFile() && entry.name.endsWith(".html"))
       htmlPages.push(path);
@@ -101,7 +103,11 @@ for (const page of htmlPages) {
     checked.add(key);
     let target = decodeURIComponent(url.pathname.slice("/rea/".length));
     if (!target || target.endsWith("/")) target += "index.html";
-    else if (!basename(target).includes(".")) target += ".html";
+    else if (
+      !publishedFiles.has(resolve(output, target)) &&
+      htmlByPath.has(resolve(output, target + ".html"))
+    )
+      target += ".html";
     const physical = resolve(output, target);
     assert.ok(
       physical.startsWith(output + sep),
