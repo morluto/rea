@@ -145,7 +145,7 @@ const formatJson = (value: unknown): string => {
     const trimmed = value.trim();
     if (trimmed.startsWith("{") || trimmed.startsWith("["))
       try {
-        JSON.parse(trimmed);
+        JSON.parse(value);
         return applyEdits(
           trimmed,
           formatJsonText(trimmed, undefined, {

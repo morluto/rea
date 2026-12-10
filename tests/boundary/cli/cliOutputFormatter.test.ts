@@ -62,6 +62,12 @@ it.each<[string, unknown, "toon" | "json" | "yaml" | "jsonl" | "md", string]>([
     "json",
     "[\n  1e400\n]",
   ],
+  [
+    "JSON-like text with non-JSON whitespace",
+    "\u00a0[1]\u00a0",
+    "json",
+    '"\u00a0[1]\u00a0"',
+  ],
   ["malformed JSON text as JSON", "{not json", "json", '"{not json"'],
   ["plain text as JSON", "plain", "json", '"plain"'],
   [
