@@ -34,10 +34,6 @@ import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 const DIAGNOSTIC_PREVIEW_FILES = 2;
 const DIAGNOSTIC_PREVIEW_UNITS = 256;
 
-const hasProbeIssues = (file: {
-  readonly issues: readonly string[];
-}): boolean => file.issues.length > 0;
-
 const page = {
   kind: z.literal("desktop-application"),
   offset: z.number().int().nonnegative().default(0),
@@ -197,12 +193,11 @@ export const projectDesktopApplicationView = (
     // traverse every issue string just to form this bounded diagnostic summary.
     for (const file of report.files) {
       byId.set(file.file_id, file.path);
-      if (!hasProbeIssues(file)) continue;
+      const firstIssue = file.issues[0];
+      if (firstIssue === undefined) continue;
       probeIssues.file_count++;
       probeIssues.issue_count += file.issues.length;
       if (probeIssues.preview.length === DIAGNOSTIC_PREVIEW_FILES) continue;
-      const firstIssue = file.issues[0];
-      if (firstIssue === undefined) continue;
       const text = createSummaryTextBound(DIAGNOSTIC_PREVIEW_UNITS);
       probeIssues.preview.push({
         file_id: file.file_id,
@@ -279,7 +274,7 @@ export const projectDesktopApplicationView = (
             ? selected.has(row.file_id)
             : "omission_id" in row && selected.has(row.omission_id))) &&
         (withIssues === undefined ||
-          ("issues" in row && hasProbeIssues(row) === withIssues));
+          ("issues" in row && row.issues.length > 0 === withIssues));
   } else if (view.collection === "candidates" && view.families !== undefined) {
     const selected = new Set(view.families);
     matches = (row) => "family" in row && selected.has(row.family);
