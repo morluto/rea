@@ -254,11 +254,7 @@ const ruledValue = (
     case "made-object":
       return generate(rule);
     case "echo":
-      return ok(
-        Object.hasOwn(body, rule.field)
-          ? echoed(rule, body[rule.field]!)
-          : undefined,
-      );
+      return ok(statedValue(rule, body));
     case "copy": {
       const value = valueAt(body, rule.from);
       return value === undefined
