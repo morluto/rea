@@ -1,8 +1,6 @@
-import {
-  byteBoundedItemsPageOwner,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { ok } from "../result.js";
 import { z } from "zod";
 import { espNvsReportSchema } from "../firmware/espNvs.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -115,27 +113,22 @@ export const projectEspNvsView = (
       "namespace filters only the entries collection.",
     );
 
-  const details = { nvs: context };
-  const owner = byteBoundedItemsPageOwner(
-    parent.evidenceId,
-    `ESP NVS ${view.collection}`,
-    { ...shared, kind: view.kind, view, ...details },
-  );
+  const envelope = { ...shared, kind: view.kind, view, nvs: context };
   const page = <Row, Item>(
     rows: readonly Row[],
     project: (row: Row, sourceIndex: number) => Item,
     matches?: (row: Row) => boolean,
-  ) => {
-    const selected = selectByteBoundedViewRows(
-      rows,
-      view,
-      { matches, project },
-      owner,
-    );
-    return selected.ok
-      ? selectedReportView(shared, view, details, selected.value)
-      : selected;
-  };
+  ) =>
+    ok({
+      ...envelope,
+      ...selectViewPageWithSingleRowFallback(
+        rows,
+        view,
+        { matches, project },
+        envelope,
+        `ESP NVS ${view.collection}`,
+      ),
+    });
   switch (view.collection) {
     case "entries":
       return page(
