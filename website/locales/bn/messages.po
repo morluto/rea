@@ -3636,7 +3636,7 @@ msgstr ""
 #: website/public/contributors/index.html:261
 msgctxt "page:contributors/index.html"
 msgid "GitHub username"
-msgstr "GitHub username"
+msgstr "GitHub ইউজারনেম"
 
 #: website/public/contributors/index.html:2538
 msgctxt "page:contributors/index.html"
@@ -7621,7 +7621,7 @@ msgstr "Response"
 #: website/public/guides/browser/index.html:445
 msgctxt "page:guides/browser/index.html"
 msgid "Request initiator"
-msgstr "Request initiator"
+msgstr "রিকোয়েস্টের উৎস"
 
 #. {ph0}: <code>export.js</code>
 #: website/public/guides/browser/index.html:446
@@ -13123,7 +13123,7 @@ msgstr "এই পেজে"
 #: website/public/showcase/aegis/index.html:295
 msgctxt "page:showcase/aegis/index.html"
 msgid "Aegis APK case study"
-msgstr "Aegis APK case study"
+msgstr "Aegis APK কেস স্টাডি"
 
 #: website/public/showcase/aegis/index.html:308
 msgctxt "page:showcase/aegis/index.html"
@@ -15676,7 +15676,7 @@ msgstr "এই পেজে"
 #: website/public/showcase/notion/index.html:299
 msgctxt "page:showcase/notion/index.html"
 msgid "Notion Electron case study"
-msgstr "Notion Electron case study"
+msgstr "Notion Electron কেস স্টাডি"
 
 #: website/public/showcase/notion/index.html:313
 msgctxt "page:showcase/notion/index.html"
@@ -16867,17 +16867,17 @@ msgstr ""
 #: website/public/assets/figures/dx-ball-sound-pan-investigation.svg:39
 msgctxt "figure:dx-ball-sound-pan-investigation.svg"
 msgid "Stack"
-msgstr "Stack"
+msgstr "স্ট্যাক"
 
 #: website/public/assets/figures/dx-ball-sound-pan-investigation.svg:40
 msgctxt "figure:dx-ball-sound-pan-investigation.svg"
 msgid "input x"
-msgstr "input x"
+msgstr "ইনপুট x"
 
 #: website/public/assets/figures/dx-ball-sound-pan-investigation.svg:44
 msgctxt "figure:dx-ball-sound-pan-investigation.svg"
 msgid "Integer"
-msgstr "Integer"
+msgstr "পূর্ণসংখ্যা"
 
 #: website/public/assets/figures/dx-ball-sound-pan-investigation.svg:45
 msgctxt "figure:dx-ball-sound-pan-investigation.svg"
@@ -16897,7 +16897,7 @@ msgstr "রক্ষণাবেক্ষণকৃত C"
 #: website/public/assets/figures/dx-ball-sound-pan-investigation.svg:48
 msgctxt "figure:dx-ball-sound-pan-investigation.svg"
 msgid "Brick-hit caller"
-msgstr "Brick-hit caller"
+msgstr "ইটে-আঘাতের কলার"
 
 #: website/public/assets/figures/dx-ball-sound-pan-investigation.svg:49
 msgctxt "figure:dx-ball-sound-pan-investigation.svg"
@@ -16923,7 +16923,7 @@ msgstr "3,205টি case"
 #: website/public/assets/figures/dx-ball-sound-pan-investigation.svg:53
 msgctxt "figure:dx-ball-sound-pan-investigation.svg"
 msgid "VC4.0 build"
-msgstr "VC4.0 build"
+msgstr "VC4.0 বিল্ড"
 
 #: website/public/assets/figures/dx-ball-sound-pan-investigation.svg:55
 msgctxt "figure:dx-ball-sound-pan-investigation.svg"
