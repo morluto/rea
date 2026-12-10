@@ -11,11 +11,12 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { matchingViewFields, pickFields } from "./selectViewRows.js";
 import {
-  matchingViewFields,
-  pickFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+  itemsPageOwner,
+  measureByteBoundedRows,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 
 const mapping = sourceToBundleComparisonResultSchema.shape.items.element;
 const candidate = mapping.shape.candidates.element;
@@ -147,60 +148,75 @@ export const projectSourceToBundleView = (
           "mapped_node_count",
         ]
       : ["current_node_kind", "score", "confidence"]);
-  let items: z.output<typeof sourceToBundleViewItemsSchema>, total: number;
+  const owner = itemsPageOwner(
+    shared.parent_evidence_id,
+    `source-to-bundle ${view.collection}`,
+    { ...shared, kind: view.kind, view, ...context },
+  );
   if (view.collection === "mappings") {
-    const page = selectViewRows(
+    const page = selectByteBoundedViewRows(
       report.items,
       view,
-      matches,
-      (row, source_index) => ({
-        ...pickFields(
-          {
-            ...row,
-            source_index,
-            candidate_count: row.candidates.length,
-            mapped_node_count: row.current_node_ids.length,
-          },
-          fields,
-        ),
+      {
+        matches,
+        project: (row, source_index) => ({
+          ...pickFields(
+            {
+              ...row,
+              source_index,
+              candidate_count: row.candidates.length,
+              mapped_node_count: row.current_node_ids.length,
+            },
+            fields,
+          ),
+          mapping_id: row.mapping_id,
+          source_path: row.source_path,
+          source_index,
+        }),
+      },
+      owner,
+    );
+    if (!page.ok) return page;
+    return selectedReportView(shared, view, context, page.value);
+  }
+  const page =
+    measureByteBoundedRows<
+      Extract<
+        z.output<typeof sourceToBundleViewItemsSchema>[number],
+        { candidate_index: number }
+      >
+    >(owner);
+  if (!page.ok) return page;
+  const { rows, admit, isByteLimited, tooLarge } = page.value;
+  let total = 0;
+  for (const [source_index, row] of report.items.entries()) {
+    if (matches !== undefined && !matches(row)) continue;
+    const start = Math.max(0, view.offset - total);
+    const end = Math.min(
+      row.candidates.length,
+      start + view.limit - rows.length,
+    );
+    total += row.candidates.length;
+    if (start >= end || isByteLimited()) continue;
+    const mapped = new Set(row.current_node_ids);
+    for (
+      let candidate_index = start;
+      candidate_index < end;
+      candidate_index++
+    ) {
+      const candidate = row.candidates[candidate_index]!;
+      const item = {
+        ...pickFields(candidate, fields),
         mapping_id: row.mapping_id,
         source_path: row.source_path,
         source_index,
-      }),
-    );
-    items = page.rows;
-    total = page.total;
-  } else {
-    items = [];
-    total = 0;
-    for (const [source_index, row] of report.items.entries()) {
-      if (matches !== undefined && !matches(row)) continue;
-      const start = Math.max(0, view.offset - total);
-      const end = Math.min(
-        row.candidates.length,
-        start + view.limit - items.length,
-      );
-      if (start < end) {
-        const mapped = new Set(row.current_node_ids);
-        for (
-          let candidate_index = start;
-          candidate_index < end;
-          candidate_index++
-        ) {
-          const candidate = row.candidates[candidate_index]!;
-          items.push({
-            ...pickFields(candidate, fields),
-            mapping_id: row.mapping_id,
-            source_path: row.source_path,
-            source_index,
-            candidate_index,
-            current_node_id: candidate.current_node_id,
-            mapped: mapped.has(candidate.current_node_id),
-          });
-        }
-      }
-      total += row.candidates.length;
+        candidate_index,
+        current_node_id: candidate.current_node_id,
+        mapped: mapped.has(candidate.current_node_id),
+      };
+      if (!admit(item)) return tooLarge();
+      if (isByteLimited()) break;
     }
   }
-  return selectedReportView(shared, view, context, { rows: items, total });
+  return selectedReportView(shared, view, context, { rows, total });
 };
