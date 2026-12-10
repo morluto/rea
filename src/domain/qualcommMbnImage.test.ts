@@ -453,6 +453,7 @@ describe("ELF MBN hash segments", () => {
       },
       limitations: [],
     });
+    if (inspection.kind !== "elf") throw new Error("expected ELF MBN");
     expect(qualcommMbnInventoryCoverage(inspection)).toBe("complete");
   });
 });
