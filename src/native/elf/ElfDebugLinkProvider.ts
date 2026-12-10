@@ -14,6 +14,7 @@ import {
   artifactFilePrimaryFacts,
   artifactFileCompletion,
   ArtifactResourceScope,
+  selectedFileRequirement,
 } from "../../resources/index.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfDebugLinkPort } from "../../ports/binaryDiagnostics/ElfDebugLinkPort.js";
@@ -308,11 +309,6 @@ const elfDebugLinkFailure = (
         const candidate = field === "candidate_path";
         const maxCandidateBytes =
           input.max_candidate_bytes ?? DEFAULT_ELF_DEBUG_CANDIDATE_BYTES;
-        const requiredBytes =
-          failure.observedBytes !== undefined &&
-          failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-            ? Number(failure.observedBytes)
-            : undefined;
         return parseLimitConstraint(
           OPERATION,
           "file-size",
@@ -331,7 +327,10 @@ const elfDebugLinkFailure = (
           {
             retryable: false,
             limit: candidate
-              ? elfDebugCandidateBudgetLimit(maxCandidateBytes, requiredBytes)
+              ? elfDebugCandidateBudgetLimit(
+                  maxCandidateBytes,
+                  selectedFileRequirement(failure).required_value,
+                )
               : elfReadBudgetLimit(
                   ELF_DEBUG_LINK_READ_BUDGETS,
                   "max_file_bytes",
