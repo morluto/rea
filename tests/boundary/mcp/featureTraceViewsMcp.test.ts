@@ -600,6 +600,10 @@ it.each(["ordinary", "oversized-singleton"] as const)(
       "edges",
       "native_handoffs",
     ] as const) {
+      const total =
+        collection === "edges" && filterEdges
+          ? payloads.length / 2
+          : payloads.length;
       const rows: unknown[] = [];
       const offsets: Array<number | null> = [];
       const pageSizes: number[] = [];
@@ -637,16 +641,14 @@ it.each(["ordinary", "oversized-singleton"] as const)(
         const bytes = Buffer.byteLength(JSON.stringify(page));
         if (mode === "ordinary")
           expect(bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
-        expect(page.coverage.total).toBe(expectedRows[collection].length);
+        expect(page.coverage.total).toBe(total);
         expect(page.items.length).toBeGreaterThan(0);
         rows.push(...page.items);
         pageSizes.push(page.items.length);
         pageBytes.push(bytes);
         next = page.coverage.next_offset;
         offsets.push(next);
-        expect(offsets.length).toBeLessThanOrEqual(
-          expectedRows[collection].length,
-        );
+        expect(offsets.length).toBeLessThanOrEqual(total);
       }
       if (mode === "oversized-singleton") {
         const bigIndex = collection === "edges" ? oversizedEdgeIndex : 1;
