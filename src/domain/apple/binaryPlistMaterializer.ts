@@ -132,7 +132,10 @@ export const decodeBinaryPlistValue = (
   ) as unknown[];
   if (exactIntegers && metadata.exactIntegers.length > 0) {
     const layout = readBinaryPlistLayout(bytes);
-    if (!layout.ok) throw new RangeError("binary plist trailer is truncated");
+    if (!layout.ok)
+      throw invariantViolation(
+        "binary plist trailer was not validated by its preflight",
+      );
     const exact = new Map(
       metadata.exactIntegers.map(({ offset, value }) => [offset, value]),
     );
