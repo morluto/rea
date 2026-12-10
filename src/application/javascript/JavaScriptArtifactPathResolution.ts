@@ -1,5 +1,6 @@
 import type { JavaScriptJsonDocuments } from "./JavaScriptJsonDocuments.js";
 import { isBuiltin } from "node:module";
+import { constants } from "node:buffer";
 import { posix, win32 } from "node:path";
 import { ELECTRON_MODULE } from "../../domain/javascript/javascriptElectronMemberWrites.js";
 
@@ -141,6 +142,65 @@ interface UnrepresentableArtifactPathUrl {
   readonly limitation: string;
 }
 
+// Numeric opaque identities cannot exceed the counter's safe integer range.
+// Record literal matches once; only marker-sized windows cross substitutions.
+const reservePatternOpaqueIdentities = (
+  values: readonly string[],
+  capture: string | null,
+): Set<string> => {
+  const reserved = new Set<string>();
+  const width =
+    "rea-opaque-".length + String(Number.MAX_SAFE_INTEGER).length - 1;
+  const record = (text: string) => {
+    for (const match of text.matchAll(/rea-opaque-[0-9]{1,16}/gu))
+      reserved.add(match[0]);
+  };
+  if (capture !== null && values.some((value) => value.includes("*")))
+    record(capture);
+  for (const value of values) {
+    record(value);
+    if (capture === null || !value.includes("*")) continue;
+    let tail = "";
+    const visit = (chunk: string, literal: boolean) => {
+      if (literal) record(chunk);
+      record(tail + chunk.slice(0, width));
+      tail =
+        chunk.length >= width
+          ? chunk.slice(-width)
+          : (tail + chunk).slice(-width);
+    };
+    let offset = 0;
+    for (;;) {
+      const star = value.indexOf("*", offset);
+      if (star < 0) {
+        visit(value.slice(offset), true);
+        break;
+      }
+      visit(value.slice(offset, star), true);
+      visit(capture, false);
+      offset = star + 1;
+    }
+  }
+  return reserved;
+};
+
+const admitPatternExpansion = (
+  values: readonly string[],
+  capture: string,
+): Result<void, string> => {
+  for (const value of values) {
+    let stars = 0;
+    for (const character of value) if (character === "*") stars++;
+    const required =
+      BigInt(value.length - stars) + BigInt(stars) * BigInt(capture.length);
+    if (required > BigInt(constants.MAX_STRING_LENGTH))
+      return err(
+        `Package pattern expansion requires ${required} UTF-16 code units (target: ${value.length}; capture: ${capture.length}), exceeding Node's maximum string length (${constants.MAX_STRING_LENGTH}).`,
+      );
+  }
+  return ok(undefined);
+};
+
 const artifactPathUrl = (
   path: string,
   relativeTarget: string,
@@ -151,17 +211,13 @@ const artifactPathUrl = (
     return ok(encodeArtifactPathUrl(path, root));
   } catch (cause: unknown) {
     if (!(cause instanceof URIError)) throw cause;
-    const expandedTarget =
-      capture === null
-        ? relativeTarget
-        : relativeTarget.replaceAll("*", () => capture);
-    // Literal base segments participate in the later URL-wide expansion too.
-    const expandedBase =
-      capture === null ? path : path.replaceAll("*", () => capture);
-    const reserved = new Set(
-      `${path}\n${expandedBase}\n${relativeTarget}\n${expandedTarget}`
-        .replace(/[\t\n\r]/gu, "")
-        .match(/rea-opaque-\d+/gu) ?? [],
+    const reservationInputs = [path, relativeTarget].map((value) =>
+      value.replace(/[\t\n\r]/gu, ""),
+    );
+    const reservationCapture = capture?.replace(/[\t\n\r]/gu, "") ?? null;
+    const reserved = reservePatternOpaqueIdentities(
+      reservationInputs,
+      reservationCapture,
     );
     const structuralSegments = new Set<string>();
     let nextIdentity = 0;
@@ -1087,15 +1143,24 @@ const resolvePackageImportAlias = (
   // string, but a selected non-relative target keeps its class: Node
   // classifies the declared target before substitution, and reclassifying the
   // expanded text could launder a bare-package target into a relative one.
-  const final =
-    lookup.kind !== "pattern-found"
-      ? selected
-      : selected.kind === "non-relative"
-        ? ({
-            kind: "non-relative",
-            value: selected.value.replaceAll("*", () => lookup.capture),
-          } as const)
-        : expandPatternString(selected, lookup.capture, "imports");
+  let final:
+    | typeof selected
+    | { readonly kind: "invalid"; readonly limitation: string }
+    | { readonly kind: "unavailable"; readonly limitation: string };
+  if (lookup.kind !== "pattern-found") final = selected;
+  else if (selected.kind === "non-relative") {
+    const admitted = admitPatternExpansion([selected.value], lookup.capture);
+    final = admitted.ok
+      ? {
+          kind: "non-relative",
+          value: selected.value.replaceAll("*", () => lookup.capture),
+        }
+      : { kind: "unavailable", limitation: admitted.error };
+  } else final = expandPatternString(selected, lookup.capture, "imports");
+  if (final.kind === "unavailable")
+    return unresolvedCandidate("unavailable", [
+      `Package metadata ${metadata.path}: ${final.limitation}`,
+    ]);
   if (final.kind === "invalid")
     return unresolvedCandidate("rejected", [
       `Package metadata ${metadata.path}: ${final.limitation}`,
@@ -1267,8 +1332,8 @@ const resolvePackageExports = (
     input.moduleKind,
     packagePath,
   );
-  if (exported.status === "rejected")
-    return unresolvedCandidate("rejected", [
+  if (exported.status === "rejected" || exported.status === "unavailable")
+    return unresolvedCandidate(exported.status, [
       `Package metadata ${packagePath}: ${exported.limitation}`,
     ]);
   if (exported.status === "unmatched")
@@ -1921,6 +1986,7 @@ type PackageTargetBlockCause = "null" | "empty-array";
 type PackageExportOutcome =
   | ({ readonly status: "value" } & PackageFileTarget)
   | { readonly status: "rejected"; readonly limitation: string }
+  | { readonly status: "unavailable"; readonly limitation: string }
   | { readonly status: "blocked"; readonly cause: PackageTargetBlockCause }
   | { readonly status: "unmatched"; readonly declared: readonly string[] };
 
@@ -2002,7 +2068,10 @@ const selectPackageExport = (
             unrepresentableBase: expanded.unrepresentableBase,
           }),
     };
-  return { status: "rejected", limitation: expanded.limitation };
+  return {
+    status: expanded.kind === "unavailable" ? "unavailable" : "rejected",
+    limitation: expanded.limitation,
+  };
 };
 
 type ExportTargetOutcome =
@@ -2117,13 +2186,21 @@ const expandPatternString = (
       readonly kind: "value";
       readonly expanded_value: string;
     } & PackageFileTarget)
-  | { readonly kind: "invalid"; readonly limitation: string } => {
+  | {
+      readonly kind: "invalid" | "unavailable";
+      readonly limitation: string;
+    } => {
   const forbidden = forbiddenCapturedSegment(capture);
   if (forbidden !== undefined)
     return {
       kind: "invalid",
       limitation: `The package ${mapKind === "imports" ? "import" : "exports"} pattern capture ${JSON.stringify(capture)} for declared target ${JSON.stringify(selected.value)} contains forbidden path segment ${JSON.stringify(forbidden)} before URL normalization.`,
     };
+  const admitted = admitPatternExpansion(
+    [selected.value, selected.url.href],
+    capture,
+  );
+  if (!admitted.ok) return { kind: "unavailable", limitation: admitted.error };
   const expandedValue = selected.value.replaceAll("*", () => capture);
   // Trim the whole URL input: leading path spaces are literal filename data.
   const expandedUrlText = htmlUrlText(

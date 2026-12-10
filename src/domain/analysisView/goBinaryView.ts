@@ -278,12 +278,14 @@ export const projectGoBinaryView = (
         ? fieldKeys
         : fieldKeys.filter((key) => fields.has(key));
     const collection: Request["collection"] = request.collection;
-    const envelope = {
+    type PageRow = Partial<Source> & { index: number };
+    const envelope = (rows: PageRow[]) => ({
       kind: "go" as const,
       view: request,
       ...shared,
-    };
-    const pageEnvelope = { ...envelope, page: { collection, rows: [] } };
+      page: { collection, rows },
+    });
+    const pageEnvelope = envelope([]);
     const { items, coverage } =
       rows === null
         ? { items: [], coverage: unavailableViewCoverage() }
@@ -312,14 +314,7 @@ export const projectGoBinaryView = (
         "The Go view exceeds the page byte allowance before adding any rows.",
         { collection },
       );
-    return ok({
-      ...envelope,
-      page: {
-        collection,
-        rows: items as unknown as (Partial<Source> & { index: number })[],
-      },
-      coverage,
-    });
+    return ok({ ...envelope(items as unknown as PageRow[]), coverage });
   };
   if (view.collection === "string_literals") {
     if (stringLiterals === undefined)
