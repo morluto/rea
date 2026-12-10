@@ -119,7 +119,7 @@ const argumentFileTokens = (value: string): readonly string[] => {
 const fileReference = (value: string): boolean =>
   value.startsWith("@") && !value.startsWith("@@");
 /** JDK environment quotes concatenate; protect literal quote characters without shell interpretation. */
-const environmentToken = (value: string): string =>
+export const encodeJvmEnvironmentArgument = (value: string): string =>
   value
     .split("'")
     .map((part) => `'${part}'`)
@@ -257,7 +257,7 @@ export const prepareJdkJavaOptions = async (
       replacement = `@${snapshot.path}`;
       if (snapshot.disablesExpansion) expansionEnabled = false;
     }
-    const encoded = environmentToken(replacement);
+    const encoded = encodeJvmEnvironmentArgument(replacement);
     encodedBytes +=
       Buffer.byteLength(encoded) + (prepared.length === 0 ? 0 : 1);
     if (encodedBytes > OPTIONS_BYTES)

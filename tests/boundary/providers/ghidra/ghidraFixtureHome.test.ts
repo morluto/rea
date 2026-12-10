@@ -4,30 +4,38 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ghidraFixtureHome } from "../../../../scripts/lib/ghidra-fixture-home.mjs";
+import { jvmEnvironmentArguments } from "../../../../src/ghidra/GhidraJavaOptions.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
 afterEach(() => vi.unstubAllEnvs());
 
-// A space in the root shows that each JVM option stays one argument: Java
-// splits JDK_JAVA_OPTIONS on whitespace outside quotes.
 const fixtureRoot = async () =>
-  join(await createTestTempDirectory("rea-ghidra-fixture-home-"), "home dir");
+  join(
+    await createTestTempDirectory("rea-ghidra-fixture-home-"),
+    process.platform === "win32" ? "user's home" : `user's "home"`,
+  );
 
-const rootOptions = (root: string) =>
-  `"-Duser.home=${root}" "-Djava.io.tmpdir=${join(root, "tmp")}"`;
+const rootOptions = (root: string) => [
+  `-Duser.home=${root}`,
+  `-Djava.io.tmpdir=${join(root, "tmp")}`,
+];
 
 describe("Ghidra fixture home", () => {
   it("returns only overrides that keep Ghidra's user files below the root", async () => {
     const root = await fixtureRoot();
-    expect(
-      await ghidraFixtureHome(root, { PATH: "/selected/bin", HOME: "/home/u" }),
-    ).toEqual({
+    const { JDK_JAVA_OPTIONS, ...directories } = await ghidraFixtureHome(root, {
+      PATH: "/selected/bin",
+      HOME: "/home/u",
+    });
+    expect(directories).toEqual({
       HOME: root,
       XDG_CONFIG_HOME: join(root, "config"),
       XDG_CACHE_HOME: join(root, "cache"),
       XDG_DATA_HOME: join(root, "data"),
-      JDK_JAVA_OPTIONS: rootOptions(root),
     });
+    expect(jvmEnvironmentArguments(JDK_JAVA_OPTIONS)).toEqual(
+      rootOptions(root),
+    );
   });
 
   it("creates the private folders it names", async () => {
@@ -41,27 +49,35 @@ describe("Ghidra fixture home", () => {
   });
 
   it.each([
-    ["no caller options", undefined, ""],
-    ["blank caller options", "  ", ""],
+    ["no caller options", undefined, []],
+    ["blank caller options", "  ", []],
     [
       "caller options",
       " -Xmx64m -Dcaller.flag=yes ",
-      "-Xmx64m -Dcaller.flag=yes ",
+      ["-Xmx64m", "-Dcaller.flag=yes"],
     ],
-  ])("adds the root's JVM options after %s", async (_, caller, kept) => {
-    const root = await fixtureRoot();
-    const { JDK_JAVA_OPTIONS } = await ghidraFixtureHome(
-      root,
-      caller === undefined ? {} : { JDK_JAVA_OPTIONS: caller },
-    );
-    expect(JDK_JAVA_OPTIONS).toBe(`${kept}${rootOptions(root)}`);
-  });
+  ] as const)(
+    "adds the root's JVM options after %s",
+    async (_, caller, kept) => {
+      const root = await fixtureRoot();
+      const { JDK_JAVA_OPTIONS } = await ghidraFixtureHome(
+        root,
+        caller === undefined ? {} : { JDK_JAVA_OPTIONS: caller },
+      );
+      expect(jvmEnvironmentArguments(JDK_JAVA_OPTIONS)).toEqual([
+        ...kept,
+        ...rootOptions(root),
+      ]);
+    },
+  );
 
   it("reads the caller's JVM options from the process environment by default", async () => {
     vi.stubEnv("JDK_JAVA_OPTIONS", "-Xss2m");
     const root = await fixtureRoot();
-    expect((await ghidraFixtureHome(root)).JDK_JAVA_OPTIONS).toBe(
-      `-Xss2m ${rootOptions(root)}`,
-    );
+    const { JDK_JAVA_OPTIONS } = await ghidraFixtureHome(root);
+    expect(jvmEnvironmentArguments(JDK_JAVA_OPTIONS)).toEqual([
+      "-Xss2m",
+      ...rootOptions(root),
+    ]);
   });
 });

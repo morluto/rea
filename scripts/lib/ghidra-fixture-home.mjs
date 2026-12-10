@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { encodeJvmEnvironmentArgument } from "#dist/ghidra/GhidraJavaOptions.js";
 
 /**
  * Environment overrides for a verifier's direct POSIX Ghidra launch, such as
@@ -25,7 +26,7 @@ export const ghidraFixtureHome = async (root, environment = process.env) => {
     ),
   );
   const options = [`-Duser.home=${root}`, `-Djava.io.tmpdir=${temporary}`]
-    .map((option) => `"${option}"`)
+    .map(encodeJvmEnvironmentArgument)
     .join(" ");
   const callerOptions = environment.JDK_JAVA_OPTIONS?.trim();
   return {
