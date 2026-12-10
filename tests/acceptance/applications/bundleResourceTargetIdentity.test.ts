@@ -20,7 +20,7 @@ cliTest.for([
     ? ["inspect_asset_catalog", "inspect_plist"]
     : []),
 ] as const)(
-  "binds live %s Evidence to its observed file through stdio MCP",
+  "binds live %s Evidence to its observed subject through stdio MCP",
   async (operation) => {
     const root = await createTestTempDirectory("rea-bundle-resource-identity-");
     const app = join(root, "Probe.app");
