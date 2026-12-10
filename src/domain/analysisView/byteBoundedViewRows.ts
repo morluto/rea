@@ -62,20 +62,8 @@ type ByteBoundedRowSelection<Source, Row> = {
   readonly candidateIndices?: ReadonlySet<number> | undefined;
 };
 
-/**
- * Select rows from `offset` up to `limit` that fit the analysis-view page
- * bytes beside `owner.envelope`. A row that does not fit ends the page with
- * byte_limited, so the next offset continues after the last returned row; a
- * first row that cannot fit alone is refused, naming the parent. Without
- * `matches`, only the page's rows are visited, and `project` runs only on
- * rows the page returns.
- */
-export const selectByteBoundedViewRows = <Source, Row>(
-  rows: readonly Source[],
-  view: { readonly offset: number; readonly limit: number },
-  { matches, project, candidateIndices }: ByteBoundedRowSelection<Source, Row>,
-  owner: ByteBoundedPageOwner,
-): Result<ByteBoundedRows<Row>, AnalysisResourceConstraintError> => {
+/** Charge serialized rows incrementally without materializing an unbounded source collection. */
+export const measureByteBoundedRows = <Row>(owner: ByteBoundedPageOwner) => {
   const tooLarge = () =>
     analysisViewPageTooLarge(
       owner.parentEvidenceId,
@@ -100,6 +88,31 @@ export const selectByteBoundedViewRows = <Source, Row>(
     selected.push(row);
     return true;
   };
+  return ok({
+    rows: selected,
+    admit,
+    isByteLimited: () => byteLimited,
+    tooLarge,
+  });
+};
+
+/**
+ * Select rows from `offset` up to `limit` that fit the analysis-view page
+ * bytes beside `owner.envelope`. A row that does not fit ends the page with
+ * byte_limited, so the next offset continues after the last returned row; a
+ * first row that cannot fit alone is refused, naming the parent. Without
+ * `matches`, only the page's rows are visited, and `project` runs only on
+ * rows the page returns.
+ */
+export const selectByteBoundedViewRows = <Source, Row>(
+  rows: readonly Source[],
+  view: { readonly offset: number; readonly limit: number },
+  { matches, project, candidateIndices }: ByteBoundedRowSelection<Source, Row>,
+  owner: ByteBoundedPageOwner,
+): Result<ByteBoundedRows<Row>, AnalysisResourceConstraintError> => {
+  const page = measureByteBoundedRows<Row>(owner);
+  if (!page.ok) return page;
+  const { rows: selected, admit, isByteLimited, tooLarge } = page.value;
   const candidates =
     candidateIndices === undefined
       ? undefined
@@ -108,14 +121,18 @@ export const selectByteBoundedViewRows = <Source, Row>(
   if (matches === undefined) {
     const start = Math.min(view.offset, count);
     const end = Math.min(count, start + view.limit);
-    for (let position = start; position < end && !byteLimited; position += 1) {
+    for (
+      let position = start;
+      position < end && !isByteLimited();
+      position += 1
+    ) {
       const index = candidates?.[position] ?? position;
       if (!admit(project(rows[index]!, index))) return tooLarge();
     }
     return ok({
       rows: selected,
       total: count,
-      byte_limited: byteLimited,
+      byte_limited: isByteLimited(),
     });
   }
   let total = 0;
@@ -123,11 +140,15 @@ export const selectByteBoundedViewRows = <Source, Row>(
     const index = candidates?.[position] ?? position;
     const row = rows[index]!;
     if (!matches(row, index)) continue;
-    if (total >= view.offset && selected.length < view.limit && !byteLimited)
+    if (
+      total >= view.offset &&
+      selected.length < view.limit &&
+      !isByteLimited()
+    )
       if (!admit(project(row, index))) return tooLarge();
     total++;
   }
-  return ok({ rows: selected, total, byte_limited: byteLimited });
+  return ok({ rows: selected, total, byte_limited: isByteLimited() });
 };
 
 /**
