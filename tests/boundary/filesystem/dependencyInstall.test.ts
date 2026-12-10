@@ -16,6 +16,10 @@ const sourceRoot = process.cwd();
 const fixture = async (
   installedVersion?: string,
   omitDevDependency = false,
+  integrities?: {
+    readonly locked: string | undefined;
+    readonly installed: string | undefined;
+  },
 ) => {
   const root = await createTestTempDirectory("rea-deps-");
   await mkdir(join(root, "node_modules"));
@@ -27,7 +31,10 @@ const fixture = async (
           dependencies: { alpha: "1.0.0" },
           devDependencies: { beta: "2.0.0" },
         },
-        "node_modules/alpha": { version: "1.0.0" },
+        "node_modules/alpha": {
+          version: "1.0.0",
+          integrity: integrities?.locked,
+        },
         "node_modules/beta": { version: "2.0.0" },
       },
     }),
@@ -36,7 +43,10 @@ const fixture = async (
     join(root, "node_modules", ".package-lock.json"),
     JSON.stringify({
       packages: {
-        "node_modules/alpha": { version: installedVersion ?? "1.0.0" },
+        "node_modules/alpha": {
+          version: installedVersion ?? "1.0.0",
+          integrity: integrities?.installed,
+        },
         ...(omitDevDependency
           ? {}
           : { "node_modules/beta": { version: "2.0.0" } }),
@@ -292,22 +302,26 @@ const run = (
     );
   });
 
-it("detects a changed locked archive at the same direct dependency version", async () => {
-  const root = await fixture();
-  for (const [file, integrity] of [
-    ["package-lock.json", "sha512-YWJj"],
-    ["node_modules/.package-lock.json", "sha512-ZGVm"],
-  ] as const) {
-    const path = join(root, file);
-    const lock = JSON.parse(await readFile(path, "utf8"));
-    lock.packages["node_modules/alpha"].integrity = integrity;
-    await writeFile(path, JSON.stringify(lock));
-  }
-  const result = spawnSync(process.execPath, [script], {
-    cwd: root,
-    encoding: "utf8",
-  });
-  expect(result.status).toBe(1);
-  expect(result.stderr).toContain("alpha");
-  expect(result.stderr).toContain("npm ci");
-});
+it.each([
+  ["matching", "sha512-YWJj", "sha512-YWJj", 0],
+  ["source-only", "sha512-YWJj", undefined, 0],
+  ["installed-only", undefined, "sha512-YWJj", 0],
+  ["different", "sha512-YWJj", "sha512-ZGVm", 1],
+] as const)(
+  "checks %s direct archive integrity",
+  async (_case, locked, installed, status) => {
+    const root = await fixture(undefined, false, { locked, installed });
+    const result = spawnSync(process.execPath, [script], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(status);
+    expect(result.stderr).toBe(
+      status === 0
+        ? ""
+        : "Direct dependency installation is stale:\n" +
+            "- alpha: installed archive integrity differs from package-lock.json\n" +
+            "Run `npm ci`, then retry.\n",
+    );
+  },
+);
