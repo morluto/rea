@@ -2845,7 +2845,7 @@ it.each([false, true])(
   },
 );
 
-describe("Objective-C adopted protocol-list count limit", () => {
+describe("Objective-C adopted protocol-list recovery", () => {
   // Root class and metaclass that adopt the fixture protocol through the
   // class_ro_t base protocol list at 0x700.
   const rootClass = (protocolCount: bigint, category?: "partial-method") => {
@@ -2863,6 +2863,222 @@ describe("Objective-C adopted protocol-list count limit", () => {
     result.coverage.find(
       ({ facet }) => facet === "objc_class_method_ivar_metadata",
     );
+
+  const adoptionImage = (entries: readonly number[]) => {
+    const bytes = rootClass(1n);
+    bytes.writeBigUInt64LE(base + 0xa00n, 0x750);
+    bytes.writeBigUInt64LE(BigInt(entries.length), 0xa00);
+    for (const [index, address] of entries.entries())
+      bytes.writeBigUInt64LE(
+        address === 0 ? 0n : base + BigInt(address),
+        0xa08 + index * 8,
+      );
+    for (const [address, nameAt, name] of [
+      [0xa40, 0xb00, "AdoptedQ"],
+      [0xc00, 0xc80, "AdoptedR"],
+    ] as const) {
+      bytes.writeBigUInt64LE(base + BigInt(nameAt), address + 8);
+      bytes.writeUInt32LE(72, address + 64);
+      bytes.write(`${name}\0`, nameAt);
+    }
+    return bytes;
+  };
+
+  const bindProtocolPointer = (bytes: Buffer, field: number) => {
+    bytes.writeUInt32LE(2, 16);
+    bytes.writeUInt32LE(200, 20);
+    bytes.writeUInt32LE(0x80000022, 184);
+    bytes.writeUInt32LE(48, 188);
+    const offset: number[] = [];
+    let remaining = field;
+    do {
+      const byte = remaining & 0x7f;
+      remaining >>>= 7;
+      offset.push(remaining === 0 ? byte : byte | 0x80);
+    } while (remaining !== 0);
+    const bindings = Buffer.from([
+      0x3e, // SET_DYLIB_SPECIAL_IMM flat lookup
+      0x40,
+      ...Buffer.from("_OBJC_PROTOCOL_$_External\0"),
+      0x51, // SET_TYPE_IMM pointer
+      0x70, // SET_SEGMENT_AND_OFFSET_ULEB: segment 0
+      ...offset,
+      0x90, // DO_BIND
+      0x00,
+    ]);
+    bindings.copy(bytes, 0xf00);
+    bytes.writeUInt32LE(0xf00, 200);
+    bytes.writeUInt32LE(bindings.length, 204);
+  };
+
+  it.each([0, 1])(
+    "retains independently readable protocols after unreadable entry %i",
+    (badIndex) => {
+      const entries = [0xa40, 0xc00];
+      entries.splice(badIndex, 0, 0x5000);
+      const result = decodeAppleDispatchMetadata(
+        adoptionImage(entries),
+        100,
+        provenance,
+      );
+      expect(result.objc_protocol_records).toMatchObject([
+        { name: "AdoptedQ", decode: { status: "decoded" } },
+        {
+          name: "AdoptedR",
+          location: { address: "0x100000c00", file_offset: 0xc00 },
+          decode: { status: "decoded" },
+          evidence: [
+            {
+              artifact_path: provenance.path,
+              artifact_sha256: provenance.sha256,
+              location: { address: "0x100000c00", file_offset: 0xc00 },
+            },
+          ],
+        },
+        {
+          name: "FixtureProtocol",
+          adopted_protocols: ["AdoptedQ", "AdoptedR"],
+          methods: [{ selector: "requiredAction:" }],
+          decode: { status: "partial", reason: "protocol_list_unreadable" },
+        },
+      ]);
+      expect(classCoverage(result)).toMatchObject({
+        status: "partial",
+        reason: expect.stringContaining(
+          `0x${(base + 0xa08n + BigInt(badIndex * 8)).toString(16)}`,
+        ),
+      });
+    },
+  );
+
+  it("keeps a fully readable adoption list complete", () => {
+    const result = decodeAppleDispatchMetadata(
+      adoptionImage([0xa40, 0xc00]),
+      100,
+      provenance,
+    );
+    expect(result.objc_protocol_records).toMatchObject([
+      { name: "AdoptedQ", decode: { status: "decoded" } },
+      { name: "AdoptedR", decode: { status: "decoded" } },
+      {
+        name: "FixtureProtocol",
+        adopted_protocols: ["AdoptedQ", "AdoptedR"],
+        decode: { status: "decoded", reason: null },
+      },
+    ]);
+    expect(classCoverage(result)).toMatchObject({ status: "complete" });
+  });
+
+  it("preserves the entry failure when the record budget stops later adoption", () => {
+    const result = decodeAppleDispatchMetadata(
+      adoptionImage([0x5000, 0xa40, 0xc00]),
+      11,
+      provenance,
+    );
+    expect(result.objc_protocol_records).toMatchObject([
+      { name: "AdoptedQ", decode: { status: "decoded" } },
+      {
+        name: "FixtureProtocol",
+        adopted_protocols: ["AdoptedQ"],
+        decode: { status: "partial" },
+      },
+    ]);
+    const parent = result.objc_protocol_records[1];
+    expect(parent?.decode.reason).toContain("protocol_list_unreadable");
+    expect(parent?.decode.reason).toContain("max_records_reached");
+    expect(classCoverage(result)).toMatchObject({
+      status: "partial",
+      reason: expect.stringContaining("0x100000a08"),
+    });
+  });
+
+  it("retains later class protocols when an earlier entry is unreadable", () => {
+    const bytes = rootClass(2n);
+    bytes.writeBigUInt64LE(base + 0x5000n, 0x708);
+    bytes.writeBigUInt64LE(base + 0x740n, 0x710);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_classes[0]).toMatchObject({
+      name: "Fixture",
+      protocols: ["FixtureProtocol"],
+      decode: { status: "partial", reason: "protocol_list_unreadable" },
+    });
+    expect(result.objc_protocol_records).toMatchObject([
+      { name: "FixtureProtocol", decode: { status: "decoded" } },
+    ]);
+    expect(classCoverage(result)?.reason).toContain("0x100000708");
+  });
+
+  it("retains later category protocols when an earlier entry is unreadable", () => {
+    const bytes = rootClass(0n, "partial-method");
+    bytes.writeBigUInt64LE(base + 0x700n, 0xb98);
+    bytes.writeBigUInt64LE(base + 0x600n, 0xb68);
+    bytes.writeBigUInt64LE(base + 0xa00n, 0xb60);
+    bytes.writeBigUInt64LE(2n, 0xa00);
+    bytes.writeBigUInt64LE(base + 0x5000n, 0xa08);
+    bytes.writeBigUInt64LE(base + 0x740n, 0xa10);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_categories).toMatchObject([
+      {
+        name: "FixtureCategory",
+        protocols: ["FixtureProtocol"],
+        instance_methods: ["performAction:"],
+        decode: { status: "partial", reason: "protocol_list_unreadable" },
+      },
+    ]);
+    expect(result.objc_categories[0]?.properties).toHaveLength(3);
+    expect(result.objc_protocol_records).toMatchObject([
+      { name: "FixtureProtocol", decode: { status: "decoded" } },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_properties_categories",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason: expect.stringContaining("0x100000a08"),
+    });
+  });
+
+  it("retains the bound protocol identity and later local declarations", () => {
+    const bytes = adoptionImage([0xa40, 0, 0xc00]);
+    bindProtocolPointer(bytes, 0xa10);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_protocol_records).toMatchObject([
+      { name: "AdoptedQ", decode: { status: "decoded" } },
+      { name: "AdoptedR", decode: { status: "decoded" } },
+      {
+        name: "FixtureProtocol",
+        adopted_protocols: ["AdoptedQ", "AdoptedR"],
+        decode: { status: "partial", reason: "protocol_list_unreadable" },
+      },
+    ]);
+    expect(classCoverage(result)?.reason).toContain(
+      "_OBJC_PROTOCOL_$_External",
+    );
+    expect(classCoverage(result)?.reason).toContain("0x100000a10");
+    expect(
+      result.coverage.find(({ facet }) => facet === "pointer_fixups"),
+    ).toMatchObject({ status: "complete", examined: 1, decoded: 1 });
+  });
+
+  it("does not read a bound protocol-list field as an empty list", () => {
+    const bytes = adoptionImage([]);
+    bytes.writeBigUInt64LE(0n, 0x750);
+    bindProtocolPointer(bytes, 0x750);
+    const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+    expect(result.objc_protocol_records).toMatchObject([
+      {
+        name: "FixtureProtocol",
+        adopted_protocols: [],
+        methods: [{ selector: "requiredAction:" }],
+        decode: { status: "partial", reason: "protocol_list_unreadable" },
+      },
+    ]);
+    expect(classCoverage(result)?.reason).toContain(
+      "_OBJC_PROTOCOL_$_External",
+    );
+    expect(classCoverage(result)?.reason).toContain("0x100000750");
+  });
 
   it("retains the class and metaclass rows when the list exceeds its count limit", () => {
     const result = decodeAppleDispatchMetadata(
