@@ -721,6 +721,12 @@ it.each([
     accepted: false,
   },
   {
+    form: "a migration instruction missing its required diagram",
+    footer: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    notes: "Follow the diagram.",
+    accepted: false,
+  },
+  {
     form: "a migration link with the same destination and formatted label",
     footer: "Download [the replacement](https://example.com/v2).",
     notes: "Download [**the replacement**](https://example.com/v2).",
