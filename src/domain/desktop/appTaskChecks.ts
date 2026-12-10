@@ -189,24 +189,6 @@ const lineVerdict = (
   );
 };
 
-/**
- * Whether `value` is an XML element whose joined text is the number: an XML
- * file, or an XML entry inside a zip. A JSON object with the same shape is
- * the value itself, not a cell.
- */
-const joinsElementText = (
-  format: string | null | undefined,
-  view: JsonValue | null,
-  pointer: string,
-  value: JsonValue,
-): boolean => {
-  if (!isXmlElement(value)) return false;
-  return (
-    format === "xml" ||
-    (format === "zip" && zipEntryFormatAt(view, pointer) === "xml")
-  );
-};
-
 /** A value compared within a tolerance: numbers, and numeral strings, by their difference. An XML element's text is joined only when `join` says the view is XML. */
 const nearVerdict = (
   at: string,
@@ -294,12 +276,9 @@ const valueVerdict = (
     if (located.kind === "none") return noValue(at, located, truncated);
     if (check.tolerance !== undefined && typeof check.value === "number") {
       // A cut element's kept runs can join into a number the file never held.
-      const join = joinsElementText(
-        entry?.format,
-        read.view,
-        check.pointer,
-        located.value,
-      );
+      const join =
+        isXmlElement(located.value) &&
+        selectorFormat(entry, check.pointer) === "xml";
       if (join && truncated) return undecided(check.file);
       return nearVerdict(
         at,
