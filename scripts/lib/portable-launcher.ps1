@@ -12,6 +12,7 @@ if ($args.Count -eq 1 -and $args[0] -cin @('mcp', '--mcp')) {
   $reaStart = [System.Diagnostics.ProcessStartInfo]::new()
   $reaStart.FileName = $reaNode
   $reaStart.UseShellExecute = $false
+  $reaStart.CreateNoWindow = $true
   $reaStart.WorkingDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.Path
   $reaStart.Arguments = $reaQuotedArguments -join ' '
   $reaProcess = [System.Diagnostics.Process]::Start($reaStart)
@@ -36,7 +37,16 @@ try {
   # Native stderr is diagnostic output; the child's exit status decides failure.
   $ErrorActionPreference = 'Continue'
   $global:LASTEXITCODE = 1
-  & $reaNode @reaArguments
+  # A '-' argument asks the CLI to read its request from stdin. Test the
+  # caller's raw arguments: the Legacy branch above already replaced
+  # $reaArguments with quoted tokens. Forwarding only that form keeps an
+  # inherited stdin untouched, because ExpectingInput is also true for a
+  # `-File` invocation whose parent merely keeps stdin open.
+  if ($MyInvocation.ExpectingInput -and $args -contains '-') {
+    $input | & $reaNode @reaArguments
+  } else {
+    & $reaNode @reaArguments
+  }
   $reaExitCode = $LASTEXITCODE
 } finally {
   [Console]::OutputEncoding = $reaOriginalEncoding
