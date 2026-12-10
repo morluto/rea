@@ -74,10 +74,7 @@ export const registerWebSourceLocationCommands = (
         providerId: "web-source-location",
         operation,
         signal,
-        detail: delivery.detail,
-        evidenceOutput: delivery.evidenceOutput,
-        rerunRecoversResult: delivery.rerunRecoversResult,
-        ...(delivery.view === undefined ? {} : { view: delivery.view }),
+        ...delivery,
       });
     },
   );
