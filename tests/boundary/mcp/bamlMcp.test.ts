@@ -199,6 +199,13 @@ mcpTest(
       )
         throw new Error("Expected retained BAML summary");
       expect(summary.normalized_result.summary.coverage.status).toBe("partial");
+      const retained = session.evidenceById(
+        summary.normalized_result.parent_evidence_id,
+      );
+      expect(retained).toBeDefined();
+      expect(bamlDocumentSchema.parse(retained?.normalized_result)).toEqual(
+        trailingDoc,
+      );
       expect(summary.normalized_result.limitations).toEqual([
         "16 byte(s) follow DocumentEnd and were not read.",
       ]);

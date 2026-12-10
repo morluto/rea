@@ -105,6 +105,11 @@ cliTest(
       trailingResult.json,
     ).normalized_result;
     expect(trailingReport.elements).toEqual(cleanReport.elements);
+    expect(cleanReport.resource_references).not.toHaveLength(0);
+    expect(trailingReport.bindings).toEqual(cleanReport.bindings);
+    expect(trailingReport.resource_references).toEqual(
+      cleanReport.resource_references,
+    );
     expect(trailingReport.coverage).toEqual({
       ...cleanReport.coverage,
       status: "partial",

@@ -349,31 +349,30 @@ it("keeps an undeclared ID visible and marks coverage partial", () => {
   expect(document.limitations[0]).toMatch(/type 7/u);
 });
 
-it.each([1, 16])(
-  "marks coverage partial when %i trailing byte(s) follow DocumentEnd",
-  (trailingLength) => {
-    const cleanBytes = bamlDocument(
-      baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
-      baml.text("Hello"),
-      baml.elementEnd(),
-    );
-    const clean = decode(cleanBytes);
-    expect(clean.coverage.status).toBe("complete");
-    expect(clean.limitations).toEqual([]);
+it.each([
+  { kind: "single byte", tail: Buffer.of(0xaa) },
+  { kind: "opaque span", tail: Buffer.alloc(16, 0xaa) },
+  { kind: "whitespace", tail: Buffer.from(" \n\t") },
+  { kind: "truncated variable record", tail: Buffer.of(5, 0x80) },
+])("marks coverage partial for unread $kind after DocumentEnd", ({ tail }) => {
+  const cleanBytes = windowDocument();
+  const clean = decode(cleanBytes);
+  expect(clean.coverage.status).toBe("complete");
+  expect(clean.limitations).toEqual([]);
+  expect(clean.bindings).toHaveLength(1);
 
-    const withTrailing = decode(
-      Buffer.concat([cleanBytes, Buffer.alloc(trailingLength, 0xaa)]),
-    );
-    expect(withTrailing.elements).toEqual(clean.elements);
-    expect(withTrailing.coverage).toEqual({
-      ...clean.coverage,
-      status: "partial",
-    });
-    expect(withTrailing.limitations).toEqual([
-      `${String(trailingLength)} byte(s) follow DocumentEnd and were not read.`,
-    ]);
-  },
-);
+  const withTrailing = decode(Buffer.concat([cleanBytes, tail]));
+  expect(withTrailing.elements).toEqual(clean.elements);
+  expect(withTrailing.bindings).toEqual(clean.bindings);
+  expect(withTrailing.resource_references).toEqual(clean.resource_references);
+  expect(withTrailing.coverage).toEqual({
+    ...clean.coverage,
+    status: "partial",
+  });
+  expect(withTrailing.limitations).toEqual([
+    `${String(tail.length)} byte(s) follow DocumentEnd and were not read.`,
+  ]);
+});
 
 it("refuses input that is not a complete BAML 0.96 stream", () => {
   expect(failure(Buffer.from("not baml at all, really not"))).toMatchObject({
