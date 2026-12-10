@@ -1,4 +1,8 @@
 import { describeResidualUnknownGraphConstraint } from "./residualUnknownGraphError.js";
+import {
+  renderSelectorRecovery,
+  type SelectorRecovery,
+} from "./selectorRecovery.js";
 import { WABT_RELEASE_LINE } from "./wasm/wasmArtifact.js";
 import { knownArgumentMistakeRemediation } from "./inputArgumentGuidance.js";
 import {
@@ -138,12 +142,21 @@ export const analysisErrorRemediationAction = (
   callerLifetime: AnalysisCallerLifetime = "continuing",
 ): string => {
   error = resolvedAnalysisError(error);
+  const continuingRecovery =
+    callerLifetime === "continuing"
+      ? (error.continuingCallerGuidance?.selectorRecovery ??
+        error.ownPresentation()?.continuing?.selectorRecovery)
+      : undefined;
+  if (continuingRecovery !== undefined)
+    return renderSelectorRecovery(continuingRecovery);
   const continuing =
     callerLifetime === "continuing"
       ? (error.continuingCallerGuidance?.remediationAction ??
         error.ownPresentation()?.continuing?.remediationAction)
       : undefined;
   if (continuing !== undefined) return continuing;
+  if (error.selectorRecovery !== undefined)
+    return renderSelectorRecovery(error.selectorRecovery);
   const owned = error.ownPresentation()?.remediation;
   if (owned !== undefined) return owned;
   if (
@@ -461,7 +474,9 @@ const hasAuthoredRemediation = (
   callerLifetime: AnalysisCallerLifetime,
 ): boolean =>
   (callerLifetime === "continuing" &&
-    error.continuingCallerGuidance?.remediationAction !== undefined) ||
+    (error.continuingCallerGuidance?.remediationAction !== undefined ||
+      error.continuingCallerGuidance?.selectorRecovery !== undefined)) ||
+  error.selectorRecovery !== undefined ||
   ("remediationAction" in error &&
     typeof error.remediationAction === "string") ||
   (error instanceof AnalysisCapabilityUnavailableError &&
@@ -476,7 +491,8 @@ export const composedCallerGuidance = (sources: {
   readonly remediation: AnalysisError;
 }): {
   readonly userMessage?: string;
-  readonly remediationAction: string;
+  readonly remediationAction?: string;
+  readonly selectorRecovery?: SelectorRecovery;
   readonly continuingCallerGuidance?: AnalysisContinuingCallerGuidance;
 } => {
   const message =
@@ -497,17 +513,38 @@ export const composedCallerGuidance = (sources: {
   const continuingRemediation = analysisErrorRemediationAction(
     remediationOwner("continuing"),
   );
+  const invocationOwner = resolvedAnalysisError(remediationOwner("invocation"));
+  const continuingOwner = resolvedAnalysisError(remediationOwner("continuing"));
+  const selectorRecovery = invocationOwner.selectorRecovery;
+  const continuingRecovery =
+    continuingOwner.continuingCallerGuidance?.selectorRecovery ??
+    continuingOwner.ownPresentation()?.continuing?.selectorRecovery ??
+    (continuingOwner.continuingCallerGuidance?.remediationAction ===
+      undefined &&
+    continuingOwner.ownPresentation()?.continuing?.remediationAction ===
+      undefined
+      ? continuingOwner.selectorRecovery
+      : undefined);
   const continuingCallerGuidance = {
     ...(message?.continuing === undefined
       ? {}
       : { userMessage: message.continuing }),
-    ...(continuingRemediation === remediationAction
+    ...(continuingRecovery === undefined ||
+    continuingRecovery === selectorRecovery
+      ? {}
+      : { selectorRecovery: continuingRecovery }),
+    ...(continuingRecovery !== undefined ||
+    (continuingRemediation === remediationAction &&
+      selectorRecovery === undefined) ||
+    (continuingRecovery === selectorRecovery && selectorRecovery !== undefined)
       ? {}
       : { remediationAction: continuingRemediation }),
   };
   return {
     ...(message === undefined ? {} : { userMessage: message.outcome }),
-    remediationAction,
+    ...(selectorRecovery === undefined
+      ? { remediationAction }
+      : { selectorRecovery }),
     ...(Object.keys(continuingCallerGuidance).length === 0
       ? {}
       : { continuingCallerGuidance }),

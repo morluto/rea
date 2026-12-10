@@ -1414,6 +1414,29 @@ For an artifact summary selected from a bundle, include its complete parent
 inventory in the same bundle. The command resolves that parent from the
 authenticated file records; a summary-only file cannot supply missing facts.
 
+`rea cluster-artifacts` reads two or more complete inventory or inspection
+Evidence files and partitions them by exact root content digest. It indexes
+byte-identified content as shared, partially shared, unique or unresolved.
+`--shared-member-minimum` sets how many members establish sharing;
+`--offset` and `--limit` page family rows only.
+
+The JSON output is Evidence: `parameters.members` preserves each caller path
+and its source Evidence ID, and `normalized_result` carries the clustering.
+Use `--max-members`, `--max-index-nodes` and `--max-working-bytes` to adjust
+processing budgets. A refusal reports the exhausted limit and recovery.
+Incomplete inventories cannot establish uniqueness; unresolved singleton
+groups remain distinct from proven unique content.
+
+```bash
+rea cluster-artifacts --member old.json --member new.json \
+  --detail summary --evidence_output clusters.json --json
+```
+
+`clusters.json` contains the complete result and source Evidence bundle.
+CLI inputs are complete Evidence files; live retained references belong to MCP.
+See [MCP tool results](../reference/mcp-contracts.md#tool-results) for shared
+Evidence and delivery fields.
+
 ## Import historical source
 
 Historical source inventories preserve exact filenames, including literal backslashes

@@ -1,4 +1,5 @@
 import type { AnalysisOperation } from "../ports/AnalysisProvider.js";
+import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 
 /** One operation that observes part of what a missing operation answers. */
 interface OperationAlternative {
@@ -81,4 +82,44 @@ export const offeredOperationAlternatives = (
     operations: offered.map((alternative) => alternative.operation),
     remediation: `For ${relation.question}, the current provider offers ${listed}. ${relation.limitation} Running ${operation} itself requires a provider that declares it.`,
   };
+};
+
+/** One configured provider that can run an operation the selected one cannot. */
+export interface ProviderAlternative {
+  readonly providerId: string;
+}
+
+/**
+ * Select a configured provider that offers one operation for this target.
+ * Unlike {@link offeredOperationAlternatives}, whose offers stay inside the
+ * selected provider, this names another provider the caller can open the same
+ * target with. The caller supplies candidates already observed as available
+ * and supporting the target; the first in canonical provider-ID order wins so
+ * the message is deterministic and does not imply priority.
+ */
+export const alternativeProviderFor = (
+  operation: string,
+  candidates: readonly Readonly<{
+    provider: Readonly<{ id: string }>;
+    available: boolean;
+    targetSupported: boolean;
+    operations: readonly {
+      readonly operation: string;
+      readonly available: boolean;
+    }[];
+  }>[],
+): ProviderAlternative | undefined => {
+  const qualifying = candidates
+    .filter(
+      (candidate) =>
+        candidate.available &&
+        candidate.targetSupported &&
+        candidate.operations.some(
+          (declared) => declared.operation === operation && declared.available,
+        ),
+    )
+    .map((candidate) => candidate.provider.id)
+    .sort(compareUnicodeCodePoints);
+  const [providerId] = qualifying;
+  return providerId === undefined ? undefined : { providerId };
 };

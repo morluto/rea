@@ -597,19 +597,16 @@ const selectHeaderScanSpans = (
     );
   }
 
-  if (container.sections.length === 0) {
-    for (const region of container.load_regions ?? []) {
-      if ((++steps & 0x3ff) === 0) checkActive?.();
-      if (!region.read || region.execute) continue;
-      push(region.mapping.address, region.mapping.offset, region.mapping.size);
-    }
-  } else if (
-    container.format === "elf" &&
-    container.section_names_limitation !== undefined
+  const noSections = container.sections.length === 0;
+  if (
+    noSections ||
+    (container.format === "elf" &&
+      container.section_names_limitation !== undefined)
   ) {
     for (const region of container.load_regions ?? []) {
       if ((++steps & 0x3ff) === 0) checkActive?.();
-      if (!region.read || !region.write || region.execute) continue;
+      if (!region.read || region.execute || (!noSections && !region.write))
+        continue;
       push(region.mapping.address, region.mapping.offset, region.mapping.size);
     }
   }

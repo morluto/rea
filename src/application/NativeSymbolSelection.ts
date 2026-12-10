@@ -1,4 +1,5 @@
 import { carrySessionExecutionProvenance } from "./binary/SessionEvidenceReuse.js";
+import type { SelectorRecovery } from "../domain/selectorRecovery.js";
 import { permitsCapabilityFallback } from "./CapabilityFallback.js";
 import {
   listNamesFact,
@@ -213,9 +214,30 @@ const unresolvedNameError = (
   const relatedOperations = xrefsInventory
     ? (["list_names", "find_xrefs_to_name", "search_strings"] as const)
     : (["search_procedures", "list_names"] as const);
-  const inventoryRemediation = xrefsInventory
-    ? "Find an observed code or data name with list_names, find_xrefs_to_name, or search_strings, then retry xrefs with that exact name or its hexadecimal address. An inventory miss leaves the symbol's presence in the artifact unknown."
-    : "Find an observed name or address with search_procedures or list_names, then retry. An inventory miss leaves the symbol's presence in the artifact unknown.";
+  const selectorRecovery: SelectorRecovery = [
+    {
+      kind: "operations",
+      names: relatedOperations,
+      prefix: xrefsInventory
+        ? "Find an observed code or data name with "
+        : "Find an observed name or address with ",
+      suffix: xrefsInventory ? ", " : ", then retry. ",
+    },
+    ...(xrefsInventory
+      ? [
+          {
+            kind: "operations" as const,
+            names: ["xrefs"],
+            prefix: "then retry ",
+            suffix: " with that exact name or its hexadecimal address. ",
+          },
+        ]
+      : []),
+    {
+      kind: "text",
+      text: "An inventory miss leaves the symbol's presence in the artifact unknown.",
+    },
+  ];
   return new AnalysisInputError(
     operation,
     {
@@ -227,10 +249,11 @@ const unresolvedNameError = (
         candidates.length > 0
           ? `No observed name equals ${JSON.stringify(selector)}.`
           : `No analyzed symbol is named ${JSON.stringify(selector)}.`,
-      remediationAction:
-        candidates.length > 0
-          ? `Retry with one of the observed names or addresses: ${candidates.map(({ address, name }) => `${name} at ${address}`).join(", ")}. The provider does not report which library each name is imported from.`
-          : inventoryRemediation,
+      ...(candidates.length > 0
+        ? {
+            remediationAction: `Retry with one of the observed names or addresses: ${candidates.map(({ address, name }) => `${name} at ${address}`).join(", ")}. The provider does not report which library each name is imported from.`,
+          }
+        : { selectorRecovery }),
     },
     [
       {
