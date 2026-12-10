@@ -18,7 +18,13 @@ using System.Threading.Tasks;
 public static class ReaPortableMcpRelay {
   private static async Task CopyInput(Stream source, Stream destination) {
     try {
-      await source.CopyToAsync(destination).ConfigureAwait(false);
+      var buffer = new byte[81920];
+      int count;
+      while ((count = await source.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false)) != 0) {
+        await destination.WriteAsync(buffer, 0, count).ConfigureAwait(false);
+        // Small pipe writes must reach the child before the caller sends more input.
+        await destination.FlushAsync().ConfigureAwait(false);
+      }
     } finally {
       destination.Close();
     }
