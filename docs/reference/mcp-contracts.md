@@ -1766,10 +1766,12 @@ respawn a stdio server that exits, so the server never exits on its own.
 `REA_MCP_IDLE_RELEASE_MS` (a positive whole number of milliseconds, at most
 `2147483647`) instead puts a thin front process between the client and the
 runtime for `rea mcp` over stdio. The front imports Node built-ins only. It
-answers `initialize`, `ping` and the first-page `tools/list`, `prompts/list`,
+answers `initialize`, `server/discover`, `ping` and the first-page `tools/list`, `prompts/list`,
 `resources/list` and `resources/templates/list` from a per-user cache, starts
 the runtime as a child `rea mcp` on the first request it cannot answer, and
-forwards every frame unchanged while the child runs. When the child has no
+forwards every frame unchanged while the child runs. A child started for a
+client that used `initialize` receives that client's `initialize` again; a
+stateless client's requests carry their own protocol facts. When the child has no
 unanswered request in either direction for the configured time, the front ends
 the child's stdin, which drains and exits as on any stdin EOF; the next request
 starts a new child. The client keeps one connection throughout.
