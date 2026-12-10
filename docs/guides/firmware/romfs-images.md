@@ -1,0 +1,92 @@
+# Linux romfs filesystem images
+
+`inspect-artifact` and `extract-artifact` read Linux romfs (`-rom1fs-`)
+filesystem images offline on macOS, Linux, and Windows. Recognition inspects
+the leading 8-byte `-rom1fs-` signature with at least 16 bytes of superblock
+prefix, independent of filename or extension. REA reads local bytes directly
+without mounting the image, calling an external tool, or executing anything
+inside it.
+
+The same reader serves CLI and MCP. The root is an archive with unknown
+executable architecture. `open_binary` reports `format: "romfs"`.
+
+## Superblock facts
+
+The root occurrence's `format_metadata` (`kind: "romfs"`) records:
+
+- `volume_name` and `volume_name_hex`: the NUL-terminated volume name padded to
+  a 16-byte boundary. Valid UTF-8 names populate `volume_name` (`volume_name_hex: null`);
+  non-UTF-8 byte sequences set `volume_name: null` and preserve the raw bytes in
+  `volume_name_hex`.
+- `full_size`, `file_size`, and `trailing_bytes`: the declared 32-bit big-endian
+  filesystem size from the superblock, the observed carrier file size, and any
+  bytes following `full_size`. Non-zero `trailing_bytes` or a truncated image
+  (`file_size < full_size`) adds a limitation and leaves coverage `unknown`.
+- `superblock_checksum`: the declared 32-bit checksum word at offset `0x0c`,
+  the computed 32-bit big-endian word sum over `min(512, full_size)` bytes
+  (`null` when truncated inside that window), and `valid` (`computed_sum === 0`
+  on a 4-byte-aligned window). A mismatch adds a limitation and leaves coverage
+  `unknown`.
+- `first_header_offset`: byte offset immediately after the 16-byte-padded volume
+  name where the root inode header starts. The reader follows root hardlinks
+  through `spec_info` and starts the root directory's child chain at the
+  resolved directory's `spec_info`. If the resolved header has another type,
+  the reader treats the chain at `first_header_offset` as the root entries.
+- Walk summary counts: `directory_count`, `file_count`, `symlink_count`,
+  `hardlink_count`, `special_node_count`, and `invalid_header_checksum_count`.
+
+## Entries and special nodes
+
+Each file header is 16-byte aligned and verified by its 32-bit big-endian word
+sum across the 16-byte header and padded filename. An invalid header checksum is
+recorded on the entry, counted in `invalid_header_checksum_count`, and leaves
+coverage `unknown`.
+
+- **Directories** (type `1`): listed as `directory` entries; `.` and `..`
+  self/parent headers are skipped during child traversal.
+- **Regular files** (type `2`): listed as `file` entries with `executable` from
+  header bit 3 (`0x08`) and served as positional carrier ranges. Files whose
+  declared range extends past `full_size` or `file_size` remain listed with a
+  truncation limitation and are refused on `open()`. Extracted regular files
+  (such as uClinux `bflt` or ELF binaries) are classified by content.
+- **Symbolic links** (type `3`): target bytes up to 4,096 bytes are read into
+  `link_target` (`text` when strict UTF-8, plus raw `hex`) and are never
+  followed.
+- **Hard links** (type `0`, excluding `.` and `..`): listed as `metadata`
+  entries with their target header offset in `spec_info` and a limitation,
+  without dereferencing. `hardlink_target` names the logical path of the listed
+  entry at that offset, or is `null` when the header is not a listed entry or
+  the expanded path allowance was spent before the target was resolved.
+  Artifact comparison compares a hard link by `hardlink_target`, so a link
+  moved to another file is a change, and a `null` target is unknown.
+- **Block devices, character devices, sockets, and FIFOs** (types `4` through
+  `7`): omitted via traversal omissions (`block-device`, `character-device`,
+  `socket`, `fifo`) and counted in `special_node_count`.
+
+Unsafe filenames (empty, containing `/`, control characters, or non-canonical
+path syntax) are renamed to `entry-<index>`, and sibling collisions gain a
+numeric suffix. `source_path` and `format_metadata.source_name` keep the stored
+name. A filename that is not strict UTF-8 is shown as Latin-1 in `source_name`,
+and `format_metadata.source_name_bytes_hex` keeps its stored bytes. Artifact
+comparison compares `source_name_bytes_hex`, so a name stored as byte `e9` and
+one stored as UTF-8 `c3a9` differ even though both read as `é`.
+
+## Bounded work
+
+Every visited header offset is tracked in a set; cyclic `next_filehdr` or
+`spec_info` pointers, unaligned offsets, and out-of-range header offsets stop
+the directory walk. Entries, omissions and superblock facts read before that
+point are still listed, coverage is `unknown`, and a limitation names the
+malformed pointer. A ceiling below, or `artifact_limits.expanded_bytes`, also
+keeps the entries listed before it and then fails the traversal with that
+limit. Traversal enforces five release-fixed representation ceilings:
+
+- Directory nesting depth: 64 levels (`The romfs directory depth allowance`)
+- Visited headers: 65,536 entries (`The romfs entry count allowance`)
+- Single volume or entry name: 1,024 bytes (`The romfs filename byte allowance`)
+- Aggregate expanded logical and source path bytes, including each resolved
+  `hardlink_target`: 16 MiB (`The romfs expanded path allowance`)
+- Aggregate raw bytes of retained symlink targets: 16 MiB
+  (`The romfs symlink target byte allowance`)
+
+Readable regular file bytes also share `artifact_limits.expanded_bytes`.

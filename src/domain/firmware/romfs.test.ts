@@ -1,0 +1,821 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  hasRomfsMagic,
+  inventoryRomfsImage,
+  parseRomfsImage,
+  ROMFS_DIRECTORY_DEPTH_LIMIT,
+  ROMFS_NAME_BYTES_LIMIT,
+  ROMFS_PATH_BYTES_LIMIT,
+  ROMFS_SYMLINK_TARGET_BYTES_LIMIT,
+  ROMFS_VISITED_ENTRIES_LIMIT,
+  romfsPaddedStringBytes,
+  romfsWordSum,
+} from "./romfs.js";
+import { buildRomfsImage, type RomfsFixtureNode } from "./romfs.fixture.js";
+
+const bufferReader = (bytes: Buffer) => ({
+  read: async (offset: number, length: number): Promise<Buffer> =>
+    Buffer.from(bytes.subarray(offset, offset + length)),
+});
+
+describe("romfs domain parser", () => {
+  it("recognizes -rom1fs- magic only when at least 16 bytes are present", () => {
+    const valid = buildRomfsImage({ entries: [] }).bytes;
+    expect(hasRomfsMagic(valid)).toBe(true);
+    expect(hasRomfsMagic(valid.subarray(0, 16))).toBe(true);
+    expect(hasRomfsMagic(valid.subarray(0, 15))).toBe(false);
+    expect(hasRomfsMagic(Buffer.from("-rom2fs-00000000"))).toBe(false);
+  });
+
+  it("pads NUL-terminated names to 16-byte boundaries", () => {
+    expect(romfsPaddedStringBytes(0)).toBe(16);
+    expect(romfsPaddedStringBytes(1)).toBe(16);
+    expect(romfsPaddedStringBytes(15)).toBe(16);
+    expect(romfsPaddedStringBytes(16)).toBe(32);
+    expect(romfsPaddedStringBytes(31)).toBe(32);
+    expect(romfsPaddedStringBytes(32)).toBe(48);
+  });
+
+  it("parses an empty romfs volume cleanly", async () => {
+    const built = buildRomfsImage({
+      volumeName: "empty-vol",
+      entries: [],
+      includeRootDotEntries: false,
+    });
+    const result = await parseRomfsImage(
+      built.bytes.length,
+      bufferReader(built.bytes),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.complete).toBe(true);
+    expect(result.value.limitations).toEqual([]);
+    expect(result.value.entries).toEqual([]);
+    expect(result.value.omissions).toEqual([]);
+    expect(result.value.metadata).toEqual({
+      kind: "romfs",
+      volume_name: "empty-vol",
+      volume_name_hex: null,
+      full_size: built.fullSize,
+      file_size: built.bytes.length,
+      trailing_bytes: 0,
+      superblock_checksum: {
+        declared: built.bytes.readUInt32BE(12),
+        computed_sum: 0,
+        valid: true,
+      },
+      first_header_offset: 32,
+      directory_count: 0,
+      file_count: 0,
+      symlink_count: 0,
+      hardlink_count: 0,
+      special_node_count: 0,
+      invalid_header_checksum_count: 0,
+    });
+  });
+
+  it.each([false, true])(
+    "reads files from a detached root child chain (root hardlink: %s)",
+    async (rootHardlink) => {
+      const files = [
+        { kind: "file", name: "first.txt", content: "first payload" },
+        { kind: "file", name: "second.txt", content: "second payload" },
+      ] as const;
+      const root: RomfsFixtureNode = {
+        kind: "directory",
+        name: "root",
+        includeDotEntries: false,
+        children: files,
+      };
+      const built = buildRomfsImage({
+        includeRootDotEntries: false,
+        entries: rootHardlink
+          ? [{ kind: "hardlink", name: ".", targetPath: "root" }, root]
+          : [root],
+      });
+      const rootOffset = built.headerOffsets.get("root")!;
+      expect(built.bytes.readUInt32BE(rootOffset) >>> 4).toBe(0);
+      expect(built.bytes.readUInt32BE(rootOffset + 4)).toBe(
+        built.headerOffsets.get("root/first.txt"),
+      );
+
+      const reader = bufferReader(built.bytes);
+      const result = await parseRomfsImage(built.bytes.length, reader);
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.complete).toBe(true);
+      expect(result.value.metadata).toMatchObject({
+        directory_count: 0,
+        file_count: 2,
+        hardlink_count: 0,
+      });
+      expect(result.value.entries.map((entry) => entry.path)).toEqual(
+        files.map((file) => file.name),
+      );
+      for (const [index, entry] of result.value.entries.entries()) {
+        if (entry.dataOffset === null || entry.size === null)
+          throw new Error("Expected an extractable file range");
+        const extracted = await reader.read(entry.dataOffset, entry.size);
+        expect(extracted.equals(Buffer.from(files[index]!.content))).toBe(true);
+      }
+    },
+  );
+
+  it("rejects a cycle in root hardlinks", async () => {
+    const built = buildRomfsImage({
+      includeRootDotEntries: false,
+      entries: [
+        { kind: "hardlink", name: ".", targetPath: "alias" },
+        { kind: "hardlink", name: "alias", targetPath: "." },
+      ],
+    });
+    const result = await parseRomfsImage(
+      built.bytes.length,
+      bufferReader(built.bytes),
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: { kind: "malformed", message: expect.stringContaining("cycle") },
+    });
+  });
+
+  it("parses nested entries with a genromfs self-pointing root", async () => {
+    const built = buildRomfsImage({
+      volumeName: "uclinux-root",
+      entries: [
+        {
+          kind: "directory",
+          name: "bin",
+          children: [
+            {
+              kind: "file",
+              name: "init",
+              content: Buffer.from("bFLT\x00\x00\x00\x04init-payload"),
+              executable: true,
+            },
+            {
+              kind: "symlink",
+              name: "sh",
+              target: "/bin/init",
+            },
+            {
+              kind: "symlink",
+              name: "raw-link",
+              target: Uint8Array.from([0xff, 0xfe, 0x2f, 0x62]),
+            },
+          ],
+        },
+        {
+          kind: "directory",
+          name: "etc",
+          children: [
+            {
+              kind: "file",
+              name: "hostname",
+              content: "router-01\n",
+              executable: false,
+            },
+            {
+              kind: "file",
+              name: "empty.conf",
+              content: "",
+            },
+            {
+              kind: "hardlink",
+              name: "hostname.bak",
+              targetPath: "etc/hostname",
+            },
+          ],
+        },
+        {
+          kind: "directory",
+          name: "dev",
+          children: [
+            { kind: "block-device", name: "mtdblock0", major: 31, minor: 0 },
+            { kind: "character-device", name: "console", major: 5, minor: 1 },
+            { kind: "socket", name: "log" },
+            { kind: "fifo", name: "initctl" },
+          ],
+        },
+      ],
+    });
+
+    expect(built.bytes.readUInt32BE(built.firstHeaderOffset) & 7).toBe(1);
+    expect(built.bytes.readUInt32BE(built.firstHeaderOffset + 4)).toBe(
+      built.firstHeaderOffset,
+    );
+    const result = await parseRomfsImage(
+      built.bytes.length,
+      bufferReader(built.bytes),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const image = result.value;
+    expect(image.complete).toBe(true);
+    expect(image.limitations).toEqual([]);
+    expect(image.metadata).toMatchObject({
+      kind: "romfs",
+      volume_name: "uclinux-root",
+      volume_name_hex: null,
+      full_size: built.fullSize,
+      file_size: built.bytes.length,
+      trailing_bytes: 0,
+      superblock_checksum: { computed_sum: 0, valid: true },
+      directory_count: 3,
+      file_count: 3,
+      symlink_count: 2,
+      hardlink_count: 1,
+      special_node_count: 4,
+      invalid_header_checksum_count: 0,
+    });
+
+    expect(image.omissions).toEqual([
+      { path: "dev/mtdblock0", kind: "block-device" },
+      { path: "dev/console", kind: "character-device" },
+      { path: "dev/log", kind: "socket" },
+      { path: "dev/initctl", kind: "fifo" },
+    ]);
+
+    const byPath = new Map(image.entries.map((e) => [e.path, e]));
+    expect(byPath.get("bin/init")).toMatchObject({
+      kind: "file",
+      executable: true,
+      size: 20,
+      truncated: false,
+      metadata: {
+        kind: "romfs-entry",
+        entry_type: "file",
+        executable: true,
+        header_checksum_valid: true,
+        source_name: "init",
+      },
+    });
+    expect(byPath.get("bin/sh")).toMatchObject({
+      kind: "symlink",
+      linkTarget: {
+        text: "/bin/init",
+        hex: Buffer.from("/bin/init").toString("hex"),
+      },
+    });
+    expect(byPath.get("bin/raw-link")).toMatchObject({
+      kind: "symlink",
+      linkTarget: {
+        text: null,
+        hex: "fffe2f62",
+      },
+    });
+    expect(byPath.get("etc/empty.conf")).toMatchObject({
+      kind: "file",
+      size: 0,
+      truncated: false,
+    });
+    expect(byPath.get("etc/hostname.bak")).toMatchObject({
+      kind: "metadata",
+      entryType: "hardlink",
+      specInfo: built.headerOffsets.get("etc/hostname"),
+      dataOffset: null,
+      size: null,
+    });
+    expect(byPath.get("etc/hostname.bak")?.limitations[0]).toContain(
+      "hardlink",
+    );
+    expect(byPath.get("etc/hostname.bak")?.metadata.hardlink_target).toBe(
+      "etc/hostname",
+    );
+    expect(byPath.get("etc/hostname")?.metadata).not.toHaveProperty(
+      "hardlink_target",
+    );
+  });
+
+  it("leaves a hardlink target null when its header is not a listed entry", async () => {
+    const fixtureFor = (targetOffset?: number) =>
+      buildRomfsImage({
+        entries: [
+          { kind: "fifo", name: "initctl" },
+          {
+            kind: "hardlink",
+            name: "alias",
+            ...(targetOffset === undefined
+              ? { targetPath: "initctl" }
+              : { targetOffset }),
+          },
+        ],
+      });
+    const special = fixtureFor();
+    const dotOffset = special.firstHeaderOffset;
+    for (const built of [special, fixtureFor(dotOffset)]) {
+      const result = await parseRomfsImage(
+        built.bytes.length,
+        bufferReader(built.bytes),
+      );
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const alias = result.value.entries.find((e) => e.path === "alias");
+      expect(alias?.metadata.hardlink_target).toBeNull();
+      expect(alias?.limitations).toContainEqual(
+        expect.stringMatching(
+          /is not a listed entry; hardlink_target is unknown/u,
+        ),
+      );
+    }
+  });
+
+  it("charges resolved hardlink targets to the path budget", async () => {
+    const built = buildRomfsImage({
+      entries: [
+        { kind: "file", name: "aaaa", content: "x" },
+        { kind: "hardlink", name: "b", targetPath: "aaaa" },
+        { kind: "hardlink", name: "c", targetPath: "aaaa" },
+      ],
+    });
+    // Listed paths charge 8 + 2 + 2 bytes; each resolved target charges 4.
+    const reader = { ...bufferReader(built.bytes), maxPathBytes: 16 };
+
+    const refused = await parseRomfsImage(built.bytes.length, reader);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(
+        refused.error.failure.kind === "limit"
+          ? refused.error.failure.limit.name
+          : null,
+      ).toBe(ROMFS_PATH_BYTES_LIMIT);
+    }
+
+    const partial = await inventoryRomfsImage(built.bytes.length, reader);
+    expect(partial.ok).toBe(true);
+    if (!partial.ok) return;
+    expect(partial.value.complete).toBe(false);
+    expect(partial.value.stoppedBy?.kind).toBe("limit");
+    const byPath = new Map(partial.value.entries.map((e) => [e.path, e]));
+    expect(byPath.get("b")?.metadata.hardlink_target).toBe("aaaa");
+    expect(byPath.get("c")?.metadata.hardlink_target).toBeNull();
+    expect(byPath.get("c")?.limitations).toContainEqual(
+      expect.stringMatching(/path budget; hardlink_target is unknown/u),
+    );
+
+    const roomy = await parseRomfsImage(built.bytes.length, {
+      ...bufferReader(built.bytes),
+      maxPathBytes: 20,
+    });
+    expect(roomy.ok).toBe(true);
+  });
+
+  it("keeps a malformed walk stop and reports the hardlink path limit separately", async () => {
+    const built = buildRomfsImage({
+      entries: [
+        { kind: "file", name: "aa", content: "x" },
+        { kind: "hardlink", name: "b", targetPath: "aa" },
+        { kind: "hardlink", name: "c", targetPath: "aa" },
+        {
+          kind: "directory",
+          name: "d",
+          includeDotEntries: false,
+          children: [{ kind: "file", name: "child.txt", content: "x" }],
+        },
+      ],
+    });
+    const dirHeader = built.headerOffsets.get("d")!;
+    // Point d's spec_info back to itself so the walk stops as malformed.
+    const cyclicDir = Buffer.from(built.bytes);
+    cyclicDir.writeUInt32BE(dirHeader, dirHeader + 4);
+    // Listed paths charge 4 + 2 + 2 + 2 bytes; the first resolved target
+    // would charge 2 more, past the 10-byte budget.
+    const reader = { ...bufferReader(cyclicDir), maxPathBytes: 10 };
+
+    const result = await inventoryRomfsImage(cyclicDir.length, reader);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.complete).toBe(false);
+    expect(result.value.stoppedBy?.kind).toBe("malformed");
+    expect(result.value.stoppedBy?.message).toContain("cycle");
+    expect(result.value.targetResolutionLimit?.kind).toBe("limit");
+    expect(result.value.targetResolutionLimit?.failure.limit).toMatchObject({
+      name: ROMFS_PATH_BYTES_LIMIT,
+      maximum: 10,
+      required: 12,
+    });
+    const joined = result.value.limitations.join("\n");
+    expect(joined).toMatch(/walk stopped early: .*cycle/u);
+    expect(joined).toMatch(/hardlink target resolution stopped early/u);
+    const byPath = new Map(result.value.entries.map((e) => [e.path, e]));
+    expect(byPath.get("b")?.metadata.hardlink_target).toBeNull();
+    expect(byPath.get("c")?.metadata.hardlink_target).toBeNull();
+    expect(byPath.get("c")?.limitations).toContainEqual(
+      expect.stringMatching(/path budget; hardlink_target is unknown/u),
+    );
+
+    const refused = await parseRomfsImage(cyclicDir.length, reader);
+    expect(refused).toMatchObject({ ok: false, error: { kind: "malformed" } });
+  });
+
+  it("records superblock checksum mismatch as a limitation and drops completeness", async () => {
+    const built = buildRomfsImage({
+      volumeName: "bad-sb",
+      corruptSuperblockChecksum: true,
+      entries: [{ kind: "file", name: "a.txt", content: "hello" }],
+    });
+    const result = await parseRomfsImage(
+      built.bytes.length,
+      bufferReader(built.bytes),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.complete).toBe(false);
+    expect(result.value.metadata.superblock_checksum.valid).toBe(false);
+    expect(result.value.metadata.superblock_checksum.computed_sum).not.toBe(0);
+    expect(
+      result.value.limitations.some((line) =>
+        line.includes("superblock checksum mismatch"),
+      ),
+    ).toBe(true);
+  });
+
+  it("records per-header checksum mismatch in counts, entry limitations, and completeness", async () => {
+    const built = buildRomfsImage({
+      entries: [
+        {
+          kind: "file",
+          name: "corrupt.bin",
+          content: "data",
+          corruptHeaderChecksum: true,
+        },
+      ],
+    });
+    const result = await parseRomfsImage(
+      built.bytes.length,
+      bufferReader(built.bytes),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.complete).toBe(false);
+    expect(result.value.metadata.invalid_header_checksum_count).toBe(1);
+    expect(result.value.entries[0]?.headerChecksumValid).toBe(false);
+    expect(
+      result.value.entries[0]?.limitations.some((line) =>
+        line.includes("header checksum"),
+      ),
+    ).toBe(true);
+  });
+
+  it("preserves non-UTF-8 volume names as hex and renames unsafe filenames safely", async () => {
+    const built = buildRomfsImage({
+      volumeName: Uint8Array.from([0x80, 0xff, 0x41]),
+      entries: [
+        { kind: "file", name: "bad/name", content: "one" },
+        { kind: "file", name: "dup.txt", content: "two" },
+        { kind: "file", name: "dup.txt", content: "three" },
+      ],
+    });
+    const result = await parseRomfsImage(
+      built.bytes.length,
+      bufferReader(built.bytes),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.metadata.volume_name).toBeNull();
+    expect(result.value.metadata.volume_name_hex).toBe("80ff41");
+    expect(result.value.entries.map((entry) => entry.path)).toEqual([
+      "entry-0",
+      "dup.txt",
+      "dup.txt-2",
+    ]);
+    expect(result.value.entries[0]?.sourceName).toBe("bad/name");
+  });
+
+  it("keeps non-UTF-8 filename bytes as a structured fact", async () => {
+    const built = buildRomfsImage({
+      entries: [
+        { kind: "file", name: Uint8Array.from([0xe9]), content: "one" },
+        { kind: "file", name: "\u00e9", content: "one" },
+      ],
+    });
+    const result = await parseRomfsImage(
+      built.bytes.length,
+      bufferReader(built.bytes),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const [latin1, utf8] = result.value.entries;
+    expect(latin1?.sourceName).toBe("\u00e9");
+    expect(latin1?.metadata.source_name_bytes_hex).toBe("e9");
+    expect(utf8?.sourceName).toBe("\u00e9");
+    expect(utf8?.metadata).not.toHaveProperty("source_name_bytes_hex");
+  });
+
+  it("records trailing bytes and truncated images with explicit limitations", async () => {
+    const withTrail = buildRomfsImage({
+      entries: [{ kind: "file", name: "ok.txt", content: "ok" }],
+      trailingBytes: 24,
+    });
+    const trailRes = await parseRomfsImage(
+      withTrail.bytes.length,
+      bufferReader(withTrail.bytes),
+    );
+    expect(trailRes.ok).toBe(true);
+    if (!trailRes.ok) return;
+    expect(trailRes.value.complete).toBe(false);
+    expect(trailRes.value.metadata.trailing_bytes).toBe(24);
+    expect(trailRes.value.entries[0]).not.toHaveProperty("truncation");
+    expect(
+      trailRes.value.limitations.some((line) => line.includes("trailing byte")),
+    ).toBe(true);
+
+    const entries = [
+      { kind: "file", name: "short.txt", content: "0123456789abcdef" },
+    ] as const;
+    const full = buildRomfsImage({ entries });
+    const truncated = Buffer.from(
+      full.bytes.subarray(0, full.bytes.length - 8),
+    );
+    const truncRes = await parseRomfsImage(
+      truncated.length,
+      bufferReader(truncated),
+    );
+    expect(truncRes.ok).toBe(true);
+    if (!truncRes.ok) return;
+    expect(truncRes.value.complete).toBe(false);
+    expect(truncRes.value.entries[0]?.truncated).toBe(true);
+    const fileTruncation = truncRes.value.entries[0]?.truncation;
+    expect(fileTruncation).toEqual({
+      boundary: "file_size",
+      message: expect.stringContaining(
+        `is truncated past file size (${String(truncated.length)}) and cannot be read.`,
+      ),
+    });
+    expect(truncRes.value.entries[0]?.limitations).toContain(
+      fileTruncation?.message,
+    );
+    expect(
+      truncRes.value.limitations.some((line) => line.includes("truncated")),
+    ).toBe(true);
+
+    const undersized = buildRomfsImage({
+      entries,
+      overrideFullSize: truncated.length,
+    });
+    const undersizedRes = await parseRomfsImage(
+      undersized.bytes.length,
+      bufferReader(undersized.bytes),
+    );
+    if (!undersizedRes.ok) throw new Error("Expected a parsed ROMFS image");
+    const entry = undersizedRes.value.entries[0];
+    expect(entry?.truncated).toBe(true);
+    expect(entry?.truncation).toEqual({
+      boundary: "full_size",
+      message: expect.stringContaining(
+        `extends past declared full_size (${String(undersized.fullSize)}) and cannot be read.`,
+      ),
+    });
+    expect(entry?.limitations).toContain(entry?.truncation?.message);
+  });
+
+  it("rejects cyclic next_filehdr and spec_info pointers as malformed", async () => {
+    const built = buildRomfsImage({
+      entries: [
+        {
+          kind: "directory",
+          name: "loop",
+          includeDotEntries: false,
+          children: [{ kind: "file", name: "child.txt", content: "x" }],
+        },
+      ],
+    });
+    const loopHeader = built.headerOffsets.get("loop")!;
+    // Point loop's spec_info back to itself.
+    const cyclicDir = Buffer.from(built.bytes);
+    cyclicDir.writeUInt32BE(loopHeader, loopHeader + 4);
+    const dirRes = await parseRomfsImage(
+      cyclicDir.length,
+      bufferReader(cyclicDir),
+    );
+    expect(dirRes.ok).toBe(false);
+    if (!dirRes.ok) {
+      expect(dirRes.error.kind).toBe("malformed");
+      expect(dirRes.error.message).toContain("cycle");
+    }
+
+    // Point next_filehdr of loop back to itself.
+    const cyclicSibling = Buffer.from(built.bytes);
+    const origNext = cyclicSibling.readUInt32BE(loopHeader);
+    cyclicSibling.writeUInt32BE(
+      ((loopHeader & 0xfffffff0) | (origNext & 0x0f)) >>> 0,
+      loopHeader,
+    );
+    const sibRes = await parseRomfsImage(
+      cyclicSibling.length,
+      bufferReader(cyclicSibling),
+    );
+    expect(sibRes.ok).toBe(false);
+    if (!sibRes.ok) {
+      expect(sibRes.error.kind).toBe("malformed");
+      expect(sibRes.error.message).toContain("cycle");
+    }
+  });
+
+  it("keeps entries read before a walk failure when inventorying", async () => {
+    const built = buildRomfsImage({
+      entries: [
+        { kind: "file", name: "first.txt", content: "1" },
+        {
+          kind: "directory",
+          name: "loop",
+          includeDotEntries: false,
+          children: [{ kind: "file", name: "child.txt", content: "x" }],
+        },
+      ],
+    });
+    const loopHeader = built.headerOffsets.get("loop")!;
+    const cyclicDir = Buffer.from(built.bytes);
+    cyclicDir.writeUInt32BE(loopHeader, loopHeader + 4);
+    const res = await inventoryRomfsImage(
+      cyclicDir.length,
+      bufferReader(cyclicDir),
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.entries.map((entry) => entry.path)).toEqual([
+      "first.txt",
+      "loop",
+    ]);
+    expect(res.value.complete).toBe(false);
+    expect(res.value.stoppedBy?.kind).toBe("malformed");
+    expect(res.value.limitations.join("\n")).toMatch(
+      /walk stopped early: .*cycle/,
+    );
+    expect(res.value.metadata.file_count).toBe(1);
+
+    const limited = await inventoryRomfsImage(cyclicDir.length, {
+      ...bufferReader(cyclicDir),
+      maxVisitedEntries: 3,
+    });
+    expect(limited.ok).toBe(true);
+    if (!limited.ok) return;
+    expect(limited.value.stoppedBy?.kind).toBe("limit");
+    expect(limited.value.entries.map((entry) => entry.path)).toEqual([
+      "first.txt",
+    ]);
+  });
+
+  it("rejects out-of-range and unaligned header pointers", async () => {
+    const built = buildRomfsImage({
+      includeRootDotEntries: false,
+      entries: [{ kind: "file", name: "a.txt", content: "hi" }],
+    });
+    const offset = built.headerOffsets.get("a.txt")!;
+    const outOfRange = Buffer.from(built.bytes);
+    outOfRange.writeUInt32BE(((built.fullSize + 64) | 0x02) >>> 0, offset);
+    const rangeRes = await parseRomfsImage(
+      outOfRange.length,
+      bufferReader(outOfRange),
+    );
+    expect(rangeRes.ok).toBe(false);
+    if (!rangeRes.ok) expect(rangeRes.error.kind).toBe("malformed");
+
+    // Unaligned spec_info on the root directory header.
+    const dirBuilt = buildRomfsImage({
+      includeRootDotEntries: false,
+      entries: [{ kind: "directory", name: "d", children: [] }],
+    });
+    const dirOffset = dirBuilt.headerOffsets.get("d")!;
+    const unaligned = Buffer.from(dirBuilt.bytes);
+    unaligned.writeUInt32BE(dirOffset + 4, dirOffset + 4);
+    const alignRes = await parseRomfsImage(
+      unaligned.length,
+      bufferReader(unaligned),
+    );
+    expect(alignRes).toMatchObject({
+      ok: false,
+      error: {
+        kind: "malformed",
+        message: expect.stringContaining("spec_info pointer"),
+      },
+    });
+  });
+
+  it("enforces directory depth, entry count, filename length, and path budget ceilings", async () => {
+    const makeNested = (depth: number): RomfsFixtureNode =>
+      depth === 0
+        ? { kind: "file", name: "leaf.txt", content: "ok" }
+        : {
+            kind: "directory",
+            name: `d${String(depth)}`,
+            includeDotEntries: false,
+            children: [makeNested(depth - 1)],
+          };
+
+    const deep = buildRomfsImage({
+      entries: [makeNested(4)],
+    });
+    const depthRes = await parseRomfsImage(deep.bytes.length, {
+      ...bufferReader(deep.bytes),
+      maxDirectoryDepth: 3,
+    });
+    expect(depthRes.ok).toBe(false);
+    if (!depthRes.ok) {
+      expect(depthRes.error.kind).toBe("limit");
+      expect(
+        depthRes.error.failure.kind === "limit"
+          ? depthRes.error.failure.limit.name
+          : null,
+      ).toBe(ROMFS_DIRECTORY_DEPTH_LIMIT);
+    }
+
+    const manyEntries = buildRomfsImage({
+      includeRootDotEntries: false,
+      entries: [
+        { kind: "file", name: "f1", content: "1" },
+        { kind: "file", name: "f2", content: "2" },
+        { kind: "file", name: "f3", content: "3" },
+      ],
+    });
+    const countRes = await parseRomfsImage(manyEntries.bytes.length, {
+      ...bufferReader(manyEntries.bytes),
+      maxVisitedEntries: 2,
+    });
+    expect(countRes.ok).toBe(false);
+    if (!countRes.ok) {
+      expect(countRes.error.kind).toBe("limit");
+      expect(
+        countRes.error.failure.kind === "limit"
+          ? countRes.error.failure.limit.name
+          : null,
+      ).toBe(ROMFS_VISITED_ENTRIES_LIMIT);
+    }
+
+    const longName = buildRomfsImage({
+      includeRootDotEntries: false,
+      entries: [{ kind: "file", name: "x".repeat(40), content: "1" }],
+    });
+    const nameRes = await parseRomfsImage(longName.bytes.length, {
+      ...bufferReader(longName.bytes),
+      maxNameBytes: 16,
+    });
+    expect(nameRes.ok).toBe(false);
+    if (!nameRes.ok) {
+      expect(nameRes.error.kind).toBe("limit");
+      expect(
+        nameRes.error.failure.kind === "limit"
+          ? nameRes.error.failure.limit.name
+          : null,
+      ).toBe(ROMFS_NAME_BYTES_LIMIT);
+    }
+
+    const pathRes = await parseRomfsImage(deep.bytes.length, {
+      ...bufferReader(deep.bytes),
+      maxPathBytes: 24,
+    });
+    expect(pathRes.ok).toBe(false);
+    if (!pathRes.ok) {
+      expect(pathRes.error.kind).toBe("limit");
+      expect(
+        pathRes.error.failure.kind === "limit"
+          ? pathRes.error.failure.limit.name
+          : null,
+      ).toBe(ROMFS_PATH_BYTES_LIMIT);
+    }
+  });
+
+  it("bounds aggregate retained symlink targets", async () => {
+    const { bytes } = buildRomfsImage({
+      entries: [
+        { kind: "symlink", name: "a", target: "/bin" },
+        { kind: "symlink", name: "b", target: "/etc" },
+        { kind: "symlink", name: "c", target: "/lib" },
+      ],
+    });
+    const reader = bufferReader(bytes);
+    const refused = await parseRomfsImage(bytes.length, {
+      ...reader,
+      maxSymlinkTargetBytes: 11,
+    });
+    expect(refused).toMatchObject({
+      ok: false,
+      error: {
+        kind: "limit",
+        failure: {
+          field: "symlink_target",
+          limit: {
+            name: ROMFS_SYMLINK_TARGET_BYTES_LIMIT,
+            maximum: 11,
+            required: 12,
+          },
+        },
+      },
+    });
+
+    const accepted = await parseRomfsImage(bytes.length, {
+      ...reader,
+      maxSymlinkTargetBytes: 13,
+    });
+    expect(accepted).toMatchObject({
+      ok: true,
+      value: { complete: true, metadata: { symlink_count: 3 } },
+    });
+  });
+
+  it("computes big-endian 32-bit word sums consistently", () => {
+    const buf = Buffer.from([0x00, 0x00, 0x00, 0x01, 0xff, 0xff, 0xff, 0xff]);
+    expect(romfsWordSum(buf)).toBe(0);
+  });
+});
