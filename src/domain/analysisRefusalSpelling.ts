@@ -7,6 +7,8 @@ import type { AnalysisCallerLifetime } from "./analysisErrorBase.js";
  * adapter that delivers it; no adapter rewrites the sentence afterwards.
  */
 export interface AnalysisRefusalSpelling {
+  /** A callable operation name; absent when this adapter has no command. */
+  readonly operationLabel?: (operation: string) => string | undefined;
   /** The caller's lifetime, which selects a setting's route; else the projection's. */
   readonly callerLifetime?: AnalysisCallerLifetime;
   /** The adapter's name for `operation`'s per-call control `parameter`. */
@@ -25,6 +27,7 @@ export interface AnalysisRefusalSpelling {
 
 /** MCP names a control by its contract field and the call by its tool. */
 export const MCP_REFUSAL_SPELLING: AnalysisRefusalSpelling = {
+  operationLabel: (operation) => operation,
   control: (parameter) => parameter,
   call: (operation) => `the next ${operation} call`,
   providerSelection: (providerId) =>

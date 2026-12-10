@@ -531,6 +531,7 @@ export const cliRefusalSpelling = (
 ): AnalysisRefusalSpelling => {
   const controls = orderedOperations(context.operations, undefined);
   return {
+    operationLabel: (operation) => projectedCommand(context, operation),
     callerLifetime: "invocation",
     control: (parameter, operation) => {
       const operations = orderedOperations(context.operations, operation);
