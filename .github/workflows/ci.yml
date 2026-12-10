@@ -1295,6 +1295,29 @@ jobs:
         run: |
           $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
           node scripts/verify-portable-windows.mjs --directory "$portable" --powershell (Get-Command pwsh).Source
+      - name: Verify portable runtime from a UNC share
+        if: matrix.suite == 'package'
+        timeout-minutes: 10
+        run: |
+          $portable = Join-Path $env:RUNNER_TEMP 'rea %PATH% & !NAME! 便携包'
+          $shareName = 'rea-' + [Guid]::NewGuid().ToString('N')
+          $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+          New-SmbShare -Name $shareName -Path $portable -FullAccess $identity -ErrorAction Stop | Out-Null
+          $verificationError = $null
+          try {
+            node scripts/verify-portable-windows.mjs --directory "\\localhost\$shareName"
+            if ($LASTEXITCODE -ne 0) { throw "UNC portable verification failed with exit code $LASTEXITCODE" }
+          } catch {
+            $verificationError = $_
+          }
+          try {
+            Remove-SmbShare -Name $shareName -Force -Confirm:$false -ErrorAction Stop
+          } catch {
+            if ($null -ne $verificationError) { Write-Error $verificationError -ErrorAction Continue }
+            Write-Error "Test SMB share remains: $shareName" -ErrorAction Continue
+            throw
+          }
+          if ($null -ne $verificationError) { throw $verificationError }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: matrix.suite == 'package'
         with:

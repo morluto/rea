@@ -80,41 +80,44 @@ it("imports the source Windows owner without dist using a fake native authority"
   expect(calls).toEqual(["process_spawn", "process_poll", "process_close"]);
 });
 
-it("passes cross-spawn's resolved executable to the native owner", () => {
-  const parserPath = require.resolve("cross-spawn/lib/parse");
-  require(parserPath);
-  const parserModule = require.cache[parserPath];
-  if (parserModule === undefined)
-    throw new Error("cross-spawn parser was not loaded");
-  const originalParser = parserModule.exports;
-  let received: unknown[] | undefined;
-  class CaptureOwnedProcess {
-    constructor(...arguments_: unknown[]) {
-      received = arguments_;
+it.each(["C:\\runtime\\node.exe", "\\\\localhost\\rea-test\\node.exe"])(
+  "passes cross-spawn's resolved executable %s to the native owner",
+  (executable) => {
+    const parserPath = require.resolve("cross-spawn/lib/parse");
+    require(parserPath);
+    const parserModule = require.cache[parserPath];
+    if (parserModule === undefined)
+      throw new Error("cross-spawn parser was not loaded");
+    const originalParser = parserModule.exports;
+    let received: unknown[] | undefined;
+    class CaptureOwnedProcess {
+      constructor(...arguments_: unknown[]) {
+        received = arguments_;
+      }
     }
-  }
-  parserModule.exports = () => ({
-    command: "node",
-    file: "C:\\runtime\\node.exe",
-    args: ["-e", "code"],
-    options: {},
-  });
-  try {
-    createWindowsOwnedCommand({
-      WindowsOwnedProcess: CaptureOwnedProcess as never,
+    parserModule.exports = () => ({
       command: "node",
-      arguments: ["-e", "code"],
-      cwd: undefined,
-      environment: {},
+      file: executable,
+      args: ["-e", "code"],
+      options: {},
     });
-  } finally {
-    parserModule.exports = originalParser;
-  }
+    try {
+      createWindowsOwnedCommand({
+        WindowsOwnedProcess: CaptureOwnedProcess as never,
+        command: "node",
+        arguments: ["-e", "code"],
+        cwd: undefined,
+        environment: {},
+      });
+    } finally {
+      parserModule.exports = originalParser;
+    }
 
-  expect(received?.[0]).toBe("C:\\runtime\\node.exe");
-  expect(received?.[1]).toEqual(["-e", "code"]);
-  expect(received?.[5]).toMatchObject({ protocolStdin: false });
-});
+    expect(received?.[0]).toBe(executable);
+    expect(received?.[1]).toEqual(["-e", "code"]);
+    expect(received?.[5]).toMatchObject({ protocolStdin: false });
+  },
+);
 
 it("supervises protocol stdin errors until the owned job and stream close", async () => {
   const calls: string[] = [];
@@ -448,5 +451,29 @@ it
     } finally {
       await commands.close();
     }
+  },
+);
+
+it
+  .runIf(process.platform === "win32")
+  .each([
+    "relative.exe",
+    "C:relative.exe",
+    "\\root-relative.exe",
+    "\\\\server\\share",
+    "\\\\.\\pipe\\application",
+    "\\\\?\\C:\\application.exe",
+  ])(
+  "rejects non-ordinary executable path %s at the native owner",
+  (command) => {
+    const authority = requireWindowsNativeAuthority();
+    expect(() =>
+      authority.call("process_spawn", [
+        command,
+        JSON.stringify(command),
+        "",
+        [],
+      ]),
+    ).toThrow("Owned Windows process requires an absolute executable path");
   },
 );
