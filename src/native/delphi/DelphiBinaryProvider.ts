@@ -51,6 +51,7 @@ import {
   DFM_SIGNATURE,
   type DfmBudget,
   type DfmForm,
+  type DfmResourceKey,
 } from "../../domain/native/delphiDfm.js";
 import {
   scanDelphiVmts,
@@ -210,9 +211,12 @@ const inspectSource = async (
   let dvclal: DelphiBinaryReport["dvclal"] = null;
   const formRanges: Pick<
     DfmForm,
-    "resource" | "language" | "offset" | "bytes"
+    "resource_index" | "language" | "offset" | "bytes"
   >[] = [];
-  for (const entry of rcdata)
+  /** Each entry holding a form, stored once however many languages it has. */
+  const formResources: DfmResourceKey[] = [];
+  for (const entry of rcdata) {
+    let resourceIndex: number | undefined;
     for (const payload of entry.payloads) {
       signal?.throwIfAborted();
       const range = { offset: payload.offset, bytes: payload.bytes };
@@ -233,13 +237,19 @@ const inspectSource = async (
         (await source.readRange(range.offset, DFM_SIGNATURE.length)).equals(
           DFM_SIGNATURE,
         )
-      )
+      ) {
+        if (resourceIndex === undefined) {
+          resourceIndex = formResources.length;
+          formResources.push(entry.key);
+        }
         formRanges.push({
-          resource: entry.key,
+          resource_index: resourceIndex,
           language: payload.language,
           ...range,
         });
+      }
     }
+  }
 
   let scan: (DelphiVmtScan & { readonly sections: string[] }) | undefined;
   const budget: DfmBudget = {
@@ -290,6 +300,7 @@ const inspectSource = async (
         },
       },
       forms: {
+        resources: formResources,
         items,
         coverage: {
           status: items.some((form) => form.stop_reason !== null)

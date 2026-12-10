@@ -92,8 +92,11 @@ control.
 
 ## Forms
 
-Each RT_RCDATA resource that starts with `TPF0` is a binary form stream. A
-form reports its resource, file range and `status`:
+Each RT_RCDATA resource that starts with `TPF0` is a binary form stream.
+Each language of an entry is its own form. `forms.resources` lists each entry
+that holds a form once, by name or ID, and a form names its entry by
+`resource_index`, so an entry's name is not repeated for every language. A
+form reports its `resource_index`, `language`, file range and `status`:
 
 - `decoded`: the whole stream;
 - `malformed`: decoding failed at `error.offset`; the objects read before

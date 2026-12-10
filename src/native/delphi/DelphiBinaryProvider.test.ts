@@ -105,8 +105,11 @@ describe("Delphi binary provider", () => {
       ]);
       const [decoded] = report.forms.items;
       expect(report.forms.items).toHaveLength(1);
+      expect(report.forms.resources).toEqual([
+        { kind: "name", name: "TFORM1" },
+      ]);
       expect(decoded).toMatchObject({
-        resource: { kind: "name", name: "TFORM1" },
+        resource_index: 0,
         status: "decoded",
         root_class: "TForm1",
         root_class_vmt_rva: image.vmtRva("TForm1"),
@@ -413,6 +416,33 @@ describe("Delphi binary provider", () => {
       expect.objectContaining({ property: "OnCreate", method: "Handled" }),
     ]);
     expect(elapsed).toBeLessThan(500);
+  });
+
+  it("stores a form resource's name once however many languages it has", async () => {
+    // Each language of an RT_RCDATA entry is its own form; repeating the
+    // entry's name in every form row let one long name multiply by the
+    // language count in the report.
+    const name = `TFORM_${"X".repeat(4_000)}`;
+    const languages = 64;
+    const image = delphiPeFixture({
+      classes: [
+        { name: "TObject" },
+        { name: "TForm1", parent: "TObject", methods: ["FormCreate"] },
+      ],
+      resources: Array.from({ length: languages }, (_, language) => ({
+        name,
+        language: 1024 + language,
+        payload: form("Form1", "FormCreate"),
+      })),
+    });
+    const result = await inspect(image.bytes);
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    expect(result.value.forms.resources).toEqual([{ kind: "name", name }]);
+    expect(result.value.forms.items).toHaveLength(languages);
+    expect(
+      result.value.forms.items.every((item) => item.resource_index === 0),
+    ).toBe(true);
+    expect(JSON.stringify(result.value).split(name)).toHaveLength(2);
   });
 
   it("reads no classes from a plain PE and reports no markers", async () => {
