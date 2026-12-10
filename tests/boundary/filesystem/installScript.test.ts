@@ -181,7 +181,7 @@ describe("curl installer scenarios", () => {
     const fixture = await createFixture();
     await rm(join(fixture.bin, "curl"));
     await expect(
-      runInstaller(fixture, ["--version", "0.3.0"], {
+      runInstaller(fixture, [], {
         PATH: fixture.bin,
       }),
     ).rejects.toMatchObject({
@@ -189,6 +189,24 @@ describe("curl installer scenarios", () => {
         "REA installation failed: curl is required. Install curl, then rerun this installer.\n",
     });
   });
+  it.each([
+    ["--version", ["--version", "0.3.0"], {}],
+    ["REA_VERSION", [], { REA_VERSION: "0.3.0" }],
+  ] as const)(
+    "installs a pinned version via %s without curl",
+    async (_source, args, env) => {
+      const fixture = await createFixture();
+      await rm(join(fixture.bin, "curl"));
+      const { stdout } = await runInstaller(fixture, args, {
+        ...env,
+        PATH: fixture.bin,
+      });
+      expect(stdout).toContain("REA 0.3.0 is installed");
+      expect(await readFile(fixture.npmLog, "utf8")).toContain(
+        "rea-agents@0.3.0",
+      );
+    },
+  );
 });
 
 describe("installer reported version", () => {
