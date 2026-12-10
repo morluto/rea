@@ -1,4 +1,4 @@
-import type { JsonValue } from "../jsonValue.js";
+import { equalJsonValues, type JsonValue } from "../jsonValue.js";
 import { iterateUrlQueryParameters } from "../recordedTransportUrl.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 
@@ -173,42 +173,20 @@ const isScalar = (
   typeof value === "number" ||
   typeof value === "boolean";
 
-const jsonValuesEqual = (left: JsonValue, right: JsonValue): boolean => {
-  if (left === right) return true;
-  if (
-    left === null ||
-    right === null ||
-    typeof left !== "object" ||
-    typeof right !== "object"
-  )
-    return false;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    return (
-      Array.isArray(left) &&
-      Array.isArray(right) &&
-      left.length === right.length &&
-      left.every((item, index) => jsonValuesEqual(item, right[index]!))
-    );
-  }
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  return (
-    leftKeys.length === rightKeys.length &&
-    leftKeys.every(
-      (key) =>
-        Object.hasOwn(right, key) && jsonValuesEqual(left[key]!, right[key]!),
-    )
-  );
-};
-
-/** PostgREST equality compares scalars by string form or whole JSON containers, never array membership. */
+/** PostgREST equality compares numbers numerically, strings/booleans by string form, and containers via whole JSON equality. */
 const postgrestValueEquals = (field: JsonValue, rawTarget: string): boolean => {
+  if (typeof field === "number") {
+    const trimmed = rawTarget.trim();
+    if (trimmed.length === 0) return false;
+    const num = Number(trimmed);
+    return Number.isFinite(num) && field === num;
+  }
   if (isScalar(field)) return String(field) === rawTarget;
   const trimmed = rawTarget.trim();
   if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) return false;
   try {
     const parsed = JSON.parse(trimmed) as JsonValue;
-    return jsonValuesEqual(field, parsed);
+    return equalJsonValues(field, parsed);
   } catch {
     return false;
   }

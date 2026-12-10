@@ -44,6 +44,7 @@ export interface JavaScriptSdkClientSummary {
     readonly source_specifier: string;
     readonly source_name: string;
   }[];
+  readonly local_exports?: readonly string[];
   readonly wildcard_reexports?: readonly string[];
   readonly has_sdk_marker: boolean;
 }

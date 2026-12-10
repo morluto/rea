@@ -387,11 +387,12 @@ export const answerQuery = (
       };
 };
 
-/** Fields every listed item holds the value in, keeping literal equality alongside PostgREST operator candidates. */
+/** Fields every listed item holds the value in, ordering PostgREST operators first only on PostgREST routes. */
 const filterFields = (
   items: readonly JsonObject[],
   name: string,
   value: string,
+  preferPostgrest = false,
 ): { readonly field: string; readonly syntax?: "postgrest" }[] => {
   if (items.length === 0) return [];
   const byNameSimilarity = (left: string, right: string) =>
@@ -417,7 +418,9 @@ const filterFields = (
           .sort(byNameSimilarity)
           .slice(0, 4)
           .map((field) => ({ field, syntax: "postgrest" as const }));
-  return [...literal, ...operators];
+  return preferPostgrest
+    ? [...operators, ...literal]
+    : [...literal, ...operators];
 };
 
 const isUrl = (value: string): boolean =>
@@ -447,6 +450,7 @@ const choicesFor = (
   name: string,
   value: string,
   items: readonly JsonObject[],
+  preferPostgrest = false,
 ): QueryParameter[] => {
   const key = name.toLowerCase();
   const choices: QueryParameter[] = [];
@@ -470,7 +474,7 @@ const choicesFor = (
     if (fields.length > 0) choices.push({ role: "search", fields });
   }
   if (choices.length === 0 || SEARCH.has(key))
-    for (const candidate of filterFields(items, name, value))
+    for (const candidate of filterFields(items, name, value, preferPostgrest))
       choices.push(
         candidate.syntax === undefined
           ? { role: "filter", field: candidate.field }
@@ -488,12 +492,13 @@ const choicesFor = (
 export const lineChoices = (
   values: ReadonlyMap<string, string>,
   items: readonly JsonObject[],
+  preferPostgrest = false,
 ): [string, QueryParameter[]][] =>
   values.size > MAX_QUERY_NAMES
     ? []
     : [...values].map(([name, value]) => [
         name,
-        choicesFor(name, value, items),
+        choicesFor(name, value, items, preferPostgrest),
       ]);
 
 const listsAsRecorded = (

@@ -299,7 +299,11 @@ const listQuery = (
       const items =
         body === undefined ? undefined : listItems(body, plan.pointer);
       if (body === undefined || items === undefined) return;
-      const choices = lineChoices(values, items);
+      const choices = lineChoices(
+        values,
+        items,
+        isPostgrestTablePath(plan.type),
+      );
       context.retain(ENTRY_BYTES * (items.length + choices.length * 4 + 2));
       lines.push({
         ordinal: record.ordinal,

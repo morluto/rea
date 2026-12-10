@@ -840,6 +840,7 @@ export const createSupabaseSdkScan = (
     string,
     { readonly source_specifier: string; readonly source_name: string }
   >();
+  const localExports = new Set<string>();
   const wildcardReexports = new Set<string>();
   const rawCalls: CallNode[] = [];
 
@@ -1004,8 +1005,16 @@ export const createSupabaseSdkScan = (
             const target = resolveImportTarget(declarator.id);
             if (target !== undefined)
               reexportedClients.set(declarator.id.name, target);
+            else localExports.add(declarator.id.name);
           }
         }
+      } else if (
+        (t.isFunctionDeclaration(node.declaration) ||
+          t.isClassDeclaration(node.declaration)) &&
+        node.declaration.id !== null &&
+        node.declaration.id !== undefined
+      ) {
+        localExports.add(node.declaration.id.name);
       }
       for (const spec of node.specifiers) {
         if (t.isExportNamespaceSpecifier(spec)) {
@@ -1041,6 +1050,7 @@ export const createSupabaseSdkScan = (
         }
         const target = resolveImportTarget(spec.local);
         if (target !== undefined) reexportedClients.set(exported, target);
+        else localExports.add(exported);
       }
       return;
     }
@@ -1052,6 +1062,7 @@ export const createSupabaseSdkScan = (
       }
       const target = resolveImportTarget(node.declaration);
       if (target !== undefined) reexportedClients.set("default", target);
+      else localExports.add("default");
       return;
     }
     if (t.isAssignmentExpression(node) && node.operator === "=") {
@@ -1074,6 +1085,7 @@ export const createSupabaseSdkScan = (
       }
       const target = resolveImportTarget(node.right);
       if (target !== undefined) reexportedClients.set(exportName, target);
+      else localExports.add(exportName);
     }
   };
 
@@ -1630,6 +1642,7 @@ export const createSupabaseSdkScan = (
           source_specifier: target.source_specifier,
           source_name: target.source_name,
         }));
+      const localExportList = uniqueSorted([...localExports]);
       const wildcardList = uniqueSorted([...wildcardReexports]);
       const clientSummaries: JavaScriptSdkClientSummary[] =
         hasSourceMarker ||
@@ -1637,6 +1650,7 @@ export const createSupabaseSdkScan = (
         discoveredOrigins.size > 0 ||
         exportedClients.size > 0 ||
         reexportedList.length > 0 ||
+        localExportList.length > 0 ||
         wildcardList.length > 0 ||
         endpoints.length > 0
           ? [
@@ -1651,6 +1665,9 @@ export const createSupabaseSdkScan = (
                 ...(reexportedList.length === 0
                   ? {}
                   : { reexported_clients: reexportedList }),
+                ...(localExportList.length === 0
+                  ? {}
+                  : { local_exports: localExportList }),
                 ...(wildcardList.length === 0
                   ? {}
                   : { wildcard_reexports: wildcardList }),

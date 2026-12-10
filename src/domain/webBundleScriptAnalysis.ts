@@ -32,6 +32,7 @@ const sdkClientSummarySchema = z.strictObject({
       }),
     )
     .exactOptional(),
+  local_exports: z.array(z.string()).exactOptional(),
   wildcard_reexports: z.array(z.string()).exactOptional(),
   has_sdk_marker: z.boolean(),
 });

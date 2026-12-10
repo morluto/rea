@@ -162,7 +162,14 @@ describe("postgrestQuery syntax parser and evaluator", () => {
     expect(evaluatePostgrestFilter(notIsTrue, false)).toBe(true);
     expect(evaluatePostgrestFilter(notIsTrue, true)).toBe(false);
 
-    // Ordinary API literal filter values shaped like PostgREST operators keep working alongside PostgREST operator inference.
+    // Numeric PostgREST equality compares numerically for number columns while staying textual for strings.
+    const eqOnePointZero = parsePostgrestFilter("eq.1.0")!;
+    const inOnePointZero = parsePostgrestFilter("in.(1.0)")!;
+    expect(evaluatePostgrestFilter(eqOnePointZero, 1)).toBe(true);
+    expect(evaluatePostgrestFilter(eqOnePointZero, "1")).toBe(false);
+    expect(evaluatePostgrestFilter(inOnePointZero, 1)).toBe(true);
+
+    // Ordinary API literal filter values shaped like PostgREST operators keep working; PostgREST routes prefer operator semantics.
     const ordinaryEntities = [
       {
         type: "tickets",
@@ -193,6 +200,29 @@ describe("postgrestQuery syntax parser and evaluator", () => {
     ]);
     expect(learnedOrdinary?.parameters).toEqual({
       status: { role: "filter", field: "status" },
+    });
+    const learnedPostgrest = learnQuery([
+      {
+        ordinal: 1,
+        values: queryValues,
+        listed: ["1"],
+        choices: lineChoices(
+          queryValues,
+          [{ id: "1", status: "neq.closed" }],
+          true,
+        ),
+        entities: [
+          { ...ordinaryEntities[0]!, collection: "/rest/v1/tickets" },
+          {
+            ...ordinaryEntities[1]!,
+            collection: "/rest/v1/tickets",
+            fields: { id: "2", status: "closed" },
+          },
+        ],
+      },
+    ]);
+    expect(learnedPostgrest?.parameters).toEqual({
+      status: { role: "filter", field: "status", syntax: "postgrest" },
     });
 
     // Null placement modifiers override default asc/desc null placement in evaluateQuery.

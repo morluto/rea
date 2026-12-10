@@ -661,5 +661,55 @@ describe("supabase-js client SDK static endpoint detection", () => {
         origin_source: "unknown",
       }),
     });
+
+    // Local exports shadow `export * from "./client.js"`, and marker-only units do not borrow unrelated bundle origins.
+    const shadowedBarrel = analyzeJavaScriptStaticSource(`
+      export * from "./client.js";
+      export const db = { from: () => ({ select: () => [] }) };
+    `);
+    const shadowedConsumer = analyzeJavaScriptStaticSource(`
+      import { db } from "./shadow-index.js";
+      db.from("items").select("*");
+    `);
+    const shadowedBundle = resolveBundleClientSdkFindings([
+      {
+        id: "src/client.js",
+        endpoints: clientChunk.endpoints,
+        sdkClients: clientChunk.sdk_clients ?? [],
+        deferredCalls: clientChunk.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "src/shadow-index.js",
+        endpoints: shadowedBarrel.endpoints,
+        sdkClients: shadowedBarrel.sdk_clients ?? [],
+        deferredCalls: shadowedBarrel.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "src/shadow-consumer.js",
+        endpoints: shadowedConsumer.endpoints,
+        sdkClients: shadowedConsumer.sdk_clients ?? [],
+        deferredCalls: shadowedConsumer.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "src/runtime.js",
+        endpoints: runtimeMarkerChunk.endpoints,
+        sdkClients: runtimeMarkerChunk.sdk_clients ?? [],
+        deferredCalls: runtimeMarkerChunk.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "src/caller.js",
+        endpoints: markerRpcCaller.endpoints,
+        sdkClients: markerRpcCaller.sdk_clients ?? [],
+        deferredCalls: markerRpcCaller.deferred_sdk_calls ?? [],
+      },
+    ]);
+    expect(shadowedBundle[2]?.promotedCalls).toEqual([]);
+    expect(shadowedBundle[4]?.promotedCalls[0]).toMatchObject({
+      resolvedValue: "/rest/v1/rpc/create_widget",
+      binding_evidence: {
+        resolved_source: "src/runtime.js",
+        origin_source: "unknown",
+      },
+    });
   });
 });

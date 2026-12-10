@@ -147,6 +147,10 @@ export const resolveBundleClientSdkFindings = <
       >
     >
   >();
+  const localExportsByUnit = new Map<
+    string,
+    Map<string, ReadonlySet<string>>
+  >();
   const wildcardsByUnit = new Map<string, Map<string, readonly string[]>>();
 
   for (const unit of units) {
@@ -196,6 +200,14 @@ export const resolveBundleClientSdkFindings = <
             source_name: reexported.source_name,
           });
       }
+      if ((summary.local_exports?.length ?? 0) > 0) {
+        let byProfile = localExportsByUnit.get(unit.id);
+        if (byProfile === undefined) {
+          byProfile = new Map();
+          localExportsByUnit.set(unit.id, byProfile);
+        }
+        byProfile.set(summary.profile, new Set(summary.local_exports!));
+      }
       if ((summary.wildcard_reexports?.length ?? 0) > 0) {
         let byProfile = wildcardsByUnit.get(unit.id);
         if (byProfile === undefined) {
@@ -213,8 +225,6 @@ export const resolveBundleClientSdkFindings = <
       ? [...origins][0]!
       : null;
   };
-
-  const MAX_REEXPORT_HOPS = 16;
 
   const resolveImportedExport = (
     fromId: string,
@@ -237,11 +247,9 @@ export const resolveBundleClientSdkFindings = <
       idsByUrl,
     );
     if (initialTarget === undefined) return undefined;
-    const queue: {
-      readonly unitId: string;
-      readonly name: string;
-      readonly depth: number;
-    }[] = [{ unitId: initialTarget, name: importedName, depth: 0 }];
+    const queue: { readonly unitId: string; readonly name: string }[] = [
+      { unitId: initialTarget, name: importedName },
+    ];
     const visited = new Set<string>();
     let markerUnitId: string | undefined;
     while (queue.length > 0) {
@@ -249,11 +257,6 @@ export const resolveBundleClientSdkFindings = <
       const visitKey = compositeKey([current.unitId, current.name]);
       if (visited.has(visitKey)) continue;
       visited.add(visitKey);
-      if (
-        markerUnitId === undefined &&
-        markersByUnitProfile.get(current.unitId)?.has(profile) === true
-      )
-        markerUnitId = current.unitId;
       const exportsMap = exportedByUnit.get(current.unitId)?.get(profile);
       if (exportsMap !== undefined) {
         if (exportsMap.has(current.name)) {
@@ -271,7 +274,18 @@ export const resolveBundleClientSdkFindings = <
           };
         }
       }
-      if (current.depth >= MAX_REEXPORT_HOPS) continue;
+      if (
+        markerUnitId === undefined &&
+        markersByUnitProfile.get(current.unitId)?.has(profile) === true
+      )
+        markerUnitId = current.unitId;
+      // ECMAScript ResolveExport priority: explicit local declarations shadow wildcards.
+      const localShadows =
+        localExportsByUnit
+          .get(current.unitId)
+          ?.get(profile)
+          ?.has(current.name) === true;
+      if (localShadows) continue;
       const reexportsMap = reexportedByUnit.get(current.unitId)?.get(profile);
       const forwarded = reexportsMap?.get(current.name);
       if (forwarded !== undefined) {
@@ -283,12 +297,9 @@ export const resolveBundleClientSdkFindings = <
           idsByUrl,
         );
         if (nextUnit !== undefined) {
-          queue.push({
-            unitId: nextUnit,
-            name: forwarded.source_name,
-            depth: current.depth + 1,
-          });
+          queue.push({ unitId: nextUnit, name: forwarded.source_name });
         }
+        continue;
       }
       const wildcards = wildcardsByUnit.get(current.unitId)?.get(profile) ?? [];
       for (const wildSpec of wildcards) {
@@ -300,11 +311,7 @@ export const resolveBundleClientSdkFindings = <
           idsByUrl,
         );
         if (nextUnit !== undefined) {
-          queue.push({
-            unitId: nextUnit,
-            name: current.name,
-            depth: current.depth + 1,
-          });
+          queue.push({ unitId: nextUnit, name: current.name });
         }
       }
     }
@@ -406,18 +413,17 @@ export const resolveBundleClientSdkFindings = <
         deferred.mechanism.endsWith(":from") ||
         deferred.mechanism.includes(":from.");
       if (isTableChain && !resolvedImport.matchedClient) continue;
+      // Marker-only imported units do not carry an established client URL, so keep origin unknown.
       const origin = resolvedImport.matchedClient
         ? resolvedImport.origin
-        : uniqueOriginFor(deferred.profile);
+        : null;
       const resolvedValue = applyOrigin(deferred.value, origin);
       const basis: JavaScriptSdkBindingEvidence["basis"] =
         "imported-client-binding";
       const originSource: JavaScriptSdkBindingEvidence["origin_source"] =
         resolvedImport.matchedClient && resolvedImport.origin !== null
           ? "literal-factory"
-          : origin !== null
-            ? "bundle-literal"
-            : "unknown";
+          : "unknown";
       promotedCalls.push({
         ...deferred,
         resolvedValue,
