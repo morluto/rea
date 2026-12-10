@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { hasTrailingZipArchive } from "../../../src/domain/zipPackageFormat.js";
-import { artifactOccurrenceAt } from "../../fixtures/artifactEntryOrder.js";
+import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
 import {
   classifyAndHashRoot,
   inventoryArtifact,

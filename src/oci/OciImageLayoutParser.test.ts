@@ -41,6 +41,7 @@ import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
   putOciBlob,
+  putOciIndex,
   serializeIndex,
   writeMultiPlatformOciImageLayoutFixture,
   writeNestedOciIndexFixture,
@@ -783,10 +784,7 @@ it("bounds a long repeated member name in a referenced blob finding", async () =
   const name = "n".repeat(8192);
   const nestedJson = `{"schemaVersion":2,"manifests":[],"${name}":1,"${name}":2}\n`;
   const nested = await putOciBlob(root, nestedJson);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: unknown[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   index.manifests.push({
     mediaType: "application/vnd.oci.image.index.v1+json",
     digest: nested,
@@ -808,10 +806,7 @@ it("reports a nested index whose manifests is not an array", async () => {
   await writeOciImageLayoutFixture(root);
   const nestedJson = `${JSON.stringify({ schemaVersion: 2, manifests: { digest: "x" } })}\n`;
   const nested = await putOciBlob(root, nestedJson);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: unknown[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   index.manifests.push({
     mediaType: "application/vnd.oci.image.index.v1+json",
     digest: nested,
@@ -919,18 +914,12 @@ it("records nested index depth as a finding once the bound is exceeded", async (
 it("leaves blobs past a truncated index walk unknown instead of unreferenced", async () => {
   const root = await createTestTempDirectory("rea-oci-truncated-walk-");
   const written = await writeOciImageLayoutFixture(root);
-  const OCI_INDEX = "application/vnd.oci.image.index.v1+json";
-
-  const descriptor = async (body: string) => ({
-    mediaType: OCI_INDEX,
-    digest: await putOciBlob(root, body),
-    size: Buffer.byteLength(body),
-  });
   // Root -> A -> B -> manifest; depth 1 stops before B.
-  const b = await descriptor(
+  const b = await putOciIndex(
+    root,
     serializeIndex([fixtureManifestDescriptor(written)]),
   );
-  const a = await descriptor(serializeIndex([b]));
+  const a = await putOciIndex(root, serializeIndex([b]));
   await writeFile(join(root, "index.json"), serializeIndex([a]));
   const report = await inspectLayout(root, { max_index_depth: 1 });
   expect(
@@ -962,19 +951,13 @@ it("leaves blobs past a truncated index walk unknown instead of unreferenced", a
 it("inventories an index a deeper path reaches first at its shallowest depth", async () => {
   const root = await createTestTempDirectory("rea-oci-shared-index-");
   const written = await writeOciImageLayoutFixture(root);
-  const OCI_INDEX = "application/vnd.oci.image.index.v1+json";
-
-  const descriptor = async (body: string) => ({
-    mediaType: OCI_INDEX,
-    digest: await putOciBlob(root, body),
-    size: Buffer.byteLength(body),
-  });
   // Root lists A then X; A also lists X, and X lists Y, which holds the image.
-  const y = await descriptor(
+  const y = await putOciIndex(
+    root,
     serializeIndex([fixtureManifestDescriptor(written)]),
   );
-  const x = await descriptor(serializeIndex([y]));
-  const a = await descriptor(serializeIndex([x]));
+  const x = await putOciIndex(root, serializeIndex([y]));
+  const a = await putOciIndex(root, serializeIndex([x]));
   await writeFile(join(root, "index.json"), serializeIndex([a, x]));
   const report = await inspectLayout(root, { max_index_depth: 2 });
   expect(report.images.map((image) => image.digest)).toEqual([
@@ -1004,10 +987,7 @@ it("checks every declared size of a blob that several manifests share", async ()
   manifest.config.size = configSize + 1;
   const second = `${JSON.stringify(manifest)}\n`;
   const secondDigest = await putOciBlob(root, second);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: unknown[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   index.manifests.push({
     mediaType: "application/vnd.oci.image.manifest.v1+json",
     digest: secondDigest,
@@ -1043,10 +1023,7 @@ it("reports a blob above 4 GiB as blob_oversize in a valid report", async () => 
   layer.size = declared;
   const text = `${JSON.stringify(manifest)}\n`;
   const digest = await putOciBlob(root, text);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: { digest: string; size: number }[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   const entry = index.manifests[0];
   if (entry === undefined) throw new Error("fixture has no manifest");
   entry.digest = digest;
@@ -1096,10 +1073,7 @@ it.each([
     else layer.size = size;
     const text = `${JSON.stringify(manifest)}\n`;
     const digest = await putOciBlob(root, text);
-    const indexPath = join(root, "index.json");
-    const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-      manifests: { digest: string; size: number }[];
-    };
+    const { indexPath, index } = await readFixtureIndex(root);
     const entry = index.manifests[0];
     if (entry === undefined) throw new Error("fixture has no manifest");
     entry.digest = digest;

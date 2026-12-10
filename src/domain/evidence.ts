@@ -11,6 +11,10 @@ import { withEvidenceSubjectDeclaration } from "./evidenceSubject.js";
 
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { canonicalJsonDigestSteps } from "./canonicalJsonDigestSteps.js";
+import {
+  jsonValueByteLength,
+  rememberJsonValueByteLength,
+} from "./jsonValueByteLength.js";
 import { nulFreeStringSchema } from "./localPath.js";
 import {
   binaryTargetIdentity,
@@ -314,6 +318,11 @@ export type Evidence<Result extends JsonValue = JsonValue> =
   EvidenceSchemaValue & {
     readonly normalized_result: Result;
   };
+
+/** Retain first-seen ID order and the last record for each ID. */
+export const indexEvidenceById = (records: readonly Evidence[]) =>
+  new Map(records.map((record) => [record.evidence_id, record]));
+
 const immutableEvidenceSnapshots = new WeakMap<object, Evidence>();
 const immutableResultSchema = z
   .custom<JsonValue>(isImmutableJsonSnapshot)
@@ -831,13 +840,27 @@ export function* createImmutableEvidenceSteps(
     provider,
     observation,
   );
-  const digest = yield* canonicalJsonDigestSteps(
-    evidenceSemanticContent(normalized),
-  );
-  return rememberImmutableEvidence({
+  const semantic = evidenceSemanticContent(normalized);
+  const counted = { bytes: 0 };
+  const digest = yield* canonicalJsonDigestSteps(semantic, counted);
+  const evidence = rememberImmutableEvidence({
     ...normalized,
     evidence_id: `ev_${digest}`,
   });
+  // The digest streamed the validated result's exact bytes; only the envelope
+  // around it is measured again, so delivery never re-walks the result.
+  const semanticEnvelope = { bytes: 0 };
+  yield* canonicalJsonDigestSteps(
+    { ...semantic, normalized_result: null },
+    semanticEnvelope,
+  );
+  rememberJsonValueByteLength(
+    evidence,
+    jsonValueByteLength({ ...evidence, normalized_result: null }) +
+      counted.bytes -
+      semanticEnvelope.bytes,
+  );
+  return evidence;
 }
 
 /** Borrow input collections for admission. */

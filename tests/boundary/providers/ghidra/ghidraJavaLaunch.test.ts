@@ -13,7 +13,6 @@ import { existsSync, statSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { ArtifactResourceScope } from "../../../../src/resources/ArtifactResourceScope.js";
 import { ArtifactFileCleanupFailure } from "../../../../src/resources/ArtifactFileOperation.js";
 import {
   GhidraLaunchSupportError,
@@ -25,7 +24,7 @@ import {
   SUPPORTED_GHIDRA_VERSION,
   SUPPORTED_GHIDRA_JAVA_MAJOR,
 } from "../../../../src/ghidra/GhidraReleasePolicy.js";
-import { createInspectionResources } from "../../../fixtures/inspectionResources.js";
+import { createTestArtifactResourceScope } from "../../../fixtures/artifactResourceScope.js";
 import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { AnalysisCancelledError } from "../../../../src/domain/analysisErrorCore.js";
 
@@ -98,8 +97,6 @@ fi
 `,
       { mode: 0o700 },
     );
-    const resources = createInspectionResources();
-    onTestFinished(() => resources.close());
     const observedJava: string[] = [];
     const inspected = await inspectGhidraInstallation(
       {
@@ -108,7 +105,7 @@ fi
         environment: {},
         platform: process.platform,
         architecture: "x64",
-        resourceOwner: resources.owner,
+        resourceOwner: createTestArtifactResourceScope().forCloseOwners(),
       },
       {
         readText: (path) => readFile(path, "utf8"),
@@ -212,8 +209,7 @@ if (mode === "env-failure" || (probe === "-vmargs" && mode === "vm-failure")) {
   };
   const analysisArguments: (readonly string[])[] = [];
   const analysisEnvironments: NodeJS.ProcessEnv[] = [];
-  const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
+  const resources = createTestArtifactResourceScope();
   const controller = new AbortController();
   const launcher = new GhidraHeadlessLauncher({
     environment: { PATH: process.env.PATH ?? "" },
@@ -335,7 +331,11 @@ describe.skipIf(process.platform === "win32")(
       expect(
         analysisArguments[0]?.filter((argument) => argument.startsWith("-Xmx")),
       ).toEqual(["-Xmx128M", "-Xmx1G"]);
-      expect(launched.value.configuredMaxHeap).toBe("1G");
+      // LaunchSupport's environment supplies GHIDRA_MAXMEM in this fixture.
+      expect(launched.value.configuredMaxHeap).toEqual({
+        value: "1G",
+        source: "GHIDRA_MAXMEM",
+      });
       expect(
         createGhidraDiagnostics({
           targetPath: session.targetPath,
@@ -347,7 +347,10 @@ describe.skipIf(process.platform === "win32")(
           token: session.token,
           previous: {},
         }),
-      ).toMatchObject({ configured_jvm_max_heap: "1G" });
+      ).toMatchObject({
+        configured_jvm_max_heap: "1G",
+        configured_jvm_max_heap_source: "GHIDRA_MAXMEM",
+      });
     });
 
     it.each(["Eclipse OpenJ9 VM", "unrecognized VM", ""])(

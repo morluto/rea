@@ -1,3 +1,5 @@
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
@@ -23,7 +25,6 @@ import {
 } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
@@ -89,16 +90,12 @@ const summarizeTable = ({ strings, ...table }: StringTable) => ({
  * decode. A decode that reported string_tables owns its rows there; otherwise
  * the primary strings are the selected table's.
  */
-const decodedRows = new WeakMap<ApktoolDecodeResult, readonly StringRow[]>();
-const stringRows = (report: ApktoolDecodeResult): readonly StringRow[] => {
-  const known = decodedRows.get(report);
-  if (known !== undefined) return known;
-  const rows = decodedTables(report).flatMap((table) =>
+const buildStringRows = (report: ApktoolDecodeResult): readonly StringRow[] =>
+  decodedTables(report).flatMap((table) =>
     table.strings.map((row) => ({ locale: table.locale, ...row })),
   );
-  decodedRows.set(report, rows);
-  return rows;
-};
+
+const cachedStringRows = cachedImmutableJsonIndex(buildStringRows);
 
 /** The decode's own record that it read no strings, when it says so. */
 const stringsUnread = (parent: AnalysisViewParent) =>
@@ -132,7 +129,7 @@ const stringsPage = <Shared extends object>(
       "This decode did not read strings (include_strings false); decode again with include_strings true to page them.",
       "facet",
     );
-  const rows = stringRows(report);
+  const rows = cachedStringRows(report) ?? buildStringRows(report);
   const locales = filterSet(view.locales);
   if (locales !== undefined) {
     const decoded = new Set(decodedTables(report).map((table) => table.locale));
@@ -144,12 +141,13 @@ const stringsPage = <Shared extends object>(
       );
   }
   const name = nameFilter(view.names, view.name_prefixes);
+  const matchesLocale = (locale: StringRow["locale"]) =>
+    locales?.has(locale) ?? true;
   const matches =
     locales === undefined && name === undefined
       ? undefined
       : (row: StringRow) =>
-          (locales === undefined || locales.has(row.locale)) &&
-          (name === undefined || name(row.name));
+          matchesLocale(row.locale) && (name === undefined || name(row.name));
   const context = {
     ...shared,
     kind: "android-resources" as const,
@@ -157,9 +155,7 @@ const stringsPage = <Shared extends object>(
     view,
     // Each selected table's own completeness travels with every page.
     tables: (report.string_tables ?? []).flatMap((table) =>
-      locales === undefined || locales.has(table.locale)
-        ? [summarizeTable(table)]
-        : [],
+      matchesLocale(table.locale) ? [summarizeTable(table)] : [],
     ),
     decode_coverage: report.coverage,
   };
@@ -200,13 +196,7 @@ export const projectApktoolResourcesView = (
     ],
   };
   if (admitted.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: admitted,
-      summary: summarize(report),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, admitted, summarize(report));
   const view = admitted;
   if (view.facet === "manifest") {
     if (report.manifest === null)

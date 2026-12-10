@@ -9,7 +9,7 @@ import {
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
+import { observedWholeFileEvidenceFor } from "../observedFileEvidence.js";
 
 const OPERATION = "inspect_deb_package";
 
@@ -33,27 +33,15 @@ export class DebPackageService {
         provider: this.provider,
         invalidOutputMessage:
           "Debian package provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, input) =>
           report.artifact.path === input.path &&
           report.artifact.bytes <= input.max_file_bytes &&
           report.coverage.ar_members <= input.max_ar_members &&
           report.coverage.control_entries <= input.max_control_entries &&
           report.coverage.data_entries <= input.max_data_entries,
-        buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(
-            value,
-            identity,
-            OPERATION,
-            callerAnalysisParameters(rawInput)(parameters),
-            [
-              {
-                kind: "file-offset-range",
-                start: 0,
-                end: value.artifact.bytes,
-              },
-            ],
-          ),
+        buildEvidence: observedWholeFileEvidenceFor(OPERATION, (parameters) =>
+          callerAnalysisParameters(rawInput)(parameters),
+        ),
       },
       rawInput,
       options,

@@ -534,13 +534,20 @@ export class JebProvider implements JebAnalysisPort {
       index,
       count,
       units,
-      coverage: units.length < count ? "complete" : "partial",
+      // Only a short page that starts at the first unit holds every unit the
+      // selection matches; a later page omits the units before its index.
+      coverage: index === 0 && units.length < count ? "complete" : "partial",
     });
     return ok(
       createAnalysisExecution(result, this.#identity(engine.version), {
         rawResult: payload,
         limitations: [
           "The engine caps unit pages at 100; a full page means more units may exist.",
+          ...(index > 0
+            ? [
+                `This page starts at index ${index}; units before it are not included.`,
+              ]
+            : []),
         ],
       }),
     );

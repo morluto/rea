@@ -5,10 +5,7 @@ import {
 import { WEB_SOURCE_LOCATION_PROVIDER } from "../domain/webTraceProviders.js";
 import { closeOwnedWebResources } from "./closeOwnedWebResources.js";
 import { z } from "zod";
-import {
-  primaryAnalysisError,
-  type AnalysisError,
-} from "../domain/analysisErrorBase.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
   AnalysisOutputError,
@@ -28,11 +25,11 @@ import {
   type WebSourceLocationInput,
   type WebSourceMapReport,
 } from "../domain/webSourceLocation.js";
-import type { WebTraceObservation } from "../domain/webTraceObservation.js";
 import { resolveWebSourcePosition } from "../domain/webSourcePosition.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import {
   capturedWebManifestIdentity,
+  retainIncompleteWebTraceObservation,
   validateSelectedWebScript,
 } from "./ValidateSelectedWebScript.js";
 import type {
@@ -118,37 +115,31 @@ export class WebSourceLocationService {
     const bound = validateSelectedWebScript(input, data, OPERATION);
     if (!bound.ok) return bound;
     const map = data.sourceMap;
-    const observation: WebTraceObservation = {
-      kind: "web-trace-observation",
-      analysis: "incomplete",
-      manifest: data.manifestFile,
-      source: data.sourceFile,
-    };
-    const incomplete = (error: AnalysisError): Result<never, AnalysisError> => {
+    const pairing = verifyPairing(input, data);
+    if (!pairing.ok)
+      return retainIncompleteWebTraceObservation(pairing.error, data, {});
+    const incomplete = (error: AnalysisError) => {
       const retained = webSourceMapReportSchema.safeParse(
         error.partialObservation,
       );
-      error.partialObservation = {
-        ...observation,
+      return retainIncompleteWebTraceObservation(error, data, {
+        source_map: map.file,
         ...(retained.success
           ? {
               source_map_observation: {
-                association:
-                  observation.source_map !== undefined &&
-                  matchesSelectedReport(input, map.file.sha256, retained.data)
-                    ? ("selected" as const)
-                    : ("independent" as const),
+                association: matchesSelectedReport(
+                  input,
+                  map.file.sha256,
+                  retained.data,
+                )
+                  ? "selected"
+                  : "independent",
                 report: retained.data,
               },
             }
           : {}),
-      };
-      primaryAnalysisError(error).partialObservation = error.partialObservation;
-      return err(error);
+      });
     };
-    const pairing = verifyPairing(input, data);
-    if (!pairing.ok) return incomplete(pairing.error);
-    observation.source_map = map.file;
     const generated = admitGeneratedOffset(input, data.source);
     if (!generated.ok) return incomplete(generated.error);
     const generatedOffset = generated.value;

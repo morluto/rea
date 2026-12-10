@@ -1,6 +1,10 @@
 import { readUint32At } from "../binaryContainer.js";
 import type { SvdIrqLookupEntry } from "./firmwareSvdInterrupts.js";
-import { hex32, type M68kVectorEntry } from "./firmwareVectorTable.js";
+import {
+  hex32,
+  svdInterruptNameFacts,
+  type M68kVectorEntry,
+} from "./firmwareVectorTable.js";
 
 /** Maximum architectural slot count of the 1024-byte M68000 exception vector table. */
 export const M68K_MAX_ARCHITECTURAL_VECTORS = 256;
@@ -89,26 +93,11 @@ const decodeM68kSlotIdentity = (
     };
   }
   const irqNumber = slotIndex - 64;
-  const svd = svdMap.get(irqNumber);
-  if (svd !== undefined && svd.primaryName !== null) {
-    return {
-      kind: "user_device_vector",
-      vector_number: slotIndex,
-      irq_number: irqNumber,
-      name: svd.primaryName,
-      name_basis: "explicit_profile",
-      peripheral_name: svd.primaryPeripheral,
-      ambiguous_profile_names: [],
-    };
-  }
   return {
     kind: "user_device_vector",
     vector_number: slotIndex,
     irq_number: irqNumber,
-    name: null,
-    name_basis: "observed_slot",
-    peripheral_name: null,
-    ambiguous_profile_names: svd ? [...svd.ambiguousNames] : [],
+    ...svdInterruptNameFacts(svdMap.get(irqNumber)),
   };
 };
 

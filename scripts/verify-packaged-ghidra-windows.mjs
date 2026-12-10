@@ -24,7 +24,10 @@ import {
   withVerifierCleanup,
 } from "./lib/verifier-cleanup.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
-import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
+import {
+  completeEvidenceClient,
+  completeEvidenceToolInput,
+} from "./lib/complete-evidence.mjs";
 
 if (process.platform !== "win32" || process.arch !== "x64")
   throw new Error(
@@ -327,7 +330,10 @@ try {
         await writeFile(reportArgument, `${JSON.stringify(report)}\n`);
       const contract = TOOL_CONTRACTS.find((value) => value.name === name);
       assert.ok(contract !== undefined, `Missing canonical contract: ${name}`);
-      const argumentsParsed = contract.inputSchema.parse(arguments_);
+      const argumentsParsed = await completeEvidenceToolInput(
+        contract,
+        arguments_,
+      );
       const result = await client.callTool(
         { name, arguments: argumentsParsed },
         { timeout: 360_000 },

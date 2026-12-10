@@ -4,6 +4,7 @@ import {
 } from "../portableBundleName.js";
 import { z } from "zod";
 
+import { firstDuplicateIndex } from "../canonicalOrdering.js";
 import { jsonRecordSchema } from "../jsonRecord.js";
 import { jsonPointerSyntaxProblem } from "../jsonPointer.js";
 import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
@@ -366,9 +367,9 @@ const readersProblem = (
   checks: readonly DesktopTaskCheck[],
 ): string | undefined => {
   const ids = readers.map((reader) => reader.id);
-  const repeated = ids.find((id, index) => ids.indexOf(id) !== index);
+  const repeated = firstDuplicateIndex(ids);
   if (repeated !== undefined)
-    return `two readers have the id ${JSON.stringify(repeated)}.`;
+    return `two readers have the id ${JSON.stringify(ids[repeated])}.`;
   for (const reader of readers) {
     const problem = readerProblem(reader);
     if (problem !== undefined)
@@ -427,9 +428,9 @@ export const parseDesktopTask = (
     id: check.id ?? `check-${String(index + 1)}`,
   }));
   const ids = settled.map((check) => check.id);
-  const repeated = ids.find((id, index) => ids.indexOf(id) !== index);
+  const repeated = firstDuplicateIndex(ids);
   if (repeated !== undefined)
-    return err(`two checks have the id ${JSON.stringify(repeated)}.`);
+    return err(`two checks have the id ${JSON.stringify(ids[repeated])}.`);
   for (const check of settled) {
     const problem =
       check.kind === "screen_judge" ? undefined : checkProblem(check);

@@ -77,12 +77,35 @@ const ADDRESS_INSTEAD_OF_PROCEDURE = argumentCorrection("procedure", "address");
 const PATTERN_INSTEAD_OF_QUERY = argumentCorrection("query", "pattern");
 const QUERY_INSTEAD_OF_PATTERN = argumentCorrection("pattern", "query");
 
+/** Names agents carry over from text or byte search into search_instructions. */
+const INSTRUCTION_QUERY_ALIASES: ReadonlySet<string> = new Set([
+  "pattern",
+  "query",
+  "immediate",
+  "constant",
+  "value",
+]);
+
+const instructionQueryInstead = (
+  argumentName: string,
+): ArgumentMistakeGuidance => ({
+  expected: "scalar",
+  message: `Unrecognized argument '${argumentName}'; search_instructions takes mnemonic, operand, or scalar.`,
+  remediation:
+    "Use 'scalar' for an immediate value, 'mnemonic' for the instruction name, or 'operand' for operand text.",
+});
+
 /** Lookup known neighboring-tool argument-name confusion for one top-level key. */
 export const knownArgumentMistakeGuidance = (
   operation: string | undefined,
   argumentName: string,
 ): ArgumentMistakeGuidance | undefined => {
   if (operation === undefined) return undefined;
+  if (
+    operation === "search_instructions" &&
+    INSTRUCTION_QUERY_ALIASES.has(argumentName)
+  )
+    return instructionQueryInstead(argumentName);
   if (argumentName === "address" && PROCEDURE_OPERATIONS.has(operation))
     return PROCEDURE_INSTEAD_OF_ADDRESS;
   if (argumentName === "procedure" && ADDRESS_OPERATIONS.has(operation))

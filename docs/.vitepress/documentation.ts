@@ -343,6 +343,11 @@ export const documentationSections = [
         source: "guides/managed/protobuf-descriptors.md",
         route: "/protobuf-descriptors",
       },
+      {
+        text: "Feature inventory of .NET assemblies",
+        source: "guides/managed/feature-inventory.md",
+        route: "/managed-feature-inventory",
+      },
       guideAtRoute("IL2CPP metadata", "/il2cpp-metadata"),
     ],
   },
@@ -475,6 +480,11 @@ export const documentationSections = [
       ),
       guideAtRoute("Debian package inspection", "/deb-package"),
       guideAtRoute("CPython pyc inspection", "/python-pyc"),
+      guideAtRoute(
+        "Lua precompiled chunks",
+        "/lua-bytecode",
+        "guides/artifacts/",
+      ),
       guideAtRoute("Erlang BEAM files", "/erlang-beam"),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),

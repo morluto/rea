@@ -25,6 +25,7 @@ interface ServerContext {
   readonly serverLogger: Logger;
   readonly loadOptionalProviders: () => Promise<OptionalProviderLoadResult>;
   readonly signal?: AbortSignal;
+  readonly onTransportClose?: () => void;
 }
 
 type ClosableOptionalProvider = {
@@ -154,6 +155,8 @@ export const startMcpTransport = async (
               androidAnalysis: android,
             },
           );
+          if (serverContext.onTransportClose !== undefined)
+            server.registerTransportCloseHook(serverContext.onTransportClose);
           return server;
         }, dependencies.closeServer),
       {

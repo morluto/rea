@@ -112,7 +112,10 @@ it("refuses TOC nested paths past the expanded path-byte allowance before joinin
 it("keeps valid TOC files and signatures alongside named refusals for damaged records", () => {
   const parsed = parseXarTocXml(
     toc(
-      '<signature style="RSA"/>' +
+      '<x-signature style="CMS"><offset>10</offset><size>4</size></x-signature>' +
+        '<signature style="RSA"/>' +
+        '<signature style="ignored"><offset>20</offset><size>5</size></signature>' +
+        "<checksum><offset>0</offset><size>4</size></checksum>" +
         '<file id="1"><name>PackageInfo</name><type>file</type></file>' +
         '<file id="2"><name>broken.bin</name><type>file</type><data><offset>0</offset><length>4</length></data></file>' +
         '<file id="3"><name>../escape</name><type>file</type></file>' +
@@ -125,7 +128,14 @@ it("keeps valid TOC files and signatures alongside named refusals for damaged re
     "PackageInfo",
     "Bom",
   ]);
-  expect(parsed.value.signatures).toHaveLength(1);
+  expect(parsed.value.signatures).toEqual([
+    { kind: "signature", algorithm: "RSA", certificates: [] },
+    { kind: "x-signature", algorithm: "CMS", certificates: [] },
+  ]);
+  expect(parsed.value.metadataRanges).toEqual([
+    { offset: 0, size: 4 },
+    { offset: 10, size: 4 },
+  ]);
   expect(parsed.value.refusals).toEqual([
     expect.objectContaining({
       path: "broken.bin",

@@ -8,6 +8,14 @@ export function completeEvidenceToolArguments(
   arguments_: Record<string, unknown> | undefined,
 ): Promise<Record<string, unknown> | undefined>;
 
+export function completeEvidenceToolInput<Input>(
+  contract: {
+    readonly name: string;
+    readonly inputSchema: { parse(value: unknown): Input };
+  },
+  arguments_: Record<string, unknown> | undefined,
+): Promise<Input>;
+
 export function completeEvidenceClient<Client extends { callTool: unknown }>(
   client: Client,
 ): Client;
