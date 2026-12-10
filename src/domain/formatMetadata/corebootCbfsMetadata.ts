@@ -124,6 +124,26 @@ export const corebootCbfsMetadataSchema = z.strictObject({
 
 export type CorebootCbfsMetadata = z.infer<typeof corebootCbfsMetadataSchema>;
 
+export const COREBOOT_CBFS_ENTRY_UNREADABLE_FIELDS = [
+  "compression",
+  "decompressed_size",
+  "load_address",
+  "entry_offset",
+  "memory_length",
+  "declared_hash_algorithm",
+  "declared_hash_hex",
+  "payload_entry_point",
+  "payload_segment_count",
+] as const;
+
+export type CorebootCbfsEntryUnreadableField =
+  (typeof COREBOOT_CBFS_ENTRY_UNREADABLE_FIELDS)[number];
+
+/**
+ * One CBFS member's declared facts. Nullable fields are genuinely absent unless
+ * `unreadable_fields` identifies a field whose attribute or subheader could not
+ * be decoded.
+ */
 export const corebootCbfsEntryMetadataSchema = z.strictObject({
   kind: z.literal("coreboot-cbfs-entry"),
   cbfs_name: z.string(),
@@ -148,6 +168,7 @@ export const corebootCbfsEntryMetadataSchema = z.strictObject({
     .regex(/^0x[0-9a-f]+$/u)
     .nullable(),
   payload_segment_count: z.number().int().nonnegative().nullable(),
+  unreadable_fields: z.array(z.enum(COREBOOT_CBFS_ENTRY_UNREADABLE_FIELDS)),
 });
 
 export type CorebootCbfsEntryMetadata = z.infer<

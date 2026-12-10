@@ -618,11 +618,21 @@ it("lets a prefix the table recognizes outrank whole-file firmware probes", () =
   expect(recognizesArtifactPrefix(volume, volume.length)).toBe(false);
 });
 
-it("recognizes FMAP-backed and standalone LARCHIVE Coreboot CBFS ROMs", () => {
+it("recognizes FMAP-backed, standalone LARCHIVE, and legacy EOF-4 ORBC Coreboot CBFS ROMs", () => {
   const fmapRom = buildCorebootCbfsRom({ includeFmap: true });
   expect(recognize(fmapRom)).toMatchObject(recognizedFormat("coreboot-cbfs"));
   const directCbfs = buildCorebootCbfsRom({ includeFmap: false });
   expect(recognize(directCbfs)).toMatchObject(
+    recognizedFormat("coreboot-cbfs"),
+  );
+  const legacyEofRom = buildCorebootCbfsRom({
+    includeFmap: false,
+    cbfsStart: 0x3000,
+    romSize: 0x8000,
+    includeMasterHeader: true,
+    writeEofPointer: true,
+  });
+  expect(recognize(legacyEofRom)).toMatchObject(
     recognizedFormat("coreboot-cbfs"),
   );
 });

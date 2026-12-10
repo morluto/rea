@@ -53,7 +53,10 @@ components.
 `cbfs_type_raw`, `compression`, `decompressed_size`, `load_address`,
 `entry_offset`, `memory_length`, `declared_hash_algorithm`,
 `declared_hash_hex`, `payload_entry_point`, `payload_segment_count`) alongside
-each member's SHA-256 content digest.
+each member's SHA-256 content digest. Fields whose attribute or subheader could
+not be decoded are recorded in `unreadable_fields` so comparison preserves
+uncertainty (`unknown`) rather than equating or contrasting unreadable nulls
+against genuinely absent attributes.
 
 ## Limits and bounds
 

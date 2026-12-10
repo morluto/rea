@@ -60,6 +60,8 @@ import {
   hasTrailingZipArchive,
   zipRootPackageFormat,
 } from "../../domain/zipPackageFormat.js";
+import { recognizesArtifactPrefix } from "../../domain/artifactFormatRecognition.js";
+import { hasCorebootCbfsEofMasterHeader } from "../../domain/firmware/corebootCbfs.js";
 import { artifactFormatDescriptor } from "../artifactFormats.js";
 import { admitEsp8266ImageHeader } from "../../domain/firmware/espImage.js";
 import { espImageReaderFailure } from "../EspImageArtifactReader.js";
@@ -424,6 +426,12 @@ const classifyRootFormat = async (
     (await hasDiskImageSignature(archiveBytes, read))
   )
     return "dmg";
+  if (
+    !recognizesArtifactPrefix(evidence.prefix, archiveBytes) &&
+    !claimsExecutableHeader(evidence.prefix, archiveBytes) &&
+    (await hasCorebootCbfsEofMasterHeader(archiveBytes, read))
+  )
+    return "coreboot-cbfs";
   if (
     await probeUefiFlashImage(handle, signal, {
       fileSize: archiveBytes,

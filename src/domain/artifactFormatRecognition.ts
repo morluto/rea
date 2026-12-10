@@ -307,7 +307,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         ? { state: "recognized", format: "mcuboot" }
         : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
     },
-    when("coreboot-cbfs", hasCorebootCbfsSignature),
+    ({ prefix, fileSize }) =>
+      hasCorebootCbfsSignature(prefix, fileSize)
+        ? { state: "recognized", format: "coreboot-cbfs" }
+        : undefined,
     when("nso", hasNsoMagic),
     when("nro", hasNroMagic),
     when("android-boot-image", hasAndroidBootImageMagic),

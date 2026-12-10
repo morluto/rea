@@ -1,7 +1,6 @@
 import type { FileHandle } from "node:fs/promises";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
-import { readUint32At } from "../domain/binaryContainer.js";
 import { keyedBy, uniqueKeyed } from "../domain/keyedCollection.js";
 import {
   COREBOOT_CBFS_DEFAULT_ALIGNMENT,
@@ -30,9 +29,11 @@ import {
   parseCorebootFmap,
   parseCorebootLegacyStageHeader,
   parseCorebootSelfPayloadHeader,
+  resolveCorebootCbfsEofHeaderOffset,
 } from "../domain/firmware/corebootCbfs.js";
 import type {
   CorebootCbfsEntryMetadata,
+  CorebootCbfsEntryUnreadableField,
   CorebootCbfsMasterHeader,
   CorebootCbfsMetadata,
   CorebootFmapSummary,
@@ -206,14 +207,8 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
         signal,
       );
       this.assertOpen(signal);
-      const relRaw = readUint32At(tail, 0, true);
-      const relSigned = relRaw | 0;
-      const candOff = initial.size + relSigned;
-      if (
-        relSigned < 0 &&
-        candOff >= 0 &&
-        candOff + COREBOOT_CBFS_HEADER_BYTES <= initial.size
-      ) {
+      const candOff = resolveCorebootCbfsEofHeaderOffset(tail, initial.size);
+      if (candOff !== null) {
         const hdrBytes = await readArtifactFileBytes(
           "coreboot-cbfs",
           handle,
@@ -403,6 +398,9 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
           let effectiveLoadAddress = entry.loadAddress;
           let effectiveEntryOffset = entry.entryOffset;
           let effectiveMemoryLength = entry.memoryLength;
+          const unreadableFields = new Set<CorebootCbfsEntryUnreadableField>(
+            entry.unreadableFields,
+          );
           const entryLimitations: string[] = [...entry.attributeLimitations];
           if (entry.metadataTruncatedBySlice) {
             const msg = `CBFS metadata at 0x${entry.headerOffset.toString(16)} exceeded the ${String(COREBOOT_CBFS_METADATA_EXTENDED_MAX_BYTES)}-byte metadata read window before terminating; remaining attributes (including compression) are unknown.`;
@@ -417,6 +415,10 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
           ) {
             if (entry.dataLength < COREBOOT_CBFS_LEGACY_STAGE_HEADER_BYTES) {
               effectiveCompression = "unknown";
+              unreadableFields.add("compression");
+              unreadableFields.add("load_address");
+              unreadableFields.add("entry_offset");
+              unreadableFields.add("memory_length");
               entryLimitations.push(
                 `Legacy CBFS stage subheader at 0x${entry.headerOffset.toString(16)} is truncated (${String(entry.dataLength)} < ${String(COREBOOT_CBFS_LEGACY_STAGE_HEADER_BYTES)} bytes); compression and load address are unknown.`,
               );
@@ -439,8 +441,18 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
                 effectiveLoadAddress ??= legacyStage.loadAddress;
                 effectiveEntryOffset ??= legacyStage.entryOffset;
                 effectiveMemoryLength ??= legacyStage.memoryLength;
+                if (legacyStage.compression === "unknown") {
+                  unreadableFields.add("compression");
+                }
+                if (effectiveEntryOffset === null) {
+                  unreadableFields.add("entry_offset");
+                }
               } else {
                 effectiveCompression = "unknown";
+                unreadableFields.add("compression");
+                unreadableFields.add("load_address");
+                unreadableFields.add("entry_offset");
+                unreadableFields.add("memory_length");
                 entryLimitations.push(
                   `Legacy CBFS stage subheader at 0x${entry.headerOffset.toString(16)} is malformed; compression and load address are unknown.`,
                 );
@@ -473,35 +485,53 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
 
           let payloadEntryPoint: string | null = null;
           let payloadSegmentCount: number | null = null;
-          if (
-            entry.fileType === "self" &&
-            effectiveCompression === "none" &&
-            entry.dataLength >= COREBOOT_CBFS_SELF_SEGMENT_BYTES
-          ) {
-            const probeLen = Math.min(
-              entry.dataLength,
-              COREBOOT_CBFS_SELF_HEADER_PROBE_BYTES,
-            );
-            const selfBytes = await readArtifactFileBytes(
-              "coreboot-cbfs",
-              handle,
-              entry.dataOffset,
-              probeLen,
-              initial.size,
-              signal,
-            );
-            this.assertOpen(signal);
-            const selfInfo = parseCorebootSelfPayloadHeader(
-              selfBytes,
-              entry.dataLength,
-            );
-            if (selfInfo !== null) {
-              payloadEntryPoint = selfInfo.entryPoint;
-              payloadSegmentCount = selfInfo.segmentCount;
-              if (selfInfo.truncatedByProbe) {
-                entryLimitations.push(
-                  `SELF payload segment table at 0x${entry.headerOffset.toString(16)} reached the ${String(COREBOOT_CBFS_SELF_MAX_SEGMENTS)}-segment header probe without an ENTR terminator; entry point and remaining segments are unknown (full raw payload remains exposed).`,
-                );
+          if (entry.fileType === "self") {
+            if (effectiveCompression !== "none") {
+              unreadableFields.add("payload_entry_point");
+              unreadableFields.add("payload_segment_count");
+            } else if (entry.dataLength < COREBOOT_CBFS_SELF_SEGMENT_BYTES) {
+              unreadableFields.add("payload_entry_point");
+              unreadableFields.add("payload_segment_count");
+              entryLimitations.push(
+                `SELF payload at 0x${entry.headerOffset.toString(16)} is shorter than one ${String(COREBOOT_CBFS_SELF_SEGMENT_BYTES)}-byte segment header (${String(entry.dataLength)} bytes); entry point and segment count are unknown.`,
+              );
+            } else {
+              const probeLen = Math.min(
+                entry.dataLength,
+                COREBOOT_CBFS_SELF_HEADER_PROBE_BYTES,
+              );
+              const selfBytes = await readArtifactFileBytes(
+                "coreboot-cbfs",
+                handle,
+                entry.dataOffset,
+                probeLen,
+                initial.size,
+                signal,
+              );
+              this.assertOpen(signal);
+              const selfInfo = parseCorebootSelfPayloadHeader(
+                selfBytes,
+                entry.dataLength,
+              );
+              if (selfInfo.termination === "entry") {
+                payloadEntryPoint = selfInfo.entryPoint;
+                payloadSegmentCount = selfInfo.segmentCount;
+              } else {
+                unreadableFields.add("payload_entry_point");
+                unreadableFields.add("payload_segment_count");
+                if (selfInfo.termination === "truncated-by-probe") {
+                  entryLimitations.push(
+                    `SELF payload segment table at 0x${entry.headerOffset.toString(16)} reached the ${String(COREBOOT_CBFS_SELF_MAX_SEGMENTS)}-segment header probe without an ENTR terminator; entry point and remaining segments are unknown (full raw payload remains exposed).`,
+                  );
+                } else if (selfInfo.termination === "unknown-segment-type") {
+                  entryLimitations.push(
+                    `SELF payload segment table at 0x${entry.headerOffset.toString(16)} encountered unknown segment tag 0x${(selfInfo.unexpectedSegmentType ?? 0).toString(16)} at offset 0x${(selfInfo.unexpectedSegmentOffset ?? 0).toString(16)} after ${String(selfInfo.segmentCount)} segment(s) without an ENTR terminator; entry point and full segment count are unknown (full raw payload remains exposed).`,
+                  );
+                } else {
+                  entryLimitations.push(
+                    `SELF payload segment table at 0x${entry.headerOffset.toString(16)} ended after ${String(selfInfo.segmentCount)} segment(s) without an ENTR terminator; entry point and full segment count are unknown (full raw payload remains exposed).`,
+                  );
+                }
               }
             }
           }
@@ -558,6 +588,7 @@ export class CorebootCbfsArtifactReader extends PositionalArtifactReader<Coreboo
             declared_hash_hex: entry.declaredHashHex,
             payload_entry_point: payloadEntryPoint,
             payload_segment_count: payloadSegmentCount,
+            unreadable_fields: [...unreadableFields].sort(),
           };
 
           entries.push({

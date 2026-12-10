@@ -7,6 +7,7 @@ import {
   COREBOOT_FMAP_MAX_AREAS,
   createCorebootCbfsPathRegistry,
   findFmapOffset,
+  hasCorebootCbfsEofMasterHeader,
   hasCorebootCbfsSignature,
   normalizeCorebootCbfsEntryPath,
   parseCorebootCbfsFileHeader,
@@ -14,6 +15,7 @@ import {
   parseCorebootFmap,
   parseCorebootLegacyStageHeader,
   parseCorebootSelfPayloadHeader,
+  resolveCorebootCbfsEofHeaderOffset,
 } from "./corebootCbfs.js";
 import {
   buildCorebootCbfsRom,
@@ -97,10 +99,12 @@ describe("Coreboot CBFS & FMAP parser", () => {
     expect(parseCorebootSelfPayloadHeader(selfBuf)).toEqual({
       entryPoint: "0x200000",
       segmentCount: 2,
-      truncatedByProbe: false,
+      termination: "entry",
+      unexpectedSegmentOffset: null,
+      unexpectedSegmentType: null,
     });
 
-    // Unterminated SELF payload filling the 64-segment probe reports truncatedByProbe.
+    // Unterminated SELF payload filling the 64-segment probe reports truncated-by-probe.
     const bigSelf = Buffer.alloc(
       (COREBOOT_CBFS_SELF_MAX_SEGMENTS + 2) * COREBOOT_CBFS_SELF_SEGMENT_BYTES,
     );
@@ -118,7 +122,36 @@ describe("Coreboot CBFS & FMAP parser", () => {
     ).toEqual({
       entryPoint: null,
       segmentCount: COREBOOT_CBFS_SELF_MAX_SEGMENTS,
-      truncatedByProbe: true,
+      termination: "truncated-by-probe",
+      unexpectedSegmentOffset: null,
+      unexpectedSegmentType: null,
+    });
+
+    // Short SELF table ending without ENTR reports missing-entry (never complete).
+    const shortSelf = Buffer.alloc(COREBOOT_CBFS_SELF_SEGMENT_BYTES, 0);
+    shortSelf.write("CODE", 0, "ascii");
+    expect(parseCorebootSelfPayloadHeader(shortSelf, shortSelf.length)).toEqual(
+      {
+        entryPoint: null,
+        segmentCount: 1,
+        termination: "missing-entry",
+        unexpectedSegmentOffset: null,
+        unexpectedSegmentType: null,
+      },
+    );
+
+    // SELF table hitting an unknown tag after a valid segment reports unknown-segment-type.
+    const badTagSelf = Buffer.alloc(COREBOOT_CBFS_SELF_SEGMENT_BYTES * 2, 0);
+    badTagSelf.write("CODE", 0, "ascii");
+    badTagSelf.write("BOGS", COREBOOT_CBFS_SELF_SEGMENT_BYTES, "ascii");
+    expect(
+      parseCorebootSelfPayloadHeader(badTagSelf, badTagSelf.length),
+    ).toEqual({
+      entryPoint: null,
+      segmentCount: 1,
+      termination: "unknown-segment-type",
+      unexpectedSegmentOffset: COREBOOT_CBFS_SELF_SEGMENT_BYTES,
+      unexpectedSegmentType: 0x424f_4753,
     });
 
     // Parse legacy CBFS_TYPE_LEGACY_STAGE (0x10) 28-byte subheader.
@@ -204,7 +237,41 @@ describe("Coreboot CBFS & FMAP parser", () => {
     expect(parsedShort.ok).toBe(true);
     if (!parsedShort.ok) return;
     expect(parsedShort.value.compression).toBe("unknown");
+    expect(parsedShort.value.unreadableFields).toEqual([
+      "compression",
+      "decompressed_size",
+    ]);
     expect(parsedShort.value.attributeLimitations.length).toBeGreaterThan(0);
+
+    // Undersized StgH attribute (16 < 24) marks only stage fields unreadable (distinct from absent StgH).
+    const shortStgh = Buffer.alloc(16);
+    shortStgh.write("StgH", 0, "ascii");
+    shortStgh.writeUInt32BE(16, 4);
+    const romShortStgh = buildCorebootCbfsRom({
+      includeFmap: false,
+      includeMasterHeader: false,
+      entries: [
+        {
+          name: "fallback/bad_stgh",
+          type: 0x11,
+          data: Buffer.from("STAGE"),
+          rawAttributes: shortStgh,
+        },
+      ],
+    });
+    const parsedShortStgh = parseCorebootCbfsFileHeader(
+      romShortStgh.subarray(0, 256),
+      0,
+      { availableRegionBytes: romShortStgh.length },
+    );
+    expect(parsedShortStgh.ok).toBe(true);
+    if (!parsedShortStgh.ok) return;
+    expect(parsedShortStgh.value.loadAddress).toBeNull();
+    expect(parsedShortStgh.value.unreadableFields).toEqual([
+      "entry_offset",
+      "load_address",
+      "memory_length",
+    ]);
 
     // Invalid attribute length (4 < 8) truncates attribute chain before compression is known.
     const badAttr = Buffer.alloc(12);
@@ -230,7 +297,48 @@ describe("Coreboot CBFS & FMAP parser", () => {
     expect(parsedBad.ok).toBe(true);
     if (!parsedBad.ok) return;
     expect(parsedBad.value.compression).toBe("unknown");
+    expect(parsedBad.value.unreadableFields).toEqual([
+      "compression",
+      "declared_hash_algorithm",
+      "declared_hash_hex",
+      "decompressed_size",
+      "entry_offset",
+      "load_address",
+      "memory_length",
+    ]);
     expect(parsedBad.value.attributeLimitations.length).toBeGreaterThan(0);
+  });
+
+  it("discovers legacy no-FMAP CBFS ROMs beyond 4 KiB via EOF-4 ORBC pointer", async () => {
+    const legacyRom = buildCorebootCbfsRom({
+      includeFmap: false,
+      cbfsStart: 0x3000,
+      romSize: 0x8000,
+      includeMasterHeader: true,
+      writeEofPointer: true,
+    });
+    // Prefix alone (first 8 KiB) has no FMAP or LARCHIVE.
+    expect(
+      hasCorebootCbfsSignature(legacyRom.subarray(0, 0x2000), legacyRom.length),
+    ).toBe(false);
+    // Full-buffer signature check and bounded EOF-4 probe both discover ORBC.
+    expect(hasCorebootCbfsSignature(legacyRom)).toBe(true);
+    expect(
+      resolveCorebootCbfsEofHeaderOffset(
+        legacyRom.subarray(legacyRom.length - 4),
+        legacyRom.length,
+      ),
+    ).not.toBeNull();
+    expect(
+      await hasCorebootCbfsEofMasterHeader(legacyRom.length, async (off, len) =>
+        legacyRom.subarray(off, off + len),
+      ),
+    ).toBe(true);
+    expect(
+      await hasCorebootCbfsEofMasterHeader(0x8000, async (_off, len) =>
+        Buffer.alloc(len, 0xff),
+      ),
+    ).toBe(false);
   });
 
   it("defers UTF-8 validation across partial 256-byte slices and bounds deep/large CBFS paths before prefix allocation", () => {

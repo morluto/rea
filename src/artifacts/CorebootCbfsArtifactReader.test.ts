@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import { compareArtifacts } from "../domain/artifactComparison.js";
 import { createArtifactInspection } from "../domain/artifactInspection.js";
 import { createEvidence } from "../domain/evidence.js";
@@ -417,5 +418,161 @@ describe("CorebootCbfsArtifactReader", () => {
     expect(
       longSnap.occurrences.some((o) => o.logical_path === "cbfs/after_long"),
     ).toBe(true);
+
+    // 5. Legacy ROM without FMAP whose first CBFS record lies past 8 KiB is
+    // admitted via EOF-4 ORBC pointer through both BinaryTargetResolver and inventory.
+    const legacyRom = buildCorebootCbfsRom({
+      includeFmap: false,
+      cbfsStart: 0x3000,
+      romSize: 0x8000,
+      includeMasterHeader: true,
+      writeEofPointer: true,
+      entries: [
+        { name: "config", type: 0x50, data: Buffer.from("LEGACY_EOF4=1\n") },
+      ],
+    });
+    const legacyPath = await writeRom("legacy_eof4.rom", legacyRom);
+    const resolvedLegacy = await parseBinaryTarget(legacyPath);
+    expect(resolvedLegacy.ok).toBe(true);
+    if (resolvedLegacy.ok) {
+      expect(resolvedLegacy.value.kind).toBe("archive");
+      expect(resolvedLegacy.value.format).toBe("coreboot-cbfs");
+    }
+    const legacySnap = await scanCanonicalArtifactInventory(legacyPath);
+    expect(legacySnap.manifest.root_format).toBe("coreboot-cbfs");
+    expect(legacySnap.coverage.status).toBe("complete");
+    expect(
+      legacySnap.occurrences.some((o) => o.logical_path === "cbfs/config"),
+    ).toBe(true);
+
+    // 6. Short SELF tables without ENTR or with an unknown segment tag mark
+    // coverage unknown with explicit limitations and unreadable payload fields.
+    const missingEntrSelf = Buffer.alloc(28, 0);
+    missingEntrSelf.write("CODE", 0, "ascii");
+    const badTagSelf = Buffer.alloc(56, 0);
+    badTagSelf.write("CODE", 0, "ascii");
+    badTagSelf.write("BOGS", 28, "ascii");
+    const badSelfRom = buildCorebootCbfsRom({
+      romSize: 0x4000,
+      entries: [
+        { name: "fallback/missing_entr", type: 0x20, data: missingEntrSelf },
+        { name: "fallback/unknown_tag", type: 0x20, data: badTagSelf },
+      ],
+    });
+    const badSelfPath = await writeRom("bad_self.rom", badSelfRom);
+    const badSelfSnap = await scanCanonicalArtifactInventory(badSelfPath);
+    expect(badSelfSnap.coverage.status).toBe("unknown");
+    expect(
+      badSelfSnap.limitations.some((l) =>
+        l.includes("ended after 1 segment(s) without an ENTR terminator"),
+      ),
+    ).toBe(true);
+    expect(
+      badSelfSnap.limitations.some((l) =>
+        l.includes("encountered unknown segment tag 0x424f4753"),
+      ),
+    ).toBe(true);
+    for (const selfPath of [
+      "cbfs/fallback/missing_entr",
+      "cbfs/fallback/unknown_tag",
+    ]) {
+      const occ = badSelfSnap.occurrences.find(
+        (o) => o.logical_path === selfPath,
+      );
+      expect(occ?.format_metadata).toMatchObject({
+        kind: "coreboot-cbfs-entry",
+        payload_entry_point: null,
+        payload_segment_count: null,
+        unreadable_fields: ["payload_entry_point", "payload_segment_count"],
+      });
+    }
+
+    // 7. Unreadable StgH attributes carry per-field unreadability into compare_artifacts:
+    // unreadable vs valid and unreadable vs unreadable both report unknown (never definite
+    // changed or equal), while genuinely absent vs present StgH still reports definite change.
+    const stageBody = Buffer.from("SAME_STAGE_PAYLOAD");
+    const shortStgh = Buffer.alloc(16, 0);
+    shortStgh.write("StgH", 0, "ascii");
+    shortStgh.writeUInt32BE(16, 4);
+
+    const romBadStghA = await writeRom(
+      "bad_stgh_a.rom",
+      buildCorebootCbfsRom({
+        entries: [
+          {
+            name: "fallback/romstage",
+            type: 0x11,
+            data: stageBody,
+            rawAttributes: shortStgh,
+          },
+        ],
+      }),
+    );
+    const romBadStghB = await writeRom(
+      "bad_stgh_b.rom",
+      buildCorebootCbfsRom({
+        entries: [
+          {
+            name: "fallback/romstage",
+            type: 0x11,
+            data: stageBody,
+            rawAttributes: shortStgh,
+          },
+        ],
+      }),
+    );
+    const romValidStgh = await writeRom(
+      "valid_stgh.rom",
+      buildCorebootCbfsRom({
+        entries: [
+          {
+            name: "fallback/romstage",
+            type: 0x11,
+            data: stageBody,
+            stageHeader: {
+              loadAddress: 0xfffe_0000n,
+              entryOffset: 0x10,
+              memoryLength: 0x1000,
+            },
+          },
+        ],
+      }),
+    );
+    const romAbsentStgh = await writeRom(
+      "absent_stgh.rom",
+      buildCorebootCbfsRom({
+        entries: [
+          {
+            name: "fallback/romstage",
+            type: 0x11,
+            data: stageBody,
+          },
+        ],
+      }),
+    );
+
+    const badStghEvA = await inventoryEvidence(romBadStghA);
+    const badStghEvB = await inventoryEvidence(romBadStghB);
+    const validStghEv = await inventoryEvidence(romValidStgh);
+    const absentStghEv = await inventoryEvidence(romAbsentStgh);
+
+    const cmpBadVsValid = compareArtifacts(badStghEvA, validStghEv);
+    const badVsValidEntry = cmpBadVsValid.changes.find(
+      (c) => c.logical_path === "cbfs/fallback/romstage",
+    );
+    expect(badVsValidEntry?.classification).toBe("unknown");
+
+    const cmpBadVsBad = compareArtifacts(badStghEvA, badStghEvB);
+    const badVsBadEntry = cmpBadVsBad.changes.find(
+      (c) => c.logical_path === "cbfs/fallback/romstage",
+    );
+    expect(badVsBadEntry?.classification).toBe("unknown");
+
+    const cmpAbsentVsValid = compareArtifacts(absentStghEv, validStghEv);
+    const absentVsValidEntry = cmpAbsentVsValid.changes.find(
+      (c) => c.logical_path === "cbfs/fallback/romstage",
+    );
+    expect(absentVsValidEntry?.classification).toBe("changed");
+    expect(absentVsValidEntry?.dimensions).toEqual(["metadata"]);
   });
 });
