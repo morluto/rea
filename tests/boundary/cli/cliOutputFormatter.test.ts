@@ -50,6 +50,18 @@ it.each<[string, unknown, "toon" | "json" | "yaml" | "jsonl" | "md", string]>([
   ],
   ["JSON object text as JSON", '  {"a":1}  ', "json", '{\n  "a": 1\n}'],
   ["JSON array text as JSON", "[1,2]", "json", "[\n  1,\n  2\n]"],
+  [
+    "an exact integer in serialized JSON",
+    "[9007199254740993]",
+    "json",
+    "[\n  9007199254740993\n]",
+  ],
+  [
+    "an overflowing exponent in serialized JSON",
+    "[1e400]",
+    "json",
+    "[\n  1e400\n]",
+  ],
   ["malformed JSON text as JSON", "{not json", "json", '"{not json"'],
   ["plain text as JSON", "plain", "json", '"plain"'],
   [

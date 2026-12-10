@@ -22,6 +22,7 @@ import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
  * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
  * IN THE SOFTWARE.
  */
+import { applyEdits, format as formatJsonText } from "jsonc-parser";
 import { createRequire } from "node:module";
 import { edgeSpan } from "../kernel/trimEdges.js";
 
@@ -144,7 +145,15 @@ const formatJson = (value: unknown): string => {
     const trimmed = value.trim();
     if (trimmed.startsWith("{") || trimmed.startsWith("["))
       try {
-        return JSON.stringify(JSON.parse(value), null, 2);
+        JSON.parse(trimmed);
+        return applyEdits(
+          trimmed,
+          formatJsonText(trimmed, undefined, {
+            insertSpaces: true,
+            tabSize: 2,
+            eol: "\n",
+          }),
+        );
       } catch {
         // Not JSON after all; encode it as a JSON string below.
       }
