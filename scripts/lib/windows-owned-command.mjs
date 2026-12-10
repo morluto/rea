@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 
 const require = createRequire(import.meta.url);
 const sourceWindowsProcess = new URL(
@@ -28,7 +29,9 @@ export function createWindowsOwnedCommand(options) {
   } = options;
   // This pinned private parser is cross-spawn's own resolution and cmd-shim
   // boundary. Keep its compatibility coupling here instead of copying its rules.
-  const parse = require("cross-spawn/lib/parse");
+  const { parse } = require(
+    join(dirname(require.resolve("cross-spawn")), "parse.js"),
+  );
   const parsed = parse(command, arguments_, { cwd, env: environment });
   if (
     typeof parsed !== "object" ||
@@ -44,19 +47,19 @@ export function createWindowsOwnedCommand(options) {
     throw new TypeError(
       "cross-spawn returned an unsupported Windows command shape",
     );
-  // cross-spawn keeps the user's spelling in `command` for a resolved .exe
-  // (for example bare `node`), while `file` is the PATH-resolved executable.
-  // The native boundary intentionally requires an absolute application path.
+  // For a cmd shim the parser selects the shell. Otherwise its resolved file
+  // identifies the native executable, including a shebang's interpreter.
+  const verbatim = parsed.options.windowsVerbatimArguments === true;
   const executable =
-    parsed.command === command && typeof parsed.file === "string"
-      ? parsed.file
-      : parsed.command;
+    verbatim || typeof parsed.executableFile !== "string"
+      ? parsed.command
+      : parsed.executableFile;
   return new WindowsOwnedProcess(
     executable,
     parsed.args,
     cwd,
     environment,
-    parsed.options.windowsVerbatimArguments === true,
+    verbatim,
     {
       protocolStdin: true,
       ...(authority === undefined ? {} : { authority }),

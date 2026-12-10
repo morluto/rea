@@ -2,7 +2,7 @@ REA npm dependency inventory
 Prepared from the root package-lock.json; refresh this inventory when locked dependencies change.
 License identifiers are upstream lockfile declarations, not a legal assessment.
 Runtime includes transitive and optional platform packages; development includes build, test and website tooling.
-Locked package entries: 934; runtime: 192.
+Locked package entries: 936; runtime: 194.
 Full runtime copyright/license/NOTICE texts: npm-runtime-notices.txt.
 
 @algolia/abtesting@1.25.0 | development | MIT
@@ -710,6 +710,16 @@ minimatch@11.0.9 | development | BlueOak-1.0.0
   Package: https://www.npmjs.com/package/@modelcontextprotocol/client/v/2.4.0
   Archive: https://registry.npmjs.org/@modelcontextprotocol/client/-/client-2.4.0.tgz
   Integrity: sha512-LgrD2OphHuG12vfKFKz6SOnq7bKHQmhGJIAYdD+MZBn2npHEyry6uD8zvktodtl5CQM85MO0anUyD9JwmUmxww==
+cross-spawn@7.1.2 | runtime | MIT
+  Lockfile path: node_modules/@modelcontextprotocol/client/node_modules/cross-spawn
+  Package: https://www.npmjs.com/package/cross-spawn/v/7.1.2
+  Archive: https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz
+  Integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==
+path-key@3.1.1 | runtime | MIT
+  Lockfile path: node_modules/@modelcontextprotocol/client/node_modules/path-key
+  Package: https://www.npmjs.com/package/path-key/v/3.1.1
+  Archive: https://registry.npmjs.org/path-key/-/path-key-3.1.1.tgz
+  Integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==
 @modelcontextprotocol/core@2.4.0 | runtime | Apache-2.0
   Lockfile path: node_modules/@modelcontextprotocol/core
   Package: https://www.npmjs.com/package/@modelcontextprotocol/core/v/2.4.0
@@ -1710,11 +1720,6 @@ minimatch@11.0.9 | development | BlueOak-1.0.0
   Package: https://www.npmjs.com/package/@types/chai/v/5.2.3
   Archive: https://registry.npmjs.org/@types/chai/-/chai-5.2.3.tgz
   Integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==
-@types/cross-spawn@6.0.6 | development | MIT
-  Lockfile path: node_modules/@types/cross-spawn
-  Package: https://www.npmjs.com/package/@types/cross-spawn/v/6.0.6
-  Archive: https://registry.npmjs.org/@types/cross-spawn/-/cross-spawn-6.0.6.tgz
-  Integrity: sha512-fXRhhUkG4H3TQk5dBhQ7m/JDdSNHKwR2BBia62lhwEIq9xGiQKLxd6LymNhn47SjXhsUEPmxi+PKw2OkW4LLjA==
 @types/deep-eql@4.0.2 | development | MIT
   Lockfile path: node_modules/@types/deep-eql
   Package: https://www.npmjs.com/package/@types/deep-eql/v/4.0.2
@@ -2405,11 +2410,11 @@ crc-32@1.2.2 | runtime | Apache-2.0
   Package: https://www.npmjs.com/package/crc-32/v/1.2.2
   Archive: https://registry.npmjs.org/crc-32/-/crc-32-1.2.2.tgz
   Integrity: sha512-ROmzCKrTnOwybPcJApAA6WBWij23HVfGVNKqqrZpuyZOHqK2CwHSvpGuyt/UNNvaIjEd8X5IFGp4Mh+Ie1IHJQ==
-cross-spawn@7.1.2 | runtime | MIT
+cross-spawn@8.0.0 | runtime | MIT
   Lockfile path: node_modules/cross-spawn
-  Package: https://www.npmjs.com/package/cross-spawn/v/7.1.2
-  Archive: https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz
-  Integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==
+  Package: https://www.npmjs.com/package/cross-spawn/v/8.0.0
+  Archive: https://registry.npmjs.org/cross-spawn/-/cross-spawn-8.0.0.tgz
+  Integrity: sha512-2/KkEzBTPqb9q9+cS43hbAmkAeD9WDSNAwXbwJz4bRbntJnMpFamzCCDfhzgGIp8HnZ8dkSmhPpcHGWTGlqd3g==
 css-select@5.2.2 | development | BSD-2-Clause
   Lockfile path: node_modules/css-select
   Package: https://www.npmjs.com/package/css-select/v/5.2.2
@@ -2645,6 +2650,16 @@ execa@9.6.1 | development | MIT
   Package: https://www.npmjs.com/package/execa/v/9.6.1
   Archive: https://registry.npmjs.org/execa/-/execa-9.6.1.tgz
   Integrity: sha512-9Be3ZoN4LmYR90tUoVu2te2BsbzHfhJyfEiAVfz7N5/zv+jduIfLrV2xdQXOHbaD6KgpGdO9PRPM1Y4Q9QkPkA==
+cross-spawn@7.1.2 | development | MIT
+  Lockfile path: node_modules/execa/node_modules/cross-spawn
+  Package: https://www.npmjs.com/package/cross-spawn/v/7.1.2
+  Archive: https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz
+  Integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==
+path-key@3.1.1 | development | MIT
+  Lockfile path: node_modules/execa/node_modules/path-key
+  Package: https://www.npmjs.com/package/path-key/v/3.1.1
+  Archive: https://registry.npmjs.org/path-key/-/path-key-3.1.1.tgz
+  Integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==
 expand-template@2.0.3 | runtime, optional | (MIT OR WTFPL)
   Lockfile path: node_modules/expand-template
   Package: https://www.npmjs.com/package/expand-template/v/2.0.3
@@ -3480,11 +3495,6 @@ npm-run-path@6.0.0 | development | MIT
   Package: https://www.npmjs.com/package/npm-run-path/v/6.0.0
   Archive: https://registry.npmjs.org/npm-run-path/-/npm-run-path-6.0.0.tgz
   Integrity: sha512-9qny7Z9DsQU8Ou39ERsPU4OZQlSTP47ShQzuKZ6PRXpYLtIFgl/DEBYEXKlvcEa+9tHVcK8CF81Y2V72qaZhWA==
-path-key@4.0.0 | development | MIT
-  Lockfile path: node_modules/npm-run-path/node_modules/path-key
-  Package: https://www.npmjs.com/package/path-key/v/4.0.0
-  Archive: https://registry.npmjs.org/path-key/-/path-key-4.0.0.tgz
-  Integrity: sha512-haREypq7xkM7ErfgIyA0z+Bj4AGKlMSdlQE2jvJo6huWD1EdkKYV+G/T4nq0YEF2vgTT8kqMFKo1uHn950r4SQ==
 nth-check@2.1.1 | development | BSD-2-Clause
   Lockfile path: node_modules/nth-check
   Package: https://www.npmjs.com/package/nth-check/v/2.1.1
@@ -3620,11 +3630,11 @@ path-exists@4.0.0 | development | MIT
   Package: https://www.npmjs.com/package/path-exists/v/4.0.0
   Archive: https://registry.npmjs.org/path-exists/-/path-exists-4.0.0.tgz
   Integrity: sha512-ak9Qy5Q7jYb2Wwcey5Fpvg2KoAc/ZIhLSLOSBmRmygPsGwkVVt0fZa0qrtMz+m6tJTAHfZQ8FnmB4MG4LWy7/w==
-path-key@3.1.1 | runtime | MIT
+path-key@4.0.0 | runtime | MIT
   Lockfile path: node_modules/path-key
-  Package: https://www.npmjs.com/package/path-key/v/3.1.1
-  Archive: https://registry.npmjs.org/path-key/-/path-key-3.1.1.tgz
-  Integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==
+  Package: https://www.npmjs.com/package/path-key/v/4.0.0
+  Archive: https://registry.npmjs.org/path-key/-/path-key-4.0.0.tgz
+  Integrity: sha512-haREypq7xkM7ErfgIyA0z+Bj4AGKlMSdlQE2jvJo6huWD1EdkKYV+G/T4nq0YEF2vgTT8kqMFKo1uHn950r4SQ==
 path-parse@1.0.7 | development | MIT
   Lockfile path: node_modules/path-parse
   Package: https://www.npmjs.com/package/path-parse/v/1.0.7
