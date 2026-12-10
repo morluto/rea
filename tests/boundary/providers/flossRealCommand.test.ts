@@ -1,3 +1,4 @@
+// @module-tag long-running
 import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,6 +16,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
+import { runningTestDeadline } from "../../support/runningTestDeadline.js";
 
 /** `name` from REA's override variable, else from PATH; undefined when absent. */
 const find = (name: string, override?: string): string | undefined => {
@@ -159,7 +161,6 @@ it.skipIf(command === undefined)(
   command === undefined
     ? "recovers a stack string with installed floss (skipped: set REA_FLOSS_COMMAND or put floss on PATH)"
     : "recovers a stack string the installed floss emulates from 32-bit shellcode",
-  { timeout: 900_000 },
   async () => {
     const root = await createTestTempDirectory("rea-floss-real-");
     const sample = join(root, "stack.sc32");
@@ -201,7 +202,6 @@ it.skipIf(command === undefined)(
   command === undefined
     ? "recovers a stack string from a file over FLOSS's 16 MiB guard (skipped: set REA_FLOSS_COMMAND or put floss on PATH)"
     : "recovers a stack string the installed floss emulates from a file over its 16 MiB guard",
-  { timeout: 900_000 },
   async () => {
     const root = await createTestTempDirectory("rea-floss-real-large-");
     const sample = join(root, "large.sc32");
@@ -234,7 +234,6 @@ cliTest.skipIf(peSkipReason !== undefined)(
   peSkipReason === undefined
     ? "recovers a stack string and an XOR-decoded string from a MinGW PE through the CLI"
     : `recovers PE strings through the CLI (skipped: ${peSkipReason})`,
-  { timeout: 900_000 },
   async ({ cli }) => {
     const pe = await buildPe();
     const output = await cli.run({
@@ -250,7 +249,6 @@ cliTest.skipIf(peSkipReason !== undefined)(
       ],
       cwd: pe.root,
       environment: { REA_FLOSS_COMMAND: command },
-      timeoutMs: 900_000,
     });
     expect(output.exitCode, output.stderr).toBe(0);
     const evidence = completeFlossEvidenceSchema.parse(output.json);
@@ -262,7 +260,6 @@ mcpTest.skipIf(peSkipReason !== undefined)(
   peSkipReason === undefined
     ? "recovers a stack string and an XOR-decoded string from a MinGW PE through MCP"
     : `recovers PE strings through MCP (skipped: ${peSkipReason})`,
-  { timeout: 900_000 },
   async ({ mcp }) => {
     const pe = await buildPe();
     const session = createTestBinarySession(() => {
@@ -280,12 +277,13 @@ mcpTest.skipIf(peSkipReason !== undefined)(
       ),
     );
     try {
+      const timeout = runningTestDeadline();
       const response = await client.callTool(
         {
           name: "inspect_floss_strings",
           arguments: { path: pe.path, string_types: ["stack", "decoded"] },
         },
-        { timeout: 900_000 },
+        timeout === undefined ? undefined : { timeout },
       );
       expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
       const evidence = completeFlossEvidenceSchema.parse(
@@ -302,7 +300,6 @@ it.skipIf(command === undefined)(
   command === undefined
     ? "reports a file the installed floss refuses as invalid input (skipped: set REA_FLOSS_COMMAND or put floss on PATH)"
     : "reports a file the installed floss refuses as invalid input on path",
-  { timeout: 900_000 },
   async () => {
     const root = await createTestTempDirectory("rea-floss-real-refusal-");
     const sample = join(root, "notes.txt");
