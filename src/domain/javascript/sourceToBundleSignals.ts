@@ -103,13 +103,11 @@ export const historicalSourceFiles = (
 export const buildSourceToBundleCandidateIndex = (
   nodes: readonly ApplicationNode[],
 ): SourceToBundleCandidateIndex => {
-  const indexedNodes = new Map<string, CurrentProjection>();
+  const indexedNodes = projectCurrentOccurrences(nodes);
   const byDigest = new Map<string, Set<string>>();
   const byPathSuffix = new Map<string, Set<string>>();
   const byBasename = new Map<string, Set<string>>();
-  for (const projection of projectCurrentOccurrences(nodes)) {
-    const key = projectionKey(projection);
-    indexedNodes.set(key, projection);
+  for (const [key, projection] of indexedNodes) {
     for (const digest of projection.digests) addToMapSet(byDigest, digest, key);
     for (const path of projection.paths) {
       for (const suffix of path.allowSuffix
@@ -198,10 +196,6 @@ const fileOccurrenceKey = (occurrence: JavaScriptFileOccurrence): string =>
     occurrence.path,
     occurrence.sha256,
   ]);
-const projectionKey = (projection: CurrentProjection): string =>
-  projection.occurrence === undefined
-    ? projection.node.node_id
-    : fileOccurrenceKey(projection.occurrence);
 
 /** Matching and multiplicity share the producing occurrence identity. */
 export const sourceToBundleCandidateIdentity = (
@@ -218,7 +212,7 @@ interface OccurrenceGroup {
 
 const projectCurrentOccurrences = (
   nodes: readonly ApplicationNode[],
-): CurrentProjection[] => {
+): Map<string, CurrentProjection> => {
   const groups = new Map<string, CurrentProjection>();
   for (const node of nodes) {
     const occurrences = new Map<string, OccurrenceGroup>();
@@ -243,7 +237,7 @@ const projectCurrentOccurrences = (
     for (const [key, group] of occurrences)
       groups.set(key, projectCurrentNode(node, group, groups.get(key)));
   }
-  return [...groups.values()];
+  return groups;
 };
 
 const projectCurrentNode = (
