@@ -658,31 +658,24 @@ const normalizeHeaderScanSpans = (
       left.startOffset - right.startOffset ||
       right.endOffset - left.endOffset,
   );
-  const merged: HeaderScanSpan[] = [];
-  let current = aligned[0] as (typeof aligned)[number];
+  // Compact the owned spans in place, writing only within the scanned prefix.
+  let last = 0;
   for (let index = 1; index < aligned.length; index += 1) {
     if ((++steps & 0x3ff) === 0) checkActive?.();
+    const current = aligned[last] as (typeof aligned)[number];
     const next = aligned[index] as (typeof aligned)[number];
     if (next.phase === current.phase && next.startOffset < current.endOffset) {
-      if (next.endOffset > current.endOffset)
-        current = { ...current, endOffset: next.endOffset };
-      continue;
+      current.endOffset = Math.max(current.endOffset, next.endOffset);
+    } else {
+      aligned[++last] = next;
     }
-    merged.push({
-      startOffset: current.startOffset,
-      endOffset: current.endOffset,
-    });
-    current = next;
   }
-  merged.push({
-    startOffset: current.startOffset,
-    endOffset: current.endOffset,
-  });
-  merged.sort(
+  aligned.length = last + 1;
+  aligned.sort(
     (left, right) =>
       left.startOffset - right.startOffset || left.endOffset - right.endOffset,
   );
-  return merged;
+  return aligned;
 };
 
 const lastSpanAtOrBelow = (
