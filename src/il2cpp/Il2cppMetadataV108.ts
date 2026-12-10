@@ -1,4 +1,4 @@
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import { IL2CPP_METADATA_SECTION_NAMES } from "../domain/il2cpp/il2cppMetadata.js";
 import {
   IL2CPP_METADATA_PREFIX_BYTES,
@@ -31,8 +31,6 @@ const HEADER_BYTES = IL2CPP_METADATA_PREFIX_BYTES + SECTION_NAMES.length * 12;
 const SAMPLE_STRINGS = 16;
 const SAMPLE_BYTES = 128;
 const SCAN_BATCH_BYTES = 64 * 1024;
-const utf8 = strictUtf8Decoder("preserve");
-
 /** A bounded, header-only observation; never a decoded metadata report. */
 export const inspectIl2cppMetadataV108 = async (
   bytes: Buffer,
@@ -78,12 +76,7 @@ export const inspectIl2cppMetadataV108 = async (
           start,
           start + Math.min(length, SAMPLE_BYTES),
         );
-        let value: string | null;
-        try {
-          value = utf8.decode(raw);
-        } catch {
-          value = null;
-        }
+        const value = decodeUtf8PreservingBomOrNull(raw);
         sample.push({
           offset: start - strings.offset,
           value,

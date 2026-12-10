@@ -8,11 +8,11 @@ import {
   generatedRecordId,
   isLikeDefault,
   jsonCounts,
-  outermost,
   ownNamesUnreadOtherwise,
   positionalNotes,
   recordGuards,
 } from "./appTaskDraftJson.js";
+import { outermostBy } from "./appTaskDraftSteps.js";
 import {
   fileNotes,
   generatedReferenceNotes,
@@ -41,6 +41,7 @@ import {
 } from "./stateChanges.js";
 import { DRAFT_VIEW_CHARS } from "./valueCuts.js";
 import { resolvePointer } from "./viewPointer.js";
+import { textViewLines } from "./desktopTextSyntax.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
 type Version = DesktopStatePath["versions"][number];
@@ -96,10 +97,7 @@ const draftVersion = (version: Version, withView: boolean) => {
   };
 };
 
-const linesOf = (version: Version): readonly string[] =>
-  isRecord(version.view) && Array.isArray(version.view.lines)
-    ? version.view.lines.filter((line) => typeof line === "string")
-    : [];
+const linesOf = (version: Version) => textViewLines(version.view);
 
 /** Lines found at both ends whose number of occurrences changed. */
 const lineCounts = (baseline: readonly string[], final: readonly string[]) => {
@@ -268,7 +266,7 @@ const valueSuggestions = (
   const leaves = (entries: readonly string[]) =>
     format === "keyfile" ? entries : innermost(entries);
   const wholes = (entries: readonly string[]) =>
-    format === "keyfile" ? entries : outermost(entries);
+    format === "keyfile" ? entries : outermostBy(entries, (pointer) => pointer);
   const edits: Suggestion[] = [];
   const ends = versions(baseline, final);
   const generatedId =

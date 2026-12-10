@@ -1,3 +1,4 @@
+import { firmwareSvdXmlInputError } from "../firmwareSvdXmlInputError.js";
 import type {
   FirmwareMmioReport,
   FirmwareSplitImmediateArchitecture,
@@ -10,7 +11,6 @@ import {
 } from "../../domain/firmware/firmwareMmioSynthesisParser.js";
 import { parseSvdPeripheralMap } from "../../domain/firmware/firmwareSvdPeripherals.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
-import type { ParseFailureError } from "../../domain/parseFailure.js";
 import { ok } from "../../domain/result.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import {
@@ -27,28 +27,6 @@ const FORMAT = "firmware-mmio";
 type SplitImmediateInput = InspectFirmwareMmioInput & {
   readonly architecture: FirmwareSplitImmediateArchitecture;
 };
-
-const svdXmlInputError = (
-  cause: ParseFailureError<"malformed"> | ParseFailureError<"unsupported">,
-): AnalysisInputError =>
-  new AnalysisInputError(
-    OPERATION,
-    {
-      cause,
-      conformsToInputContract: true,
-      userMessage: `Invalid svd_xml for ${OPERATION}: ${cause.failure.detail}`,
-      remediationAction:
-        "Pass well-formed CMSIS-SVD XML whose root element is <device> without DOCTYPE declarations in svd_xml, or omit svd_xml to disassemble split-immediate accesses without profile names, then retry.",
-      related: { parameters: ["svd_xml"] },
-    },
-    [
-      {
-        path: ["svd_xml"],
-        reason: "invalid_format",
-        message: cause.failure.detail,
-      },
-    ],
-  );
 
 const alignmentInputError = (
   input: SplitImmediateInput,
@@ -176,7 +154,11 @@ export const inspectSplitImmediate = async (
         });
   if (!svdResult.ok) {
     if (svdResult.error.kind === "limit") throw svdResult.error;
-    throw svdXmlInputError(svdResult.error);
+    throw firmwareSvdXmlInputError(
+      OPERATION,
+      svdResult.error,
+      "disassemble split-immediate accesses",
+    );
   }
   if (
     baseAddress > maxAddress ||

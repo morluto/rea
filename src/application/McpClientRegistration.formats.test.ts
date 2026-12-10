@@ -1,8 +1,9 @@
 import {
   globalClient,
   registerMcpClientOnHost,
+  registrationSettingsFixture,
 } from "../../tests/fixtures/mcpRegistration.js";
-import { chmod, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, readFile, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -24,12 +25,7 @@ const launcher = {
   command: "/fixture/server path",
   args: ["", "a'b", "--mcp"],
 };
-const settingsFixture = async (original: string) => {
-  const directory = await createTestTempDirectory("rea-native-registration-");
-  const path = join(directory, "settings.json");
-  await writeFile(path, original);
-  return { directory, path };
-};
+const settingsFixture = registrationSettingsFixture("rea-native-registration-");
 
 it.each([
   {

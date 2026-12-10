@@ -51,10 +51,6 @@ abstract class HandheldRomArtifactReader<
     super(path, label, admitted);
   }
 
-  formatMetadata(): Image["metadata"] | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
   /** Bytes the header occupies; a shorter file is refused by the parser. */
   protected abstract readonly headerEnd: number;
 

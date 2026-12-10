@@ -418,6 +418,20 @@ it("preserves Darwin process ownership inspection error with cleanup state witho
   }
 });
 
+const timeoutDuringPreparation =
+  (darwinError: DarwinProcessOwnershipInspectionError) => async () => {
+    throw new OwnedCommandFailure(
+      "timeout",
+      "Command deadline elapsed during ownership preparation.",
+      null,
+      null,
+      {
+        cause: darwinError,
+        preparationFailure: darwinError,
+      },
+    );
+  };
+
 it("preserves command deadline timeout when macOS helper preparation aborts and cleanup fails", async () => {
   const { directory, path } = await createArtifact();
   const command = resolve(directory, "configured-objdump");
@@ -436,18 +450,7 @@ it("preserves command deadline timeout when macOS helper preparation aborts and 
   );
   const service = new TestReverseEngineeringService({
     environment: { REA_OBJDUMP_COMMAND: command },
-    runOwned: async () => {
-      throw new OwnedCommandFailure(
-        "timeout",
-        "Command deadline elapsed during ownership preparation.",
-        null,
-        null,
-        {
-          cause: darwinError,
-          preparationFailure: darwinError,
-        },
-      );
-    },
+    runOwned: timeoutDuringPreparation(darwinError),
   });
   try {
     const result = await service.inspectWithObjdump({
@@ -484,18 +487,7 @@ it("preserves command deadline timeout when macOS helper preparation aborts with
   );
   const service = new TestReverseEngineeringService({
     environment: { REA_OBJDUMP_COMMAND: command },
-    runOwned: async () => {
-      throw new OwnedCommandFailure(
-        "timeout",
-        "Command deadline elapsed during ownership preparation.",
-        null,
-        null,
-        {
-          cause: darwinError,
-          preparationFailure: darwinError,
-        },
-      );
-    },
+    runOwned: timeoutDuringPreparation(darwinError),
   });
   try {
     const result = await service.inspectWithObjdump({

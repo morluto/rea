@@ -1,3 +1,6 @@
+import { isRecord } from "../../kernel/isRecord.js";
+import { isStrictUtf8 } from "../strictUtf8.js";
+
 /** Desktop text records use LF or CRLF. Other characters stay in the record. */
 export const DESKTOP_LINE_BREAK = String.raw`\r?\n`;
 export const desktopLineBreak = new RegExp(DESKTOP_LINE_BREAK, "gu");
@@ -53,3 +56,31 @@ export const isKeyfile = (text: string): boolean => {
   }
   return group;
 };
+
+/** Split on LF and retain undecodable byte rows in place. APT can retain only the marker of byte comments. */
+export function* strictLfRows(
+  text: string | Buffer,
+  collapseHashComments = false,
+): Generator<string | undefined> {
+  if (typeof text === "string") {
+    for (let start = 0; ;) {
+      const end = text.indexOf("\n", start);
+      yield text.slice(start, end === -1 ? text.length : end);
+      if (end === -1) return;
+      start = end + 1;
+    }
+  }
+  for (let start = 0; start <= text.length;) {
+    const end = text.indexOf(0x0a, start);
+    const row = text.subarray(start, end === -1 ? text.length : end);
+    if (collapseHashComments && row[0] === 0x23) yield "#";
+    else yield isStrictUtf8(row) ? row.toString("utf8") : undefined;
+    if (end === -1) break;
+    start = end + 1;
+  }
+}
+
+export const textViewLines = (view: unknown): readonly string[] =>
+  isRecord(view) && Array.isArray(view.lines)
+    ? view.lines.filter((line): line is string => typeof line === "string")
+    : [];

@@ -1211,19 +1211,21 @@ describe("object-match action resolution and graph node depths", () => {
         },
       ],
     };
-    const atDepth3 = await new EnhancedTools(
-      testAnalysis(
-        {
-          list_names: () => execution("list_names", [methodInventoryEntry]),
-          procedure_callees: (params) =>
-            execution(
-              "procedure_callees",
-              params.procedure === "0x3000" ? ["0x4000"] : [],
-            ),
-        },
-        deepDiamondGraph,
-      ),
-    ).execute("trace_native_ui_action", {
+    const diamondTools = () =>
+      new EnhancedTools(
+        testAnalysis(
+          {
+            list_names: () => execution("list_names", [methodInventoryEntry]),
+            procedure_callees: (params) =>
+              execution(
+                "procedure_callees",
+                params.procedure === "0x3000" ? ["0x4000"] : [],
+              ),
+          },
+          deepDiamondGraph,
+        ),
+      );
+    const atDepth3 = await diamondTools().execute("trace_native_ui_action", {
       action: "button",
       max_depth: 3,
     });
@@ -1243,19 +1245,7 @@ describe("object-match action resolution and graph node depths", () => {
       "native:function:0x4000",
     );
 
-    const atDepth4 = await new EnhancedTools(
-      testAnalysis(
-        {
-          list_names: () => execution("list_names", [methodInventoryEntry]),
-          procedure_callees: (params) =>
-            execution(
-              "procedure_callees",
-              params.procedure === "0x3000" ? ["0x4000"] : [],
-            ),
-        },
-        deepDiamondGraph,
-      ),
-    ).execute("trace_native_ui_action", {
+    const atDepth4 = await diamondTools().execute("trace_native_ui_action", {
       action: "button",
       max_depth: 4,
     });

@@ -14,7 +14,7 @@ import { renderCliDocument } from "../../../src/cli/cliOutput.js";
 import { safetensorsFixture } from "../../fixtures/model/model.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { renderedText } from "../../support/cli/renderedText.js";
+import { renderedCells, renderedText } from "../../support/cli/renderedText.js";
 
 afterAll(() => disposeMdItInstance());
 
@@ -35,17 +35,6 @@ const literalBundleArgs = (path: string) => [
   "--filter-output",
   "records.0.normalized_result",
 ];
-
-const renderedCells = (html: string): string[] => {
-  const cells: string[] = [];
-  const visit = (node: DefaultTreeAdapterTypes.Node): void => {
-    if ("tagName" in node && (node.tagName === "th" || node.tagName === "td"))
-      cells.push(renderedText(node));
-    else if ("childNodes" in node) node.childNodes.forEach(visit);
-  };
-  visit(parseFragment(html));
-  return cells;
-};
 
 const tableColumnByHeader = (html: string, header: string): string[] => {
   const descendants = (

@@ -101,7 +101,7 @@ export const reconcileJavaScriptRuntime = (
         runtime.omittedEntities === 0 && matching.omittedItems === 0,
     },
   );
-  const graph = buildReconciledApplicationGraph({
+  const graphProjection = buildReconciledApplicationGraph({
     layers,
     captures,
     runtime,
@@ -114,7 +114,6 @@ export const reconcileJavaScriptRuntime = (
     runtime,
     matching,
     loadStates,
-    graph: graph.graph,
-    omittedGraphItems: graph.omittedGraphItems,
+    ...graphProjection,
   });
 };

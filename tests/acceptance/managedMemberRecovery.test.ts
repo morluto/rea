@@ -1,3 +1,4 @@
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { canonicalOutputSchema } from "../fixtures/canonicalOutputSchema.js";
 import { artifactMcpCall } from "../../scripts/lib/artifact-e2e.mjs";
@@ -168,10 +169,7 @@ cliTest(
             view: { kind: "managed-members", collection, offset: 0, limit: 10 },
           },
         });
-        expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-        const page = analysisViewResultSchema.parse(
-          parseEvidence(reply.structuredContent).normalized_result,
-        );
+        const page = evidenceResult(reply, analysisViewResultSchema);
         if (page.kind !== "managed-members")
           throw new Error("Expected managed member page");
         expect(page.source_coverage.state).toBe("partial");

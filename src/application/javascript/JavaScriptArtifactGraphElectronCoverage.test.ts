@@ -10,14 +10,11 @@ import { parseJavaScriptSource } from "../../domain/javascript/javascriptSourceP
 import { analyzeParsedJavaScriptStaticSourceSteps } from "../../domain/javascript/javascriptStaticAnalysis.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import type {
-  AnalyzedJavaScriptArtifactFile,
-  JavaScriptArtifactAnalysis,
-} from "./JavaScriptArtifactAnalysisTypes.js";
+import type { AnalyzedJavaScriptArtifactFile } from "./JavaScriptArtifactAnalysisTypes.js";
 import { javascriptArtifactAnalysisScopes } from "./JavaScriptArtifactAnalysisTypes.js";
 import { completeJavaScriptAnalysisSteps } from "./JavaScriptAnalysisControl.js";
 import { buildImmutableJavaScriptArtifactGraphSteps as buildGraph } from "./JavaScriptArtifactGraphBuilder.js";
-import { JavaScriptJsonDocuments } from "./JavaScriptJsonDocuments.js";
+import { artifactAnalysisFixture } from "../../../tests/fixtures/javascriptArtifactGraph.js";
 
 const SHA256 = "a".repeat(64);
 const PATH = "main.js";
@@ -99,20 +96,7 @@ const graphForEntries = (
   electronSemantics: string | undefined;
   browserWindows: number;
 } => {
-  const analysis: JavaScriptArtifactAnalysis = {
-    jsonDocuments: new JavaScriptJsonDocuments(),
-    files: [...entries],
-    packages: [],
-    json_modules: [],
-    html_scripts: [],
-    html_inline_scripts: [],
-    source_maps: [],
-    visited_ast_nodes: 0,
-    findings: 0,
-    modules: 0,
-    parse_failures: 0,
-    limitations: [],
-  };
+  const analysis = artifactAnalysisFixture([...entries]);
   const fileSet = {
     files: entries.map(({ file }) => file),
     unavailable_relevant_files: [],
@@ -497,23 +481,10 @@ it("does not treat a CommonJS wrapper redeclaration as another application owner
     renderer_entrypoint: null,
     limitation: null,
   });
-  const analysis: JavaScriptArtifactAnalysis = {
-    jsonDocuments: new JavaScriptJsonDocuments(),
-    files: analyzed,
-    packages: [
-      packageObservation("a/package.json", "main.cjs"),
-      packageObservation("b/package.json", "main.cjs"),
-    ],
-    json_modules: [],
-    html_scripts: [],
-    html_inline_scripts: [],
-    source_maps: [],
-    visited_ast_nodes: 0,
-    findings: 0,
-    modules: 0,
-    parse_failures: 0,
-    limitations: [],
-  };
+  const analysis = artifactAnalysisFixture(analyzed, [
+    packageObservation("a/package.json", "main.cjs"),
+    packageObservation("b/package.json", "main.cjs"),
+  ]);
   const steps = buildGraph(
     snapshot,
     {

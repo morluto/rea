@@ -1,4 +1,15 @@
-import { ok, type Result } from "../result.js";
+import type { RegionDecodeFailure } from "../firmware/regionDecoder.js";
+import { err, ok, type Result } from "../result.js";
+
+/** Check the declared file size before creating a log scanner. */
+export const auditLogFileSizeLimit = (size: number, maxBytes: number) =>
+  Number.isSafeInteger(size) && size >= 0 && size <= maxBytes
+    ? undefined
+    : err<RegionDecodeFailure>({
+        kind: "limit",
+        message: `file is ${String(size)} bytes, exceeding the fixed ${String(maxBytes)}-byte (${String(maxBytes / 1024 ** 3)} GiB) ceiling`,
+        boundary: "file-size",
+      });
 
 /** Frame LF-delimited records without decoding or retaining an oversized line. */
 export abstract class AuditLogLines {

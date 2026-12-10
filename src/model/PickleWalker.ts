@@ -55,6 +55,8 @@ export interface PickleReference {
   readonly offset: number;
   readonly opcode: string;
   readonly name: string | null;
+  /** The copyreg extension code that states the callable instead of a name. */
+  readonly extensionCode: number | null;
 }
 
 export interface PickleBudgets {
@@ -511,18 +513,24 @@ export class PickleWalker {
     return Number(key);
   }
 
-  #reference(opcode: string, name: string | null): void {
-    this.references.push({ offset: this.#at(this.#opcodeStart), opcode, name });
+  /** Record an import or call by how the stream states its callable, if it does. */
+  #reference(opcode: string, callable: PickleNode | undefined): void {
+    this.references.push({
+      offset: this.#at(this.#opcodeStart),
+      opcode,
+      name: callable === undefined ? null : calleeName(callable),
+      extensionCode: callable?.kind === "extension" ? callable.code : null,
+    });
   }
 
   #global(opcode: string, module: string, name: string): PickleNode {
-    const qualified = `${module}.${name}`;
-    this.#reference(opcode, qualified);
-    return { kind: "global", name: qualified };
+    const node: PickleNode = { kind: "global", name: `${module}.${name}` };
+    this.#reference(opcode, node);
+    return node;
   }
 
   #call(opcode: string, callable: PickleNode, args: PickleNode): PickleCall {
-    this.#reference(opcode, calleeName(callable));
+    this.#reference(opcode, callable);
     return {
       kind: "call",
       callable,
@@ -844,15 +852,21 @@ export class PickleWalker {
       case 0x82:
       case 0x83:
       case 0x84: {
+        // Unpicklers read EXT4 as a signed integer and refuse a code <= 0.
         const extension =
           code === 0x82
             ? this.#u8()
             : code === 0x83
               ? this.#u16()
-              : this.#u32();
+              : this.#u32() | 0;
+        if (extension <= 0)
+          throw this.malformed(
+            `Pickle ${name} specifies extension code ${String(extension)}, but unpicklers refuse a code <= 0`,
+          );
         return () => {
-          this.#reference(name, null);
-          this.#push({ kind: "extension", code: extension });
+          const node: PickleNode = { kind: "extension", code: extension };
+          this.#reference(name, node);
+          this.#push(node);
         };
       }
       case 0x50: {
@@ -927,7 +941,7 @@ export class PickleWalker {
           const target = this.#top();
           this.#reference(
             name,
-            target.kind === "call" ? calleeName(target.callable) : null,
+            target.kind === "call" ? target.callable : undefined,
           );
           if (target.kind === "call") target.states.push(state);
         };

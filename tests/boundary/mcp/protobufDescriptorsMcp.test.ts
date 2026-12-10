@@ -1,3 +1,4 @@
+import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -36,13 +37,7 @@ mcpTest(
       ),
     );
     try {
-      const advertised = (await client.listTools()).tools.find(
-        (tool) => tool.name === "recover_protobuf_descriptors",
-      );
-      expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
-        idempotentHint: true,
-      });
+      await expectInspectionHints(client, "recover_protobuf_descriptors");
       const path = join(
         await createTestTempDirectory("rea-protobuf-mcp-"),
         "Demo.dll",

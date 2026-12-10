@@ -1753,9 +1753,9 @@ const examineHtmlScripts = (
   source: string,
   complete: boolean,
 ): void => {
-  const { baseHref, scripts, inlineScripts, inlineScriptCount } =
+  const { scripts, inlineScripts, inlineScriptCount } =
     htmlArtifactReferences(source);
-  for (const { scriptPath, scriptType } of scripts)
+  for (const { scriptPath, scriptType, baseHref } of scripts)
     if (scriptType !== null)
       noteScriptReference(state, member, scriptPath, baseHref, complete);
   for (const script of inlineScripts)

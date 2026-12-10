@@ -136,21 +136,10 @@ const projectUnknownInitializer = (input: {
   for (const property of container.slots) {
     if (property.presence !== "present") continue;
     const propertyPath = [...path, property.name];
-    const slot = semanticPropertySlot(
-      context,
-      binding.bindingId,
-      propertyPath,
-      {
-        name: property.name,
-        presence: "unknown-coverage",
-        value: unknown,
-      },
-    );
-    addSemanticGraphRelation(context.state, {
-      source: target,
-      target: slot,
-      relation: "writes-property",
-      resolution: "candidate",
+    const slot = writePropertySlot(input, propertyPath, {
+      name: property.name,
+      presence: "unknown-coverage",
+      value: unknown,
     });
     projectUnknownInitializer({
       context,
@@ -185,19 +174,7 @@ const projectValue = (input: ValueProjectionInput): void => {
     const container = semanticContainer(value);
     for (const property of container.slots) {
       const propertyPath = [...path, property.name];
-      const slot = semanticPropertySlot(
-        context,
-        binding.bindingId,
-        propertyPath,
-        property,
-      );
-      if (property.presence === "absent") continue;
-      addSemanticGraphRelation(context.state, {
-        source: target,
-        target: slot,
-        relation: "writes-property",
-        resolution: property.presence === "present" ? "resolved" : "candidate",
-      });
+      const slot = writePropertySlot(input, propertyPath, property);
       if (property.presence === "present")
         projectValue({
           context,
@@ -246,6 +223,26 @@ const projectValue = (input: ValueProjectionInput): void => {
       },
     });
   }
+};
+
+const writePropertySlot = (
+  {
+    context,
+    binding,
+    target,
+  }: Pick<ValueProjectionInput, "context" | "binding" | "target">,
+  path: readonly string[],
+  property: JavaScriptSemanticProperty,
+) => {
+  const slot = semanticPropertySlot(context, binding.bindingId, path, property);
+  if (property.presence !== "absent")
+    addSemanticGraphRelation(context.state, {
+      source: target,
+      target: slot,
+      relation: "writes-property",
+      resolution: property.presence === "present" ? "resolved" : "candidate",
+    });
+  return slot;
 };
 
 const addLiteralDefinition = (

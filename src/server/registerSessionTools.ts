@@ -127,6 +127,8 @@ export const registerSessionTools = (
     },
     {
       logger,
+      recordEvidence: (evidence) => session.recordEvidence(evidence),
+      evidenceById: (id) => session.evidenceById(id),
       withAdmittedAnalysis: withAdmittedAnalysis({ kind: "session", session }),
     },
   );

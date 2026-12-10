@@ -67,7 +67,9 @@ import {
   appleDoubleHardLinkMembers,
   appleDoubleResourceFork,
   gzipCpio,
+  gzipEmptyCpioMembers,
   buildXar,
+  assembleXar,
 } from "./macosPkg/MacosPkg.fixture.js";
 import {
   CPIO_ODC_HEADER_BYTES,
@@ -1908,22 +1910,15 @@ it("populates linkTarget for XAR and cpio symlinks, keeps raw cpio target bytes,
 });
 
 it("enforces a package-wide cpio member cap across multiple Payload archives", async () => {
-  const emptyMembers = (prefix: string, count: number) =>
-    gzipCpio(
-      Array.from({ length: count }, (_, index) => ({
-        name: `${prefix}${String(index)}`,
-        mode: 0o100644,
-      })),
-    );
   const { reader, entries, coverage } = await entriesOf(
     buildXar({
       files: [
         { path: "A.pkg", type: "directory" },
-        { path: "A.pkg/Payload", bytes: emptyMembers("a", 2500) },
+        { path: "A.pkg/Payload", bytes: gzipEmptyCpioMembers("a", 2500) },
         { path: "B.pkg", type: "directory" },
-        { path: "B.pkg/Payload", bytes: emptyMembers("b", 2500) },
+        { path: "B.pkg/Payload", bytes: gzipEmptyCpioMembers("b", 2500) },
         { path: "C.pkg", type: "directory" },
-        { path: "C.pkg/Payload", bytes: emptyMembers("c", 10) },
+        { path: "C.pkg/Payload", bytes: gzipEmptyCpioMembers("c", 10) },
       ],
     }),
     "multi-archive-cpio-cap.pkg",
@@ -2407,19 +2402,12 @@ it("strips repeated leading ./ prefixes from cpio member names while preserving 
 });
 
 it("raises cpio member-count and decoded-archive-byte allowances when artifact_limits.expanded_bytes is raised", async () => {
-  const emptyMembers = (prefix: string, count: number) =>
-    gzipCpio(
-      Array.from({ length: count }, (_, index) => ({
-        name: `${prefix}${String(index)}`,
-        mode: 0o100644,
-      })),
-    );
   const manyMembersPkg = buildXar({
     files: [
       { path: "A.pkg", type: "directory" },
-      { path: "A.pkg/Payload", bytes: emptyMembers("a", 2500) },
+      { path: "A.pkg/Payload", bytes: gzipEmptyCpioMembers("a", 2500) },
       { path: "B.pkg", type: "directory" },
-      { path: "B.pkg/Payload", bytes: emptyMembers("b", 2500) },
+      { path: "B.pkg/Payload", bytes: gzipEmptyCpioMembers("b", 2500) },
     ],
   });
 
@@ -2497,5 +2485,142 @@ it("raises cpio member-count and decoded-archive-byte allowances when artifact_l
     ]);
   } finally {
     await raisedLarge.reader.close();
+  }
+});
+
+/** The trailers `stapler` appends: terminator, ticket, then a ticket trailer. */
+const stapled = (
+  ticket: Buffer,
+  { declaredLength = ticket.length, version = 1, terminatorVersion = 1 } = {},
+): Buffer => {
+  const trailer = (type: number, length: number): Buffer => {
+    const bytes = Buffer.alloc(16);
+    bytes.write("t8lr", 0, "latin1");
+    bytes.writeUInt16LE(type === 1 ? terminatorVersion : version, 4);
+    bytes.writeUInt16LE(type, 6);
+    bytes.writeUInt32LE(length, 8);
+    return bytes;
+  };
+  return Buffer.concat([trailer(1, 0), ticket, trailer(2, declaredLength)]);
+};
+
+const storedFile = (offset: number, size: number, attributes = ""): string =>
+  `<file id="1"><name>a.txt</name><type>file</type>${attributes}<data><offset>${String(offset)}</offset><size>${String(size)}</size><length>${String(size)}</length><encoding style="application/octet-stream"/></data></file>`;
+
+const extendedAttribute = (offset: string, size: number): string =>
+  `<ea id="0"><name>com.example.attribute</name><offset>${offset}</offset><size>${String(size)}</size><length>${String(size)}</length><encoding style="application/octet-stream"/></ea>`;
+
+const ticket = Buffer.from("TICKET");
+const component = buildComponentPackage();
+
+it.each([
+  {
+    name: "extended attribute and file data that tile the heap",
+    bytes: assembleXar(
+      storedFile(23, 4, extendedAttribute("20", 3)),
+      Buffer.from("eeeaaaa"),
+    ),
+    gap: undefined,
+    stapledTicket: null,
+  },
+  {
+    name: "a gap before the only file",
+    bytes: assembleXar(storedFile(24, 4), Buffer.from("????aaaa")),
+    gap: { bytes: 4, heapOffset: 20 },
+    stapledTicket: null,
+  },
+  {
+    name: "an extended attribute whose offset is unreadable",
+    bytes: assembleXar(
+      storedFile(23, 4, extendedAttribute("x", 3)),
+      Buffer.from("eeeaaaa"),
+    ),
+    gap: { bytes: 3, heapOffset: 20 },
+    stapledTicket: null,
+  },
+  {
+    name: "bytes appended after the heap",
+    bytes: Buffer.concat([component, Buffer.from("APPENDED")]),
+    gap: { bytes: 8, fileOffset: component.length },
+    stapledTicket: null,
+  },
+  {
+    name: "a stapled notarization ticket",
+    bytes: Buffer.concat([component, stapled(ticket)]),
+    gap: undefined,
+    stapledTicket: { offset: component.length + 16, length: ticket.length },
+  },
+  {
+    name: "a ticket trailer whose length misses the terminator",
+    bytes: Buffer.concat([
+      component,
+      stapled(ticket, { declaredLength: ticket.length + 1 }),
+    ]),
+    gap: { bytes: ticket.length + 32, fileOffset: component.length },
+    stapledTicket: null,
+  },
+  {
+    name: "a ticket trailer of an unsupported version",
+    bytes: Buffer.concat([component, stapled(ticket, { version: 2 })]),
+    gap: { bytes: ticket.length + 32, fileOffset: component.length },
+    stapledTicket: null,
+  },
+  {
+    name: "a terminator trailer of an unsupported version",
+    bytes: Buffer.concat([
+      component,
+      stapled(ticket, { terminatorVersion: 2 }),
+    ]),
+    gap: { bytes: ticket.length + 32, fileOffset: component.length },
+    stapledTicket: null,
+  },
+  {
+    name: "bytes between the heap and a stapled ticket",
+    bytes: Buffer.concat([component, Buffer.from("X"), stapled(ticket)]),
+    gap: { bytes: 1, fileOffset: component.length },
+    stapledTicket: {
+      offset: component.length + 17,
+      length: ticket.length,
+    },
+  },
+])(
+  "accounts for every XAR heap byte with $name",
+  async ({ bytes, gap, stapledTicket }) => {
+    const header = parseXarHeader(bytes);
+    if (!header.ok) throw header.error;
+    const { reader, coverage } = await entriesOf(bytes);
+    try {
+      const metadata = macosPkgMetadataSchema.parse(reader.formatMetadata());
+      expect(metadata.stapled_ticket).toEqual(stapledTicket);
+      if (gap === undefined) {
+        expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+        return;
+      }
+      const first =
+        "fileOffset" in gap
+          ? gap.fileOffset
+          : header.value.heapOffset + gap.heapOffset;
+      expect(coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            `${String(gap.bytes)} byte(s) in 1 range(s) of the XAR heap, the first at file offset ${String(first)}, lie outside the TOC checksum, signatures, extended attributes and every stored file and were not exposed as entries.`,
+          ],
+        },
+      ]);
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("reads package metadata recorded before stapled tickets were recognized", async () => {
+  const { reader } = await entriesOf(buildComponentPackage());
+  try {
+    const { stapled_ticket: _omitted, ...earlier } =
+      macosPkgMetadataSchema.parse(reader.formatMetadata());
+    expect(macosPkgMetadataSchema.parse(earlier)).toEqual(earlier);
+  } finally {
+    await reader.close();
   }
 });

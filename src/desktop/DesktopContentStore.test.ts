@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 } from "../../tests/support/sha256.js";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -11,9 +11,6 @@ import { walkHomeState } from "./HomeStateWalker.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
-
-const sha256 = (text: string) =>
-  createHash("sha256").update(text).digest("hex");
 
 /** The walked state of every path under the root. */
 const walked = async (root: string) => {

@@ -20,8 +20,10 @@ import {
   viewlessEntryAt,
   zipArrayLeavesOut,
   zipEntryAt,
+  zipEntryFormatAt,
   zipLeavesOutAt,
 } from "./zipView.js";
+import { textViewLines } from "./desktopTextSyntax.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
 /** One file as the app's data/get reports it: its view, or why it has none. An absent file has no entry. */
@@ -37,15 +39,10 @@ export interface TaskFileView {
 const selectorFormat = (
   entry: TaskFileView | undefined,
   pointer: string,
-): string | null | undefined => {
-  if (entry?.format !== "zip") return entry?.format;
-  const member = zipEntryAt(entry.view, pointer);
-  return typeof member === "object" &&
-    member !== null &&
-    typeof member.format === "string"
-    ? member.format
-    : "zip";
-};
+): string | null | undefined =>
+  entry?.format === "zip"
+    ? (zipEntryFormatAt(entry.view, pointer) ?? "zip")
+    : entry?.format;
 
 /**
  * How one check came out against one set of views. `undecided` marks a failure
@@ -164,10 +161,7 @@ const lineVerdict = (
 ): Verdict => {
   const read = viewOf(check, entry, "text");
   if ("passed" in read) return read;
-  const lines =
-    isRecord(read.view) && Array.isArray(read.view.lines)
-      ? read.view.lines.filter((line) => typeof line === "string")
-      : [];
+  const lines = textViewLines(read.view);
   const file = check.file;
   if (check.kind === "lines_present") {
     const missing = check.lines.find((line) => !lines.includes(line));
@@ -207,10 +201,10 @@ const joinsElementText = (
   value: JsonValue,
 ): boolean => {
   if (!isXmlElement(value)) return false;
-  if (format === "xml") return true;
-  if (format !== "zip") return false;
-  const entry = zipEntryAt(view, pointer);
-  return typeof entry === "object" && entry.format === "xml";
+  return (
+    format === "xml" ||
+    (format === "zip" && zipEntryFormatAt(view, pointer) === "xml")
+  );
 };
 
 /** A value compared within a tolerance: numbers, and numeral strings, by their difference. An XML element's text is joined only when `join` says the view is XML. */
@@ -560,13 +554,12 @@ const verdict = (
 ): Verdict => {
   switch (check.kind) {
     case "file_present":
-      return entry === undefined
-        ? fail(`${check.file} does not exist`)
-        : pass(`${check.file} exists`);
-    case "file_absent":
-      return entry === undefined
-        ? pass(`${check.file} does not exist`)
-        : fail(`${check.file} exists`);
+    case "file_absent": {
+      const present = entry !== undefined;
+      return (present === (check.kind === "file_present") ? pass : fail)(
+        `${check.file} ${present ? "exists" : "does not exist"}`,
+      );
+    }
     case "lines_present":
     case "lines_absent":
     case "line_count":

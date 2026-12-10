@@ -216,101 +216,124 @@ it("discovers stripped Hopper class labels through MCP with literal filtering", 
   });
 });
 
-it("reports exact selected-image class-import identity through MCP", async () => {
-  const hopper = { id: "hopper", name: "Hopper", version: "1" };
-  const native = { id: "native", name: "Native", version: "1" };
-  const subject = {
-    sha256: "a".repeat(64),
-    path: "/fixture",
-    format: "mach-o" as const,
-    architecture: "arm64" as const,
-  };
-  const targetSelection = {
-    kind: "macho-selected-image-v1" as const,
-    container: "thin" as const,
-    offset: 0,
-    byte_length: 4096,
-    cpu_type: 0x0100000c,
-    cpu_subtype: 0x80000002,
-    container_table_sha256: null,
-  };
-  const profile = createAnalysisProfile(hopper, {
-    target_selection: targetSelection,
-  });
-  const analysis: AnalysisOperationPort = {
-    execute: async (operation: AnalysisOperation) => {
-      if (operation === "list_names")
-        return resultOk(
-          createAnalysisExecution(
-            [
-              { address: "0x1000", value: "OBJC_CLASS_$_Document$GOT" },
-              { address: "0x2000", value: "OBJC_CLASS_$_Document" },
-            ],
-            hopper,
-            { subject, analysisProfile: profile },
-          ),
-        );
-      if (operation === "inspect_native_dispatch_metadata")
-        return resultOk(
-          createAnalysisExecution(
-            {
-              target_sha256: subject.sha256,
-              target_architecture: subject.architecture,
-              provider: native,
-              analysis_profile_digest: null,
-              result: {
-                db_save_result: null,
-                target_selection: targetSelection,
-                objc_class_import_bindings: [
-                  {
-                    requested_address: "0x1000",
-                    symbol: "_OBJC_CLASS_$_Document",
-                    binding_source: "chained",
-                    library_ordinal: 1,
-                    library:
-                      "/System/Library/Frameworks/AppKit.framework/AppKit",
-                    weak: false,
-                    addend: "0",
+it.each(["aligned", "name", "version"] as const)(
+  "reports selected-image class-import producer identity through MCP: %s",
+  async (mismatch) => {
+    const hopper = { id: "hopper", name: "Hopper", version: "1" };
+    const native = { id: "native", name: "Native", version: "1" };
+    const embeddedNative =
+      mismatch === "name"
+        ? { ...native, name: "Different native producer" }
+        : mismatch === "version"
+          ? { ...native, version: "2" }
+          : native;
+    const subject = {
+      sha256: "a".repeat(64),
+      path: "/fixture",
+      format: "mach-o" as const,
+      architecture: "arm64" as const,
+    };
+    const targetSelection = {
+      kind: "macho-selected-image-v1" as const,
+      container: "thin" as const,
+      offset: 0,
+      byte_length: 4096,
+      cpu_type: 0x0100000c,
+      cpu_subtype: 0x80000002,
+      container_table_sha256: null,
+    };
+    const profile = createAnalysisProfile(hopper, {
+      target_selection: targetSelection,
+    });
+    const analysis: AnalysisOperationPort = {
+      execute: async (operation: AnalysisOperation) => {
+        if (operation === "list_names")
+          return resultOk(
+            createAnalysisExecution(
+              [
+                { address: "0x1000", value: "OBJC_CLASS_$_Document$GOT" },
+                { address: "0x2000", value: "OBJC_CLASS_$_Document" },
+              ],
+              hopper,
+              { subject, analysisProfile: profile },
+            ),
+          );
+        if (operation === "inspect_native_dispatch_metadata")
+          return resultOk(
+            createAnalysisExecution(
+              {
+                target_sha256: subject.sha256,
+                target_architecture: subject.architecture,
+                provider: embeddedNative,
+                analysis_profile_digest: null,
+                result: {
+                  db_save_result: null,
+                  target_selection: targetSelection,
+                  objc_class_import_bindings: [
+                    {
+                      requested_address: "0x1000",
+                      symbol: "_OBJC_CLASS_$_Document",
+                      binding_source: "chained",
+                      library_ordinal: 1,
+                      library:
+                        "/System/Library/Frameworks/AppKit.framework/AppKit",
+                      weak: false,
+                      addend: "0",
+                    },
+                  ],
+                  objc_class_import_binding_coverage: {
+                    facet: "objc_class_import_bindings",
+                    status: "complete",
+                    reason: null,
+                    examined: 2,
+                    decoded: 1,
                   },
-                ],
-                objc_class_import_binding_coverage: {
-                  facet: "objc_class_import_bindings",
-                  status: "complete",
-                  reason: null,
-                  examined: 2,
-                  decoded: 1,
                 },
               },
-            },
-            native,
-            { subject },
-          ),
-        );
-      throw new Error(`Unexpected operation: ${operation}`);
-    },
-  };
-  const client = await connect(analysis);
-  const result = jsonResult(
-    await client.callTool({ name: "get_objc_classes", arguments: {} }),
-  );
-  expect(result).toMatchObject({
-    count: 2,
-    classes: [
-      {
-        address: "0x1000",
-        name: "OBJC_CLASS_$_Document$GOT",
-        binding_identity: {
-          symbol: "_OBJC_CLASS_$_Document",
-          binding_source: "chained",
-          library_ordinal: 1,
-          slot_addresses: ["0x1000"],
-        },
+              native,
+              { subject },
+            ),
+          );
+        throw new Error(`Unexpected operation: ${operation}`);
       },
-      { address: "0x2000", name: "OBJC_CLASS_$_Document" },
-    ],
-    identity_coverage: { status: "complete", reason: null },
-  });
-});
+    };
+    const client = await connect(analysis);
+    const result = jsonResult(
+      await client.callTool({ name: "get_objc_classes", arguments: {} }),
+    );
+    if (mismatch !== "aligned") {
+      expect(result).toEqual({
+        count: 2,
+        classes: [
+          { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
+          { address: "0x2000", name: "OBJC_CLASS_$_Document" },
+        ],
+        identity_coverage: {
+          status: "unknown",
+          reason: expect.stringContaining("producer identity"),
+        },
+      });
+      return;
+    }
+    expect(result).toMatchObject({
+      count: 2,
+      classes: [
+        {
+          address: "0x1000",
+          name: "OBJC_CLASS_$_Document$GOT",
+          binding_identity: {
+            symbol: "_OBJC_CLASS_$_Document",
+            binding_source: "chained",
+            library_ordinal: 1,
+            slot_addresses: ["0x1000"],
+          },
+        },
+        { address: "0x2000", name: "OBJC_CLASS_$_Document" },
+      ],
+      identity_coverage: { status: "complete", reason: null },
+    });
+  },
+);
 
 const completeOverviewPort: AnalysisOperationPort = {
   execute: (name) => {

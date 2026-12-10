@@ -11,20 +11,17 @@ import {
   x64FunctionStartsImage,
 } from "../../../src/native/apple/MachoFunctionStarts.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 const hex = (value: bigint): string => `0x${value.toString(16)}`;
 
 fileInspectionTest(
   "advertises inspect_macho_function_starts and decodes one slice",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_macho_function_starts",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_macho_function_starts");
     const root = await createTestTempDirectory(
       "rea-macho-function-starts-mcp-",
     );

@@ -1,3 +1,4 @@
+import { flagNames } from "../../kernel/flagNames.js";
 import { BinaryReader } from "../binaryContainer.js";
 import {
   malformedInput,
@@ -91,13 +92,19 @@ const DIGEST_SPECS: Readonly<
   0x12: { algorithm: "sha512", bytes: 64 },
 };
 
+/** `imgtool` hashes the public key with the image digest algorithm. */
+const KEYHASH_BYTES: ReadonlySet<number> = new Set(
+  Object.values(DIGEST_SPECS).map(({ bytes }) => bytes),
+);
+
 const SIGNATURE_TYPES: Readonly<Record<number, string>> = {
   0x20: "rsa2048-pss",
   0x21: "ecdsa224",
   0x22: "ecdsa-sig",
   0x23: "rsa3072-pss",
   0x24: "ed25519",
-  0x25: "sig-pure",
+  // sig-pure (0x25) is a one-byte flag saying the signature covers the image
+  // instead of its digest, not a signature of its own.
 };
 
 const ENCRYPTION_TLV_TYPES: Readonly<Record<number, string>> = {
@@ -150,7 +157,7 @@ export interface McubootSignatureRecord {
   readonly type: number;
   readonly algorithm: string;
   readonly length: number;
-  readonly keyhash_sha256: string | null;
+  readonly keyhash: string | null;
 }
 
 export interface McubootDependencyRecord {
@@ -262,9 +269,6 @@ export const parseMcubootHeader = (
     );
   const imageSize = reader.u32(12);
   const flags = reader.u32(16);
-  const flagNames = FLAG_BITS.filter(([bit]) => (flags & bit) !== 0).map(
-    ([, name]) => name,
-  );
   const unknownFlags = (flags & ~KNOWN_FLAGS_MASK) >>> 0;
   return ok({
     magic,
@@ -273,7 +277,7 @@ export const parseMcubootHeader = (
     protectedTlvSize,
     imageSize,
     flags,
-    flagNames,
+    flagNames: flagNames(flags, FLAG_BITS),
     unknownFlags,
     encryptedFlag: (flags & ENCRYPTED_FLAGS_MASK) !== 0,
     compressedFlag: (flags & COMPRESSED_FLAGS_MASK) !== 0,
@@ -419,11 +423,11 @@ export const parseMcubootTlvArea = (
         declared: Buffer.from(value),
       });
     } else if (type === 0x01) {
-      if (length !== 32)
+      if (!KEYHASH_BYTES.has(length))
         return err(
           malformedInput(
             "mcuboot",
-            `byte offset ${String(entryOffset)}: keyhash TLV declares ${String(length)} bytes, expected 32`,
+            `byte offset ${String(entryOffset)}: keyhash TLV declares ${String(length)} bytes, expected 32, 48 or 64`,
             { offset: entryOffset, field: "keyhash" },
           ),
         );
@@ -434,7 +438,7 @@ export const parseMcubootTlvArea = (
         type,
         algorithm: SIGNATURE_TYPES[type],
         length,
-        keyhash_sha256: pendingKeyhash,
+        keyhash: pendingKeyhash,
       });
       pendingKeyhash = null;
     } else {

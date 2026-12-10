@@ -17,6 +17,7 @@ import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { MANAGED_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
+import { inferredWorkflowObservation } from "../InferredWorkflowObservation.js";
 import type { InvestigationWorkflowExecution } from "../investigation/InvestigationWorkflows.js";
 import { workflowUnknownInput } from "../investigation/WorkflowUnknown.js";
 
@@ -50,7 +51,12 @@ export const executeManagedMemberComparison = (
     input,
     compareManagedMembersRequestSchema,
     lookup,
-    options,
+    {
+      ...options,
+      // A detail-summary receipt is inspect_analysis_view Evidence; its
+      // parent_evidence_id is the inspect_managed_members record to compare.
+      completeProducers: ["inspect_managed_members"],
+    },
   );
   if (!request.ok) return request;
   const left = readManagedMemberEvidence(request.value.input.left, "left");
@@ -78,8 +84,6 @@ export const executeManagedMemberComparison = (
     },
   );
   const evidence = createManagedMemberComparisonEvidence(
-    left.value.evidence,
-    right.value.evidence,
     result,
     options.selection,
   );
@@ -127,8 +131,6 @@ export const compareManagedMembersExecution = (
 };
 
 const createManagedMemberComparisonEvidence = (
-  left: Evidence,
-  right: Evidence,
   result: ManagedMemberComparisonResult,
   selection?: ManagedMemberComparisonSelection,
 ): Evidence =>
@@ -139,8 +141,8 @@ const createManagedMemberComparisonEvidence = (
       predicateType: "rea.managed-member-comparison",
       operation: "compare_managed_members",
       parameters: {
-        left_evidence_id: left.evidence_id,
-        right_evidence_id: right.evidence_id,
+        left_evidence_id: result.left.evidence_id,
+        right_evidence_id: result.right.evidence_id,
         ...(selection === undefined
           ? {}
           : {
@@ -149,12 +151,7 @@ const createManagedMemberComparisonEvidence = (
               ...selection.inspection,
             }),
       },
-      result,
-      rawResult: null,
-      confidence: "inferred",
-      authority: "analyst-inference",
-      environment: null,
-      limitations: result.limitations,
+      ...inferredWorkflowObservation(result),
       locations:
         selection === undefined
           ? []
@@ -162,6 +159,5 @@ const createManagedMemberComparisonEvidence = (
               { kind: "artifact-path", path: selection.leftPath },
               { kind: "artifact-path", path: selection.rightPath },
             ],
-      evidenceLinks: result.evidence_links,
     },
   );

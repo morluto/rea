@@ -1,3 +1,4 @@
+import { consumeCount, incrementCount } from "./valueCounts.js";
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "./coverage.js";
 
@@ -29,17 +30,11 @@ const sameProjection = <Value>(
 ): boolean => {
   if (actual.length !== expected.length) return false;
   const counts = new Map<string, number>();
-  for (const value of actual) {
-    const key = canonicalJson(value, "Reconstruction obligation ledger");
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  for (const value of expected) {
-    const key = canonicalJson(value, "Reconstruction obligation ledger");
-    const count = counts.get(key);
-    if (count === undefined) return false;
-    if (count === 1) counts.delete(key);
-    else counts.set(key, count - 1);
-  }
+  const context = "Reconstruction obligation ledger";
+  for (const value of actual)
+    incrementCount(counts, canonicalJson(value, context));
+  for (const value of expected)
+    if (!consumeCount(counts, canonicalJson(value, context))) return false;
   return counts.size === 0;
 };
 

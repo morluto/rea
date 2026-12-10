@@ -110,6 +110,10 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./protobufDescriptorCommands.js"),
     "registerProtobufDescriptorCommands",
   ),
+  managedFeatureInventory: cliRegistrar(
+    () => import("./managedFeatureInventoryCommands.js"),
+    "registerManagedFeatureInventoryCommands",
+  ),
   debPackage: cliRegistrar(
     () => import("./debPackageCommands.js"),
     "registerDebPackageCommands",
@@ -347,6 +351,7 @@ const CLI_FAMILY_REGISTRATIONS: {
     "pythonPyc",
     "baml",
     "protobufDescriptors",
+    "managedFeatureInventory",
     "debPackage",
     "nugetNupkg",
     "vsixPackage",

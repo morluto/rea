@@ -541,6 +541,9 @@ export const isMachOFormat = (
 ): format is "mach-o" | "mach-o-universal" =>
   format === "mach-o" || format === "mach-o-universal";
 
+/** Whether an executable target contains a Windows PE image. */
+export const isPeFormat = (format: unknown): format is "pe" => format === "pe";
+
 /** Result-affecting artifact selection; canonical packed identity remains target.path. */
 export const artifactTargetSelectedPath = (target: BinaryTarget): string =>
   target.kind === "archive" || target.kind === "artifact"

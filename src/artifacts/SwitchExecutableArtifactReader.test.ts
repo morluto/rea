@@ -2,6 +2,7 @@ import { buffer } from "node:stream/consumers";
 
 import { expect, it } from "vitest";
 
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
@@ -96,12 +97,7 @@ it("reports a hash mismatch as a limitation without dropping the segment", async
   const path = await writeCarrier("bad-hash.nso", buildNso({ corruptHash: 1 }));
   const reader = new SwitchExecutableArtifactReader(path, "nso");
   try {
-    const entries = [];
-    let coverage;
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => (coverage = value),
-    }))
-      entries.push(entry);
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
     expect(entries.map((entry) => entry.path)).toEqual([
       "text.bin",
       "rodata.bin",
@@ -111,7 +107,7 @@ it("reports a hash mismatch as a limitation without dropping the segment", async
       hash_status: "mismatch",
     });
     expect(entries[1]?.limitations.join(" ")).toContain("does not match");
-    expect(coverage).toMatchObject({ status: "unknown" });
+    expect(coverage.at(-1)).toMatchObject({ status: "unknown" });
   } finally {
     await reader.close();
   }

@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { afterEach, expect, it as test, onTestFinished, vi } from "vitest";
 
+import { createDeferred } from "../../../fixtures/binarySession.js";
 import { inspectKunaInstallationOwned as inspectKunaInstallation } from "./kunaResourceScope.js";
 import { KunaProjectCache } from "../../../../src/kuna/KunaProjectCache.js";
 import type { KunaExportStatus } from "../../../../src/kuna/KunaProjectExport.js";
@@ -60,14 +61,6 @@ afterEach(() => {
 });
 
 const it = test.skipIf(process.platform === "win32");
-
-const barrier = () => {
-  let release = () => {};
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { promise, release };
-};
 
 const fixture = async (maxBytes = 64 * 1024 ** 2) => {
   const root = await createTestTempDirectory("rea-kuna-concurrency-");
@@ -189,8 +182,8 @@ it("protects a cache request that arrives after an eviction snapshot starts", as
   const firstInput = await request("first");
   const first = await cache.build(withKunaProjectDeadline(firstInput));
   if (!first.ok) throw first.error;
-  const snapshot = barrier();
-  const touch = barrier();
+  const snapshot = createDeferred<void>();
+  const touch = createDeferred<void>();
   listing.directory = join(cacheRoot, "projects");
   listing.gate = snapshot.promise;
   listing.touchPath = join(listing.directory, first.value.key);
@@ -207,8 +200,8 @@ it("protects a cache request that arrives after an eviction snapshot starts", as
   );
   let warm: ReturnType<typeof pinResult> | undefined;
   onTestFinished(async () => {
-    snapshot.release();
-    touch.release();
+    snapshot.resolve();
+    touch.resolve();
     await Promise.allSettled(warm === undefined ? [second] : [second, warm]);
     for (const release of releases) release();
     const closed = await cache.close();
@@ -218,9 +211,9 @@ it("protects a cache request that arrives after an eviction snapshot starts", as
   warm = pinResult(cache.build(withKunaProjectDeadline(firstInput)));
   await expect.poll(() => listing.touched).toBe(true);
   listing.names = await actual.readdir(listing.directory);
-  snapshot.release();
+  snapshot.resolve();
   await second;
-  touch.release();
+  touch.resolve();
   const reused = await warm;
   expect(
     await readFile(
@@ -261,12 +254,12 @@ it("keeps a shared progress callback registered for the remaining waiter", async
 it("lets a joining request cancel from the status replayed to it", async () => {
   const { cache, request } = await fixture();
   const input = await request("program");
-  const decompiling = barrier();
+  const decompiling = createDeferred<void>();
   const first = cache.build(
     withKunaProjectDeadline({
       ...input,
       onStatus: (status) => {
-        if (status.phase === "decompiling") decompiling.release();
+        if (status.phase === "decompiling") decompiling.resolve();
       },
     }),
   );

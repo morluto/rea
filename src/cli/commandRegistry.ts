@@ -194,24 +194,21 @@ export const commandOwnOperations = (
   entry: CliCommandEntry,
 ): readonly CliCommandOperation[] => {
   const { source, operations } = entry;
-  if (source.kind === "contract") {
-    const opening = source.description.sessionTarget?.opening;
-    const targetSource = source.description.evidenceTargets?.source;
-    return operations.filter(
-      ({ name }) => name !== opening && name !== targetSource,
-    );
-  }
+  if (source.kind === "host") return operations;
   if (source.kind === "routed") {
     const own = new Set<string>(
       source.descriptions.map((description) => description.contract.name),
     );
     return operations.filter(({ name }) => own.has(name));
   }
-  if (source.kind === "document") {
-    const opening = source.description.sessionTarget?.opening;
-    return operations.filter(({ name }) => name !== opening);
-  }
-  return operations;
+  const opening = source.description.sessionTarget?.opening;
+  const targetSource =
+    source.kind === "contract"
+      ? source.description.evidenceTargets?.source
+      : undefined;
+  return operations.filter(
+    ({ name }) => name !== opening && name !== targetSource,
+  );
 };
 
 interface OperationCommandIndex {

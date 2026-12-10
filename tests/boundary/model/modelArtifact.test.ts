@@ -1,5 +1,4 @@
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
-import { createHash } from "node:crypto";
 import { sha256 as hash } from "../../support/sha256.js";
 import { open, writeFile, symlink, truncate } from "node:fs/promises";
 import { join } from "node:path";
@@ -876,7 +875,7 @@ it.each([false, true])(
     expect(report.coverage.array_values).toBe("partial");
     expect(report.artifact).toMatchObject({
       bytes_read: fixture.header.length,
-      header_sha256: createHash("sha256").update(fixture.header).digest("hex"),
+      header_sha256: hash(fixture.header),
     });
     expect(report.tensors).toHaveLength(2);
   },

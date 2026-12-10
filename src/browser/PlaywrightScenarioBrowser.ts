@@ -49,7 +49,9 @@ const OPERATION = "capture_browser_scenario" as const;
 const defaultRemoveDirectory = (path: string): Promise<void> =>
   rm(path, { recursive: true, force: true, maxRetries: 3 });
 
-const throwIfScenarioCancelled = (signal: AbortSignal | undefined): void => {
+export const throwIfScenarioCancelled = (
+  signal: AbortSignal | undefined,
+): void => {
   if (signal?.aborted === true)
     throw new BrowserObservationError(OPERATION, "cancelled", {
       cause: signal?.reason,

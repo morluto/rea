@@ -1,3 +1,6 @@
+import { deflateSync } from "node:zlib";
+import { pngFromIdat } from "../../tests/fixtures/pngChunk.js";
+import type { WebScreenshotRegion } from "./screenshotRegion.js";
 import { completeCapture } from "./browserCompleteness.fixture.js";
 import { describe, expect, it } from "vitest";
 
@@ -6,6 +9,7 @@ import { createEvidenceBundle } from "./evidenceBundle.js";
 import {
   createWebScreenshotArtifact,
   webScreenshotSchema,
+  type WebScreenshotDiff,
 } from "./webScreenshot.js";
 import { unknownTarget } from "./targetIdentity.js";
 import { verifyReconstruction } from "./reconstructionVerification.js";
@@ -74,6 +78,11 @@ const comparison = (
   after: Evidence,
   status: "identical" | "different" | "dimension_mismatch",
   threshold = 0,
+  spatial?: {
+    readonly regions?: readonly WebScreenshotRegion[];
+    readonly max_region_pixel_visits?: number;
+    readonly result?: Partial<WebScreenshotDiff>;
+  },
 ): Evidence =>
   createEvidence(unknownTarget("not-observed"), browserProvider, {
     predicateType: "rea.web-screenshot-diff",
@@ -85,6 +94,12 @@ const comparison = (
       after_artifact_sha256: webScreenshotSchema.parse(after.normalized_result)
         .artifact.sha256,
       channel_threshold: threshold,
+      ...(spatial?.regions === undefined ? {} : { regions: spatial.regions }),
+      ...(spatial?.max_region_pixel_visits === undefined
+        ? {}
+        : {
+            max_region_pixel_visits: spatial.max_region_pixel_visits,
+          }),
     },
     result: {
       before: { width: 1, height: 1 },
@@ -118,6 +133,7 @@ const comparison = (
               maximum_channel_delta: null,
               mean_absolute_channel_delta: null,
             }),
+      ...(spatial?.result ?? {}),
     },
     confidence: "derived",
     authority: "analyst-inference",
@@ -152,10 +168,10 @@ describe("visual reconstruction evidence", () => {
   it("accepts a screenshot comparison and matches its source artifacts", () => {
     const before = screenshot(beforePng, "2026-01-01T00:00:00.000Z");
     const after = screenshot(samePng, "2026-01-01T00:00:01.000Z");
-    const result = verify(comparison(before, after, "identical"), [
-      before,
-      after,
-    ]);
+    const historical = comparison(before, after, "identical");
+    expect(historical.normalized_result).not.toHaveProperty("changed_bounds");
+    expect(historical.normalized_result).not.toHaveProperty("region_diffs");
+    const result = verify(historical, [before, after]);
 
     expect(result.claims.items).toMatchObject([
       { kind: "visual", status: "pass", observed_status: "unchanged" },
@@ -201,6 +217,119 @@ describe("visual reconstruction evidence", () => {
         );
     },
   );
+});
+
+describe("spatial reconstruction evidence", () => {
+  it("replays ordered regions and rejects changed region parameters or metrics", () => {
+    const before = screenshot(beforePng, "2026-01-01T00:00:00.000Z");
+    const after = screenshot(differentPng, "2026-01-01T00:00:01.000Z");
+    const region = { x: 0, y: 0, width: 1, height: 1 };
+    const row = {
+      region,
+      status: "identical" as const,
+      compared_pixels: 1,
+      changed_pixels: 0,
+      changed_ratio: 0,
+      maximum_channel_delta: 1,
+      mean_absolute_channel_delta: 1,
+      changed_bounds: null,
+    };
+    const result = { changed_bounds: null, region_diffs: [row] };
+    const current = comparison(before, after, "identical", 1, {
+      regions: [region],
+      result,
+    });
+    expect(verify(current, [before, after]).claims.items).toMatchObject([
+      { status: "pass" },
+    ]);
+    for (const changed of [
+      { regions: [], result },
+      {
+        regions: [region],
+        result: {
+          ...result,
+          region_diffs: [{ ...row, mean_absolute_channel_delta: 0.5 }],
+        },
+      },
+    ]) {
+      const forged = comparison(before, after, "identical", 1, changed);
+      expect(verify(forged, [before, after]).claims.items).toMatchObject([
+        {
+          status: "unknown",
+          observed_status: "unchanged",
+          limitations: expect.arrayContaining([
+            "Retained screenshot pixels do not corroborate the recorded comparison.",
+          ]),
+        },
+      ]);
+    }
+  });
+
+  it("rejects internally consistent bounds contradicted by retained pixels", () => {
+    const image = (red: number) =>
+      pngFromIdat(
+        2,
+        1,
+        6,
+        deflateSync(Buffer.from([0, red, 0, 0, 255, 0, 0, 0, 255])),
+      ).toString("base64");
+    const before = screenshot(image(0), "2026-01-01T00:00:00.000Z", {
+      width: 2,
+    });
+    const after = screenshot(image(1), "2026-01-01T00:00:01.000Z", {
+      width: 2,
+    });
+    const region = { x: 0, y: 0, width: 2, height: 1 };
+    const bounds = { x: 0, y: 0, width: 1, height: 1 };
+    const row = {
+      region,
+      status: "different" as const,
+      compared_pixels: 2,
+      changed_pixels: 1,
+      changed_ratio: 0.5,
+      maximum_channel_delta: 1,
+      mean_absolute_channel_delta: 1 / 8,
+      changed_bounds: bounds,
+    };
+    const result = {
+      before: { width: 2, height: 1 },
+      after: { width: 2, height: 1 },
+      compared_pixels: 2,
+      changed_pixels: 1,
+      changed_ratio: 0.5,
+      maximum_channel_delta: 1,
+      mean_absolute_channel_delta: 1 / 8,
+      changed_bounds: bounds,
+      region_diffs: [row],
+    };
+    expect(
+      verify(
+        comparison(before, after, "different", 0, {
+          regions: [region],
+          max_region_pixel_visits: 2,
+          result,
+        }),
+        [before, after],
+      ).claims.items,
+    ).toMatchObject([{ status: "fail", observed_status: "changed" }]);
+    const wrongBounds = { ...bounds, x: 1 };
+    const forged = comparison(before, after, "different", 0, {
+      regions: [region],
+      result: {
+        ...result,
+        changed_bounds: wrongBounds,
+        region_diffs: [{ ...row, changed_bounds: wrongBounds }],
+      },
+    });
+    expect(verify(forged, [before, after]).claims.items).toMatchObject([
+      {
+        status: "unknown",
+        limitations: expect.arrayContaining([
+          "Retained screenshot pixels do not corroborate the recorded comparison.",
+        ]),
+      },
+    ]);
+  });
 });
 
 describe("visual reconstruction capture identity", () => {

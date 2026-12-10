@@ -2,8 +2,13 @@ import { z } from "zod";
 
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { coverageStatusSchema } from "../coverage.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import {
+  parameterBudgetLimit,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 
 /** Format identity for typed BAML parse failures. */
 export const BAML_FORMAT = "baml";
@@ -39,31 +44,23 @@ export const BAML_READ_BUDGETS = {
 } as const;
 export type BamlReadBudget = keyof typeof BAML_READ_BUDGETS;
 
-/** The per-call control that stopped BAML inspection, with the bounds the next call accepts. */
-export const bamlBudgetLimit = (
-  parameter: BamlReadBudget,
-  effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter,
-  effective_value: effectiveValue,
+const bamlBudget = (parameter: BamlReadBudget): ParameterBudget => ({
+  ...BAML_READ_BUDGETS[parameter],
   unit:
     parameter === "max_file_bytes" || parameter === "max_text_bytes"
       ? "bytes"
       : "count",
-  ...BAML_READ_BUDGETS[parameter],
-  applies_at: "next_call",
 });
 
-const budget = (name: BamlReadBudget) => {
-  const bounds = BAML_READ_BUDGETS[name];
-  return z
-    .number()
-    .int()
-    .min(bounds.minimum)
-    .max(bounds.maximum)
-    .default(bounds.default_value);
-};
+/** The per-call control that stopped BAML inspection, with the bounds the next call accepts. */
+export const bamlBudgetLimit = (
+  parameter: BamlReadBudget,
+  effectiveValue: number,
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(parameter, bamlBudget(parameter), effectiveValue);
+
+const budget = (name: BamlReadBudget) =>
+  parameterBudgetSchema(bamlBudget(name));
 
 export const bamlLimitsSchema = z.strictObject({
   max_file_bytes: budget("max_file_bytes").describe(
@@ -136,11 +133,7 @@ const bamlElementSchema = z.strictObject({
 });
 
 export const bamlDocumentSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: count,
-  }),
+  artifact: artifactReportSourceSchema(count),
   format: z.strictObject({
     feature: z.literal("MSBAML"),
     reader_version: z.string(),

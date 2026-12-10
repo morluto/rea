@@ -40,6 +40,16 @@ const desktopFactSchema = z.discriminatedUnion("kind", [
     "pe-cli-directory",
     z.strictObject({ rva: byteOffset, bytes: byteOffset }),
   ),
+  /** The CLI header's Resources directory: the assembly embeds manifest resources. */
+  fact(
+    "pe-cli-resources",
+    z.strictObject({ rva: byteOffset, bytes: byteOffset }),
+  ),
+  /** UniFFI scaffolding names in the PE export directory. */
+  fact(
+    "uniffi-export-convention",
+    z.strictObject({ namespace: z.string().nullable() }),
+  ),
   fact(
     "unity-assembly-reference",
     z.strictObject({
@@ -185,6 +195,9 @@ export const desktopProbeSchema = z.strictObject({
     "inspect_pe_imports",
     "inspect_pe_resources",
     "inspect_binary_hardening",
+    "inspect_artifact",
+    "inspect_uniffi_library",
+    "recover_protobuf_descriptors",
   ]),
   path: localPathStringSchema,
   file_id: prefixedDigestSchema("dsf"),
@@ -200,7 +213,8 @@ export const desktopProbeSchema = z.strictObject({
 /** Probes left out of `next_probes` as one counted group. */
 export const desktopDeferredProbeSchema = z.strictObject({
   operation: desktopProbeSchema.shape.operation,
-  reason: z.literal("runtime-facade"),
+  /** Runtime facades, or localized satellite resource assemblies. */
+  reason: z.enum(["runtime-facade", "satellite-resources"]),
   count: z.number().int().positive(),
   example_file_id: prefixedDigestSchema("dsf"),
   rationale: z.string(),

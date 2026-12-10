@@ -1,6 +1,5 @@
 import type {
   AnalysisCapturedOutput,
-  AnalysisError,
   AnalysisErrorOptions,
 } from "../domain/analysisErrorBase.js";
 import {
@@ -15,7 +14,10 @@ import type {
 import { classifyProviderOutcome } from "../process/classifyProviderOutcome.js";
 import type { LinuxResourceLimits } from "../process/LinuxResourceLimits.js";
 import { privateWorkspaceFailure } from "../process/privateWorkspaceFailure.js";
-import { ArtifactReaderFailure } from "../resources/index.js";
+import {
+  ArtifactReaderFailure,
+  readerIntegrityFailure,
+} from "../resources/index.js";
 import { artifactResourceDialect } from "./artifactResourceFailure.js";
 import type { ProviderFailureDialect } from "./classifyProviderFailure.js";
 
@@ -37,8 +39,6 @@ interface RecordingProducerFailureContext {
   readonly configurationDiagnostics?: (
     cause: unknown,
   ) => AnalysisErrorOptions["diagnostics"];
-  /** A reader integrity failure, classified by its owner. */
-  readonly readerIntegrity: (failure: ArtifactReaderFailure) => AnalysisError;
 }
 
 /** Describe recording failures in terms of the command and workspace that produced them. */
@@ -99,7 +99,7 @@ export const recordingProducerFailureDialect = (
         failure instanceof ArtifactReaderFailure &&
         failure.reason === "integrity"
       )
-        return context.readerIntegrity(failure);
+        return readerIntegrityFailure(operation, path, failure);
       return new AnalysisOutputError(operation, reason, {
         cause: failure,
         ...captured,

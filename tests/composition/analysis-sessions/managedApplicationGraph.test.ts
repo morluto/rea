@@ -506,9 +506,11 @@ describe("managed application graph identity facts", () => {
         [inputKey]: source,
       });
       if (!projected.ok) throw projected.error;
+      const evidence = parseEvidence(projected.value);
       const result = managedApplicationGraphResultSchema.parse(
-        parseEvidence(projected.value).normalized_result,
+        evidence.normalized_result,
       );
+      expect(evidence.parameters).toEqual(result.source_evidence);
       const graph = parseJavaScriptApplicationGraph(result.graph);
       expect(result.summary).toMatchObject({ assemblies: 0, modules: 1 });
       expect(

@@ -398,8 +398,13 @@ export const parsePaxRecords = (
       readonly binary: boolean;
     }
   | { readonly reason: string } => {
-  const values: [string, Uint8Array][] = [];
+  const records = new Map<string, string>();
+  const latin1 = new Set<string>();
+  let binary = false;
+  let invalidValue = false;
   const error = walkPaxRecords(bytes, (key, value) => {
+    // Finish checking framing even after a value error, so framing errors win.
+    if (invalidValue) return;
     const keyword = Buffer.from(key).toString("utf8");
     // libarchive's SCHILY representation stores the attribute value verbatim.
     // Framing has already been checked; the inventory does not restore xattrs.
@@ -410,27 +415,19 @@ export const parsePaxRecords = (
       isStrictUtf8(key)
     )
       return;
-    values.push([keyword, value]);
+    const utf8 = isStrictUtf8(value);
+    if (!utf8 && !PAX_BINARY_KEYWORDS.has(keyword)) {
+      invalidValue = true;
+      return;
+    }
+    const text = Buffer.from(value).toString(utf8 ? "utf8" : "latin1");
+    records.set(keyword, text);
+    if (utf8) latin1.delete(keyword);
+    else latin1.add(keyword);
+    binary ||= keyword === "hdrcharset" && text === "BINARY";
   });
   if (error !== undefined) return { reason: error.reason };
-  const binary = values.some(
-    ([key, value]) =>
-      key === "hdrcharset" &&
-      Buffer.from(value).toString("latin1") === "BINARY",
-  );
-  const records = new Map<string, string>();
-  const latin1 = new Set<string>();
-  for (const [key, value] of values) {
-    if (isStrictUtf8(value)) {
-      records.set(key, Buffer.from(value).toString("utf8"));
-      latin1.delete(key);
-      continue;
-    }
-    if (!PAX_BINARY_KEYWORDS.has(key))
-      return { reason: "pax record value is not UTF-8" };
-    records.set(key, Buffer.from(value).toString("latin1"));
-    latin1.add(key);
-  }
+  if (invalidValue) return { reason: "pax record value is not UTF-8" };
   return { records, latin1: [...latin1], binary };
 };
 

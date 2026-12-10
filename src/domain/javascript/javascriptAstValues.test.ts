@@ -26,6 +26,13 @@ const emptyObjectMethod = (
 ) =>
   t.objectMethod(kind, t.identifier(name), [], t.blockStatement([]), computed);
 
+const preloadProperty = () =>
+  t.objectProperty(t.identifier("preload"), t.stringLiteral("./preload.js"));
+const frameOptions = () =>
+  t.objectExpression([
+    t.objectProperty(t.identifier("frame"), t.booleanLiteral(false)),
+  ]);
+
 it("keeps string spread indices separate from named descriptor fields", () => {
   for (const text of ["", "x", "😀", "x".repeat(1_000_000)]) {
     const original = t.objectProperty(
@@ -125,26 +132,23 @@ it("preserves ordinary method data values without executing getter effects", () 
 });
 
 it("leaves only the keys a conditional literal spread can copy unresolved", () => {
-  const preload = t.objectProperty(
-    t.identifier("preload"),
-    t.stringLiteral("./preload.js"),
-  );
-  const frame = () =>
-    t.objectExpression([
-      t.objectProperty(t.identifier("frame"), t.booleanLiteral(false)),
-    ]);
+  const preload = preloadProperty();
   const flag = t.identifier("flag");
   // A falsy comparison copies no keys; a string branch copies its indices.
   const comparison = t.binaryExpression("===", flag, t.stringLiteral("darwin"));
   for (const [argument, first, third] of [
-    [t.logicalExpression("&&", comparison, frame()), "missing", "missing"],
     [
-      t.conditionalExpression(flag, frame(), t.nullLiteral()),
+      t.logicalExpression("&&", comparison, frameOptions()),
       "missing",
       "missing",
     ],
     [
-      t.conditionalExpression(flag, t.stringLiteral("ab"), frame()),
+      t.conditionalExpression(flag, frameOptions(), t.nullLiteral()),
+      "missing",
+      "missing",
+    ],
+    [
+      t.conditionalExpression(flag, t.stringLiteral("ab"), frameOptions()),
       "dynamic",
       "missing",
     ],
@@ -207,15 +211,10 @@ it("leaves only the keys a conditional literal spread can copy unresolved", () =
 });
 
 it("keeps fallback and unresolved conditional spreads unknown", () => {
-  const preload = t.objectProperty(
-    t.identifier("preload"),
-    t.stringLiteral("./preload.js"),
-  );
+  const preload = preloadProperty();
   const flag = t.identifier("flag");
   const comparison = t.binaryExpression("===", flag, t.stringLiteral("darwin"));
-  const frame = t.objectExpression([
-    t.objectProperty(t.identifier("frame"), t.booleanLiteral(false)),
-  ]);
+  const frame = frameOptions();
   for (const argument of [
     t.logicalExpression("||", flag, frame),
     t.logicalExpression("??", flag, frame),
@@ -256,20 +255,13 @@ it("keeps fallback and unresolved conditional spreads unknown", () => {
 });
 
 it("reads nested conditional spreads beyond the former evaluator depth cap", () => {
-  const preload = t.objectProperty(
-    t.identifier("preload"),
-    t.stringLiteral("./preload.js"),
-  );
+  const preload = preloadProperty();
   const negation = () => t.unaryExpression("!", t.identifier("flag"));
-  const frame = () =>
-    t.objectExpression([
-      t.objectProperty(t.identifier("frame"), t.booleanLiteral(false)),
-    ]);
   const wrapped = (
     wrap: (inner: t.Expression) => t.Expression,
     levels: number,
   ): t.Expression => {
-    let argument: t.Expression = frame();
+    let argument: t.Expression = frameOptions();
     for (let level = 0; level < levels; level++) argument = wrap(argument);
     return argument;
   };
@@ -284,7 +276,7 @@ it("reads nested conditional spreads beyond the former evaluator depth cap", () 
       (inner) => t.conditionalExpression(negation(), inner, t.nullLiteral()),
       1_024,
     ),
-    t.logicalExpression("&&", chain, frame()),
+    t.logicalExpression("&&", chain, frameOptions()),
   ]) {
     const object = t.objectExpression([preload, t.spreadElement(argument)]);
     expect(staticObjectProperty(object, "preload").status).toBe("explicit");

@@ -1269,6 +1269,15 @@ describe("web source-map collection", () => {
   });
 });
 
+const fetchLimitedMaps = (
+  maps: Parameters<typeof fetchWebSourceMapsOk>[0],
+  text: string,
+  source_map_limits: { decoded_records?: number; output_bytes?: number },
+) =>
+  fetchWebSourceMapsOk(maps, input({ source_map_limits }), undefined, {
+    fetch: async () => new Response(text),
+  });
+
 it("shares the selected decoded record limit across maps", async () => {
   // Each map consumes one structural record, two rows and two segments.
   const mapText = JSON.stringify({
@@ -1278,13 +1287,8 @@ it("shares the selected decoded record limit across maps", async () => {
     mappings: "A;A",
   });
   const second = { ...request, scriptKey: `scr_${"2".repeat(64)}` };
-  const fetchMaps = (decodedRecords: number) =>
-    fetchWebSourceMapsOk(
-      [request, second],
-      input({ source_map_limits: { decoded_records: decodedRecords } }),
-      undefined,
-      { fetch: async () => new Response(mapText) },
-    );
+  const fetchMaps = (decoded_records: number) =>
+    fetchLimitedMaps([request, second], mapText, { decoded_records });
 
   expect(await fetchMaps(10)).toMatchObject({
     status: "included",
@@ -1405,13 +1409,8 @@ describe("source-map set output admission", () => {
       sourcesContent: [`// ${"x".repeat(4096)}`],
       mappings: "AAAA",
     });
-    const fetchMaps = (outputBytes: number) =>
-      fetchWebSourceMapsOk(
-        requests,
-        input({ source_map_limits: { output_bytes: outputBytes } }),
-        undefined,
-        { fetch: async () => new Response(map) },
-      );
+    const fetchMaps = (output_bytes: number) =>
+      fetchLimitedMaps(requests, map, { output_bytes });
 
     const complete = await fetchMaps(32_000);
     const includedItems = requests.map(({ scriptKey, declaredUrl }) => ({
@@ -1652,13 +1651,8 @@ it("reports the source inventory limit before malformed entries", async () => {
     sources: [42, "source.js", "other.js"],
     mappings: "",
   });
-  const fetchMap = (decodedRecords: number) =>
-    fetchWebSourceMapsOk(
-      [request],
-      input({ source_map_limits: { decoded_records: decodedRecords } }),
-      undefined,
-      { fetch: async () => new Response(map) },
-    );
+  const fetchMap = (decoded_records: number) =>
+    fetchLimitedMaps([request], map, { decoded_records });
 
   expect(await fetchMap(3)).toMatchObject({
     status: "unavailable",

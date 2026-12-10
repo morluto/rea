@@ -811,6 +811,21 @@ it("replaces Windows cross-build artifacts on retries under their consumer names
     },
   ]);
   const names = new Set(uploads.map((upload) => upload?.name));
+  for (const packageScope of ["false", "true"]) {
+    const context = {
+      needs: {
+        changes: { outputs: { runtime: "true", package: packageScope } },
+      },
+    };
+    const published = uploadPositions
+      .filter((index) =>
+        evaluatePolicy(String(producer[index]?.if ?? "true"), context),
+      )
+      .map((index) => producer[index]?.with?.name);
+    expect(published).toEqual(
+      packageScope === "true" ? [...names] : ["windows-native-controls"],
+    );
+  }
   for (const job of ["package-e2e", "windows-curated"]) {
     const downloads = jobs?.[job]?.steps?.filter(
       (step) =>

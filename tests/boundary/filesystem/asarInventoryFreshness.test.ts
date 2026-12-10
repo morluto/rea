@@ -10,6 +10,7 @@ import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceSc
 import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { AsarArtifactReader } from "../../../src/artifacts/AsarArtifactReader.js";
 import { scanCanonicalArtifactInventoryInScope } from "../../../src/artifacts/inventory/scanCanonical.js";
+import { collectEntries } from "../../fixtures/artifactEntries.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { DirectoryArtifactReader } from "../../../src/resources/index.js";
 
@@ -46,8 +47,7 @@ describe("ASAR path boundary", () => {
     const reader = new AsarArtifactReader(archive);
 
     try {
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
+      const entries = await collectEntries(reader);
       expect(entries.map(({ path, kind }) => [path, kind])).toEqual([
         ["nested", "directory"],
         ["nested/main.js", "file"],
@@ -75,8 +75,7 @@ describe("ASAR path boundary", () => {
       const reader = new AsarArtifactReader(archive);
 
       try {
-        const entries = [];
-        for await (const entry of reader.entries()) entries.push(entry);
+        const entries = await collectEntries(reader);
         expect(entries.find(({ path }) => path === "alias.js")).toMatchObject({
           kind: "symlink",
           path: "alias.js",
@@ -99,8 +98,7 @@ describe("ASAR path boundary", () => {
       const reader = new AsarArtifactReader(archive);
 
       try {
-        const entries = [];
-        for await (const entry of reader.entries()) entries.push(entry);
+        const entries = await collectEntries(reader);
         const file = entries.find(({ path }) => path === "literal\\name.js");
         if (!file) throw new Error("Expected literal-backslash ASAR entry");
         expect((await buffer(await reader.open(file))).toString()).toBe(
@@ -396,8 +394,7 @@ describe("ASAR reader lifecycle", () => {
     const fixture = await archiveFixture();
     const reader = new AsarArtifactReader(fixture.archive);
     try {
-      const original = [];
-      for await (const entry of reader.entries()) original.push(entry);
+      const original = await collectEntries(reader);
       expect(original.map(({ path }) => path)).toEqual(["old.js"]);
       await reader.close();
       await expect(reader.open(original[0]!)).rejects.toMatchObject({

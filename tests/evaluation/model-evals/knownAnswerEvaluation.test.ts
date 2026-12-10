@@ -9,6 +9,7 @@ import { evaluateCodexEvents } from "./CodexAgentEval.js";
 import {
   agentFixtureAnswerInstructions,
   agentFixtureClaims,
+  completedMessage as final,
 } from "./AgentEvaluationFixtures.js";
 import { inspectManagedArtifactBytes } from "../../../src/dotnet/ManagedArtifactInspector.js";
 import { inspectManagedMembersBytes } from "../../../src/dotnet/ManagedMemberInspector.js";
@@ -67,10 +68,6 @@ const delivered = (
     result: resultFor(evidence),
     ...overrides,
   },
-});
-const final = (text: string) => ({
-  type: "item.completed",
-  item: { type: "agent_message", text },
 });
 const claimFor = (
   evidence: Evidence,

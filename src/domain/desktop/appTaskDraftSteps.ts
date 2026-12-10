@@ -1,8 +1,21 @@
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import { unescapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { isNameLikeKey } from "./attributeRank.js";
 import { isXmlElement, resolvePointer } from "./viewPointer.js";
 import { selectorOf } from "./viewSelector.js";
+
+/** Keep entries that have no strict ancestor in the same list. */
+export const outermostBy = <Entry>(
+  entries: readonly Entry[],
+  pointerOf: (entry: Entry) => string,
+): Entry[] => {
+  const listed = new Set(entries.map(pointerOf));
+  return entries.filter(
+    (entry) =>
+      !slashPrefixes(pointerOf(entry)).some((part) => listed.has(part)),
+  );
+};
 
 /** Where a pointer steps into a list: the list, the member's segment and the rest of the pointer after it. */
 export interface ListStep {

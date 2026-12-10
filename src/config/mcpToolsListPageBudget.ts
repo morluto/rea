@@ -5,8 +5,7 @@ import {
   MAXIMUM_MCP_TOOLS_LIST_PAGE_BYTES,
   MINIMUM_MCP_TOOLS_LIST_PAGE_BYTES,
 } from "../domain/analysisResourceLimits.js";
-import { ConfigurationError } from "../domain/configurationErrors.js";
-import { err, ok, type Result } from "../domain/result.js";
+import { defaultedNumberSettingParser } from "./optionalSetting.js";
 
 export const MCP_TOOLS_LIST_PAGE_BUDGET_SETTING =
   "REA_MCP_TOOLS_LIST_PAGE_BYTES";
@@ -40,28 +39,18 @@ export const mcpToolsListPageBytesSchema = positiveDecimalIntegerSchema(
 );
 
 /** Resolve the page budget from one environment value. Invalid values are refused. */
-export const parseMcpToolsListPageBudget = (
-  value: string | undefined,
-): Result<McpToolsListPageBudget, ConfigurationError> => {
-  if (value === undefined) return ok(DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET);
-  const parsed = mcpToolsListPageBytesSchema.safeParse(value);
-  return parsed.success
-    ? ok({
-        ...DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET,
-        bytes: parsed.data,
-        source: "setting",
-      })
-    : err(
-        new ConfigurationError(pageBudgetConstraint, {
-          settings: [
-            {
-              setting: MCP_TOOLS_LIST_PAGE_BUDGET_SETTING,
-              constraint: pageBudgetConstraint,
-            },
-          ],
-        }),
-      );
-};
+export const parseMcpToolsListPageBudget =
+  defaultedNumberSettingParser<McpToolsListPageBudget>(
+    MCP_TOOLS_LIST_PAGE_BUDGET_SETTING,
+    mcpToolsListPageBytesSchema,
+    pageBudgetConstraint,
+    DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET,
+    (bytes) => ({
+      ...DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET,
+      bytes,
+      source: "setting",
+    }),
+  );
 
 /** How to read and change the tools/list page budget. */
 export const mcpToolsListPageBudgetRecovery = (

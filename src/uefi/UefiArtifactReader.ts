@@ -17,7 +17,7 @@ import {
   unsupportedVolumeBodyReason,
   type FirmwareVolumeHeader,
 } from "./FirmwareVolume.js";
-import { imageRegion } from "./UefiBytes.js";
+import { hexOffset as hex, imageRegion } from "./UefiBytes.js";
 import {
   ArtifactReaderFailure,
   sameArtifactEntry,
@@ -30,7 +30,6 @@ import {
   streamChunkToBuffer,
 } from "../resources/index.js";
 
-const hex = (value: number): string => `0x${value.toString(16)}`;
 const volumePath = (offset: number): string => `firmware-volume-${hex(offset)}`;
 
 const IMAGE_TRUNCATION_LIMITATION =

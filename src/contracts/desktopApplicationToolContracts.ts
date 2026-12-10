@@ -4,7 +4,7 @@ import {
   inspectDesktopApplicationInputSchema,
 } from "../domain/desktopApplication.js";
 import { desktopApplicationSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/desktopApplicationSummarySchema.js";
-import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
+import { analysisDetailOutputSchemaOf } from "./analysisDetail.js";
 import { toolContractMetadata, evidenceEffects } from "./toolEffects.js";
 import type { ToolContract } from "./toolContractTypes.js";
 
@@ -21,11 +21,9 @@ export const DESKTOP_APPLICATION_TOOL_CONTRACTS = [
     inputSchema: inspectDesktopApplicationInputSchema.extend({
       detail: z.enum(["summary", "complete"]).default("summary"),
     }),
-    outputSchema: evidenceResultOf(
-      z.union([
-        desktopApplicationSchema,
-        desktopApplicationSummaryViewResultSchema,
-      ]),
+    outputSchema: analysisDetailOutputSchemaOf(
+      desktopApplicationSchema,
+      desktopApplicationSummaryViewResultSchema,
     ),
     examples: [
       {

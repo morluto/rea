@@ -108,6 +108,19 @@ export interface PcapStubToolsOptions {
   readonly literalTsharkVersion?: boolean;
 }
 
+export const pcapStubEnvironment = (
+  root: string,
+  tools: { readonly tshark: string; readonly capinfos: string },
+) => ({
+  HOME: root,
+  USERPROFILE: root,
+  XDG_CONFIG_HOME: root,
+  XDG_CACHE_HOME: root,
+  REA_LOG_LEVEL: "silent",
+  REA_TSHARK_COMMAND: tools.tshark,
+  REA_CAPINFOS_COMMAND: tools.capinfos,
+});
+
 /** Write caller-selected POSIX tool stubs for pcap provider and adapter tests. */
 export const writeStubTools = async (
   root: string,

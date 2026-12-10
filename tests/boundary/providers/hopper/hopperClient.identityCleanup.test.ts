@@ -26,25 +26,9 @@ vi.mock(
       await importOriginal<
         typeof import("../../../../src/process/ProcessOwnershipObservation.js")
       >();
-    return {
-      ...original,
-      observeProcessStartIdentity: async (
-        ...arguments_: Parameters<typeof original.observeProcessStartIdentity>
-      ) => {
-        if (rejections.startIdentity !== undefined)
-          throw rejections.startIdentity;
-        return original.observeProcessStartIdentity(...arguments_);
-      },
-      observeProcessStartIdentityExit: async (
-        ...arguments_: Parameters<
-          typeof original.observeProcessStartIdentityExit
-        >
-      ) => {
-        if (rejections.exitIdentity !== undefined)
-          throw rejections.exitIdentity;
-        return original.observeProcessStartIdentityExit(...arguments_);
-      },
-    };
+    const { rejectIdentityReads } =
+      await import("../../../fixtures/processIdentityRejections.js");
+    return rejectIdentityReads(original, rejections);
   },
 );
 

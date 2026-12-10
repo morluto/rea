@@ -31,6 +31,7 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   read_function_instructions: { procedure: "main" },
   read_bytes: { address: "0x1000", length: 16 },
   search_bytes: { pattern: "48 8B ?? ?? 89" },
+  search_instructions: { scalar: "0x5a827999" },
   address_to_file_offset: { address: "0x1000" },
   procedure_references: { procedure: "main" },
   procedure_pseudo_code: { procedure: "main" },
@@ -83,6 +84,32 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   compare_artifacts: {
     left: ARTIFACT_COMPARISON_EXAMPLE.left,
     right: ARTIFACT_COMPARISON_EXAMPLE.right,
+  },
+  cluster_artifacts: {
+    members: [
+      {
+        label: "left",
+        evidence: {
+          kind: "retained-evidence",
+          evidence_id: ARTIFACT_COMPARISON_EXAMPLE.left.evidence_id,
+        },
+      },
+      // The same artifact inspected twice: a family, without inventing bytes.
+      {
+        label: "left-repeat",
+        evidence: {
+          kind: "retained-evidence",
+          evidence_id: ARTIFACT_COMPARISON_EXAMPLE.left.evidence_id,
+        },
+      },
+      {
+        label: "right",
+        evidence: {
+          kind: "retained-evidence",
+          evidence_id: ARTIFACT_COMPARISON_EXAMPLE.right.evidence_id,
+        },
+      },
+    ],
   },
   match_native_functions: {
     left: { kind: "retained-evidence", evidence_id: `ev_${"1".repeat(64)}` },

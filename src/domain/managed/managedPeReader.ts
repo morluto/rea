@@ -1,3 +1,4 @@
+import { rangeFits } from "./managedByteRange.js";
 import { indexPeSectionRvas } from "../pe/peSectionRvaIndex.js";
 import { hasDosMzMagic } from "../dosMz.js";
 import { BinaryReader } from "../binaryContainer.js";
@@ -119,13 +120,7 @@ const requireRange = (
   length: number,
   scope: string,
 ): void => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(length) ||
-    offset < 0 ||
-    length < 0 ||
-    offset > bytes.length - length
-  )
+  if (!rangeFits(bytes, offset, length))
     throw managedFailure(
       "invalid-directory",
       scope,

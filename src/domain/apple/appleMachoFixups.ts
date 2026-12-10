@@ -479,6 +479,20 @@ const hasPartialChainedPointer = (
   return false;
 };
 
+const legacyApplicability = (rebases: RebaseFacts, binds: BindFacts) => {
+  const failures = [...rebases.failures, ...binds.failures];
+  const complete = rebases.complete && binds.complete;
+  const rawPointer = (raw: bigint): PointerResolution =>
+    complete
+      ? { kind: "raw", target: raw }
+      : {
+          kind: "unknown",
+          raw,
+          reason: `LC_DYLD_INFO pointer-fixup applicability was not completely decoded: ${failures.join("; ")}`,
+        };
+  return { failures, complete, rawPointer };
+};
+
 const chainedFixups = (
   image: FixupImage,
   range: { readonly offset: number; readonly size: number },
@@ -651,8 +665,7 @@ const chainedFixups = (
   }
   const failures = issues.map(({ message }) => message);
   const resolveLegacy = legacyPointerResolver(segments, rebases, binds);
-  const applicabilityFailures = [...rebases.failures, ...binds.failures];
-  const applicabilityComplete = rebases.complete && binds.complete;
+  const applicability = legacyApplicability(rebases, binds);
   const recordPointerFailure = (
     reason: string,
     address: bigint,
@@ -697,14 +710,6 @@ const chainedFixups = (
     hasUnresolvedLegacyBytes: (address, size) =>
       hasUnresolvedLegacyBytes(segments, rebases, binds, address, size),
     decode(address, raw) {
-      const rawPointer = (): PointerResolution =>
-        applicabilityComplete
-          ? { kind: "raw", target: raw }
-          : {
-              kind: "unknown",
-              raw,
-              reason: `LC_DYLD_INFO pointer-fixup applicability was not completely decoded: ${applicabilityFailures.join("; ")}`,
-            };
       const legacy = resolveLegacy(address, raw);
       if (legacy?.kind === "unsupported" || legacy?.kind === "unknown")
         return legacy;
@@ -754,12 +759,13 @@ const chainedFixups = (
       );
       const chain = ranges[chainIndex];
       // Pointers outside fixup segments, such as in __TEXT, are stored plainly.
-      if (chain === undefined) return legacy ?? rawPointer();
+      if (chain === undefined) return legacy ?? applicability.rawPointer(raw);
       const within = Number(address - chain.segment.address);
       const page = Math.floor(within / chain.pageSize);
-      if (page >= chain.pageCount) return legacy ?? rawPointer();
+      if (page >= chain.pageCount)
+        return legacy ?? applicability.rawPointer(raw);
       const start = reader.u16(chain.pageStarts + page * 2);
-      if (start === 0xffff) return legacy ?? rawPointer();
+      if (start === 0xffff) return legacy ?? applicability.rawPointer(raw);
       if (POINTER_FORMATS[chain.format] === undefined)
         return {
           kind: "unsupported",
@@ -770,7 +776,7 @@ const chainedFixups = (
         const at = within % chain.pageSize;
         const locations = facts.locations;
         if (((locations[at >>> 3] ?? 0) & (1 << (at & 7))) !== 0) {
-          if (legacy !== undefined || !applicabilityComplete) {
+          if (legacy !== undefined || !applicability.complete) {
             if (legacy !== undefined)
               return {
                 kind: "unsupported",
@@ -779,7 +785,7 @@ const chainedFixups = (
             return {
               kind: "unknown",
               raw,
-              reason: `Incomplete legacy fixup streams could overlap chained pointer location 0x${address.toString(16)}: ${applicabilityFailures.join("; ")}`,
+              reason: `Incomplete legacy fixup streams could overlap chained pointer location 0x${address.toString(16)}: ${applicability.failures.join("; ")}`,
             };
           }
           const decoded = decodeChainedPointer(
@@ -797,7 +803,7 @@ const chainedFixups = (
           (facts.lastOffset === undefined || at > facts.lastOffset)
         )
           throw malformedInput("macho", facts.failure);
-        return legacy ?? rawPointer();
+        return legacy ?? applicability.rawPointer(raw);
       } catch (cause: unknown) {
         // A decode failure stays with this record; a host limit is not one.
         if (isHostLimitFailure(cause)) throw cause;
@@ -1694,16 +1700,7 @@ export function* parsePointerFixupsSteps(
   if (commands.chained !== null) {
     return chainedFixups(image, commands.chained, rebases, binds);
   }
-  const applicabilityFailures = [...rebases.failures, ...binds.failures];
-  const applicabilityComplete = rebases.complete && binds.complete;
-  const rawPointer = (raw: bigint): PointerResolution =>
-    applicabilityComplete
-      ? { kind: "raw", target: raw }
-      : {
-          kind: "unknown",
-          raw,
-          reason: `LC_DYLD_INFO pointer-fixup applicability was not completely decoded: ${applicabilityFailures.join("; ")}`,
-        };
+  const applicability = legacyApplicability(rebases, binds);
   if (commands.binds.length === 0 && commands.rebases.length === 0)
     return {
       kind: "none",
@@ -1716,7 +1713,7 @@ export function* parsePointerFixupsSteps(
       legacyBindStreams: 0,
       unreadRebaseBytes: 0,
       hasUnresolvedLegacyBytes: () => false,
-      decode: (_address, raw) => rawPointer(raw),
+      decode: (_address, raw) => applicability.rawPointer(raw),
     };
   const resolveLegacy = legacyPointerResolver(segments, rebases, binds);
   const failures = [...rebases.failures, ...binds.failures];
@@ -1733,6 +1730,7 @@ export function* parsePointerFixupsSteps(
     unreadRebaseBytes: rebases.unreadBytes,
     hasUnresolvedLegacyBytes: (address, size) =>
       hasUnresolvedLegacyBytes(segments, rebases, binds, address, size),
-    decode: (address, raw) => resolveLegacy(address, raw) ?? rawPointer(raw),
+    decode: (address, raw) =>
+      resolveLegacy(address, raw) ?? applicability.rawPointer(raw),
   };
 }

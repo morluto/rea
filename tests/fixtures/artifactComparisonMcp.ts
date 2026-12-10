@@ -5,6 +5,7 @@ import { expect } from "vitest";
 import { artifactComparisonResultSchema } from "../../src/domain/artifactComparison.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence, type Evidence } from "../../src/domain/evidence.js";
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { connectLocalToolsMcp } from "./localToolsMcp.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
@@ -33,10 +34,7 @@ export async function connectArtifactComparisonMcp(
   };
   const compare = async (left: Evidence, right: Evidence) => {
     const response = await call("compare_artifacts", { left, right });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    return artifactComparisonResultSchema.parse(
-      parseEvidence(response.structuredContent).normalized_result,
-    );
+    return evidenceResult(response, artifactComparisonResultSchema);
   };
   return { call, inspect, compare };
 }

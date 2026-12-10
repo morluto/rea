@@ -44,7 +44,12 @@ it("threads the selected host and environment into system diagnostics", async ()
   expect(host.architecture).toBe("x64");
   await host.installationLaunchers?.();
   expect(await host.macosVersion()).toBe("15.0");
-  await host.executable(process.execPath);
+  expect(await host.executable(process.execPath)).toBe(true);
+  expect(calls.map(({ command }) => command)).toEqual([
+    "which",
+    "/usr/bin/sw_vers",
+  ]);
+  await host.linuxHopperLinkerCheck?.(process.execPath);
 
   expect(calls.map(({ command }) => command)).toEqual([
     "which",
@@ -60,7 +65,7 @@ it.each([
   "macosVersion",
   "installationLaunchers",
   "brewHopperPath",
-  "executable",
+  "linuxHopperLinkerCheck",
   "ilspyCmdVersion",
 ] as const)(
   "preserves cancellation through the %s fallback",

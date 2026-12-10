@@ -47,10 +47,6 @@ export class AndroidVbmetaArtifactReader extends PositionalArtifactReader<Androi
     this.#limits = limits;
   }
 
-  formatMetadata(): AndroidVbmetaMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<AndroidVbmetaMetadata>> {

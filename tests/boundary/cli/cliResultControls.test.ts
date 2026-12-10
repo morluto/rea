@@ -1,4 +1,4 @@
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 
@@ -7,9 +7,7 @@ import { z } from "zod";
 
 import { decode as decodeToon } from "@toon-format/toon";
 import { parse as parseYaml } from "yaml";
-import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { registerContractCommand } from "../../../src/cli/contractCommand.js";
-import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 import {
   cliResultControls,
   withCliResultControls,
@@ -239,11 +237,7 @@ const written = async (
   argv: readonly string[],
   cliControls?: Readonly<Record<string, string>>,
 ): Promise<{ readonly text: string; readonly collected: number }> => {
-  const { destination, text: readText } = captureOutput();
-  const output = createCliResultOutput(
-    parseCliOutputArguments(["fixture", ...argv]),
-    destination,
-  );
+  const { output, text: readText } = captureResultOutput(["fixture", ...argv]);
   if (output === undefined) throw new Error("Missing output surface");
   let collected = 0;
   // The ordinary command path: no forced output, controls collected on demand.

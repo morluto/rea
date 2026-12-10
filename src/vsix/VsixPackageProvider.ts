@@ -1,3 +1,4 @@
+import { inspectScopedBufferedArtifact } from "../providers/inspectBufferedArtifact.js";
 import { VSIX_PACKAGE_PROVIDER_IDENTITY } from "./VsixPackageProviderIdentity.js";
 import {
   ArtifactReaderFailure,
@@ -5,18 +6,16 @@ import {
   artifactFilePrimaryFacts,
   bindArtifactFileCleanup,
   completedStableArtifactObservation,
-  projectArtifactCloseFailure,
+  closeArtifactResources,
   projectOwnedArtifactInputFailure,
-  readStableArtifact,
   translateArtifactFailure,
   type StableArtifactSnapshot,
-  selectedFileRequirement,
 } from "../resources/index.js";
 import {
   classifyProviderFailure,
   type ProviderFailureDialect,
 } from "../providers/classifyProviderFailure.js";
-import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
+import { artifactFileSizeConstraint } from "../providers/offlineArtifactFailure.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
@@ -24,7 +23,6 @@ import {
   parseFailureAnalysisError,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
-import { decodeLimit } from "../domain/parseFailure.js";
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
@@ -36,51 +34,10 @@ import {
   type InspectVsixPackageInput,
   type VsixPackageBudget,
 } from "../domain/vsix/vsixPackage.js";
-import { err, ok } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { parseVsixPackage } from "./VsixPackageParser.js";
 
 const OPERATION = "inspect_vsix_package";
-
-/**
- * The typed limit of an exhausted per-call budget, so the shared refusal
- * owner states the recovery. The parser names a requirement only when the
- * package declares it, so a present one is the `required_value`.
- */
-const budgetRecovery = (
-  parameter: VsixPackageBudget,
-  selected: number,
-  required?: number | bigint,
-) => ({
-  limit: {
-    ...vsixPackageBudgetLimit(parameter, selected),
-    ...(typeof required === "number" ? { required_value: required } : {}),
-  },
-});
-
-const vsixFileSizeFailure = (
-  cause: ArtifactReaderFailure,
-  details: AnalysisErrorOptions,
-  input: InspectVsixPackageInput,
-) =>
-  parseLimitConstraint(
-    OPERATION,
-    "file-size",
-    decodeLimit(
-      VSIX_PACKAGE_FORMAT,
-      cause.message,
-      { name: "max_file_bytes", maximum: input.max_file_bytes },
-      { cause },
-    ),
-    {
-      ...details,
-      retryable: false,
-      limit: {
-        ...vsixPackageBudgetLimit("max_file_bytes", input.max_file_bytes),
-        ...selectedFileRequirement(cause),
-      },
-    },
-  );
 
 /** The VSIX parse ceilings, with recovery for each caller-selected budget. */
 const vsixParseLimit = (
@@ -115,15 +72,15 @@ const vsixParseLimit = (
     {
       path: input.path,
       retryable: false,
-      // parseLimitConstraint preserves the measured bound in
-      // details.reported_limits; budgetRecovery decides what it establishes.
       ...(parameter === undefined
         ? {}
-        : budgetRecovery(
-            parameter,
-            cause.failure.limit.maximum,
-            cause.failure.limit.required,
-          )),
+        : {
+            limit: vsixPackageBudgetLimit(
+              parameter,
+              cause.failure.limit.maximum,
+              cause.failure.limit.required,
+            ),
+          }),
     },
   );
 };
@@ -143,7 +100,14 @@ const vsixFailureDialect = (
     path: input.path,
     description: "VS Code extension package",
     retainCompletedIdentity: true,
-    fileSize: (cause, details) => vsixFileSizeFailure(cause, details, input),
+    fileSize: (cause, details) =>
+      artifactFileSizeConstraint(
+        OPERATION,
+        VSIX_PACKAGE_FORMAT,
+        cause,
+        vsixPackageBudgetLimit("max_file_bytes", input.max_file_bytes),
+        details,
+      ),
   },
   recognise: (raw, details) => {
     const facts = artifactFilePrimaryFacts(raw);
@@ -229,47 +193,25 @@ export class VsixPackageProvider {
   readonly identity = VSIX_PACKAGE_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
-  async close(): Promise<void> {
-    try {
-      await this.#resources.close();
-    } catch (cause: unknown) {
-      throw projectArtifactCloseFailure(
-        cause,
-        VSIX_PACKAGE_PROVIDER_IDENTITY.id,
-        OPERATION,
-      );
-    }
+  close(): Promise<void> {
+    return closeArtifactResources(
+      () => this.#resources.close(),
+      VSIX_PACKAGE_PROVIDER_IDENTITY,
+      OPERATION,
+    );
   }
 
-  async inspect(
+  inspect(
     input: InspectVsixPackageInput,
     options?: { readonly signal?: AbortSignal },
   ) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      return await this.#resources.run(async () => {
-        snapshot = await readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        );
-        return ok(
-          await parseVsixPackage(
-            snapshot.bytes,
-            {
-              path: input.path,
-              sha256: snapshot.sha256,
-              bytes: snapshot.bytes.length,
-            },
-            input,
-            options?.signal,
-          ),
-        );
-      });
-    } catch (cause) {
-      return err(vsixFailure(cause, input, snapshot));
-    }
+    return inspectScopedBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      (bytes, artifact) =>
+        parseVsixPackage(bytes, artifact, input, options?.signal),
+      vsixFailure,
+    );
   }
 }

@@ -1,3 +1,4 @@
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { JAVASCRIPT_ANALYSIS_RESOURCE_DEFAULTS } from "../../domain/javascript/javascriptAnalysisResourceControls.js";
 import { javaScriptSemanticQueryInputSchema } from "../../domain/javascript/javascriptSemanticQuerySchemas.js";
 import {
@@ -1097,9 +1098,7 @@ it("attributes an adopted file to the ceiling that bounded its offer", () => {
     analyzeJavaScriptSemantics(text),
     projection.remainingFileCapacity(),
   );
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  projection.adoptFileProjection(step.value);
+  projection.adoptFileProjection(completeSteps(steps));
   const finished = projection.finish(SHA256, semanticApplication);
   expect(finished.coverage.controls).toEqual([
     expect.objectContaining({
@@ -1501,15 +1500,14 @@ it("projects and adopts more than the default per-file capacity when explicitly 
     analyzeJavaScriptSemantics(text),
     { nodes: 20_002, unknowns: 20_002 },
   );
-  let result = steps.next();
-  while (!result.done) result = steps.next();
-  expect(result.value.nodes).toHaveLength(20_002);
-  expect(result.value.nodesTruncated).toBe(false);
+  const result = completeSteps(steps);
+  expect(result.nodes).toHaveLength(20_002);
+  expect(result.nodesTruncated).toBe(false);
   const projection = createJavaScriptSemanticGraphProjection({
     totalNodes: 20_010,
     fileNodes: 20_002,
   });
-  projection.adoptFileProjection(result.value);
+  projection.adoptFileProjection(result);
   expect(projection.remainingFileCapacity().nodes).toBe(8);
   const graph = projection.finish(SHA256, {
     graph_id: `jag_${"b".repeat(64)}`,
@@ -1524,7 +1522,7 @@ it("projects and adopts more than the default per-file capacity when explicitly 
     totalNodes: 20_001,
     fileNodes: 20_002,
   });
-  expect(() => bounded.adoptFileProjection(result.value)).toThrow(
+  expect(() => bounded.adoptFileProjection(result)).toThrow(
     "exceed the offered tree capacity",
   );
 });

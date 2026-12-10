@@ -1,4 +1,7 @@
-import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+} from "../../tests/fixtures/artifactEntries.js";
 import { buffer, text } from "node:stream/consumers";
 
 import { describe, expect, it } from "vitest";
@@ -10,7 +13,6 @@ import {
   type UnityFsMember,
 } from "../../tests/fixtures/unityfs.js";
 
-import type { ArtifactEntry } from "../resources/ArtifactReader.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 
 const withReader = async <T>(
@@ -216,12 +218,7 @@ describe("UnityFS unavailable and malformed directories", () => {
     await withReader(
       buildUnityFs(members, { flags: 0x1400 | 0x43 }),
       async (reader) => {
-        const coverage: unknown[] = [];
-        const entries: ArtifactEntry[] = [];
-        for await (const entry of reader.entries(undefined, {
-          onCoverage: (value) => coverage.push(value),
-        }))
-          entries.push(entry);
+        const { entries, coverage } = await collectEntriesWithCoverage(reader);
         expect(entries).toEqual([]);
         expect(reader.formatMetadata()).toMatchObject({
           directory_status: "encrypted",
@@ -283,12 +280,7 @@ describe("UnityFS unavailable and malformed directories", () => {
     await withReader(
       buildUnityFs(members, { blocksInfoCompression: 4 }),
       async (reader) => {
-        const entries: ArtifactEntry[] = [];
-        const coverage: unknown[] = [];
-        for await (const entry of reader.entries(undefined, {
-          onCoverage: (value) => coverage.push(value),
-        }))
-          entries.push(entry);
+        const { entries, coverage } = await collectEntriesWithCoverage(reader);
         expect(entries).toEqual([]);
         expect(reader.formatMetadata()).toMatchObject({
           directory_status: "unsupported-compression",

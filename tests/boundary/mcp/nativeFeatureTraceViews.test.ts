@@ -6,6 +6,7 @@ import { analysisViewResultSchema } from "../../../src/domain/analysisView/analy
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { callStructured } from "../../support/mcp/mcpFixture.js";
 
 const traceFixture = () => ({
   query: "goal",
@@ -58,15 +59,6 @@ it.each(["compact"] as const)(
       return { ...harness, session };
     };
     const first = await setup();
-    const call = async (
-      client: typeof first.client,
-      name: string,
-      args: Record<string, unknown>,
-    ) => {
-      const reply = await client.callTool({ name, arguments: args });
-      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-      return reply.structuredContent;
-    };
     const source = {
       kind: "retained-evidence",
       evidence_id: parent.evidence_id,
@@ -78,7 +70,7 @@ it.each(["compact"] as const)(
       limit: number,
     ) => {
       const response = parseEvidence(
-        await call(client, "inspect_analysis_view", {
+        await callStructured(client, "inspect_analysis_view", {
           source,
           view: { kind: "native-feature-trace", collection, offset, limit },
         }),
@@ -93,7 +85,7 @@ it.each(["compact"] as const)(
       expect(first.session.recordEvidence(parent).ok).toBe(true);
       const summary = analysisViewResultSchema.parse(
         parseEvidence(
-          await call(first.client, "inspect_analysis_view", {
+          await callStructured(first.client, "inspect_analysis_view", {
             source,
             view: { kind: "summary" },
           }),
@@ -126,7 +118,7 @@ it.each(["compact"] as const)(
       });
       const filtered = analysisViewResultSchema.parse(
         parseEvidence(
-          await call(first.client, "inspect_analysis_view", {
+          await callStructured(first.client, "inspect_analysis_view", {
             source,
             view: {
               kind: "native-feature-trace",
@@ -150,13 +142,13 @@ it.each(["compact"] as const)(
       expect(await view(first.client, "matches", 9, 1)).toMatchObject({
         coverage: { status: "empty", total: 1, next_offset: null },
       });
-      await call(first.client, "export_evidence_bundle", { path });
+      await callStructured(first.client, "export_evidence_bundle", { path });
     } finally {
       await first.close();
     }
     const second = await setup();
     try {
-      await call(second.client, "import_evidence_bundle", { path });
+      await callStructured(second.client, "import_evidence_bundle", { path });
       expect(await view(second.client, "references", 2, 1)).toMatchObject({
         parent_evidence_id: parent.evidence_id,
         items: { rows: [{ source_index: 2, value: result.references[2] }] },

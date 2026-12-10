@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
 import { unmarkedMatchCount } from "../../scripts/verify/reason-marker.mjs";
+import { blankComments } from "../../scripts/verify/source-tokens.mjs";
 
 const slice = /\.slice\(\s*0\s*,\s*[A-Z][A-Z0-9_]*\s*\)/gu;
 const names = ["generation-cap", "sample-cap"];
-const count = (raw: string) => unmarkedMatchCount(raw, slice, names);
+const count = (raw: string) =>
+  unmarkedMatchCount(raw, blankComments(raw).matchAll(slice), names);
 
 it("counts an unmarked slice", () => {
   expect(count("const a = items.slice(0, MAX);")).toBe(1);

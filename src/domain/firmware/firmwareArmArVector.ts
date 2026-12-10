@@ -57,14 +57,17 @@ export const decodeArmArVectorSlots = (options: {
     const word = readUint32At(tableBytes, rel, true);
     const isReserved = i === 5;
     const name = isReserved ? null : (ARM_AR_EXCEPTION_NAMES[i] ?? null);
+    const slotMetadata = {
+      slot_index: i,
+      file_offset: vectorTableOffset + rel,
+      slot_address: hex32(slotAddress),
+      name,
+      name_basis: "architecture_manual",
+    } as const;
 
     if (word === 0 || word === 0xffff_ffff) {
       slots.push({
-        slot_index: i,
-        file_offset: vectorTableOffset + rel,
-        slot_address: hex32(slotAddress),
-        name,
-        name_basis: "architecture_manual",
+        ...slotMetadata,
         encoding: "zero_or_erased",
         raw_word: hex32(word),
         decoded_mnemonic: null,
@@ -96,11 +99,7 @@ export const decodeArmArVectorSlots = (options: {
       const targetHex = hex32(target);
       activeTargets.push({ slotIndex: i, address: targetHex });
       slots.push({
-        slot_index: i,
-        file_offset: vectorTableOffset + rel,
-        slot_address: hex32(slotAddress),
-        name,
-        name_basis: "architecture_manual",
+        ...slotMetadata,
         encoding: "b",
         raw_word: hex32(word),
         decoded_mnemonic: `b ${targetHex}`,
@@ -141,11 +140,7 @@ export const decodeArmArVectorSlots = (options: {
           `Slot ${String(i)} (${name ?? "Reserved"}) loads PC from ${poolHex ?? "an out-of-range address"}, outside the readable image slice.`,
         );
         slots.push({
-          slot_index: i,
-          file_offset: vectorTableOffset + rel,
-          slot_address: hex32(slotAddress),
-          name,
-          name_basis: "architecture_manual",
+          ...slotMetadata,
           encoding: "ldr_pc_literal",
           raw_word: hex32(word),
           decoded_mnemonic: mnemonic,
@@ -177,11 +172,7 @@ export const decodeArmArVectorSlots = (options: {
         );
       }
       slots.push({
-        slot_index: i,
-        file_offset: vectorTableOffset + rel,
-        slot_address: hex32(slotAddress),
-        name,
-        name_basis: "architecture_manual",
+        ...slotMetadata,
         encoding: "ldr_pc_literal",
         raw_word: hex32(word),
         decoded_mnemonic: mnemonic,
@@ -204,11 +195,7 @@ export const decodeArmArVectorSlots = (options: {
           `Slot ${String(i)} (${name ?? "Reserved"}) writes odd immediate ${immHex} via 'mov pc, ${immHex}'; ARMv7 A/R ALUWritePC interworks to Thumb at ${hex32((imm & ~1) >>> 0)} while ARMv4-v6 A32 does not switch state, so thumb_interworking and target_code_address remain null.`,
         );
         slots.push({
-          slot_index: i,
-          file_offset: vectorTableOffset + rel,
-          slot_address: hex32(slotAddress),
-          name,
-          name_basis: "architecture_manual",
+          ...slotMetadata,
           encoding: "mov_pc_imm",
           raw_word: hex32(word),
           decoded_mnemonic: `mov pc, ${immHex}`,
@@ -225,11 +212,7 @@ export const decodeArmArVectorSlots = (options: {
           `Slot ${String(i)} (${name ?? "Reserved"}) writes unaligned ARM immediate ${immHex} via 'mov pc, ${immHex}'; 32-bit A32 instruction fetches require 4-byte alignment, so target_code_address remains null.`,
         );
         slots.push({
-          slot_index: i,
-          file_offset: vectorTableOffset + rel,
-          slot_address: hex32(slotAddress),
-          name,
-          name_basis: "architecture_manual",
+          ...slotMetadata,
           encoding: "mov_pc_imm",
           raw_word: hex32(word),
           decoded_mnemonic: `mov pc, ${immHex}`,
@@ -243,11 +226,7 @@ export const decodeArmArVectorSlots = (options: {
       }
       activeTargets.push({ slotIndex: i, address: immHex });
       slots.push({
-        slot_index: i,
-        file_offset: vectorTableOffset + rel,
-        slot_address: hex32(slotAddress),
-        name,
-        name_basis: "architecture_manual",
+        ...slotMetadata,
         encoding: "mov_pc_imm",
         raw_word: hex32(word),
         decoded_mnemonic: `mov pc, ${immHex}`,
@@ -267,11 +246,7 @@ export const decodeArmArVectorSlots = (options: {
           ? "movs pc, lr"
           : `subs pc, lr, #0x${ror32(word & 0xff, ((word >>> 8) & 0x0f) * 2).toString(16)}`;
       slots.push({
-        slot_index: i,
-        file_offset: vectorTableOffset + rel,
-        slot_address: hex32(slotAddress),
-        name,
-        name_basis: "architecture_manual",
+        ...slotMetadata,
         encoding: "exception_return",
         raw_word: hex32(word),
         decoded_mnemonic: mnemonic,
@@ -285,11 +260,7 @@ export const decodeArmArVectorSlots = (options: {
     }
 
     slots.push({
-      slot_index: i,
-      file_offset: vectorTableOffset + rel,
-      slot_address: hex32(slotAddress),
-      name,
-      name_basis: "architecture_manual",
+      ...slotMetadata,
       encoding: "unrecognized",
       raw_word: hex32(word),
       decoded_mnemonic: null,

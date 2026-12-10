@@ -1,3 +1,4 @@
+import { isRecord, ownField } from "../../kernel/isRecord.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 
@@ -111,9 +112,9 @@ const parseDocument = (
       reason: snapshot.text.reason,
     });
 
-  let root: unknown;
+  let record: unknown;
   try {
-    root = JSON.parse(snapshot.text.value);
+    record = JSON.parse(snapshot.text.value);
   } catch (cause: unknown) {
     if (!(cause instanceof SyntaxError)) throw cause;
     return Object.freeze({
@@ -125,7 +126,7 @@ const parseDocument = (
     });
   }
 
-  if (typeof root !== "object" || root === null || Array.isArray(root))
+  if (!isRecord(record))
     return Object.freeze({
       source: snapshot.source,
       status: "included",
@@ -134,7 +135,6 @@ const parseDocument = (
       topLevelKeys: Object.freeze([]),
     });
 
-  const record = root as Record<string, unknown>;
   const topLevelKeys = Object.freeze(
     Object.keys(record).sort(compareUnicodeCodePoints),
   );
@@ -151,16 +151,9 @@ const parseDocument = (
   const nextDeclared =
     snapshot.kind === "package-json" &&
     ["dependencies", "devDependencies", "peerDependencies"].some((key) => {
-      if (!Object.hasOwn(record, key)) return false;
-      const dependencies: unknown = record[key];
-      if (
-        typeof dependencies !== "object" ||
-        dependencies === null ||
-        Array.isArray(dependencies) ||
-        !Object.hasOwn(dependencies, "next")
-      )
-        return false;
-      const version: unknown = Reflect.get(dependencies, "next");
+      const dependencies = ownField(record, key);
+      if (!isRecord(dependencies)) return false;
+      const version = ownField(dependencies, "next");
       return typeof version === "string" && version.length > 0;
     });
   return Object.freeze({

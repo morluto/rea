@@ -76,7 +76,8 @@ import {
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { readSkillFile, skillDestinationSelection } from "./SetupSkill.js";
 import { dshDocument } from "./DshCordisPatch.js";
-import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import {
   preserveCurrentRecoveryBackup,
   type RecoveryBackupPreservationOptions,
@@ -1152,7 +1153,7 @@ const resolveProjectUninstallClients = async (
           await lstat(path);
           return true;
         } catch (cause: unknown) {
-          return !isAbsentClientConfigPath(cause);
+          return !isMissingPathError(cause);
         }
       }),
     );

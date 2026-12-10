@@ -28,6 +28,7 @@ import {
   FIXTURE_METHOD_ADDRESSES,
 } from "../../fixtures/il2cpp/binary.js";
 import {
+  assembleIl2cppMetadataFile,
   createIl2cppMetadataFixture,
   createLinkedIl2cppMetadataFixture,
 } from "../../fixtures/il2cpp/metadata.js";
@@ -266,37 +267,27 @@ const sharedNameMetadata = (
   const records = Buffer.alloc(methods * 32);
   for (let index = 0; index < methods; index += 1)
     records.writeInt32LE(-1, index * 32 + 4);
-  const header = Buffer.alloc(256);
-  header.writeUInt32LE(0xfab11baf, 0);
-  header.writeInt32LE(29, 4);
-  let cursor = 256;
-  for (let section = 0; section < 31; section += 1) {
-    // strings is section 2 and methods is section 5.
-    const content = section === 2 ? name : section === 5 ? records : undefined;
-    header.writeInt32LE(cursor, 8 + section * 8);
-    header.writeInt32LE(content?.length ?? 0, 12 + section * 8);
-    cursor += content?.length ?? 0;
-  }
-  return Buffer.concat([header, name, records]);
+  return assembleIl2cppMetadataFile(
+    29,
+    new Map([
+      ["strings", { bytes: name, count: 1 }],
+      ["methods", { bytes: records, count: methods }],
+    ]),
+  ).bytes;
 };
 
 /** Fixed-width metadata whose literals share one span; no target code is involved. */
 const sharedLiteralMetadata = (literalBytes: Buffer, count: number) => {
-  const header = Buffer.alloc(256),
-    records = Buffer.alloc(count * 8);
-  header.writeUInt32LE(0xfab11baf, 0);
-  header.writeInt32LE(29, 4);
+  const records = Buffer.alloc(count * 8);
   for (let i = 0; i < count; i++)
     records.writeUInt32LE(literalBytes.length, i * 8);
-  let cursor = 256;
-  for (let section = 0; section < 31; section++) {
-    const size =
-      section === 0 ? records.length : section === 1 ? literalBytes.length : 0;
-    header.writeInt32LE(cursor, 8 + section * 8);
-    header.writeInt32LE(size, 12 + section * 8);
-    cursor += size;
-  }
-  return Buffer.concat([header, records, literalBytes]);
+  return assembleIl2cppMetadataFile(
+    29,
+    new Map([
+      ["stringLiterals", { bytes: records, count }],
+      ["stringLiteralData", { bytes: literalBytes, count: 1 }],
+    ]),
+  ).bytes;
 };
 
 it("bounds repeated literal output during decoding and reuses one span instead of allocating every repetition", async () => {

@@ -1,4 +1,4 @@
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, bufferView } from "../binaryContainer.js";
 import { IL2CPP_METADATA_MAGIC } from "./il2cppMetadata.js";
 
 export const IL2CPP_METADATA_PREFIX_BYTES = 8;
@@ -34,13 +34,7 @@ export const observeIl2cppMetadataHeaderPrefix = (
 ): Il2cppMetadataHeaderPrefix => {
   if (bytes.byteLength < 4)
     return { kind: "unavailable-magic", magic: null, ...unavailableVersion };
-  const reader = new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    "il2cpp-metadata",
-  );
+  const reader = new BinaryReader(bufferView(bytes), true, "il2cpp-metadata");
   const magic = reader.u32(0);
   if (magic !== IL2CPP_METADATA_MAGIC)
     return { kind: "other-magic", magic, ...unavailableVersion };

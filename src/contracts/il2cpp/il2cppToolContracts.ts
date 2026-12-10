@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { il2cppMetadataSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/il2cppMetadataSummarySchema.js";
 import {
   il2cppMetadataSchema,
@@ -6,7 +5,7 @@ import {
 } from "../../domain/il2cpp/il2cppMetadata.js";
 import type { ToolContract } from "../toolContractTypes.js";
 import { toolContractMetadata, evidenceEffects } from "../toolEffects.js";
-import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
+import { analysisDetailOutputSchemaOf } from "../analysisDetail.js";
 
 /** Static IL2CPP metadata is independent of native-analysis providers and Unity installations. */
 export const IL2CPP_TOOL_CONTRACTS = [
@@ -19,8 +18,9 @@ export const IL2CPP_TOOL_CONTRACTS = [
     description:
       "Inspect Unity IL2CPP metadata versions 24/27/29/31/39, optionally linking a selected 64-bit little-endian Mach-O/PE/ELF binary without execution. Returns metadata tables and derived native method links; shared addresses retain every method, zero slots mean no-body, and unknown ownership/relocations stay unknown. Default summary retains complete Evidence for inspect_analysis_view kind il2cpp-metadata using parent_evidence_id, named collections, original indices, fields and pages. Unrequested native counts are null; version27 names may be unknown. generic_instances adds supported static registration-table matches for versions 27/29/31. Executable-byte fallback is inferred and does not verify instruction boundaries. Full detail remains available; static agreement proves neither same-build pairing nor runtime behavior. Resource/unsupported-layout failures name their reasons.",
     inputSchema: inspectIl2cppMetadataInputSchema,
-    outputSchema: evidenceResultOf(
-      z.union([il2cppMetadataSchema, il2cppMetadataSummaryViewResultSchema]),
+    outputSchema: analysisDetailOutputSchemaOf(
+      il2cppMetadataSchema,
+      il2cppMetadataSummaryViewResultSchema,
     ),
     examples: [
       {

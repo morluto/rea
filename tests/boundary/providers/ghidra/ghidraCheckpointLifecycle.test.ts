@@ -1,3 +1,4 @@
+import { failNextLeaseRelease } from "../../../fixtures/ownedLease.js";
 import { once } from "node:events";
 import { afterEach, expect, it, vi } from "vitest";
 import { waitFor } from "../../../support/testWait.js";
@@ -423,27 +424,7 @@ it.skipIf(process.platform === "win32")(
     expect((await f.client.close()).ok).toBe(true);
     const manifest = join(f.selection.directory, "current.json");
     const published = await readFile(manifest, "utf8");
-    const leases = await vi.importActual<
-      typeof import("../../../../src/process/OwnedLease.js")
-    >("../../../../src/process/OwnedLease.js");
-    vi.mocked(acquireOwnedLease).mockImplementationOnce(async (input) => {
-      const result = await leases.acquireOwnedLease(input);
-      if (!result.acquired) return result;
-      let failed = false;
-      return {
-        acquired: true,
-        lease: {
-          ...result.lease,
-          release: async () => {
-            if (!failed) {
-              failed = true;
-              throw new Error("controlled lease release failure");
-            }
-            await result.lease.release();
-          },
-        },
-      };
-    });
+    await failNextLeaseRelease();
     const refused = await stale.client.close();
     if (refused.ok) throw new Error("the stale save unexpectedly succeeded");
     // Still the refusal, with the lease failure reported beside it.
@@ -587,27 +568,7 @@ it.skipIf(process.platform === "win32")(
         );
         await writer.publish(await packed(f.root, "edited by another session"));
         // The late session's own publication lease then fails to release once.
-        const leases = await vi.importActual<
-          typeof import("../../../../src/process/OwnedLease.js")
-        >("../../../../src/process/OwnedLease.js");
-        vi.mocked(acquireOwnedLease).mockImplementationOnce(async (input) => {
-          const result = await leases.acquireOwnedLease(input);
-          if (!result.acquired) return result;
-          let failed = false;
-          return {
-            acquired: true,
-            lease: {
-              ...result.lease,
-              release: async () => {
-                if (!failed) {
-                  failed = true;
-                  throw new Error("controlled lease release failure");
-                }
-                await result.lease.release();
-              },
-            },
-          };
-        });
+        await failNextLeaseRelease();
         return analyzing.launch(session);
       },
     };

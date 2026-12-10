@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { browserCompletenessSchema } from "./browserCompleteness.js";
 import { browserScenarioCompletenessSchema } from "./browserScenarioCaptureValues.js";
+import { artifactReportSourceSchema } from "./artifactReportSource.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
 import { evidenceInputSchema } from "./evidenceReference.js";
@@ -116,11 +117,7 @@ export const webScriptExportManifestSchema = z.strictObject({
 /** Verified publication including the digest of the persisted manifest. */
 export const webScriptExportResultSchema = webScriptExportManifestSchema.extend(
   {
-    manifest: z.strictObject({
-      path: z.string().min(1),
-      sha256: digestSchema,
-      bytes: z.int().min(0),
-    }),
+    manifest: artifactReportSourceSchema(z.int().min(0)),
   },
 );
 export type WebScriptExportResult = z.output<

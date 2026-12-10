@@ -1,3 +1,4 @@
+import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import { expect, it } from "vitest";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
@@ -58,9 +59,7 @@ const decode = (
 
 const connect = async (count: number, valueBytes = 0) => {
   const provider: RequestAnalysisPort<ApktoolRequest> = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute(request) {
       const result =

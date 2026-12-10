@@ -17,6 +17,7 @@ import {
   renderTargetFailureRecovery,
 } from "../../../src/domain/targetFailure.js";
 import { runWithAnalysisRefusalSpelling } from "../../../src/domain/analysisRefusalSpelling.js";
+import { providerAlternativeRemediation } from "../../../src/domain/providerAlternativeRecovery.js";
 import {
   cliRefusalSpelling,
   projectCliCommandOutput,
@@ -236,7 +237,7 @@ it("renders related_cli_flags and related_cli_commands from the CLI command regi
   });
 
   // Operation references resolve canonical contract commands and aliased direct
-  // commands while omitting MCP-only operations such as list_procedures and open_binary.
+  // commands while omitting MCP-only operations such as open_binary.
   const operationRefs = projectAnalysisError(
     new AnalysisInputError("procedure_pseudo_code", {
       related: {
@@ -286,7 +287,7 @@ it("renders related_cli_flags and related_cli_commands from the CLI command regi
     ),
   ).toMatchObject({
     error: {
-      details: { related_cli_flags: { record_pairs: "--record_pairs" } },
+      details: { related_cli_flags: { record_pairs: "--record-pairs" } },
     },
   });
 });
@@ -529,4 +530,73 @@ it("rewrites conflict recovery input names to CLI flags even after renaming deta
   const directProjected = projectCliCommandOutput(projected, context);
   expect(directProjected.remediation.action).toContain("(path, --binary)");
   expect(directProjected.remediation.action).not.toContain("binary_path");
+});
+
+it.each([
+  {
+    label: "selected COM",
+    selection: { format: "dos-com" },
+    flags: ['--target-format "dos-com"'],
+  },
+  {
+    label: "vector-derived raw image",
+    selection: {
+      format: "raw-binary",
+      architecture: "arm",
+      base_address: "0x8000000",
+      architecture_variant: "armv7-m",
+      vector_table_address: "0x8000000",
+    },
+    flags: [
+      '--target-format "raw-binary"',
+      '--architecture "arm"',
+      '--base-address "0x8000000"',
+      '--architecture-variant "armv7-m"',
+      '--vector-table-address "0x8000000"',
+    ],
+  },
+  {
+    label: "explicit raw entry",
+    selection: {
+      format: "raw-binary",
+      architecture: "6502",
+      entry_point: "0x8000",
+    },
+    flags: [
+      '--target-format "raw-binary"',
+      '--architecture "6502"',
+      '--entry-point "0x8000"',
+    ],
+  },
+])(
+  "spells a provider alternative for $label with CLI commands and flags",
+  ({ selection, flags }) => {
+    const context = commandProjectionContext("search-bytes");
+    const spelling = cliRefusalSpelling(context);
+    const action = runWithAnalysisRefusalSpelling(spelling, () =>
+      providerAlternativeRemediation({
+        operation: "search_bytes",
+        providerId: "ghidra",
+        targetPath: "/selected/target",
+        selection,
+      }),
+    );
+    expect(action).not.toContain("open_binary");
+    expect(action).toContain("--provider ghidra");
+    expect(action).toContain('select path "/selected/target"');
+    for (const flag of flags) expect(action).toContain(flag);
+    expect(action).toContain("then retry the next rea search-bytes run");
+    expect(action).not.toContain("search_bytes");
+  },
+);
+
+it("leaves the MCP provider alternative as the open_binary call", () => {
+  const action = providerAlternativeRemediation({
+    operation: "search_bytes",
+    providerId: "ghidra",
+    targetPath: "/tmp/sample.com",
+    selection: {},
+  });
+  expect(action).toContain('open_binary with provider_id "ghidra"');
+  expect(action).toContain('path "/tmp/sample.com"');
 });

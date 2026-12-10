@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { z } from "zod";
 import {
   readFile,
   unlink,
@@ -28,7 +28,10 @@ import {
 import { readEvidenceBundle } from "../../../src/application/EvidenceBundleFiles.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  parseMcpToolError,
+  retainedEvidenceDetailsSchema,
+} from "../../fixtures/mcpToolError.js";
 
 type CaptureRequest = z.input<typeof inspectWebNetworkCaptureInputSchema>;
 
@@ -51,13 +54,6 @@ const captureTest = cliTest.extend<{
     },
     { scope: "worker" },
   ],
-});
-
-const retainedCaptureDetailsSchema = z.object({
-  partial_observation: z.strictObject({
-    kind: z.literal("retained-evidence"),
-    evidence_id: z.string(),
-  }),
 });
 
 async function prepareMcpCapture(
@@ -169,7 +165,7 @@ captureTest(
         },
       ],
     });
-    const retainedSource = retainedCaptureDetailsSchema.parse(
+    const retainedSource = retainedEvidenceDetailsSchema.parse(
       missingError.details,
     ).partial_observation;
     const retainedSummary = await call("inspect_analysis_view", {
@@ -223,7 +219,7 @@ captureTest(
       },
       remediation: { action: expect.stringContaining("max_reply_bytes") },
     });
-    const capacitySource = retainedCaptureDetailsSchema.parse(
+    const capacitySource = retainedEvidenceDetailsSchema.parse(
       capacityError.details,
     ).partial_observation;
     const capacitySummary = await call("inspect_analysis_view", {
@@ -333,7 +329,7 @@ captureTest(
       expect(error.code).toBe(
         schema === undefined ? "resource_constraint" : "invalid_request",
       );
-      const source = retainedCaptureDetailsSchema.parse(
+      const source = retainedEvidenceDetailsSchema.parse(
         error.details,
       ).partial_observation;
       const retained = await call("inspect_analysis_view", {
@@ -409,7 +405,7 @@ captureTest(
           }),
         ]);
       expect(
-        retainedCaptureDetailsSchema.parse(error.details).partial_observation
+        retainedEvidenceDetailsSchema.parse(error.details).partial_observation
           .kind,
       ).toBe("retained-evidence");
     }

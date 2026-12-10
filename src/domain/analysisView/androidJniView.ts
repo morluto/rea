@@ -26,6 +26,7 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   boundedViewLimitations,
   boundedViewMessages,
@@ -38,7 +39,7 @@ import {
   pickSourceOrderedFields,
 } from "./selectViewRows.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  itemsPageOwner,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 
@@ -191,9 +192,7 @@ export const projectAndroidJniView = (
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const shared = {
-    parent_operation: "inspect_android_jni_bindings" as const,
-    parent_evidence_id: parent.evidenceId,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, parent.operation),
     artifact: report.apk,
     limitations: boundedViewLimitations(parent),
     unknowns: boundedViewMessages(
@@ -273,8 +272,6 @@ export const projectAndroidJniView = (
         library_inventory: report.library_inventory,
         selection: report.selection,
       },
-      items: [],
-      coverage: PLACEHOLDER_COVERAGE,
     };
     const pick = <Row extends object>(
       source: readonly Row[],
@@ -288,11 +285,7 @@ export const projectAndroidJniView = (
           project,
           candidateIndices: indices,
         },
-        {
-          parentEvidenceId: parent.evidenceId,
-          envelope: envelope as unknown as JsonValue,
-          facet: `JNI ${view.collection}`,
-        },
+        itemsPageOwner(parent.evidenceId, `JNI ${view.collection}`, envelope),
       );
       if (!selected.ok) return selected;
       const { rows, total } = selected.value;

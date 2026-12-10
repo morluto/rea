@@ -3116,7 +3116,7 @@ it("learns omitted fields using the raw ID resolved by the item owner", () => {
   expect(outcome).toMatchObject({ pass: true, omitted: ["detail"] });
   if (outcome === undefined) throw new Error("Expected a counted read");
   omitted.keep(view, outcome);
-  expect(omitted.views([view])[0]).toMatchObject({
+  expect(omitted.view(view)).toMatchObject({
     required_fields: ["id", "name"],
   });
 });

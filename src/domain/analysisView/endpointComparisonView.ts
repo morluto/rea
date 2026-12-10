@@ -1,3 +1,4 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
@@ -17,18 +18,13 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   pickFields,
   selectViewRows,
   matchingViewFields,
 } from "./selectViewRows.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { ok } from "../result.js";
 
 const page = analysisViewPageFields("endpoint-comparison");
 export const endpointComparisonViewRequestSchema = z.discriminatedUnion(
@@ -168,19 +164,7 @@ export const projectEndpointComparisonView = (
         : [],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary: context,
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, view, context);
   const selected = selectComparisonRows(parsed.value, view);
-  return ok({
-    ...shared,
-    ...context,
-    kind: "endpoint-comparison" as const,
-    view,
-    ...selectedViewPage(view.offset, selected),
-  });
+  return selectedReportView({ ...shared, ...context }, view, {}, selected);
 };

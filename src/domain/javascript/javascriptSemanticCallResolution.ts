@@ -6,6 +6,7 @@ import type {
   JavaScriptSemanticArgumentFlow,
   JavaScriptSemanticCallable,
 } from "./javascriptSemanticIr.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { semanticCallableIdForNode } from "./javascriptSemanticProjection.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
@@ -151,7 +152,7 @@ const resolveAlternatives = (
     resolveCallables(candidate, context),
   );
   return {
-    callableIds: uniqueCallableIds(
+    callableIds: uniqueSorted(
       candidates.flatMap(({ callableIds }) => callableIds),
     ),
     complete: candidates.every(({ complete }) => complete),
@@ -193,7 +194,7 @@ const resolveBindingCallables = (
           };
     },
   );
-  const callableIds = uniqueCallableIds(
+  const callableIds = uniqueSorted(
     candidates.flatMap((candidate) => candidate.callableIds),
   );
   // Pattern writes are owned reference facts, not ordinary initializers. A
@@ -271,6 +272,3 @@ const parameterAcceptsArgument = (
     t.isRestElement(parameters[parameterIndex])
   );
 };
-
-const uniqueCallableIds = (values: readonly string[]): string[] =>
-  [...new Set(values)].sort(compareUnicodeCodePoints);

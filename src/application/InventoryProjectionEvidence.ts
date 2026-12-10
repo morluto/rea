@@ -102,21 +102,6 @@ const createApplicationProjection =
     });
   };
 
-export const projectInventoryEvidence = <
-  Output extends InventoryProjectionResult & JsonValue,
->(
-  options: InventoryProjectionSpec<Output> & {
-    readonly rawInput: unknown;
-    readonly lookup?: EvidenceLookup;
-    readonly execution?: Pick<ExecutionOptions, "signal">;
-  },
-): Result<InventoryProjectionEvidenceResult, AnalysisError> =>
-  createApplicationProjection(options)(
-    options.rawInput,
-    options.lookup,
-    options.execution,
-  );
-
 /** Project authenticated APK inventory Evidence into Android application Evidence. */
 export const projectAndroidApplicationEvidence = createApplicationProjection({
   project: projectAndroidInventory,

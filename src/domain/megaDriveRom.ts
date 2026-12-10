@@ -1,3 +1,4 @@
+import { hexBytes } from "../kernel/byteToHex.js";
 import { readUint16At, readUint32At } from "./binaryContainer.js";
 import type {
   MegaDriveRomEntryMetadata,
@@ -209,14 +210,6 @@ export interface MegaDriveRom {
   /** False when any header fact could not be taken as declared. */
   readonly complete: boolean;
 }
-
-const HEX = "0123456789abcdef";
-
-const hexBytes = (bytes: Uint8Array): string => {
-  let out = "";
-  for (const byte of bytes) out += HEX[byte >> 4]! + HEX[byte & 0x0f]!;
-  return out;
-};
 
 const hasSegaAt = (bytes: Uint8Array, offset: number): boolean =>
   offset >= 0 &&

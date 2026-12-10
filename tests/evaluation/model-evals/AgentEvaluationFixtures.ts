@@ -27,6 +27,11 @@ import type {
   FixtureClaimExpectation,
 } from "./KnownAnswerEvaluation.js";
 
+export const completedMessage = (text: string) => ({
+  type: "item.completed",
+  item: { type: "agent_message", text },
+});
+
 /** Source-owned artifact paths used by the configured known-answer benchmarks. */
 export interface AgentEvaluationFixtureTargets {
   readonly javascript: string;

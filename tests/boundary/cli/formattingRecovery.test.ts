@@ -1,6 +1,10 @@
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import {
+  captureOutput,
+  captureResultOutput,
+  failingDestination,
+} from "../../support/cli/capturedOutput.js";
 import { Writable } from "node:stream";
 
 import { describe, expect, it } from "vitest";
@@ -55,11 +59,7 @@ it("keeps receipts isolated across concurrent invocations", async () => {
 });
 
 it("retains a publication receipt after formatting recovery leaves the invocation context", async () => {
-  const { destination, text: readOutput } = captureOutput();
-  const output = createCliResultOutput(
-    parseCliOutputArguments([]),
-    destination,
-  );
+  const { output, text: readOutput } = captureResultOutput([]);
   if (output === undefined) throw new Error("Missing output owner");
   await withCliEvidencePublication(async () => {
     recordCliEvidencePublication({ path: "/tmp/result.json", bytes: 123 });
@@ -89,16 +89,12 @@ it.each([
 ] as const)(
   "retains the committed receipt when $format cannot encode output (token window: $window)",
   async ({ format, value, window }) => {
-    const { destination, text: readOutput } = captureOutput();
     const receipt = { path: "/authored/retained.json", bytes: 123 };
-    const output = createCliResultOutput(
-      parseCliOutputArguments([
-        "--format",
-        format,
-        ...(window ? ["--token-limit", "1000"] : []),
-      ]),
-      destination,
-    );
+    const { output, text: readOutput } = captureResultOutput([
+      "--format",
+      format,
+      ...(window ? ["--token-limit", "1000"] : []),
+    ]);
     if (output === undefined) throw new Error("Missing output owner");
     await withCliEvidencePublication(async () => {
       recordCliEvidencePublication(receipt);
@@ -199,11 +195,10 @@ describe("CLI formatting stage admission", () => {
 describe("CLI formatting recovery outcomes", () => {
   it("formats a recovered Markdown result through the CLI Markdown owner", async () => {
     const cause = new RangeError("Invalid string length");
-    const { destination, text: readOutput } = captureOutput();
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["--format", "md"]),
-      destination,
-    );
+    const { output, text: readOutput } = captureResultOutput([
+      "--format",
+      "md",
+    ]);
     const value = new Proxy(
       {},
       {
@@ -225,11 +220,7 @@ describe("CLI formatting recovery outcomes", () => {
     const cause = new RangeError("Invalid string length");
     const output = createCliResultOutput(
       parseCliOutputArguments([]),
-      new Writable({
-        write(_chunk, _encoding, callback) {
-          callback(cause);
-        },
-      }),
+      failingDestination(cause),
     );
     await expect(
       output?.write(formattingFailureValue(cause), metadata),
@@ -243,11 +234,7 @@ describe("CLI formatting recovery outcomes", () => {
     const cause = new RangeError("Invalid string length");
     const output = createCliResultOutput(
       parseCliOutputArguments(["--json"]),
-      new Writable({
-        write(_chunk, _encoding, callback) {
-          callback(cause);
-        },
-      }),
+      failingDestination(cause),
     );
     await expect(
       output?.write({ result: "completed" }, { ...metadata }),
@@ -258,11 +245,7 @@ describe("CLI formatting recovery outcomes", () => {
   });
 
   it("retains the original failure identity and ignores large details on recovery", async () => {
-    const { destination, text: readOutput } = captureOutput();
-    const output = createCliResultOutput(
-      parseCliOutputArguments([]),
-      destination,
-    );
+    const { output, text: readOutput } = captureResultOutput([]);
     const previousExitCode = process.exitCode;
     try {
       const value = await logCliCommand(silentLogger, "fixture", async () => ({

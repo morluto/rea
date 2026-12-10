@@ -6,6 +6,7 @@ import {
   readGodotPckHeaderFacts,
 } from "../domain/godotPckFormat.js";
 import { observeEmbeddedGodotPck } from "./GodotPckLocation.js";
+import { findUniffiExportConvention } from "./DesktopUniffiExports.js";
 import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import type { DesktopFile, DesktopFact } from "../domain/desktopApplication.js";
@@ -60,6 +61,8 @@ export const RETAINED_FACT_BYTES = 512;
 const RETAINED_RANGE_BYTES = 256;
 /** One next probe besides its local_path: IDs, operation and rationale. */
 const RETAINED_PROBE_BYTES = 512;
+/** IMAGE_COR20_HEADER's Resources directory offset. */
+const CLI_RESOURCES_DIRECTORY_OFFSET = 24;
 /** Charge the next probes that one fact can make repeat a row's local_path. */
 export const retainedFactReferenceBytes = (localPath: string): number =>
   DESKTOP_PROBES_PER_FACT *
@@ -322,7 +325,41 @@ const inspectPeFile = async (
     offset: peOffset,
     value: { format: "pe", machine: header.value.machine },
   });
-  if (!parsed.value.metadata.managed) return;
+  const sectionCount = header.value.sectionCount;
+  let sectionTable: Buffer | undefined;
+  const mapped = async (rva: number, bytes: number) =>
+    peRvaToFileOffset(
+      rva,
+      (sectionTable ??= await read(
+        peOffset + 24 + optionalSize,
+        sectionCount * 40,
+      )),
+      sectionCount,
+      parsed.value.optionalHeader.sizeOfHeaders,
+      bytes,
+    );
+  if (!parsed.value.metadata.managed) {
+    const exports = parsed.value.optionalHeader.dataDirectories[0];
+    if (exports === undefined || exports.address === 0) return;
+    const exportOffset = await mapped(exports.address, 40);
+    if (exportOffset === undefined) return;
+    const uniffi = await findUniffiExportConvention(
+      read,
+      size,
+      row.path,
+      async () => {
+        await setImmediate();
+        abortIfNeeded(signal);
+      },
+    );
+    if (uniffi !== null)
+      fact({
+        kind: "uniffi-export-convention",
+        offset: exportOffset,
+        value: { namespace: uniffi.namespace },
+      });
+    return;
+  }
   const cliDirectory = parsed.value.optionalHeader.dataDirectories[14];
   if (cliDirectory === undefined) return;
   const { address: cliRva, size: cliSize } = cliDirectory;
@@ -331,18 +368,28 @@ const inspectPeFile = async (
     offset: peOffset + 24 + cliDirectory.offset,
     value: { rva: cliRva, bytes: cliSize },
   });
-  if (unityManagedDirectory === null) return;
-  const sectionCount = header.value.sectionCount;
-  const sections = await read(peOffset + 24 + optionalSize, sectionCount * 40);
-  const mapped = (rva: number, bytes: number) =>
-    peRvaToFileOffset(
-      rva,
-      sections,
-      sectionCount,
-      parsed.value.optionalHeader.sizeOfHeaders,
-      bytes,
+  // The Resources directory follows the CLI header's first 24 bytes; it is
+  // read on its own, so an image that backs only the header prefix still
+  // records nothing more than before.
+  const resourcesAt =
+    cliSize >= 72
+      ? await mapped(cliRva + CLI_RESOURCES_DIRECTORY_OFFSET, 8)
+      : undefined;
+  if (resourcesAt !== undefined) {
+    const directory = new BinaryReader(
+      await read(resourcesAt, 8),
+      true,
+      MANAGED_PE_CLI_FORMAT,
     );
-  const cliOffset = mapped(cliRva, 16);
+    if (directory.u32(4) > 0)
+      fact({
+        kind: "pe-cli-resources",
+        offset: resourcesAt,
+        value: { rva: directory.u32(0), bytes: directory.u32(4) },
+      });
+  }
+  if (unityManagedDirectory === null) return;
+  const cliOffset = await mapped(cliRva, 16);
   if (cliOffset === undefined || cliSize < 72)
     throw malformedArtifact(
       MANAGED_PE_CLI_FORMAT,
@@ -357,7 +404,7 @@ const inspectPeFile = async (
       { offset: cliOffset, field: "cli-header" },
     );
   const metadataBytes = cli.value.metadata.size;
-  const metadataOffset = mapped(cli.value.metadata.rva, metadataBytes);
+  const metadataOffset = await mapped(cli.value.metadata.rva, metadataBytes);
   if (metadataOffset === undefined)
     throw malformedArtifact(
       MANAGED_PE_CLI_FORMAT,

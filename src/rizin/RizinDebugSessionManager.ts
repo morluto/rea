@@ -70,7 +70,6 @@ import {
   analysisErrorWithCleanupFailure,
 } from "../domain/analysisErrorCleanup.js";
 import type { Evidence } from "../domain/evidence.js";
-import { currentAnalysisOperationSnapshot } from "../domain/analysisOperationSnapshot.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   ProviderProcessSupervisor,
@@ -80,8 +79,8 @@ import {
 import {
   debuggerControlReplyOutput,
   debuggerConstructionLimits,
-  parseDebuggerCommandDeadline,
-  parseDebuggerCommandOutput,
+  effectiveDebuggerCommandDeadline,
+  effectiveDebuggerCommandOutput,
   type DebuggerAdmissionLimit,
 } from "../config/debuggerSessionLimits.js";
 import {
@@ -223,37 +222,19 @@ export class RizinDebugSessionManager {
   }
 
   get #commandDeadline(): DebuggerAdmissionLimit {
-    const override =
-      currentAnalysisOperationSnapshot()?.overrides[
-        "debugger.command_deadline_ms"
-      ];
-    if (override !== undefined)
-      return {
-        ...this.#launchCommandDeadline,
-        value: override,
-        source: "runtime",
-      };
-    const parsed = parseDebuggerCommandDeadline(this.#environment);
-    if (!parsed.ok) throw parsed.error;
-    return parsed.value;
+    return effectiveDebuggerCommandDeadline(
+      this.#launchCommandDeadline,
+      this.#environment,
+    );
   }
   get #frameTimeoutMs(): number {
     return this.#commandDeadline.value;
   }
   get #commandOutput(): DebuggerAdmissionLimit {
-    const override =
-      currentAnalysisOperationSnapshot()?.overrides[
-        "debugger.max_command_output_bytes"
-      ];
-    if (override !== undefined)
-      return {
-        ...this.#launchCommandOutput,
-        value: override,
-        source: "runtime",
-      };
-    const parsed = parseDebuggerCommandOutput(this.#environment);
-    if (!parsed.ok) throw parsed.error;
-    return parsed.value;
+    return effectiveDebuggerCommandOutput(
+      this.#launchCommandOutput,
+      this.#environment,
+    );
   }
 
   async start(

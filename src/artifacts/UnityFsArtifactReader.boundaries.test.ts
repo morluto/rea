@@ -1,4 +1,7 @@
-import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+} from "../../tests/fixtures/artifactEntries.js";
 import {
   artifactPreparationRecoveryCases,
   artifactSourcePreparationBoundaryCases,
@@ -66,6 +69,65 @@ describe("UnityFS declared container bounds", () => {
       }
     },
   );
+
+  it.each([{ blocksInfoAtEnd: false }, { blocksInfoAtEnd: true }])(
+    "keeps coverage unknown when bytes follow the declared bundle (footer: $blocksInfoAtEnd)",
+    async (options) => {
+      const bundle = buildUnityFs([{ path: "data", data: "abc" }], options);
+      const inventory = async (bytes: Buffer) => {
+        const reader = new UnityFsArtifactReader(await fixture(bytes));
+        try {
+          const { entries, coverage } =
+            await collectEntriesWithCoverage(reader);
+          return { paths: entries.map((entry) => entry.path), coverage };
+        } finally {
+          await reader.close();
+        }
+      };
+      expect(await inventory(bundle)).toEqual({
+        paths: ["data"],
+        coverage: [{ status: "complete", limitations: [] }],
+      });
+      expect(
+        await inventory(Buffer.concat([bundle, Buffer.alloc(32, 0xaa)])),
+      ).toEqual({
+        paths: ["data"],
+        coverage: [
+          {
+            status: "unknown",
+            limitations: [
+              `32 byte(s) after the declared UnityFS bundle, starting at offset ${String(bundle.length)}, were not exposed as entries.`,
+            ],
+          },
+        ],
+      });
+    },
+  );
+
+  it("names bytes after the declared bundle when the directory is unavailable", async () => {
+    const bundle = buildUnityFs([{ path: "data", data: "abc" }], {
+      flags: 0x1400 | 0xc3,
+    });
+    const reader = new UnityFsArtifactReader(
+      await fixture(Buffer.concat([bundle, Buffer.alloc(1)])),
+    );
+    try {
+      expect(await collectEntriesWithCoverage(reader)).toEqual({
+        entries: [],
+        coverage: [
+          {
+            status: "unknown",
+            limitations: [
+              "UnityFS bundle declares asset-bundle encryption; member identities and contents remain unknown.",
+              `1 byte(s) after the declared UnityFS bundle, starting at offset ${String(bundle.length)}, were not exposed as entries.`,
+            ],
+          },
+        ],
+      });
+    } finally {
+      await reader.close();
+    }
+  });
 
   it("does not increase the bundle's plaintext-work budget for appended carrier bytes", async () => {
     const bytes = buildUnityFs([{ path: "data", data: "x" }], {

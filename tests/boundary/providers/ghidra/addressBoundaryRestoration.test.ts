@@ -84,9 +84,12 @@ const fixture = (
   const cli = async (command: string, address: string) => {
     const operation =
       command === "read-bytes" ? "read_bytes" : "annotate_native_function";
+    // The lanes' CLI runs through the command owner, which rejects a nonzero
+    // exit with its retained output.
     throw Object.assign(new Error("Rejected oversized address"), {
+      name: "VerifierCommandExitError",
       code: 1,
-      stdout: JSON.stringify(error(operation, address)),
+      snapshot: { stdout: { text: JSON.stringify(error(operation, address)) } },
     });
   };
   return {

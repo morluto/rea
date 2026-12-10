@@ -1,6 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
+import type { CliResult } from "../support/cli/cliResult.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -15,19 +17,14 @@ import {
   otaRecord,
   partitionTable,
 } from "../../src/domain/firmware/espFlash.fixture.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 
-const rootMetadata = (json: unknown) => {
-  const graph = artifactInventoryResultSchema.parse(
-    artifactInspectionResultSchema.parse(parseEvidence(json).normalized_result)
-      .substeps[0]?.evidence.normalized_result,
-  );
+const rootMetadata = (response: CliResult) => {
+  const parsed = readArtifactInspection(response);
   return {
-    graph,
-    root: graph.occurrences.find(({ logical_path }) => logical_path === ".")
-      ?.format_metadata,
+    ...parsed,
+    root: parsed.graph.occurrences.find(
+      ({ logical_path }) => logical_path === ".",
+    )?.format_metadata,
   };
 };
 
@@ -52,8 +49,7 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const { graph, root } = rootMetadata(inspected.json);
+    const { graph, root } = rootMetadata(inspected);
     expect(graph.manifest.root_format).toBe("esp-flash-image");
     expect(root).toMatchObject({
       kind: "esp-flash-image",
@@ -115,15 +111,12 @@ cliTest(
     const automatic = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(automatic.exitCode, automatic.stdout + automatic.stderr).toBe(0);
-    const guessed = rootMetadata(automatic.json);
+    const guessed = rootMetadata(automatic);
     expect(guessed.graph.manifest.root_format).toBe("esp-image");
     expect(guessed.root).toMatchObject({
       flash_dump: { flash_offset: 0x1000, table_file_offset: 0x7000 },
     });
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(automatic.json).normalized_result,
-    );
+    const { inspection } = guessed;
     expect(inspection.next_probes).toEqual([
       expect.objectContaining({
         operation: "open_binary",
@@ -149,8 +142,7 @@ cliTest(
         "--json",
       ],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    expect(rootMetadata(inspected.json).root).toMatchObject({
+    expect(rootMetadata(inspected).root).toMatchObject({
       flash_offset: { value: 0x1000, source: "caller" },
       chip: { target: "esp32" },
       bootloader: { flash_address: 0x1000 },
@@ -197,8 +189,7 @@ cliTest(
         "--json",
       ],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const { graph, root } = rootMetadata(inspected.json);
+    const { graph, root } = rootMetadata(inspected);
     expect(graph.coverage).toEqual({
       scope: "container-entries",
       status: "unknown",

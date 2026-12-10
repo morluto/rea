@@ -352,6 +352,32 @@ describe("parseLabviewRsrc", () => {
     });
   });
 
+  it("reads plain blocks whose first bytes happen to form a zlib header as stored", () => {
+    // From LabVIEW 2026 vi.lib: a LIBN name count of 2, then a 24-character
+    // name starting with "W" (18 57 is a valid zlib header), an RTSG GUID,
+    // and a PICC section.
+    const libraries = Buffer.concat([
+      Buffer.from([0, 0, 0, 2, 24]),
+      Buffer.from("WebServiceImporter.lvlib"),
+      Buffer.from([20]),
+      Buffer.from("Error Handling.lvlib"),
+    ]);
+    const guid = Buffer.from("1757b6b4787dea17f771dc396a8a2c70", "hex");
+    const picc = Buffer.from("00920902085b03a7087d038f", "hex");
+    const parsed = parseLabviewRsrc(
+      buildLabviewRsrc([
+        { ident: "LIBN", sections: [libraries] },
+        { ident: "RTSG", sections: [guid] },
+        { ident: "PICC", sections: [picc] },
+      ]),
+    );
+    if (!parsed.ok) throw new Error(parsed.failure.message);
+    expect(
+      parsed.value.blocks.map((block) => block.sections[0]?.coding),
+    ).toEqual(["none", "none", "none"]);
+    expect(parsed.value.decodeOmissions).toEqual({});
+  });
+
   it("reports an undecodable vers record as unknown rather than absent", () => {
     const corrupted = labviewZlibSection(labviewVersionSection("11.0"));
     // Inflating to one byte less than declared fails the classification.

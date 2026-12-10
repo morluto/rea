@@ -1,12 +1,10 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import {
   ghidraRiscvLoadPreparation,
   ghidraRiscvUnsupportedReason,
 } from "../../../src/ghidra/GhidraRiscvProfile.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
 
 const SHT_PROGBITS = 1;
 const SHT_STRTAB = 3;
@@ -158,9 +156,11 @@ const elf = (
 };
 
 const resolve = async (bytes: Buffer) => {
-  const directory = await createTestTempDirectory("rea-elf-overlap-test-");
-  const path = join(directory, "fixture.elf");
-  await writeFile(path, bytes);
+  const path = await createTestTempFile(
+    "rea-elf-overlap-test-",
+    "fixture.elf",
+    bytes,
+  );
   const resolved = await parseBinaryTarget(path);
   if (!resolved.ok) throw resolved.error;
   if (
@@ -443,10 +443,9 @@ describe("ELF section tables at the reader's bounds", () => {
   // Double-float lanes read no ISA declaration; the resolver still refuses a
   // table it cannot read before any lane sees the image.
   it("rejects a truncated section table of a double-float image", async () => {
-    const directory = await createTestTempDirectory("rea-elf-overlap-test-");
-    const path = join(directory, "truncated.elf");
-    await writeFile(
-      path,
+    const path = await createTestTempFile(
+      "rea-elf-overlap-test-",
+      "truncated.elf",
       elf([code, reservation], { elfClass: 64 }).subarray(
         0,
         SECTION_TABLE + 64 * 2,

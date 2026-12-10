@@ -951,8 +951,8 @@ const JAVA_PROBE_DRIVER = String.raw`
                 case "literal" -> literalMatcher(expr);
                 case "candidate-ascii" -> literalCandidateMatcher(expr, null);
                 case "candidate-null" -> literalCandidateMatcher(null, null);
-                case "regex-cs" -> regexMatcher(expr, true);
-                case "regex-ci" -> regexMatcher(expr, false);
+                case "regex-cs" -> regexMatcher("pattern", expr, true);
+                case "regex-ci" -> regexMatcher("pattern", expr, false);
                 default -> throw new IllegalArgumentException("Unknown matcher factory: " + factory);
             };
             int[] calls = new int[1];
@@ -1029,12 +1029,26 @@ const JAVA_PROBE_DRIVER = String.raw`
         System.out.print(Base64.getEncoder().encodeToString(bytes.toByteArray()));
     }
 
+    private static void runInstructionScalarMatch() throws IOException {
+        for (String line : readStdinLines()) {
+            String[] fields = line.split("\\|", -1);
+            BigInteger query = new BigInteger(fields[0]);
+            BigInteger mask = fields[1].isEmpty() ? null : new BigInteger(fields[1]);
+            long signedValue = Long.parseLong(fields[2]);
+            long unsignedValue = Long.parseUnsignedLong(fields[3]);
+            System.out.println(
+                instructionScalarMatches(query, mask, signedValue, unsignedValue) ? "1" : "0"
+            );
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         switch (args[0]) {
             case "fold-char" -> runFoldChar();
             case "literal-batch" -> runLiteralBatch();
             case "literal-direct" -> runLiteralDirect();
             case "spelling-match" -> runSpellingMatch();
+            case "instruction-scalar-match" -> runInstructionScalarMatch();
             case "write-response" -> runWriteResponse();
             case "stream-inventory" -> runStreamInventory();
             case "export-metadata-budget" -> new ReaGhidraBridgeHelperProbe().runExportMetadataBudget(
@@ -1089,6 +1103,11 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
     "    private record ProcedureNameMatch(",
     "    private record FunctionAnalysisObservation(",
   );
+  const instructionScalarMethods = extractBridgeSlice(
+    bridgeSource,
+    "    private static boolean instructionScalarMatches(",
+    "    private JsonObject searchInstructions(",
+  );
   const requestFailureClass = extractRequestFailureSlice(bridgeSource);
   return [
     JAVA_HEADER,
@@ -1100,6 +1119,7 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
     procedureMethods,
     matchMethods,
     literalMethods,
+    instructionScalarMethods,
     streamingInventoryWriters,
     responseMethods,
     extractBridgeSlice(

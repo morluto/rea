@@ -20,11 +20,7 @@ export const readMachoSegmentHeader = (
       kind: "malformed" as const,
       message: "Mach-O segment header is truncated",
     });
-  const reader = new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "macho",
-  );
+  const reader = BinaryReader.fromView(bytes, littleEndian, "macho");
   const bits = wide ? 64 : 32;
   return ok({
     headerSize,

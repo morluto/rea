@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
+import {
+  uint16LE as halfWord,
+  uint32LE,
+} from "../../src/native/BinaryInteger.fixture.js";
 
 /** One segment as `esptool elf2image` writes it: load address and data. */
 export interface EspFixtureSegment {
@@ -18,17 +22,7 @@ export interface EspImageFixtureOptions {
   readonly checksum?: number;
 }
 
-const word = (value: number): Buffer => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeUInt32LE(value >>> 0);
-  return bytes;
-};
-
-const halfWord = (value: number): Buffer => {
-  const bytes = Buffer.alloc(2);
-  bytes.writeUInt16LE(value);
-  return bytes;
-};
+const word = (value: number): Buffer => uint32LE(value >>> 0);
 
 /** XOR of every segment data byte, seeded with 0xEF. */
 export const espChecksum = (segments: readonly EspFixtureSegment[]): number =>

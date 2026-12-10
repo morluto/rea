@@ -1,3 +1,8 @@
+import {
+  uint32BE,
+  uint32LE,
+} from "../../../src/native/BinaryInteger.fixture.js";
+
 // Released llama.cpp b1500 GGML_QKK_64 blocks and default/b3001 blocks.
 // These are source-derived payload sizes, not output from historical binaries.
 export const ggufKLayouts = [
@@ -44,12 +49,7 @@ export const ggufFixture = (
 ) => {
   const big = options.bigEndian ?? false;
   const alignment = options.alignment ?? 32;
-  const u32 = (n: number) => {
-    const b = Buffer.alloc(4);
-    if (big) b.writeUInt32BE(n);
-    else b.writeUInt32LE(n);
-    return b;
-  };
+  const u32 = (value: number) => (big ? uint32BE(value) : uint32LE(value));
   const u64 = (n: bigint) => {
     const b = Buffer.alloc(8);
     if (big) b.writeBigUInt64BE(n);

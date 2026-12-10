@@ -76,9 +76,10 @@ it("refuses an artifact parent and summary when its actual inventory source cann
     "rea-artifact-source-refusal-mcp-",
   );
   const archive = join(root, "fixture.zip");
-  const zip = new ZipWriter(new Uint8ArrayWriter());
-  await zip.add("main.js", new TextReader("console.log('source');\n"));
-  await writeFile(archive, await zip.close());
+  await writeFile(
+    archive,
+    await createSingleEntryZip("main.js", "console.log('source');\n"),
+  );
   const session = await createArtifactBinarySession({});
   ownArtifactSession(session, onTestFinished);
   const client = await connect(mcp, session, "artifact-source-refusal");
@@ -211,9 +212,10 @@ it("extracts an active archive through MCP when requested", async ({
 }) => {
   const root = await createTestTempDirectory("rea-artifact-extract-mcp-");
   const archive = join(root, "fixture.zip");
-  const zip = new ZipWriter(new Uint8ArrayWriter());
-  await zip.add("main.js", new TextReader("console.log('extract');\n"));
-  await writeFile(archive, await zip.close());
+  await writeFile(
+    archive,
+    await createSingleEntryZip("main.js", "console.log('extract');\n"),
+  );
 
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   ownArtifactSession(session, onTestFinished);
@@ -562,15 +564,14 @@ it("returns full artifact graphs inline and compares changed inventories", async
   const directory = await createTestTempDirectory("rea-artifact-mcp-");
   const archive = join(directory, "fixture.ipa");
   const changedArchive = join(directory, "changed.ipa");
-  const writer = new ZipWriter(new Uint8ArrayWriter());
-  await writer.add("Payload/Fixture.app/main.js", new TextReader("main();"));
-  await writeFile(archive, await writer.close());
-  const changedWriter = new ZipWriter(new Uint8ArrayWriter());
-  await changedWriter.add(
-    "Payload/Fixture.app/main.js",
-    new TextReader("changed();"),
+  await writeFile(
+    archive,
+    await createSingleEntryZip("Payload/Fixture.app/main.js", "main();"),
   );
-  await writeFile(changedArchive, await changedWriter.close());
+  await writeFile(
+    changedArchive,
+    await createSingleEntryZip("Payload/Fixture.app/main.js", "changed();"),
+  );
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   ownArtifactSession(session, onTestFinished);
   const client = await connect(mcp, session, "artifact-mcp-test");
@@ -696,9 +697,7 @@ it("compares summary Evidence through retained complete inspection parents", asy
   const directory = await createTestTempDirectory("rea-artifact-summary-mcp-");
   const archive = join(directory, "one.zip");
   const changedArchive = join(directory, "two.zip");
-  const writer = new ZipWriter(new Uint8ArrayWriter());
-  await writer.add("a.txt", new TextReader("same"));
-  await writeFile(archive, await writer.close());
+  await writeFile(archive, await createSingleEntryZip("a.txt", "same"));
   const changedWriter = new ZipWriter(new Uint8ArrayWriter());
   await changedWriter.add("a.txt", new TextReader("same"));
   await changedWriter.add("b.txt", new TextReader("new"));
@@ -1163,9 +1162,10 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
   onTestFinished,
 }) => {
   const root = await createTestTempDirectory("rea-artifact-availability-mcp-");
-  const zip = new ZipWriter(new Uint8ArrayWriter());
-  await zip.add("a.txt", new TextReader("hello"));
-  await writeFile(join(root, "sample.zip"), await zip.close());
+  await writeFile(
+    join(root, "sample.zip"),
+    await createSingleEntryZip("a.txt", "hello"),
+  );
   await writeFile(
     join(root, "plain.plist"),
     "<plist><dict><key>hello</key><string>world</string></dict></plist>",

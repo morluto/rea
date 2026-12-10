@@ -1,6 +1,32 @@
 import { expect, it } from "vitest";
+import { z } from "zod";
 import { projectView } from "../../../tests/fixtures/projectAnalysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
+import { uefiExtractionSummarySchema } from "./uefiExtractionView.js";
+import { uefiFirmwareSummarySchema } from "./uefiFirmwareView.js";
+
+it("shares count references between UEFI summary scalars and named rows", () => {
+  for (const { schema, fields } of [
+    {
+      schema: uefiExtractionSummarySchema,
+      fields: ["sources", "media_types", "gap_kinds"],
+    },
+    {
+      schema: uefiFirmwareSummarySchema,
+      fields: ["file_types", "section_types"],
+    },
+  ]) {
+    const { properties } = z.toJSONSchema(schema, { reused: "ref" });
+    const fileCount = properties?.file_count;
+    const reference =
+      typeof fileCount === "object" ? fileCount.$ref : undefined;
+    expect(reference).toEqual(expect.any(String));
+    for (const field of fields)
+      expect(properties?.[field]).toMatchObject({
+        items: { properties: { count: { $ref: reference } } },
+      });
+  }
+});
 
 const digest = (fill: string) => fill.repeat(64);
 const file = (index: number, ffs_file?: unknown) => ({

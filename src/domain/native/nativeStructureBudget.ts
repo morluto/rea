@@ -7,6 +7,7 @@ import {
   NATIVE_STRUCTURE_LIMIT,
   type BinaryResourceFailure,
 } from "../binaryContainer.js";
+import { parameterBudgetLimit } from "../parameterBudget.js";
 import { parseLimitConstraint } from "../parseFailureAnalysisError.js";
 
 /**
@@ -52,14 +53,12 @@ export interface NativeDirectoryBudgets {
  */
 export const nativeStructureLimit = (
   effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: NATIVE_STRUCTURE_LIMIT,
-  effective_value: effectiveValue,
-  unit: "bytes",
-  ...NATIVE_STRUCTURE_BYTES,
-  applies_at: "next_call",
-});
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    NATIVE_STRUCTURE_LIMIT,
+    { ...NATIVE_STRUCTURE_BYTES, unit: "bytes" },
+    effectiveValue,
+  );
 
 /**
  * The refusal of a native table read above `max_structure_bytes`. The

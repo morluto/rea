@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { compareApplicationVersionsRequestSchema } from "../../../src/contracts/javascript/applicationWorkflowInputContracts.js";
-import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import { analyzeJavaScriptFixture as analyzeFixture } from "../../support/javascriptApplicationScope.js";
 import {
   compareApplicationVersionsEvidence,
   traceApplicationFeatureEvidence,
@@ -844,14 +844,6 @@ describe("JavaScript runtime reconciliation local paths", () => {
     ).toBe(false);
   });
 });
-
-const analyzeFixture = async (root: string) => {
-  const result = await analyzeJavaScriptApplication({
-    input_path: root,
-  });
-  if (!result.ok) throw result.error;
-  return result.value;
-};
 
 const expectComparisonItemAlgebra = (
   result: ApplicationVersionComparisonResult,

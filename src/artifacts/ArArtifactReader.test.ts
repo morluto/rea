@@ -1,5 +1,6 @@
 import { buffer } from "node:stream/consumers";
 import { expect, it } from "vitest";
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import {
@@ -7,10 +8,6 @@ import {
   type ArReaderLimits,
 } from "../domain/artifactReaderLimits.js";
 import { AR_MAGIC } from "../domain/arFormat.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../resources/index.js";
 import { arMember } from "./ar.fixture.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
 
@@ -20,18 +17,14 @@ const arFile = (...members: Buffer[]): Buffer =>
 const inspect = async (bytes: Buffer, limits?: ArReaderLimits) => {
   const path = await createTestTempFile("rea-ar-", "archive.bin", bytes);
   const reader = new ArArtifactReader(path, undefined, limits);
-  const entries: ArtifactEntry[] = [];
-  const coverage: ArtifactReaderTraversal[] = [];
   try {
     let failure: unknown;
-    try {
-      for await (const entry of reader.entries(undefined, {
-        onCoverage: (value) => coverage.push(value),
-      }))
-        entries.push(entry);
-    } catch (cause) {
-      failure = cause;
-    }
+    const { entries, coverage } = await collectEntriesWithCoverage(
+      reader,
+      (cause) => {
+        failure = cause;
+      },
+    );
     const contents = new Map<string, string>();
     for (const entry of entries) {
       if (entry.kind === "file")

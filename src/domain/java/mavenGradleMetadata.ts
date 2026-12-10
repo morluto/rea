@@ -1,8 +1,12 @@
 import { z } from "zod";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import {
+  parameterBudgetDefaultsFor,
+  parameterBudgetLimit,
+} from "../parameterBudget.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 
@@ -65,34 +69,24 @@ export const mavenGradleReportLimitsSchema = z.strictObject({
   repeated_variant_name_chars: reportLimitField("repeated_variant_name_chars"),
 });
 
-/** Omitted fields resolve to their defaults; explicit values are kept. */
-export const mavenGradleReportLimits = (
-  selected?: z.infer<typeof mavenGradleReportLimitsSchema>,
-): MavenGradleReportLimits => {
-  const resolved: Record<string, number> = {};
-  for (const field of Object.keys(
-    MAVEN_GRADLE_REPORT_LIMIT_BOUNDS,
-  ) as MavenGradleReportLimitField[])
-    resolved[field] =
-      selected?.[field] ??
-      MAVEN_GRADLE_REPORT_LIMIT_BOUNDS[field].default_value;
-  return resolved as MavenGradleReportLimits;
-};
+export const mavenGradleReportLimits = parameterBudgetDefaultsFor(
+  MAVEN_GRADLE_REPORT_LIMIT_BOUNDS,
+);
 
 /** The per-call control that stopped a report, from the schema's bounds. */
 export const mavenGradleReportLimit = (
   field: MavenGradleReportLimitField,
   effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: `report_limits.${field}`,
-  effective_value: effectiveValue,
-  unit: MAVEN_GRADLE_REPORT_LIMIT_BOUNDS[field].unit,
-  minimum: 1,
-  maximum: MAVEN_GRADLE_REPORT_LIMIT_MAXIMUM,
-  default_value: MAVEN_GRADLE_REPORT_LIMIT_BOUNDS[field].default_value,
-  applies_at: "next_call",
-});
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    `report_limits.${field}`,
+    {
+      ...MAVEN_GRADLE_REPORT_LIMIT_BOUNDS[field],
+      minimum: 1,
+      maximum: MAVEN_GRADLE_REPORT_LIMIT_MAXIMUM,
+    },
+    effectiveValue,
+  );
 
 /** `max_file_bytes`: the schema's bounds and omitted value. */
 export const MAVEN_GRADLE_FILE_BYTES = {
@@ -104,14 +98,12 @@ export const MAVEN_GRADLE_FILE_BYTES = {
 /** The per-call control that stopped the input read. */
 export const mavenGradleFileBytesLimit = (
   effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: "max_file_bytes",
-  effective_value: effectiveValue,
-  unit: "bytes",
-  ...MAVEN_GRADLE_FILE_BYTES,
-  applies_at: "next_call",
-});
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    "max_file_bytes",
+    { ...MAVEN_GRADLE_FILE_BYTES, unit: "bytes" },
+    effectiveValue,
+  );
 
 const nullableText = z.string().min(1).nullable();
 
@@ -201,17 +193,18 @@ export const inspectMavenGradleMetadataInputSchema = z.strictObject({
     ),
 });
 
-const coordinateSchema = z.strictObject({
+const coordinateIdentityFields = {
   group_id: nullableText,
   artifact_id: nullableText,
-  version: nullableText,
+};
+const coordinateFields = { ...coordinateIdentityFields, version: nullableText };
+
+const coordinateSchema = z.strictObject({
+  ...coordinateFields,
   packaging: nullableText,
 });
 
-const exclusionSchema = z.strictObject({
-  group_id: nullableText,
-  artifact_id: nullableText,
-});
+const exclusionSchema = z.strictObject(coordinateIdentityFields);
 
 const gradleVersionSchema = z.strictObject({
   requires: nullableText,
@@ -221,9 +214,7 @@ const gradleVersionSchema = z.strictObject({
 });
 
 const dependencySchema = z.strictObject({
-  group_id: nullableText,
-  artifact_id: nullableText,
-  version: nullableText,
+  ...coordinateFields,
   version_kind: z.enum(REQUESTED_VERSION_KINDS),
   gradle_version: gradleVersionSchema.nullable(),
   scope: nullableText,
@@ -275,9 +266,7 @@ const gradleVariantSchema = z.strictObject({
   usage: nullableText,
   available_at: z
     .strictObject({
-      group_id: nullableText,
-      artifact_id: nullableText,
-      version: nullableText,
+      ...coordinateFields,
       url: nullableText,
       url_credentials_redacted: z.boolean(),
     })
@@ -287,11 +276,7 @@ const gradleVariantSchema = z.strictObject({
 });
 
 const metadataFacts = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   coordinates: coordinateSchema,
   properties: z.array(
     z.strictObject({

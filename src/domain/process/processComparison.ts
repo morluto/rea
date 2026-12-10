@@ -1,4 +1,5 @@
 import { serializeCanonicalValue } from "../canonicalDigest.js";
+import { sameJsonValue } from "../comparisonSemantics.js";
 import { z } from "zod";
 import { processSourceTruncated } from "./processCaptureCoverage.js";
 import type {
@@ -145,13 +146,6 @@ const terminalObservations = (capture: ProcessCapture): readonly unknown[] => [
   ...rawTerminalObservations(capture),
   ...renderedTerminalObservations(capture),
 ];
-
-const sameJsonValue = (left: unknown, right: unknown): boolean => {
-  const encodedLeft = serializeCanonicalValue(left);
-  return (
-    encodedLeft !== undefined && encodedLeft === serializeCanonicalValue(right)
-  );
-};
 
 const containerEntries = (value: unknown): readonly string[] | null =>
   Array.isArray(value)

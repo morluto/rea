@@ -92,7 +92,10 @@ export const xmlTrimmedAttribute = (
 ): string | null => element.getAttribute(name)?.trim() || null;
 
 /** Join direct text and CDATA in order, excluding descendants, then trim once. */
-export const xmlTrimmedDirectText = (element: Element): string | null => {
+export const xmlTrimmedDirectText = (
+  element: Element | undefined,
+): string | null => {
+  if (element === undefined) return null;
   const parts: string[] = [];
   for (
     let child = element.firstChild;

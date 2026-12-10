@@ -1,6 +1,6 @@
 import type { kubernetesAuditLogMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
-import { AuditLogLines } from "./auditLogLines.js";
+import { AuditLogLines, auditLogFileSizeLimit } from "./auditLogLines.js";
 import { ok, err, type Result } from "../result.js";
 import { z } from "zod";
 import { Budget } from "../budget.js";
@@ -10,6 +10,7 @@ import {
 } from "../artifactReaderLimits.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { isRecord } from "../../kernel/isRecord.js";
+import { detachText } from "../../kernel/detachText.js";
 import { ellipsisExcerpt } from "../excerpt.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import {
@@ -72,10 +73,6 @@ const stringArrayOrNull = (value: unknown): readonly string[] | null =>
   value.every((entry): entry is string => typeof entry === "string")
     ? value
     : null;
-
-/** Detach text from the potentially much larger JSON source string. */
-const detachedText = (value: string): string =>
-  Buffer.from(value, "utf16le").toString("utf16le");
 
 /** Charge UTF-16 storage plus an allowance for a string and its reference. */
 const retainedTextBytes = (value: string): number => 2 * value.length + 32;
@@ -501,7 +498,7 @@ class KubernetesAuditScanner extends AuditLogLines {
       this.#malformed.push({
         line: this.lineNumber,
         reason,
-        excerpt: detachedText(excerptOf(text)),
+        excerpt: detachText(excerptOf(text)),
       });
   }
 }
@@ -510,12 +507,5 @@ export const createKubernetesAuditLogDecoder = (
   fileBytes: number,
   maxLineBytes = DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS.line_bytes,
 ): Result<RegionDecoder<KubernetesAuditInventory>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= KUBERNETES_AUDIT_LOG_MAX_FILE_BYTES
-    ? ok(new KubernetesAuditScanner(maxLineBytes))
-    : err({
-        kind: "limit",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(KUBERNETES_AUDIT_LOG_MAX_FILE_BYTES)}-byte (4 GiB) ceiling`,
-        boundary: "file-size",
-      });
+  auditLogFileSizeLimit(fileBytes, KUBERNETES_AUDIT_LOG_MAX_FILE_BYTES) ??
+  ok(new KubernetesAuditScanner(maxLineBytes));

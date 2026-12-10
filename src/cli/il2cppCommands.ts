@@ -9,7 +9,7 @@ import { err } from "../domain/result.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
-import { deliverWithService } from "./contractCommandRunners.js";
+import { deliverCompleteWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
 /**
@@ -109,12 +109,10 @@ export const registerIl2cppCommands = (
     },
     (input, context) => {
       const { ghidraSeeds, seedBase } = context.cliOptions;
-      // The CLI delivers the summary itself, so the service returns complete
-      // Evidence; the contract's own default would retain a summary instead.
-      return deliverWithService(
+      return deliverCompleteWithService(
         () => il2cppService(ghidraSeeds, seedBase),
         "il2cpp-metadata",
-      )({ ...input, detail: "complete" }, context);
+      )(input, context);
     },
   );
 };

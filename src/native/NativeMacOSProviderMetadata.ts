@@ -1,7 +1,7 @@
 import { NATIVE_MACOS_PROVIDER_IDENTITY } from "./NativeMacosProviderIdentity.js";
 import type { CapabilityDescriptor } from "../ports/AnalysisProvider.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
-import { NATIVE_TOOL_CONTRACTS } from "../contracts/native/nativeToolContracts.js";
+import { NATIVE_MACOS_TOOL_CONTRACTS } from "../contracts/native/nativeToolContracts.js";
 import { APPLE_DISPATCH_TARGET_APPLICABILITY } from "../domain/native/objcSwiftMetadata.js";
 
 /** Source-owned commitment for the pure Apple dispatch metadata reader. */
@@ -19,7 +19,6 @@ export const APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE = createAnalysisProfile(
 );
 /** Operations whose target process can show UI, use the network and write files. */
 const OWNED_PROCESS_OPERATIONS: ReadonlySet<string> = new Set([
-  "capture_native_ui_scenario",
   "observe_native_calls",
 ]);
 
@@ -30,7 +29,7 @@ export const nativeMacOSCapabilities = (
   const available = platform === "darwin";
   return Object.freeze(
     [
-      ...NATIVE_TOOL_CONTRACTS,
+      ...NATIVE_MACOS_TOOL_CONTRACTS,
       { name: "inspect_native_dispatch_metadata" as const },
     ].map((contract): CapabilityDescriptor => {
       const availability = available

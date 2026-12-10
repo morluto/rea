@@ -19,11 +19,15 @@ import {
 import { PlistNestingLimitError } from "../../domain/apple/plistValue.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../../domain/xmlDocument.js";
-import { deeplyNestedXmlPlist } from "../../../tests/fixtures/keyedArchiveXmlNesting.js";
+import {
+  deepestDictionaryValue,
+  deeplyNestedXmlPlist,
+} from "../../../tests/fixtures/keyedArchiveXmlNesting.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { embedSubmillisecondDateInWideIntegerPayload } from "../../../tests/fixtures/binaryPlistScalarAlias.js";
 import {
-  binaryPlistObjectTable,
+  binaryPlistFromObjects,
+  binaryPlistUid,
   readBinaryPlistObjectOffset,
   readBinaryPlistObjectTableLayout,
   writeBinaryPlistObjectOffset,
@@ -626,25 +630,11 @@ const dateScalar = (iso8601: string | null) => ({
 const oneUnknownDate = /\b1 date value.*could not represent.*timestamps/iu;
 const twoUnknownDates = /\b2 date value.*could not represent.*timestamps/iu;
 
-/** One binary-plist UID wider than an exact JavaScript integer. */
-const binaryPlistWithOversizedUid = (): Buffer => {
-  const width = 8;
-  let value = BigInt(Number.MAX_SAFE_INTEGER) + 1n;
-  const record = Buffer.alloc(width + 1);
-  record[0] = 0x80 | (width - 1);
-  for (let byte = width - 1; byte >= 0; byte -= 1) {
-    record[byte + 1] = Number(value & 0xffn);
-    value >>= 8n;
-  }
-  const offsetTable = 8 + record.length;
-  const bytes = Buffer.alloc(offsetTable + 1 + 32);
-  record.copy(bytes, 8);
-  return binaryPlistObjectTable(bytes, [8], offsetTable);
-};
-
 describe("binary keyed archive UID facts", () => {
   it("keeps the reader's binary-plist UID facts on the target failure", async () => {
-    const bytes = binaryPlistWithOversizedUid();
+    const bytes = binaryPlistFromObjects([
+      binaryPlistUid(8, BigInt(Number.MAX_SAFE_INTEGER) + 1n),
+    ]);
     const root = await createTestTempDirectory("rea-keyed-oversized-uid-");
     await writeFile(join(root, "archive.plist"), bytes);
     const rejected = await inspectBundleKeyedArchive({
@@ -1097,20 +1087,6 @@ describe("XML plist nesting preflight", () => {
     );
   };
 
-  /** Follow the single-member chain of a decoded object to its deepest value. */
-  const deepestValue = (value: unknown): unknown => {
-    let cursor = value;
-    while (
-      cursor !== null &&
-      typeof cursor === "object" &&
-      !Array.isArray(cursor) &&
-      "k" in cursor
-    ) {
-      cursor = (cursor as Record<string, unknown>).k;
-    }
-    return cursor;
-  };
-
   // XML_ELEMENT_DEPTH_LIMIT - 2 leaves room for the plist envelope and the string.
   it.each([129, XML_ELEMENT_DEPTH_LIMIT - 2])(
     "rejects %i-level XML nesting as the documented resource limit",
@@ -1156,7 +1132,7 @@ describe("XML plist nesting preflight", () => {
       limit: 1,
     });
     expect(graph.objects).toHaveLength(1);
-    expect(deepestValue(graph.objects[0]?.value)).toBe("leaf");
+    expect(deepestDictionaryValue(graph.objects[0]?.value)).toBe("leaf");
   });
 
   it("rejects one nesting level past the limit before decoding", () => {

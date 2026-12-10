@@ -7,7 +7,7 @@ import type { JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheck } from "./appTask.js";
 import { evaluateTaskChecks } from "./appTaskChecks.js";
 import { draftTaskFiles, type TaskDraftFile } from "./appTaskDraft.js";
-import { xml } from "./appTaskDraft.fixture.js";
+import { statePath, xml } from "./appTaskDraft.fixture.js";
 import { leftOutFiles } from "./appExportUnowned.js";
 import type { DesktopStatePath } from "./desktopState.js";
 import { xmlView } from "./stateFormats.js";
@@ -35,15 +35,8 @@ const path = (
   format: Format,
   before: JsonValue | null,
   after: JsonValue | null,
-): DesktopStatePath => ({
-  path: "/home/ada/x",
-  home_path: "x",
-  role,
-  reasons: [],
-  format,
-  versions: [version(0, format, before), version(1, format, after)],
-  changes: [],
-});
+): DesktopStatePath =>
+  statePath(role, format, before, after, ["baseline", "saved"]);
 
 const text = (...lines: string[]) => ({
   lines,

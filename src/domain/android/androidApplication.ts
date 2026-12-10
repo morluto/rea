@@ -14,7 +14,6 @@ import {
   invalidInventoryRootFormat,
   projectedComponentSchema,
   projectedInventoryEntries,
-  projectedFileComponents,
   projectManagedNativeCandidates,
   projectionCoverage,
   projectionCoverageSchema,
@@ -81,13 +80,12 @@ export const projectAndroidInventory = (
       "project_android_application_graph",
       `Android application projection requires APK inventory Evidence; the inventory root format is ${inventory.manifest.root_format}. APK is chosen for a ZIP archive whose name ends in .apk.`,
     );
-  const { entries, limitations: unresolved } =
+  const { entries, fileComponents, unresolved } =
     projectedInventoryEntries(inventory);
-  const all = projectedFileComponents(entries);
   const unavailable = entries.flatMap(({ unavailable }) =>
     unavailable === undefined ? [] : [unavailable],
   );
-  const { components, runtimeFamilies } = classify(all);
+  const { components, runtimeFamilies } = classify(fileComponents);
   const bridgeProjection = projectManagedNativeCandidates(
     [...components.dex, ...components.jvm_classes],
     components.native_libraries,

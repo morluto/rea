@@ -1,3 +1,4 @@
+import { appendToMapList } from "../domain/appendToMapList.js";
 import type { ProcessTableEntry } from "./ProcessOwnership.js";
 
 /** Exclude exited processes whose zombie rows remain until reaping. */
@@ -12,11 +13,8 @@ export const descendantsOf = (
   processes: readonly ProcessTableEntry[],
 ): ProcessTableEntry[] => {
   const childrenByParent = new Map<number, ProcessTableEntry[]>();
-  for (const process of processes) {
-    const siblings = childrenByParent.get(process.parentPid) ?? [];
-    siblings.push(process);
-    childrenByParent.set(process.parentPid, siblings);
-  }
+  for (const process of processes)
+    appendToMapList(childrenByParent, process.parentPid, process);
   const descendants: ProcessTableEntry[] = [];
   const pending = rootPids.flatMap((pid) => childrenByParent.get(pid) ?? []);
   const visited = new Set<number>(rootPids);

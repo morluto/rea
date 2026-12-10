@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { promisify } from "node:util";
 
 import { WebSocket, WebSocketServer } from "ws";
 
@@ -141,11 +142,7 @@ export const startFakeV8Inspector = async (
     async close() {
       for (const socket of sockets) socket.terminate();
       await new Promise<void>((resolve) => webSockets.close(() => resolve()));
-      await new Promise<void>((resolve, reject) =>
-        http.close((error) =>
-          error === undefined ? resolve() : reject(error),
-        ),
-      );
+      await promisify(http.close).call(http);
     },
   };
 };

@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import {
   AnalysisInputError,
+  type AnalysisInputErrorOptions,
   type AnalysisInputIssue,
 } from "./analysisErrorCore.js";
 import {
@@ -38,13 +39,17 @@ export const analysisInputErrorFromIssues = (
     ],
   );
 
-/** Report one semantic refusal after the caller input has passed schema validation. */
+type InvalidValueOptions<Options = AnalysisInputErrorOptions> =
+  Options extends unknown ? Omit<Options, "userMessage"> : never;
+
+/** Report one invalid field using the same message for the refusal and the issue. */
 export const invalidAnalysisInputValue = (
   operation: string,
   path: readonly (string | number)[],
   message: string,
+  options: InvalidValueOptions = {},
 ): AnalysisInputError =>
-  new AnalysisInputError(operation, { userMessage: message }, [
+  new AnalysisInputError(operation, { ...options, userMessage: message }, [
     { path, reason: "invalid_value", message },
   ]);
 

@@ -1,5 +1,7 @@
 import type { Client } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import { expect } from "vitest";
+import { parseEvidence } from "../../../src/domain/evidence.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
 export const text = (result: CallToolResult): string => {
@@ -47,3 +49,22 @@ export const callOk = async (
     );
   return result;
 };
+
+/** Measure the first result block as delivered to a text-only client. */
+export const textBytes = (content: unknown): number => {
+  const [first] = Array.isArray(content) ? content : [];
+  if (first?.type !== "text") throw new Error("Missing MCP text result");
+  return Buffer.byteLength(String(first.text));
+};
+
+/** Assert that an MCP call succeeded and parse its structured Evidence. */
+export const structuredEvidence = (reply: CallToolResult) => {
+  expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+  return parseEvidence(reply.structuredContent);
+};
+
+/** Parse the normalized result of a successful MCP Evidence reply. */
+export const evidenceResult = <Value>(
+  reply: CallToolResult,
+  schema: { parse(value: unknown): Value },
+): Value => schema.parse(structuredEvidence(reply).normalized_result);

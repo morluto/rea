@@ -18,6 +18,20 @@ export const readBinaryPlistUnsigned64 = (
   return value;
 };
 
+/** Write the low bytes of an unsigned value into a fixed-width big-endian field. */
+export const writeBinaryPlistUnsigned = (
+  bytes: Uint8Array,
+  offset: number,
+  width: number,
+  value: bigint,
+): void => {
+  let remaining = value;
+  for (let byte = width - 1; byte >= 0; byte -= 1) {
+    bytes[offset + byte] = Number(remaining & 0xffn);
+    remaining >>= 8n;
+  }
+};
+
 /** Raw declarations tied to one source or decoder-copy byte representation. */
 export interface BinaryPlistLayout {
   readonly trailerOffset: number;

@@ -1,8 +1,6 @@
+import { firmwareSvdXmlInputError } from "../firmwareSvdXmlInputError.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
-import {
-  decodeLimit,
-  type ParseFailureError,
-} from "../../domain/parseFailure.js";
+import { decodeLimit } from "../../domain/parseFailure.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -38,28 +36,6 @@ import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFa
 
 const OPERATION = "inspect_firmware_vector_table";
 const FORMAT = "firmware-vector-table";
-
-const svdXmlInputError = (
-  cause: ParseFailureError<"malformed"> | ParseFailureError<"unsupported">,
-): AnalysisInputError =>
-  new AnalysisInputError(
-    OPERATION,
-    {
-      cause,
-      conformsToInputContract: true,
-      userMessage: `Invalid svd_xml for ${OPERATION}: ${cause.failure.detail}`,
-      remediationAction:
-        "Pass well-formed CMSIS-SVD XML whose root element is <device> without DOCTYPE declarations in svd_xml, or omit svd_xml to decode vector slots without profile names, then retry.",
-      related: { parameters: ["svd_xml"] },
-    },
-    [
-      {
-        path: ["svd_xml"],
-        reason: "invalid_format",
-        message: cause.failure.detail,
-      },
-    ],
-  );
 
 const addressOverflowInputError = (
   input: InspectFirmwareVectorTableInput,
@@ -232,7 +208,11 @@ export class FirmwareVectorTableProvider implements FirmwareVectorTablePort {
               });
         if (!svdResult.ok) {
           if (svdResult.error.kind === "limit") throw svdResult.error;
-          throw svdXmlInputError(svdResult.error);
+          throw firmwareSvdXmlInputError(
+            OPERATION,
+            svdResult.error,
+            "decode vector slots",
+          );
         }
         if (baseAddress + input.vector_table_offset > 0xffff_ffff) {
           throw addressOverflowInputError(input, baseAddress);

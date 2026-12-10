@@ -5,7 +5,7 @@ import {
 } from "./lib/canonical-output-schema.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { nodeSha2Hash } from "../dist/kernel/nodeSha2Hash.js";
 import { constants } from "node:fs";
 import {
   access,
@@ -111,16 +111,6 @@ const run = async (tool, args) =>
     maxBuffer: 64 * 1024 * 1024,
   });
 
-const nodeHash = (algorithm) => {
-  const hash = createHash(algorithm);
-  return {
-    update: (data) => {
-      hash.update(data);
-    },
-    digest: () => new Uint8Array(hash.digest()),
-  };
-};
-
 /** Change one entry byte and replace every declared content digest in the block. */
 const forgeDeclaredDigests = async (original) => {
   const bytes = Buffer.from(original);
@@ -142,7 +132,7 @@ const forgeDeclaredDigests = async (original) => {
         computeApkContentDigest(
           bytes,
           { tail, blockStart, algorithm },
-          nodeHash,
+          nodeSha2Hash,
         ),
       ),
     );

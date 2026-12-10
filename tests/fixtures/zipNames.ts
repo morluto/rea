@@ -1,6 +1,6 @@
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 
-/** Build a one-entry ZIP for tests that need to rewrite its stored filename. */
+/** Build a one-entry ZIP test fixture with the default writer options. */
 export const createSingleEntryZip = async (
   name: string,
   contents = "member bytes",

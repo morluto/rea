@@ -21,8 +21,14 @@ import {
 } from "../javascript/javascriptRouteInventory.js";
 import { javaScriptRouteMechanismSchema } from "../javascript/javascriptRouteFacts.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { filterSet, pickFields } from "./selectViewRows.js";
-import { assertOwnedView, type AdmittedView } from "./analysisViewShape.js";
+import {
+  completeDelivery,
+  summaryDelivery,
+  assertOwnedView,
+  type AdmittedView,
+} from "./analysisViewShape.js";
 import {
   ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
   analysisViewPageTooLarge,
@@ -118,22 +124,14 @@ export const javaScriptRoutesViewRequestSchema = z.discriminatedUnion(
   ],
 );
 /** Select retained delivery explicitly; complete delivery never silently drops facts. */
-export const javaScriptRoutesCompleteDeliveryShape = {
-  // Optional input participates in discriminator dispatch before its default.
-  detail: z.literal("complete").optional().default("complete"),
-  view: z.never().exactOptional(),
-};
-export const javaScriptRoutesSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  view: javaScriptRoutesViewRequestSchema.exactOptional(),
-};
-export const webRoutesSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  // Omitted, the summary view of the retained analysis is returned.
-  view: z
-    .union([javaScriptRoutesViewRequestSchema, webBundleViewRequestSchema])
-    .exactOptional(),
-};
+export const javaScriptRoutesCompleteDeliveryShape = completeDelivery();
+export const javaScriptRoutesSummaryDeliveryShape = summaryDelivery(
+  javaScriptRoutesViewRequestSchema,
+);
+// Omitted, the summary view of the retained analysis is returned.
+export const webRoutesSummaryDeliveryShape = summaryDelivery(
+  z.union([javaScriptRoutesViewRequestSchema, webBundleViewRequestSchema]),
+);
 export const javaScriptRouteProvenanceSchema = z.strictObject({
   source_id: javaScriptRouteInventorySourceSchema.shape.id,
   occurrence_id: javaScriptRouteOccurrenceSchema.shape.id.nullable(),
@@ -354,11 +352,7 @@ export const projectJavaScriptRoutesView = (
   const shared = {
     kind: "javascript-routes" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: operation as
-      | "analyze_javascript_application"
-      | "analyze_web_bundle",
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, operation),
     artifact,
     capture_url,
     inventory_id: inventory.inventory_id,

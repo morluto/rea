@@ -15,6 +15,7 @@ import { processScenarioSchema } from "../../../src/domain/process/processScenar
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
+import { schemaBytes } from "../../../src/contracts/advertisedSchemaValidator.fixture.js";
 import { createTestMcp } from "../../support/mcp/mcpFixture.js";
 import { arrayItemSchemaError } from "../../fixtures/mcpClientSchemaConstraints.js";
 import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
@@ -29,9 +30,6 @@ interface AdvertisedTool {
   readonly outputSchema?: Record<string, unknown> | undefined;
   readonly description?: string | undefined;
 }
-
-const serializedBytes = (value: unknown): number =>
-  Buffer.byteLength(JSON.stringify(value), "utf8");
 
 const listToolsThroughTransport = async (
   server: EvidenceMcpServer,
@@ -412,7 +410,7 @@ describe("MCP compact input schema canonical enforcement", () => {
     const advertised = tools.find(({ name }) => name === contract.name);
     if (advertised === undefined)
       throw new Error("Network capture tool was not advertised");
-    expect(serializedBytes(advertised.inputSchema)).toBeLessThanOrEqual(
+    expect(schemaBytes(advertised.inputSchema)).toBeLessThanOrEqual(
       COMPACT_INPUT_SCHEMA_BUDGET_BYTES,
     );
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
@@ -568,10 +566,7 @@ it("serves every input schema within Codex's compaction threshold with setting I
   // Codex compacts an MCP input schema above 5,000 serialized bytes and drops
   // descriptions and nested structure first.
   for (const tool of served)
-    expect(
-      Buffer.byteLength(JSON.stringify(tool.inputSchema)),
-      tool.name,
-    ).toBeLessThanOrEqual(5_000);
+    expect(schemaBytes(tool.inputSchema), tool.name).toBeLessThanOrEqual(5_000);
   // A reduced schema near the budget drops name-derived descriptions before
   // its rules.
   const bundle = served.find(({ name }) => name === "analyze_web_bundle");

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { recognizeArtifactFormat } from "./artifactFormatRecognition.js";
+import { recognizeFullBuffer as recognize } from "../../tests/fixtures/artifactFormatRecognition.js";
 import {
   gameBoyRomMetadataSchema,
   gbaRomMetadataSchema,
@@ -20,13 +20,6 @@ import { gameBoyRom, gbaRom } from "./handheldRom.fixture.js";
 
 const parseGb = (rom: Buffer) =>
   parseGameBoyRom(rom, rom.length, addGameBoyGlobalChecksum(0, rom, 0));
-
-const recognize = (bytes: Buffer) =>
-  recognizeArtifactFormat({
-    prefix: bytes,
-    fileSize: bytes.length,
-    espFlashLayout: false,
-  });
 
 // Hand-derived from the published formulas, independent of the fixtures:
 // header x = x - byte - 1 over 0x134..0x14C (25 bytes); global = 16-bit sum

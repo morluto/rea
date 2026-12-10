@@ -1,4 +1,8 @@
 import { dotnetResourceNameHash } from "../../src/domain/managed/dotnetResources.js";
+import {
+  encodeUleb,
+  int32LE as int32,
+} from "../../src/native/BinaryInteger.fixture.js";
 
 /**
  * Write .NET resource sets as System.Resources.ResourceWriter does: names in
@@ -18,22 +22,7 @@ export interface DotnetResourceFixtureValue {
   readonly payload: Buffer;
 }
 
-const int7 = (value: number): Buffer => {
-  const bytes: number[] = [];
-  let remaining = value >>> 0;
-  while (remaining >= 0x80) {
-    bytes.push((remaining & 0x7f) | 0x80);
-    remaining >>>= 7;
-  }
-  bytes.push(remaining);
-  return Buffer.from(bytes);
-};
-
-const int32 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeInt32LE(value);
-  return bytes;
-};
+const int7 = (value: number): Buffer => encodeUleb(value >>> 0);
 
 /** A BinaryWriter string: 7-bit byte length, then UTF-8. */
 const binaryString = (text: string): Buffer => {

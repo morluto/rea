@@ -1,3 +1,4 @@
+import { hexOffset as hex } from "./UefiBytes.js";
 import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
 import type { UefiDecodeFormat } from "./FfsSections.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -57,8 +58,6 @@ import { UefiLzmaSession } from "./UefiLzmaSession.js";
 import { UEFI_PROVIDER_IDENTITY } from "./UefiProviderIdentity.js";
 
 const inflateBounded = promisify(inflate);
-
-const hex = (value: number): string => `0x${value.toString(16)}`;
 
 const projectVariableData = (
   image: Buffer,

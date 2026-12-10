@@ -16,6 +16,7 @@ import { reconstructionVerificationInputSchema } from "../../domain/reconstructi
 import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 import {
   createEvidence,
+  indexEvidenceById,
   type Evidence,
   type EvidenceObservationInput,
   type EvidenceProvider,
@@ -233,9 +234,7 @@ export const correlateStaticAndRuntimeEvidence = retainedEvidenceWorkflow(
   staticRuntimeCorrelationRequestSchema,
   (input, reader) => {
     const sources = [...input.static_comparisons, ...input.runtime_comparisons];
-    const supplied = new Map(
-      sources.map((source) => [source.evidence_id, source]),
-    );
+    const supplied = indexEvidenceById(sources);
     const result = correlateStaticAndRuntime(input, {
       sourceEvidence: (id) =>
         supplied.get(id) ?? reader.evidenceForAnalysis(id),

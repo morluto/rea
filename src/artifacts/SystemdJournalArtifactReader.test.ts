@@ -1,11 +1,10 @@
-import { truncate, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { truncate } from "node:fs/promises";
 
 import { expect, it, vi } from "vitest";
 
 import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js";
 import { ArtifactFileSource } from "../resources/ArtifactFileSource.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 
 import {
@@ -13,12 +12,8 @@ import {
   journalBytes,
 } from "../domain/linux/systemdJournal.fixture.js";
 
-const writeJournal = async (name: string, bytes: Buffer): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-systemd-journal-");
-  const path = join(directory, name);
-  await writeFile(path, bytes);
-  return path;
-};
+const writeJournal = (name: string, bytes: Buffer): Promise<string> =>
+  createTestTempFile("rea-systemd-journal-", name, bytes);
 
 const scanJournal = async (name: string, bytes: Buffer) =>
   scanCanonicalArtifactInventory(await writeJournal(name, bytes));

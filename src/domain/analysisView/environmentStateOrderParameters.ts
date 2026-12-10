@@ -22,10 +22,11 @@ export const DIRECTION: ReadonlySet<string> = new Set([
   "sort_order",
 ]);
 
+const compactNames = (names: readonly string[]) =>
+  new Set(names.map((name) => name.replaceAll("_", "")));
+
 /** Sort and direction names with their separators dropped, as `order_by` is spelled `orderBy` too. */
-const ORDER_NAMES = new Set(
-  [...SORT, ...DIRECTION].map((name) => name.replaceAll("_", "")),
-);
+const ORDER_NAMES = compactNames([...SORT, ...DIRECTION]);
 /** Words that open a name asking for an order. */
 const ORDER_STARTS = new Set([
   "order",
@@ -51,43 +52,39 @@ const ORDER_WORDS = new Set([
 ]);
 
 /** Direction names with their separators dropped, and those of them that name no sort field. */
-const DIRECTION_NAMES = new Set(
-  [...DIRECTION].map((name) => name.replaceAll("_", "")),
-);
-const DIRECTION_ONLY = new Set(
-  [...DIRECTION]
-    .filter((name) => !SORT.has(name))
-    .map((name) => name.replaceAll("_", "")),
+const DIRECTION_NAMES = compactNames([...DIRECTION]);
+const DIRECTION_ONLY = compactNames(
+  [...DIRECTION].filter((name) => !SORT.has(name)),
 );
 
-/** A parameter name's words, bracketed parts dropped: `sort[0][field]` is `sort`, `sortKey` is `sort`, `key`. */
-const wordsOf = (name: string): string[] =>
-  identifierWords(name.replace(/\[[^\]]*\]/gu, ""));
+/** A parameter name's words and roles, with bracketed parts dropped. */
+const orderName = (name: string) => {
+  const words = identifierWords(name.replace(/\[[^\]]*\]/gu, ""));
+  const joined = words.join("");
+  const last = words.at(-1);
+  const reverse = words.length === 1 && last === "reverse";
+  return {
+    joined,
+    applies:
+      reverse ||
+      ORDER_NAMES.has(joined) ||
+      (ORDER_STARTS.has(words[0] ?? "") &&
+        words.slice(1).every((word) => ORDER_WORDS.has(word))),
+    directionOnly:
+      name === "_order" ||
+      DIRECTION_ONLY.has(joined) ||
+      last === "dir" ||
+      last === "direction" ||
+      reverse,
+  };
+};
 
 /** Whether a query parameter asks for an order, in any common spelling: `sort[0][field]`, `_sort`, `sort-direction`, `sortKey`, `orderBy`, `reverse`. */
-export const appliesOrder = (name: string): boolean => {
-  const words = wordsOf(name);
-  if (words.length === 0) return false;
-  return (
-    (words.length === 1 && words[0] === "reverse") ||
-    ORDER_NAMES.has(words.join("")) ||
-    (ORDER_STARTS.has(words[0]!) &&
-      words.slice(1).every((word) => ORDER_WORDS.has(word)))
-  );
-};
+export const appliesOrder = (name: string): boolean => orderName(name).applies;
 
 /** Whether a parameter names only the direction of an order, as `dir`, `sortDirection`, `reverse` or json-server's `_order` beside `_sort` do, not the field it sorts by. */
-export const namesDirection = (name: string): boolean => {
-  const words = wordsOf(name);
-  const last = words.at(-1);
-  return (
-    name === "_order" ||
-    DIRECTION_ONLY.has(words.join("")) ||
-    last === "dir" ||
-    last === "direction" ||
-    (words.length === 1 && last === "reverse")
-  );
-};
+export const namesDirection = (name: string): boolean =>
+  orderName(name).directionOnly;
 
 /** The direction a value names, `asc` or `desc`, in short or long spelling. */
 export const directionOf = (value: string): "asc" | "desc" | undefined => {
@@ -106,11 +103,11 @@ export const orderRole = (
   name: string,
   value: string,
 ): "sort" | "direction" | "none" | undefined => {
-  if (!appliesOrder(name)) return undefined;
-  const directional =
-    namesDirection(name) || DIRECTION_NAMES.has(wordsOf(name).join(""));
-  if (directional && directionOf(value) !== undefined) return "direction";
-  if (!namesDirection(name)) return "sort";
+  const { applies, directionOnly, joined } = orderName(name);
+  if (!applies) return undefined;
+  if (directionOnly || DIRECTION_NAMES.has(joined))
+    if (directionOf(value) !== undefined) return "direction";
+  if (!directionOnly) return "sort";
   return name.toLowerCase() === "reverse" &&
     !["", "0", "false"].includes(value.toLowerCase())
     ? "none"

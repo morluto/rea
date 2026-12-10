@@ -39,6 +39,19 @@ export interface RegionDecoder<Image> {
   finish(): Result<Image, RegionDecodeFailure>;
 }
 
+/** Refuse the stated file size before constructing the format's decoder. */
+export const regionFileSizeLimit = (
+  fileBytes: number,
+  maximumBytes: number,
+): Result<never, RegionDecodeFailure> | undefined =>
+  Number.isSafeInteger(fileBytes) && fileBytes >= 0 && fileBytes <= maximumBytes
+    ? undefined
+    : err({
+        kind: "limit",
+        boundary: "file-size",
+        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(maximumBytes)}-byte (${String(maximumBytes / (1024 * 1024))} MiB) ceiling`,
+      });
+
 /** Retain up to the admitted file size and decode the bytes received so far. */
 export const createBufferedRegionDecoder = <Image>(
   fileBytes: number,

@@ -20,6 +20,11 @@ export const createFlutterApk = async (
   return path;
 };
 
+export const createSingleLibraryFlutterApk = (name: string): Promise<string> =>
+  createFlutterApk(name, [
+    { path: "lib/arm64-v8a/libapp.so", bytes: aotFixtureImage() },
+  ]);
+
 /** ZIP permits repeated names; the writer refuses them, so rewrite both records. */
 export const createDuplicateFlutterApk = async (): Promise<string> => {
   const path = await createFlutterApk("duplicates.apk", [

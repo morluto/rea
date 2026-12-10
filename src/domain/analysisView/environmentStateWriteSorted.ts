@@ -153,11 +153,6 @@ export class SortedArrays {
     return fields === undefined ? view : { ...view, sorted_arrays: fields };
   }
 
-  /** The serving projections exported after simulation. */
-  views(views: readonly StateView[]): StateView[] {
-    return views.map((view) => this.view(view));
-  }
-
   /**
    * Note what a read the gate counts shows, then retry it if it failed: the outcome with the fewest
    * candidate fields sorted that make it pass, which the type's views then keep; the outcome as it

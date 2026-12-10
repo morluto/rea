@@ -99,3 +99,9 @@ export const createAnalysisExecutionEvidence = (
     },
     options,
   );
+
+/** Bind the operation and input for retaining an observed execution. */
+export const observedExecutionEvidence =
+  (operation: string, input: unknown) =>
+  (execution: AnalysisObservation): Evidence =>
+    createAnalysisExecutionEvidence(operation, input, execution, "observed");

@@ -1,3 +1,4 @@
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
@@ -105,17 +106,12 @@ const list = async (
   const path = join(directory, "fixture.zip");
   await writeFile(path, bytes);
   const reader = new ZipArtifactReader(path, "zip");
-  const paths: string[] = [];
-  const coverage: ArtifactReaderTraversal[] = [];
   try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      paths.push(entry.path);
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    return { paths: entries.map(({ path }) => path), coverage };
   } finally {
     await reader.close();
   }
-  return { paths, coverage };
 };
 
 const complete = { status: "complete", limitations: [] };

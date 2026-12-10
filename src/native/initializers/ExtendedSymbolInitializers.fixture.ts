@@ -1,3 +1,5 @@
+import { integerWriter } from "../BinaryInteger.fixture.js";
+
 export const EXTENDED_CTOR_SECTION = 0xfff1;
 
 /** Sparse, valid ELF32/ELF64 ET_REL directory whose actual section number equals SHN_ABS. */
@@ -7,10 +9,7 @@ export const extendedSymbolInitializers = (bits: 32 | 64): Buffer => {
   const headerSize = wide ? 64 : 40;
   const count = EXTENDED_CTOR_SECTION + 1;
   const bytes = Buffer.alloc(0x1000 + count * headerSize);
-  const put = (at: number, value: number): void => {
-    if (wide) bytes.writeBigUInt64LE(BigInt(value), at);
-    else bytes.writeUInt32LE(value, at);
-  };
+  const { ptr: put } = integerWriter(bytes, bits, true);
   bytes.set([0x7f, 0x45, 0x4c, 0x46, wide ? 2 : 1, 1, 1]);
   bytes.writeUInt16LE(1, 16);
   bytes.writeUInt16LE(wide ? 62 : 3, 18);

@@ -1,5 +1,5 @@
 import { createPackageWithOptions } from "@electron/asar";
-import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
+import { createSingleEntryZip } from "../fixtures/zipNames.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -95,9 +95,10 @@ it("compares ASAR companion declarations from public MCP inventories and preserv
   });
 
   const zipPath = join(root, "control.zip");
-  const writer = new ZipWriter(new Uint8ArrayWriter());
-  await writer.add("member.bin", new TextReader("identical child bytes"));
-  await writeFile(zipPath, await writer.close());
+  await writeFile(
+    zipPath,
+    await createSingleEntryZip("member.bin", "identical child bytes"),
+  );
   const zip = await inspect(zipPath);
   const zipOccurrences = artifactInventoryResultSchema.parse(
     zip.normalized_result,

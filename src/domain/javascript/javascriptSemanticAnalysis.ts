@@ -113,8 +113,7 @@ import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference
 import {
   hasUncertainTypeOnlyModuleSideEffect,
   TYPE_ONLY_MODULE_SIDE_EFFECT_LIMITATION,
-  isTypeOnlyImportDeclaration,
-  isTypeOnlyImportSpecifier,
+  isTypeOnlyImport,
   semanticImportEqualsSpecifier,
 } from "./javascriptModuleDeclaration.js";
 import {
@@ -818,10 +817,7 @@ const resolveGlobalAliasFact = (
   node: t.Node,
   name: string,
 ): JavaScriptOpenReceiverFact | undefined => {
-  if (
-    resolveSemanticBindingState(state, node, name) !== undefined ||
-    semanticResolutionBlocked(state, node, name)
-  )
+  if (semanticBindingLookupAt(state, node, name).kind !== "ambient")
     return undefined;
   return openGlobalFact(name);
 };
@@ -2260,10 +2256,9 @@ const bindImports = (
   scope: JavaScriptSemanticScopeState,
   state: JavaScriptSemanticAnalysisState,
 ): void => {
-  if (isTypeOnlyImportDeclaration(node)) return;
+  if (isTypeOnlyImport(node)) return;
   for (const specifier of node.specifiers) {
-    if (t.isImportSpecifier(specifier) && isTypeOnlyImportSpecifier(specifier))
-      continue;
+    if (t.isImportSpecifier(specifier) && isTypeOnlyImport(specifier)) continue;
     const importedPath = t.isImportDefaultSpecifier(specifier)
       ? ["default"]
       : t.isImportNamespaceSpecifier(specifier)

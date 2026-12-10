@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import {
@@ -117,11 +118,8 @@ const scoreExchange = (
         ),
       ]
     : [];
-  for (const [name, value] of recordedPairs) {
-    const values = recorded.get(name) ?? [];
-    values.push(value);
-    recorded.set(name, values);
-  }
+  for (const [name, value] of recordedPairs)
+    appendToMapList(recorded, name, value);
   const matched = new Set<string>();
   for (const [name, values] of supplied) {
     const actual = recorded.get(name);

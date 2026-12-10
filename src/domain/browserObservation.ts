@@ -73,7 +73,7 @@ export const isLiteralLoopbackHostname = (hostname: string): boolean =>
   hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1";
 
 const HTTP_ENDPOINT_MESSAGE =
-  "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1";
+  "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1; ws://127.0.0.1:PORT/devtools/browser/ID is accepted by inspect_web_page and related observation tools, not by observe_web_execution or Electron tools";
 const BROWSER_SOCKET_PATH = "/devtools/browser/";
 /** The refusal names both accepted endpoint forms; the value is not echoed. */
 const BROWSER_OBSERVATION_ENDPOINT_MESSAGE =

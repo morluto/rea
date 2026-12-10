@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import type { BinaryContainer } from "../../domain/binaryContainer.js";
+import { bufferByteSource } from "../../domain/byteSource.js";
 import {
   scanToolchainMarkers,
   toolchainScanOrder,
@@ -79,11 +80,7 @@ it("orders tens of thousands of interleaved sections exactly once", () => {
 
 it("matches an exact marker on a final run that reaches the end of the image", async () => {
   const bytes = Buffer.from("\0hs_init", "latin1");
-  const source = {
-    size: bytes.length,
-    readRange: (offset: number, length: number) =>
-      Promise.resolve(bytes.subarray(offset, offset + length)),
-  };
+  const source = bufferByteSource(bytes, 0);
   const full = await scanToolchainMarkers(
     source,
     container([]),
@@ -100,11 +97,7 @@ it("does not match an exact marker on a run cut by the scan budget", async () =>
   // GHCRTSX is a near miss; examining only its first 7 bytes must not
   // report GHCRTS, while a full scan reports hs_init only.
   const bytes = Buffer.from("\0GHCRTSX\0hs_init\0", "latin1");
-  const source = {
-    size: bytes.length,
-    readRange: (offset: number, length: number) =>
-      Promise.resolve(bytes.subarray(offset, offset + length)),
-  };
+  const source = bufferByteSource(bytes, 0);
   const empty = container([]);
   const cut = await scanToolchainMarkers(source, empty, 7, 65_536, 0, () =>
     Promise.resolve(),

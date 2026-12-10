@@ -83,32 +83,29 @@ const pluginServer = (version: string, command = "node") => ({
   },
 });
 
-const pluginManifest = (
-  version: string,
-  { skills = ["./skill"], command = "node" } = {},
-) => ({
-  version,
-  skills,
-  mcpServers: {
-    rea: {
-      command,
-      args: ["${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs", version],
-    },
-  },
-});
-
 const pluginManifestFor = (
   path: (typeof pluginManifests)[number],
   version: string,
-  options: { skills?: string[]; command?: string } = {},
-) =>
-  path === ".codex-plugin/plugin.json"
-    ? {
-        version,
-        skills: options.skills ?? ["./skill"],
-        mcpServers: "./.codex-plugin/mcp.json",
-      }
-    : pluginManifest(version, options);
+  {
+    skills = ["./skill"],
+    command = "node",
+  }: { skills?: string[]; command?: string } = {},
+) => ({
+  version,
+  skills,
+  mcpServers:
+    path === ".codex-plugin/plugin.json"
+      ? "./.codex-plugin/mcp.json"
+      : {
+          rea: {
+            command,
+            args: [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
+              version,
+            ],
+          },
+        },
+});
 
 beforeAll(async () => {
   const workspace = await createTestWorkspace("rea-release-notes-seed-");
@@ -569,7 +566,9 @@ it("accepts Release Please lockfile refreshes without allowing product changes",
 it.each([
   {
     path: ".claude-plugin/plugin.json",
-    content: pluginManifest("6.4.0", { command: "other-launcher" }),
+    content: pluginManifestFor(".claude-plugin/plugin.json", "6.4.0", {
+      command: "other-launcher",
+    }),
   },
   {
     path: pluginServerConfig,

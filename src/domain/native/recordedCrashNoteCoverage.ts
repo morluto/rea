@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 type Range = { readonly offset: string; readonly bytes: string };
 type Segment = {
   readonly index: number;
@@ -70,12 +71,7 @@ export function recordedNoteCoverageIssues(
   const all: NumericSpan[] = [];
   const add = (segment: number, start: bigint, bytes: bigint) => {
     const span: NumericSpan = { start, end: start + bytes };
-    let ranges = bySegment.get(segment);
-    if (ranges === undefined) {
-      ranges = [];
-      bySegment.set(segment, ranges);
-    }
-    ranges.push(span);
+    appendToMapList(bySegment, segment, span);
     all.push(span);
   };
   for (let i = 0; i < notes.length; i += 1) {

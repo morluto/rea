@@ -46,11 +46,6 @@ import {
   appleDispatchMetadataFailure,
   inspectAppleDispatchMetadata,
 } from "./AppleDispatchMetadata.js";
-import {
-  observeNativeUi,
-  finishNativeUiObservation,
-} from "./NativeUiObservation.js";
-import { NativeUiCleanupError } from "./NativeUiCleanupError.js";
 import { LldbCallTracer, type NativeCallTracer } from "./LldbCallTracer.js";
 import { observeNativeCalls } from "./NativeCallObservation.js";
 import { symlink, writeFile } from "node:fs/promises";
@@ -68,7 +63,7 @@ import {
   type CapabilityDescriptor,
   type ProviderIdentity,
 } from "../ports/AnalysisProvider.js";
-import type { NativeToolName } from "../contracts/native/nativeToolContracts.js";
+import type { NativeMacOSToolName } from "../contracts/native/nativeToolContracts.js";
 import {
   isMachOFormat,
   type BinaryTarget,
@@ -89,7 +84,6 @@ import {
 } from "../domain/analysisErrorCore.js";
 import {
   DEFAULT_NATIVE_COMMAND_TIMEOUT_MS,
-  DEFAULT_NATIVE_UI_DEADLINE_MS,
   readNativeDeadline,
 } from "../domain/native/nativeDeadlines.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -99,7 +93,6 @@ import {
   resolvedAnalysisError,
 } from "../domain/analysisErrorBase.js";
 import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
-import type { NativeUiObservationResult } from "../domain/native/nativeUiObservation.js";
 import { machoKnownCodeSignSelector } from "../domain/apple/machoArchitectureSelection.js";
 import {
   bundleExecutableProvenance,
@@ -149,11 +142,6 @@ import {
   assertSelectedMachoSlice,
   resolveSelectedMachoSlice,
 } from "./NativeMachoSelectedSlice.js";
-import {
-  createNativeUiHelperRuntime,
-  type NativeUiHelperRuntime,
-} from "./NativeUiHelperRuntime.js";
-import { NativeUiInterruptionControl } from "./NativeUiInterruptionControl.js";
 import type { ResolvedAppBundleResourceRoot } from "../domain/apple/bundleResourceRoot.js";
 import { UnsupportedBinaryPlistUidError } from "../domain/apple/plistScalars.js";
 import { NATIVE_COMMAND_OUTPUT_BUDGET_BYTES } from "../domain/native/nativeCommandOutput.js";
@@ -250,7 +238,6 @@ const MACHO_ENCRYPTION_MAPPING_RECORDS = Math.floor(
 );
 
 class NativeMacOSClient implements AnalysisClient {
-  readonly #pendingNativeUiRuntimes = new Set<NativeUiHelperRuntime>();
   readonly #pendingCommandOperations = new Set<Promise<unknown>>();
   readonly #signatureResources = new ArtifactResourceScope();
   readonly #plistResources = new ArtifactResourceScope();
@@ -258,7 +245,6 @@ class NativeMacOSClient implements AnalysisClient {
   readonly #dispatchResources = new ArtifactResourceScope();
   readonly #nativeOperandResources = new ArtifactResourceScope();
   readonly #machoResources = new ArtifactResourceScope();
-  #nativeUiTail: Promise<void> = Promise.resolve();
   #closed = false;
 
   constructor(
@@ -386,12 +372,6 @@ class NativeMacOSClient implements AnalysisClient {
           )
         : result;
     }
-    if (
-      operation === "observe_native_ui" ||
-      operation === "capture_native_ui_scenario"
-    ) {
-      return this.#observeNativeUi(operation, parameters, options?.signal);
-    }
     const admittedBundle = options?.bundleExecutableProvenance;
     const bundleProvenance =
       admittedBundle === undefined && this.activeTarget !== undefined
@@ -426,9 +406,6 @@ class NativeMacOSClient implements AnalysisClient {
   async close(): Promise<Result<null, AnalysisError>> {
     this.#closed = true;
     await Promise.allSettled(this.#pendingCommandOperations);
-    const uiCleanupFailures = await this.#serializeNativeUi(() =>
-      this.#retryNativeUiCleanup(),
-    );
     const signatureCleanup = await closeNativeFileScope(
       this.#signatureResources,
       "signature-snapshot",
@@ -456,9 +433,6 @@ class NativeMacOSClient implements AnalysisClient {
     );
     let result = await this.tracer.close();
     const cleanupErrors = [
-      ...(uiCleanupFailures.length === 0
-        ? []
-        : [this.#nativeUiCleanupFailure(uiCleanupFailures, "close_binary")]),
       ...(commandCleanup === undefined ? [] : [commandCleanup]),
       ...(signatureCleanup === undefined ? [] : [signatureCleanup]),
       ...(plistCleanup === undefined ? [] : [plistCleanup]),
@@ -472,127 +446,6 @@ class NativeMacOSClient implements AnalysisClient {
         ? err(cleanupError)
         : err(analysisErrorWithCleanupDependencies(result.error, cleanupError));
     return result;
-  }
-
-  #observeNativeUi(
-    operation: "observe_native_ui" | "capture_native_ui_scenario",
-    parameters: Readonly<Record<string, JsonValue>>,
-    signal?: AbortSignal,
-  ) {
-    return this.#serializeNativeUi(async () => {
-      if (this.#closed)
-        return err(
-          new AnalysisCapabilityUnavailableError(
-            IDENTITY.id,
-            operation,
-            "Native provider client is closed",
-          ),
-        );
-      const earlierCleanupFailures = await this.#retryNativeUiCleanup();
-      if (earlierCleanupFailures.length > 0)
-        return err(
-          this.#nativeUiCleanupFailure(earlierCleanupFailures, operation),
-        );
-      const deadline = readNativeDeadline(
-        parameters.native_ui_deadline_ms,
-        DEFAULT_NATIVE_UI_DEADLINE_MS,
-      );
-      if (!deadline.ok)
-        return err(
-          new AnalysisInputError(operation, { userMessage: deadline.message }, [
-            {
-              path: ["native_ui_deadline_ms"],
-              reason: deadline.reason,
-              message: deadline.message,
-              minimum: 1,
-              maximum: MAX_NODE_TIMER_DELAY_MS,
-            },
-          ]),
-        );
-      const runtime = createNativeUiHelperRuntime(
-        this.environment,
-        deadline.timeoutMs,
-      );
-      const interruption = new NativeUiInterruptionControl(
-        signal,
-        runtime.signal,
-        deadline.timeoutMs,
-      );
-      try {
-        this.#pendingNativeUiRuntimes.add(runtime);
-        let result: Awaited<ReturnType<typeof observeNativeUi>>;
-        try {
-          result = await observeNativeUi(this.target, operation, parameters, {
-            environment: this.environment,
-            runtime,
-            interruption,
-          });
-        } catch (cause: unknown) {
-          result = err(
-            cause instanceof AnalysisError
-              ? cause
-              : new ProviderAdapterError(IDENTITY.id, operation, { cause }),
-          );
-        }
-        try {
-          await runtime.close();
-          this.#pendingNativeUiRuntimes.delete(runtime);
-        } catch (cause: unknown) {
-          result = finishNativeUiObservation(result, operation, interruption);
-          const cleanup = this.#nativeUiCleanupFailure(
-            [{ runtime, cause }],
-            operation,
-            result.ok ? result.value : undefined,
-          );
-          return err(
-            result.ok
-              ? cleanup
-              : analysisErrorWithCleanupDependencies(
-                  result.error,
-                  cleanup,
-                  operation,
-                ),
-          );
-        }
-        result = finishNativeUiObservation(result, operation, interruption);
-        return result.ok
-          ? ok(
-              createAnalysisExecution(result.value, IDENTITY, {
-                limitations: result.value.limitations,
-              }),
-            )
-          : result;
-      } finally {
-        interruption.dispose();
-      }
-    });
-  }
-
-  #serializeNativeUi<Value>(operation: () => Promise<Value>): Promise<Value> {
-    const call = this.#nativeUiTail.then(operation, operation);
-    this.#nativeUiTail = call.then(
-      () => undefined,
-      () => undefined,
-    );
-    return call;
-  }
-
-  async #retryNativeUiCleanup(): Promise<
-    Array<{ readonly runtime: NativeUiHelperRuntime; readonly cause: unknown }>
-  > {
-    const failures: Array<{
-      readonly runtime: NativeUiHelperRuntime;
-      readonly cause: unknown;
-    }> = [];
-    for (const runtime of this.#pendingNativeUiRuntimes) {
-      try {
-        await runtime.close();
-        this.#pendingNativeUiRuntimes.delete(runtime);
-      } catch (cause: unknown) {
-        failures.push({ runtime, cause });
-      }
-    }
-    return failures;
   }
 
   async #retryNativeCommandCleanup(): Promise<AnalysisError | undefined> {
@@ -615,17 +468,6 @@ class NativeMacOSClient implements AnalysisClient {
         { cause },
       );
     }
-  }
-
-  #nativeUiCleanupFailure(
-    failures: readonly {
-      readonly runtime: NativeUiHelperRuntime;
-      readonly cause: unknown;
-    }[],
-    operation: string,
-    partialObservation?: NativeUiObservationResult,
-  ): ProviderCleanupError {
-    return new NativeUiCleanupError(failures, operation, partialObservation);
   }
 
   #dispatchCommand(
@@ -1703,7 +1545,7 @@ class NativeMacOSClient implements AnalysisClient {
   }
 
   async #run(
-    operation: NativeToolName,
+    operation: NativeMacOSToolName,
     tool: string,
     arguments_: readonly string[],
     options: {

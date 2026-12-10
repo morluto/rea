@@ -2,6 +2,32 @@ import type { WebSocket } from "ws";
 
 import type { FakeCdpCommand, FakeOptions } from "./fakeCdpBrowserTypes.js";
 
+/** Synthetic console events with an optional error on the final row. */
+export const consoleEvents =
+  (
+    count: number,
+    finalLevel: "log" | "error" = "log",
+  ): NonNullable<FakeOptions["commandEvents"]> =>
+  (command, origin) => {
+    if (command.method !== "Runtime.enable") return undefined;
+    const session =
+      command.sessionId === undefined ? {} : { sessionId: command.sessionId };
+    return Array.from({ length: count }, (_, index) => ({
+      ...session,
+      method: "Runtime.consoleAPICalled",
+      params: {
+        type: index === count - 1 ? finalLevel : "log",
+        timestamp: index + 1,
+        args: [],
+        stackTrace: {
+          callFrames: [
+            { url: `${origin}/app.js`, lineNumber: 1, columnNumber: 1 },
+          ],
+        },
+      },
+    }));
+  };
+
 export const emitEvents = (
   socket: WebSocket,
   command: FakeCdpCommand,

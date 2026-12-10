@@ -2,7 +2,11 @@ import {
   WPF_BAML_KNOWN_PROPERTIES,
   WPF_BAML_KNOWN_TYPES,
 } from "../../src/domain/managed/wpfBamlKnownTypes.js";
-import { encodeUleb, int32LE } from "../../src/native/BinaryInteger.fixture.js";
+import {
+  encodeUleb,
+  int16LE as i16,
+  int32LE,
+} from "../../src/native/BinaryInteger.fixture.js";
 
 /**
  * A BAML 0.96 writer for tests, following dotnet/wpf BamlRecords.cs: fixed
@@ -12,11 +16,6 @@ import { encodeUleb, int32LE } from "../../src/native/BinaryInteger.fixture.js";
  */
 
 const int7 = (value: number): Buffer => encodeUleb(value >>> 0);
-const i16 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(2);
-  bytes.writeInt16LE(value);
-  return bytes;
-};
 const u8 = (value: number): Buffer => Buffer.of(value);
 const text = (value: string): Buffer => {
   const bytes = Buffer.from(value, "utf8");

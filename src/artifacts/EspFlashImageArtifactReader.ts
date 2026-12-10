@@ -54,7 +54,7 @@ type EspFlashImageFacts = NonNullable<
  * each entry is a positional read of the carrier, rechecked against its
  * identity.
  */
-export class EspFlashImageArtifactReader extends PositionalArtifactReader {
+export class EspFlashImageArtifactReader extends PositionalArtifactReader<EspFlashImageMetadata> {
   override readonly format = "esp-flash-image" as const;
   readonly #located: EspFlashLocation | undefined;
   readonly #selection: EspFlashSelection;
@@ -77,10 +77,8 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader {
     this.#selection = selection;
   }
 
-  formatMetadata(): EspFlashImageMetadata | undefined {
-    return this.#metadata === undefined
-      ? undefined
-      : structuredClone(this.#metadata);
+  override formatMetadata(): EspFlashImageMetadata | undefined {
+    return structuredClone(this.#metadata);
   }
 
   protected override async prepareEntries(

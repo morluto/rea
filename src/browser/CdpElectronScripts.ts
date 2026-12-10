@@ -1,3 +1,4 @@
+import { throwIfElectronInspectionCancelled } from "./CdpCaptureValues.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
 import type {
   ElectronPageInspection,
@@ -18,7 +19,6 @@ import {
   type ElectronFileScope,
 } from "./ElectronFileScope.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
 import { selectedCdpCommandTimeoutMs } from "../domain/browserDeadline.js";
 import { CdpScriptSourceBudget } from "./CdpScriptSourceBudget.js";
 
@@ -56,7 +56,7 @@ export const captureElectronScripts = async (
       : undefined;
   try {
     for (const script of scripts) {
-      throwIfCallerCancelled(input.signal);
+      throwIfElectronInspectionCancelled(input.signal);
       const frame = input.frameScopeForScript(script);
       if (frame.state === "excluded") {
         input.completeness.exclude("scripts", "out_of_target_scope");
@@ -133,9 +133,4 @@ export const captureElectronScripts = async (
       compareUnicodeCodePoints(left.script_key, right.script_key),
     ),
   };
-};
-
-const throwIfCallerCancelled = (signal: AbortSignal | undefined): void => {
-  if (signal?.aborted === true)
-    throw cancelledBy("inspect_electron_page", signal);
 };

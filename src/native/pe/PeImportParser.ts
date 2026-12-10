@@ -11,7 +11,7 @@ import {
   BinaryMappingFailure,
   BinaryReader,
   BinaryResourceFailure,
-  isBinaryFormatOrStringLimitFailure,
+  binaryReadFailureMessage as failureMessage,
   createFileMappingIndex,
   imageFileMappings,
 } from "../../domain/binaryContainer.js";
@@ -102,32 +102,21 @@ const createRetention = (maximum: number) => {
   };
 };
 
-const failureMessage = (cause: unknown): string => {
-  if (isBinaryFormatOrStringLimitFailure(cause)) return cause.message;
-  throw cause;
-};
-
 const coverage = (
   issues: readonly PeImportIssue[],
   examinedDlls: number,
   imports: number,
   delayImports: number,
-): PeImports["coverage"] =>
-  issues.length === 0
-    ? {
-        status: "complete",
-        reason: null,
-        examined_dlls: examinedDlls,
-        imports,
-        delay_imports: delayImports,
-      }
-    : {
-        status: "partial",
-        reason: `${String(issues.length)} import table issue(s) affect reported rows or metadata; see issues`,
-        examined_dlls: examinedDlls,
-        imports,
-        delay_imports: delayImports,
-      };
+): PeImports["coverage"] => ({
+  status: issues.length === 0 ? "complete" : "partial",
+  reason:
+    issues.length === 0
+      ? null
+      : `${String(issues.length)} import table issue(s) affect reported rows or metadata; see issues`,
+  examined_dlls: examinedDlls,
+  imports,
+  delay_imports: delayImports,
+});
 
 const WINDOW_READ_BYTES = 4096;
 // The lookup table, address table, and names can occupy different file ranges.

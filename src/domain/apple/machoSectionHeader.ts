@@ -35,11 +35,7 @@ export const readMachoSectionHeader = (
       kind: "malformed",
       message: "Mach-O section header is truncated",
     });
-  const reader = new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "macho",
-  );
+  const reader = BinaryReader.fromView(bytes, littleEndian, "macho");
   const bits = wide ? 64 : 32;
   return ok({
     nameBytes: Buffer.from(reader.range(0, 16, "Mach-O section name")),

@@ -9,6 +9,14 @@ import { setupCliInHome } from "./setupCliInHome.js";
 
 const setup = ["setup", "--client", "claude_code", "--skill=false", "--json"];
 
+const staleClaudePackageConfig = (command: string, script: string): string =>
+  JSON.stringify({
+    mcpServers: {
+      rea: { command, args: [script, "mcp"], env: { CUSTOM: "keep" } },
+      peer: { command: "peer" },
+    },
+  });
+
 cliTest(
   "setup preserves a replacement foreign registration and its original backup",
   async ({ cli }) => {
@@ -189,16 +197,7 @@ cliTest(
       reaManifest,
     );
     const runtime = join(home, "old-runtime", "node");
-    const original = JSON.stringify({
-      mcpServers: {
-        rea: {
-          command: runtime,
-          args: [script, "mcp"],
-          env: { CUSTOM: "keep" },
-        },
-        peer: { command: "peer" },
-      },
-    });
+    const original = staleClaudePackageConfig(runtime, script);
     await writeFile(config, original);
     const run = setupCliInHome(cli, home, "claude");
     const result = await run([...setup, "--yes"]);
@@ -236,12 +235,7 @@ for (const runtime of ["current", "other"] as const)
         await mkdir(dirname(command), { recursive: true });
         await writeFile(command, "");
       }
-      const original = JSON.stringify({
-        mcpServers: {
-          rea: { command, args: [script, "mcp"], env: { CUSTOM: "keep" } },
-          peer: { command: "peer" },
-        },
-      });
+      const original = staleClaudePackageConfig(command, script);
       await writeFile(config, original);
       const run = setupCliInHome(cli, home, "claude");
       const doctor = await run([
@@ -341,12 +335,7 @@ for (const [runtime, launcher] of [
         "node_modules",
         ...launcher,
       );
-      const original = JSON.stringify({
-        mcpServers: {
-          rea: { command, args: [script, "mcp"], env: { CUSTOM: "keep" } },
-          peer: { command: "peer" },
-        },
-      });
+      const original = staleClaudePackageConfig(command, script);
       await writeFile(config, original);
       const run = setupCliInHome(cli, home, "claude");
       const doctor = await run([

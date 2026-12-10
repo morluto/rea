@@ -1,5 +1,5 @@
 import { completeCapture } from "../../src/domain/browserCompleteness.fixture.js";
-import { webPageInspectionSchema } from "../../src/domain/browserObservationSchemas.js";
+import { buildWebPageInspection } from "../support/browser/webPageInspection.js";
 import type { WebPageInspection } from "../../src/domain/browserObservationSchemas.js";
 import {
   classifyBrowserCompleteness,
@@ -10,7 +10,7 @@ import {
 export const passiveNetworkCapture = (paths: readonly string[] = ["/a"]) => {
   const origin = "https://app.example.test";
   const timestamp = "2026-10-14T00:00:00.000Z";
-  return webPageInspectionSchema.parse({
+  return buildWebPageInspection({
     browser: {
       product: "normalized-fixture",
       protocol_version: "1.3",
@@ -50,48 +50,11 @@ export const passiveNetworkCapture = (paths: readonly string[] = ["/a"]) => {
       coverage_started_at: timestamp,
       prior_activity_available: false,
     },
-    frames: [],
-    dom: {
-      total_nodes: 0,
-      node_value_length_unit: "utf16-code-units",
-      nodes: [],
-    },
-    accessibility: {
-      total_nodes: 0,
-      nodes: [],
-      text_capture: {
-        status: "not_approved",
-        retained_bytes: 0,
-        excluded_fields: 0,
-      },
-    },
     scripts: { total: 0, items: [] },
-    resources: [],
-    workers: [],
     console: {
       events: [],
       coverage_started_at: timestamp,
       prior_activity_available: false,
-    },
-    metadata: {
-      responses: [],
-      dom_urls: [],
-      agent_hints: [],
-      excluded_dom_urls: 0,
-      headers_allowlisted: true,
-    },
-    storage: {
-      origin,
-      usage_bytes: null,
-      quota_bytes: null,
-      local_storage_keys: [],
-      session_storage_keys: [],
-      indexed_db_names: [],
-      cache_names: [],
-      content_fingerprints: [],
-      fingerprint_algorithm: "sha256",
-      fingerprints_complete: false,
-      values_redacted: true,
     },
     limitations: [
       "Synthetic normalized inventory for offline comparison tests; not recorded from a live browser.",

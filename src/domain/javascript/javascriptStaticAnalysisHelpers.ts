@@ -18,10 +18,8 @@ import {
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
 import type { JavaScriptOpenReceiverFact } from "./javascriptSemanticReceiverFacts.js";
-import {
-  compareUnicodeCodePoints,
-  compositeKey,
-} from "../unicodeCodePointOrder.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
+import { compositeKey } from "../unicodeCodePointOrder.js";
 import { unexaminedJavaScriptStaticCoverage } from "./javascriptStaticCoverage.js";
 import { createSyntheticUrlRoot } from "./javascriptSyntheticUrlRoot.js";
 
@@ -249,7 +247,7 @@ export const staticArrayValues = (
     const value = argumentValue(element);
     return value === undefined ? [] : [value];
   });
-  const values = [...new Set(staticValues)].sort(compareUnicodeCodePoints);
+  const values = uniqueSorted(staticValues);
   return {
     values,
     unknown: array.elements.length - staticValues.length,

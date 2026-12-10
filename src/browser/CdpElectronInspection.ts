@@ -7,11 +7,15 @@ import type {
   InspectElectronPageInput,
 } from "../domain/javascript/electronObservation.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
 import type { CdpConnection, CdpReceivedEvent } from "./CdpConnection.js";
 import type { CdpEndpointDiscovery, CdpEndpointTarget } from "./CdpEndpoint.js";
 import { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
-import { delayWithCancellation, cdpStringValue } from "./CdpCaptureValues.js";
+import {
+  delayWithCancellation,
+  cdpStringValue,
+  reportCapture,
+  throwIfElectronInspectionCancelled,
+} from "./CdpCaptureValues.js";
 import {
   CdpMalformedReply,
   type CdpCommandResult,
@@ -213,7 +217,7 @@ const runElectronInspection = async (
       "The frame inventory changed during content capture; frame membership and dependent attribution are incomplete.",
     );
   }
-  await report(context.progress, 3, "Electron inspection complete");
+  await reportCapture(context.progress, 3, "Electron inspection complete");
   if (state.navigationDuringCapture)
     throw new BrowserObservationError(
       "inspect_electron_page",
@@ -506,7 +510,7 @@ const authorizeInitialFrames = async (
   context: ElectronContext,
   state: ElectronInspectionState,
 ): Promise<ElectronFrameRead> => {
-  await report(context.progress, 1, "Authorizing Electron file frames");
+  await reportCapture(context.progress, 1, "Authorizing Electron file frames");
   await context.connection.send(
     "Page.enable",
     {},
@@ -587,7 +591,7 @@ const captureElectronContent = async (
 ): Promise<
   Pick<ElectronPageInspection, "dom" | "scripts" | "resources" | "workers">
 > => {
-  await report(context.progress, 2, "Capturing Electron structure");
+  await reportCapture(context.progress, 2, "Capturing Electron structure");
   const frameIds = new Set(frames.map((frame) => frame.frame_id));
   const resources = await captureResources(context, state.completeness);
   const dom = await captureDom(context, state.completeness);
@@ -873,21 +877,3 @@ const selectedMainFrame = (
     );
   return main;
 };
-
-const throwIfElectronInspectionCancelled = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
-    throw cancelledBy("inspect_electron_page", signal);
-};
-
-const report = async (
-  progress: ProgressReporter | undefined,
-  completed: number,
-  message: string,
-): Promise<void> =>
-  await progress?.report({
-    phase: "browser_observation",
-    completed,
-    total: 3,
-    message,
-    ...(completed === 3 ? { terminal: true } : {}),
-  });

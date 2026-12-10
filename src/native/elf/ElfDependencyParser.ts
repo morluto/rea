@@ -63,6 +63,7 @@ import {
 import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
 import {
   BinaryFormatFailure,
+  rejectMalformedBinary as fail,
   BinaryMappingFailure,
   BinaryReader,
   createFileMappingIndex,
@@ -163,10 +164,6 @@ interface SectionFacts {
   readonly info: number;
   readonly entrySize: number;
 }
-
-const fail = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
 
 const hex = (value: number | bigint): string => `0x${value.toString(16)}`;
 

@@ -1,3 +1,8 @@
+import {
+  isHighSurrogate,
+  isLowSurrogate,
+} from "../../kernel/hasUnpairedSurrogate.js";
+import { jsonControlEscapeLength } from "../jsonStringByteLength.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import type { Evidence } from "../evidence.js";
@@ -302,15 +307,12 @@ const sliceChunks = (
   return parts.join("");
 };
 
-const isHigh = (unit: number): boolean => unit >= 0xd800 && unit <= 0xdbff;
-const isLow = (unit: number): boolean => unit >= 0xdc00 && unit <= 0xdfff;
-
 /** Whether `boundary` sits between the two halves of a surrogate pair. */
 const splitsPair = (doc: SerializedEvidenceJson, boundary: number): boolean =>
   boundary > 0 &&
   boundary < doc.totalLength &&
-  isHigh(codeUnitAt(doc, boundary - 1)) &&
-  isLow(codeUnitAt(doc, boundary));
+  isHighSurrogate(codeUnitAt(doc, boundary - 1)) &&
+  isLowSurrogate(codeUnitAt(doc, boundary));
 
 /** UTF-8 bytes one code unit takes inside an escaped JSON string. */
 const escapedUnitBytes = (
@@ -319,23 +321,17 @@ const escapedUnitBytes = (
   index: number,
 ): number => {
   if (unit === 0x22 || unit === 0x5c) return 2;
-  if (unit < 0x20)
-    return unit === 0x08 ||
-      unit === 0x09 ||
-      unit === 0x0a ||
-      unit === 0x0c ||
-      unit === 0x0d
-      ? 2
-      : 6;
+  if (unit < 0x20) return jsonControlEscapeLength(unit);
   if (unit < 0x80) return 1;
   if (unit < 0x800) return 2;
   // A paired surrogate is half of one four-byte character; a lone one is escaped.
-  if (isHigh(unit))
-    return index + 1 < doc.totalLength && isLow(codeUnitAt(doc, index + 1))
+  if (isHighSurrogate(unit))
+    return index + 1 < doc.totalLength &&
+      isLowSurrogate(codeUnitAt(doc, index + 1))
       ? 2
       : 6;
-  if (isLow(unit))
-    return index > 0 && isHigh(codeUnitAt(doc, index - 1)) ? 2 : 6;
+  if (isLowSurrogate(unit))
+    return index > 0 && isHighSurrogate(codeUnitAt(doc, index - 1)) ? 2 : 6;
   return 3;
 };
 

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { readArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { expectCarrierProbes } from "../fixtures/nativeCarrierProbes.js";
@@ -16,10 +17,7 @@ import { DEFAULT_BUN_READER_LIMITS } from "../../src/domain/artifactReaderLimits
 import { CPU_ARM64, universalMacho } from "../fixtures/universalMacho.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactInventoryResultSchema,
-  artifactExtractionResultSchema,
-} from "../../src/domain/artifactGraph.js";
+import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 
 cliTest(
   "does not resolve Bun layout ambiguity by lowering the module budget",
@@ -209,10 +207,7 @@ cliTest(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: root, TMP: root, TEMP: root },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
+    const result = readArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
     expect(
       await readFile(join(result.output_root, "$bunfs/root/main.js"), "utf8"),

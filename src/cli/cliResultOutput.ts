@@ -210,6 +210,7 @@ export interface CliResultOutput {
 export const createCliResultOutput = (
   initialOptions: ParsedCliOutputArguments,
   destination: Writable,
+  finishRawOutput = () => writeOutputText(destination, ""),
 ): CliResultOutput | undefined => {
   let options = initialOptions;
   if (!options.validation.ok) return undefined;
@@ -221,6 +222,13 @@ export const createCliResultOutput = (
     | "md"
     | "csv"
     | "tsv";
+  const pendingPresentations = new Set<Promise<boolean>>();
+  const track = (presentation: Promise<boolean>): Promise<boolean> => {
+    pendingPresentations.add(presentation);
+    return presentation.finally(() => {
+      pendingPresentations.delete(presentation);
+    });
+  };
   let handled = false;
   let failed = false;
   let interrupted = false;
@@ -420,11 +428,13 @@ export const createCliResultOutput = (
       error = undefined;
       completed = undefined;
     },
-    finish() {
-      return interrupted ? Promise.resolve() : writeOutputText(destination, "");
+    async finish() {
+      if (!interrupted && pendingPresentations.size > 0)
+        await Promise.allSettled(pendingPresentations);
+      if (!interrupted) await finishRawOutput();
     },
-    write,
-    recoverFormattingFailure,
+    write: (value, metadata) => track(write(value, metadata)),
+    recoverFormattingFailure: (cause) => track(recoverFormattingFailure(cause)),
   };
 
   async function writeResult(
@@ -691,15 +701,11 @@ export const createCliResultOutput = (
       // Token counting materializes JSON. Measure its UTF-16 expansion before
       // allowing that allocation, independently of UTF-8 bytes. Other formats
       // require a complete formatted string.
-      const tokenValue = document;
+      const tokenParts = () =>
+        jsonOutputParts(document, "json", isTerminalOutput(destination));
       let characters = 0;
       if (format === "json") {
-        for (const part of jsonOutputParts(
-          tokenValue,
-          format,
-          isTerminalOutput(destination),
-        ))
-          characters += part.length;
+        for (const part of tokenParts()) characters += part.length;
       }
       if (characters <= constants.MAX_STRING_LENGTH) {
         let formatted: string;
@@ -707,13 +713,8 @@ export const createCliResultOutput = (
           // Reuse the writer's exact representation after its capacity admission.
           // tokenx requires one string; retain only this bounded formatted value.
           formatted = "";
-          for (const part of jsonOutputParts(
-            tokenValue,
-            format,
-            isTerminalOutput(destination),
-          ))
-            formatted += part;
-        } else formatted = `${formatCliOutput(tokenValue, format)}\n`;
+          for (const part of tokenParts()) formatted += part;
+        } else formatted = `${formatCliOutput(document, format)}\n`;
         const count = estimateTokenCount(formatted);
         return writeOwnedOutput(() =>
           writeOutputText(destination, `${count}\n`),

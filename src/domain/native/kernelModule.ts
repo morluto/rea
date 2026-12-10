@@ -1,8 +1,10 @@
 import { z } from "zod";
+import { parameterBudgetSchema } from "../parameterBudget.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
 
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { fixedTupleSchema } from "../fixedTupleSchema.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
@@ -30,11 +32,13 @@ export const MAX_INSPECT_KERNEL_MODULE_ENTRIES = 65536;
 /** Per-call read and entry budgets for kernel module inspection. */
 export const KERNEL_MODULE_READ_BUDGETS: ElfReadBudgets = {
   max_file_bytes: {
+    unit: "bytes",
     minimum: MINIMUM_ELF_READ_FILE_BYTES,
     maximum: MAX_INSPECT_KERNEL_MODULE_FILE_BYTES,
     default_value: DEFAULT_ELF_READ_FILE_BYTES,
   },
   max_entries: {
+    unit: "count",
     minimum: 1,
     maximum: MAX_INSPECT_KERNEL_MODULE_ENTRIES,
     default_value: 8192,
@@ -250,22 +254,14 @@ export const inspectKernelModuleInputSchema = z.strictObject({
     "Absolute filesystem path to an ELF kernel module or a compressed .ko container",
   ),
   max_structure_bytes: maxStructureBytesSchema,
-  max_file_bytes: z
-    .number()
-    .int()
-    .min(KERNEL_MODULE_READ_BUDGETS.max_file_bytes.minimum)
-    .max(KERNEL_MODULE_READ_BUDGETS.max_file_bytes.maximum)
-    .default(KERNEL_MODULE_READ_BUDGETS.max_file_bytes.default_value)
-    .describe("Maximum stable artifact bytes to read (default 64 MiB)"),
-  max_entries: z
-    .number()
-    .int()
-    .min(KERNEL_MODULE_READ_BUDGETS.max_entries.minimum)
-    .max(KERNEL_MODULE_READ_BUDGETS.max_entries.maximum)
-    .default(KERNEL_MODULE_READ_BUDGETS.max_entries.default_value)
-    .describe(
-      "Maximum .modinfo and __versions entries plus file-backed __ksymtab* sections to examine; exceeding the budget fails without partial success",
-    ),
+  max_file_bytes: parameterBudgetSchema(
+    KERNEL_MODULE_READ_BUDGETS.max_file_bytes,
+  ).describe("Maximum stable artifact bytes to read (default 64 MiB)"),
+  max_entries: parameterBudgetSchema(
+    KERNEL_MODULE_READ_BUDGETS.max_entries,
+  ).describe(
+    "Maximum .modinfo and __versions entries plus file-backed __ksymtab* sections to examine; exceeding the budget fails without partial success",
+  ),
   max_modinfo_key_bytes: z
     .int()
     .min(1)
@@ -289,11 +285,7 @@ export const inspectKernelModuleInputSchema = z.strictObject({
  * types are not applicable. gzip, xz, and zstd containers are unsupported.
  */
 export const kernelModuleSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf32", "elf64"]).nullable(),
   byte_order: z.enum(["little", "big"]).nullable(),
   machine: uint.nullable(),

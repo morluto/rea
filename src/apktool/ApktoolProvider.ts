@@ -41,7 +41,7 @@ import {
   producerOutputBytesLimit,
   resolveProducerOutputBytes,
 } from "../config/producerOutputBytes.js";
-import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
+import { observedExecutionEvidence } from "../domain/analysisObservation.js";
 import {
   apktoolDecodeOutputLimit,
   apktoolStringTablesRequested,
@@ -606,6 +606,7 @@ export class ApktoolProvider {
     const owner = { kind: "lease" as const, resource: root, lease };
     this.#artifacts.retain(owner);
     let result: Result<AnalysisExecution, AnalysisError>;
+    const retainObservation = observedExecutionEvidence(operation, input);
     let completedDecode: DecodeFacts | undefined;
     let stoppedAt = "metadata";
     const limitations: string[] = [
@@ -814,14 +815,7 @@ export class ApktoolProvider {
             limitations,
           },
         );
-        retained.retainPartialObservation(
-          createAnalysisExecutionEvidence(
-            operation,
-            input,
-            partialExecution,
-            "observed",
-          ),
-        );
+        retained.retainPartialObservation(retainObservation(partialExecution));
       }
       if (
         resources.snapshot !== undefined &&
@@ -850,13 +844,7 @@ export class ApktoolProvider {
             );
         },
         cleanupLeases: [lease],
-        partial: (execution) =>
-          createAnalysisExecutionEvidence(
-            operation,
-            input,
-            execution,
-            "observed",
-          ),
+        partial: retainObservation,
       }),
     );
   }

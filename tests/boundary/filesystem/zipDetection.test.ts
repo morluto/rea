@@ -17,7 +17,7 @@ import {
 } from "../../fixtures/artifactInventory.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import * as androidPackageDirectory from "../../../src/domain/zip/androidPackageDirectory.js";
-import { artifactOccurrenceAt } from "../../fixtures/artifactEntryOrder.js";
+import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { asarHeaderBytes } from "../../fixtures/asarHeader.js";
 

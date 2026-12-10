@@ -1,6 +1,7 @@
 import {
   globalClient,
   registerMcpClientOnHost,
+  registrationSettingsFixture,
   registerMcpClientsOnHost,
 } from "../../tests/fixtures/mcpRegistration.js";
 import {
@@ -394,12 +395,7 @@ it("selects an absolute JUNIE_HOME and refuses a relative one before writing", a
     lstat(join(home, "selected-junie", "mcp")),
   ).rejects.toMatchObject({ code: "ENOENT" });
 });
-const settingsFixture = async (original?: string) => {
-  const directory = await createTestTempDirectory("rea-amp-writer-");
-  const path = join(directory, "settings.json");
-  if (original !== undefined) await writeFile(path, original);
-  return { directory, path };
-};
+const settingsFixture = registrationSettingsFixture("rea-amp-writer-");
 
 afterEach(async () => {
   vi.restoreAllMocks();

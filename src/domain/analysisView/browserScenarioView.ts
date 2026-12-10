@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { selectViewRows } from "./selectViewRows.js";
 import type { z } from "zod";
@@ -11,7 +12,6 @@ import { sortedCountEntries } from "./analysisViewCounts.js";
 import { ok } from "../result.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  completeWithinViewCoverage,
   pageViewCoverage,
   unavailableViewCoverage,
   type AnalysisViewCoverage,
@@ -312,24 +312,18 @@ export const projectBrowserScenarioView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        browser: capture.browser,
-        scenario: capture.scenario,
-        duration_ms: capture.duration_ms,
-        completeness: capture.completeness,
-        steps: capture.steps.map((step, index) =>
-          summaryStep(step, capture.steps[index - 1]),
-        ),
-        final_accessibility: focusAccessibility(capture.steps),
-        events: eventCounts(capture),
-        network: summarizeBrowserScenarioNetwork(capture),
-        limitation_count: shared.limitations.length,
-      },
-      coverage: completeWithinViewCoverage(1),
+    return completeSummaryView(shared, view, {
+      browser: capture.browser,
+      scenario: capture.scenario,
+      duration_ms: capture.duration_ms,
+      completeness: capture.completeness,
+      steps: capture.steps.map((step, index) =>
+        summaryStep(step, capture.steps[index - 1]),
+      ),
+      final_accessibility: focusAccessibility(capture.steps),
+      events: eventCounts(capture),
+      network: summarizeBrowserScenarioNetwork(capture),
+      limitation_count: shared.limitations.length,
     });
   if (
     view.collection === "text" &&

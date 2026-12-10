@@ -209,11 +209,7 @@ type UpdateSequenceDeclaration = {
 };
 
 const mftReader = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    "ntfs-mft",
-  );
+  BinaryReader.fromView(bytes, true, "ntfs-mft");
 
 /** These fixed fields are available from both a prefix and a full FILE record. */
 const readRecordDeclarations = (reader: BinaryReader) => ({

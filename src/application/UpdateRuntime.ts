@@ -178,21 +178,12 @@ const npmLatestVersionCommand = (
 const parseNpmLatestVersion = (metadata: string): Result<string, string> => {
   const decoded = safeParseJson(metadata);
   if (!decoded.ok) return decoded;
-  const version = readNpmLatestVersion(decoded.value);
-  return version === undefined
-    ? err(INVALID_NPM_RELEASE_METADATA)
-    : ok(version);
+  const { value } = decoded;
+  const version = Array.isArray(value) && value.length === 1 ? value[0] : value;
+  return typeof version === "string" && version.length > 0
+    ? ok(version)
+    : err(INVALID_NPM_RELEASE_METADATA);
 };
-
-const readNpmLatestVersion = (value: unknown): string | undefined => {
-  if (typeof value === "string") return nonemptyVersion(value);
-  if (!Array.isArray(value) || value.length !== 1) return undefined;
-  const only = value[0];
-  return typeof only === "string" ? nonemptyVersion(only) : undefined;
-};
-
-const nonemptyVersion = (value: string): string | undefined =>
-  value.length === 0 ? undefined : value;
 
 /** Classify `npm view` or `bun info` output as a version or a lookup failure. */
 const npmReleaseLookup = (

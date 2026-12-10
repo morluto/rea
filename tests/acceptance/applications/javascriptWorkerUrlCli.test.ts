@@ -66,64 +66,46 @@ cliTest(
   "promotes Worker URLs only for known constructor bindings through the CLI",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-worker-identity-");
+    const resolvedWorker = (
+      prefix: string,
+      constructor: string,
+      suffix = "",
+    ) => ({ prefix, constructor, suffix, resolves: true });
     const identityCases = [
-      ...["globalThis", "window", "self"].map((namespace) => ({
-        prefix: "",
-        constructor: `new ${namespace}.Worker`,
-        suffix: "",
-        resolves: true,
-      })),
+      ...["globalThis", "window", "self"].map((namespace) =>
+        resolvedWorker("", `new ${namespace}.Worker`),
+      ),
       ...["worker_threads", "node:worker_threads"].flatMap((specifier) => [
-        {
-          prefix: `import { Worker } from "${specifier}";`,
-          constructor: "new Worker",
-          suffix: "",
-          resolves: true,
-        },
-        {
-          prefix: `import * as threads from "${specifier}";`,
-          constructor: "new threads.Worker",
-          suffix: "",
-          resolves: true,
-        },
+        resolvedWorker(`import { Worker } from "${specifier}";`, "new Worker"),
+        resolvedWorker(
+          `import * as threads from "${specifier}";`,
+          "new threads.Worker",
+        ),
       ]),
-      {
-        prefix: 'import { Worker as ThreadWorker } from "node:worker_threads";',
-        constructor: "new ThreadWorker",
-        suffix: "",
-        resolves: true,
-      },
-      {
-        prefix: 'import { Worker } from "node:worker_threads";',
-        constructor: "new (Worker as typeof Worker)",
-        suffix: "",
-        resolves: true,
-      },
-      {
-        prefix: 'import * as threads from "node:worker_threads";',
-        constructor: "new ((threads as typeof threads).Worker!)",
-        suffix: "",
-        resolves: true,
-      },
-      {
-        prefix:
-          'import { Worker } from "node:worker_threads"; function start(globalThis) { globalThis.URL = Fake;',
-        constructor: "new Worker",
-        suffix: "}",
-        resolves: true,
-      },
-      {
-        prefix: 'globalThis.unrelated = Fake; URL.extra = "metadata";',
-        constructor: "new Worker",
-        suffix: "",
-        resolves: true,
-      },
-      ...typeOnlyWorkerImports.map((prefix) => ({
-        prefix,
-        constructor: "new Worker",
-        suffix: "",
-        resolves: true,
-      })),
+      resolvedWorker(
+        'import { Worker as ThreadWorker } from "node:worker_threads";',
+        "new ThreadWorker",
+      ),
+      resolvedWorker(
+        'import { Worker } from "node:worker_threads";',
+        "new (Worker as typeof Worker)",
+      ),
+      resolvedWorker(
+        'import * as threads from "node:worker_threads";',
+        "new ((threads as typeof threads).Worker!)",
+      ),
+      resolvedWorker(
+        'import { Worker } from "node:worker_threads"; function start(globalThis) { globalThis.URL = Fake;',
+        "new Worker",
+        "}",
+      ),
+      resolvedWorker(
+        'globalThis.unrelated = Fake; URL.extra = "metadata";',
+        "new Worker",
+      ),
+      ...typeOnlyWorkerImports.map((prefix) =>
+        resolvedWorker(prefix, "new Worker"),
+      ),
       ...[
         ["class Worker {}", "new Worker", ""],
         ["globalThis.Worker = Fake;", "new Worker", ""],

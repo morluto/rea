@@ -254,16 +254,11 @@ const limitationsFor = (
   ...(image.section_names_limitation === undefined
     ? []
     : [image.section_names_limitation]),
-  ...(image.auditable_metadata === null &&
-  image.section_names_limitation === undefined
+  ...(image.auditable_metadata === null
     ? [
-        "No .dep-v0 section was found. Absence of .dep-v0 does not mean the binary has no dependencies.",
-      ]
-    : []),
-  ...(image.auditable_metadata === null &&
-  image.section_names_limitation !== undefined
-    ? [
-        "The presence of .dep-v0 could not be determined because ELF section names are unavailable.",
+        image.section_names_limitation === undefined
+          ? "No .dep-v0 section was found. Absence of .dep-v0 does not mean the binary has no dependencies."
+          : "The presence of .dep-v0 could not be determined because ELF section names are unavailable.",
       ]
     : []),
   ...unknownFormatLimitation(image.auditable_metadata?.format_version),

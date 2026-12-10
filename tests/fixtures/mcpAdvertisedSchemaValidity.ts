@@ -1,4 +1,5 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
+import { isRecord } from "../../src/kernel/isRecord.js";
 import {
   jsonPointerSyntaxProblem,
   jsonPointerTokens,
@@ -70,9 +71,6 @@ export function advertisedSchemaErrors(
   );
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** Resolve a local JSON Pointer reference inside one schema document. */
 export function resolveReference(schema: unknown, reference: string): unknown {
   if (!reference.startsWith("#")) return undefined;
@@ -138,16 +136,15 @@ export function localInputReferences(
         if (schemaMapKeywords.has(key) && isRecord(value)) {
           for (const [name, schema] of Object.entries(value))
             visit(schema, `${path}.${key}.${name}`);
-        } else if (schemaArrayKeywords.has(key) && Array.isArray(value)) {
+        } else if (
+          Array.isArray(value) &&
+          (schemaArrayKeywords.has(key) || schemaChildKeywords.has(key))
+        ) {
           value.forEach((schema, index) =>
             visit(schema, `${path}.${key}[${index}]`),
           );
         } else if (schemaChildKeywords.has(key)) {
-          if (Array.isArray(value))
-            value.forEach((schema, index) =>
-              visit(schema, `${path}.${key}[${index}]`),
-            );
-          else visit(value, `${path}.${key}`);
+          visit(value, `${path}.${key}`);
         }
       }
     };

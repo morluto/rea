@@ -5,6 +5,7 @@ import { getEventListeners, once } from "node:events";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
+import { observeOutcome } from "../../../tests/support/lifecycleHarness.js";
 import { randomBytes } from "node:crypto";
 import { sha256 as hash } from "../../../tests/support/sha256.js";
 import { rename, unlink, writeFile, type FileHandle } from "node:fs/promises";
@@ -940,10 +941,7 @@ for (const cancel of [false, true]) {
             await nativeClose.call(this);
           });
         const output = await reader.open(entry, signal.signal);
-        const reading = buffer(output).then(
-          (value) => ({ ok: true as const, value }),
-          (cause: unknown) => ({ ok: false as const, cause }),
-        );
+        const reading = observeOutcome(buffer(output));
         try {
           await awaitAcknowledgement(
             entered.promise,

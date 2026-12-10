@@ -22,6 +22,7 @@ import {
 } from "./analysisViewCoverage.js";
 import {
   analysisViewInputError,
+  invalidAnalysisViewOperation,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
@@ -88,14 +89,8 @@ export const projectCommandObservationView = (
     parent.operation !== "gdb_console" &&
     parent.operation !== "inspect_with_objdump"
   )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "operation"],
-          reason: "invalid_value",
-          message: "Unsupported command-observation operation.",
-        },
-      ]),
+    return invalidAnalysisViewOperation(
+      "Unsupported command-observation operation.",
     );
   const parameters = jsonValueSchema.safeParse(parent.parameters ?? null);
   if (!parameters.success)

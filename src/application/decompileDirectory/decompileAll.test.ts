@@ -28,7 +28,7 @@ import {
   OUTPUT_IO_STREAK_LIMIT,
   FUNCTION_WAIT_REPORT_INTERVAL_MS,
 } from "./decompileAll.js";
-import { DecompileExport } from "./exportTree.js";
+import { DecompileExport, INDEX_CHUNK_CHARACTERS } from "./exportTree.js";
 import { ExportResources } from "./exportResources.js";
 import { selectProcedures, validateDecompileBounds } from "./selection.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
@@ -395,6 +395,75 @@ describe("decompile_all manifest", () => {
     expect(
       of(calls, "list_procedures").every((call) => call.origin === "provider"),
     ).toBe(true);
+  });
+
+  it("writes an index whose JSON is longer than one string can hold", async () => {
+    const nameLength = 8192;
+    const count = Math.ceil((3 * INDEX_CHUNK_CHARACTERS) / nameLength);
+    const procedures = Array.from({ length: count }, (_, index) => ({
+      address: `0x${(0x1000 + index * 0x10).toString(16)}`,
+      name: `Foo::fn${index.toString()}_`.padEnd(nameLength, "x"),
+    }));
+    const { tools } = harness({ procedures });
+    const stage = ExportResources.prototype.stage;
+    const indexChunks: number[][] = [];
+    const staging = vi
+      .spyOn(ExportResources.prototype, "stage")
+      .mockImplementation(function (
+        this: ExportResources,
+        bytes: Parameters<typeof stage>[0],
+      ) {
+        if (typeof bytes === "string" || Buffer.isBuffer(bytes))
+          return stage.call(this, bytes);
+        const chunks = [...bytes];
+        indexChunks.push(chunks.map((chunk) => chunk.length));
+        return stage.call(this, chunks);
+      });
+    const stringify = JSON.stringify.bind(JSON);
+    const maxIndexStringLength = 8192;
+    const limit = vi
+      .spyOn(JSON, "stringify")
+      .mockImplementation((...args: Parameters<typeof JSON.stringify>) => {
+        const [value] = args;
+        const text = stringify(...args);
+        if (
+          typeof value === "object" &&
+          value !== null &&
+          "functions" in value &&
+          text.length > maxIndexStringLength
+        )
+          throw new RangeError("Invalid string length");
+        return text;
+      });
+    let result: Awaited<ReturnType<typeof run>>;
+    try {
+      result = await run(tools, directory());
+    } finally {
+      limit.mockRestore();
+      staging.mockRestore();
+    }
+
+    if (!result.ok) throw result.error;
+    expect(result.value).toMatchObject({
+      counts: { written: count, failed: 0 },
+    });
+    const text = await readFile(
+      join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
+      "utf8",
+    );
+    expect(text.length).toBeGreaterThan(2 * INDEX_CHUNK_CHARACTERS);
+    expect(indexChunks).toHaveLength(1);
+    const [chunks = []] = indexChunks;
+    expect(chunks.length).toBeGreaterThan(2);
+    expect(Math.max(...chunks)).toBeLessThan(
+      INDEX_CHUNK_CHARACTERS + 2 * nameLength,
+    );
+    expect(chunks.reduce((sum, length) => sum + length, 0)).toBe(text.length);
+    const index = decompileDirectoryIndexSchema.parse(JSON.parse(text));
+    expect(text).toBe(`${JSON.stringify(index, null, 2)}\n`);
+    expect(index.functions.map((record) => record.address)).toEqual(
+      procedures.map((procedure) => procedure.address),
+    );
   });
 
   it("attributes failures and continues writing later functions", async () => {

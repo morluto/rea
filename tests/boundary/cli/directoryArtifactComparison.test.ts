@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect } from "vitest";
@@ -12,6 +12,7 @@ import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 /** A minimal PE-looking executable; only its bytes and name matter here. */
@@ -41,16 +42,6 @@ const BUILD_B: Readonly<Record<string, Buffer>> = {
   "editor.exe": executable(3),
   "shaders/b.spv": spirv(0xff),
   "data.pak": Buffer.from("synthetic data pack"),
-};
-
-const writeTree = async (
-  root: string,
-  files: Readonly<Record<string, Buffer>>,
-): Promise<void> => {
-  for (const [path, bytes] of Object.entries(files)) {
-    await mkdir(join(root, path, ".."), { recursive: true });
-    await writeFile(join(root, path), bytes);
-  }
 };
 
 const writeZip = async (
@@ -87,8 +78,8 @@ const builds = async (prefix: string) => {
   const root = await createTestTempDirectory(prefix);
   const left = join(root, "buildA");
   const right = join(root, "buildB");
-  await writeTree(left, BUILD_A);
-  await writeTree(right, BUILD_B);
+  await writeFixtureFiles(left, BUILD_A);
+  await writeFixtureFiles(right, BUILD_B);
   return { root, left, right };
 };
 

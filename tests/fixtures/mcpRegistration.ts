@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope.js";
 import type { ClientRegistrationCommand } from "../../src/domain/clientRegistrationCommand.js";
 import {
@@ -9,6 +11,7 @@ import {
   type McpRegistrationClient,
 } from "../../src/application/McpRegistrationCatalog.js";
 import { HOST_PLATFORM } from "../../src/platform/HostPlatform.js";
+import { createTestTempDirectory } from "./temporaryDirectory.js";
 
 export const globalClient = (
   configPath: string,
@@ -55,3 +58,12 @@ export const registerMcpClientsOnHost = (
     resources,
     HOST_PLATFORM.platform,
   );
+
+/** Create a registration settings path with optional original contents. */
+export const registrationSettingsFixture =
+  (prefix: string) => async (original?: string) => {
+    const directory = await createTestTempDirectory(prefix);
+    const path = join(directory, "settings.json");
+    if (original !== undefined) await writeFile(path, original);
+    return { directory, path };
+  };

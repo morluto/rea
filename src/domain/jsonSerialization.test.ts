@@ -41,6 +41,15 @@ describe("streamed JSON representation", () => {
     JSON.parse('{"__proto__":{"value":1},"constructor":2,"10":3,"2":4}'),
   ])("matches native JSON for ordinary values: %j", expectNativeJson);
 
+  it("measures exact UTF-8 bytes at the budget and stops after exceeding it", () => {
+    const value = ["雪", "x".repeat(20_000)];
+    const exact = Buffer.byteLength(JSON.stringify(value), "utf8");
+    expect(jsonByteLength(value, exact)).toBe(exact);
+    const bounded = jsonByteLength(value, 2);
+    expect(bounded).toBeGreaterThan(2);
+    expect(bounded).toBeLessThan(exact);
+  });
+
   it("preserves surrogate pairs across string and buffer boundaries", () => {
     const value = { text: `${"x".repeat(8190)}😀${'中文\n"'.repeat(20000)}` };
     expectNativeJson(value);

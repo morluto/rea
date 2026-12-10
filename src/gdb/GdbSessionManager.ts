@@ -73,7 +73,6 @@ import type {
   GdbCommandResult,
   GdbOutputLimit,
 } from "../domain/commandObservation.js";
-import { currentAnalysisOperationSnapshot } from "../domain/analysisOperationSnapshot.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import {
@@ -85,8 +84,8 @@ import {
 import {
   debuggerConstructionLimits,
   debuggerControlReplyOutput,
-  parseDebuggerCommandDeadline,
-  parseDebuggerCommandOutput,
+  effectiveDebuggerCommandDeadline,
+  effectiveDebuggerCommandOutput,
   type DebuggerAdmissionLimit,
 } from "../config/debuggerSessionLimits.js";
 import {
@@ -399,34 +398,16 @@ export class GdbSessionManager {
   readonly #maxPendingCommands: DebuggerAdmissionLimit;
   readonly #launchCommandOutput: DebuggerAdmissionLimit;
   get #commandDeadline(): DebuggerAdmissionLimit {
-    const override =
-      currentAnalysisOperationSnapshot()?.overrides[
-        "debugger.command_deadline_ms"
-      ];
-    if (override !== undefined)
-      return {
-        ...this.#launchCommandDeadline,
-        value: override,
-        source: "runtime",
-      };
-    const parsed = parseDebuggerCommandDeadline(this.#environment);
-    if (!parsed.ok) throw parsed.error;
-    return parsed.value;
+    return effectiveDebuggerCommandDeadline(
+      this.#launchCommandDeadline,
+      this.#environment,
+    );
   }
   get #commandOutput(): DebuggerAdmissionLimit {
-    const override =
-      currentAnalysisOperationSnapshot()?.overrides[
-        "debugger.max_command_output_bytes"
-      ];
-    if (override !== undefined)
-      return {
-        ...this.#launchCommandOutput,
-        value: override,
-        source: "runtime",
-      };
-    const parsed = parseDebuggerCommandOutput(this.#environment);
-    if (!parsed.ok) throw parsed.error;
-    return parsed.value;
+    return effectiveDebuggerCommandOutput(
+      this.#launchCommandOutput,
+      this.#environment,
+    );
   }
   #closing = false;
   #closePromise: Promise<void> | undefined;

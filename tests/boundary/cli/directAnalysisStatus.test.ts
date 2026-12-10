@@ -19,6 +19,27 @@ const createStatusSession = () =>
     execute: async () => observed(null),
   }));
 
+const createStatusCli = (
+  session: ReturnType<typeof createStatusSession>,
+  readConfiguration = () => parseConfig({}),
+) => {
+  const cli = createCommandCli();
+  registerUtilityCommands(
+    cli,
+    silentLogger,
+    {},
+    {
+      runSessionStatus: () =>
+        runSessionStatus({
+          readConfiguration,
+          createBinarySession: () => session,
+        }),
+      runProviderAnalysis: async () => ({ ok: false, error: null }),
+    },
+  );
+  return cli;
+};
+
 it.each(["capabilities", "providers"])(
   "reports failed %s finalization with the completed status",
   async (command) => {
@@ -32,20 +53,7 @@ it.each(["capabilities", "providers"])(
     const close = vi
       .spyOn(session, "close")
       .mockResolvedValueOnce(err(cleanup));
-    const cli = createCommandCli();
-    registerUtilityCommands(
-      cli,
-      silentLogger,
-      {},
-      {
-        runSessionStatus: () =>
-          runSessionStatus({
-            readConfiguration: () => parseConfig({}),
-            createBinarySession: () => session,
-          }),
-        runProviderAnalysis: async () => ({ ok: false, error: null }),
-      },
-    );
+    const cli = createStatusCli(session);
     let stdout = "";
     try {
       await cli.serve([command, "--json"], {
@@ -116,23 +124,11 @@ it.each(["capabilities", "providers"])(
       promptContracts: promptsForToolFamilies(families),
       outputSchemaProfile: "compact",
     });
-    const cli = createCommandCli();
-    registerUtilityCommands(
-      cli,
-      silentLogger,
-      {},
-      {
-        runSessionStatus: () =>
-          runSessionStatus({
-            readConfiguration: () =>
-              parseConfig({
-                REA_MCP_TOOL_FAMILIES: " session,session ",
-                REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
-              }),
-            createBinarySession: () => session,
-          }),
-        runProviderAnalysis: async () => ({ ok: false, error: null }),
-      },
+    const cli = createStatusCli(session, () =>
+      parseConfig({
+        REA_MCP_TOOL_FAMILIES: " session,session ",
+        REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
+      }),
     );
     let stdout = "";
     await cli.serve([command, "--json"], {
@@ -207,20 +203,7 @@ it.each(["capabilities", "providers"])(
         },
       ],
     });
-    const cli = createCommandCli();
-    registerUtilityCommands(
-      cli,
-      silentLogger,
-      {},
-      {
-        runSessionStatus: () =>
-          runSessionStatus({
-            readConfiguration: () => parseConfig({}),
-            createBinarySession: () => session,
-          }),
-        runProviderAnalysis: async () => ({ ok: false, error: null }),
-      },
-    );
+    const cli = createStatusCli(session);
     let stdout = "";
     try {
       await cli.serve([command, "--json"], {

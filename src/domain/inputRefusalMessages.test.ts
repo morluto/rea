@@ -32,9 +32,17 @@ it("names the accepted CDP endpoint forms without echoing the value", () => {
       "CDP endpoint must be a literal loopback URL: http://127.0.0.1:PORT, or ws://127.0.0.1:PORT/devtools/browser/ID",
     ]);
   }
+  const httpOnlyGuidance =
+    "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1; ws://127.0.0.1:PORT/devtools/browser/ID is accepted by inspect_web_page and related observation tools, not by observe_web_execution or Electron tools";
   expect(messages(browserEndpointSchema, "not a url")).toEqual([
-    "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1",
+    httpOnlyGuidance,
   ]);
+  expect(
+    messages(
+      browserEndpointSchema,
+      "ws://127.0.0.1:9222/devtools/browser/test-id",
+    ),
+  ).toEqual([httpOnlyGuidance]);
 });
 
 it("names the container rule a Mach-O selection breaks", () => {

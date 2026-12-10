@@ -1,3 +1,4 @@
+import { addToMapSet } from "../addToMapSet.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { createJavaScriptApplicationEdge } from "./javascriptApplicationGraph.js";
 import type { ApplicationEdge } from "./javascriptApplicationGraphSchemas.js";
@@ -332,14 +333,10 @@ const indexContainingAssets = (
       const target = nodes.get(edge.target_node_id);
       if (source?.kind !== "javascript-asset" || target === undefined) continue;
       if (target.kind === "javascript-chunk") {
-        const assets = chunks.get(target.node_id) ?? new Set<string>();
-        assets.add(source.node_id);
-        chunks.set(target.node_id, assets);
+        addToMapSet(chunks, target.node_id, source.node_id);
       } else if (target.kind === "javascript-module") {
         const key = `${layer.layerId}:${target.node_id}`;
-        const assets = result.get(key) ?? new Set<string>();
-        assets.add(source.node_id);
-        result.set(key, assets);
+        addToMapSet(result, key, source.node_id);
       }
     }
     for (const edge of layer.graph.edges) {

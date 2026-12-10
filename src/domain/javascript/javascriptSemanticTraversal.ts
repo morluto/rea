@@ -3,8 +3,7 @@ import {
   isErasedJavaScriptDeclaration,
   isTypeOnlyExportDeclaration,
   isTypeOnlyExportSpecifier,
-  isTypeOnlyImportDeclaration,
-  isTypeOnlyImportSpecifier,
+  isTypeOnlyImport,
 } from "./javascriptModuleDeclaration.js";
 
 /** Whether this child and its descendants contribute no JavaScript value. */
@@ -23,10 +22,10 @@ export const isErasedJavaScriptValueChild = (
     t.isTSClassImplements(node) ||
     t.isTSInterfaceHeritage(node) ||
     t.isTSInterfaceBody(node) ||
-    (t.isImportDeclaration(node) && isTypeOnlyImportDeclaration(node)) ||
+    (t.isImportDeclaration(node) && isTypeOnlyImport(node)) ||
     ((t.isExportNamedDeclaration(node) || t.isExportAllDeclaration(node)) &&
       isTypeOnlyExportDeclaration(node)) ||
-    (t.isImportSpecifier(node) && isTypeOnlyImportSpecifier(node)) ||
+    (t.isImportSpecifier(node) && isTypeOnlyImport(node)) ||
     (t.isExportSpecifier(node) && isTypeOnlyExportSpecifier(node)) ||
     (t.isTSImportEqualsDeclaration(node) && node.importKind === "type")
   )

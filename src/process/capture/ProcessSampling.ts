@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import { isProcessOwnershipInspectionCancellation } from "../ProcessInspectionCancellation.js";
 import { resolveSystemPs } from "../systemPs.js";
 import { processInspectionCancellations } from "../ProcessInspectionCleanup.js";
@@ -186,11 +187,8 @@ const sampleLinuxFallback = async (
   if (observed.value === undefined)
     return samplingObservation([root], observed.diagnostics);
   const childrenByParent = new Map<number, number[]>();
-  for (const row of observed.value) {
-    const children = childrenByParent.get(row.parent_pid) ?? [];
-    children.push(row.pid);
-    childrenByParent.set(row.parent_pid, children);
-  }
+  for (const row of observed.value)
+    appendToMapList(childrenByParent, row.parent_pid, row.pid);
   const rows: ProcessRow[] = [root];
   let diagnostics = observed.diagnostics;
   const visited = new Set<number>([root.pid]);
@@ -316,11 +314,8 @@ const samplePs = async (
   const rows = observed.value ?? [];
   const rowByPid = new Map(rows.map((row) => [row.pid, row]));
   const childrenByParent = new Map<number, ProcessRow[]>();
-  for (const row of rows) {
-    const siblings = childrenByParent.get(row.parent_pid) ?? [];
-    siblings.push(row);
-    childrenByParent.set(row.parent_pid, siblings);
-  }
+  for (const row of rows)
+    appendToMapList(childrenByParent, row.parent_pid, row);
 
   const result: ProcessRow[] = [];
   const visited = new Set<number>();

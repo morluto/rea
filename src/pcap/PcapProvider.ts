@@ -1,3 +1,4 @@
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import type { BigIntStats } from "node:fs";
 import { stat } from "node:fs/promises";
 import { sameRegularFileState } from "../filesystem/RegularFile.js";
@@ -562,11 +563,7 @@ export class PcapProvider {
             signal,
           );
         } catch (cause) {
-          if (
-            cause instanceof Error &&
-            "code" in cause &&
-            (cause.code === "ENOENT" || cause.code === "ENOTDIR")
-          )
+          if (isMissingPathError(cause))
             throw new PcapConfigurationFailure(
               `${name}_missing`,
               `The selected ${name} executable ${selected.command} could not be found at its configured path.`,

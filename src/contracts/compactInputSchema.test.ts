@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { validatorFor } from "./advertisedSchemaValidator.fixture.js";
+import {
+  schemaBytes,
+  validatorFor,
+} from "./advertisedSchemaValidator.fixture.js";
 import {
   ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
   advertisedInputDialectViolations,
@@ -17,9 +20,6 @@ import { JsonSchemaReferences } from "./jsonSchemaReferences.js";
 
 const compactAtAdvertisedBudget = (schema: Record<string, unknown>) =>
   compactAdvertisedInputSchema(schema, ADVERTISED_INPUT_SCHEMA_MAX_BYTES);
-
-const serializedBytes = (value: unknown): number =>
-  Buffer.byteLength(JSON.stringify(value), "utf8");
 
 const repeatedObservation = {
   type: "object",
@@ -627,7 +627,7 @@ describe("compact input schema budget and reduction", () => {
       1024,
     );
     expect(presentation).toBe("reduced");
-    expect(serializedBytes(schema)).toBeLessThanOrEqual(1024);
+    expect(schemaBytes(schema)).toBeLessThanOrEqual(1024);
     expect(schema.properties).toEqual({ tree: { type: "object" } });
   });
 
@@ -687,7 +687,7 @@ describe("compact input schema budget and reduction", () => {
   it("reduces structurally oversized schemas to the shallow property presentation", () => {
     const compacted = compactAdvertisedInputSchema(oversizedPairSchema(), 1024);
     expect(compacted.presentation).toBe("reduced");
-    expect(serializedBytes(compacted.schema)).toBeLessThanOrEqual(1024);
+    expect(schemaBytes(compacted.schema)).toBeLessThanOrEqual(1024);
     expect(compacted.schema.type).toBe("object");
     expect(compacted.schema.description).toBeUndefined();
     expect(compacted.guidance.join(" ")).toContain(
@@ -795,7 +795,7 @@ describe("compact input schema budget and reduction", () => {
       },
     });
     expect(presentation).toBe("inline");
-    expect(serializedBytes(schema)).toBeLessThanOrEqual(
+    expect(schemaBytes(schema)).toBeLessThanOrEqual(
       ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
     );
   });
@@ -984,7 +984,7 @@ it("includes restored root identity in the compact byte budget", () => {
   };
   expect(inlineWithinBudget(canonical, 512)).toBeUndefined();
   const result = compactAdvertisedInputSchema(canonical, 512);
-  expect(serializedBytes(result.schema)).toBeLessThanOrEqual(512);
+  expect(schemaBytes(result.schema)).toBeLessThanOrEqual(512);
   expect(result.schema.properties).toEqual({ value: { type: "number" } });
 });
 
@@ -994,7 +994,7 @@ it("bounds an oversized root description while retaining an object input", () =>
     { type: "object", description: "x".repeat(budget + 1), properties: {} },
     budget,
   );
-  expect(serializedBytes(result.schema)).toBeLessThanOrEqual(budget);
+  expect(schemaBytes(result.schema)).toBeLessThanOrEqual(budget);
   const validate = validatorFor().compile(result.schema);
   expect(validate({ value: "allowed" })).toBe(true);
   expect(validate("not an object")).toBe(false);

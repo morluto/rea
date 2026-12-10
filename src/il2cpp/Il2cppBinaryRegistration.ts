@@ -1,4 +1,7 @@
-import { BinaryFormatFailure } from "../domain/binaryContainer.js";
+import {
+  BinaryFormatFailure,
+  readUint32At,
+} from "../domain/binaryContainer.js";
 import { Il2cppBinaryFormatFailure } from "./Il2cppBinaryFormat.js";
 import {
   isMapped,
@@ -63,14 +66,6 @@ const createFastRawOverlay = (
   };
 };
 
-/** Unsigned 32-bit little-endian lane without Buffer.readUInt32LE or BigInt allocation. */
-const rawUInt32LE = (bytes: Buffer, offset: number): number =>
-  (bytes[offset]! |
-    (bytes[offset + 1]! << 8) |
-    (bytes[offset + 2]! << 16) |
-    (bytes[offset + 3]! << 24)) >>>
-  0;
-
 interface AddressLaneFilter {
   readonly lo32: ReadonlySet<number>;
   readonly singleHi32: number | null;
@@ -101,10 +96,10 @@ const matchesAddressLane = (
 ): boolean => {
   if (
     filter.singleHi32 !== null &&
-    rawUInt32LE(bytes, offset + 4) !== filter.singleHi32
+    readUint32At(bytes, offset + 4, true) !== filter.singleHi32
   )
     return false;
-  return filter.lo32.has(rawUInt32LE(bytes, offset));
+  return filter.lo32.has(readUint32At(bytes, offset, true));
 };
 
 /** Index candidates by untouched bytes, retaining bounded representation space. */
@@ -401,7 +396,7 @@ export function* findModules(
             "code-gen-modules-not-found",
             "A matching module record has an unresolved method pointer array",
           );
-        if (pointers === null) continue;
+        if (pointers === null || pointers === "imported") continue;
         if (!hasPointerArrayCoverage(image, pointers, counts[index]!)) continue;
         if (count === "unknown")
           throw new Il2cppBinaryFormatFailure(
@@ -469,7 +464,7 @@ export function* findCodeRegistration(
       if (
         fastRaw !== null &&
         !fastRaw.hasWrite(at, 4) &&
-        rawUInt32LE(rawBytes, mapping.offset + at) !== expectedCount
+        readUint32At(rawBytes, mapping.offset + at, true) !== expectedCount
       )
         continue;
       // The count owns four bytes; the following four only align its pointer.
@@ -483,7 +478,11 @@ export function* findCodeRegistration(
           "A possible CodeRegistration has an unresolved module array",
         );
       const array = arraySlot;
-      if (array === null || !isMapped(image, array, modules.length * 8))
+      if (
+        array === null ||
+        array === "imported" ||
+        !isMapped(image, array, modules.length * 8)
+      )
         continue;
       const seen = new Set<bigint>();
       let uncertain = count === "unknown";
@@ -495,7 +494,11 @@ export function* findCodeRegistration(
           uncertain = true;
           continue;
         }
-        if (pointer === null || !expected.has(pointer) || seen.has(pointer)) {
+        if (
+          typeof pointer !== "bigint" ||
+          !expected.has(pointer) ||
+          seen.has(pointer)
+        ) {
           viable = false;
           break;
         }
@@ -854,8 +857,8 @@ export function* findMetadataRegistration(
       if (fastRaw !== null && !fastRaw.hasWrite(at + 80, 20)) {
         const off = mapping.offset + at;
         if (
-          rawUInt32LE(rawBytes, off + 80) !== typeDefinitions ||
-          rawUInt32LE(rawBytes, off + 96) !== typeDefinitions
+          readUint32At(rawBytes, off + 80, true) !== typeDefinitions ||
+          readUint32At(rawBytes, off + 96, true) !== typeDefinitions
         )
           continue;
       }
@@ -877,6 +880,10 @@ export function* findMetadataRegistration(
         types === null ||
         fieldOffsets === null ||
         typeSizes === null ||
+        // A table bound in another loaded object is not this registration's.
+        types === "imported" ||
+        fieldOffsets === "imported" ||
+        typeSizes === "imported" ||
         (typeof fieldOffsets === "bigint" &&
           !isMapped(image, fieldOffsets, 8)) ||
         (typeof typeSizes === "bigint" && !isMapped(image, typeSizes, 8)) ||
@@ -1050,8 +1057,8 @@ function* findTypeTableByCode(
   const maxSpanHi = bounded64 ? Number(maxSpanRecordStart >> 32n) : 0;
   const isPossibleTypePointer = (offset: number): boolean => {
     if (!has12ByteSpan || (rawBytes[offset]! & 7) !== 0) return false;
-    const lo = rawUInt32LE(rawBytes, offset);
-    const hi = rawUInt32LE(rawBytes, offset + 4);
+    const lo = readUint32At(rawBytes, offset, true);
+    const hi = readUint32At(rawBytes, offset + 4, true);
     if (lo === 0 && hi === 0) return false;
     if (!bounded64) return true;
     if (hi < minSpanHi || hi > maxSpanHi) return false;

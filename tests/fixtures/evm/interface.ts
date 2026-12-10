@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { EVMOLE_VERSION } from "../../../src/evm/EvmoleProviderIdentity.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import type { EvmInterfaceExecution } from "../../../src/ports/evm/EvmInterfacePort.js";
 import type { EvmInterface } from "../../../src/domain/evm/evmInterface.js";
@@ -46,4 +47,18 @@ export const evmInterfaceExecution = (
       locations: [{ kind: "artifact-path", path: value.artifact.path }],
     },
   );
+};
+
+export const emptyEvmoleReplyJson = () => {
+  const bytes = Buffer.from("60006000f3", "hex");
+  return JSON.stringify({
+    ok: true,
+    version: EVMOLE_VERSION,
+    bytecode: {
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      bytes: bytes.length,
+      hex: bytes.toString("hex"),
+    },
+    raw: { functions: [] },
+  });
 };

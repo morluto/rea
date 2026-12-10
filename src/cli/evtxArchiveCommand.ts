@@ -5,7 +5,7 @@ import {
   EVTX_ARCHIVE_OPERATION as operation,
   EVTX_ARCHIVE_PROVIDER,
 } from "../domain/evtxArchive/evtxArchive.js";
-import { contractNamed } from "./contractCliDescription.js";
+import { contractNamed, pathWithEvidence } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import {
   deliverWithService,
@@ -25,9 +25,7 @@ export const registerEvtxArchiveCommand = (
     {
       description:
         "Inspect the records of a local Windows Event Log (.evtx) file offline",
-      positionals: ["path"],
-      callerPaths: ["path"],
-      evidenceDelivery: true,
+      ...pathWithEvidence,
       viewDelivery: { invalidJson: "view must be valid JSON" },
       fields: {
         path: { description: "Local .evtx path" },

@@ -1,3 +1,4 @@
+import { availableFixtureProvider } from "../../../tests/fixtures/analysisExecution.js";
 import type { RequestAnalysisPort } from "../../ports/AnalysisProvider.js";
 import type { FlutterRequest } from "../../domain/flutter/flutterBuildAnalysis.js";
 import { expect, it } from "vitest";
@@ -53,9 +54,7 @@ it.each(malformedSelections)("refuses %j at admission", async (input) => {
 it("passes the validated request to the provider and seals Evidence", async () => {
   const seen: unknown[] = [];
   const recording: RequestAnalysisPort<FlutterRequest> = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute(request) {
       seen.push(request);

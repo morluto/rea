@@ -1,11 +1,10 @@
+import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { BAML_PROVIDER_IDENTITY } from "./BamlProviderIdentity.js";
 import {
-  selectedFileRequirement,
   artifactFilePrimaryFacts,
   closeArtifactResources,
   projectStableArtifactFailure,
   type StableArtifactSnapshot,
-  readStableArtifact,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { BamlPort } from "../../ports/managed/BamlPort.js";
@@ -17,14 +16,15 @@ import {
   type InspectBamlInput,
 } from "../../domain/managed/baml.js";
 import { decodeBaml } from "../../domain/managed/bamlDecoder.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
-import { err, ok } from "../../domain/result.js";
 import {
   isParseLimit,
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import {
+  artifactFileSizeConstraintFor,
+  offlineArtifactFailureDialect,
+} from "../../providers/offlineArtifactFailure.js";
 
 const OPERATION = "inspect_baml";
 
@@ -72,24 +72,9 @@ const failureFor = (
             recovery(input, name, required),
           );
         },
-        fileSize: (failure) =>
-          parseLimitConstraint(
-            OPERATION,
-            "file-size",
-            decodeLimit(
-              BAML_FORMAT,
-              failure.message,
-              { name: "max_file_bytes", maximum: input.max_file_bytes },
-              { cause: failure },
-            ),
-            {
-              retryable: false,
-              limit: {
-                ...bamlBudgetLimit("max_file_bytes", input.max_file_bytes),
-                ...selectedFileRequirement(failure),
-              },
-            },
-          ),
+        fileSize: artifactFileSizeConstraintFor(OPERATION, BAML_FORMAT, () =>
+          bamlBudgetLimit("max_file_bytes", input.max_file_bytes),
+        ),
       }),
     ),
     input.path,
@@ -112,31 +97,14 @@ export class BamlProvider implements BamlPort {
     );
   }
 
-  async inspect(input: InspectBamlInput, options?: ExecutionOptions) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      snapshot = await this.#resources.run(() =>
-        readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        ),
-      );
-      return ok(
-        decodeBaml(
-          snapshot.bytes,
-          {
-            path: input.path,
-            sha256: snapshot.sha256,
-            bytes: snapshot.bytes.length,
-          },
-          input,
-        ),
-      );
-    } catch (cause) {
-      return err(failureFor(cause, input, snapshot));
-    }
+  inspect(input: InspectBamlInput, options?: ExecutionOptions) {
+    return inspectBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      (selected) => selected.max_file_bytes,
+      decodeBaml,
+      failureFor,
+    );
   }
 }

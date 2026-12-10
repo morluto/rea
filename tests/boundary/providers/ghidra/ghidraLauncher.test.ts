@@ -821,6 +821,32 @@ describe("Ghidra disabled analyzers", () => {
     expect(options).toBeLessThan(arguments_.indexOf("-postScript"));
   });
 
+  it("passes the analyzer-option file after disabling analyzers and before analysis scripts", () => {
+    const file = posix.join("/tmp/runtime", "analyzer-options.json");
+    const arguments_ = ghidraHeadlessArguments({
+      ...base,
+      disabledAnalyzers: ["Decompiler Switch Analysis"],
+      analyzerOptionsPath: file,
+    });
+    const script = posix.join(
+      "/package/bridge",
+      "ReaGhidraAnalyzerOptions.java",
+    );
+    const at = arguments_.indexOf(script);
+    expect(arguments_.slice(at - 1, at + 2)).toEqual([
+      "-preScript",
+      script,
+      file,
+    ]);
+    expect(at).toBeGreaterThan(
+      arguments_.indexOf(
+        posix.join("/package/bridge", "ReaGhidraAnalysisOptions.java"),
+      ),
+    );
+    expect(at).toBeLessThan(arguments_.indexOf("-postScript"));
+    expect(ghidraHeadlessArguments(base)).not.toContain(script);
+  });
+
   it("passes the Windows script path and one literal analyzer argument", () => {
     const arguments_ = ghidraHeadlessArguments({
       ...base,
@@ -930,6 +956,10 @@ describe("Ghidra existing project", () => {
     ],
     [{ elfImageBase: "0" }, "existing_project_elf_image_base"],
     [{ seedPath: "/tmp/runtime/seeds/seeds.tsv" }, "existing_project_analysis"],
+    [
+      { analyzerOptionsPath: "/tmp/runtime/analyzer-options.json" },
+      "existing_project_analysis",
+    ],
     [
       { disabledAnalyzers: ["Decompiler Parameter ID"] },
       "existing_project_analysis",

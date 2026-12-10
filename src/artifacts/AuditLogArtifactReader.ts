@@ -7,9 +7,11 @@ import type {
 } from "../domain/firmware/regionDecoder.js";
 import type { Result } from "../domain/result.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import {
   ArtifactReaderFailure,
+  readArtifactFileChunks,
+  artifactFixedLimitFailure,
+  type ArtifactFixedLimit,
   malformedArtifact,
   type ArtifactEntry,
   type ArtifactReader,
@@ -30,10 +32,7 @@ interface AuditLogInventory<Format extends AuditLogFormat> {
 
 interface AuditLogDecoding<Format extends AuditLogFormat> {
   readonly label: string;
-  fileSizeFailure(
-    message: string,
-    boundary: NonNullable<RegionDecodeFailure["boundary"]>,
-  ): ArtifactReaderFailure;
+  readonly fixedAllowance: ArtifactFixedLimit;
   readonly schema: {
     parse(metadata: unknown): Extract<ArtifactFormatMetadata, { kind: Format }>;
   };
@@ -67,9 +66,7 @@ export abstract class AuditLogArtifactReader<
   }
 
   formatMetadata(): ArtifactFormatMetadata | undefined {
-    return this.#metadata === undefined
-      ? undefined
-      : structuredClone(this.#metadata);
+    return structuredClone(this.#metadata);
   }
 
   async prepareContainer(
@@ -153,18 +150,11 @@ export abstract class AuditLogArtifactReader<
     const decoder = this.#decoding.createDecoder(initial.size);
     if (!decoder.ok) throw this.#failure(decoder.error);
     if (initial.size > 0)
-      for await (const chunk of readFileHandleChunks(handle, {
-        end: initial.size - 1,
-        signal,
-        cancellationFailure: (reason) =>
-          new ArtifactReaderFailure(
-            "cancelled",
-            `${this.#decoding.label} read cancelled`,
-            {
-              cause: reason,
-            },
-          ),
-      }) as AsyncIterable<Buffer>) {
+      for await (const chunk of readArtifactFileChunks(
+        handle,
+        { end: initial.size - 1, signal },
+        () => `${this.#decoding.label} read cancelled`,
+      ) as AsyncIterable<Buffer>) {
         this.#assertOpen(signal);
         // The scanner joins records line by line and keeps only aggregate
         // facts, so each chunk's work is bounded and cancellation is never
@@ -192,7 +182,8 @@ export abstract class AuditLogArtifactReader<
 
   #failure(failure: RegionDecodeFailure): ArtifactReaderFailure {
     if (failure.kind === "limit")
-      return this.#decoding.fileSizeFailure(
+      return artifactFixedLimitFailure(
+        { ...this.#decoding.fixedAllowance },
         `${this.#decoding.label} exceeds a fixed limit: ${failure.message}`,
         failure.boundary ?? "capacity",
       );

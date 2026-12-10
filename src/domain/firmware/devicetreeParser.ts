@@ -3,7 +3,10 @@ import {
   type Devicetree,
   type InspectDevicetreeInput,
 } from "./devicetree.js";
-import { BinaryFormatFailure, BinaryReader } from "../binaryContainer.js";
+import {
+  rejectMalformedBinary as malformed,
+  BinaryReader,
+} from "../binaryContainer.js";
 import { knownCoverage } from "../coverageAccumulator.js";
 import { readDevicetreeHeader } from "./devicetreeHeader.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
@@ -24,9 +27,6 @@ export const devicetreeLimitFailure = (
     { name: limit, maximum },
   );
 
-const malformed = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
 const align = (n: number) => Math.ceil(n / 4) * 4;
 const hex = (n: bigint) => `0x${n.toString(16)}`;
 

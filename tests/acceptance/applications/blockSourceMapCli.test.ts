@@ -3,12 +3,13 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
-import { z } from "zod";
 
-import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { asarHeaderBytes } from "../../fixtures/asarHeader.js";
-import { resolveJavaScriptApplicationMcpCall } from "../../support/cli/javascriptApplication.js";
+import {
+  parseApplicationResult,
+  resolveJavaScriptApplicationMcpCall,
+} from "../../support/cli/javascriptApplication.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 cliTest(
@@ -42,13 +43,10 @@ cliTest(
       format: "asar",
     });
     expect(mcpResult.isError).not.toBe(true);
-    const document = z.object({
-      normalized_result: javascriptApplicationAnalysisResultSchema,
-    });
-    const { graph } = document.parse(cliResult.json).normalized_result;
-    expect(
-      document.parse(mcpResult.structuredContent).normalized_result.graph,
-    ).toEqual(graph);
+    const { graph } = parseApplicationResult(cliResult.json);
+    expect(parseApplicationResult(mcpResult.structuredContent).graph).toEqual(
+      graph,
+    );
     const digest = createHash("sha256").update(url).digest("hex");
     const map = graph.nodes.find(({ observations }) =>
       observations.some(({ properties }) => properties.declared_url === url),

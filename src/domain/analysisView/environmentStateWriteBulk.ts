@@ -33,23 +33,8 @@ import {
   type WriteDraft,
   type WriteStep,
 } from "./environmentStateWriteEffects.js";
-import { integerOf } from "./environmentStateWriteValues.js";
+import { integerOf, someJsonScalar } from "./environmentStateWriteValues.js";
 import type { WriteBody, WriteResponse } from "./environmentStateWriteRules.js";
-
-/** Whether any scalar in a body passes the test. */
-const holds = (
-  body: JsonValue | undefined,
-  test: (scalar: JsonValue) => boolean,
-): boolean => {
-  const pending: JsonValue[] = body === undefined ? [] : [body];
-  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    if (Array.isArray(next)) for (const child of next) pending.push(child);
-    else if (isObject(next))
-      for (const child of Object.values(next)) pending.push(child);
-    else if (test(next)) return true;
-  }
-  return false;
-};
 
 /**
  * Whether serving can answer a bulk call with this response for any ids: no body, one that names
@@ -66,7 +51,7 @@ export const bulkResponseFits = (
   if (response.shape === "recorded")
     return (
       body !== undefined &&
-      !holds(
+      !someJsonScalar(
         body,
         (scalar) =>
           ids.has(scalarText(scalar) ?? "") ||

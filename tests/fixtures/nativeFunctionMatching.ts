@@ -33,10 +33,9 @@ export const nativeMatchingNamedInventory = (
   entries: readonly { address: string; value: string }[],
   evidenceLinks: readonly string[] = [],
 ) =>
-  createEvidence(nativeMatchingTarget(side), nativeMatchingProvider, {
-    operation: "list_procedures",
-    parameters: {},
-    result: entries.map((entry) => ({
+  nativeMatchingInventory(
+    side,
+    entries.map((entry) => ({
       ...entry,
       symbol: {
         primary: true,
@@ -46,8 +45,8 @@ export const nativeMatchingNamedInventory = (
         source: "imported",
       } satisfies NativeSymbolMetadata,
     })),
-    evidenceLinks: [...evidenceLinks],
-  });
+    evidenceLinks,
+  );
 export const nativeMatchingBody = (address: string, bytes: number) => ({
   available: true as const,
   provenance: "explicit synthetic body",

@@ -18,6 +18,7 @@ import {
   ddsDx10Fixture,
   GLB_IMAGE,
   glbFixture,
+  glbWithJson,
   ktx2Fixture,
   ktxFixture,
   ktxPalettedFixture,
@@ -422,17 +423,7 @@ describe("declared-extent edge cases", () => {
 
 describe("GLB JSON root and images shape", () => {
   it("reports a non-object GLB JSON root as invalid with unknown coverage", async () => {
-    const json = Buffer.from("[]  ", "utf8");
-    const body = Buffer.concat([
-      Buffer.from([json.length, 0, 0, 0]),
-      Buffer.from("JSON", "latin1"),
-      json,
-    ]);
-    const header = Buffer.alloc(12);
-    header.write("glTF", 0, "latin1");
-    header.writeUInt32LE(2, 4);
-    header.writeUInt32LE(12 + body.length, 8);
-    const result = await read("glb", Buffer.concat([header, body]));
+    const result = await read("glb", glbWithJson("[]", Buffer.alloc(0)));
     expect(result.metadata).toMatchObject({
       kind: "glb",
       json_status: "invalid",
@@ -457,22 +448,8 @@ describe("GLB JSON root and images shape", () => {
       asset: { version: "2.0" },
       images: { invalid: true },
     });
-    const padded = Buffer.from(
-      raw + " ".repeat((4 - (raw.length % 4)) % 4),
-      "utf8",
-    );
-    const chunkHeader = Buffer.alloc(8);
-    chunkHeader.writeUInt32LE(padded.length, 0);
-    chunkHeader.write("JSON", 4, "latin1");
-    const header = Buffer.alloc(12);
-    header.write("glTF", 0, "latin1");
-    header.writeUInt32LE(2, 4);
-    header.writeUInt32LE(12 + chunkHeader.length + padded.length, 8);
     const graph = await inventoryArtifact(
-      await write(
-        "bad-images.glb",
-        Buffer.concat([header, chunkHeader, padded]),
-      ),
+      await write("bad-images.glb", glbWithJson(raw, Buffer.alloc(0))),
     );
     expect(graph.coverage.status).toBe("unknown");
     expect(graph.limitations).toContain(

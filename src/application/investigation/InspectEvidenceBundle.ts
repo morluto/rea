@@ -93,7 +93,7 @@ export const inspectEvidenceBundle = (
       selectExactEvidenceRecord(
         source,
         { ...options.filters, evidence_id: options.filters.evidence_id },
-        { offset: options.offset, limit: options.limit },
+        options,
       ),
     );
   if (options.detail === "complete")
@@ -107,12 +107,7 @@ export const inspectEvidenceBundle = (
       ? source.evidenceInspectionRecords()
       : source;
   if (options.detail === "records")
-    return ok(
-      selectEvidenceRecords(bundle, options.filters, {
-        offset: options.offset,
-        limit: options.limit,
-      }),
-    );
+    return ok(selectEvidenceRecords(bundle, options.filters, options));
   if (options.detail === "links")
     return ok(
       inspectEvidenceLinks(bundle, options.filters, {
@@ -123,10 +118,5 @@ export const inspectEvidenceBundle = (
         limit: options.limit,
       }),
     );
-  return ok(
-    summarizeEvidenceBundle(bundle, options.filters, {
-      offset: options.offset,
-      limit: options.limit,
-    }),
-  );
+  return ok(summarizeEvidenceBundle(bundle, options.filters, options));
 };

@@ -2,7 +2,8 @@ import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlEleme
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../domain/xmlDocument.js";
 import { expect, it, vi } from "vitest";
-import { createHash } from "node:crypto";
+import { sha256 as digestOf } from "../../tests/support/sha256.js";
+import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -53,11 +54,7 @@ const defaults = inspectVsixPackageInputSchema.parse({
   path: "/artifacts/demo.hello-1.2.3.vsix",
 });
 
-const artifactOf = (bytes: Uint8Array) => ({
-  path: defaults.path,
-  sha256: createHash("sha256").update(bytes).digest("hex"),
-  bytes: bytes.length,
-});
+const artifactOf = (bytes: Uint8Array) => fixtureArtifact(defaults.path, bytes);
 
 const basePackageJsonFields = () => ({
   name: "hello",
@@ -70,9 +67,6 @@ const parseFixtureReport = async (bytes: Uint8Array) =>
   vsixPackageSchema.parse(
     await parseVsixPackage(bytes, artifactOf(bytes), defaults),
   );
-
-const digestOf = (bytes: Uint8Array): string =>
-  createHash("sha256").update(bytes).digest("hex");
 
 const ELF = Uint8Array.from([
   0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -264,6 +258,95 @@ it("records identity, engine and dependency disagreements", async () => {
     disagreement: true,
   });
   expect(report.extension_dependencies.disagreement).toBe(true);
+});
+
+it.each([
+  "Run Demo",
+  { message: "Run Demo", comment: ["Command Palette label"] },
+])(
+  "adds default localized command titles while preserving manifest keys (%j)",
+  async (translation) => {
+    const bytes = await vsixPackageFixture({
+      packageJson: JSON.stringify({
+        ...JSON.parse(defaultPackageJson),
+        contributes: {
+          commands: [
+            { command: "demo.run", title: "%demo.run.title%" },
+            { command: "demo.missing", title: "%missing%" },
+            { command: "demo.literal", title: "Run 100%" },
+          ],
+        },
+      }),
+      extraMembers: {
+        "extension/package.nls.json": JSON.stringify({
+          "demo.run.title": translation,
+        }),
+        "extension/package.nls.fr.json": JSON.stringify({
+          "demo.run.title": "Lancer la démo",
+        }),
+      },
+    });
+    const report = await parseVsixPackage(bytes, artifactOf(bytes), defaults);
+    expect(report.contributes.commands).toEqual([
+      {
+        command: "demo.run",
+        title: "%demo.run.title%",
+        default_title: "Run Demo",
+      },
+      { command: "demo.missing", title: "%missing%" },
+      { command: "demo.literal", title: "Run 100%" },
+    ]);
+  },
+);
+
+it.each([null, {}, { message: 42 }, { message: "   " }])(
+  "preserves the raw title when a translation has no usable message (%j)",
+  async (translation) => {
+    const row = { command: "demo.run", title: "%demo.run.title%" };
+    const bytes = await vsixPackageFixture({
+      packageJson: JSON.stringify({ contributes: { commands: [row] } }),
+      extraMembers: {
+        "extension/package.nls.json": JSON.stringify({
+          "demo.run.title": translation,
+        }),
+      },
+    });
+    const report = await parseVsixPackage(bytes, artifactOf(bytes), defaults);
+    expect(report.contributes.commands).toEqual([row]);
+  },
+);
+
+it("bounds repeated localized titles and keeps rows if the sidecar is oversized", async () => {
+  const title = "%demo.title%";
+  const first = { command: "demo.first", title };
+  const second = { command: "demo.second", title };
+  const defaultTitle = "a".repeat(3000);
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({ contributes: { commands: [first, second] } }),
+    extraMembers: {
+      "extension/package.nls.json": JSON.stringify({
+        "demo.title": defaultTitle,
+      }),
+    },
+  });
+  const inspect = (max_manifest_bytes: number) =>
+    parseVsixPackage(bytes, artifactOf(bytes), {
+      ...defaults,
+      max_manifest_bytes,
+    });
+  const bounded = await inspect(4096);
+  expect(bounded.contributes.commands).toEqual([
+    { ...first, default_title: defaultTitle },
+    second,
+  ]);
+  expect(bounded.limitations).toContainEqual(
+    expect.stringContaining("delivered title text"),
+  );
+  const oversized = await inspect(2048);
+  expect(oversized.contributes.commands).toEqual([first, second]);
+  expect(oversized.limitations).toContainEqual(
+    expect.stringContaining("Could not read default command titles"),
+  );
 });
 
 it("caps contributed commands and keeps the omitted count", async () => {
@@ -1002,7 +1085,7 @@ it("keeps a read mode-executable member with no known magic in the executable in
     path: "extension/bin/server",
     kind: "executable",
     bytes: helper.length,
-    sha256: createHash("sha256").update(helper).digest("hex"),
+    sha256: digestOf(helper),
     classification: "inferred",
   });
   expect(
@@ -1127,6 +1210,49 @@ it("keeps a Zstandard decoder window refusal as a memory limit instead of a malf
     expect(failure).toBeInstanceOf(ArtifactReaderFailure);
     expect(failure).toMatchObject({ reason: "limit", boundary: "memory" });
     expect((failure as ArtifactReaderFailure).cause).toBe(refusal);
+  } finally {
+    enumeration.mockRestore();
+  }
+});
+
+it("retains command declarations when the optional titles need a larger Zstandard window", async () => {
+  const command = { command: "demo.run", title: "%demo.title%" };
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      ...JSON.parse(defaultPackageJson),
+      contributes: { commands: [command] },
+    }),
+    extraMembers: { "extension/package.nls.json": '{"demo.title":"Run Demo"}' },
+  });
+  const original = ZipReader.prototype.getEntriesGenerator;
+  const enumeration = vi
+    .spyOn(ZipReader.prototype, "getEntriesGenerator")
+    .mockImplementation(async function* (this: ZipReader<unknown>, options) {
+      for await (const entry of original.call(this, options)) {
+        if (
+          entry.filename === "extension/package.nls.json" &&
+          !entry.directory
+        ) {
+          entry.compressionMethod = 93;
+          entry.getData = () =>
+            Promise.reject(
+              Object.assign(new Error("Frame requires too much memory"), {
+                code: "ZSTD_error_frameParameter_windowTooLarge",
+              }),
+            );
+        }
+        yield entry;
+      }
+      return true;
+    });
+  try {
+    const result = await parseVsixPackage(bytes, artifactOf(bytes), defaults);
+    expect(result.contributes.commands).toEqual([command]);
+    expect(result.limitations).toContainEqual(
+      expect.stringMatching(
+        /package\.nls\.json: ZIP Zstandard member requires a decoder window/u,
+      ),
+    );
   } finally {
     enumeration.mockRestore();
   }

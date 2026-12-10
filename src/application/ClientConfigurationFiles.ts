@@ -37,8 +37,8 @@ import {
   isQualifiedCallerPath,
 } from "../filesystem/callerPath.js";
 import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import {
-  isAbsentClientConfigPath,
   isEnoentError,
   sameClientConfigurationFile,
 } from "./ClientConfigPath.js";
@@ -1010,7 +1010,7 @@ const sameMimoEntry = async (left: string, right: string): Promise<boolean> => {
     ]);
     return a.dev === b.dev && a.ino === b.ino;
   } catch (cause: unknown) {
-    if (isAbsentClientConfigPath(cause)) return false;
+    if (isMissingPathError(cause)) return false;
     throw cause;
   }
 };
@@ -1098,7 +1098,7 @@ export const mimoCodeWriteTargetBlocker = async (
           ? next
           : appendCallerPath(paths.dirname(current), next, platform);
       } catch (cause: unknown) {
-        if (isAbsentClientConfigPath(cause)) break;
+        if (isMissingPathError(cause)) break;
         return `Cannot inspect the MiMo Code configuration link at ${current}: ${errorMessage(cause)}`;
       }
     }
@@ -1156,7 +1156,7 @@ export const mimoCodeWriteTargetBlocker = async (
         if ((await stat(paths.join(parent, ".mimocode"))).isDirectory())
           return projectFileBlocker;
       } catch (cause: unknown) {
-        if (!isAbsentClientConfigPath(cause))
+        if (!isMissingPathError(cause))
           return `Cannot inspect MiMo Code project markers for ${parent}: ${errorMessage(cause)}`;
       }
     }
@@ -2094,7 +2094,7 @@ const presentProjectSources = async (
     try {
       await lstat(candidate);
     } catch (cause: unknown) {
-      if (!isAbsentClientConfigPath(cause))
+      if (!isMissingPathError(cause))
         return err({
           kind: "unreadable",
           path: candidate,

@@ -39,12 +39,7 @@ export const addElectronNativeBoundaries = (
 
 const addNativeBinding = (input: NativeBindingInput): void => {
   const { context, file, value, coverage } = input;
-  const source = electronFindingSourceNode(
-    context,
-    file,
-    value.module_key,
-    value.module_runtime,
-  );
+  const source = electronFindingSourceNode(context, file, value);
   if (source === undefined) return;
   const resolved =
     value.loader_authority === "candidate"

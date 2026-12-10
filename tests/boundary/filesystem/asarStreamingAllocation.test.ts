@@ -25,6 +25,7 @@ import { hashReadable } from "../../../src/artifacts/ArtifactHash.js";
 import { ARTIFACT_CLASSIFICATION_PREFIX_BYTES } from "../../../src/artifacts/ArtifactClassificationProbe.js";
 import { asarHeaderBytes } from "../../fixtures/asarHeader.js";
 import { readArtifactFileChunks } from "../../../src/resources/readArtifactFileChunks.js";
+import { collectEntries } from "../../fixtures/artifactEntries.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const memberBytes = 64 * 1024 * 1024;
@@ -73,8 +74,7 @@ const createUnpackedFixture = async () => {
 };
 
 const unpackedMember = async (reader: AsarArtifactReader) => {
-  const entries = [];
-  for await (const entry of reader.entries()) entries.push(entry);
+  const entries = await collectEntries(reader);
   const member = entries.find(({ path }) => path === "small.js");
   if (member === undefined) throw new Error("Expected unpacked ASAR member");
   return member;
@@ -128,10 +128,7 @@ describe("ASAR entry streaming", () => {
       });
 
       try {
-        const entries = [];
-        for await (const entry of reader.entries()) {
-          entries.push(entry);
-        }
+        const entries = await collectEntries(reader);
         const entry = entries.find(({ path }) => path === "small.js");
         if (entry === undefined) throw new Error("Expected packed ASAR member");
         if (snapshotPath === undefined)
@@ -205,8 +202,7 @@ describe("ASAR entry streaming", () => {
       const archive = await createPackedFixture();
       const reader = new AsarArtifactReader(archive);
       try {
-        const entries = [];
-        for await (const entry of reader.entries()) entries.push(entry);
+        const entries = await collectEntries(reader);
         if (change === "missing") await rm(archive);
         else await writeFile(archive, "replacement container");
 
@@ -299,8 +295,7 @@ describe("ASAR entry producer identity", () => {
       const reader = new AsarArtifactReader(archive);
 
       try {
-        const entries = [];
-        for await (const entry of reader.entries()) entries.push(entry);
+        const entries = await collectEntries(reader);
         const entry = entries.find(({ path }) => path === "small.js");
         if (entry === undefined) throw new Error("Expected ASAR file entry");
         expect(entry.unpacked).toBe(unpacked);
@@ -346,8 +341,7 @@ describe("ASAR entry producer identity", () => {
           archive,
           wasUnpacked ? { unpack: "small.js" } : {},
         );
-        const firstEntries = [];
-        for await (const entry of reader.entries()) firstEntries.push(entry);
+        const firstEntries = await collectEntries(reader);
         const retained = firstEntries.find(({ path }) => path === "small.js");
         if (retained === undefined)
           throw new Error("Expected first ASAR file entry");
@@ -362,8 +356,7 @@ describe("ASAR entry producer identity", () => {
           wasUnpacked ? {} : { unpack: "small.js" },
         );
         await reader.close();
-        const currentEntries = [];
-        for await (const entry of reader.entries()) currentEntries.push(entry);
+        const currentEntries = await collectEntries(reader);
         const current = currentEntries.find(({ path }) => path === "small.js");
         if (current === undefined)
           throw new Error("Expected refreshed ASAR file entry");
@@ -815,8 +808,7 @@ describe("ASAR entry streaming", () => {
 
       const reader = new AsarArtifactReader(archive);
       try {
-        const entries = [];
-        for await (const entry of reader.entries()) entries.push(entry);
+        const entries = await collectEntries(reader);
         const entry = entries.find(({ path }) => path === "large.bin");
         if (entry === undefined) throw new Error("Expected large ASAR member");
         expect(entry.unpacked).toBe(unpacked);

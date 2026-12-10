@@ -417,16 +417,17 @@ export const BULK_EMPTY_TAG_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
+const shelved = (id: number, name: string, shelf: string): Entity => ({
+  id,
+  name,
+  shelf,
+});
+
 /**
  * Two seeded books kept in id order, which their names follow too, a create a read sorted by shelf places by its tie
  * with a seeded book, then a rename an unsorted read lists in name order.
  */
 export const SHELF_SORTED_ROWS: readonly TimedCaptureRow[] = (() => {
-  const shelved = (id: number, name: string, shelf: string): Entity => ({
-    id,
-    name,
-    shelf,
-  });
   const [alpha, bravo] = [shelved(1, "Alpha", "b"), shelved(2, "Bravo", "a")];
   const charlie = shelved(3, "Charlie", "a");
   const renamed = shelved(3, "Aardvark", "a");
@@ -503,13 +504,8 @@ export const CONFIRMED_RENAME_ROWS: readonly TimedCaptureRow[] = (() => {
 
 /** Books kept in id order, which a `?sort=shelf` read breaks ties of by name, then a rename that read shows reordered. */
 export const SHELF_TIE_ROWS: readonly TimedCaptureRow[] = (() => {
-  const shelved = (id: number, name: string): Entity => ({
-    id,
-    name,
-    shelf: "a",
-  });
-  const [alpha, bravo] = [shelved(1, "Alpha"), shelved(2, "Bravo")];
-  const zulu = shelved(1, "Zulu");
+  const [alpha, bravo] = [shelved(1, "Alpha", "a"), shelved(2, "Bravo", "a")];
+  const zulu = shelved(1, "Zulu", "a");
   return [
     ["GET", "/api/books", [alpha, bravo]],
     ["GET", "/api/books?sort=-id", [bravo, alpha]],
@@ -524,11 +520,6 @@ export const SHELF_TIE_ROWS: readonly TimedCaptureRow[] = (() => {
 
 /** Books listed by name but not by id, a create no read shows placed, then a rename only a read sorted by shelf shows moved. */
 export const SHELF_GUESS_ROWS: readonly TimedCaptureRow[] = (() => {
-  const shelved = (id: number, name: string, shelf: string): Entity => ({
-    id,
-    name,
-    shelf,
-  });
   const [alpha, bravo, delta] = [
     shelved(3, "Alpha", "b"),
     shelved(1, "Bravo", "a"),

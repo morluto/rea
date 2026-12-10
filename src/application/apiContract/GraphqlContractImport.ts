@@ -2,12 +2,8 @@ import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { version } from "graphql";
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { fileSnapshotPartialObservationSchema } from "../../domain/fileSnapshotObservation.js";
-import {
-  API_CONTRACT_OPERATION as operation,
-  type ApiContractArtifact,
-} from "../../domain/apiContract/apiContract.js";
+import type { ApiContractArtifact } from "../../domain/apiContract/apiContract.js";
 import type { InspectApiContractInput } from "../../domain/apiContract/apiContractQuery.js";
 import { graphqlContractSchema } from "../../domain/apiContract/graphqlContract.js";
 import { GraphqlInventory } from "../../domain/apiContract/GraphqlInventory.js";
@@ -21,16 +17,12 @@ import {
 import { completeApiContractSteps } from "./ApiContractTraversal.js";
 import { apiContractEvidence } from "./ApiContractEvidence.js";
 import {
+  apiContractFormatFailure,
   apiContractParseMemoryFailure,
   readApiContract,
 } from "./ApiContractRead.js";
 
 type GraphqlInput = Extract<InspectApiContractInput, { format: "graphql-sdl" }>;
-const inputFailure = (parameter: string, message: string, cause?: unknown) =>
-  new AnalysisInputError(operation, { cause }, [
-    { path: [parameter], reason: "invalid_format", message },
-  ]);
-
 const decode = (
   bytes: Buffer,
   parameter: string,
@@ -46,10 +38,10 @@ const decode = (
   } catch (cause) {
     if (!(cause instanceof TypeError)) throw cause;
     return err(
-      inputFailure(
-        parameter,
+      apiContractFormatFailure(
         "The selected GraphQL document is not valid UTF-8.",
-        cause,
+        { cause },
+        parameter,
       ),
     );
   }

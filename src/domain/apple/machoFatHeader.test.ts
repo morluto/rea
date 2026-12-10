@@ -1,9 +1,13 @@
 import { expect, it } from "vitest";
+import { bufferByteSource } from "../byteSource.js";
 import {
   readFatHeaderPrefix,
   readFatContainerHeader,
 } from "./machoContainer.js";
-import { readUniversalMachoImage } from "./machoImageSelection.js";
+import {
+  readUniversalMachoImage,
+  readUniversalMachoImageFromReader,
+} from "./machoImageSelection.js";
 
 const formats = [
   { magic: 0xcafebabe, wide: false, littleEndian: false },
@@ -166,17 +170,26 @@ it.each([
     name: "a slice inside the FAT table",
     corrupt: (bytes: Buffer) => bytes.writeUInt32BE(16, 8 + 8),
   },
-])("keeps complete but corrupt FAT data malformed: $name", ({ corrupt }) => {
-  const bytes = universalImage();
-  corrupt(bytes);
-  const result = readUniversalMachoImage(bytes);
-  expect(result).toEqual({
-    ok: false,
-    error: expect.objectContaining({
-      failure: expect.objectContaining({ kind: "malformed", format: "macho" }),
-    }),
-  });
-  expect(result.ok ? undefined : result.error.failure).not.toHaveProperty(
-    "extent",
-  );
-});
+])(
+  "keeps complete but corrupt FAT data malformed: $name",
+  async ({ corrupt }) => {
+    const bytes = universalImage();
+    corrupt(bytes);
+    const result = readUniversalMachoImage(bytes);
+    expect(
+      await readUniversalMachoImageFromReader(bufferByteSource(bytes, 0)),
+    ).toEqual(result);
+    expect(result).toEqual({
+      ok: false,
+      error: expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "malformed",
+          format: "macho",
+        }),
+      }),
+    });
+    expect(result.ok ? undefined : result.error.failure).not.toHaveProperty(
+      "extent",
+    );
+  },
+);

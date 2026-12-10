@@ -237,7 +237,7 @@ export interface Il2cppMetadataFixture {
 type SectionContent = { bytes: Buffer; count: number };
 
 /** Write the header and lay out non-empty sections in header order. */
-const assembleFile = (
+export const assembleIl2cppMetadataFile = (
   version: 24 | 27 | 29 | 31 | 39,
   contents: ReadonlyMap<SectionName, SectionContent>,
 ) => {
@@ -805,7 +805,10 @@ export const createIl2cppMetadataFixture = (
         ]),
   ]);
 
-  const { bytes, headerField, section } = assembleFile(version, contents);
+  const { bytes, headerField, section } = assembleIl2cppMetadataFile(
+    version,
+    contents,
+  );
   return {
     bytes,
     typeIndexWidth: T,

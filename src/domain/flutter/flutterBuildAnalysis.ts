@@ -4,6 +4,10 @@ import { localPathStringSchema } from "../localPath.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema } from "../digests.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
+import {
+  parameterBudgetDefaultsFor,
+  parameterBudgetLimit,
+} from "../parameterBudget.js";
 import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
 
 /** ZIP stores a member name length in a 16-bit field. */
@@ -70,33 +74,20 @@ export const flutterApkLimitsSchema = z.strictObject({
   snapshot_hash_candidates: apkLimitField("snapshot_hash_candidates"),
 });
 
-/** Omitted fields resolve to their defaults; explicit values are kept. */
-export const flutterApkLimits = (
-  selected?: z.infer<typeof flutterApkLimitsSchema>,
-): FlutterApkLimits => {
-  const resolved: Record<string, number> = {};
-  for (const field of Object.keys(
-    FLUTTER_APK_LIMIT_BOUNDS,
-  ) as FlutterApkLimitField[])
-    resolved[field] =
-      selected?.[field] ?? FLUTTER_APK_LIMIT_BOUNDS[field].default_value;
-  return resolved as FlutterApkLimits;
-};
+export const flutterApkLimits = parameterBudgetDefaultsFor(
+  FLUTTER_APK_LIMIT_BOUNDS,
+);
 
 /** The per-call control that stopped an APK admission. */
 export const flutterApkLimit = (
   field: FlutterApkLimitField,
   limits: FlutterApkLimits,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: `apk_limits.${field}`,
-  effective_value: limits[field],
-  unit: FLUTTER_APK_LIMIT_BOUNDS[field].unit,
-  minimum: 1,
-  maximum: FLUTTER_APK_LIMIT_BOUNDS[field].maximum,
-  default_value: FLUTTER_APK_LIMIT_BOUNDS[field].default_value,
-  applies_at: "next_call",
-});
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    `apk_limits.${field}`,
+    { ...FLUTTER_APK_LIMIT_BOUNDS[field], minimum: 1 },
+    limits[field],
+  );
 
 /** Recovery for an exhausted `apk_limits` field. */
 export const flutterApkLimitRecovery = (

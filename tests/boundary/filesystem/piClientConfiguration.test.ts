@@ -362,6 +362,13 @@ describe("Pi strict JSON parsing", () => {
   });
 });
 
+const expectedPiProjectStatus = (state: string, configPath: string) => ({
+  client: "pi",
+  state,
+  scope: "project",
+  config_path: configPath,
+});
+
 describe("Pi project-scoped discovery and overrides", () => {
   it("discovers project-scoped registration and reports scope: project", async () => {
     const home = await createTestTempDirectory("rea-pi-project-home-");
@@ -410,12 +417,9 @@ describe("Pi project-scoped discovery and overrides", () => {
 
     const statuses = await readStatusesWithEmptyEnvironment(home);
     const piStatus = statuses.find(({ client }) => client === "pi");
-    expect(piStatus).toMatchObject({
-      client: "pi",
-      state: "aligned",
-      scope: "project",
-      config_path: projectConfigPath,
-    });
+    expect(piStatus).toMatchObject(
+      expectedPiProjectStatus("aligned", projectConfigPath),
+    );
   });
 
   it("evaluates a project full replacement even when the shadowed user row has invalid REA environment", async () => {
@@ -448,12 +452,9 @@ describe("Pi project-scoped discovery and overrides", () => {
 
     const statuses = await readStatusesWithEmptyEnvironment(home);
     const piStatus = statuses.find(({ client: c }) => c === "pi");
-    expect(piStatus).toMatchObject({
-      client: "pi",
-      state: "aligned",
-      scope: "project",
-      config_path: projectConfigPath,
-    });
+    expect(piStatus).toMatchObject(
+      expectedPiProjectStatus("aligned", projectConfigPath),
+    );
   });
 });
 
@@ -509,12 +510,9 @@ describe("Pi project-scoped partial overrides", () => {
 
     const statuses = await readStatusesWithEmptyEnvironment(home);
     const piStatus = statuses.find(({ client }) => client === "pi");
-    expect(piStatus).toMatchObject({
-      client: "pi",
-      state: "stale",
-      scope: "project",
-      config_path: projectConfigPath,
-    });
+    expect(piStatus).toMatchObject(
+      expectedPiProjectStatus("stale", projectConfigPath),
+    );
     expect(piStatus?.remediation).toContain(
       "REA setup writes only user-level client configuration and does not modify project-scoped configuration",
     );
@@ -557,12 +555,9 @@ describe("Pi project-scoped partial overrides", () => {
 
     const statuses = await readStatusesWithEmptyEnvironment(home);
     const piStatus = statuses.find(({ client }) => client === "pi");
-    expect(piStatus).toMatchObject({
-      client: "pi",
-      state: "invalid",
-      scope: "project",
-      config_path: projectConfigPath,
-    });
+    expect(piStatus).toMatchObject(
+      expectedPiProjectStatus("invalid", projectConfigPath),
+    );
   });
 });
 
@@ -768,12 +763,9 @@ describe("Pi standalone partial override validation", () => {
 
     const statuses = await readStatusesWithEmptyEnvironment(home);
     const piStatus = statuses.find(({ client }) => client === "pi");
-    expect(piStatus).toMatchObject({
-      client: "pi",
-      state: "invalid",
-      scope: "project",
-      config_path: projectConfigPath,
-    });
+    expect(piStatus).toMatchObject(
+      expectedPiProjectStatus("invalid", projectConfigPath),
+    );
     expect(piStatus?.remediation).toContain(
       "REA setup writes only user-level configuration and does not modify project-scoped configuration",
     );
@@ -903,12 +895,9 @@ describe("Pi project-scoped package launcher repair", () => {
 
       const statuses = await readStatusesWithEmptyEnvironment(home);
       const piStatus = statuses.find(({ client }) => client === "pi");
-      expect(piStatus).toMatchObject({
-        client: "pi",
-        state: "stale",
-        scope: "project",
-        config_path: projectConfigPath,
-      });
+      expect(piStatus).toMatchObject(
+        expectedPiProjectStatus("stale", projectConfigPath),
+      );
       expect(piStatus?.remediation).toContain(
         `Replace the launcher in ${projectConfigPath} with the installed JavaScript runtime and REA entry script`,
       );
@@ -1012,12 +1001,9 @@ describe("Pi project trust enforcement", () => {
     await trustPiProject(home, projectDir);
     const trustedStatuses = await readStatusesWithEmptyEnvironment(home);
     const trustedPiStatus = trustedStatuses.find(({ client: c }) => c === "pi");
-    expect(trustedPiStatus).toMatchObject({
-      client: "pi",
-      state: "stale",
-      scope: "project",
-      config_path: resolve(projectConfigDir, "mcp.json"),
-    });
+    expect(trustedPiStatus).toMatchObject(
+      expectedPiProjectStatus("stale", resolve(projectConfigDir, "mcp.json")),
+    );
   });
 });
 
@@ -1041,12 +1027,9 @@ describe("Pi project trust error handling", () => {
 
     const statuses = await readStatusesWithEmptyEnvironment(home);
     const piStatus = statuses.find(({ client: c }) => c === "pi");
-    expect(piStatus).toMatchObject({
-      client: "pi",
-      state: "invalid",
-      scope: "project",
-      config_path: trustPath,
-    });
+    expect(piStatus).toMatchObject(
+      expectedPiProjectStatus("invalid", trustPath),
+    );
     expect(piStatus?.remediation).toContain("malformed");
   });
 
@@ -1079,12 +1062,9 @@ describe("Pi project trust error handling", () => {
 
     const statuses = await readStatusesWithEmptyEnvironment(home);
     const piStatus = statuses.find(({ client: c }) => c === "pi");
-    expect(piStatus).toMatchObject({
-      client: "pi",
-      state: "invalid",
-      scope: "project",
-      config_path: settingsPath,
-    });
+    expect(piStatus).toMatchObject(
+      expectedPiProjectStatus("invalid", settingsPath),
+    );
     expect(piStatus?.remediation).toContain("malformed");
   });
 });

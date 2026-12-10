@@ -2,6 +2,10 @@ import { expect, it } from "vitest";
 import { ParseFailureError } from "../parseFailure.js";
 import { peExportImage } from "../../../tests/fixtures/binaryDiagnostics/nativeExports.js";
 import {
+  x86Return16,
+  x86Return32,
+} from "../../../tests/fixtures/uniffiLibrary.js";
+import {
   decodeUniffiLibrary,
   readUniffiLibrary,
   type UniffiByteRead,
@@ -23,17 +27,6 @@ const library = (
   return { exports, read };
 };
 
-/** `mov eax, imm32; ret` and `mov ax, imm16; ret`. */
-const x86Return32 = (value: number) => {
-  const bytes = Buffer.of(0xb8, 0, 0, 0, 0, 0xc3);
-  bytes.writeUInt32LE(value, 1);
-  return bytes;
-};
-const x86Return16 = (value: number) => {
-  const bytes = Buffer.of(0x66, 0xb8, 0, 0, 0xc3);
-  bytes.writeUInt16LE(value, 2);
-  return bytes;
-};
 /** `movz w0, #imm16; ret`. */
 const arm64Return = (value: number) => {
   const bytes = Buffer.alloc(8);

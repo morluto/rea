@@ -1,5 +1,7 @@
 import { posix } from "node:path";
 
+import { addToMapSet } from "../addToMapSet.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import {
   compareUnicodeCodePoints,
   compositeKey,
@@ -108,17 +110,16 @@ export const buildSourceToBundleCandidateIndex = (
   for (const projection of projectCurrentOccurrences(nodes)) {
     const key = projectionKey(projection);
     indexedNodes.set(key, projection);
-    for (const digest of projection.digests)
-      addIndexValue(byDigest, digest, key);
+    for (const digest of projection.digests) addToMapSet(byDigest, digest, key);
     for (const path of projection.paths) {
       for (const suffix of path.allowSuffix
         ? pathSuffixes(path.value)
         : [path.value]) {
-        addIndexValue(byPathSuffix, suffix, key);
+        addToMapSet(byPathSuffix, suffix, key);
         const canonical = suffix.normalize("NFC");
-        if (canonical !== suffix) addIndexValue(byPathSuffix, canonical, key);
+        if (canonical !== suffix) addToMapSet(byPathSuffix, canonical, key);
       }
-      addIndexValue(byBasename, posix.basename(path.value), key);
+      addToMapSet(byBasename, posix.basename(path.value), key);
     }
   }
   return {
@@ -210,18 +211,17 @@ export const sourceToBundleCandidateIdentity = (
     ? candidate.current_node_id
     : fileOccurrenceKey(candidate.current_file_occurrence);
 
+interface OccurrenceGroup {
+  readonly occurrence: JavaScriptFileOccurrence;
+  readonly observations: ApplicationNode["observations"][number][];
+}
+
 const projectCurrentOccurrences = (
   nodes: readonly ApplicationNode[],
 ): CurrentProjection[] => {
   const groups = new Map<string, CurrentProjection>();
   for (const node of nodes) {
-    const occurrences = new Map<
-      string,
-      {
-        occurrence: JavaScriptFileOccurrence;
-        observations: ApplicationNode["observations"][number][];
-      }
-    >();
+    const occurrences = new Map<string, OccurrenceGroup>();
     for (const observation of node.observations) {
       const parsed = javaScriptFileOccurrenceSchema.safeParse(
         observation.properties.file_occurrence,
@@ -240,30 +240,19 @@ const projectCurrentOccurrences = (
       groups.set(node.node_id, projectCurrentNode(node));
       continue;
     }
-    for (const [key, { occurrence, observations }] of occurrences) {
-      const projected = projectCurrentNode({ ...node, observations });
-      const previous = groups.get(key);
-      groups.set(key, {
-        ...projected,
-        occurrence,
-        node: previous?.node ?? node,
-        representations: [
-          ...new Set([...(previous?.representations ?? []), node.node_id]),
-        ].sort(compareUnicodeCodePoints),
-        digests: new Set([
-          occurrence.sha256,
-          ...projected.digests,
-          ...(previous?.digests ?? []),
-        ]),
-        paths: uniquePaths([...projected.paths, ...(previous?.paths ?? [])]),
-      });
-    }
+    for (const [key, group] of occurrences)
+      groups.set(key, projectCurrentNode(node, group, groups.get(key)));
   }
   return [...groups.values()];
 };
 
-const projectCurrentNode = (node: ApplicationNode): CurrentProjection => {
+const projectCurrentNode = (
+  node: ApplicationNode,
+  group?: OccurrenceGroup,
+  previous?: CurrentProjection,
+): CurrentProjection => {
   const digests = new Set<string>();
+  if (group !== undefined) digests.add(group.occurrence.sha256);
   const paths: CurrentPath[] = [];
   if (node.identity.strategy === "content-digest")
     digests.add(node.identity.sha256);
@@ -273,7 +262,7 @@ const projectCurrentNode = (node: ApplicationNode): CurrentProjection => {
   }
   if (node.identity.strategy === "canonical-path")
     addPath(paths, "canonical-path", node.identity.path, "artifact");
-  for (const observation of node.observations) {
+  for (const observation of group?.observations ?? node.observations) {
     if (node.identity.strategy === "source-map-original") {
       const resolution = observation.source_map_reference?.resolution;
       if (resolution !== undefined && resolution.kind !== "unresolved")
@@ -309,11 +298,19 @@ const projectCurrentNode = (node: ApplicationNode): CurrentProjection => {
       }
     }
   }
+  if (previous !== undefined)
+    for (const digest of previous.digests) digests.add(digest);
   return {
-    node,
-    representations: [node.node_id],
+    node: previous?.node ?? node,
+    representations:
+      previous === undefined
+        ? [node.node_id]
+        : uniqueSorted([...previous.representations, node.node_id]),
     digests,
-    paths: uniquePaths(paths),
+    paths: uniquePaths(
+      previous === undefined ? paths : [...paths, ...previous.paths],
+    ),
+    ...(group === undefined ? {} : { occurrence: group.occurrence }),
   };
 };
 
@@ -322,54 +319,62 @@ const candidateSignals = (
   current: CurrentProjection,
 ): SourceToBundleSignal[] => {
   const signals: SourceToBundleSignal[] = [];
+  const addPathSignal = (
+    kind: SourceToBundleSignal["kind"],
+    sourceValue: string,
+    matches: (path: CurrentPath) => boolean,
+  ): void => {
+    const values: string[] = [];
+    for (const path of current.paths)
+      if (matches(path)) values.push(path.value);
+    if (values.length > 0) signals.push(signal(kind, sourceValue, values));
+  };
+
   if (source.sha256 !== null && current.digests.has(source.sha256))
     signals.push(signal("exact-source-digest", source.sha256, [source.sha256]));
-  const sourceMapPaths = matchingPaths(
+  addPathSignal(
+    "source-map-original-path",
     source.path,
-    current.paths.filter(({ kind }) => kind === "source-map-original"),
+    ({ kind, value, allowSuffix }) =>
+      kind === "source-map-original" &&
+      matchesPath(value, source.path, allowSuffix),
   );
-  if (sourceMapPaths.length > 0)
-    signals.push(
-      signal("source-map-original-path", source.path, sourceMapPaths),
-    );
-  const unicodeEquivalentPaths = matchingUnicodePaths(
+  const canonicalSource = source.path.normalize("NFC");
+  addPathSignal(
+    "unicode-equivalent-path",
     source.path,
-    current.paths,
+    ({ value, allowSuffix }) =>
+      !matchesPath(value, source.path, allowSuffix) &&
+      matchesPath(value.normalize("NFC"), canonicalSource, allowSuffix),
   );
-  if (unicodeEquivalentPaths.length > 0)
-    signals.push(
-      signal("unicode-equivalent-path", source.path, unicodeEquivalentPaths),
-    );
-  const otherPaths = current.paths.filter(
-    ({ kind }) => kind !== "source-map-original",
+  addPathSignal(
+    "current-path-exact",
+    source.path,
+    ({ kind, value }) =>
+      kind !== "source-map-original" && value === source.path,
   );
-  const exactPaths = otherPaths
-    .filter(({ value }) => value === source.path)
-    .map(({ value }) => value);
-  if (exactPaths.length > 0)
-    signals.push(signal("current-path-exact", source.path, exactPaths));
-  const suffixPaths = otherPaths
-    .filter(
-      ({ value, allowSuffix }) =>
-        allowSuffix &&
-        value !== source.path &&
-        value.endsWith(`/${source.path}`),
-    )
-    .map(({ value }) => value);
-  if (suffixPaths.length > 0)
-    signals.push(signal("current-path-suffix", source.path, suffixPaths));
+  addPathSignal(
+    "current-path-suffix",
+    source.path,
+    ({ kind, value, allowSuffix }) =>
+      kind !== "source-map-original" &&
+      allowSuffix &&
+      value !== source.path &&
+      value.endsWith(`/${source.path}`),
+  );
   const basename = posix.basename(source.path);
-  const basenamePaths = current.paths
-    .filter(({ value }) => posix.basename(value) === basename)
-    .map(({ value }) => value);
-  if (basenamePaths.length > 0)
-    signals.push(signal("basename-match", basename, basenamePaths));
+  addPathSignal(
+    "basename-match",
+    basename,
+    ({ value }) => posix.basename(value) === basename,
+  );
   const extension = posix.extname(source.path).toLowerCase();
-  const extensionPaths = current.paths
-    .filter(({ value }) => posix.extname(value).toLowerCase() === extension)
-    .map(({ value }) => value);
-  if (extension !== "" && extensionPaths.length > 0)
-    signals.push(signal("language-extension", extension, extensionPaths));
+  if (extension !== "")
+    addPathSignal(
+      "language-extension",
+      extension,
+      ({ value }) => posix.extname(value).toLowerCase() === extension,
+    );
   return signals;
 };
 
@@ -381,7 +386,7 @@ const signal = (
   kind,
   weight: signalWeight(kind),
   source_value: sourceValue,
-  current_values: [...new Set(currentValues)].sort(compareUnicodeCodePoints),
+  current_values: uniqueSorted(currentValues),
 });
 
 const candidateConfidence = (
@@ -394,38 +399,11 @@ const candidateConfidence = (
   return kinds.has("current-path-suffix") ? "medium" : "low";
 };
 
-const matchingPaths = (
-  sourcePath: string,
-  currentPaths: readonly CurrentPath[],
-): string[] =>
-  currentPaths
-    .filter(
-      ({ value, allowSuffix }) =>
-        value === sourcePath ||
-        (allowSuffix && value.endsWith(`/${sourcePath}`)),
-    )
-    .map(({ value }) => value);
-
-const matchingUnicodePaths = (
-  sourcePath: string,
-  currentPaths: readonly CurrentPath[],
-): string[] => {
-  const canonicalSource = sourcePath.normalize("NFC");
-  return currentPaths
-    .filter(({ value, allowSuffix }) => {
-      if (
-        value === sourcePath ||
-        (allowSuffix && value.endsWith(`/${sourcePath}`))
-      )
-        return false;
-      const canonicalValue = value.normalize("NFC");
-      return (
-        canonicalValue === canonicalSource ||
-        (allowSuffix && canonicalValue.endsWith(`/${canonicalSource}`))
-      );
-    })
-    .map(({ value }) => value);
-};
+const matchesPath = (
+  value: string,
+  source: string,
+  allowSuffix: boolean,
+): boolean => value === source || (allowSuffix && value.endsWith(`/${source}`));
 
 const addPath = (
   paths: CurrentPath[],
@@ -482,14 +460,4 @@ const uniquePaths = (paths: readonly CurrentPath[]): CurrentPath[] =>
 const pathSuffixes = (path: string): string[] => {
   const parts = path.split("/");
   return parts.map((_, index) => parts.slice(index).join("/"));
-};
-
-const addIndexValue = (
-  index: Map<string, Set<string>>,
-  key: string,
-  nodeId: string,
-): void => {
-  const values = index.get(key) ?? new Set<string>();
-  values.add(nodeId);
-  index.set(key, values);
 };

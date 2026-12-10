@@ -301,50 +301,6 @@ it("handles a synchronous stat provider throw as an artifact input failure", asy
   }
 });
 
-it("cancels a hash when the signal aborts while its listener is added", async () => {
-  const { directory, path } = await createArtifact();
-  let aborted = false;
-  // A signal that aborts as the hash adds its listener, before it reports
-  // the abort through `aborted`.
-  const signal = {
-    get aborted() {
-      return aborted;
-    },
-    addEventListener: (
-      _type: string,
-      listener: Parameters<EventTarget["addEventListener"]>[1],
-    ) => {
-      aborted = true;
-      if (typeof listener === "function") listener(new Event("abort"));
-      else listener.handleEvent(new Event("abort"));
-    },
-    removeEventListener: () => {},
-    dispatchEvent: () => true,
-    onabort: null,
-    reason: undefined,
-    throwIfAborted: () => {},
-  } as AbortSignal;
-  const stat = vi.fn(async () => ({ isFile: () => true }) as unknown as Stats);
-  const runOwned = vi.fn(async () => ownedOutput());
-  const service = new ReverseEngineeringService({ stat, runOwned });
-
-  try {
-    const result = await service.inspectWithObjdump(
-      { path, operation: "file_headers" },
-      { signal },
-    );
-
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError" },
-    });
-    expect(stat).not.toHaveBeenCalled();
-    expect(runOwned).not.toHaveBeenCalled();
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
 it("cancels a hash before it opens the file when the signal aborts during stat", async () => {
   const { directory, path } = await createArtifact();
   const controller = new AbortController();

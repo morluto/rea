@@ -1,17 +1,13 @@
 import { parse } from "@babel/parser";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { createExpressionUnwrapper } from "../bindings.mjs";
+import { scriptSourceKey } from "./import-source.mjs";
 
-const withoutExtension = (path) => path.replace(/\.(?:[cm]?[jt]s)$/u, "");
-const arrayExpression = (raw) => {
-  let node = raw;
-  while (
-    node &&
-    ["TSAsExpression", "TSSatisfiesExpression"].includes(node.type)
-  )
-    node = node.expression;
-  return node;
-};
+const arrayExpression = createExpressionUnwrapper(
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+);
 
 /** The object of `Object.values(object).flat()`, a static grouping of arrays. */
 const flattenedObjectValues = (node) => {
@@ -95,7 +91,7 @@ export const collectToolCatalogSources = (
       flattenedObjectValues(array) === undefined
     )
       throw new Error(`Expected exported tool catalog array: ${path}#${name}`);
-    const source = withoutExtension(path);
+    const source = scriptSourceKey(path);
     const names = catalogs.get(source) ?? new Set();
     names.add(name);
     catalogs.set(source, names);
@@ -145,7 +141,7 @@ export const collectToolCatalogSources = (
         if (!binding.source.startsWith("."))
           throw new Error(`Expected local catalog module: ${path}#${name}`);
         visit(
-          `${withoutExtension(resolve(dirname(path), binding.source))}.ts`,
+          `${scriptSourceKey(resolve(dirname(path), binding.source))}.ts`,
           binding.name,
         );
         return;

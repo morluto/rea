@@ -471,7 +471,14 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       this.#inspectionResources,
       options?.signal,
       this.config.ghidraLanguageOverride,
-      this.config.ghidraDisabledAnalyzers,
+      {
+        ...(this.config.ghidraDisabledAnalyzers === undefined
+          ? {}
+          : { disabledAnalyzers: this.config.ghidraDisabledAnalyzers }),
+        ...(this.config.ghidraAnalyzerOptions === undefined
+          ? {}
+          : { analyzerOptions: this.config.ghidraAnalyzerOptions }),
+      },
     );
     if (!resolved.ok || resolved.value.profile === null) return resolved;
     const override = this.config.ghidraLanguageOverride;

@@ -245,12 +245,10 @@ export const summarizeCapture = async (
   if (output.kind === "failure")
     return err(reportedFailure(STOP, output, "The capture failed: "));
   const recorded = desktopApplicationCaptureSchema.parse(output.result);
-  const checkpoints = new Set(
-    recorded.state.checkpoints.map((checkpoint) => checkpoint.name),
-  );
+  const checkpointNames = recorded.state.checkpoints.map(({ name }) => name);
   const { package: installed } = recorded.application;
   return ok({
-    checkpoints,
+    checkpoints: new Set(checkpointNames),
     packageFile: installsFromPackageFile(installed, recorded.host.architecture),
     stopped: {
       end_reason: recorded.session.end_reason,
@@ -270,7 +268,7 @@ export const summarizeCapture = async (
       ...(await draftTasks(
         computer,
         capture.folder,
-        recorded.state.checkpoints.map((checkpoint) => checkpoint.name),
+        checkpointNames,
         hasDeclaredSecret,
         signal,
       )),

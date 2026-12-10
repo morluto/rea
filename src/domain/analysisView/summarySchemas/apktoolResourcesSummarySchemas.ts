@@ -6,7 +6,7 @@ import {
   apktoolStringsViewRequestSchema,
 } from "../../apktool/apktoolResourcesQuery.js";
 import {
-  summaryViewResultBase,
+  producerSummarySchema,
   viewResultBaseFields,
 } from "../analysisViewBase.js";
 import {
@@ -16,14 +16,12 @@ import {
   apktoolStringTableSummarySchema,
 } from "../apktoolResourcesView.js";
 
-const parent_operation = z.literal("decode_android_resources");
-
 /** Counts and table facts of one retained decode_android_resources result. */
-export const apktoolResourcesSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation,
-  summary: apktoolResourcesSummarySchema,
-});
+export const apktoolResourcesSummaryViewResultSchema = producerSummarySchema(
+  "decode_android_resources",
+  apktoolResourcesSummarySchema,
+);
+const { parent_operation } = apktoolResourcesSummaryViewResultSchema.shape;
 
 /** One page of decoded strings, with the selected tables' own completeness. */
 export const apktoolStringsViewResultSchema = z.strictObject({

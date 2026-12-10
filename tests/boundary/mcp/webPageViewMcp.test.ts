@@ -5,29 +5,12 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
+import { consoleEvents } from "../../fixtures/fakeCdpBrowserEvents.js";
 
 /** A page whose console emits `count` events, one error among them. */
 const consolePage = (count: number) =>
   startFakeCdpBrowser({
-    commandEvents(command, origin) {
-      if (command.method !== "Runtime.enable") return undefined;
-      const session =
-        command.sessionId === undefined ? {} : { sessionId: command.sessionId };
-      return Array.from({ length: count }, (_, index) => ({
-        ...session,
-        method: "Runtime.consoleAPICalled",
-        params: {
-          type: index === count - 1 ? "error" : "log",
-          timestamp: index + 1,
-          args: [],
-          stackTrace: {
-            callFrames: [
-              { url: `${origin}/app.js`, lineNumber: 1, columnNumber: 1 },
-            ],
-          },
-        },
-      }));
-    },
+    commandEvents: consoleEvents(count, "error"),
   });
 
 const connect = async (count: number) => {

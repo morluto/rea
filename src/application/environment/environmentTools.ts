@@ -127,10 +127,7 @@ const describeText = (
   holder = "manifest Evidence",
   show: (shown: string) => string = (shown) => shown,
 ): string => {
-  if (
-    text.length <= DESCRIPTION_SAMPLE_BYTES &&
-    Buffer.byteLength(text, "utf8") <= DESCRIPTION_SAMPLE_BYTES
-  ) {
+  if (sampleFits(text)) {
     const shown = show(text);
     if (sampleFits(shown)) return shown;
   }

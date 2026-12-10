@@ -1,3 +1,4 @@
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { javaScriptSemanticQueryInputSchema } from "../../domain/javascript/javascriptSemanticQuerySchemas.js";
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
@@ -38,9 +39,7 @@ const fileProjection = (file = source(), nodes = 200, unknowns = 200) => {
     analyzeJavaScriptSemantics(file.text.value),
     { nodes, unknowns },
   );
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  return step.value;
+  return completeSteps(steps);
 };
 
 const projectionWithUnknownLimits = (
@@ -114,9 +113,7 @@ it("enforces per-file and total unknown capacities across transferred files", ()
       analyzeJavaScriptSemantics(text),
       capacity,
     );
-    let step = steps.next();
-    while (!step.done) step = steps.next();
-    projection.adoptFileProjection(step.value);
+    projection.adoptFileProjection(completeSteps(steps));
   }
   expect(projection.remainingFileCapacity().unknowns).toBe(0);
   const graph = projection.finish(digest, application);
@@ -288,9 +285,7 @@ it("applies the same unknown admission in direct and transferred construction", 
       analyzeJavaScriptSemantics(text),
       transferred.remainingFileCapacity(),
     );
-    let step = steps.next();
-    while (!step.done) step = steps.next();
-    transferred.adoptFileProjection(step.value);
+    transferred.adoptFileProjection(completeSteps(steps));
   }
   expect(direct.finish(digest, application)).toEqual(
     transferred.finish(digest, application),

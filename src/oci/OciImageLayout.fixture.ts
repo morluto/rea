@@ -27,6 +27,12 @@ export const putOciBlob = async (
   return `${algorithm}:${hex}`;
 };
 
+export const putOciIndex = async (root: string, body: string) => ({
+  mediaType: OCI_INDEX,
+  digest: await putOciBlob(root, body),
+  size: Buffer.byteLength(body),
+});
+
 const writeJson = (value: unknown): string => `${JSON.stringify(value)}\n`;
 
 export interface OciImageLayoutFixtureConfig {
@@ -237,13 +243,7 @@ export const writeNestedOciIndexFixture = async (
     size: inner.manifestSize,
   };
   for (let level = 0; level < depth; level += 1) {
-    const nested = serializeIndex([current]);
-    const digest = await putOciBlob(root, nested);
-    current = {
-      mediaType: OCI_INDEX,
-      digest,
-      size: Buffer.byteLength(nested),
-    };
+    current = await putOciIndex(root, serializeIndex([current]));
   }
   await writeFile(join(root, "index.json"), serializeIndex([current]));
 };

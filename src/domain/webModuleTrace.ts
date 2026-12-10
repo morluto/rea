@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { jsonObjectSchema } from "./jsonValue.js";
-import { digestSchema } from "./digests.js";
+import { artifactReportSourceSchema } from "./artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
 import {
   exportedWebScriptSchema,
@@ -36,11 +36,7 @@ export const webModuleTraceInputSchema = z.strictObject({
 export type WebModuleTraceInput = z.output<typeof webModuleTraceInputSchema>;
 
 /** Byte identity of one selected local artifact. */
-export const webModuleFileSchema = z.strictObject({
-  path: z.string().min(1),
-  sha256: digestSchema,
-  bytes: z.int().min(0),
-});
+export const webModuleFileSchema = artifactReportSourceSchema(z.int().min(0));
 export type WebModuleFile = z.output<typeof webModuleFileSchema>;
 
 const positionSchema = z.strictObject({
