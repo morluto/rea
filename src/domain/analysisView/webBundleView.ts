@@ -183,12 +183,11 @@ export const projectWebBundleView = (
       { collection },
     );
 
-  const finishPage = <Page>(collection: string, result: Page) =>
-    viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
-      ? tooLarge(collection)
-      : ok(result);
-
   if (selected.kind === "summary" || selected.collection === "summary") {
+    const finishSummary = <Page>(result: Page) =>
+      viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
+        ? tooLarge("summary")
+        : ok(result);
     const summary: z.output<typeof webBundleSummarySchema> = {
       target_url: report.capture.target_url,
       target_origin: report.capture.target_origin,
@@ -212,14 +211,14 @@ export const projectWebBundleView = (
 
     const coverage = completeWithinViewCoverage(1);
     if (selected.kind === "summary")
-      return finishPage("summary", {
+      return finishSummary({
         kind: "summary" as const,
         view: selected,
         ...shared,
         summary,
         coverage,
       });
-    return finishPage("summary", {
+    return finishSummary({
       kind: "web-bundle" as const,
       view: selected,
       ...shared,
@@ -277,8 +276,7 @@ export const projectWebBundleView = (
     );
     if (!selectedRows.ok) return tooLarge(view.collection);
 
-    return finishPage(
-      view.collection,
+    return ok(
       byteBoundedItemsPage(baseEnvelope, {
         ...selectedRows.value,
         rows: webBundleViewItemsSchema.parse(selectedRows.value.rows),
