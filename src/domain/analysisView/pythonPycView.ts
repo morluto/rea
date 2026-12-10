@@ -81,10 +81,8 @@ export const projectPythonPycView = (
     view,
     {
       matches: matchingViewFields([["name", view.names]]),
-      project: (row, source_index) => ({
-        ...(fields === undefined ? row : pickSourceOrderedFields(row, fields)),
-        source_index,
-      }),
+      project: (row, source_index) =>
+        Object.assign(pickSourceOrderedFields(row, fields), { source_index }),
       candidateIndices: filterSet(view.indices),
     },
     context,
