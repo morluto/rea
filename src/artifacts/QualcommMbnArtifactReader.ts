@@ -123,6 +123,7 @@ const headerMetadata = (
   signature_size: header.signatureSize,
   certificate_chain_pointer: header.certificateChainPointer,
   certificate_chain_size: header.certificateChainSize,
+  common_metadata_size: header.commonMetadataSize,
   metadata0_size: header.metadata0Size,
   qti_signature_size: header.qtiSignatureSize,
   metadata1_size: header.metadata1Size,
@@ -138,6 +139,8 @@ const headerMetadata = (
       ranges.qtiCertificateChain === null
         ? null
         : rangeOf(ranges.qtiCertificateChain),
+    common_metadata:
+      ranges.commonMetadata === null ? null : rangeOf(ranges.commonMetadata),
     metadata0: ranges.metadata0 === null ? null : rangeOf(ranges.metadata0),
     metadata1: ranges.metadata1 === null ? null : rangeOf(ranges.metadata1),
   },
