@@ -314,14 +314,11 @@ export const projectWebExecutionView = (
           view,
         }),
       );
-      return selected.ok
-        ? selectedReportView(
-            pageContext,
-            view,
-            {},
-            { rows: selected.value.rows, total },
-          )
-        : selected;
+      // A retained row that exceeds the inline budget still advances the cursor.
+      return selectedReportView(pageContext, view, {}, {
+        rows: selected.ok ? selected.value.rows : rows.slice(0, 1),
+        total,
+      });
     }
     case "requests": {
       const methods = filterSet(view.methods);
