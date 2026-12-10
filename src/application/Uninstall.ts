@@ -627,6 +627,22 @@ export const systemUninstallHost = (
   const clientWriteBlocker = (client: SetupClient): string | undefined =>
     registrationWriteBlocker(client, "uninstall") ??
     redirectedWriteBlocker(redirection, [client.configPath], "uninstall");
+  const selectSkillDestinations = () => {
+    const { destinations, issues } = skillDestinationSelection(
+      home,
+      undefined,
+      environment,
+      platform,
+    );
+    if (issues.length === 0) return ok(destinations);
+    return err(
+      item(
+        "skill",
+        "failed",
+        issues.map(({ path, detail }) => `${detail} (${path})`).join(" "),
+      ),
+    );
+  };
   const skillWriteBlocker = (path: string): string | undefined =>
     redirectedWriteBlocker(redirection, [path], "uninstall");
   return {
@@ -925,21 +941,9 @@ export const systemUninstallHost = (
       }),
     inspectSkill: async () => {
       if (projectDirectory !== undefined) return undefined;
-      const selection = skillDestinationSelection(
-        home,
-        undefined,
-        environment,
-        platform,
-      );
-      if (selection.issues.length > 0)
-        return item(
-          "skill",
-          "failed",
-          selection.issues
-            .map(({ path, detail }) => `${detail} (${path})`)
-            .join(" "),
-        );
-      for (const destination of selection.destinations) {
+      const selection = selectSkillDestinations();
+      if (!selection.ok) return selection.error;
+      for (const destination of selection.value) {
         const inspected = await inspectManagedSkill(
           destination.path,
           destination.client,
@@ -952,22 +956,18 @@ export const systemUninstallHost = (
       }
       return undefined;
     },
-    removeSkill: () =>
-      projectDirectory !== undefined
-        ? Promise.resolve(
-            item(
-              "skill",
-              "skipped",
-              "Project uninstall does not select skills.",
-            ),
-          )
-        : removeManagedSkills(
-            home,
-            fileSystem,
-            environment,
-            platform,
-            skillWriteBlocker,
-          ),
+    removeSkill: async () => {
+      if (projectDirectory !== undefined)
+        return item(
+          "skill",
+          "skipped",
+          "Project uninstall does not select skills.",
+        );
+      const selection = selectSkillDestinations();
+      return selection.ok
+        ? removeManagedSkills(selection.value, fileSystem, skillWriteBlocker)
+        : selection.error;
+    },
     purgeData: () =>
       projectDirectory === undefined
         ? purgeSelectedData(home, environment, platform, fileSystem)
