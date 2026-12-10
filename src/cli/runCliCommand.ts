@@ -133,7 +133,8 @@ export const runCliCommand = async (
   output.begin(controls);
   const started = performance.now();
   const stdoutIsTerminal = output.isTerminal;
-  const human = stdoutIsTerminal && !controls.formatExplicit;
+  const structuredOutput = structuredOutputRequested(controls);
+  const human = stdoutIsTerminal && !structuredOutput;
   const update = human
     ? availableUpdate(cli.name, PRODUCT_IDENTITY.packageVersion, environment)
     : undefined;
@@ -179,7 +180,7 @@ export const runCliCommand = async (
             () =>
               entry.definition.run({
                 ...parsed.value,
-                structuredOutput: structuredOutputRequested(controls),
+                structuredOutput,
                 stdoutIsTerminal,
               }),
           );

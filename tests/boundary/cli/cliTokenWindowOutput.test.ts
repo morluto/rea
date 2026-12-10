@@ -191,6 +191,7 @@ describe("token windows and CLI presentation policy", () => {
     { terminal: true, flags: ["--format", "toon"], visible: true },
     { terminal: true, flags: ["--full-output"], visible: true },
     { terminal: true, flags: ["--token-count"], visible: true },
+    { terminal: true, flags: ["--filter-output", "value"], visible: true },
   ])(
     "follows the selected destination for agent-only presentation ($terminal, $flags)",
     async ({ terminal, flags, visible }) => {
@@ -199,9 +200,13 @@ describe("token windows and CLI presentation policy", () => {
       const { output } = captured;
       if (output === undefined) throw new Error("Missing output owner");
       const cli = createCommandCli(output);
+      let requestsDocument: boolean | undefined;
       registerCliCommand(cli, "fixture", {
         outputPolicy: "agent-only",
-        run: () => ({ value: "😀é".repeat(100) }),
+        run: ({ structuredOutput }) => {
+          requestsDocument = structuredOutput;
+          return { value: "😀é".repeat(100) };
+        },
       });
       await cli.serve(argv, {
         stdout: (chunk) => {
@@ -210,6 +215,7 @@ describe("token windows and CLI presentation policy", () => {
         exit: () => {},
       });
       const text = captured.text();
+      expect(requestsDocument).toBe(flags.length > 0);
       if (visible) expect(text).not.toBe("");
       else expect(text).toBe("");
       expect(text).not.toContain("\uFFFD");
