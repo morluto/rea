@@ -413,6 +413,12 @@ it.skipIf(process.platform !== "win32").each(["powershell.exe", "pwsh.exe"])(
       } finally {
         if (!exited) terminal.kill();
       }
+      // PTY exit and caller input are proved above. End node-pty's lingering
+      // in-process worker; the outer verifier still owns the whole native job.
+      await new Promise((resolve, reject) => {
+        process.stdout.write("", (cause) => cause ? reject(cause) : resolve());
+      });
+      process.exit(0);
     `;
     const commands = await createVerifierCommands();
     try {
