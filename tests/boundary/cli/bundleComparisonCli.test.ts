@@ -1,4 +1,5 @@
 import { displayedEvidenceSubject } from "../../fixtures/evidenceSubject.js";
+import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,7 +38,7 @@ cliTest(
       {
         operation: "observe",
         parameters: {},
-        result: { observed: true },
+        result: { observed: true, text: "測".repeat(8191) + "😀\ud800" },
         confidence: "observed",
         authority: "shipped-artifact",
       },
@@ -68,9 +69,11 @@ cliTest(
         },
       ),
     ]);
+    const leftBytes = serializeEvidenceBundle(left);
+    const displayBytes = serializeEvidenceBundle(displayOnly);
     await Promise.all([
-      writeFile(leftPath, serializeEvidenceBundle(left)),
-      writeFile(displayPath, serializeEvidenceBundle(displayOnly)),
+      writeFile(leftPath, leftBytes),
+      writeFile(displayPath, displayBytes),
       writeFile(changedPath, serializeEvidenceBundle(different)),
     ]);
     const compare = async (path: string) =>
@@ -80,6 +83,10 @@ cliTest(
     const displayResult = bundleComparisonResultSchema.parse(display.json);
     expect(displayResult).toMatchObject({
       status: "unchanged",
+      left_bundle_sha256: createHash("sha256").update(leftBytes).digest("hex"),
+      right_bundle_sha256: createHash("sha256")
+        .update(displayBytes)
+        .digest("hex"),
       summary: { records_unchanged: 1, unresolved: 0 },
       changes: [],
     });
