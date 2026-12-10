@@ -105,16 +105,11 @@ const collectAllPages = (
       | "only_right"
       | "unresolved"
     )[];
-    readonly limit?: number;
-  } = {},
-  enforceByteBudget = true,
+  },
 ) => {
   const items: unknown[] = [];
   const offsets: Array<number | null> = [];
-  const pageSizes: number[] = [];
-  const pageBytes: number[] = [];
   let next: number | null = 0;
-  const limit = options.limit ?? 64;
   while (next !== null) {
     const projected = projectAnalysisView(
       parent,
@@ -128,7 +123,7 @@ const collectAllPages = (
           ? {}
           : { states: [...options.states] }),
         offset: next,
-        limit,
+        limit: 64,
       }),
     );
     if (!projected.ok) throw projected.error;
@@ -137,17 +132,14 @@ const collectAllPages = (
       throw new Error("Expected function-matches page");
     expect(result.view_digest).toMatch(/^[a-f0-9]{64}$/u);
     const bytes = Buffer.byteLength(JSON.stringify(result));
-    if (enforceByteBudget)
-      expect(bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+    expect(bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
     expect(result.items.length).toBeGreaterThan(0);
     items.push(...result.items);
-    pageSizes.push(result.items.length);
-    pageBytes.push(bytes);
     next = result.coverage.next_offset;
     offsets.push(next);
     expect(offsets.length).toBeLessThanOrEqual(64);
   }
-  return { items, offsets, pageSizes, pageBytes };
+  return { items, offsets };
 };
 
 it("splits matches and filtered functions pages under ANALYSIS_VIEW_PAGE_BYTES including view_digest", () => {
@@ -172,35 +164,6 @@ it("splits matches and filtered functions pages under ANALYSIS_VIEW_PAGE_BYTES i
   expect(fns.items.map((item) => (item as { name: string }).name)).toEqual(
     entries.map((entry) => entry.name),
   );
-});
-
-it("returns an oversized match or function row alone and continues across [1, 2, null]", () => {
-  const entries = [
-    { name: "head", reason: "r_head" },
-    {
-      name: `big_${"x".repeat(1_200_000)}`,
-      reason: `r_${"y".repeat(1_200_000)}`,
-    },
-    { name: "tail", reason: "r_tail" },
-  ];
-  const parent = makeParent(buildReport(entries));
-  const matches = collectAllPages(parent, "matches", {}, false);
-  expect(matches.offsets).toEqual([1, 2, null]);
-  expect(matches.items).toHaveLength(3);
-  expect(matches.pageSizes[1]).toBe(1);
-  expect(matches.pageBytes[1]).toBeGreaterThan(ANALYSIS_VIEW_PAGE_BYTES);
-  expect(matches.pageBytes[0]).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
-  expect(matches.pageBytes[2]).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
-
-  const fns = collectAllPages(parent, "functions", {}, false);
-  expect(fns.offsets).toEqual([1, 2, null]);
-  expect(fns.items.map((item) => (item as { name: string }).name)).toEqual(
-    entries.map((entry) => entry.name),
-  );
-  expect(fns.pageSizes[1]).toBe(1);
-  expect(fns.pageBytes[1]).toBeGreaterThan(ANALYSIS_VIEW_PAGE_BYTES);
-  expect(fns.pageBytes[0]).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
-  expect(fns.pageBytes[2]).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
 });
 
 it("keeps empty filters, past-end pages, and byte-sources behavior intact", () => {

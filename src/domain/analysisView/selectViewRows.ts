@@ -34,11 +34,15 @@ export const matchingViewFields = <Row extends object>(
       };
 };
 
-/** Keep explicit candidates within the collection, in original row order. */
+/** Arrays hold valid, unique indices in caller order. Sets are normalized to source order. */
+export type ViewRowIndices = ReadonlySet<number> | readonly number[];
+
 export const orderedViewRowIndices = (
   rowCount: number,
-  candidateIndices: ReadonlySet<number>,
-): number[] => {
+  candidateIndices: ViewRowIndices | undefined,
+): readonly number[] | undefined => {
+  if (candidateIndices === undefined || !("has" in candidateIndices))
+    return candidateIndices;
   const ordered: number[] = [];
   for (const index of candidateIndices) {
     if (Number.isInteger(index) && index >= 0 && index < rowCount)
@@ -53,12 +57,9 @@ export const selectViewRows = <Source, Row>(
   view: { readonly offset: number; readonly limit: number },
   matches: ((row: Source, index: number) => boolean) | undefined,
   project: (row: Source, index: number) => Row,
-  candidateIndices?: ReadonlySet<number> | readonly number[],
+  candidateIndices?: ViewRowIndices,
 ): { rows: Row[]; total: number } => {
-  const ordered =
-    candidateIndices !== undefined && "has" in candidateIndices
-      ? orderedViewRowIndices(rows.length, candidateIndices)
-      : candidateIndices;
+  const ordered = orderedViewRowIndices(rows.length, candidateIndices);
   const count = ordered?.length ?? rows.length;
   const selected: Row[] = [];
   if (matches === undefined) {

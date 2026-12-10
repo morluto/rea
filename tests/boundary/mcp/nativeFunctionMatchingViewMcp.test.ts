@@ -126,6 +126,7 @@ it.each(["ordinary", "oversized-singleton"] as const)(
             view: {
               kind: "function-matches",
               collection,
+              states: ["only_left"],
               offset: next,
               limit: entries.length,
             },

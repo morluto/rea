@@ -11,7 +11,11 @@ import {
   WIDEST_VIEW_PAGE_COVERAGE,
 } from "./analysisViewPageBudget.js";
 import { pageViewCoverage, selectedViewPage } from "./analysisViewCoverage.js";
-import { orderedViewRowIndices, selectViewRows } from "./selectViewRows.js";
+import {
+  orderedViewRowIndices,
+  selectViewRows,
+  type ViewRowIndices,
+} from "./selectViewRows.js";
 
 /** These row pages reserve only the page status and full-width counters. */
 export const PLACEHOLDER_COVERAGE = {
@@ -59,7 +63,7 @@ export const byteBoundedItemsPageOwner = (
 type ByteBoundedRowSelection<Source, Row> = {
   readonly matches: ((row: Source, index: number) => boolean) | undefined;
   readonly project: (row: Source, index: number) => Row;
-  readonly candidateIndices?: ReadonlySet<number> | undefined;
+  readonly candidateIndices?: ViewRowIndices | undefined;
 };
 
 /**
@@ -100,10 +104,7 @@ export const selectByteBoundedViewRows = <Source, Row>(
     selected.push(row);
     return true;
   };
-  const candidates =
-    candidateIndices === undefined
-      ? undefined
-      : orderedViewRowIndices(rows.length, candidateIndices);
+  const candidates = orderedViewRowIndices(rows.length, candidateIndices);
   const count = candidates?.length ?? rows.length;
   if (matches === undefined) {
     const start = Math.min(view.offset, count);

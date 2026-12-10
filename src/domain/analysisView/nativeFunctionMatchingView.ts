@@ -246,7 +246,6 @@ const selectMatchPage = <Base extends { readonly parent_evidence_id: string }>(
   const fields = new Set<string>(view.fields ?? defaults);
   const columns = (row: Readonly<Record<string, JsonValue>>) =>
     Object.fromEntries([...fields].map((field) => [field, row[field]!]));
-  const candidateIndices = indices === undefined ? undefined : new Set(indices);
   if (view.collection === "matches")
     return selectViewPageWithSingleRowFallback(
       entry.report.matches,
@@ -264,7 +263,7 @@ const selectMatchPage = <Base extends { readonly parent_evidence_id: string }>(
             right_count,
           };
         },
-        candidateIndices,
+        candidateIndices: indices,
       },
       base,
       "function matching matches",
@@ -293,7 +292,7 @@ const selectMatchPage = <Base extends { readonly parent_evidence_id: string }>(
           evidence_links: member.evidence_links,
         };
       },
-      candidateIndices,
+      candidateIndices: indices,
     },
     base,
     "function matching functions",
