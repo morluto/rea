@@ -30,15 +30,11 @@ import {
 import {
   analysisViewCoverageSchema,
   boundedViewLimitations,
-  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
-import { pickFields, selectViewRows, filterSet } from "./selectViewRows.js";
+import { pickFields, filterSet } from "./selectViewRows.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import {
-  itemsPageOwner,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 
 export const playwrightTraceViewContextSchema = playwrightTraceSchema
   .omit({
@@ -203,7 +199,8 @@ const selectIndexedRows = <
   report: PlaywrightTrace,
   rows: readonly Source[],
   filterPairs: readonly (readonly [Key, readonly string[] | undefined])[],
-  view: { readonly offset: number; readonly limit: number },
+  view: Exclude<View, { collection: "event-text" }>,
+  page: { readonly parent_evidence_id: string },
   project: (row: Source) => Row,
 ) => {
   const filters: [Key, ReadonlySet<string>][] = [];
@@ -212,22 +209,26 @@ const selectIndexedRows = <
     if (filter !== undefined) filters.push([key, filter]);
   }
   const first = filters[0];
-  if (first === undefined)
-    return selectViewRows(rows, view, undefined, project);
-  const [key, filter] = first;
+  const candidates =
+    first === undefined ? undefined : candidateIndices(report, rows, ...first);
   const matches = (row: Source) =>
     filters.every(([field, allowed]) => {
       const value = row[field];
       return value !== null && allowed.has(value);
     });
-  const candidates = candidateIndices(report, rows, key, filter);
   // Exact index hits already supply the total unless another filter applies.
-  return selectViewRows(
+  const needsFilter =
+    first !== undefined && (candidates === undefined || filters.length > 1);
+  return selectViewPageWithSingleRowFallback(
     rows,
     view,
-    candidates === undefined || filters.length > 1 ? matches : undefined,
-    project,
-    candidates,
+    {
+      matches: needsFilter ? matches : undefined,
+      project,
+      candidateIndices: candidates,
+    },
+    page,
+    `Playwright trace ${view.collection}`,
   );
 };
 
@@ -251,6 +252,7 @@ const createRowProjector = <Collection extends keyof typeof requiredFields>(
 const selectRows = (
   report: PlaywrightTrace,
   view: Exclude<View, { collection: "event-text" }>,
+  page: { readonly parent_evidence_id: string },
 ) => {
   if (view.collection === "events")
     return selectIndexedRows(
@@ -263,6 +265,7 @@ const selectRows = (
         ["kind", view.kinds],
       ],
       view,
+      page,
       createEventProjector(view),
     );
   if (view.collection === "members") {
@@ -274,6 +277,7 @@ const selectRows = (
         ["path", view.paths],
       ],
       view,
+      page,
       createRowProjector(view.collection, view.fields),
     );
   }
@@ -283,6 +287,7 @@ const selectRows = (
       report.streams,
       [["stream_id", view.stream_ids]],
       view,
+      page,
       createRowProjector(view.collection, view.fields),
     );
   }
@@ -291,6 +296,7 @@ const selectRows = (
     report.diagnostics,
     [["code", view.codes]],
     view,
+    page,
     createRowProjector(view.collection, view.fields),
   );
 };
@@ -383,25 +389,11 @@ export const projectPlaywrightTraceView = (
         })
       : text;
   }
-  const selected = selectRows(parsed.value, view);
   const page = {
     ...shared,
     ...context,
     kind: "playwright-trace" as const,
     view,
   };
-  type Row = (typeof selected.rows)[number];
-  const fitted = selectByteBoundedViewRows<Row, Row>(
-    selected.rows,
-    { offset: 0, limit: selected.rows.length },
-    { matches: undefined, project: (row) => row },
-    itemsPageOwner(
-      parent.evidenceId,
-      `Playwright trace ${view.collection}`,
-      page,
-    ),
-  );
-  if (!fitted.ok) return fitted;
-  selected.rows.length = fitted.value.rows.length;
-  return ok({ ...page, ...selectedViewPage(view.offset, selected) });
+  return ok({ ...page, ...selectRows(parsed.value, view, page) });
 };

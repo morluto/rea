@@ -59,14 +59,18 @@ export const byteBoundedItemsPageOwner = (
 type ByteBoundedRowSelection<Source, Row> = {
   readonly matches: ((row: Source, index: number) => boolean) | undefined;
   readonly project: (row: Source, index: number) => Row;
-  readonly candidateIndices?: ReadonlySet<number> | undefined;
+  readonly candidateIndices?:
+    | ReadonlySet<number>
+    | readonly number[]
+    | undefined;
 };
 
 /**
  * Select rows from `offset` up to `limit` that fit the analysis-view page
  * bytes beside `owner.envelope`. A row that does not fit ends the page with
  * byte_limited, so the next offset continues after the last returned row; a
- * first row that cannot fit alone is refused, naming the parent. Without
+ * first row that cannot fit alone is refused, naming the parent. An array of
+ * candidate indices must contain valid, unique indices in source order. Without
  * `matches`, only the page's rows are visited, and `project` runs only on
  * rows the page returns.
  */
@@ -101,9 +105,9 @@ export const selectByteBoundedViewRows = <Source, Row>(
     return true;
   };
   const candidates =
-    candidateIndices === undefined
-      ? undefined
-      : orderedViewRowIndices(rows.length, candidateIndices);
+    candidateIndices !== undefined && "has" in candidateIndices
+      ? orderedViewRowIndices(rows.length, candidateIndices)
+      : candidateIndices;
   const count = candidates?.length ?? rows.length;
   if (matches === undefined) {
     const start = Math.min(view.offset, count);
