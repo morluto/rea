@@ -16,6 +16,7 @@ import {
   buildCorebootCbfsRom,
   buildSyntheticSelfPayload,
 } from "../domain/firmware/corebootCbfs.fixture.js";
+import { buildIso9660Image } from "../domain/iso9660/iso9660.fixture.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
@@ -443,6 +444,25 @@ describe("CorebootCbfsArtifactReader", () => {
     expect(legacySnap.coverage.status).toBe("complete");
     expect(
       legacySnap.occurrences.some((o) => o.logical_path === "cbfs/config"),
+    ).toBe(true);
+
+    // An ISO 9660 image whose trailing file is a sector-aligned legacy Coreboot
+    // ROM must keep its ISO 9660 classification in both resolver and inventory.
+    const isoWithTrailingRom = buildIso9660Image({
+      files: [{ path: "firmware/legacy.rom", bytes: legacyRom }],
+    }).bytes;
+    const isoPath = await writeRom("with_coreboot.iso", isoWithTrailingRom);
+    const resolvedIso = await parseBinaryTarget(isoPath);
+    expect(resolvedIso.ok).toBe(true);
+    if (resolvedIso.ok) {
+      expect(resolvedIso.value.format).toBe("iso9660");
+    }
+    const isoSnap = await scanCanonicalArtifactInventory(isoPath);
+    expect(isoSnap.manifest.root_format).toBe("iso9660");
+    expect(
+      isoSnap.occurrences.some(
+        (o) => o.logical_path.toLowerCase() === "firmware/legacy.rom",
+      ),
     ).toBe(true);
 
     // 6. Short SELF tables without ENTR or with an unknown segment tag mark
