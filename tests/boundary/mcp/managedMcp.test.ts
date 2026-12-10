@@ -1,3 +1,4 @@
+import { createManagedStaticTestSession } from "../../fixtures/managedStaticSession.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -6,19 +7,15 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Client } from "@modelcontextprotocol/client";
-import type { CallToolResult } from "@modelcontextprotocol/server";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
-import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import type { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { MANAGED_NATIVE_VERIFICATION_EXAMPLE } from "../../../src/contracts/managed/managedWorkflowExamples.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { ManagedStaticProvider } from "../../../src/dotnet/ManagedStaticProvider.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
@@ -43,12 +40,10 @@ const assertFieldMemberRefToken = async (
   client: Client,
   path: string,
 ): Promise<void> => {
-  const fieldToken = structured(
-    await client.callTool({
-      name: "inspect_managed_members",
-      arguments: { path },
-    }),
-  );
+  const fieldToken = await callStructured(client, {
+    name: "inspect_managed_members",
+    arguments: { path },
+  });
   const inspection = managedMemberInspectionSchema.parse(
     fieldToken.normalized_result,
   );
@@ -81,9 +76,7 @@ it("runs every managed static inspection independently of an active native targe
     }),
   );
   await writeFile(fieldTokenPath, fieldTokenFixture());
-  const session = composeBinarySession(new AnalysisProviderRegistry([]), [
-    new ManagedStaticProvider(),
-  ]);
+  const session = createManagedStaticTestSession();
   const { client } = await createApplicationMcpHarness({
     session,
     clientIdentity: { name: "managed-independent-mcp", version: "1.0.0" },
@@ -102,12 +95,10 @@ it("runs every managed static inspection independently of an active native targe
   expect(managedMembersTool?.inputSchema).toMatchObject({
     additionalProperties: false,
   });
-  const artifact = structured(
-    await client.callTool({
-      name: "inspect_managed_artifact",
-      arguments: { path },
-    }),
-  );
+  const artifact = await callStructured(client, {
+    name: "inspect_managed_artifact",
+    arguments: { path },
+  });
   expect(artifact).toMatchObject({
     operation: "inspect_managed_artifact",
     provider: { id: "rea-dotnet-static" },
@@ -152,44 +143,36 @@ it("runs every managed static inspection independently of an active native targe
         "Pass path with an absolute managed PE/CLI path, or open one with open_binary.",
     },
   });
-  const members = structured(
-    await client.callTool({
-      name: "inspect_managed_members",
-      arguments: { path },
-    }),
-  );
+  const members = await callStructured(client, {
+    name: "inspect_managed_members",
+    arguments: { path },
+  });
   expect(members).toMatchObject({
     operation: "inspect_managed_members",
     provider: { id: "rea-dotnet-static" },
     subject: { local_path: path, identity: { format: "pe" } },
   });
-  const otherArtifact = structured(
-    await client.callTool({
-      name: "inspect_managed_artifact",
-      arguments: { path: otherPath },
-    }),
-  );
+  const otherArtifact = await callStructured(client, {
+    name: "inspect_managed_artifact",
+    arguments: { path: otherPath },
+  });
   expect(otherArtifact).toMatchObject({
     subject: { local_path: otherPath, identity: { format: "pe" } },
   });
   await verifyManagedTypeSelection(client, path, otherPath);
-  const boundaries = structured(
-    await client.callTool({
-      name: "inspect_managed_native_boundaries",
-      arguments: { path },
-    }),
-  );
+  const boundaries = await callStructured(client, {
+    name: "inspect_managed_native_boundaries",
+    arguments: { path },
+  });
   expect(boundaries).toMatchObject({
     operation: "inspect_managed_native_boundaries",
     provider: { id: "rea-dotnet-static" },
     subject: { local_path: path, identity: { format: "pe" } },
   });
-  const partial = structured(
-    await client.callTool({
-      name: "inspect_managed_members",
-      arguments: { path: partialPath },
-    }),
-  );
+  const partial = await callStructured(client, {
+    name: "inspect_managed_members",
+    arguments: { path: partialPath },
+  });
   expect(partial).toMatchObject({
     subject: { local_path: partialPath, identity: { format: "pe" } },
     normalized_result: {
@@ -225,9 +208,7 @@ it("compares observed call-target names through the managed MCP contract", async
     writeFile(rightPath, fixture("WriteLine")),
     writeFile(samePath, fixture("Clear")),
   ]);
-  const session = composeBinarySession(new AnalysisProviderRegistry([]), [
-    new ManagedStaticProvider(),
-  ]);
+  const session = createManagedStaticTestSession();
   const { client } = await createApplicationMcpHarness({
     session,
     clientIdentity: { name: "managed-call-target-test", version: "1" },
@@ -235,12 +216,10 @@ it("compares observed call-target names through the managed MCP contract", async
   const outputAssertion = await createOutputAssertion(client);
   const inspect = async (path: string) =>
     inlineEvidence(
-      structured(
-        await client.callTool({
-          name: "inspect_managed_members",
-          arguments: { path },
-        }),
-      ),
+      await callStructured(client, {
+        name: "inspect_managed_members",
+        arguments: { path },
+      }),
     );
   const left = await inspect(leftPath);
   const right = await inspect(rightPath);
@@ -263,12 +242,10 @@ it("compares observed call-target names through the managed MCP contract", async
     });
   }
   const compare = async (rightEvidence: Record<string, unknown>) =>
-    structured(
-      await client.callTool({
-        name: "compare_managed_members",
-        arguments: { left, right: rightEvidence },
-      }),
-    );
+    await callStructured(client, {
+      name: "compare_managed_members",
+      arguments: { left, right: rightEvidence },
+    });
   const changed = inlineEvidence(await compare(right));
   outputAssertion.assert("compare_managed_members", changed);
   const changedReport = managedMemberComparisonResultSchema.parse(
@@ -293,9 +270,7 @@ it("opens a managed PE and executes the managed static provider through MCP", as
   const rightPath = join(directory, "fixture-renamed.exe");
   await writeFile(path, buildManagedPeFixture());
   await writeFile(rightPath, buildManagedPeFixture({ methodName: "Renamed" }));
-  const session = composeBinarySession(new AnalysisProviderRegistry([]), [
-    new ManagedStaticProvider(),
-  ]);
+  const session = createManagedStaticTestSession();
   const { client } = await createApplicationMcpHarness({
     session,
     clientIdentity: { name: "managed-mcp-test", version: "1.0.0" },
@@ -343,17 +318,15 @@ const verifyManagedCatalogAndNativeWorkflow = async (
     ...MANAGED_NATIVE_VERIFICATION_EXAMPLE.native_observations,
   ])
     expect(session.recordEvidence(evidence)).toMatchObject({ ok: true });
-  const verified = structured(
-    await client.callTool({
-      name: "verify_managed_native_boundaries",
-      arguments: {
-        managed_boundaries:
-          MANAGED_NATIVE_VERIFICATION_EXAMPLE.managed_boundaries,
-        native_observations:
-          MANAGED_NATIVE_VERIFICATION_EXAMPLE.native_observations,
-      },
-    }),
-  );
+  const verified = await callStructured(client, {
+    name: "verify_managed_native_boundaries",
+    arguments: {
+      managed_boundaries:
+        MANAGED_NATIVE_VERIFICATION_EXAMPLE.managed_boundaries,
+      native_observations:
+        MANAGED_NATIVE_VERIFICATION_EXAMPLE.native_observations,
+    },
+  });
   await outputAssertion.assert("verify_managed_native_boundaries", verified);
   expect(verified).toMatchObject({
     evidence_id: expect.stringMatching(/^ev_[a-f0-9]{64}$/u),
@@ -398,12 +371,10 @@ const inspectManagedStaticWorkflow = async (
   path: string,
   outputAssertion: ManagedOutputAssertion,
 ): Promise<Record<string, unknown>> => {
-  const inspected = structured(
-    await client.callTool({
-      name: "inspect_managed_artifact",
-      arguments: { path },
-    }),
-  );
+  const inspected = await callStructured(client, {
+    name: "inspect_managed_artifact",
+    arguments: { path },
+  });
   await outputAssertion.assert("inspect_managed_artifact", inspected);
   expect(inspected).toMatchObject({
     normalized_result: {
@@ -417,12 +388,10 @@ const inspectManagedStaticWorkflow = async (
     subject: { local_path: path, identity: { format: "pe" } },
   });
   const members = inlineEvidence(
-    structured(
-      await client.callTool({
-        name: "inspect_managed_members",
-        arguments: { path },
-      }),
-    ),
+    await callStructured(client, {
+      name: "inspect_managed_members",
+      arguments: { path },
+    }),
   );
   await outputAssertion.assert("inspect_managed_members", members);
   expect(members).toMatchObject({
@@ -440,12 +409,10 @@ const inspectManagedStaticWorkflow = async (
       ],
     },
   });
-  const boundaries = structured(
-    await client.callTool({
-      name: "inspect_managed_native_boundaries",
-      arguments: { path },
-    }),
-  );
+  const boundaries = await callStructured(client, {
+    name: "inspect_managed_native_boundaries",
+    arguments: { path },
+  });
   await outputAssertion.assert("inspect_managed_native_boundaries", boundaries);
   expect(boundaries).toMatchObject({
     normalized_result: {
@@ -479,27 +446,23 @@ const verifyManagedComparisonAndReconstruction = async (
 ): Promise<void> => {
   await callOk(client, "open_binary", { path: rightPath });
   const right = inlineEvidence(
-    structured(
-      await client.callTool({
-        name: "inspect_managed_members",
-        arguments: {},
-      }),
-    ),
+    await callStructured(client, {
+      name: "inspect_managed_members",
+      arguments: {},
+    }),
   );
   expect(right).toMatchObject({
     subject: { local_path: rightPath, identity: { format: "pe" } },
   });
   expect(right.subject).not.toEqual(members.subject);
   const compared = inlineEvidence(
-    structured(
-      await client.callTool({
-        name: "compare_managed_members",
-        arguments: {
-          left: members,
-          right,
-        },
-      }),
-    ),
+    await callStructured(client, {
+      name: "compare_managed_members",
+      arguments: {
+        left: members,
+        right,
+      },
+    }),
   );
   await outputAssertion.assert("compare_managed_members", compared);
   expect(compared).toMatchObject({
@@ -525,34 +488,32 @@ const verifyImport = async (
   method: ManagedMethod,
 ): Promise<void> => {
   const imported = inlineEvidence(
-    structured(
-      await client.callTool({
-        name: "import_managed_reconstruction",
-        arguments: {
-          static_members: members,
-          decompiler: {
-            name: "ilspycmd",
-            version: "9.1.0.7988",
-            family: "ilspy",
-            executable_sha256: null,
-            options: ["--type", "Example.Program"],
-          },
-          methods: [
-            {
-              token: method.token,
-              signature_sha256: method.signature.raw_sha256,
-              normalized_il_sha256: method.body.normalized_il_sha256,
-              reconstruction: {
-                kind: "decompiled-csharp",
-                language: "csharp",
-                text: "internal static void Main() { }",
-              },
-            },
-          ],
-          notes: ["synthetic MCP import"],
+    await callStructured(client, {
+      name: "import_managed_reconstruction",
+      arguments: {
+        static_members: members,
+        decompiler: {
+          name: "ilspycmd",
+          version: "9.1.0.7988",
+          family: "ilspy",
+          executable_sha256: null,
+          options: ["--type", "Example.Program"],
         },
-      }),
-    ),
+        methods: [
+          {
+            token: method.token,
+            signature_sha256: method.signature.raw_sha256,
+            normalized_il_sha256: method.body.normalized_il_sha256,
+            reconstruction: {
+              kind: "decompiled-csharp",
+              language: "csharp",
+              text: "internal static void Main() { }",
+            },
+          },
+        ],
+        notes: ["synthetic MCP import"],
+      },
+    }),
   );
   expect(imported).toMatchObject({
     operation: "import_managed_reconstruction",
@@ -604,12 +565,10 @@ const verifyManagedTypeSelection = async (
   expect(
     validate({ path, type_names: ["Fixture.Program", "Missing.Type"] }),
   ).toBe(true);
-  const selected = structured(
-    await client.callTool({
-      name: "inspect_managed_members",
-      arguments: { path, type_names: ["Fixture.Program", "Missing.Type"] },
-    }),
-  );
+  const selected = await callStructured(client, {
+    name: "inspect_managed_members",
+    arguments: { path, type_names: ["Fixture.Program", "Missing.Type"] },
+  });
   expect(selected).toMatchObject({
     parameters: { path, type_names: ["Fixture.Program", "Missing.Type"] },
     normalized_result: {
@@ -628,18 +587,20 @@ const verifyManagedTypeSelection = async (
   expect(parseMcpToolError(repeatedSelection).error.code).toBe(
     "invalid_request",
   );
-  const reselectedOtherTarget = structured(
-    await client.callTool({
-      name: "inspect_managed_artifact",
-      arguments: { path: otherPath },
-    }),
-  );
+  const reselectedOtherTarget = await callStructured(client, {
+    name: "inspect_managed_artifact",
+    arguments: { path: otherPath },
+  });
   expect(reselectedOtherTarget).toMatchObject({
     subject: { local_path: otherPath, identity: { format: "pe" } },
   });
 };
 
-const structured = (result: CallToolResult): Record<string, unknown> => {
+const callStructured = async (
+  client: Client,
+  request: Parameters<Client["callTool"]>[0],
+): Promise<Record<string, unknown>> => {
+  const result = await client.callTool(request);
   if (result.isError === true) return parseMcpToolError(result);
   if (
     typeof result.structuredContent !== "object" ||

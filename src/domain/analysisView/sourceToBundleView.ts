@@ -1,10 +1,7 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
-import {
-  sourceToBundleComparisonResultSchema,
-  type SourceToBundleComparisonResult,
-} from "../javascript/sourceToBundleComparisonSchemas.js";
-import { ok } from "../result.js";
+import { sourceToBundleComparisonResultSchema } from "../javascript/sourceToBundleComparisonSchemas.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -13,12 +10,12 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
-import { pickFields, selectViewRows, filterSet } from "./selectViewRows.js";
+  matchingViewFields,
+  pickFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const mapping = sourceToBundleComparisonResultSchema.shape.items.element;
 const candidate = mapping.shape.candidates.element;
@@ -132,22 +129,12 @@ export const projectSourceToBundleView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: context,
-      coverage: completeWithinViewCoverage(1),
-    });
-  const paths = filterSet(view.source_paths),
-    ids = filterSet(view.mapping_ids),
-    statuses = filterSet(view.statuses);
-  const filtered =
-    paths !== undefined || ids !== undefined || statuses !== undefined;
-  const matches = (row: SourceToBundleComparisonResult["items"][number]) =>
-    (paths === undefined || paths.has(row.source_path)) &&
-    (ids === undefined || ids.has(row.mapping_id)) &&
-    (statuses === undefined || statuses.has(row.status));
+    return completeSummaryView(shared, view, context);
+  const matches = matchingViewFields<z.output<typeof mapping>>([
+    ["source_path", view.source_paths],
+    ["mapping_id", view.mapping_ids],
+    ["status", view.statuses],
+  ]);
   const fields =
     view.fields ??
     (view.collection === "mappings"
@@ -165,7 +152,7 @@ export const projectSourceToBundleView = (
     const page = selectViewRows(
       report.items,
       view,
-      filtered ? matches : undefined,
+      matches,
       (row, source_index) => ({
         ...pickFields(
           {
@@ -187,7 +174,7 @@ export const projectSourceToBundleView = (
     items = [];
     total = 0;
     for (const [source_index, row] of report.items.entries()) {
-      if (filtered && !matches(row)) continue;
+      if (matches !== undefined && !matches(row)) continue;
       const start = Math.max(0, view.offset - total);
       const end = Math.min(
         row.candidates.length,
@@ -215,12 +202,5 @@ export const projectSourceToBundleView = (
       total += row.candidates.length;
     }
   }
-  return ok({
-    kind: "source-to-bundle" as const,
-    view,
-    ...shared,
-    ...context,
-    items,
-    coverage: pageViewCoverage(view.offset, items.length, total),
-  });
+  return selectedReportView(shared, view, context, { rows: items, total });
 };

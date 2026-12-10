@@ -1,3 +1,4 @@
+import { projectView as project } from "../../../tests/fixtures/projectAnalysisView.js";
 import { UNKNOWN_EVIDENCE_SUBJECT } from "../../../tests/fixtures/evidenceSubject.js";
 import { expect, it } from "vitest";
 import { freezeJsonSnapshot } from "../immutableJson.js";
@@ -27,15 +28,6 @@ const parent = (normalizedResult: unknown): AnalysisViewParent => ({
   parameters: { pattern: "a", mode: "literal", case_sensitive: false },
   limitations: ["Provider discovery is partial."],
 });
-const project = (source: AnalysisViewParent, view: unknown) => {
-  const result = projectAnalysisView(
-    source,
-    analysisViewRequestSchema.parse(view),
-  );
-  if (!result.ok) throw result.error;
-  return result.value;
-};
-
 it("pages exact source order and same-address alternatives, with selectable fields and stable row identity", () => {
   const original = rows();
   const source = parent(freezeJsonSnapshot(original));

@@ -183,33 +183,23 @@ const modulePage = (
     return paginateModuleEntries(moduleEntries(analysis.graph.nodes), view);
   const selectedKind = view.where?.kind;
   const selectedPath = view.where?.path;
-  if (selectedPath !== undefined && selectedKind === undefined) {
-    const candidates = index.nodesByPath.get(selectedPath) ?? [];
-    const slice = candidates.slice(view.offset, view.offset + view.limit);
-    return {
-      entries:
-        selectedPath === null
-          ? slice
-          : slice.map((entry) => ({ ...entry, path: selectedPath })),
-      total: candidates.length,
-    };
-  }
-  if (selectedPath === undefined && selectedKind !== undefined) {
-    const candidates = index.nodesByKind.get(selectedKind) ?? [];
-    return {
-      entries: candidates.slice(view.offset, view.offset + view.limit),
-      total: candidates.length,
-    };
-  }
-  if (selectedPath === undefined && selectedKind === undefined)
-    return {
-      entries: index.moduleEntries.slice(view.offset, view.offset + view.limit),
-      total: index.moduleEntries.length,
-    };
-  return paginateModuleEntries(
-    index.nodesByPath.get(selectedPath!) ?? [],
-    view,
-  );
+  const candidates =
+    selectedPath !== undefined
+      ? (index.nodesByPath.get(selectedPath) ?? [])
+      : selectedKind === undefined
+        ? index.moduleEntries
+        : (index.nodesByKind.get(selectedKind) ?? []);
+  if (selectedPath !== undefined && selectedKind !== undefined)
+    return paginateModuleEntries(candidates, view);
+
+  const entries = candidates.slice(view.offset, view.offset + view.limit);
+  return {
+    entries:
+      selectedPath == null
+        ? entries
+        : entries.map((entry) => ({ ...entry, path: selectedPath })),
+    total: candidates.length,
+  };
 };
 
 const exportNames = (node: ApplicationNode): readonly string[] => {
@@ -451,47 +441,39 @@ export const projectJavaScriptApplicationView = (
     analysis,
     sourceCoverage,
   );
-  if (view.kind === "javascript-fact-groups") {
-    const { rows, total } = projectJavaScriptFactGroups(
-      analysis.graph.nodes,
-      view,
-      isImmutableJsonSnapshot(analysis) ? analysis : undefined,
-    );
-    return ok({
+  const page = <
+    View extends { readonly kind: string; readonly offset: number },
+    Rows extends readonly unknown[],
+  >(
+    view: View,
+    { rows, total }: { readonly rows: Rows; readonly total: number },
+  ) =>
+    ok({
       ...shared,
-      kind: "javascript-fact-groups" as const,
+      kind: view.kind as View["kind"],
       view,
       rows,
       source_coverage: sourceCoverage,
       coverage: pageCoverage(view.offset, rows.length, total),
     });
-  }
-  if (view.kind === "javascript-facts") {
-    const { rows, total } = projectJavaScriptFacts(
-      analysis.graph.nodes,
-      view,
-      isImmutableJsonSnapshot(analysis) ? analysis : undefined,
-    );
-    return ok({
-      ...shared,
-      kind: "javascript-facts" as const,
-      view,
-      rows,
-      source_coverage: sourceCoverage,
-      coverage: pageCoverage(view.offset, rows.length, total),
-    });
+  if (
+    view.kind === "javascript-fact-groups" ||
+    view.kind === "javascript-facts"
+  ) {
+    const cacheKey = isImmutableJsonSnapshot(analysis) ? analysis : undefined;
+    return view.kind === "javascript-fact-groups"
+      ? page(
+          view,
+          projectJavaScriptFactGroups(analysis.graph.nodes, view, cacheKey),
+        )
+      : page(
+          view,
+          projectJavaScriptFacts(analysis.graph.nodes, view, cacheKey),
+        );
   }
   if (view.kind === "javascript") {
     const { entries, total } = modulePage(analysis, view);
-    const rows = entries.map(moduleReference);
-    return ok({
-      ...shared,
-      kind: "javascript" as const,
-      view,
-      rows,
-      source_coverage: sourceCoverage,
-      coverage: pageCoverage(view.offset, rows.length, total),
-    });
+    return page(view, { rows: entries.map(moduleReference), total });
   }
   if (view.kind === "summary") {
     // Summary coverage counts modules. Graph nodes that are not modules stay

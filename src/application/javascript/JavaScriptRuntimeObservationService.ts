@@ -74,24 +74,17 @@ export const observeJavaScriptRuntime = async (
       const report = javascriptRuntimeObservationSchema.safeParse(partial);
       if (report.success) {
         const mismatch = runtimeSelectionFailure(input, report.data);
-        if (mismatch !== undefined) {
-          result.error.retainSecondaryFailure(mismatch);
-          return err(
-            keepIncompleteObservation(
-              result.error,
+        if (mismatch === undefined) {
+          result.error.partialObservation =
+            createJavaScriptRuntimeObservationEvidence(
               "observe_javascript_runtime",
-              "Inspector retained a non-JSON incomplete observation.",
-            ),
-          );
+              input,
+              report.data,
+              ready.value.identity(),
+            );
+          return result;
         }
-        result.error.partialObservation =
-          createJavaScriptRuntimeObservationEvidence(
-            "observe_javascript_runtime",
-            input,
-            report.data,
-            ready.value.identity(),
-          );
-        return result;
+        result.error.retainSecondaryFailure(mismatch);
       }
     }
     return err(

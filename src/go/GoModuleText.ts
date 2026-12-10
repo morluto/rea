@@ -1,7 +1,6 @@
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import type { GoModule, GoModuleMetadata } from "../domain/go/goBinary.js";
 
-const utf8 = strictUtf8Decoder("preserve");
 const escapes = new Map([
   ["a", 7],
   ["b", 8],
@@ -39,14 +38,8 @@ const quoted = (input: string): { value: string; end: number } | null => {
   for (let index = 1; index < input.length;) {
     const character = input[index];
     if (character === '"') {
-      try {
-        return {
-          value: utf8.decode(output.subarray(0, length)),
-          end: index + 1,
-        };
-      } catch {
-        return null;
-      }
+      const value = decodeUtf8PreservingBomOrNull(output.subarray(0, length));
+      return value === null ? null : { value, end: index + 1 };
     }
     if (character === "\n") return null;
     if (character !== "\\") {
@@ -120,7 +113,9 @@ const setting = (input: string): { key: string; value: string } | null => {
   return /[ \t\r\n"`]/.test(rawValue) ? null : { key, value: rawValue };
 };
 
-const moduleLine = (fields: string[]): GoModule | null => {
+const moduleLine = (
+  fields: string[],
+): NonNullable<GoModule["replacement"]> | null => {
   const [path, version] = fields;
   if (
     (fields.length !== 2 && fields.length !== 3) ||
@@ -128,7 +123,7 @@ const moduleLine = (fields: string[]): GoModule | null => {
     version === undefined
   )
     return null;
-  return { path, version, sum: fields[2] ?? null, replacement: null };
+  return { path, version, sum: fields[2] ?? null };
 };
 
 interface ModuleSourceLine {
@@ -141,13 +136,8 @@ function* moduleSourceLines(source: Buffer): Generator<ModuleSourceLine> {
   while (start < source.length) {
     const newline = source.indexOf(10, start);
     const end = newline < 0 ? source.length : newline;
-    let line: string | Buffer;
     const bytes = source.subarray(start, end);
-    try {
-      line = utf8.decode(bytes);
-    } catch {
-      line = bytes;
-    }
+    const line = decodeUtf8PreservingBomOrNull(bytes) ?? bytes;
     yield { line, terminated: newline >= 0 };
     if (newline < 0) return;
     start = newline + 1;
@@ -191,20 +181,17 @@ export const parseGoModuleBytes = (source: Buffer): GoModuleMetadata => {
       const value = moduleLine(line.slice(4).split("\t"));
       last = null;
       if (value !== null && (!line.startsWith("mod\t") || main === null)) {
-        if (line.startsWith("mod\t")) main = value;
-        else dependencies.push(value);
-        last = value;
+        const module = Object.assign(value, { replacement: null });
+        if (line.startsWith("mod\t")) main = module;
+        else dependencies.push(module);
+        last = module;
         continue;
       }
     } else if (line.startsWith("=>\t")) {
       const fields = line.slice(3).split("\t");
       const value = moduleLine(fields);
       if (fields.length === 3 && value !== null && last !== null) {
-        last.replacement = {
-          path: value.path,
-          version: value.version,
-          sum: value.sum,
-        };
+        last.replacement = value;
         last = null;
         continue;
       }

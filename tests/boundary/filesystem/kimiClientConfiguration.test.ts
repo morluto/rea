@@ -1,6 +1,6 @@
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +14,10 @@ import {
 } from "../../../src/application/SupportedClients.js";
 import { systemUninstallHost } from "../../../src/application/Uninstall.js";
 import { MCP_STARTUP_POLICY } from "../../../src/config/mcpStartupPolicy.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  fixturePathExists,
+} from "../../fixtures/temporaryDirectory.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 
 const command = currentClientRegistrationCommand();
@@ -35,15 +38,6 @@ const readKimiStatus = async (home: string) =>
       environment: {},
     })
   ).find(({ client: name }) => name === "kimi");
-
-const exists = async (path: string): Promise<boolean> => {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 const expectedRegistration = (
   launcher: readonly string[],
@@ -87,15 +81,17 @@ describe("Kimi Code configuration paths and skills", () => {
   });
 });
 
+const kimiClientFixture = (prefix: string) => async () => {
+  const home = await createTestTempDirectory(prefix);
+  const client = kimiPath(home, process.platform, {});
+  if (client?.markerPath === undefined)
+    throw new Error("missing Kimi Code client");
+  await mkdir(client.markerPath, { recursive: true });
+  return { home, client } as const;
+};
+
 describe("Kimi Code registration lifecycle", () => {
-  const kimiClient = async () => {
-    const home = await createTestTempDirectory("rea-kimi-");
-    const client = kimiPath(home, process.platform, {});
-    if (client?.markerPath === undefined)
-      throw new Error("missing Kimi Code client");
-    await mkdir(client.markerPath, { recursive: true });
-    return { home, client };
-  };
+  const kimiClient = kimiClientFixture("rea-kimi-");
 
   it("preserves the caller's enabledTools selection during refresh", async () => {
     const { client } = await kimiClient();
@@ -232,14 +228,7 @@ describe("Kimi Code registration lifecycle", () => {
 });
 
 describe("Kimi Code input-schema profile selection", () => {
-  const kimiClient = async () => {
-    const home = await createTestTempDirectory("rea-kimi-schema-profile-");
-    const client = kimiPath(home, process.platform, {});
-    if (client?.markerPath === undefined)
-      throw new Error("missing Kimi Code client");
-    await mkdir(client.markerPath, { recursive: true });
-    return { home, client };
-  };
+  const kimiClient = kimiClientFixture("rea-kimi-schema-profile-");
 
   it("refuses to preserve a stored removed full profile", async () => {
     const { client } = await kimiClient();
@@ -344,14 +333,7 @@ describe("Kimi Code input-schema profile selection", () => {
 });
 
 describe("Kimi Code package launchers", () => {
-  const kimiClient = async () => {
-    const home = await createTestTempDirectory("rea-kimi-launcher-");
-    const client = kimiPath(home, process.platform, {});
-    if (client?.markerPath === undefined)
-      throw new Error("missing Kimi Code client");
-    await mkdir(client.markerPath, { recursive: true });
-    return { home, client } as const;
-  };
+  const kimiClient = kimiClientFixture("rea-kimi-launcher-");
 
   it.each([
     ["npx", "linux"],
@@ -403,14 +385,7 @@ describe("Kimi Code package launchers", () => {
 });
 
 describe("Kimi Code transport validation", () => {
-  const kimiClient = async () => {
-    const home = await createTestTempDirectory("rea-kimi-validation-");
-    const client = kimiPath(home, process.platform, {});
-    if (client?.markerPath === undefined)
-      throw new Error("missing Kimi Code client");
-    await mkdir(client.markerPath, { recursive: true });
-    return { home, client };
-  };
+  const kimiClient = kimiClientFixture("rea-kimi-validation-");
 
   it("creates a registration in a zero-byte file and accepts whitespace-only files", async () => {
     const { home, client } = await kimiClient();
@@ -444,7 +419,9 @@ describe("Kimi Code transport validation", () => {
       reason: "readback",
     });
     expect(await readFile(client.configPath, "utf8")).toBe(original);
-    expect(await exists(`${client.configPath}.rea.backup`)).toBe(false);
+    expect(await fixturePathExists(`${client.configPath}.rea.backup`)).toBe(
+      false,
+    );
   });
 
   it("accepts explicit stdio transport without causing repeated rewrites", async () => {
@@ -506,14 +483,7 @@ describe("Kimi Code transport validation", () => {
 });
 
 describe("Kimi Code timeout alignment", () => {
-  const kimiClient = async () => {
-    const home = await createTestTempDirectory("rea-kimi-timeout-");
-    const client = kimiPath(home, process.platform, {});
-    if (client?.markerPath === undefined)
-      throw new Error("missing Kimi Code client");
-    await mkdir(client.markerPath, { recursive: true });
-    return { home, client } as const;
-  };
+  const kimiClient = kimiClientFixture("rea-kimi-timeout-");
 
   it.each([
     ["startupTimeoutMs", 1, "stale"],

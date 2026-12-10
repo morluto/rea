@@ -18,13 +18,9 @@ import {
   readProjectRegistration,
   projectServer as readReaServer,
   writeProjectConfiguration as writeConfiguration,
+  stdioServer as server,
 } from "../../fixtures/projectRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-
-const server = (command: string) => ({
-  command,
-  args: ["mcp"],
-});
 
 const fixture = async (git = true) => {
   const root = await createTestTempDirectory("rea-antigravity-project-layout-");

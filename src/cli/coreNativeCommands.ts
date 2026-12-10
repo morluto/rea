@@ -105,6 +105,45 @@ export const registerCoreNativeCommands = (
   registerContractCommand(
     cli,
     logger,
+    contractNamed(OFFICIAL_TOOL_CONTRACTS, "search_instructions"),
+    {
+      description:
+        "Find analyzed instructions by mnemonic, operand text or immediate value; only disassembled instructions are searched",
+      sessionTarget: executable,
+      omit: noDocument,
+      fields: {
+        mnemonic: {
+          description: "Instruction mnemonic; literal compares it whole",
+        },
+        operand: { description: "Text inside one operand" },
+        mode: {
+          description: "Match mnemonic and operand as literal text or a regex",
+        },
+        scalar: {
+          description: "Immediate value, decimal or 0x hexadecimal",
+        },
+        scalar_mask: {
+          description: "0x hexadecimal mask applied before comparing scalar",
+        },
+        case_sensitive: {
+          description: "Match mnemonic and operand case",
+        },
+        procedure: {
+          description: "Search only this procedure's body; excludes bounds",
+        },
+        start: { description: "Inclusive start address" },
+        end: { description: "Inclusive end address" },
+        cursor: {
+          description: "Continuation from the same query's next_cursor",
+        },
+        limit: { description: "Maximum matches on this page" },
+      },
+    },
+    run,
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contractNamed(OFFICIAL_TOOL_CONTRACTS, "inspect_native_load_image"),
     {
       description:
@@ -322,6 +361,37 @@ const registerProcedureSelectorCommands = (
         procedure: {
           name: "address",
           description: `Procedure name or address. ${addressOrProcedureGuidance}`,
+        },
+      },
+    },
+    run,
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(
+      ENHANCED_TOOL_CONTRACTS,
+      "inspect_procedure_hardware_instructions",
+    ),
+    {
+      description: `Extract non-MMIO hardware instructions (system registers, CSRs, port I/O, barriers) from one procedure. ${addressOrProcedureGuidance} ${equalSelectorGuidance}`,
+      sessionTarget: nativeTarget("Local executable or firmware path", true),
+      positionals: ["procedure"],
+      selectorOptions: {
+        procedure: {
+          name: "procedure",
+          description: `Procedure selector; use this option for symbols beginning with a dash. ${addressOrProcedureGuidance}`,
+          kind: "native",
+        },
+      },
+      fields: {
+        procedure: {
+          name: "address",
+          description: `Procedure name or address. ${addressOrProcedureGuidance}`,
+        },
+        hardware_architecture: {
+          description:
+            "Explicit ISA family (arm, arm64, riscv, xtensa, mips, x86, or x86_64)",
         },
       },
     },

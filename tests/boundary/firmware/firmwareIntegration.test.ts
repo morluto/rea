@@ -37,6 +37,12 @@ const stageGapsWithContinuations = (
     });
 };
 
+const extractFixture = (fixture: Awaited<ReturnType<typeof firmwareFixture>>) =>
+  fixture.service.execute("extract_firmware", {
+    path: fixture.path,
+    output_directory: fixture.output,
+  });
+
 const directoryCloseFailure = vi.hoisted(() => ({
   mode: "off" as "off" | "transient" | "persistent",
   attempts: 0,
@@ -333,10 +339,7 @@ it("retains the complete firmware result when published output cleanup stays unc
 
 it("shares recovery prose across distinct unknown chunk identities", async () => {
   const fixture = await firmwareFixture("many-unknown");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
@@ -356,10 +359,7 @@ it("shares recovery prose across distinct unknown chunk identities", async () =>
 
 it("retains a task dependency failure when the producer names no executable", async () => {
   const fixture = await firmwareFixture("unnamed-dependency");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
@@ -381,10 +381,7 @@ it("retains a task dependency failure when the producer names no executable", as
 
 it("preserves an unnamed dependency failure on its owning chunk", async () => {
   const fixture = await firmwareFixture("unnamed-chunk-dependency");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
@@ -406,10 +403,7 @@ it("preserves an unnamed dependency failure on its owning chunk", async () => {
 
 it("routes a nested unknown chunk through its published child", async () => {
   const fixture = await firmwareFixture("nested-unknown");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
@@ -461,10 +455,7 @@ it("retains every eligible child in a maximum-depth continuation", async () => {
 
 it("withholds the nested rerun advice when the published child exceeds the input limit", async () => {
   const fixture = await firmwareFixture("nested-unknown-oversized");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
@@ -520,10 +511,7 @@ it.each([
 
 it("reports a failed multi-file stage as an extractor-failure gap", async () => {
   const fixture = await firmwareFixture("multi-file-failure");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
@@ -546,10 +534,7 @@ it.each(["task-error", "task-warning"])(
   "preserves standalone diagnostic recovery without inventing stage ownership: %s",
   async (mode) => {
     const fixture = await firmwareFixture(mode);
-    const result = await fixture.service.execute("extract_firmware", {
-      path: fixture.path,
-      output_directory: fixture.output,
-    });
+    const result = await extractFixture(fixture);
     if (!result.ok) throw result.error;
     const normalized = firmwareResultSchemas.extract_firmware.parse(
       result.value.normalized_result,
@@ -587,10 +572,7 @@ it.each(["task-error", "task-warning"])(
 
 it("retains independent failures beside dependencies at each extraction owner", async () => {
   const fixture = await firmwareFixture("mixed-failures");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
@@ -616,10 +598,7 @@ it("retains independent failures beside dependencies at each extraction owner", 
 
 it("carries the owning multi-file stage on a task-level dependency gap", async () => {
   const fixture = await firmwareFixture("multi-file-dependency");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (!result.ok) throw result.error;
   const normalized = firmwareResultSchemas.extract_firmware.parse(
     result.value.normalized_result,
@@ -668,10 +647,7 @@ it.each(["depth", "dependency", "link"])(
   "reports partial extraction for %s without losing inline results",
   async (mode) => {
     const fixture = await firmwareFixture(mode);
-    const result = await fixture.service.execute("extract_firmware", {
-      path: fixture.path,
-      output_directory: fixture.output,
-    });
+    const result = await extractFixture(fixture);
     if (!result.ok) throw result.error;
     const normalized = firmwareResultSchemas.extract_firmware.parse(
       result.value.normalized_result,
@@ -761,10 +737,7 @@ it.each(["depth", "dependency", "link"])(
 
 it("distinguishes a real output file named $input from the selected original", async () => {
   const fixture = await firmwareFixture("reserved-name");
-  const outcome = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const outcome = await extractFixture(fixture);
   if (!outcome.ok) throw outcome.error;
   const result = firmwareResultSchemas.extract_firmware.parse(
     outcome.value.normalized_result,
@@ -801,10 +774,7 @@ it("preserves existing output and rejects invalid intervals before invoking extr
   const fixture = await firmwareFixture();
   await mkdir(fixture.output);
   await writeFile(`${fixture.output}/existing`, "keep");
-  const existing = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const existing = await extractFixture(fixture);
   expect(existing.ok).toBe(false);
   expect(await readFile(`${fixture.output}/existing`, "utf8")).toBe("keep");
   const previous = fixture.launches.length;
@@ -827,10 +797,7 @@ it("preserves existing output and rejects invalid intervals before invoking extr
 
 it("retains startup stderr when Unblob exits 1 without a report", async () => {
   const fixture = await firmwareFixture("startup");
-  const result = await fixture.service.execute("extract_firmware", {
-    path: fixture.path,
-    output_directory: fixture.output,
-  });
+  const result = await extractFixture(fixture);
   if (result.ok) throw new Error("Expected startup failure");
   const details = {
     diagnostics: {

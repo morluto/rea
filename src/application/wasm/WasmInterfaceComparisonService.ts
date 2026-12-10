@@ -1,8 +1,5 @@
 import { unknownTarget } from "../../domain/targetIdentity.js";
-import {
-  joinCoverageStatus,
-  type CoverageStatus,
-} from "../../domain/coverage.js";
+import { joinCoverageStatus } from "../../domain/coverage.js";
 import { wasmInterfaceEntryRepresentationBytes } from "../../domain/wasm/wasmInterface.js";
 import { setImmediate } from "node:timers/promises";
 import { constants as bufferConstants } from "node:buffer";
@@ -148,7 +145,7 @@ export const compareWasmInterfaces = async (
       ["left", left],
       ["right", right],
     ] as const) {
-      // optional-fact-default: an absent interface fails knownInventory, so every key is unknown.
+      // optional-fact-default: inventory coverage records an absent interface as unknown.
       for (const entry of inspection.result.interface?.entries ?? []) {
         if (++work % 256 === 0) {
           await setImmediate();
@@ -166,8 +163,10 @@ export const compareWasmInterfaces = async (
         group[side].push(entry);
       }
     }
-    const knownInventory = (inspection: typeof left): boolean =>
-      inspection.result.interface?.state === "complete";
+    const inventoryCoverage = joinCoverageStatus([
+      left.result.interface?.state ?? "unknown",
+      right.result.interface?.state ?? "unknown",
+    ]);
     const changes: z.infer<typeof wasmInterfaceComparisonSchema>["changes"] =
       [];
     const summary = {
@@ -190,7 +189,7 @@ export const compareWasmInterfaces = async (
         state = "unknown";
         reason =
           "Duplicate interface names are ambiguous; all occurrences retained";
-      } else if (!knownInventory(left) || !knownInventory(right)) {
+      } else if (inventoryCoverage !== "complete") {
         state = "unknown";
         reason =
           "Incomplete interface inventories cannot establish per-key uniqueness or absence";
@@ -233,17 +232,8 @@ export const compareWasmInterfaces = async (
         compareText(a.module ?? "", b.module ?? "") ||
         compareText(a.name, b.name),
     );
-    // An inspection without interface facts cannot tell what that side
-    // declares, so it makes the comparison unknown even beside a known gap.
-    const sideCoverage = (inspection: typeof left): CoverageStatus =>
-      inspection.result.interface === undefined
-        ? "unknown"
-        : knownInventory(inspection)
-          ? "complete"
-          : "partial";
     const joined = joinCoverageStatus([
-      sideCoverage(left),
-      sideCoverage(right),
+      inventoryCoverage,
       summary.unknown > 0 ? "partial" : "complete",
     ]);
     const coverage =

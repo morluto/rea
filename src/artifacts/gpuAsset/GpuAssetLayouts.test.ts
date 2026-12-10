@@ -183,9 +183,6 @@ describe("GLB image bufferView and buffer resolution", () => {
     [
       "a non-object image element before a valid sibling",
       {
-        asset: { version: "2.0" },
-        buffers: [{ byteLength: GLB_IMAGE.length }],
-        bufferViews: [{ buffer: 0, byteLength: GLB_IMAGE.length }],
         images: [null, { bufferView: 0, mimeType: "image/png" }],
       },
       ["chunks/0.json", "chunks/1.bin", "images/1.png"],
@@ -193,94 +190,78 @@ describe("GLB image bufferView and buffer resolution", () => {
     [
       "a non-array bufferViews collection",
       {
-        asset: { version: "2.0" },
-        buffers: [{ byteLength: GLB_IMAGE.length }],
         bufferViews: "not-an-array",
-        images: [{ bufferView: 0, mimeType: "image/png" }],
       },
       ["chunks/0.json", "chunks/1.bin"],
     ],
     [
       "a non-object bufferView entry",
       {
-        asset: { version: "2.0" },
-        buffers: [{ byteLength: GLB_IMAGE.length }],
         bufferViews: [null],
-        images: [{ bufferView: 0, mimeType: "image/png" }],
       },
       ["chunks/0.json", "chunks/1.bin"],
     ],
     [
       "a non-array buffers collection",
       {
-        asset: { version: "2.0" },
         buffers: {},
-        bufferViews: [{ buffer: 0, byteLength: GLB_IMAGE.length }],
-        images: [{ bufferView: 0, mimeType: "image/png" }],
       },
       ["chunks/0.json", "chunks/1.bin"],
     ],
     [
       "a non-object buffers[0] entry",
       {
-        asset: { version: "2.0" },
         buffers: [null],
         bufferViews: [
           { buffer: 0, byteOffset: 0, byteLength: GLB_IMAGE.length },
         ],
-        images: [{ bufferView: 0, mimeType: "image/png" }],
       },
       ["chunks/0.json", "chunks/1.bin"],
     ],
     [
       "a buffer without a declared byte length",
       {
-        asset: { version: "2.0" },
         buffers: [{}],
-        bufferViews: [{ buffer: 0, byteLength: GLB_IMAGE.length }],
-        images: [{ bufferView: 0, mimeType: "image/png" }],
       },
       ["chunks/0.json", "chunks/1.bin"],
     ],
     [
       "an explicit null byteOffset",
       {
-        asset: { version: "2.0" },
-        buffers: [{ byteLength: GLB_IMAGE.length }],
         bufferViews: [
           { buffer: 0, byteOffset: null, byteLength: GLB_IMAGE.length },
         ],
-        images: [{ bufferView: 0, mimeType: "image/png" }],
       },
       ["chunks/0.json", "chunks/1.bin"],
     ],
     [
       "a byteOffset past binLength with zero byteLength",
       {
-        asset: { version: "2.0" },
-        buffers: [{ byteLength: GLB_IMAGE.length }],
         bufferViews: [
           { buffer: 0, byteOffset: GLB_IMAGE.length + 1, byteLength: 0 },
         ],
-        images: [{ bufferView: 0, mimeType: "image/png" }],
       },
       ["chunks/0.json", "chunks/1.bin"],
     ],
     [
       "a bufferView extending one byte past binLength",
       {
-        asset: { version: "2.0" },
-        buffers: [{ byteLength: GLB_IMAGE.length }],
         bufferViews: [
           { buffer: 0, byteOffset: 1, byteLength: GLB_IMAGE.length },
         ],
-        images: [{ bufferView: 0, mimeType: "image/png" }],
       },
       ["chunks/0.json", "chunks/1.bin"],
     ],
   ] as const)(
     "keeps coverage unknown for %s while retaining valid sibling regions",
-    async (_label, document, expectedPaths) => {
+    async (_label, overrides, expectedPaths) => {
+      const document = {
+        asset: { version: "2.0" },
+        buffers: [{ byteLength: GLB_IMAGE.length }],
+        bufferViews: [{ buffer: 0, byteLength: GLB_IMAGE.length }],
+        images: [{ bufferView: 0, mimeType: "image/png" }],
+        ...overrides,
+      };
       const layout = await readGlb(glbWithJson(JSON.stringify(document)));
       expect(layout.metadata.json_status).toBe("parsed");
       expect(layout.regionsExamined).toBe("unknown");

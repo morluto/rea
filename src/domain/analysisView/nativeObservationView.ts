@@ -1,3 +1,4 @@
+import { selectViewRows } from "./selectViewRows.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { z } from "zod";
 import { evidenceTargetIdentity } from "../evidence.js";
@@ -47,36 +48,28 @@ const readResolution = createAnalysisViewResultReader(
 const readGraph = createAnalysisViewResultReader(
   nativeObservationSourceSchemas.get_call_graph,
 );
+const observationResult = <
+  Operation extends NativeObservation["operation"],
+  Value,
+>(
+  operation: Operation,
+  read: Result<Value, AnalysisError>,
+) => (read.ok ? ok({ operation, result: read.value }) : read);
+
 const readSource = (
   parent: AnalysisViewParent,
 ): Result<NativeObservation, AnalysisError> => {
   switch (parent.operation) {
     case "procedure_callees":
     case "procedure_callers":
-    case "xrefs": {
-      const read = readAddresses(parent);
-      return read.ok
-        ? ok({ operation: parent.operation, result: read.value })
-        : read;
-    }
-    case "procedure_address": {
-      const read = readAddress(parent);
-      return read.ok
-        ? ok({ operation: parent.operation, result: read.value })
-        : read;
-    }
-    case "resolve_containing_procedure": {
-      const read = readResolution(parent);
-      return read.ok
-        ? ok({ operation: parent.operation, result: read.value })
-        : read;
-    }
-    case "get_call_graph": {
-      const read = readGraph(parent);
-      return read.ok
-        ? ok({ operation: parent.operation, result: read.value })
-        : read;
-    }
+    case "xrefs":
+      return observationResult(parent.operation, readAddresses(parent));
+    case "procedure_address":
+      return observationResult(parent.operation, readAddress(parent));
+    case "resolve_containing_procedure":
+      return observationResult(parent.operation, readResolution(parent));
+    case "get_call_graph":
+      return observationResult(parent.operation, readGraph(parent));
     default:
       return err(
         analysisViewInputError([
@@ -119,13 +112,19 @@ const readContext = (
         ),
       );
 };
-const selectedRows = <Value>(
-  values: readonly Value[],
-  selection: { readonly offset: number; readonly limit: number },
-) =>
-  values
-    .slice(selection.offset, selection.offset + selection.limit)
-    .map((value, index) => ({ source_index: selection.offset + index, value }));
+const recordRow = <Value>(record: Value, source_index: number) => ({
+  source_index,
+  record,
+});
+const textRow = (text: string, source_index: number) => ({
+  source_index,
+  text,
+});
+
+const addressRow = (address: string, source_index: number) => ({
+  source_index,
+  address,
+});
 
 const observationRows = (
   source: NativeObservation,
@@ -133,43 +132,28 @@ const observationRows = (
 ) => {
   switch (source.operation) {
     case "procedure_address":
-      return {
-        parent_operation: source.operation,
-        total: 1,
-        items: {
-          type: "addresses" as const,
-          rows: selectedRows([source.result], view).map((row) => ({
-            source_index: row.source_index,
-            address: row.value,
-          })),
-        },
-      };
     case "procedure_callees":
     case "procedure_callers":
-    case "xrefs":
+    case "xrefs": {
+      const addresses =
+        source.operation === "procedure_address"
+          ? [source.result]
+          : source.result;
+      const page = selectViewRows(addresses, view, undefined, addressRow);
       return {
         parent_operation: source.operation,
-        total: source.result.length,
-        items: {
-          type: "addresses" as const,
-          rows: selectedRows(source.result, view).map((row) => ({
-            source_index: row.source_index,
-            address: row.value,
-          })),
-        },
+        total: page.total,
+        items: { type: "addresses" as const, rows: page.rows },
       };
-    case "resolve_containing_procedure":
+    }
+    case "resolve_containing_procedure": {
+      const page = selectViewRows([source.result], view, undefined, recordRow);
       return {
         parent_operation: source.operation,
-        total: 1,
-        items: {
-          type: "resolutions" as const,
-          rows: selectedRows([source.result], view).map((row) => ({
-            source_index: row.source_index,
-            record: row.value,
-          })),
-        },
+        total: page.total,
+        items: { type: "resolutions" as const, rows: page.rows },
       };
+    }
     case "get_call_graph":
       return {
         parent_operation: source.operation,
@@ -181,6 +165,19 @@ const contextRows = (
   source: NativeSourceContext,
   view: z.output<typeof nativeContextViewRequestSchema>,
 ) => {
+  const page = <Facet extends typeof view.facet, Value, Row>(
+    facet: Facet,
+    values: readonly Value[],
+    project: (value: Value, sourceIndex: number) => Row,
+  ) => {
+    const { rows, total } = selectViewRows(values, view, undefined, project);
+    return {
+      facet,
+      view: { ...view, facet },
+      total,
+      items: { type: facet, rows },
+    };
+  };
   switch (view.facet) {
     case "overview": {
       const {
@@ -189,69 +186,32 @@ const contextRows = (
         result_limitations: _result,
         ...overview
       } = source;
-      return {
-        facet: view.facet,
-        view: { ...view, facet: view.facet },
-        total: 1,
-        items: {
-          type: "overview" as const,
-          rows: selectedRows(
-            [
-              {
-                ...overview,
-                analysis_profile_digest: analysis_profile?.digest ?? null,
-              },
-            ],
-            view,
-          ).map((row) => ({
-            source_index: row.source_index,
-            record: row.value,
-          })),
-        },
-      };
+      return page(
+        view.facet,
+        [
+          {
+            ...overview,
+            analysis_profile_digest: analysis_profile?.digest ?? null,
+          },
+        ],
+        recordRow,
+      );
     }
     case "analysis-profile":
-      return {
-        facet: view.facet,
-        view: { ...view, facet: view.facet },
-        total: 1,
-        items: {
-          type: "analysis-profile" as const,
-          rows: selectedRows([source.analysis_profile], view).map((row) => ({
-            source_index: row.source_index,
-            record: row.value,
-          })),
-        },
-      };
+      return page(view.facet, [source.analysis_profile], recordRow);
     case "limitations":
-      return {
-        facet: view.facet,
-        view: { ...view, facet: view.facet },
-        total: source.limitations.length,
-        items: {
-          type: "limitations" as const,
-          rows: selectedRows(source.limitations, view).map((row) => ({
-            source_index: row.source_index,
-            text: row.value,
-          })),
-        },
-      };
-    case "result-limitations":
-      return {
-        facet: view.facet,
-        view: { ...view, facet: view.facet },
-        total: source.result_limitations?.length ?? null,
-        items: {
-          type: "result-limitations" as const,
-          rows:
-            source.result_limitations === null
-              ? null
-              : selectedRows(source.result_limitations, view).map((row) => ({
-                  source_index: row.source_index,
-                  text: row.value,
-                })),
-        },
-      };
+      return page(view.facet, source.limitations, textRow);
+    case "result-limitations": {
+      const { result_limitations: limitations } = source;
+      return limitations === null
+        ? {
+            facet: view.facet,
+            view: { ...view, facet: view.facet },
+            total: null,
+            items: { type: view.facet, rows: null },
+          }
+        : page(view.facet, limitations, textRow);
+    }
   }
 };
 
@@ -306,36 +266,22 @@ export const projectNativeObservationView = (
       kind: "native-context" as const,
       parent_operation: source.value.operation,
     };
-    if (selected.facet === "result-limitations") {
-      const { total, ...page } = selected;
+    if (selected.total === null) {
+      const { total: _total, ...page } = selected;
       return ok({
         ...shared,
         ...page,
-        coverage:
-          total === null
-            ? unavailableViewCoverage()
-            : pageViewCoverage(
-                view.offset,
-                page.items.rows?.length ?? 0,
-                total,
-              ),
-        unknowns:
-          total === null
-            ? [
-                "Result limitations are not applicable to this primitive observation; null does not report an examined empty list.",
-              ]
-            : common.unknowns,
+        coverage: unavailableViewCoverage(),
+        unknowns: [
+          "Result limitations are not applicable to this primitive observation; null does not report an examined empty list.",
+        ],
       });
     }
     const { total, ...page } = selected;
     return ok({
       ...shared,
       ...page,
-      coverage: pageViewCoverage(
-        view.offset,
-        page.items.rows?.length ?? 0,
-        total,
-      ),
+      coverage: pageViewCoverage(view.offset, page.items.rows.length, total),
     });
   }
   const selection = view.kind === "summary" ? { offset: 0, limit: 64 } : view;

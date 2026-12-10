@@ -142,6 +142,58 @@ validated transport are excluded and reported in the result limitations.
 
 ## Screenshot comparison memory budget
 
+### Locating changes and comparing selected regions
+
+`compare_web_screenshots` returns `changed_bounds`, the smallest rectangle
+containing pixels whose RGBA channel delta exceeds `channel_threshold`.
+Coordinates are integer PNG pixels from the top-left, not CSS pixels; rectangles
+use `{x, y, width, height}` with exclusive right/bottom edges.
+
+```bash
+rea compare-web-screenshots before-artifact.json after-artifact.json \
+  --regions '[{"x":40,"y":80,"width":240,"height":160}]' \
+  --channel-threshold 2 --json
+```
+
+Artifact files contain the capture's `artifact` object. `--regions` accepts an
+inline JSON array or file path; MCP accepts the same array as `regions`.
+
+- Whole-image metrics remain available. When requested, `region_diffs` echoes
+  each region in order with its status, pixel counts, ratio, channel deltas and
+  bounds. Ratios use the region's area; bounds use whole-image coordinates.
+  Overlaps and duplicates are independent, so their counts must not be summed.
+- Omitted regions produce no `region_diffs`; an empty selection produces `[]`.
+  Historical Evidence without either spatial field remains readable, preserving
+  missing fields. Requests and artifact digests remain in Evidence parameters.
+- `identical` has null bounds, though raw channel deltas can be nonzero below
+  the threshold. Mean deltas include all RGBA channels of all compared pixels.
+- Regions must have nonnegative integer origins and positive integer sizes and
+  fit entirely within both PNGs. Invalid requests fail before inflation; there
+  is no implicit clipping or resizing. Dimension mismatch returns null bounds
+  and, when regions were requested, null `region_diffs`: comparison is unknown.
+
+Bounds may enclose unchanged pixels between separate changes. They locate pixel
+changes, not DOM elements or CSS causes. Use matching viewport, device scale,
+fonts and page state; verify interactions separately from screenshot equality.
+
+Both images are decoded once; comparisons cover the full image and each
+selected region without cropped buffers. Region input and result records use
+a conservative representation estimate within the same 256 MiB working-memory
+allowance as the PNG buffers. For equal-sized images, `max_region_pixel_visits`
+(default 67,108,864) limits additional selected-region comparisons; overlapping
+regions count independently. Set `--max-region-pixel-visits` on the CLI or
+`max_region_pixel_visits` in MCP to raise or lower this per-call work budget.
+The full-image comparison and memory admission remain independent. Selections
+are never silently truncated; a work refusal reports the effective budget,
+required visits and the option to change on the next call.
+
+Run `npm run verify:browser:screenshot-regions` with an absolute
+`REA_BROWSER_EXECUTABLE`. The owned Chromium fixture checks layout, text, color,
+missing elements, local repair, unchanged regions and click/keyboard transitions
+through public CLI/MCP comparisons at desktop/mobile sizes and device scale 2.
+
+### Decoder admission
+
 `compare_web_screenshots` admits both PNGs against a 256 MiB estimated
 working-memory budget before inflating either image. This is a processing
 buffer budget for this operation, not a PNG dimension limit, CDP transport
@@ -378,6 +430,18 @@ already exists when discovery attaches, `webmcp_tools` remains attach-limited:
 Chromium replay may omit its older registrations. Later live registrations
 retain their frame ownership but do not establish recovery of those missing
 descriptors. REA does not reload, evaluate, or invoke tools to fill that gap.
+
+Passive page inspection observes one CDP page session. Chromium can put child
+iframes in separate processes and omit their documents from that session's frame
+tree, DOM, accessibility tree, scripts and resources. REA checks the browser target
+inventory and marks those sections and their derived metadata/source maps
+attach-limited when it finds an unobserved child-frame target. Missing target
+inventory or unattributed iframe targets also leave that coverage unknown. The
+capture retains its observed facts and explains the gap; capture comparison
+cannot report those incomplete dimensions as unchanged. REA does not attach to
+the child targets to fill the gap. Electron page inspection applies the same
+rule to its frame, DOM, script and resource sections. WebMCP discovery also
+leaves tool-registration coverage attach-limited for these omitted child targets.
 
 Accessibility names/descriptions, console primitive text, JSON body shapes, WebSocket shapes, script content, and storage key names are selected independently:
 

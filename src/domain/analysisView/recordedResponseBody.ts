@@ -52,9 +52,6 @@ export type RecordedResponseDeclaration = ReturnType<
   typeof readRecordedResponseDeclaration
 >;
 
-/** Strict, and keeping a leading byte-order mark, so callers see the recorded text unchanged. */
-const strictUtf8 = (): TextDecoder => strictUtf8Decoder("preserve");
-
 /** Base64 characters that decode to just over `limitBytes`, so a cut prefix still fills it. */
 export const base64PrefixChars = (limitBytes: number): number =>
   Math.ceil((limitBytes + 4) / 3) * 4;
@@ -70,9 +67,8 @@ export const decodeRetainedBase64 = (
   const flags = cut ? { bodyCut: true as const } : {};
   try {
     // A cut prefix may end inside a character; streaming leaves that tail undecoded.
-    const text = strictUtf8().decode(Buffer.from(prefix, "base64"), {
-      stream: cut,
-    });
+    const bytes = Buffer.from(prefix, "base64");
+    const text = strictUtf8Decoder("preserve").decode(bytes, { stream: cut });
     return { bodyText: text, ...flags };
   } catch {
     // Binary or non-UTF-8 bytes: keep them exactly, as base64, instead of inventing replacement characters.

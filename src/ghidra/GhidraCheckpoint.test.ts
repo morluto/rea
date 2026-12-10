@@ -1,3 +1,4 @@
+import { failNextLeaseRelease } from "../../tests/fixtures/ownedLease.js";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -83,27 +84,7 @@ it.skipIf(process.platform === "win32")(
   "retains lease identity after release fails and releases it on retry",
   async () => {
     const f = await fixture();
-    const actual = await vi.importActual<
-      typeof import("../process/OwnedLease.js")
-    >("../process/OwnedLease.js");
-    vi.mocked(acquireOwnedLease).mockImplementationOnce(async (input) => {
-      const result = await actual.acquireOwnedLease(input);
-      if (!result.acquired) return result;
-      let failed = false;
-      return {
-        acquired: true,
-        lease: {
-          ...result.lease,
-          release: async () => {
-            if (!failed) {
-              failed = true;
-              throw new Error("controlled lease release failure");
-            }
-            await result.lease.release();
-          },
-        },
-      };
-    });
+    await failNextLeaseRelease();
     await f.owner.admit("original");
     expect(f.owner.hasResources).toBe(false);
     await expect(f.owner.publish(f.packed)).rejects.toThrow(
@@ -327,31 +308,6 @@ it.skipIf(process.platform === "win32").each(["restored", "analyzed"] as const)(
     );
   },
 );
-
-/** Fail the next acquired lease's first release, then release normally. */
-const failNextLeaseRelease = async () => {
-  const leases = await vi.importActual<
-    typeof import("../process/OwnedLease.js")
-  >("../process/OwnedLease.js");
-  vi.mocked(acquireOwnedLease).mockImplementationOnce(async (input) => {
-    const result = await leases.acquireOwnedLease(input);
-    if (!result.acquired) return result;
-    let failed = false;
-    return {
-      acquired: true,
-      lease: {
-        ...result.lease,
-        release: async () => {
-          if (!failed) {
-            failed = true;
-            throw new Error("controlled lease release failure");
-          }
-          await result.lease.release();
-        },
-      },
-    };
-  });
-};
 
 it.skipIf(process.platform === "win32")(
   "keeps a refused save typed when releasing its lease also fails",
@@ -872,27 +828,7 @@ it.skipIf(process.platform === "win32")(
     const old = join(f.selection.directory, f.owner.observation.source!.file);
     const next = join(f.root, "next.gzf");
     await writeFile(next, "changed");
-    const leases = await vi.importActual<
-      typeof import("../process/OwnedLease.js")
-    >("../process/OwnedLease.js");
-    vi.mocked(acquireOwnedLease).mockImplementationOnce(async (input) => {
-      const result = await leases.acquireOwnedLease(input);
-      if (!result.acquired) return result;
-      let failed = false;
-      return {
-        acquired: true,
-        lease: {
-          ...result.lease,
-          release: async () => {
-            if (!failed) {
-              failed = true;
-              throw new Error("controlled lease release failure");
-            }
-            await result.lease.release();
-          },
-        },
-      };
-    });
+    await failNextLeaseRelease();
     const files =
       await vi.importActual<typeof import("node:fs/promises")>(
         "node:fs/promises",

@@ -14,7 +14,7 @@ import { renderCliDocument } from "../../../src/cli/cliOutput.js";
 import { safetensorsFixture } from "../../fixtures/model/model.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { renderedText } from "../../support/cli/renderedText.js";
+import { renderedCells, renderedText } from "../../support/cli/renderedText.js";
 
 afterAll(() => disposeMdItInstance());
 
@@ -29,16 +29,12 @@ const writeLiteralBundle = async (path: string, result: unknown) => {
   return saved;
 };
 
-const renderedCells = (html: string): string[] => {
-  const cells: string[] = [];
-  const visit = (node: DefaultTreeAdapterTypes.Node): void => {
-    if ("tagName" in node && (node.tagName === "th" || node.tagName === "td"))
-      cells.push(renderedText(node));
-    else if ("childNodes" in node) node.childNodes.forEach(visit);
-  };
-  visit(parseFragment(html));
-  return cells;
-};
+const literalBundleArgs = (path: string) => [
+  "inspect-evidence-bundle",
+  JSON.stringify({ path, detail: "complete" }),
+  "--filter-output",
+  "records.0.normalized_result",
+];
 
 const tableColumnByHeader = (html: string, header: string): string[] => {
   const descendants = (
@@ -132,12 +128,7 @@ cliTest(
     };
     const result = { scalar: { [literal]: literal }, rows: [row] };
     const saved = await writeLiteralBundle(path, result);
-    const base = [
-      "inspect-evidence-bundle",
-      JSON.stringify({ path, detail: "complete" }),
-      "--filter-output",
-      "records.0.normalized_result",
-    ];
+    const base = literalBundleArgs(path);
     const json = await cli.run({ arguments: [...base, "--json"] });
     const markdown = await cli.run({ arguments: [...base, "--format", "md"] });
     expect(json.exitCode, json.stderr).toBe(0);
@@ -194,10 +185,7 @@ cliTest(
     // The parent enforces this deadline even if the CLI is stuck in a regexp.
     const markdown = await cli.run({
       arguments: [
-        "inspect-evidence-bundle",
-        JSON.stringify({ path, detail: "complete" }),
-        "--filter-output",
-        "records.0.normalized_result",
+        ...literalBundleArgs(path),
         "--format",
         "md",
         "--full-output",
@@ -255,12 +243,7 @@ cliTest(
       after: "still visible",
     };
     await writeLiteralBundle(path, result);
-    const base = [
-      "inspect-evidence-bundle",
-      JSON.stringify({ path, detail: "complete" }),
-      "--filter-output",
-      "records.0.normalized_result",
-    ];
+    const base = literalBundleArgs(path);
     const markdown = await cli.run({
       arguments: [...base, "--format", "md"],
     });
@@ -368,12 +351,7 @@ cliTest(
       nested: { value: 1 },
     };
     await writeLiteralBundle(path, result);
-    const base = [
-      "inspect-evidence-bundle",
-      JSON.stringify({ path, detail: "complete" }),
-      "--filter-output",
-      "records.0.normalized_result",
-    ];
+    const base = literalBundleArgs(path);
     const markdown = await cli.run({
       arguments: [...base, "--format", "md"],
     });
@@ -417,14 +395,7 @@ cliTest(
     const runMd = async (path: string) => {
       const started = performance.now();
       const result = await cli.run({
-        arguments: [
-          "inspect-evidence-bundle",
-          JSON.stringify({ path, detail: "complete" }),
-          "--filter-output",
-          "records.0.normalized_result",
-          "--format",
-          "md",
-        ],
+        arguments: [...literalBundleArgs(path), "--format", "md"],
       });
       const elapsedMs = performance.now() - started;
       expect(result.exitCode, result.stderr).toBe(0);

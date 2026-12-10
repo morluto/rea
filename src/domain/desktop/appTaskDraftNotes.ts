@@ -204,28 +204,18 @@ export const draftNotes = (
       code: "incomplete_capture",
       message: `Checkpoint ${seed} or ${end} did not cover the whole home, so a change can be missing from the list. Walk it again before treating an empty list as no change.`,
     });
-  if (
-    facts.observed &&
-    changed.length === 0 &&
-    settings.length === 0 &&
-    unread.length === 0 &&
-    !unresolvedFileChanges
-  )
-    notes.push({
-      code: "no_change",
-      message: `No file under the home changed between checkpoints ${seed} and ${end}: save the change in the app before taking ${end}.`,
-    });
-  if (
-    facts.observed &&
-    unresolvedFileChanges &&
-    changed.length === 0 &&
-    settings.length === 0 &&
-    unread.length === 0
-  )
-    notes.push({
-      code: "uncheckable_changes",
-      message: `File identities changed or could not be compared between ${seed} and ${end}, but the captured values do not yield a draftable change. Inspect the files and write an appropriate check.`,
-    });
+  else if (changed.length === 0 && settings.length === 0 && unread.length === 0)
+    notes.push(
+      unresolvedFileChanges
+        ? {
+            code: "uncheckable_changes",
+            message: `File identities changed or could not be compared between ${seed} and ${end}, but the captured values do not yield a draftable change. Inspect the files and write an appropriate check.`,
+          }
+        : {
+            code: "no_change",
+            message: `No file under the home changed between checkpoints ${seed} and ${end}: save the change in the app before taking ${end}.`,
+          },
+    );
   if (changed.length > 0) {
     const { items: listed, omitted: more } = boundedList(
       changed,

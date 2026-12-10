@@ -64,8 +64,14 @@ Evidence file, without reopening the binary:
 Package filters accept exact `names`, `versions` and original `indices`; edge
 filters accept original edge `indices`, `from_indices` and `to_indices`.
 Filters intersect, and an empty filter array selects nothing. `offset` counts
-matching records; `limit` defaults to 64. Pages retain original indices scoped
-to the parent Evidence, selected fields, examined coverage and the next offset.
+matching records; `limit` defaults to 64. Pages may return fewer rows than
+`limit` to fit the analysis-view byte budget. Follow `coverage.next_offset` with
+the same filters and limit to continue; a single row that exceeds the view
+budget by itself is returned alone if it fits the adapter's response limit.
+If the filters and other page metadata exceed the budget even with no rows,
+the view returns a resource constraint error. Retry with fewer filter values.
+Pages retain original indices scoped to the parent Evidence, selected fields,
+examined coverage and the next offset.
 Default package fields omit dependency vectors; explicitly select
 `dependencies` to obtain direct references. No dependency path is traversed.
 

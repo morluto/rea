@@ -7,7 +7,7 @@ import {
   isDirectEntrypoint,
 } from "./process/CurrentEntrypointPath.js";
 
-import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { createDrainingStdioServe } from "./main/DrainingStdioTransport.js";
 
 import { parseConfig } from "./config/parseConfig.js";
 import type { McpHttpCommand } from "./cliBuiltinArguments.js";
@@ -20,7 +20,6 @@ import { SERVER_START_FAILED } from "./server/serverStartFailure.js";
 import {
   createExitStatus,
   latchSignalShutdown,
-  registerProcessShutdown,
   registerSignalShutdown,
   type ExitStatus,
   type SignalLatch,
@@ -30,15 +29,25 @@ import {
   type McpHttpEndpoint,
 } from "./config/mcpHttpEndpoint.js";
 
-const runtimeDependencies = (): RuntimeDependencies => ({
+const runtimeDependencies = (
+  exit: ExitStatus = createExitStatus((code) => {
+    process.exitCode = code;
+  }),
+): RuntimeDependencies => ({
   env: process.env,
   stdin: process.stdin,
-  serve: serveStdio,
+  serve: createDrainingStdioServe(
+    (remaining) => {
+      exit.signal(1);
+      process.stderr.write(
+        `MCP stdio drain timed out with ${remaining} unanswered request(s).\n`,
+      );
+    },
+    () => exit.signal(1),
+  ),
   writeStderr: (text) => process.stderr.write(text),
-  setExitCode: (code) => {
-    process.exitCode = code;
-  },
-  registerShutdown: registerProcessShutdown,
+  setExitCode: exit.set,
+  registerShutdown: (handler) => registerSignalShutdown(() => handler()),
 });
 
 /** Replace stdio with the streamable HTTP listener; signals alone end it, never stdin. */
@@ -144,21 +153,26 @@ const runWithUserConfiguration = async (
 
 /** Run the executable boundary without exposing an unexpected startup cause. */
 export const runEntrypoint = async (
-  start: () => Promise<number> = () =>
-    runWithUserConfiguration(runtimeDependencies()),
+  start?: () => Promise<number>,
   writeStderr: (text: string) => void = (text) => process.stderr.write(text),
-  setExitCode: (code: number) => void = (code) => {
-    process.exitCode = code;
-  },
+  setExitCode?: (code: number) => void,
 ): Promise<void> => {
+  const exit = createExitStatus(
+    setExitCode ??
+      ((code) => {
+        process.exitCode = code;
+      }),
+  );
+  const runStart =
+    start ?? (() => runWithUserConfiguration(runtimeDependencies(exit)));
   try {
-    setExitCode(await start());
+    exit.set(await runStart());
   } catch (cause: unknown) {
     // Intentionally redact the startup cause from caller-visible output;
     // unexpected failures must not leak internal details.
     void cause;
     writeStderr(`${SERVER_START_FAILED}\n`);
-    setExitCode(1);
+    exit.set(1);
   }
 };
 

@@ -513,42 +513,34 @@ export const parseAndroidManifestComponents = (
       "The manifest declares no <application> element, so no components were projected.",
     );
   // Dropped declarations mean the inventory is not the whole manifest.
-  if (unnamed > 0) {
-    limitations.push(
+  const addPartialLimitation = (message: string): void => {
+    limitations.push(message);
+    truncated = true;
+  };
+  if (unnamed > 0)
+    addPartialLimitation(
       `${String(unnamed)} component declaration(s) without android:name are omitted from the inventory.`,
     );
-    truncated = true;
-  }
-  if (invalidNames > 0) {
-    limitations.push(
+  if (invalidNames > 0)
+    addPartialLimitation(
       `${String(invalidNames)} component name value(s) are empty or do not fit DEX binary class-name syntax; the raw declaration is retained without resolving it as an identity.`,
     );
-    truncated = true;
-  }
-  if (packageHasInvalidWhitespace) {
-    limitations.push(
+  if (packageHasInvalidWhitespace)
+    addPartialLimitation(
       "The manifest package has surrounding whitespace; relative component names were not resolved against it.",
     );
-    truncated = true;
-  }
-  if (packageHasUnsupportedPackageSyntax) {
-    limitations.push(
+  if (packageHasUnsupportedPackageSyntax)
+    addPartialLimitation(
       "The manifest package does not fit the supported Java package-name syntax; package-relative component names were not resolved against it.",
     );
-    truncated = true;
-  }
-  if (providerPermissionOverridesUnknown > 0) {
-    limitations.push(
+  if (providerPermissionOverridesUnknown > 0)
+    addPartialLimitation(
       `${String(providerPermissionOverridesUnknown)} provider(s) declare android:readPermission or android:writePermission; operation-specific permission overrides are retained in the manifest text but are not projected.`,
     );
-    truncated = true;
-  }
-  if (malformedAuthoritySegments > 0) {
-    limitations.push(
+  if (malformedAuthoritySegments > 0)
+    addPartialLimitation(
       `${String(malformedAuthoritySegments)} provider authority segment(s) are empty or have surrounding whitespace; exact segments are retained and their registration is not established.`,
     );
-    truncated = true;
-  }
   if (providerDefaultsUnknown > 0)
     limitations.push(
       `${String(providerDefaultsUnknown)} provider(s) omit android:exported and the target SDK is unknown, so Android's export default for them is not established.`,
@@ -565,24 +557,18 @@ export const parseAndroidManifestComponents = (
     limitations.push(
       `${String(nonliteralGrantUriPermissions)} provider(s) set android:grantUriPermissions to a nonliteral boolean; the declared URI-grant state is unknown.`,
     );
-  if (unresolvedPackages > 0) {
-    limitations.push(
+  if (unresolvedPackages > 0)
+    addPartialLimitation(
       `${String(unresolvedPackages)} package-relative component name(s) remain unresolved because the manifest package is absent or contains a resource/placeholder token, or its syntax is unsupported; the declared name is retained.`,
     );
-    truncated = true;
-  }
-  if (unresolvedTargetActivities > 0) {
-    limitations.push(
+  if (unresolvedTargetActivities > 0)
+    addPartialLimitation(
       `${String(unresolvedTargetActivities)} activity-alias targetActivity value(s) are empty, malformed, unresolved against the manifest package, or do not match a preceding activity declaration; each exact declared value is retained.`,
     );
-    truncated = true;
-  }
-  if (unresolvedTokens > 0) {
-    limitations.push(
+  if (unresolvedTokens > 0)
+    addPartialLimitation(
       `${String(unresolvedTokens)} component name(s) contain an unresolved resource or manifest placeholder token; the declared name is retained without claiming a resolved identity.`,
     );
-    truncated = true;
-  }
   if (permissionBudgetLimited)
     limitations.push(
       `Projected component permission values are capped at ${String(ANDROID_MANIFEST_LIMITS.permissionBytes)} total bytes; omitted copies have permission_source "unknown".`,
@@ -603,12 +589,10 @@ export const parseAndroidManifestComponents = (
     limitations.push(
       `Projected component process declarations are capped at ${String(ANDROID_MANIFEST_LIMITS.processBytes)} total bytes; omitted values are null.`,
     );
-  if (unresolvedPermissionTokens > 0) {
-    limitations.push(
+  if (unresolvedPermissionTokens > 0)
+    addPartialLimitation(
       `${String(unresolvedPermissionTokens)} permission value(s) contain unresolved resource or manifest-placeholder tokens; their effective values are unknown.`,
     );
-    truncated = true;
-  }
   if (invalidExported > 0) {
     limitations.push(
       `${String(invalidExported)} component(s) with intent filters target API 31 or later and omit android:exported; Android requires an explicit value, so the inventory does not infer a default.`,
@@ -618,12 +602,10 @@ export const parseAndroidManifestComponents = (
     limitations.push(
       `${String(unknownFilteredExportDefaults)} filtered component(s) omit android:exported and the target SDK is unknown, so the applicable export rule is not established.`,
     );
-  if (unresolvedNames > 0) {
-    limitations.push(
+  if (unresolvedNames > 0)
+    addPartialLimitation(
       `${String(unresolvedNames)} component name(s) keep their declared form because the resolved-name byte budget (${String(ANDROID_MANIFEST_LIMITS.resolvedNameBytes)}) was exhausted.`,
     );
-    truncated = true;
-  }
   if (capacityTruncated)
     limitations.push(
       `The component inventory reached a capacity limit: ${String(ANDROID_MANIFEST_LIMITS.components)} declarations, ${String(ANDROID_MANIFEST_LIMITS.intentFilters)} filters or ${String(ANDROID_MANIFEST_LIMITS.intentValues)} values per component, ${String(ANDROID_MANIFEST_LIMITS.authorities)} authorities per provider, ${String(ANDROID_MANIFEST_LIMITS.authorityBytes)} total authority bytes, or ${String(ANDROID_MANIFEST_LIMITS.permissionBytes)} total permission bytes, or ${String(ANDROID_MANIFEST_LIMITS.processBytes)} total process bytes.`,

@@ -4,15 +4,16 @@ import { describe, expect, it } from "vitest";
 import { createEvidence } from "../evidence.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
-  createJavaScriptApplicationEdge,
   createJavaScriptApplicationGraph,
   type JavaScriptApplicationGraph,
 } from "./javascriptApplicationGraph.js";
 import {
   graphComparisonInput,
   artifactEvidence,
+  canonicalModuleGraphFixture,
   fixtureNode,
   completeCoverage,
+  graphForNode,
 } from "./javascriptApplicationGraph.fixture.js";
 import { compareJavaScriptApplicationVersions } from "./javascriptApplicationVersionComparison.js";
 import {
@@ -26,57 +27,25 @@ const RIGHT_SHA = "b".repeat(64);
 const buildGraph = (
   artifactSha: string,
   version: number,
-): JavaScriptApplicationGraph => {
-  const nodes = ["a", "b", "c"].map((name) =>
-    fixtureNode(
-      "javascript-module",
-      {
-        strategy: "canonical-path",
-        stability: "artifact-version",
-        artifact_sha256: artifactSha,
-        path: `${name}.js`,
-      },
-      `${name}.js`,
-      {
-        structural_fingerprint_sha256: name
-          .charCodeAt(0)
-          .toString(16)
-          .padStart(64, "0"),
-        structural_fingerprint_algorithm: "fixture",
-        source_sha256: (name === "b" ? version : 0)
-          .toString(16)
-          .padStart(64, "0"),
-      },
-      artifactEvidence(artifactSha, `${name}.js`),
-    ),
-  );
-  const [a, b, c] = nodes;
-  if (a === undefined || b === undefined || c === undefined)
-    throw new Error("Missing fixture node");
-  return createJavaScriptApplicationGraph({
-    schema: "JavaScriptApplicationGraph",
-    root_node_ids: [a.node_id],
-    nodes,
-    edges: [
-      createJavaScriptApplicationEdge({
-        source_node_id: a.node_id,
-        target_node_id: b.node_id,
-        relation: "imports",
-        properties: {},
-        evidence: artifactEvidence(artifactSha, "a.js"),
-      }),
-      createJavaScriptApplicationEdge({
-        source_node_id: b.node_id,
-        target_node_id: c.node_id,
-        relation: "imports",
-        properties: {},
-        evidence: artifactEvidence(artifactSha, "b.js"),
-      }),
+): JavaScriptApplicationGraph =>
+  canonicalModuleGraphFixture(
+    artifactSha,
+    ["a", "b", "c"],
+    [
+      ["a", "b", "imports"],
+      ["b", "c", "imports"],
     ],
-    coverage: completeCoverage,
-    limitations: [],
-  });
-};
+    (name) => ({
+      structural_fingerprint_sha256: name
+        .charCodeAt(0)
+        .toString(16)
+        .padStart(64, "0"),
+      structural_fingerprint_algorithm: "fixture",
+      source_sha256: (name === "b" ? version : 0)
+        .toString(16)
+        .padStart(64, "0"),
+    }),
+  );
 
 const compare = () =>
   compareJavaScriptApplicationVersions(
@@ -138,14 +107,7 @@ const occurrenceGraph = (
     },
     artifactEvidence(sourceSha256, "main.js"),
   );
-  return createJavaScriptApplicationGraph({
-    schema: "JavaScriptApplicationGraph",
-    root_node_ids: [module.node_id],
-    nodes: [module],
-    edges: [],
-    coverage: completeCoverage,
-    limitations: [],
-  });
+  return graphForNode(module);
 };
 
 const occurrenceDifferences: readonly {

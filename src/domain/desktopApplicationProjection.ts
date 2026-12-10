@@ -1,3 +1,4 @@
+import { parentPath } from "./inventoryParentPath.js";
 import { IL2CPP_METADATA_VERSIONS } from "./il2cpp/il2cppMetadata.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { desktopPathConventions } from "./nativeConvention.js";
@@ -6,6 +7,7 @@ import type { DesktopApplication, DesktopFile } from "./desktopApplication.js";
 /** The most next probes this projection derives from any one fact. */
 export const DESKTOP_PROBES_PER_FACT = 2;
 
+const SATELLITE_ASSEMBLY = /\.resources\.dll$/iu;
 const IL2CPP_METADATA_VERSION_SET = new Set<number>(IL2CPP_METADATA_VERSIONS);
 
 const COMPONENT_MARKERS = [
@@ -67,31 +69,12 @@ const RUNTIME_FACADE =
 
 const baseName = (path: string): string =>
   path.slice(path.lastIndexOf("/") + 1);
-const directoryOf = (path: string): string => {
-  const slash = path.lastIndexOf("/");
-  return slash < 0 ? "" : path.slice(0, slash);
-};
 const stemOf = (name: string): string => {
   const dot = name.lastIndexOf(".");
   return dot <= 0 ? name : name.slice(0, dot);
 };
 
-/**
- * Stems the release names as its own code: a host's `<name>.runtimeconfig.json`
- * or `<name>.deps.json`, and an assembly shipped with its `<name>.pdb`.
- */
-const applicationStems = (files: readonly DesktopFile[]): Set<string> => {
-  const stems = new Set<string>();
-  for (const file of files) {
-    if (file.kind !== "file") continue;
-    const name = baseName(file.path).toLowerCase();
-    const directory = directoryOf(file.path).toLowerCase();
-    for (const suffix of [".runtimeconfig.json", ".deps.json", ".pdb"])
-      if (name.endsWith(suffix) && name.length > suffix.length)
-        stems.add(`${directory}/${name.slice(0, -suffix.length)}`);
-  }
-  return stems;
-};
+const COMPANION_SUFFIXES = [".runtimeconfig.json", ".deps.json", ".pdb"];
 
 /** Native executables a release starts from: the shallowest PE .exe or extensionless ELF/Mach-O images. */
 const mainExecutables = (files: readonly DesktopFile[]): DesktopFile[] => {
@@ -110,22 +93,31 @@ const mainExecutables = (files: readonly DesktopFile[]): DesktopFile[] => {
 };
 
 const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
-  const managed: DesktopFile[] = [];
-  const mono: DesktopFile[] = [];
-  const monoDirectories = new Set<string>();
-  const managedIl2cppBackup: DesktopFile[] = [];
-  const metadata: DesktopFile[] = [];
-  const supportedMetadata: DesktopFile[] = [];
-  const il2cpp: DesktopFile[] = [];
-  const godot: DesktopFile[] = [];
-  const unityfs: DesktopFile[] = [];
-  const gamemaker: DesktopFile[] = [];
-  const unreal: DesktopFile[] = [];
-  const electron: DesktopFile[] = [];
-  const electronManifests: DesktopFile[] = [];
-  const directories = new Map<string, DesktopFile>();
-  const markerBasis: DesktopFile[][] = COMPONENT_MARKERS.map(() => []);
+  const classified = {
+    managed: [] as DesktopFile[],
+    /** Stems the release names as its own code through .NET companion files. */
+    applicationStems: new Set<string>(),
+    /** Managed assemblies whose CLI header declares manifest resources. */
+    managedResources: new Set<DesktopFile>(),
+    /** Libraries exporting UniFFI scaffolding, with the namespace named. */
+    uniffi: [] as { file: DesktopFile; namespace: string | null }[],
+    mono: [] as DesktopFile[],
+    monoDirectories: new Set<string>(),
+    managedIl2cppBackup: [] as DesktopFile[],
+    metadata: [] as DesktopFile[],
+    supportedMetadata: [] as DesktopFile[],
+    il2cpp: [] as DesktopFile[],
+    godot: [] as DesktopFile[],
+    unityfs: [] as DesktopFile[],
+    gamemaker: [] as DesktopFile[],
+    unreal: [] as DesktopFile[],
+    electron: [] as DesktopFile[],
+    electronManifests: [] as DesktopFile[],
+    directories: new Map<string, DesktopFile>(),
+    markerBasis: COMPONENT_MARKERS.map((): DesktopFile[] => []),
+  };
 
+  const matchedGroups = new Set<DesktopFile[]>();
   for (const file of files) {
     let hasCli = false;
     let hasUnityRef = false;
@@ -134,18 +126,26 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     let hasSupportedMetadata = false;
     let hasIl2cppLib = false;
     let hasNativeImage = false;
-    let hasGodot = false;
-    let hasUnityfs = false;
-    let hasGamemaker = false;
-    let hasUnreal = false;
-    let hasElectron = false;
-    let hasElectronManifest = false;
-    if (file.kind === "directory") directories.set(file.path, file);
+    if (file.kind === "directory") classified.directories.set(file.path, file);
+    if (file.kind === "file") {
+      const name = baseName(file.path).toLowerCase();
+      for (const suffix of COMPANION_SUFFIXES)
+        if (name.endsWith(suffix) && name.length > suffix.length)
+          classified.applicationStems.add(
+            `${parentPath(file.path).toLowerCase()}/${name.slice(0, -suffix.length)}`,
+          );
+    }
 
     for (const fact of file.facts) {
       switch (fact.kind) {
         case "pe-cli-directory":
           hasCli = true;
+          break;
+        case "pe-cli-resources":
+          classified.managedResources.add(file);
+          break;
+        case "uniffi-export-convention":
+          classified.uniffi.push({ file, namespace: fact.value.namespace });
           break;
         case "unity-assembly-reference":
           hasUnityRef = true;
@@ -168,69 +168,51 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
           hasNativeImage = true;
           break;
         case "godot-pck-header":
-          hasGodot = true;
+          matchedGroups.add(classified.godot);
           break;
         case "unityfs-header":
-          hasUnityfs = true;
+          matchedGroups.add(classified.unityfs);
           break;
         case "gamemaker-form-header":
-          hasGamemaker = true;
+          matchedGroups.add(classified.gamemaker);
           break;
         case "unreal-container-convention":
-          hasUnreal = true;
+          matchedGroups.add(classified.unreal);
           break;
         case "electron-asar-convention":
-          hasElectron = true;
+          matchedGroups.add(classified.electron);
           break;
         case "electron-app-directory-convention":
-          hasElectronManifest = true;
+          matchedGroups.add(classified.electronManifests);
           break;
       }
     }
 
     if (hasCli) {
-      managed.push(file);
+      classified.managed.push(file);
       if (hasUnityRef) {
-        mono.push(file);
+        classified.mono.push(file);
         for (const fact of file.facts)
           if (fact.kind === "unity-assembly-reference")
-            monoDirectories.add(fact.value.managed_directory);
+            classified.monoDirectories.add(fact.value.managed_directory);
       }
-      if (hasIl2cppBackup) managedIl2cppBackup.push(file);
+      if (hasIl2cppBackup) classified.managedIl2cppBackup.push(file);
     }
     if (hasMetadata) {
-      metadata.push(file);
-      if (hasSupportedMetadata) supportedMetadata.push(file);
+      classified.metadata.push(file);
+      if (hasSupportedMetadata) classified.supportedMetadata.push(file);
     }
-    if (hasIl2cppLib && hasNativeImage) il2cpp.push(file);
-    if (hasGodot) godot.push(file);
-    if (hasUnityfs) unityfs.push(file);
-    if (hasGamemaker) gamemaker.push(file);
-    if (hasUnreal) unreal.push(file);
-    if (hasElectron) electron.push(file);
-    if (hasElectronManifest) electronManifests.push(file);
+    if (hasIl2cppLib && hasNativeImage) classified.il2cpp.push(file);
+    if (matchedGroups.size > 0) {
+      for (const group of matchedGroups) group.push(file);
+      matchedGroups.clear();
+    }
     for (let i = 0; i < COMPONENT_MARKERS.length; i++)
       if (COMPONENT_MARKERS[i]!.expression.test(file.path))
-        markerBasis[i]!.push(file);
+        classified.markerBasis[i]!.push(file);
   }
 
-  return {
-    managed,
-    mono,
-    monoDirectories,
-    managedIl2cppBackup,
-    metadata,
-    supportedMetadata,
-    il2cpp,
-    godot,
-    unityfs,
-    gamemaker,
-    unreal,
-    electron,
-    electronManifests,
-    directories,
-    markerBasis,
-  };
+  return classified;
 };
 
 /** Interpret only the facts admitted by the directory reader, never target bytes. */
@@ -283,34 +265,18 @@ export const projectDesktopApplication = (
     probes.set(probe_id, { probe_id, ...semantic });
   };
 
-  const {
-    managed,
-    mono,
-    monoDirectories,
-    managedIl2cppBackup,
-    metadata,
-    supportedMetadata,
-    il2cpp,
-    godot,
-    unityfs,
-    gamemaker,
-    unreal,
-    electron,
-    electronManifests,
-    directories,
-    markerBasis,
-  } = classifyDesktopFiles(files);
+  const classified = classifyDesktopFiles(files);
 
   candidate(
     "electron",
-    [...electron, ...electronManifests],
+    [...classified.electron, ...classified.electronManifests],
     "An app.asar, or an app folder with a package.json, in a resources directory suggests an Electron application; archive validity and execution are unverified.",
     "inferred",
   );
   // The Electron application is the release's own code. Its probes come
   // first, so the stable priority sort keeps them ahead of bundled helpers,
   // including a managed helper that ships its own .runtimeconfig.json.
-  for (const file of electron) {
+  for (const file of classified.electron) {
     probe(
       "open_binary",
       file,
@@ -324,8 +290,8 @@ export const projectDesktopApplication = (
       "application",
     );
   }
-  for (const manifest of electronManifests) {
-    const folder = directories.get(directoryOf(manifest.path));
+  for (const manifest of classified.electronManifests) {
+    const folder = classified.directories.get(parentPath(manifest.path));
     if (folder !== undefined)
       probe(
         "analyze_javascript_application",
@@ -337,16 +303,16 @@ export const projectDesktopApplication = (
 
   candidate(
     "dotnet",
-    managed,
+    classified.managed,
     "PE optional headers declare nonempty CLI directories; CLR execution and metadata validity remain unverified.",
   );
-  if (monoDirectories.size > 0) {
-    for (const file of managed) {
+  if (classified.monoDirectories.size > 0) {
+    for (const file of classified.managed) {
       const conventions = desktopPathConventions(file.path);
       if (
         conventions.unityPredefinedAssembly &&
         conventions.unityManagedDirectory !== null &&
-        monoDirectories.has(conventions.unityManagedDirectory)
+        classified.monoDirectories.has(conventions.unityManagedDirectory)
       )
         probe(
           "inspect_managed_members",
@@ -356,73 +322,115 @@ export const projectDesktopApplication = (
         );
     }
   }
-  for (const file of managedIl2cppBackup)
+  for (const file of classified.managedIl2cppBackup)
     probe(
       "inspect_managed_members",
       file,
       'Inventory types, members and user strings of this predefined script assembly in a Unity IL2CPP backup folder; its correspondence to the shipped native code is unknown. Start with detail "summary" and page rows through inspect_analysis_view.',
       "application",
     );
-  const ownStems = applicationStems(files);
   const isOwn = (file: DesktopFile): boolean =>
-    ownStems.has(
-      `${directoryOf(file.path).toLowerCase()}/${stemOf(baseName(file.path)).toLowerCase()}`,
+    classified.applicationStems.has(
+      `${parentPath(file.path).toLowerCase()}/${stemOf(baseName(file.path)).toLowerCase()}`,
     );
-  for (const file of [...managed].sort(
+  const defer = (
+    operation: DesktopApplication["deferred_probes"][number]["operation"],
+    reason: DesktopApplication["deferred_probes"][number]["reason"],
+    file: DesktopFile,
+    rationale: string,
+  ) => {
+    const key = `${operation}:${reason}`;
+    const group = deferred.get(key);
+    deferred.set(
+      key,
+      group === undefined
+        ? {
+            operation,
+            reason,
+            count: 1,
+            example_file_id: file.file_id,
+            rationale,
+          }
+        : { ...group, count: group.count + 1 },
+    );
+  };
+  const protobufRuntime = files.some(
+    (file) => baseName(file.path).toLowerCase() === "google.protobuf.dll",
+  );
+  for (const file of [...classified.managed].sort(
     (left, right) => Number(isOwn(right)) - Number(isOwn(left)),
   )) {
-    if (isOwn(file)) {
-      probe(
+    const own = isOwn(file);
+    // Ownership wins over the name patterns below, as for every probe.
+    if (!own && RUNTIME_FACADE.test(baseName(file.path))) {
+      defer(
         "inspect_managed_artifact",
+        "runtime-facade",
         file,
-        "Inspect the declared managed metadata and references of an assembly this release names as its own (a matching .runtimeconfig.json, .deps.json or .pdb).",
-        "application",
+        "Runtime and framework assemblies (System.*, Microsoft.*, mscorlib, netstandard, UnityEngine and similar) shipped beside the application; inspect one only when the question concerns the runtime itself.",
       );
       continue;
     }
-    if (RUNTIME_FACADE.test(baseName(file.path))) {
-      const group = deferred.get("inspect_managed_artifact");
-      if (group === undefined)
-        deferred.set("inspect_managed_artifact", {
-          operation: "inspect_managed_artifact",
-          reason: "runtime-facade",
-          count: 1,
-          example_file_id: file.file_id,
-          rationale:
-            "Runtime and framework assemblies (System.*, Microsoft.*, mscorlib, netstandard, UnityEngine and similar) shipped beside the application; inspect one only when the question concerns the runtime itself.",
-        });
-      else
-        deferred.set("inspect_managed_artifact", {
-          ...group,
-          count: group.count + 1,
-        });
+    // Localized satellite assemblies hold only translated resources.
+    if (!own && SATELLITE_ASSEMBLY.test(baseName(file.path))) {
+      defer(
+        "inspect_artifact",
+        "satellite-resources",
+        file,
+        "Localized satellite assemblies (*.resources.dll) hold only translated resources; inventory one with inspect_artifact when the question concerns a language's strings.",
+      );
       continue;
     }
     probe(
       "inspect_managed_artifact",
       file,
-      "Inspect the declared managed metadata and references.",
+      own
+        ? "Inspect the declared managed metadata and references of an assembly this release names as its own (a matching .runtimeconfig.json, .deps.json or .pdb)."
+        : "Inspect the declared managed metadata and references.",
+      own ? "application" : "dependency",
     );
+    if (classified.managedResources.has(file))
+      probe(
+        "inspect_artifact",
+        file,
+        "This assembly embeds manifest resources, such as a WPF <Assembly>.g.resources; inventory and extract them, then decode .baml views with inspect_baml.",
+        own ? "application" : "dependency",
+      );
+    if (protobufRuntime && own)
+      probe(
+        "recover_protobuf_descriptors",
+        file,
+        "Google.Protobuf ships with this release; recover the .proto descriptors this assembly's generated Reflection classes embed, as a FileDescriptorSet for decoding captured gRPC or protobuf traffic.",
+        "application",
+      );
   }
+  for (const { file, namespace } of classified.uniffi)
+    probe(
+      "inspect_uniffi_library",
+      file,
+      `This library exports UniFFI scaffolding${namespace === null ? "" : ` for namespace ${namespace}`}; recover its objects, methods, functions and checksums without loading it.`,
+      "application",
+    );
+
   candidate(
     "unity-mono",
-    mono,
+    classified.mono,
     "Managed assemblies in a Unity Data/Managed layout reference UnityEngine assemblies.",
   );
-  for (const file of supportedMetadata)
+  for (const file of classified.supportedMetadata)
     probe(
       "inspect_il2cpp_metadata",
       file,
       "Inventory this supported-version metadata candidate; complete validity and native binary correspondence remain unverified.",
     );
-  if (metadata.length > 0 && il2cpp.length > 0) {
+  if (classified.metadata.length > 0 && classified.il2cpp.length > 0) {
     candidate(
       "unity-il2cpp",
-      [...metadata, ...il2cpp],
+      [...classified.metadata, ...classified.il2cpp],
       "IL2CPP metadata magic and conventionally named native libraries coexist; metadata validity and build correspondence are unverified.",
       "inferred",
     );
-    for (const file of il2cpp)
+    for (const file of classified.il2cpp)
       probe(
         "open_binary",
         file,
@@ -431,17 +439,17 @@ export const projectDesktopApplication = (
   }
   candidate(
     "godot",
-    godot,
+    classified.godot,
     "A standalone or trailer-located Godot pack header was observed; pack contents and encryption are unexamined.",
   );
-  for (const file of godot)
+  for (const file of classified.godot)
     probe(
       "open_binary",
       file,
       "Select this Godot pack carrier with open_binary, then call inspect_artifact to inventory its members, including a pack embedded in an executable's trailer; encrypted packs report their members as unavailable.",
       "application",
     );
-  for (const file of unityfs)
+  for (const file of classified.unityfs)
     probe(
       "open_binary",
       file,
@@ -449,12 +457,12 @@ export const projectDesktopApplication = (
     );
   candidate(
     "gamemaker",
-    gamemaker,
+    classified.gamemaker,
     "A FORM container begins with a GEN8 chunk; its game resources remain unexamined.",
   );
   candidate(
     "unreal",
-    unreal,
+    classified.unreal,
     "Unreal Content/Paks paths or an IoStore TOC header suggest an Unreal package layout.",
     "inferred",
   );
@@ -501,7 +509,7 @@ export const projectDesktopApplication = (
     }
   }
   for (let i = 0; i < COMPONENT_MARKERS.length; i++) {
-    const basis = markerBasis[i]!;
+    const basis = classified.markerBasis[i]!;
     if (basis.length === 0) continue;
     const marker = COMPONENT_MARKERS[i]!;
     const semantic = {

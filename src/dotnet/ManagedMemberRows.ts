@@ -93,7 +93,7 @@ const canIterateMemberIntervals = (
     return false;
   for (const entry of memberLists.entries) {
     const range = table === 4 ? entry.field : entry.method;
-    if (range.start.value === null || range.end === null) return false;
+    if (range.start === null || range.end === null) return false;
   }
   return true;
 };

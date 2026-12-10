@@ -1,5 +1,8 @@
 import { invariantViolation } from "../internalInvariant.js";
-import { readBinaryPlistLayout } from "./binaryPlistLayout.js";
+import {
+  readBinaryPlistLayout,
+  writeBinaryPlistUnsigned,
+} from "./binaryPlistLayout.js";
 import { parseBinary } from "plist";
 import { markPlistDictionary } from "./plistUid.js";
 import {
@@ -47,12 +50,8 @@ const scalarArrayInput = (
       compatibleLayout.objectOffset(object),
       tableOffset + index * 8,
     );
-    let reference = BigInt(index);
     const offset = rootOffset + 10 + index * referenceWidth;
-    for (let byte = referenceWidth - 1; byte >= 0; byte -= 1) {
-      output[offset + byte] = Number(reference & 0xffn);
-      reference >>= 8n;
-    }
+    writeBinaryPlistUnsigned(output, offset, referenceWidth, BigInt(index));
   }
   output.writeBigUInt64BE(BigInt(rootOffset), tableOffset + objectCount * 8);
   const nextTrailer = output.length - 32;
@@ -103,17 +102,23 @@ export const decodeBinaryPropertyList = (
   bytes: Buffer,
   plan: PlistDecodePreflight,
   metadata: BinaryPlistScalarMetadata = scanBinaryPlistScalars(bytes, plan),
+  options: { readonly exactIntegers?: boolean } = {},
 ): ParsedPropertyList => ({
-  value: decodeBinaryPlistValue(bytes, plan, metadata),
+  value: decodeBinaryPlistValue(bytes, plan, metadata, options),
   numberLiterals: metadata.literals,
   duplicateKeys: binaryPlistDuplicateKeys(plan),
 });
 
-/** Decode validated source containers without losing dictionary keys or alias occurrence identity. */
+/**
+ * Decode validated source containers without losing dictionary keys or alias occurrence identity.
+ * With `exactIntegers`, an integer object beyond the exact range of a JSON number decodes as its
+ * exact `bigint` source value instead of the pinned decoder's rounded number.
+ */
 export const decodeBinaryPlistValue = (
   bytes: Buffer,
   plan: PlistDecodePreflight,
   metadata: BinaryPlistScalarMetadata = scanBinaryPlistScalars(bytes, plan),
+  { exactIntegers = false }: { readonly exactIntegers?: boolean } = {},
 ): unknown => {
   const source = plan.binaryValuePlan;
   if (source === undefined)
@@ -125,6 +130,20 @@ export const decodeBinaryPlistValue = (
       source.scalars.map(({ object }) => object),
     ),
   ) as unknown[];
+  if (exactIntegers && metadata.exactIntegers.length > 0) {
+    const layout = readBinaryPlistLayout(bytes);
+    if (!layout.ok)
+      throw invariantViolation(
+        "binary plist trailer was not validated by its preflight",
+      );
+    const exact = new Map(
+      metadata.exactIntegers.map(({ offset, value }) => [offset, value]),
+    );
+    source.scalars.forEach(({ object }, index) => {
+      const value = exact.get(Number(layout.value.objectOffset(object)));
+      if (value !== undefined) scalars[index] = value;
+    });
+  }
   const scalarIndex = new Map(
     source.scalars.map((scalar, index) => [scalar.object, index]),
   );
@@ -193,53 +212,34 @@ const storedPlistPayload = (
   return { type, payload: bytes.subarray(start, end) };
 };
 
-const WIDE_DECODERS = {
-  "utf-16le": {
-    strip: {
-      fatal: new TextDecoder("utf-16le", { fatal: true, ignoreBOM: false }),
-      lossy: new TextDecoder("utf-16le", { fatal: false, ignoreBOM: false }),
-    },
-    keep: {
-      fatal: new TextDecoder("utf-16le", { fatal: true, ignoreBOM: true }),
-      lossy: new TextDecoder("utf-16le", { fatal: false, ignoreBOM: true }),
-    },
-  },
-  "utf-16be": {
-    strip: {
-      fatal: new TextDecoder("utf-16be", { fatal: true, ignoreBOM: false }),
-      lossy: new TextDecoder("utf-16be", { fatal: false, ignoreBOM: false }),
-    },
-    keep: {
-      fatal: new TextDecoder("utf-16be", { fatal: true, ignoreBOM: true }),
-      lossy: new TextDecoder("utf-16be", { fatal: false, ignoreBOM: true }),
-    },
-  },
-} as const;
-
 /** Decode declared wide text while preserving readable portions on a malformed input. */
-const storedWideText = (
-  payload: Buffer,
+const wideTextDecoder = (
   encoding: "utf-16le" | "utf-16be",
   ignoreBOM: boolean,
-): BinaryPlistText => {
-  const decoders = WIDE_DECODERS[encoding][ignoreBOM ? "keep" : "strip"];
-  try {
-    const text = decoders.fatal.decode(payload);
-    return { text, complete: true };
-  } catch (cause: unknown) {
-    if (!(cause instanceof TypeError)) throw cause;
-    return {
-      text: decoders.lossy.decode(payload),
-      complete: false,
-    };
-  }
+) => {
+  const fatal = new TextDecoder(encoding, { fatal: true, ignoreBOM });
+  const lossy = new TextDecoder(encoding, { ignoreBOM });
+  return (payload: Buffer): BinaryPlistText => {
+    try {
+      return { text: fatal.decode(payload), complete: true };
+    } catch (cause: unknown) {
+      if (!(cause instanceof TypeError)) throw cause;
+      return { text: lossy.decode(payload), complete: false };
+    }
+  };
 };
+
+const DATA_TEXT_DECODERS = {
+  "utf-16le": wideTextDecoder("utf-16le", false),
+  "utf-16be": wideTextDecoder("utf-16be", false),
+};
+const decodeWideString = wideTextDecoder("utf-16be", true);
 
 /** Scan data bytes as before unless a byte order mark names a specific encoding. */
 const storedDataText = (payload: Buffer): BinaryPlistText | null => {
   const encoding = byteOrderMarkEncoding(payload);
   if (encoding === "utf-32") return null;
-  if (encoding !== null) return storedWideText(payload, encoding, false);
+  if (encoding !== null) return DATA_TEXT_DECODERS[encoding](payload);
   const text = payload.toString("utf8");
   // This decode preserves a UTF-8 BOM. It declares text just as a wide
   // mark does; unmarked data remains eligible for best-effort raw scanning.
@@ -260,7 +260,7 @@ const storedPlistText = (
     case 5:
       return { text: payload.toString("latin1"), complete: true };
     case 6:
-      return storedWideText(payload, "utf-16be", true);
+      return decodeWideString(payload);
     default:
       return {
         text: payload.toString("utf8"),

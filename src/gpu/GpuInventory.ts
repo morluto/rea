@@ -29,7 +29,6 @@ import {
 import {
   projectZstandardFrameAllowance,
   ZstandardFrameAllowanceError,
-  type ZstandardFrameAllowance,
 } from "../domain/compression/zstandardFrameAllowance.js";
 import {
   ZSTANDARD_MAGIC_BYTES,
@@ -1023,12 +1022,7 @@ export class GpuInventory {
                 GPU_OBJECT_BYTES_LIMIT,
                 "bytes",
               );
-            const decodeRefilledWindow = async (): Promise<{
-              buffer: Buffer;
-              consumedBytes: number;
-              inputExhausted: boolean;
-              frameAllowanceReached?: ZstandardFrameAllowance;
-            }> => {
+            const decodeRefilledWindow = async () => {
               // Retire the previous window before allocating its replacement.
               // `declaredDecodedSize` was already reserved when the cached path began.
               encoded = undefined;
@@ -1050,12 +1044,7 @@ export class GpuInventory {
             };
             let refilled = false;
             let completed:
-              | {
-                  buffer: Buffer;
-                  consumedBytes: number;
-                  inputExhausted: boolean;
-                  frameAllowanceReached?: ZstandardFrameAllowance;
-                }
+              | Awaited<ReturnType<typeof decodeGpuPayloadStream>>
               | undefined = await decodeGpuPayloadStream(
               encoded,
               compression,

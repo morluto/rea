@@ -1,4 +1,5 @@
 import type { Client } from "@modelcontextprotocol/client";
+import { expect } from "vitest";
 
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -21,3 +22,17 @@ export const fileInspectionTest = mcpTest.extend<{ client: Client }>({
     }
   },
 });
+
+/** File inspections publish Evidence and can be repeated without changing the source. */
+export const expectInspectionHints = async (
+  client: Client,
+  name: string,
+): Promise<void> => {
+  const advertised = (await client.listTools()).tools.find(
+    (tool) => tool.name === name,
+  );
+  expect(advertised?.annotations).toMatchObject({
+    readOnlyHint: false,
+    idempotentHint: true,
+  });
+};

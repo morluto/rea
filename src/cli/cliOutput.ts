@@ -275,19 +275,21 @@ const validateCliOutputControls = (
   rootVersion: boolean,
   global: CliGlobalArguments,
 ): CliOutputArgumentValidation => {
+  const reject = (
+    code: Extract<CliOutputArgumentValidation, { readonly ok: false }>["code"],
+    message: string,
+  ): CliOutputArgumentValidation => ({
+    ok: false,
+    format: format === "yaml" || format === "jsonl" ? format : "json",
+    code,
+    message,
+  });
   if (invalidValue !== undefined)
-    return {
-      ok: false,
-      format: format === "yaml" || format === "jsonl" ? format : "json",
-      code: "INVALID_OUTPUT_VALUE",
-      message: invalidValue,
-    };
+    return reject("INVALID_OUTPUT_VALUE", invalidValue);
   if (filterPaths?.ok === false)
-    return {
-      ok: false,
-      format: format === "yaml" || format === "jsonl" ? format : "json",
-      code: "INVALID_OUTPUT_FILTER",
-      message: {
+    return reject(
+      "INVALID_OUTPUT_FILTER",
+      {
         unclosed_slice:
           "The --filter-output expression has a slice without a closing ]. Close the slice or remove --filter-output.",
         extra_slice_bounds:
@@ -297,75 +299,56 @@ const validateCliOutputControls = (
         invalid_array_index:
           "The --filter-output expression has an invalid array index. Use a finite integer in [index].",
       }[filterPaths.error.kind],
-    };
+    );
   const delimited = format === "csv" || format === "tsv";
   // Name missing delimited controls before their combination checks; preserve
   // existing precedence for Incur's other output flags.
   if (missingValue !== undefined && (delimited || missingValue === "--columns"))
-    return {
-      ok: false,
-      format: format === "yaml" || format === "jsonl" ? format : "json",
-      code: "MISSING_OUTPUT_VALUE",
-      message: missingCliOutputValueMessage(missingValue),
-    };
+    return reject(
+      "MISSING_OUTPUT_VALUE",
+      missingCliOutputValueMessage(missingValue),
+    );
   const discoveryFlag = delimited ? discoveryRowFormatFlag(global) : undefined;
   if (delimited && discoveryFlag !== undefined)
-    return {
-      ok: false,
-      format: "json",
-      code: "UNSUPPORTED_OUTPUT_COMBINATION",
-      message: `${discoveryFlag} returns a complete document and does not support --format ${format}. Use --format json, yaml, md, toon, or jsonl; CSV/TSV output is available only for selected row collections.`,
-    };
+    return reject(
+      "UNSUPPORTED_OUTPUT_COMBINATION",
+      `${discoveryFlag} returns a complete document and does not support --format ${format}. Use --format json, yaml, md, toon, or jsonl; CSV/TSV output is available only for selected row collections.`,
+    );
   if (delimited && rootVersion)
-    return {
-      ok: false,
-      format: "json",
-      code: "UNSUPPORTED_OUTPUT_COMBINATION",
-      message:
-        "CSV/TSV output is available only for selected row collections, not --version.",
-    };
+    return reject(
+      "UNSUPPORTED_OUTPUT_COMBINATION",
+      "CSV/TSV output is available only for selected row collections, not --version.",
+    );
   if (delimited && (filterOutput === undefined || columns === undefined))
-    return {
-      ok: false,
-      format: "json",
-      code: "UNSUPPORTED_OUTPUT_COMBINATION",
-      message:
-        "CSV/TSV output requires --filter-output <row-array-path> and --columns <column,...>; nested Evidence is not flattened.",
-    };
+    return reject(
+      "UNSUPPORTED_OUTPUT_COMBINATION",
+      "CSV/TSV output requires --filter-output <row-array-path> and --columns <column,...>; nested Evidence is not flattened.",
+    );
   if (!delimited && columns !== undefined)
-    return {
-      ok: false,
-      format: format === "yaml" || format === "jsonl" ? format : "json",
-      code: "UNSUPPORTED_OUTPUT_COMBINATION",
-      message: "--columns is available only with --format csv or --format tsv.",
-    };
+    return reject(
+      "UNSUPPORTED_OUTPUT_COMBINATION",
+      "--columns is available only with --format csv or --format tsv.",
+    );
   if (delimited && (tokenWindow || tokenCount))
-    return {
-      ok: false,
-      format: "json",
-      code: "UNSUPPORTED_OUTPUT_COMBINATION",
-      message:
-        "Token counting and token windows cannot preserve CSV/TSV records or metadata. Remove --token-count/--token-limit/--token-offset.",
-    };
+    return reject(
+      "UNSUPPORTED_OUTPUT_COMBINATION",
+      "Token counting and token windows cannot preserve CSV/TSV records or metadata. Remove --token-count/--token-limit/--token-offset.",
+    );
   if (
     tokenWindow &&
     (format === "json" || format === "jsonl" || format === "yaml")
   )
-    return {
-      ok: false,
-      format,
-      code: "UNSUPPORTED_OUTPUT_COMBINATION",
-      message: UNSUPPORTED_OUTPUT_COMBINATION_MESSAGE,
-    };
+    return reject(
+      "UNSUPPORTED_OUTPUT_COMBINATION",
+      UNSUPPORTED_OUTPUT_COMBINATION_MESSAGE,
+    );
   // Incur skips a valued flag without a value and then reports the flag
   // itself as unknown. Name the missing value instead.
   if (missingValue !== undefined)
-    return {
-      ok: false,
-      format: format === "yaml" || format === "jsonl" ? format : "json",
-      code: "MISSING_OUTPUT_VALUE",
-      message: missingCliOutputValueMessage(missingValue),
-    };
+    return reject(
+      "MISSING_OUTPUT_VALUE",
+      missingCliOutputValueMessage(missingValue),
+    );
   return { ok: true };
 };
 

@@ -1,3 +1,4 @@
+import { hexBytes } from "../kernel/byteToHex.js";
 import { readUint16At, readUint32At } from "./binaryContainer.js";
 import type {
   MegaDriveRomEntryMetadata,
@@ -209,14 +210,6 @@ export interface MegaDriveRom {
   /** False when any header fact could not be taken as declared. */
   readonly complete: boolean;
 }
-
-const HEX = "0123456789abcdef";
-
-const hexBytes = (bytes: Uint8Array): string => {
-  let out = "";
-  for (const byte of bytes) out += HEX[byte >> 4]! + HEX[byte & 0x0f]!;
-  return out;
-};
 
 const hasSegaAt = (bytes: Uint8Array, offset: number): boolean =>
   offset >= 0 &&
@@ -721,38 +714,28 @@ const parseMegaDriveImage = (
     },
     rom: busRange(romStart, romEnd),
     ram: busRange(ramStart, ramEnd),
-    external_ram: externalPresent
-      ? {
-          present: true,
-          raw_hex: hexBytes(externalRaw),
-          type: externalType,
-          battery_backed: knownExternal?.battery ?? null,
-          access: knownExternal?.access ?? null,
-          start: externalStart,
-          end: externalEnd,
-        }
-      : {
-          present: false,
-          raw_hex: hexBytes(externalRaw),
-          type: null,
-          battery_backed: null,
-          access: null,
-          start: null,
-          end: null,
-        },
+    external_ram: {
+      present: externalPresent,
+      raw_hex: hexBytes(externalRaw),
+      type: externalPresent ? externalType : null,
+      battery_backed: externalPresent ? (knownExternal?.battery ?? null) : null,
+      access: externalPresent ? (knownExternal?.access ?? null) : null,
+      start: externalPresent ? externalStart : null,
+      end: externalPresent ? externalEnd : null,
+    },
     image_bytes: image.length,
     smd_blocks: smd?.blocks ?? null,
   } satisfies MegaDriveRomMetadata;
 
-  const stored = (imageOffset: number): number | null =>
-    layout === "plain" ? imageOffset : null;
-  const entry = (
+  const buildRegion = (
     role: MegaDriveRomEntryMetadata["role"],
     imageOffset: number,
-  ): MegaDriveRomEntryMetadata => ({
-    kind: "mega-drive-rom-entry",
-    role,
-    image_offset: imageOffset,
+    bytes: Uint8Array,
+  ): MegaDriveRegion => ({
+    path: `${role}.bin`,
+    fileOffset: layout === "plain" ? imageOffset : null,
+    metadata: { kind: "mega-drive-rom-entry", role, image_offset: imageOffset },
+    bytes,
   });
 
   return ok({
@@ -760,24 +743,13 @@ const parseMegaDriveImage = (
     limitations,
     complete: limitations.length === 0,
     regions: [
-      {
-        path: "vectors.bin",
-        fileOffset: stored(0),
-        metadata: entry("vectors", 0),
-        bytes: image.subarray(0, VECTOR_BYTES),
-      },
-      {
-        path: "header.bin",
-        fileOffset: stored(SYSTEM_OFFSET),
-        metadata: entry("header", SYSTEM_OFFSET),
-        bytes: image.subarray(SYSTEM_OFFSET, MIN_IMAGE_BYTES),
-      },
-      {
-        path: "program.bin",
-        fileOffset: stored(0),
-        metadata: entry("program", 0),
-        bytes: image,
-      },
+      buildRegion("vectors", 0, image.subarray(0, VECTOR_BYTES)),
+      buildRegion(
+        "header",
+        SYSTEM_OFFSET,
+        image.subarray(SYSTEM_OFFSET, MIN_IMAGE_BYTES),
+      ),
+      buildRegion("program", 0, image),
     ],
   });
 };

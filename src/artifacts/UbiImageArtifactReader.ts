@@ -13,7 +13,7 @@ import {
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
   copyArtifactEntry,
-  malformedArtifact,
+  malformedArtifactFor,
   assertProducedEntry,
   type ArtifactEntry,
   type ArtifactReader,
@@ -89,7 +89,8 @@ export class UbiImageArtifactReader implements ArtifactReader {
     });
     this.#assertOpen(signal);
     options?.onCoverage?.({
-      status: "complete",
+      status:
+        this.#image?.volumeTable.copiesAgree === false ? "unknown" : "complete",
       limitations: [...(this.#image?.limitations ?? [])],
     });
     let index = 0;
@@ -260,11 +261,7 @@ function volumeStream(
   return source;
 }
 
-const formatFailure = (
-  detail: string,
-  options?: ErrorOptions,
-): ArtifactReaderFailure =>
-  malformedArtifact(FORMAT, `${LABEL} is malformed: ${detail}`, options);
+const formatFailure = malformedArtifactFor(FORMAT, LABEL);
 
 const parseFailure = (failure: UbiImageParseError): ArtifactReaderFailure => {
   switch (failure.kind) {

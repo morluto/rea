@@ -1,12 +1,10 @@
 import { expect, it } from "vitest";
 import { parseElfDependenciesFromHandle } from "./ElfDependencyParser.js";
-import {
-  elfDependencyByteSource,
-  elfDependencyFixture,
-} from "./ElfDependencies.fixture.js";
+import { elfDependencyFixture } from "./ElfDependencies.fixture.js";
+import { elfFixtureByteSource } from "./ElfByteSource.fixture.js";
 import { inspectElfDependenciesInputSchema } from "../../domain/native/elfDependencies.js";
 import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
-import { projectAnalysisView } from "../../domain/analysisView/analysisView.js";
+import { projectView } from "../../../tests/fixtures/projectAnalysisView.js";
 import type { AnalysisViewParent } from "../../domain/analysisView/analysisViewParent.js";
 import { analysisViewRequestSchema } from "../../domain/analysisView/analysisViewRequest.js";
 
@@ -16,7 +14,7 @@ const input = inspectElfDependenciesInputSchema.parse({
 
 const decode = (bytes: Buffer) =>
   parseElfDependenciesFromHandle(
-    elfDependencyByteSource(bytes),
+    elfFixtureByteSource(bytes),
     { path: input.path, sha256: "a".repeat(64), bytes: bytes.length },
     input,
     async () => {},
@@ -30,14 +28,8 @@ const parent = (report: unknown): AnalysisViewParent => ({
   limitations: [],
 });
 
-const project = (report: unknown, input: unknown) => {
-  const result = projectAnalysisView(
-    parent(report),
-    analysisViewRequestSchema.parse(input),
-  );
-  if (!result.ok) throw result.error;
-  return result.value;
-};
+const project = (report: unknown, input: unknown) =>
+  projectView(parent(report), input);
 
 const report = await decode(
   elfDependencyFixture({ needed: ["libc.so.6", "libc.so.6", "libm.so.6"] }),

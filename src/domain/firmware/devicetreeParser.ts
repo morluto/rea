@@ -3,7 +3,10 @@ import {
   type Devicetree,
   type InspectDevicetreeInput,
 } from "./devicetree.js";
-import { BinaryFormatFailure, BinaryReader } from "../binaryContainer.js";
+import {
+  rejectMalformedBinary as malformed,
+  BinaryReader,
+} from "../binaryContainer.js";
 import { knownCoverage } from "../coverageAccumulator.js";
 import { readDevicetreeHeader } from "./devicetreeHeader.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
@@ -24,9 +27,6 @@ export const devicetreeLimitFailure = (
     { name: limit, maximum },
   );
 
-const malformed = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
 const align = (n: number) => Math.ceil(n / 4) * 4;
 const hex = (n: bigint) => `0x${n.toString(16)}`;
 
@@ -41,9 +41,9 @@ const FDT_CHOSEN_SUMMARY_PROPERTIES: ReadonlySet<string> = new Set([
   "bootargs",
   "stdout-path",
 ]);
+const FDT_PHANDLE_PROPERTIES = ["phandle", "linux,phandle"] as const;
 const FDT_SINGLE_CELL_PROPERTIES: ReadonlySet<string> = new Set([
-  "phandle",
-  "linux,phandle",
+  ...FDT_PHANDLE_PROPERTIES,
   "#address-cells",
   "#size-cells",
   "interrupt-parent",
@@ -119,7 +119,6 @@ export const parseDevicetree = (
   >();
   const nodes: Devicetree["nodes"] = [];
   const stack: { node: Devicetree["nodes"][number]; children: boolean }[] = [];
-  const paths = new Set<string>();
   let properties = 0,
     finished = false;
   cursor = header.off_dt_struct;
@@ -163,8 +162,7 @@ export const parseDevicetree = (
       const path = parent
         ? `${parent.node.path === "/" ? "" : parent.node.path}/${name.value}`
         : "/";
-      if (paths.has(path)) malformed("Duplicate FDT node path");
-      paths.add(path);
+      if (propertiesByPath.has(path)) malformed("Duplicate FDT node path");
       const node = {
         path,
         parent: parent?.node.path ?? null,
@@ -261,7 +259,6 @@ export const parseDevicetree = (
     } else if (token !== 4) malformed(`Unknown FDT token ${token}`);
   }
   if (!finished) malformed("Missing FDT_END");
-  const byPath = new Map(nodes.map((n) => [n.path, n]));
   const prop = (path: string, name: string) =>
     propertiesByPath.get(path)?.get(name);
   const singleString = (path: string, name: string) => {
@@ -290,22 +287,16 @@ export const parseDevicetree = (
     coverageComplete = false;
   };
   for (const node of nodes) {
-    const phandleProperties = [
-      prop(node.path, "phandle"),
-      prop(node.path, "linux,phandle"),
-    ];
-    const malformedPhandles = phandleProperties.filter(
-      (property): property is NonNullable<typeof property> =>
-        property !== undefined && property.derived.cells === null,
-    );
-    const declared = phandleProperties.flatMap((property) => {
-      const handle = property?.derived.cells?.[0];
-      return handle === undefined ? [] : [handle];
-    });
-    for (const property of malformedPhandles) {
+    const declared: number[] = [];
+    let malformedPhandle = false;
+    for (const name of FDT_PHANDLE_PROPERTIES) {
+      const cells = prop(node.path, name)?.derived.cells;
+      if (cells?.[0] !== undefined) declared.push(cells[0]);
+      if (cells !== null) continue;
+      malformedPhandle = true;
       admit(node.path.length * 2 + 256);
       recordUndecoded(
-        `${property.name} at ${node.path} is not a single cell; this node's reference identity remains unresolved.`,
+        `${name} at ${node.path} is not a single cell; this node's reference identity remains unresolved.`,
       );
     }
     // Disagreeing declarations leave both values ambiguous rather than choosing one.
@@ -316,7 +307,7 @@ export const parseDevicetree = (
         `phandle at ${node.path} conflicts with linux,phandle (0x${declared[0]?.toString(16)} vs 0x${declared[1]?.toString(16)}); references to either value are unresolved.`,
       );
     }
-    const unambiguous = malformedPhandles.length === 0 && !conflict;
+    const unambiguous = !malformedPhandle && !conflict;
     for (const handle of declared)
       if (handle !== 0 && handle !== 0xffffffff) {
         const existing = handles.get(handle);
@@ -406,6 +397,7 @@ export const parseDevicetree = (
         });
       }
     }
+  const aliasNames = propertiesByPath.get("/aliases")?.keys() ?? [];
   const report: Devicetree = {
     artifact,
     header,
@@ -418,9 +410,9 @@ export const parseDevicetree = (
       model: singleString("/", "model"),
       bootargs: singleString("/chosen", "bootargs"),
       stdout_path: singleString("/chosen", "stdout-path"),
-      aliases: (byPath.get("/aliases")?.properties ?? []).map((p) => ({
-        name: p.name,
-        path: singleString("/aliases", p.name),
+      aliases: Array.from(aliasNames, (name) => ({
+        name,
+        path: singleString("/aliases", name),
       })),
     },
     coverage: {

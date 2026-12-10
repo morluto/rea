@@ -1,5 +1,3 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import {
@@ -8,29 +6,15 @@ import {
   storedPyzMember,
   type CArchiveFixtureMember,
 } from "../../src/artifacts/pyinstaller/CArchive.fixture.js";
-import type { Evidence } from "../../src/domain/evidence.js";
 import { occurrenceAt } from "../fixtures/artifactEvidence.js";
-import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { connectArtifactFixtureComparison } from "../fixtures/artifactComparisonMcp.js";
 
-/** Inspect archives and compare their inventories through MCP. */
-const connectArchiveComparison = async () => {
-  const root = await createTestTempDirectory("rea-pyinstaller-comparison-");
-  const { inspect: inspectFile, compare } =
-    await connectArtifactComparisonMcp();
-  const inspect = async (
-    name: string,
-    members: readonly CArchiveFixtureMember[],
-  ): Promise<Evidence> => {
-    const path = join(root, name);
-    await writeFile(
-      path,
+const connectArchiveComparison = () =>
+  connectArtifactFixtureComparison(
+    "rea-pyinstaller-comparison-",
+    (members: readonly CArchiveFixtureMember[]) =>
       cArchiveExecutable({ layout: "2.1", pythonVersion: 309, members }),
-    );
-    return inspectFile(path);
-  };
-  return { inspect, compare };
-};
+  );
 
 it("reports a changed PyInstaller declaration whose member bytes are unavailable", async () => {
   const { inspect, compare } = await connectArchiveComparison();

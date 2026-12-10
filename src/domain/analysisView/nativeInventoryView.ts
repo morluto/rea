@@ -1,8 +1,9 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { nativeViewParentContext } from "./nativeViewContext.js";
 import { z } from "zod";
 import { analysisStringSchema } from "../native/nativeString.js";
 import { inventoryDiscoveryCoverageSchema } from "../native/inventoryCoverage.js";
-import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
+import type { JsonValue } from "../jsonValue.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { Budget } from "../budget.js";
 import {
@@ -30,11 +31,11 @@ import {
   analysisViewPageTooLarge,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
 import { pickFields } from "./selectViewRows.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 
@@ -126,14 +127,9 @@ export const projectNativeInventoryView = (
     view.kind === "native-inventory-aliases" &&
     parent.operation !== "search_procedures"
   )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "kind"],
-          reason: "invalid_value",
-          message: "Alias pages require search_procedures Evidence.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "Alias pages require search_procedures Evidence.",
+      "kind",
     );
   const strings =
     parent.operation === "list_strings" ||
@@ -142,11 +138,7 @@ export const projectNativeInventoryView = (
   if (!parsed.ok) return parsed;
   const rows: readonly InventoryRecord[] = parsed.value;
   const shared = {
-    ...viewParentIdentity(parent, parent.operation),
-    artifact: parent.artifact ?? null,
-    source_provider: parent.provider ?? null,
-    source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
-    source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
+    ...nativeViewParentContext(parent, parent.operation),
     limitations: boundedViewLimitations(parent),
     unknowns: [
       "Counts and paging describe the retained provider-reported rows, not complete discovery of every program object. Missing matches do not establish absence outside that observation.",
@@ -156,11 +148,10 @@ export const projectNativeInventoryView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: {
+      {
         collection: strings
           ? ("strings" as const)
           : parent.operation === "list_names"
@@ -170,8 +161,8 @@ export const projectNativeInventoryView = (
         discovery_coverage: "unknown" as const,
         selectable_fields: fieldSchema.options,
       },
-      coverage: completeWithinViewCoverage(rows.length),
-    });
+      rows.length,
+    );
   if (view.kind === "native-inventory-aliases") {
     const row = rows[view.source_index];
     if (row === undefined)
@@ -217,10 +208,7 @@ export const projectNativeInventoryView = (
       );
     // Charge the result header, including the future digest and empty alias
     // array, before adding any alias entries.
-    const headerBytes = jsonValueByteLength(
-      { ...result, view_digest: "0".repeat(64) } as JsonValue,
-      budget.remaining,
-    );
+    const headerBytes = viewPageBytesWithDigest(result);
     if (!budget.tryCharge(headerBytes)) return tooLarge();
     if (names !== undefined && items.state === "recorded") {
       for (let index = 0; index < count; index++) {
