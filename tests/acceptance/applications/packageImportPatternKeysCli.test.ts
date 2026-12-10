@@ -1,3 +1,4 @@
+import { constants } from "node:buffer";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
@@ -199,5 +200,59 @@ cliTest.skipIf(process.platform === "win32").for(["CLI", "stdio MCP"] as const)(
           }),
         );
       }
+  },
+);
+
+cliTest.skipIf(process.platform === "win32").for(["CLI", "stdio MCP"] as const)(
+  "retains oversized package pattern edges as unavailable through %s",
+  async (surface, { cli }) => {
+    const root = await createTestTempDirectory("rea-package-pattern-capacity-");
+    const capture = "x".repeat(16_384);
+    const target = `./${"*".repeat(Math.floor(constants.MAX_STRING_LENGTH / capture.length) + 1)}`;
+    const specifiers = [`#large/${capture}`, `app/large/${capture}`];
+    await Promise.all(
+      Object.entries({
+        "package.json": JSON.stringify({
+          name: "app",
+          main: "main.cjs",
+          imports: {
+            "#large/*": [target, "./safe.js"],
+            "#ordinary": "./safe.js",
+          },
+          exports: { "./large/*": [target, "./safe.js"] },
+        }),
+        "main.cjs": [...specifiers, "#ordinary"]
+          .map((specifier) => `require(${JSON.stringify(specifier)});`)
+          .join("\n"),
+        "main.mjs": [...specifiers, "#ordinary"]
+          .map((specifier) => `import ${JSON.stringify(specifier)};`)
+          .join("\n"),
+        "safe.js": "module.exports = 1;",
+      }).map(([name, value]) => writeFile(join(root, name), value)),
+    );
+    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    for (const moduleKind of ["require", "import"] as const) {
+      for (const specifier of specifiers)
+        expect(graph.edges).toContainEqual(
+          expect.objectContaining({
+            properties: expect.objectContaining({
+              module_link_kind: moduleKind,
+              specifier,
+              resolved_path: null,
+              resolution_status: "unavailable",
+            }),
+          }),
+        );
+      expect(graph.edges).toContainEqual(
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            module_link_kind: moduleKind,
+            specifier: "#ordinary",
+            resolved_path: "safe.js",
+            resolution_status: "resolved",
+          }),
+        }),
+      );
+    }
   },
 );
