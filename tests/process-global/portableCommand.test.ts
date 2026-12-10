@@ -334,7 +334,7 @@ it.skipIf(process.platform !== "win32").each([
         "-ExecutionPolicy",
         "Bypass",
         "-Command",
-        `& '${script}' '${mode}'; [Console]::Out.WriteLine('launcher-returned'); $line = [Console]::ReadLine(); [Console]::Out.WriteLine('caller:' + $line); exit 0`,
+        `& '${script}' '${mode}'; if ($LASTEXITCODE -ne 17) { throw 'Expected probe child exit 17' }; [Console]::Out.WriteLine('launcher-returned'); $line = [Console]::ReadLine(); [Console]::Out.WriteLine('caller:' + $line); exit 0`,
       ],
       cwd: root,
       environment: process.env,
@@ -378,9 +378,12 @@ it.skipIf(process.platform !== "win32").each(["powershell.exe", "pwsh.exe"])(
   "%s keeps console caller stdin after raw return",
   async (shell) => {
     const root = await createTestTempDirectory("rea-portable-console-");
-    await prepareLauncherProbe(root, "process.exitCode = 17;\n");
+    await prepareLauncherProbe(
+      root,
+      "if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) throw new Error('Expected inherited console handles'); process.exitCode = 17;\n",
+    );
     const launcher = join(root, "rea.ps1").replaceAll("'", "''");
-    const caller = `& '${launcher}' '-'; [Console]::Out.WriteLine('launcher-returned'); $line = [Console]::ReadLine(); [Console]::Out.WriteLine('caller:' + $line); exit 0`;
+    const caller = `& '${launcher}' '-'; if ($LASTEXITCODE -ne 17) { throw 'Expected probe child exit 17' }; [Console]::Out.WriteLine('launcher-returned'); $line = [Console]::ReadLine(); [Console]::Out.WriteLine('caller:' + $line); exit 0`;
     const probe = `
       import { spawn } from "@lydell/node-pty";
       const terminal = spawn(process.argv[1], [
