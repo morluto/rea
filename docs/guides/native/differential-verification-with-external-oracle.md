@@ -98,8 +98,9 @@ gcc -std=c11 -O2 -o verify_wc wc/src/wc_count.c wc/harness/verify_wc.c
 #   total=4899 mismatches=0
 ```
 
-The `wc` tree ships its full sealed corpora; the root `filenvercmp` tree ships
-a 1,000-case sample plus the harness (`gcc -o verify_recon harness/verify_recon.c src/filenvercmp.c`).
+The `wc` tree ships its sealed corpora. The `filenvercmp` harness is
+`harness/verify2.c`; build it with
+`gcc -std=c11 -O2 -o verify2 src/filenvercmp.c harness/verify2.c`.
 See `INDEX.md` and `wc/INDEX.md` for every corpus/mode invocation and the
 seal-before-reveal protocol. A blind-verification issue (#1) is open for
 independent confirmation; as of 2026-11-13 it has no third-party reports.
