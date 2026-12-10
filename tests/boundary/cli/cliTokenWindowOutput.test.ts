@@ -191,6 +191,7 @@ describe("token windows and CLI presentation policy", () => {
     { terminal: true, flags: ["--format", "toon"], visible: true },
     { terminal: true, flags: ["--full-output"], visible: true },
     { terminal: true, flags: ["--token-count"], visible: true },
+    { terminal: true, flags: ["--filter-output", "value"], visible: true },
   ])(
     "honors agent-only presentation ($terminal, $flags)",
     async ({ terminal, flags, visible }) => {
@@ -217,9 +218,13 @@ describe("token windows and CLI presentation policy", () => {
             destination,
           )!;
           const cli = createCommandCli(output);
+          let requestsDocument: boolean | undefined;
           registerCliCommand(cli, "fixture", {
             outputPolicy: "agent-only",
-            run: () => ({ value: "😀é".repeat(100) }),
+            run: ({ structuredOutput }) => {
+              requestsDocument = structuredOutput;
+              return { value: "😀é".repeat(100) };
+            },
           });
           await cli.serve(argv, {
             stdout: (chunk) => {
@@ -228,6 +233,7 @@ describe("token windows and CLI presentation policy", () => {
             exit: () => {},
           });
           expect(text.length > 0).toBe(visible);
+          expect(requestsDocument).toBe(flags.length > 0);
           expect(text).not.toContain("\uFFFD");
           if (visible && !flags.includes("--token-count"))
             expect(text).toContain("showing tokens 0–2 of");
