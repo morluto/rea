@@ -12,7 +12,9 @@ import {
   applicationFeatureTraceResultSchema,
   type ApplicationFeatureTraceResult,
 } from "../javascript/javascriptFeatureTraceSchemas.js";
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { ok } from "../result.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { boundedViewMessages } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
@@ -28,7 +30,7 @@ import {
   javascriptFactBasis,
   javascriptFactBasisSchema,
 } from "./javascriptModuleReferences.js";
-import { selectViewRows, filterSet } from "./selectViewRows.js";
+import { filterSet } from "./selectViewRows.js";
 
 const OPERATION = "trace_application_feature" as const;
 const trace = applicationFeatureTraceResultSchema.shape;
@@ -199,7 +201,7 @@ const nodeRow = (
 });
 
 /** One page per collection, built in its own branch so view and rows stay correlated. */
-const tracePage = <Shared extends object>(
+const tracePage = <Shared extends { readonly parent_evidence_id: string }>(
   result: ApplicationFeatureTraceResult,
   view: FeatureTraceViewRequest,
   shared: Shared,
@@ -209,13 +211,17 @@ const tracePage = <Shared extends object>(
     rows: readonly Source[],
     matches: ((row: Source) => boolean) | undefined,
     project: (row: Source) => Row,
-  ) =>
-    selectedReportView(
-      shared,
+  ) => {
+    const base = { ...shared, kind: selection.kind, view: selection };
+    const page = selectViewPageWithSingleRowFallback(
+      rows,
       selection,
-      {},
-      selectViewRows(rows, selection, matches, project),
+      { matches, project },
+      base,
+      `feature trace ${selection.collection}`,
     );
+    return ok({ ...base, ...page });
+  };
   if (view.collection === "seed_matches")
     return pageOf(view, result.seed_matches, undefined, (row) => row);
   if (view.collection === "native_handoffs")
