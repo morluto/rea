@@ -583,6 +583,7 @@ it.each([
     );
     expect(action).not.toContain("open_binary");
     expect(action).toContain("--provider ghidra");
+    expect(action).toContain('select path "/selected/target"');
     for (const flag of flags) expect(action).toContain(flag);
     expect(action).toContain("then retry the next rea search-bytes run");
     expect(action).not.toContain("search_bytes");

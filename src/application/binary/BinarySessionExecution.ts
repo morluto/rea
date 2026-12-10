@@ -115,6 +115,18 @@ const capabilityRefusal = (
     active.route.identity.id;
   const reason =
     capability?.reason ?? "operation is not declared by this provider";
+  // Both an omitted operation and an unavailable declaration may have a
+  // target-compatible sibling that already offered the operation.
+  const sibling = alternativeProvider(operation);
+  const providerRecovery =
+    sibling === undefined
+      ? undefined
+      : providerAlternativeRemediation({
+          operation,
+          providerId: sibling.providerId,
+          targetPath: artifactTargetSelectedPath(active.target),
+          selection: targetSelectionInputs(active.target),
+        });
   if (capability === undefined) {
     const annotate = active.route.capabilities.get("annotate_native_function");
     const entryCommentAvailable =
@@ -137,32 +149,21 @@ const capabilityRefusal = (
           operation,
           entryCommentAvailable,
         ),
-        ...(offered === undefined
-          ? {}
-          : {
-              alternatives: offered.operations,
-              remediationAction: offered.remediation,
-            }),
+        ...(offered === undefined ? {} : { alternatives: offered.operations }),
+        ...(providerRecovery !== undefined
+          ? { remediationAction: providerRecovery }
+          : offered === undefined
+            ? {}
+            : { remediationAction: offered.remediation }),
       },
     );
   }
-  // A selected provider that declared the operation unavailable may still have
-  // a configured sibling that can run it; name that sibling, whose candidacy
-  // and target support the selection already observed.
-  const sibling = alternativeProvider(operation);
   return new AnalysisCapabilityUnavailableError(providerId, operation, reason, {
     ...(capability.userMessage === undefined
       ? {}
       : { userMessage: capability.userMessage }),
-    ...(sibling !== undefined
-      ? {
-          remediationAction: providerAlternativeRemediation({
-            operation,
-            providerId: sibling.providerId,
-            targetPath: artifactTargetSelectedPath(active.target),
-            selection: targetSelectionInputs(active.target),
-          }),
-        }
+    ...(providerRecovery !== undefined
+      ? { remediationAction: providerRecovery }
       : capability.remediation === undefined
         ? {}
         : { remediationAction: capability.remediation }),

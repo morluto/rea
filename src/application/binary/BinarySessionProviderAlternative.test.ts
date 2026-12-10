@@ -102,25 +102,30 @@ const refusal = async (session: BinarySession, operation: "search_bytes") => {
 };
 
 describe("capability refusal names a configured provider that offers it", () => {
-  it("names the available sibling declaring the operation for the target", async () => {
-    const selected = deepProvider("hopper", [
-      { operation: "search_bytes", available: false },
-      { operation: "list_procedures", available: true },
-    ]);
-    const sibling = deepProvider("ghidra", [
-      { operation: "search_bytes", available: true },
-      { operation: "list_procedures", available: true },
-    ]);
-    const session = await openWithSibling(selected, sibling);
-    const failure = await refusal(session, "search_bytes");
-    expect(failure).toMatchObject({
-      code: "capability_unavailable",
-      details: { provider_id: "hopper", operation: "search_bytes" },
-    });
-    expect(failure.remediation.action).toContain("ghidra");
-    expect(failure.remediation.action).toContain('provider_id "ghidra"');
-    expect(failure.remediation.action).toContain("open_binary");
-  });
+  it.each([false, true])(
+    "names the available sibling when the selected operation is omitted: %s",
+    async (omitted) => {
+      const selected = deepProvider("hopper", [
+        ...(omitted
+          ? []
+          : [{ operation: "search_bytes" as const, available: false }]),
+        { operation: "list_procedures", available: true },
+      ]);
+      const sibling = deepProvider("ghidra", [
+        { operation: "search_bytes", available: true },
+        { operation: "list_procedures", available: true },
+      ]);
+      const session = await openWithSibling(selected, sibling);
+      const failure = await refusal(session, "search_bytes");
+      expect(failure).toMatchObject({
+        code: "capability_unavailable",
+        details: { provider_id: "hopper", operation: "search_bytes" },
+      });
+      expect(failure.remediation.action).toContain("ghidra");
+      expect(failure.remediation.action).toContain('provider_id "ghidra"');
+      expect(failure.remediation.action).toContain("open_binary");
+    },
+  );
 
   it("falls back to details.reason when no configured provider offers it", async () => {
     const selected = deepProvider("hopper", [
@@ -133,6 +138,21 @@ describe("capability refusal names a configured provider that offers it", () => 
     const failure = await refusal(session, "search_bytes");
     expect(failure.remediation.action).toContain("details.reason");
     expect(failure.remediation.action).not.toContain("ghidra");
+  });
+
+  it("preserves undeclared-operation guidance when no sibling offers the operation", async () => {
+    const selected = deepProvider("hopper", [
+      { operation: "list_procedures", available: true },
+    ]);
+    const sibling = deepProvider("ghidra", [
+      { operation: "search_bytes", available: false },
+    ]);
+    const failure = await refusal(
+      await openWithSibling(selected, sibling),
+      "search_bytes",
+    );
+    expect(failure.remediation.action).toContain("binary_session");
+    expect(failure.remediation.action).not.toContain('provider_id "ghidra"');
   });
 
   it("carries the caller's selected format so the suggested open reopens the same target", async () => {
