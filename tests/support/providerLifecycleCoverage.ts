@@ -1715,6 +1715,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     typedFailures("tests/boundary/filesystem/peLoadConfig.test.ts"),
   ),
+  "rea-nsis-installer": inProcess(
+    covered(
+      test(
+        "tests/boundary/filesystem/nsisInstaller.test.ts",
+        "retains completed NSIS acquisition through %s",
+      ),
+    ),
+    typedFailures("tests/boundary/filesystem/nsisInstaller.test.ts"),
+  ),
   "rea-pe-overlay": inProcess(
     covered(
       test(

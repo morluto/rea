@@ -170,6 +170,11 @@ export const documentationSections = [
         source: "guides/native/pe-overlay.md",
         route: "/pe-overlay",
       },
+      {
+        text: "NSIS installer",
+        source: "guides/native/nsis-installer.md",
+        route: "/nsis-installer",
+      },
       guideAtRoute(
         "Match native functions across builds",
         "/native-function-matching",
