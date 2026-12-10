@@ -29,6 +29,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 ## Native binaries
 
 - [Native binary investigation](guides/native/native-investigation.md)
+- [Differential verification with an external oracle](guides/native/differential-verification-with-external-oracle.md)
 - [Go binary build metadata](guides/native/go-binaries.md)
 - [DWARF compile units](guides/native/dwarf-units.md)
 - [Native toolchain identification](guides/native/native-toolchain.md)
@@ -41,6 +42,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Linux kernel build config](guides/native/kernel-build-config.md)
 - [Recorded crash evidence](guides/native/recorded-crashes.md)
 - [Windows Shell Link shortcuts](guides/native/windows-shortcut.md)
+- [UniFFI libraries](guides/native/uniffi-libraries.md)
 - [Acquired NTFS metadata](guides/native/ntfs-metadata.md)
 - [Binary hardening](binary-hardening.md)
 - [ELF note tables](elf-notes.md)
@@ -104,6 +106,10 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Managed-code analysis](guides/managed/managed-code-analysis.md)
 - [NuGet packages](guides/managed/nuget-nupkg.md)
 - [VS Code extension packages](guides/managed/vsix-package.md)
+- [.NET resource sets](guides/managed/dotnet-resources.md)
+- [WPF BAML documents](guides/managed/baml.md)
+- [Protobuf descriptors in .NET assemblies](guides/managed/protobuf-descriptors.md)
+- [Feature inventory of .NET assemblies](guides/managed/feature-inventory.md)
 - [.NET single-file bundles](dotnet-bundles.md)
 - [IL2CPP metadata](il2cpp-metadata.md)
 
@@ -149,6 +155,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Python packaged applications](python-packaged-applications.md)
 - [Debian package inspection](deb-package.md)
 - [CPython pyc inspection](python-pyc.md)
+- [Lua precompiled chunks](guides/artifacts/lua-bytecode.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)
 - [UnityFS AssetBundle archives](unityfs.md)
@@ -201,6 +208,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [MIPS ELF analysis through Ghidra](providers/ghidra-mips.md)
 - [PSP static ELF analysis through Ghidra](providers/ghidra-psp.md)
 - [RISC-V ELF analysis through Ghidra](providers/ghidra-riscv.md)
+- [32-bit ARM (armhf) analysis through Ghidra](providers/ghidra-arm.md)
 - [Windows Ghidra P0](providers/windows-ghidra-p0.md)
 - [Headerless raw-binary analysis with Ghidra](providers/raw-binary.md)
 - [IDA provider](providers/ida-provider.md)

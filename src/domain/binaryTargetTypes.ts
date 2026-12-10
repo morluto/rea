@@ -136,7 +136,7 @@ export const HEADER_ARCHITECTURE_EXCLUSIONS = [
   "arm64_32",
 ] as const satisfies readonly BinaryArchitecture[];
 
-/** Recognized family with no specialized target member; the header alone is the fact. */
+/** Families recognized in ordinary headers; each format may carry additional facts. */
 export type HeaderArchitecture = Exclude<
   BinaryArchitecture,
   (typeof HEADER_ARCHITECTURE_EXCLUSIONS)[number]
@@ -221,6 +221,35 @@ export interface MipsElfMetadata extends ElfFamilyMetadata {
         readonly prelinkBase: number | null;
       }
     | { readonly status: "unavailable"; readonly reason: string };
+}
+
+/** Raw ELF facts for a 32-bit ARM image; recognition does not establish profile support. */
+export interface ArmElfMetadata extends ElfFamilyMetadata {
+  /** Declared ELF header extent, validated against the complete file by the owner. */
+  readonly headerSize: number;
+  /**
+   * Tag_CPU_arch enum declared by .ARM.attributes, or null when the inspected
+   * file declares none; undefined until the section table has been read.
+   */
+  readonly cpuArch?: number | null;
+  /**
+   * Tag_CPU_arch_profile character ("A", "R", "M") from the same File scope,
+   * or null when absent; the arch enum alone does not identify the variant.
+   */
+  readonly cpuArchProfile?: string | null;
+  /**
+   * Tag_DIV_use, Tag_T2EE_use and Tag_Virtualization_use declarations from any scope, as
+   * declared; undefined until the section table has been read.
+   */
+  readonly extensions?: readonly ArmIsaExtensionDeclaration[];
+  /** Unavailable declaration sources; missing sections there remain unknown. */
+  readonly limitations?: readonly string[];
+}
+
+/** One declared AEABI ISA-extension tag and its value, uninterpreted. */
+export interface ArmIsaExtensionDeclaration {
+  readonly tag: number;
+  readonly value: number;
 }
 
 /** Raw ELF facts; family recognition does not establish ISA or ABI support. */
@@ -421,6 +450,7 @@ type ElfFamilyTarget<Architecture extends BinaryArchitecture> =
  */
 export type BinaryTarget =
   | (ElfFamilyTarget<"mips"> & { readonly mips: MipsElfMetadata })
+  | (ElfFamilyTarget<"arm"> & { readonly arm: ArmElfMetadata })
   | (ElfFamilyTarget<"riscv"> & { readonly riscv: RiscvElfMetadata })
   | (ElfFamilyTarget<"powerpc"> & {
       /** Family identity does not select a processor variant. */
@@ -444,7 +474,7 @@ export type BinaryTarget =
       readonly managed?: never;
     })
   | (ExecutableTarget & {
-      readonly format: "mach-o" | "elf" | "dos-mz" | "dos-com";
+      readonly format: "mach-o" | "dos-mz" | "dos-com";
       readonly universalSlice?: never;
       readonly executableRole?: never;
       readonly managed?: never;
@@ -457,6 +487,17 @@ export type BinaryTarget =
       readonly universalSlices?: readonly UniversalMachOSliceIdentity[];
       /** Physical FAT table width observed at target admission. */
       readonly universalContainerKind?: "fat32" | "fat64";
+      readonly executableRole?: never;
+      readonly managed?: never;
+    })
+  | (BinaryTargetIdentity & {
+      readonly kind: "executable";
+      readonly format: "elf";
+      readonly architecture: Exclude<HeaderArchitecture, "arm">;
+      readonly availableArchitectures: readonly Exclude<
+        HeaderArchitecture,
+        "arm"
+      >[];
       readonly executableRole?: never;
       readonly managed?: never;
     })
@@ -545,6 +586,9 @@ export const isMachOFormat = (
   format: unknown,
 ): format is "mach-o" | "mach-o-universal" =>
   format === "mach-o" || format === "mach-o-universal";
+
+/** Whether an executable target contains a Windows PE image. */
+export const isPeFormat = (format: unknown): format is "pe" => format === "pe";
 
 /** Result-affecting artifact selection; canonical packed identity remains target.path. */
 export const artifactTargetSelectedPath = (target: BinaryTarget): string =>

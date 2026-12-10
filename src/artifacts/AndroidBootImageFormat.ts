@@ -424,23 +424,7 @@ const place = (
   return cursor;
 };
 
-const bootParse = (
-  fields: Pick<
-    AndroidBootParse,
-    | "imageKind"
-    | "magic"
-    | "headerVersion"
-    | "pageSize"
-    | "headerSize"
-    | "headerOccupied"
-    | "cmdlineBytesHex"
-    | "components"
-    | "dataEnd"
-    | "imageEnd"
-    | "limitations"
-  > &
-    Partial<AndroidBootParse>,
-): AndroidBootParse => ({
+const BOOT_PARSE_DEFAULTS = {
   osVersionRaw: null,
   osVersion: null,
   securityPatchLevel: null,
@@ -470,8 +454,12 @@ const bootParse = (
   unexposedLayoutBytes: false,
   tableRange: null,
   vendorRamdiskSection: null,
-  ...fields,
-});
+} satisfies Partial<AndroidBootParse>;
+
+const bootParse = (
+  fields: Omit<AndroidBootParse, keyof typeof BOOT_PARSE_DEFAULTS> &
+    Partial<AndroidBootParse>,
+): AndroidBootParse => ({ ...BOOT_PARSE_DEFAULTS, ...fields });
 
 const RAMDISK_TYPE_NAMES: Readonly<Record<number, string>> = {
   0: "none",
@@ -511,23 +499,8 @@ const layoutLegacyTail = (
   cursor: number,
   components: AndroidBootComponentPlan[],
   limitations: string[],
-): {
-  readonly cursor: number;
-  readonly unexposedLayoutBytes: boolean;
-  readonly recoveryDtboSize: number | null;
-  readonly recoveryDtboOffset: number | null;
-  readonly dtbSize: number | null;
-  readonly dtbAddr: number | null;
-} => {
-  if (version < 1)
-    return {
-      cursor,
-      unexposedLayoutBytes: false,
-      recoveryDtboSize: null,
-      recoveryDtboOffset: null,
-      dtbSize: null,
-      dtbAddr: null,
-    };
+) => {
+  if (version < 1) return { cursor };
   const recoveryDtboSize = u32(prefix, LEGACY_V0_SIZE);
   const recoveryDtboOffset = u64(
     prefix,
@@ -566,8 +539,6 @@ const layoutLegacyTail = (
       unexposedLayoutBytes: unexposed,
       recoveryDtboSize,
       recoveryDtboOffset,
-      dtbSize: null,
-      dtbAddr: null,
     };
   const dtbSize = u32(prefix, LEGACY_V1_SIZE);
   const dtbAddr = u64(prefix, LEGACY_V1_SIZE + 4, "dtb address");

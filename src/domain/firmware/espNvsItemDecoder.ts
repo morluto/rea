@@ -122,52 +122,24 @@ const CHUNK_ANY = 0xff;
 /** Namespace index 0 holds namespace definitions (`NVS_CONST_NS_INDEX`). */
 const NAMESPACE_INDEX = 0;
 
-type PrimitiveValue =
-  | { readonly dataType: EspNvsDataType; readonly integerText: string }
-  | { readonly dataType: EspNvsDataType; readonly floatText: string };
-
-const integer = (
-  dataType: EspNvsDataType,
-  read: (reader: BinaryReader, offset: number) => bigint | number,
-) => ({
-  dataType,
-  read: (reader: BinaryReader, offset: number): PrimitiveValue => ({
-    dataType,
-    integerText: String(read(reader, offset)),
-  }),
-});
-const formatFloat = (value: number): string =>
-  Object.is(value, -0) ? "-0" : String(value);
-
-const float = (
-  dataType: EspNvsDataType,
-  read: (reader: BinaryReader, offset: number) => number,
-) => ({
-  dataType,
-  read: (reader: BinaryReader, offset: number): PrimitiveValue => ({
-    dataType,
-    floatText: formatFloat(read(reader, offset)),
-  }),
-});
-
 /** The one-entry item types and their little-endian 8-byte value encodings. */
 const PRIMITIVE_TYPES: ReadonlyMap<
   number,
-  {
-    readonly dataType: EspNvsDataType;
-    readonly read: (reader: BinaryReader, offset: number) => PrimitiveValue;
-  }
+  readonly [
+    dataType: EspNvsDataType,
+    read: (reader: BinaryReader, offset: number) => number | bigint,
+  ]
 > = new Map([
-  [0x01, integer("u8", (r, o) => r.u8(o))],
-  [0x11, integer("i8", (r, o) => r.i8(o))],
-  [0x02, integer("u16", (r, o) => r.u16(o))],
-  [0x12, integer("i16", (r, o) => r.i16(o))],
-  [0x04, integer("u32", (r, o) => r.u32(o))],
-  [0x14, integer("i32", (r, o) => r.i32(o))],
-  [0x08, integer("u64", (r, o) => r.word(o, 64))],
-  [0x18, integer("i64", (r, o) => r.i64(o))],
-  [0x24, float("float", (r, o) => r.f32(o))],
-  [0x28, float("double", (r, o) => r.f64(o))],
+  [0x01, ["u8", (r, o) => r.u8(o)]],
+  [0x11, ["i8", (r, o) => r.i8(o)]],
+  [0x02, ["u16", (r, o) => r.u16(o)]],
+  [0x12, ["i16", (r, o) => r.i16(o)]],
+  [0x04, ["u32", (r, o) => r.u32(o)]],
+  [0x14, ["i32", (r, o) => r.i32(o)]],
+  [0x08, ["u64", (r, o) => r.word(o, 64)]],
+  [0x18, ["i64", (r, o) => r.i64(o)]],
+  [0x24, ["float", (r, o) => r.f32(o)]],
+  [0x28, ["double", (r, o) => r.f64(o)]],
 ]);
 
 export interface DecodedSingleSlotResult {
@@ -474,21 +446,19 @@ export const decodeWrittenNvsSlot = (
   }
 
   // The consistency check admits only one-entry primitive types here.
-  const prim = PRIMITIVE_TYPES.get(typeCode)!.read(
-    pageReader,
-    slotOffset + ITEM_DATA_OFFSET,
-  );
+  const [dataType, read] = PRIMITIVE_TYPES.get(typeCode)!;
+  const value = read(pageReader, slotOffset + ITEM_DATA_OFFSET);
   return {
     consumedSlots: 1,
     immediateEntry: {
       ...source,
-      data_type: prim.dataType,
+      data_type: dataType,
       raw_type_code: typeCode,
       span: 1,
       ...emptyValues,
-      ...("integerText" in prim
-        ? { value_integer: prim.integerText }
-        : { value_float: prim.floatText }),
+      ...(dataType === "float" || dataType === "double"
+        ? { value_float: Object.is(value, -0) ? "-0" : String(value) }
+        : { value_integer: String(value) }),
       crc_valid: true,
       completeness: "complete",
       superseded: false,

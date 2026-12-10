@@ -1,3 +1,4 @@
+import { inferredWorkflowObservation } from "../InferredWorkflowObservation.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import {
   createEvidence,
@@ -22,13 +23,9 @@ export const createJavaScriptRuntimeReconciliationEvidence = (
       predicateType: "rea.javascript-runtime-reconciliation",
       operation: "reconcile_javascript_runtime",
       parameters: parameters(input),
-      result,
+      ...inferredWorkflowObservation(result),
       rawResult: null,
-      confidence: "inferred",
-      authority: "analyst-inference",
       environment: null,
-      limitations: result.limitations,
-      evidenceLinks: result.evidence_links,
     },
     { immutable: true },
   );

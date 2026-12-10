@@ -1,3 +1,4 @@
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import {
   escapeJsonPointerToken,
   jsonPointerTokens,
@@ -34,14 +35,13 @@ import { isRecord } from "../../kernel/isRecord.js";
 
 type Suggestion = DesktopTaskCheckInput;
 
+type Ends = {
+  readonly baseline: JsonValue | null;
+  readonly final: JsonValue | null;
+};
+
 /** Identify only fields the record pairing actually selected as generated ids. */
-export const generatedRecordId = (
-  ends: {
-    readonly baseline: JsonValue | null;
-    readonly final: JsonValue | null;
-  },
-  format: "json" | "zip",
-) => {
+export const generatedRecordId = (ends: Ends, format: "json" | "zip") => {
   const lists = new Map<
     string,
     | { readonly field: string; readonly selectors: ReadonlySet<string> }
@@ -71,10 +71,7 @@ export const generatedRecordId = (
 
 /** Find the generated record IDs inside added JSON subtrees named by a diff. */
 export const generatedIdsInAdditions = (
-  ends: {
-    readonly baseline: JsonValue | null;
-    readonly final: JsonValue | null;
-  },
+  ends: Ends,
   format: "json" | "zip",
   pointers: readonly string[],
   isJson: (pointer: string) => boolean,
@@ -151,9 +148,7 @@ export const ownNamesUnreadOtherwise = (
   );
   const read = new Set<string>();
   const reads = (pointer: string) => {
-    const parts = pointer.split("/");
-    for (let end = 1; end < parts.length; end += 1)
-      read.add(parts.slice(0, end).join("/"));
+    for (const prefix of slashPrefixes(pointer)) read.add(prefix);
   };
   const kept = checks.filter((check, index) => {
     if (records[index] !== undefined) return false;
@@ -294,11 +289,6 @@ export const jsonCounts = (
     if (guards.length === MAX_COUNT_GUARDS) break;
   }
   return { checks, guards };
-};
-
-type Ends = {
-  readonly baseline: JsonValue | null;
-  readonly final: JsonValue | null;
 };
 
 /** A record added whole that a pointer goes through: the innermost array holding a record on its way, the record's segment and place there, the path into it, and its like records, those of its kind (`kindOf`), at each end. */
@@ -488,19 +478,10 @@ export const recordGuards = (
   return guards.slice(0, MAX_GUARDS);
 };
 
-/** Pointers without a listed ancestor: a record removed whole is checked gone by its own pointer. */
-export const outermost = (pointers: readonly string[]): readonly string[] =>
-  pointers.filter(
-    (pointer) => !pointers.some((other) => pointer.startsWith(`${other}/`)),
-  );
-
 /** The checks that tell a file's ends apart: none the seed already passes, nor an absence the end fills, as a place by position another record took. */
 export const decisive = (
   suggestions: readonly Suggestion[],
-  ends: {
-    readonly baseline: JsonValue | null;
-    readonly final: JsonValue | null;
-  },
+  ends: Ends,
 ): Suggestion[] =>
   suggestions.filter((check) =>
     check.kind === "value_equals"

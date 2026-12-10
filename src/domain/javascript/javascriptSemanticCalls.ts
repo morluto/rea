@@ -116,14 +116,7 @@ export const collectJavaScriptSemanticCalls = (
       callableStack.exit(node);
     },
   });
-  return {
-    callSites: output.callSites,
-    argumentFlows: output.argumentFlows,
-    callReturnFlows: output.callReturnFlows,
-    callResultFlows: output.callResultFlows,
-    closureCaptures: output.closureCaptures,
-    frontiers: output.frontiers,
-  };
+  return output;
 };
 
 /** TypeScript and grouping wrappers do not consume a call result. */

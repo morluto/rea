@@ -142,6 +142,14 @@ export const runEager = async (
           analysisSettings,
           environment,
           signal: startup.signal,
+          ...(dependencies.transport !== "http" &&
+          dependencies.captureShutdown === undefined
+            ? {
+                onTransportClose: () => {
+                  shutdown.request();
+                },
+              }
+            : {}),
           delivery: createToolResultDelivery(
             config.value.mcpMaxResponseBytes,
             environment,

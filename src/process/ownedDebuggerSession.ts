@@ -2,12 +2,10 @@ import { readFile } from "node:fs/promises";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 
 import {
-  DEBUGGER_COMMAND_DEADLINE_SETTING,
-  DEBUGGER_MAX_COMMAND_OUTPUT_BYTES_SETTING,
+  runtimeDebuggerSetting,
   type DebuggerAdmissionLimit,
 } from "../config/debuggerSessionLimits.js";
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
-import type { AnalysisSettingId } from "../domain/analysisSettings.js";
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
@@ -77,19 +75,6 @@ export class OwnedDebuggerDetachFailure extends Error {
     this.name = "OwnedDebuggerDetachFailure";
   }
 }
-
-const RUNTIME_DEBUGGER_SETTINGS = {
-  [DEBUGGER_COMMAND_DEADLINE_SETTING]: "debugger.command_deadline_ms",
-  [DEBUGGER_MAX_COMMAND_OUTPUT_BYTES_SETTING]:
-    "debugger.max_command_output_bytes",
-} as const satisfies Partial<Record<string, AnalysisSettingId>>;
-
-const runtimeDebuggerSetting = (
-  admission: DebuggerAdmissionLimit,
-): AnalysisSettingId | undefined =>
-  RUNTIME_DEBUGGER_SETTINGS[
-    admission.setting as keyof typeof RUNTIME_DEBUGGER_SETTINGS
-  ];
 
 /** Structured limit for a debugger budget that update_analysis_settings can change. */
 export const debuggerAnalysisLimit = (admission: DebuggerAdmissionLimit) => {

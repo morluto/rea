@@ -6,7 +6,7 @@ import {
   requireMcpOutput,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "./lib/conformance-fixtures.mjs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -573,10 +573,6 @@ verifierRun = await completeVerifierRun(run);
 process.stdout.write(
   `${JSON.stringify({ verifier_run: verifierRun, ...report, cleanup: "complete" })}\n`,
 );
-
-function digest(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
 function hexBytes(bytes) {
   assert.equal(typeof bytes, "string");
   return bytes.replace(/\s/gu, "").toLowerCase();

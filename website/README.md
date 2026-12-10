@@ -224,6 +224,13 @@ commit and fetches its public avatar for `public/contributors/avatars.png`.
 Review and commit the JSON, PNG, rendered page, and catalog updates together.
 Builds and offline checks use the saved snapshot.
 
+The `Refresh website contributors` workflow runs these commands every Monday
+and on demand. When people or commit counts change, it opens or updates a pull
+request from `chore/refresh-website-contributors`. Set the
+`WEBSITE_CONTRIBUTORS_TOKEN` Actions secret to a token that can push branches
+and open pull requests so CI starts on them. Without it, the workflow uses
+`GITHUB_TOKEN`, and CI starts only after you close and reopen the pull request.
+
 ## Search and sharing metadata
 
 `https://rea.tools/` is the preferred public origin. Each content page has one
