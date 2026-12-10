@@ -770,23 +770,14 @@ export const decodeBaml = (
         if (section !== undefined && section.keyDepth > 0)
           section.keyDepth -= 1;
         break;
-      case RECORD.DefAttributeKeyString: {
-        const valueId = cursor.i16();
-        const valuePosition = cursor.i32();
-        section?.keys.push({
-          key: stringValue(valueId),
-          valuePosition,
-          statics: [],
-          attached: false,
-        });
-        break;
-      }
+      case RECORD.DefAttributeKeyString:
       case RECORD.DefAttributeKeyType: {
-        const typeId = cursor.i16();
-        cursor.u8();
+        const valueId = cursor.i16();
+        const isType = type === RECORD.DefAttributeKeyType;
+        if (isType) cursor.u8();
         const valuePosition = cursor.i32();
         section?.keys.push({
-          key: `{x:Type ${typeName(typeId)}}`,
+          key: isType ? `{x:Type ${typeName(valueId)}}` : stringValue(valueId),
           valuePosition,
           statics: [],
           attached: false,
