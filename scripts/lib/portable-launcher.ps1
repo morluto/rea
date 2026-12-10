@@ -5,9 +5,25 @@ $reaArguments = @((Join-Path $PSScriptRoot 'runtime/launch.mjs')) + $args
 $reaQuotedArguments = @($reaArguments | ForEach-Object {
   '"' + (([string]$_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
 })
-# Referencing pipeline input anywhere in this script makes PowerShell read
-# redirected stdin before dispatch. Explicit data-input routes own raw streams.
-if (($args.Count -eq 1 -and $args[0] -cin @('mcp', '--mcp')) -or ($args -contains '-')) {
+# Keep PowerShell's object pipeline separate from raw process stdin. A direct
+# automatic-input reference opts the whole -File script into ConsoleHost reads.
+$reaMcp = $args.Count -eq 1 -and $args[0] -cin @('mcp', '--mcp')
+$reaReadsStdin = $args -contains '-'
+$reaPipelineVariable = $null
+$reaHasPipelineItem = $false
+$reaObjectPipeline = $false
+if ($reaReadsStdin -and -not $reaMcp) {
+  # Resolve the automatic variable only after dispatch, without opting the
+  # whole -File script into ConsoleHost's input-object reader.
+  $reaPipelineVariable = $ExecutionContext.SessionState.PSVariable.Get('input')
+  if ($null -ne $reaPipelineVariable -and $null -ne $reaPipelineVariable.Value) {
+    $reaHasPipelineItem = $reaPipelineVariable.Value.MoveNext()
+  }
+  # An explicit empty object pipeline owns EOF too; it must not read the
+  # shell's unrelated standard-input handle.
+  $reaObjectPipeline = $reaHasPipelineItem -or ($MyInvocation.PipelinePosition -gt 1)
+}
+if ($reaMcp -or ($reaReadsStdin -and -not $reaObjectPipeline)) {
   if ($null -eq ('ReaPortableStreamRelay' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
@@ -71,7 +87,18 @@ try {
   # Native stderr is diagnostic output; the child's exit status decides failure.
   $ErrorActionPreference = 'Continue'
   $global:LASTEXITCODE = 1
-  & $reaNode @reaArguments
+  if ($reaObjectPipeline) {
+    & {
+      if ($reaHasPipelineItem) {
+        $reaPipelineVariable.Value.Current
+        while ($reaPipelineVariable.Value.MoveNext()) {
+          $reaPipelineVariable.Value.Current
+        }
+      }
+    } | & $reaNode @reaArguments
+  } else {
+    & $reaNode @reaArguments
+  }
   $reaExitCode = $LASTEXITCODE
 } finally {
   [Console]::OutputEncoding = $reaOriginalEncoding

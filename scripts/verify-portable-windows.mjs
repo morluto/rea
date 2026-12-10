@@ -182,40 +182,50 @@ try {
     "import { readFileSync } from 'node:fs';const args=process.argv.slice(2);const stdin=readFileSync(0,'utf8').trim();process.stdout.write(JSON.stringify({args,npm:process.env.npm_command??null,stdin}));process.exitCode=17;\n",
   );
   const pipelineScript = join(workspace, "portable-pipeline.ps1");
-  await writeFile(
-    pipelineScript,
-    `\uFEFF$payload = 'from-pipeline'\n$payload | & '${pipelineCapture.replaceAll("'", "''")}\\rea.ps1' inspect -\nexit $LASTEXITCODE\n`,
-    "utf8",
-  );
-  await assert.rejects(
-    execute(
-      commands,
-      powershellExecutable,
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        pipelineScript,
-      ],
-      {
-        cwd: workspace,
-        env: environment,
-        timeout: 120_000,
-        maxBuffer: 8 * 1024 * 1024,
-      },
-    ),
-    (cause) => {
-      assert.equal(cause.code, 17);
-      assert.deepEqual(JSON.parse(cause.stdout), {
-        args: ["inspect", "-"],
-        npm: null,
-        stdin: "from-pipeline",
-      });
-      return true;
+  for (const input of [
+    { expression: "'from-pipeline'", expected: "from-pipeline" },
+    { expression: "@()", expected: "" },
+    {
+      expression: "@('first-中文', 'second-é')",
+      expected: "first-中文\r\nsecond-é",
     },
-  );
+    { expression: "@(0, $false)", expected: "0\r\nFalse" },
+  ]) {
+    await writeFile(
+      pipelineScript,
+      `\uFEFF${input.expression} | & '${pipelineCapture.replaceAll("'", "''")}\\rea.ps1' inspect -\nexit $LASTEXITCODE\n`,
+      "utf8",
+    );
+    await assert.rejects(
+      execute(
+        commands,
+        powershellExecutable,
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          pipelineScript,
+        ],
+        {
+          cwd: workspace,
+          env: environment,
+          timeout: 120_000,
+          maxBuffer: 8 * 1024 * 1024,
+        },
+      ),
+      (cause) => {
+        assert.equal(cause.code, 17);
+        assert.deepEqual(JSON.parse(cause.stdout), {
+          args: ["inspect", "-"],
+          npm: null,
+          stdin: input.expected,
+        });
+        return true;
+      },
+    );
+  }
   reportStage("CLI help and offline setup/doctor");
   assert.match(
     (
