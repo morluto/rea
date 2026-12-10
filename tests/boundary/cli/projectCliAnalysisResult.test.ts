@@ -532,25 +532,62 @@ it("rewrites conflict recovery input names to CLI flags even after renaming deta
   expect(directProjected.remediation.action).not.toContain("binary_path");
 });
 
-it("spells a provider alternative with the CLI provider option and keeps the selection", () => {
-  const context = commandProjectionContext("search-bytes");
-  const spelling = cliRefusalSpelling(context);
-  const action = runWithAnalysisRefusalSpelling(spelling, () =>
-    providerAlternativeRemediation({
-      operation: "search_bytes",
-      providerId: "ghidra",
-      targetPath: "/tmp/sample.com",
-      selection: { format: "dos-com" },
-    }),
-  );
-  // The CLI never has an open_binary tool, and its next invocation needs the
-  // provider and the target selection that admitted these bytes.
-  expect(action).not.toContain("open_binary");
-  expect(action).toContain("--provider ghidra");
-  // The selected target inputs stay spelled as the contract admits them, so
-  // the caller reopens the same target under the named provider.
-  expect(action).toContain('format "dos-com"');
-});
+it.each([
+  {
+    label: "selected COM",
+    selection: { format: "dos-com" },
+    flags: ['--target-format "dos-com"'],
+  },
+  {
+    label: "vector-derived raw image",
+    selection: {
+      format: "raw-binary",
+      architecture: "arm",
+      base_address: "0x8000000",
+      architecture_variant: "armv7-m",
+      vector_table_address: "0x8000000",
+    },
+    flags: [
+      '--target-format "raw-binary"',
+      '--architecture "arm"',
+      '--base-address "0x8000000"',
+      '--architecture-variant "armv7-m"',
+      '--vector-table-address "0x8000000"',
+    ],
+  },
+  {
+    label: "explicit raw entry",
+    selection: {
+      format: "raw-binary",
+      architecture: "6502",
+      entry_point: "0x8000",
+    },
+    flags: [
+      '--target-format "raw-binary"',
+      '--architecture "6502"',
+      '--entry-point "0x8000"',
+    ],
+  },
+])(
+  "spells a provider alternative for $label with CLI commands and flags",
+  ({ selection, flags }) => {
+    const context = commandProjectionContext("search-bytes");
+    const spelling = cliRefusalSpelling(context);
+    const action = runWithAnalysisRefusalSpelling(spelling, () =>
+      providerAlternativeRemediation({
+        operation: "search_bytes",
+        providerId: "ghidra",
+        targetPath: "/selected/target",
+        selection,
+      }),
+    );
+    expect(action).not.toContain("open_binary");
+    expect(action).toContain("--provider ghidra");
+    for (const flag of flags) expect(action).toContain(flag);
+    expect(action).toContain("then retry the next rea search-bytes run");
+    expect(action).not.toContain("search_bytes");
+  },
+);
 
 it("leaves the MCP provider alternative as the open_binary call", () => {
   const action = providerAlternativeRemediation({

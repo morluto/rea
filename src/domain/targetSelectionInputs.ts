@@ -1,3 +1,4 @@
+import { isLegacyRawLoad, rawLoadAddressFields } from "./rawBinary.js";
 import type { BinaryTarget } from "./binaryTargetTypes.js";
 import type { TargetSelectionInputs } from "./providerAlternativeRecovery.js";
 import type { TargetFormatHint } from "./targetFormats.js";
@@ -27,16 +28,15 @@ export const targetSelectionInputs = (
   if (target.format === "raw-binary") {
     const { rawLoad } = target;
     inputs.format = "raw-binary";
-    // Admission requires both, and neither is recoverable from the bytes.
     inputs.architecture = target.architecture;
-    inputs.entry_point = rawLoad.entryPoint;
-    if (rawLoad.baseAddress !== rawLoad.entryPoint)
-      inputs.base_address = rawLoad.baseAddress;
-    if (rawLoad.architectureVariant !== undefined)
-      inputs.architecture_variant = rawLoad.architectureVariant;
-    if (rawLoad.entrySource.kind === "vector-table")
-      inputs.vector_table_address = rawLoad.entrySource.address;
-    return inputs;
+    return {
+      ...inputs,
+      ...(isLegacyRawLoad(rawLoad) ? {} : rawLoadAddressFields(rawLoad)),
+      // A vector-derived entry must be derived again from the same table.
+      ...(rawLoad.entrySource.kind === "caller"
+        ? { entry_point: rawLoad.entryPoint }
+        : {}),
+    };
   }
   const format = selectedFormat(target);
   if (format === undefined) return inputs;

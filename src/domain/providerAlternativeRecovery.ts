@@ -1,5 +1,8 @@
 import type { JsonValue } from "./jsonValue.js";
-import { currentAnalysisRefusalSpelling } from "./analysisRefusalSpelling.js";
+import {
+  currentAnalysisRefusalSpelling,
+  type AnalysisRefusalSpelling,
+} from "./analysisRefusalSpelling.js";
 
 /**
  * The target-selection inputs a caller chose when opening a target, in the
@@ -19,9 +22,15 @@ export interface ProviderAlternativeFacts {
 }
 
 /** `field "value"` clauses, in the field order the caller supplied them. */
-const selectionClause = (selection: TargetSelectionInputs): string =>
+const selectionClause = (
+  selection: TargetSelectionInputs,
+  spelling: AnalysisRefusalSpelling,
+): string =>
   Object.entries(selection)
-    .map(([field, value]) => `${field} ${JSON.stringify(value)}`)
+    .map(
+      ([field, value]) =>
+        `${spelling.control(field, "open_binary")} ${JSON.stringify(value)}`,
+    )
     .join(" and ");
 
 /**
@@ -39,7 +48,7 @@ export const providerAlternativeRemediation = (
   const provider =
     spelling.providerSelection?.(facts.providerId) ??
     `provider ${JSON.stringify(facts.providerId)}`;
-  const selected = selectionClause(facts.selection);
+  const selected = selectionClause(facts.selection, spelling);
   const target = JSON.stringify(facts.targetPath);
-  return `Open the same target with ${provider}, which declares ${facts.operation} available for it: ${selected === "" ? `select path ${target}` : `select path ${target} together with ${selected}`}, then retry ${facts.operation}. Switching providers starts a separate analysis and discards session edits on the current one; retained Evidence is unaffected.`;
+  return `Open the same target with ${provider}, which declares this operation available for it: ${selected === "" ? `select path ${target}` : `select path ${target} together with ${selected}`}, then retry ${spelling.call(facts.operation)}. Switching providers starts a separate analysis and discards session edits on the current one; retained Evidence is unaffected.`;
 };
