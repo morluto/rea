@@ -119,14 +119,20 @@ export const decodeXmlPropertyList = (
         return content(node, characterNode);
       case "integer":
       case "real":
-      case "date": {
+      case "date":
+      case "true":
+      case "false": {
         const kind = node.nodeName;
         const raw = source.scalarLiteral(node);
         if (!raw.ok) throw raw.error;
+        const boolean = kind === "true" || kind === "false";
+        if (boolean && raw.value === "") return kind === "true";
         if (
           hasUnsupportedMarkup(node, kind === "real" ? characterNode : textNode)
         )
           return new UnknownPlistScalar(kind, raw.value, "unsupported-markup");
+        if (boolean)
+          return new UnknownPlistScalar(kind, raw.value, "invalid-literal");
         if (kind === "integer") {
           const exact = parseXmlPlistIntegerLiteral(raw.value);
           if (exact === undefined)
@@ -152,20 +158,6 @@ export const decodeXmlPropertyList = (
       }
       case "null":
         return null;
-      case "true":
-      case "false": {
-        const raw = source.scalarLiteral(node);
-        if (!raw.ok) throw raw.error;
-        return raw.value === ""
-          ? node.nodeName === "true"
-          : new UnknownPlistScalar(
-              node.nodeName,
-              raw.value,
-              hasUnsupportedMarkup(node, textNode)
-                ? "unsupported-markup"
-                : "invalid-literal",
-            );
-      }
       default:
         throw new TypeError(`Invalid PLIST tag ${node.nodeName}`);
     }
