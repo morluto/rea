@@ -1,10 +1,10 @@
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import {
-  filterSet,
-  pickSourceOrderedFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+  itemsPageOwner,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import { z } from "zod";
 import {
   invalidAnalysisViewSubject,
@@ -593,18 +593,10 @@ export const projectIl2cppMetadataView = (
     if (selectedFields === undefined) return { index, ...row };
     return { index, ...pickSourceOrderedFields(row, selectedFields) };
   };
-  const { rows: items, total } = selectViewRows(
-    rows,
-    view,
-    matches,
-    project,
-    filterSet(view.indices),
-  );
-  return ok({
+  const context = {
     kind: "il2cpp-metadata" as const,
     view,
     ...shared,
-    items,
     metadata_version: report.metadata_version,
     ...(report.binary == null
       ? {}
@@ -617,6 +609,22 @@ export const projectIl2cppMetadataView = (
           },
         }),
     counts,
+  };
+  const selected = selectByteBoundedViewRows(
+    rows,
+    view,
+    { matches, project, candidateIndices: filterSet(view.indices) },
+    itemsPageOwner(
+      shared.parent_evidence_id,
+      `IL2CPP metadata ${view.collection}`,
+      context,
+    ),
+  );
+  if (!selected.ok) return selected;
+  const { rows: items, total } = selected.value;
+  return ok({
+    ...context,
+    items,
     coverage: pageViewCoverage(view.offset, items.length, total),
   });
 };
