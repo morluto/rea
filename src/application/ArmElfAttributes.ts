@@ -11,6 +11,7 @@ import {
   readElfSectionHeader,
   elfSectionHeaderWidth,
 } from "../domain/elfSectionHeader.js";
+import { readLeb128, ULEB64 } from "../domain/leb128.js";
 import { readElfDeclarations } from "./ElfDeclarationReader.js";
 
 /** Observed AEABI declarations and coverage of their source tables. */
@@ -32,24 +33,16 @@ const TAG_CPU_ARCH_PROFILE = 7;
 /** Tag_DIV_use (44), Tag_T2EE_use (66) and Tag_Virtualization_use (68) declare ISA extensions. */
 const ISA_EXTENSION_TAGS = new Set([44, 66, 68]);
 
-/** Read one ULEB128 value; null on truncation or an over-long encoding. */
+/** AEABI attributes admit up to five ULEB128 bytes, with all 35 payload bits. */
 const readUleb128 = (
   bytes: Buffer,
   start: number,
   end: number,
 ): { value: number; next: number } | null => {
-  let value = 0;
-  let shift = 0;
-  let cursor = start;
-  while (cursor < end && shift <= 28) {
-    const byte = bytes[cursor];
-    if (byte === undefined) return null;
-    cursor += 1;
-    value += (byte & 0x7f) * 2 ** shift;
-    if ((byte & 0x80) === 0) return { value, next: cursor };
-    shift += 7;
-  }
-  return null;
+  const read = readLeb128(bytes, start, Math.min(end, start + 5), ULEB64);
+  return "failure" in read
+    ? null
+    : { value: Number(read.value), next: read.next };
 };
 
 const skipAttributesString = (
