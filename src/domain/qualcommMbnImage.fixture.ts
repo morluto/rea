@@ -14,6 +14,11 @@ export interface MbnHeaderFixture {
   readonly qtiCertificateChain?: Buffer;
   readonly metadata0?: Buffer;
   readonly metadata1?: Buffer;
+  /**
+   * Version 6 only: when false, omit metadata from the image-size word
+   * (Qualcomm-signed layout). Defaults to counting metadata (qtestsign).
+   */
+  readonly imageSizeIncludesMetadata?: boolean;
 }
 
 /** A legacy header followed by its regions; pointers are virtual addresses. */
@@ -29,19 +34,20 @@ export const mbnLegacyImage = ({
   qtiCertificateChain = Buffer.alloc(0),
   metadata0 = Buffer.alloc(0),
   metadata1 = Buffer.alloc(0),
+  imageSizeIncludesMetadata = true,
 }: MbnHeaderFixture): Buffer => {
   const headerBytes = { 3: 40, 5: 40, 6: 48 }[version];
   const header = Buffer.alloc(headerBytes);
   const signaturePointer = destination + code.length;
   const certificatePointer = signaturePointer + signature.length;
+  const metadataBytes = metadata0.length + metadata1.length;
   const payload =
     code.length +
     signature.length +
     certificateChain.length +
     qtiSignature.length +
     qtiCertificateChain.length +
-    metadata0.length +
-    metadata1.length;
+    (version === 6 && !imageSizeIncludesMetadata ? 0 : metadataBytes);
   header.writeUInt32LE(imageId, 0);
   header.writeUInt32LE(version, 4);
   header.writeUInt32LE(version === 3 ? imageSource : qtiSignature.length, 8);

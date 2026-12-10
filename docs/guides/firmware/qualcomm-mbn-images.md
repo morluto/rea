@@ -35,7 +35,9 @@ offset 8, and `image_source_name` is `null` when not independently established
 metadata follow the header and precede the code. In versions 5 and 6, the QTI
 signature and certificate chain follow the code and precede the OEM signature
 and certificate chain. The image size counts all payload regions and excludes
-the header. Fields absent from a version are reported as null.
+the header. Version 6 also accepts an image size that leaves out the metadata
+sizes (Qualcomm-signed firmware); region layout is the same either way. Fields
+absent from a version are reported as null.
 
 `header.ranges` gives the file offset and length REA derived for each
 region. The regions are listed as occurrences:

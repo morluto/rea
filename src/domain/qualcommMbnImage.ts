@@ -291,17 +291,27 @@ const decodeMbnHeader = (
   if (raw !== null && "truncatedVersion" in raw)
     return { kind: "truncated-version", version: raw.truncatedVersion };
   if (raw === null || raw.codeSize === 0) return { kind: "rejected" };
-  const payload = sumUint32([
+  const payloadWithoutMetadata = sumUint32([
     raw.codeSize,
     raw.signatureSize,
     raw.certificateChainSize,
-    raw.metadata0Size ?? 0,
-    raw.metadata1Size ?? 0,
     raw.qtiSignatureSize ?? 0,
     raw.qtiCertificateChainSize ?? 0,
   ]);
+  if (payloadWithoutMetadata === null) return { kind: "rejected" };
+  const payloadWithMetadata = sumUint32([
+    payloadWithoutMetadata,
+    raw.metadata0Size ?? 0,
+    raw.metadata1Size ?? 0,
+  ]);
+  // Version 6: qtestsign counts metadata in image_size; Qualcomm-signed
+  // firmware leaves it out. Both layouts place metadata the same way.
+  const imageSizeMatches =
+    payloadWithMetadata !== null &&
+    (raw.imageSize === payloadWithMetadata ||
+      (raw.version === 6 && raw.imageSize === payloadWithoutMetadata));
   const imageLength = raw.headerBytes + raw.imageSize;
-  if (raw.imageSize !== payload || sumSafe([base, imageLength]) === null)
+  if (!imageSizeMatches || sumSafe([base, imageLength]) === null)
     return { kind: "rejected" };
   const ranges = fileRanges(raw, base);
   // V5 and V6 may leave OEM pointer words unused. Stored offsets follow the sizes.

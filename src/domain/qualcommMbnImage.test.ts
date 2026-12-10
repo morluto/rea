@@ -242,6 +242,35 @@ describe("MBN v5 and v6 headers", () => {
     },
   );
 
+  it("accepts a version 6 image size that omits metadata (Qualcomm-signed)", () => {
+    const bytes = mbnLegacyImage({
+      version: 6,
+      code: Buffer.alloc(64, 1),
+      signature: Buffer.alloc(32, 2),
+      certificateChain: Buffer.alloc(16, 3),
+      metadata0: Buffer.alloc(0),
+      metadata1: Buffer.alloc(0x78, 5),
+      qtiSignature: Buffer.alloc(0),
+      qtiCertificateChain: Buffer.alloc(0),
+      imageSizeIncludesMetadata: false,
+    });
+    expect(inspectQualcommMbnImage(bytes)).toMatchObject({
+      kind: "legacy",
+      header: {
+        version: 6,
+        imageSize: 64 + 32 + 16,
+        metadata0Size: 0,
+        metadata1Size: 0x78,
+      },
+      ranges: {
+        metadata1: { offset: 48, length: 0x78 },
+        code: { offset: 48 + 0x78, length: 64 },
+      },
+      limitations: [],
+    });
+    expect(hasQualcommMbnHeader(bytes)).toBe(true);
+  });
+
   it("reports each missing QTI region once when a v5 image is truncated", () => {
     const bytes = mbnLegacyImage({
       version: 5,
@@ -390,5 +419,40 @@ describe("ELF MBN hash segments", () => {
       facet: null,
       limitations: ["hash segment program header 0 is not an MBN header"],
     });
+  });
+
+  it("decodes a version 6 hash segment whose image size omits metadata", () => {
+    const hashSegment = mbnLegacyImage({
+      version: 6,
+      imageId: 0,
+      code: Buffer.alloc(96, 0x11),
+      signature: Buffer.alloc(256, 0x5a),
+      certificateChain: Buffer.alloc(96, 0xc3),
+      metadata0: Buffer.alloc(0),
+      metadata1: Buffer.alloc(0x78, 2),
+      imageSizeIncludesMetadata: false,
+    });
+    const bytes = mbnElfImage([
+      { type: 0, flags: 0x0700_0000, data: Buffer.alloc(0) },
+      { type: 0, flags: 0x0220_0000, data: hashSegment },
+      { type: 1, flags: 5, data: Buffer.alloc(64, 1) },
+    ]);
+    const inspection = inspectQualcommMbnImage(bytes);
+    expect(inspection).toMatchObject({
+      kind: "elf",
+      facet: {
+        header: {
+          version: 6,
+          imageSize: 96 + 256 + 96,
+          metadata1Size: 0x78,
+        },
+        ranges: {
+          metadata1: { offset: 160 + 48, length: 0x78 },
+          code: { offset: 160 + 48 + 0x78, length: 96 },
+        },
+      },
+      limitations: [],
+    });
+    expect(qualcommMbnInventoryCoverage(inspection)).toBe("complete");
   });
 });
