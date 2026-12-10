@@ -1,3 +1,4 @@
+import { appendToMapList } from "./appendToMapList.js";
 import type { WebPageInspection } from "./browserObservationSchemas.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 
@@ -43,9 +44,7 @@ export const fingerprintWebCaptureFrames = (
       roots.push(fingerprint);
       continue;
     }
-    const siblings = children.get(parentId) ?? [];
-    siblings.push(fingerprint);
-    children.set(parentId, siblings);
+    appendToMapList(children, parentId, fingerprint);
     const count = (remaining.get(parentId) ?? 0) - 1;
     remaining.set(parentId, count);
     if (count === 0) {

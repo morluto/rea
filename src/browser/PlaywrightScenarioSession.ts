@@ -22,6 +22,7 @@ import { BrowserScenarioSecrets } from "./BrowserScenarioSecrets.js";
 import {
   failBrowserScenarioOperation,
   openPlaywrightScenarioBrowser,
+  throwIfScenarioCancelled,
   type PlaywrightScenarioBrowserReleaseGate,
   type OpenedScenarioBrowser,
 } from "./PlaywrightScenarioBrowser.js";
@@ -41,13 +42,6 @@ import {
 } from "./BrowserScenarioPartialObservation.js";
 
 const OPERATION = "capture_browser_scenario" as const;
-
-const throwIfScenarioCancelled = (signal: AbortSignal | undefined): void => {
-  if (signal?.aborted === true)
-    throw new BrowserObservationError(OPERATION, "cancelled", {
-      cause: signal?.reason,
-    });
-};
 
 const throwCleanupFailures = (failures: readonly unknown[]): void => {
   if (failures.length === 1) throw failures[0];

@@ -2,6 +2,7 @@ import {
   isExecutableFileSync,
   isRegularFileSync,
 } from "../filesystem/regularFileProbe.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { isAbsolute } from "node:path";
 
 import {
@@ -58,7 +59,11 @@ export const TSHARK_COMMAND_ENV = "REA_TSHARK_COMMAND";
 export const CAPINFOS_COMMAND_ENV = "REA_CAPINFOS_COMMAND";
 
 /** Repair for any unusable caller-selected Wireshark tool; shared by readiness and execution. */
-export const PCAP_TOOL_REMEDIATION = `Supply Wireshark 4.x tshark and capinfos on PATH or through absolute ${TSHARK_COMMAND_ENV} and ${CAPINFOS_COMMAND_ENV}; REA does not install them.`;
+const PCAP_TOOL_STEPS = `Supply Wireshark 4.x tshark and capinfos on PATH or through absolute ${TSHARK_COMMAND_ENV} and ${CAPINFOS_COMMAND_ENV}; REA does not install them.`;
+export const PCAP_TOOL_REMEDIATION = toolSetupRemediation(
+  "tshark",
+  PCAP_TOOL_STEPS,
+);
 
 /**
  * Host-tool refusals concern the caller's Wireshark installation, not the
@@ -71,8 +76,9 @@ export const pcapToolUnavailable = (
   options?: AnalysisErrorOptions,
 ): AnalysisCapabilityUnavailableError =>
   new AnalysisCapabilityUnavailableError("pcap", operation, reason, {
+    remediationAction: PCAP_TOOL_REMEDIATION,
     ...options,
-    userMessage: `${/[.!?]$/u.test(reason) ? reason : `${reason}.`} ${PCAP_TOOL_REMEDIATION}`,
+    userMessage: /[.!?]$/u.test(reason) ? reason : `${reason}.`,
   });
 
 /** How one caller-supplied Wireshark tool was selected. */

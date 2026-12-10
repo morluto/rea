@@ -275,23 +275,19 @@ export const createIl2cppBinaryFixture = (
   if (options.metadataRegistration !== false) {
     // typesCount and types, then fieldOffsets and typeDefinitionsSizes,
     // whose counts equal the 4 metadata type definitions.
-    const word = (slot: number, value: bigint) =>
-      bytes.writeBigUInt64LE(value, METADATA_REGISTRATION + slot * 8);
-    word(6, BigInt(types.length));
-    word(7, address(TYPE_POINTERS));
-    word(10, 4n);
-    word(11, address(TYPE_POINTERS));
-    word(12, 4n);
-    word(13, address(TYPE_POINTERS));
-    if (options.duplicateMetadataRegistration === true) {
-      const duplicate = METADATA_REGISTRATION + 0x80;
-      bytes.writeBigUInt64LE(BigInt(types.length), duplicate + 6 * 8);
-      bytes.writeBigUInt64LE(address(TYPE_POINTERS), duplicate + 7 * 8);
-      bytes.writeBigUInt64LE(4n, duplicate + 10 * 8);
-      bytes.writeBigUInt64LE(address(TYPE_POINTERS), duplicate + 11 * 8);
-      bytes.writeBigUInt64LE(4n, duplicate + 12 * 8);
-      bytes.writeBigUInt64LE(address(TYPE_POINTERS), duplicate + 13 * 8);
-    }
+    const writeMetadataRegistration = (base: number) => {
+      const word = (slot: number, value: bigint) =>
+        bytes.writeBigUInt64LE(value, base + slot * 8);
+      word(6, BigInt(types.length));
+      word(7, address(TYPE_POINTERS));
+      word(10, 4n);
+      word(11, address(TYPE_POINTERS));
+      word(12, 4n);
+      word(13, address(TYPE_POINTERS));
+    };
+    writeMetadataRegistration(METADATA_REGISTRATION);
+    if (options.duplicateMetadataRegistration === true)
+      writeMetadataRegistration(METADATA_REGISTRATION + 0x80);
   }
   if (options.genericMethods !== undefined)
     writeGenericMethods(bytes, address, options.genericMethods);

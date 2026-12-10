@@ -1,9 +1,12 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { nativeViewParentContext } from "./nativeViewContext.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import {
-  filterSet,
-  pickSourceOrderedFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+  type ByteBoundedPageOwner,
+} from "./byteBoundedViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import {
@@ -20,7 +23,6 @@ import {
   nativeDolLoadImageSchema,
 } from "../native/nativeLoadImage.js";
 import { nativeAddressObservationSchema } from "../native/nativeAddress.js";
-import { jsonValueSchema } from "../jsonValue.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -32,7 +34,6 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   pageViewCoverage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -171,7 +172,11 @@ type Row = z.output<(typeof rows)[keyof typeof rows]>;
 type PageRequest = z.output<typeof nativeLoadImageViewRequestSchema>;
 
 /** Exact source indices need no inventory scan or persistent lookup index. */
-const selectRows = (source: readonly (Row | string)[], view: PageRequest) => {
+const selectRows = (
+  source: readonly (Row | string)[],
+  view: PageRequest,
+  owner: ByteBoundedPageOwner,
+) => {
   const selectedFields = view.fields ?? defaultFields[view.collection];
   const fields = filterSet<string>(selectedFields);
   const project = (value: Row | string, source_index: number) => {
@@ -182,12 +187,12 @@ const selectRows = (source: readonly (Row | string)[], view: PageRequest) => {
         fields === undefined ? record : pickSourceOrderedFields(record, fields),
     };
   };
-  return selectViewRows(
+  const candidateIndices = filterSet(view.indices);
+  return selectByteBoundedViewRowsWithSingleRowFallback(
     source,
     view,
-    undefined,
-    project,
-    filterSet(view.indices),
+    { matches: undefined, project, candidateIndices },
+    owner,
   );
 };
 
@@ -223,11 +228,7 @@ export const projectNativeLoadImageView = (
     ...identity
   } = observed;
   const shared = {
-    ...viewParentIdentity(parent, "inspect_native_load_image"),
-    artifact: parent.artifact ?? null,
-    source_provider: parent.provider ?? null,
-    source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
-    source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
+    ...nativeViewParentContext(parent, "inspect_native_load_image"),
     limitations: boundedViewLimitations(parent, limitations),
     unknowns: [
       "Counts and pages describe retained provider observations, not complete runtime mappings or relocation behavior.",
@@ -236,25 +237,19 @@ export const projectNativeLoadImageView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary: {
-        verification: smallVerification,
-        observation: identity,
-        counts: {
-          source_files: source_files.length,
-          mappings: mappings.length,
-          relocations: relocations.length,
-          entry_points: entry_points.length,
-          entry_context: entry_context.length,
-          metadata_recovery: metadata_recovery?.length ?? null,
-          checks: checks?.length ?? null,
-          sections: sections?.length ?? null,
-        },
+    return completeSummaryView(shared, view, {
+      verification: smallVerification,
+      observation: identity,
+      counts: {
+        source_files: source_files.length,
+        mappings: mappings.length,
+        relocations: relocations.length,
+        entry_points: entry_points.length,
+        entry_context: entry_context.length,
+        metadata_recovery: metadata_recovery?.length ?? null,
+        checks: checks?.length ?? null,
+        sections: sections?.length ?? null,
       },
-      coverage: completeWithinViewCoverage(1),
     });
 
   const selected =
@@ -263,12 +258,26 @@ export const projectNativeLoadImageView = (
       : view.collection === "sections"
         ? sections
         : observed[view.collection];
-  const page = selected === undefined ? undefined : selectRows(selected, view);
-  return ok({
+  const context = {
     ...shared,
     kind: "native-load-image" as const,
     verification_status: report.status,
     view,
+  };
+  const page =
+    selected === undefined
+      ? undefined
+      : selectRows(selected, view, {
+          parentEvidenceId: shared.parent_evidence_id,
+          facet: `native load image ${view.collection}`,
+          envelope: {
+            ...context,
+            items: { collection: view.collection, rows: [] },
+            coverage: PLACEHOLDER_COVERAGE,
+          } as JsonValue,
+        });
+  return ok({
+    ...context,
     items: nativeLoadImageViewItemsSchema.parse({
       collection: view.collection,
       rows: page?.rows ?? null,

@@ -1,5 +1,6 @@
 import { BinaryReader } from "../binaryContainer.js";
 import type { TargetFailureOf, TruncatedExtent } from "../targetFailure.js";
+import type { UnaccountedBytes } from "../unaccountedBytes.js";
 import {
   hasJvmClassHeader,
   isJvmClassFile,
@@ -96,20 +97,11 @@ export interface FatContainerTruncation {
 }
 
 export type FatContainerHeader =
-  | { readonly state: "not-fat" }
-  | { readonly state: "needs-data"; readonly requiredBytes: number }
-  | { readonly state: "malformed"; readonly reason: string }
+  | Exclude<FatContainerTable, { readonly state: "parsed" }>
   | FatContainerTruncation
-  | {
-      readonly state: "parsed";
-      readonly magic: number;
-      readonly count: number;
-      readonly wide: boolean;
-      readonly littleEndian: boolean;
-      readonly tableEnd: number;
-      readonly slices: readonly FatSliceDeclaration[];
+  | (Extract<FatContainerTable, { readonly state: "parsed" }> & {
       readonly rangeIssues: readonly (FatSliceRangeFailure | null)[];
-    };
+    });
 
 /** Exact slice-header observations collected by a complete, bounded reader. */
 export interface FatSliceHeaderEvidence {
@@ -135,11 +127,7 @@ export interface MachoHeaderPrefixFacts {
 }
 
 const machoReader = (bytes: Uint8Array, littleEndian: boolean): BinaryReader =>
-  new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "Mach-O",
-  );
+  BinaryReader.fromView(bytes, littleEndian, "Mach-O");
 
 /** Parse only facts present in the observed prefix of a thin Mach-O header. */
 export const readMachoHeaderPrefixFacts = (
@@ -569,14 +557,6 @@ export const fatSliceOverlapReason = (
 ): string =>
   `Mach-O slices ${overlap[0].index} and ${overlap[1].index} overlap.`;
 
-/** Bytes of a universal container that neither its FAT table nor any slice explains. */
-export interface FatUnaccountedBytes {
-  readonly bytes: number;
-  readonly ranges: number;
-  /** Start of the first unaccounted range; null when every byte is accounted. */
-  readonly firstOffset: number | null;
-}
-
 /**
  * Measure the bytes of a universal container outside its FAT table and every
  * slice. lipo places each slice at the first offset its declared alignment
@@ -592,7 +572,7 @@ export const fatUnaccountedBytes = (
     readonly size: number;
     readonly alignmentExponent: number | null;
   }[],
-): FatUnaccountedBytes => {
+): UnaccountedBytes => {
   const ordered = [...slices].sort((a, b) => a.offset - b.offset);
   // Without the table extent only gaps between or after slices are measurable.
   let reach = tableEnd ?? ordered[0]?.offset ?? fileSize;
@@ -708,7 +688,7 @@ export const inspectFatSliceRange = (
 
 /** Validate only the identity claim after the owner has validated its range. */
 export const validateFatSliceIdentity = (
-  declaration: FatSliceDeclaration,
+  declaration: Pick<FatSliceDeclaration, "index" | "cpuType" | "cpuSubtype">,
   embedded: { readonly cpuType: number; readonly cpuSubtype: number },
 ): string | null =>
   embedded.cpuType === declaration.cpuType &&

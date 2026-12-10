@@ -11,17 +11,20 @@ import { sha256 } from "../../support/sha256.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { z } from "zod";
 
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { webNetworkCaptureSchema } from "../../../src/domain/webNetworkCapture.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  parseMcpToolError,
+  retainedEvidenceDetailsSchema,
+} from "../../fixtures/mcpToolError.js";
 import {
   protobufBomDescriptor,
   protobufHar,
   protobufHarRecordCliArguments,
   protobufHarRecordMcpArguments,
+  expectedProtobufDescriptorRefusal,
 } from "../../fixtures/protobufCapture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -116,13 +119,6 @@ const conflictingFiles = (change: string, reverse: boolean) => {
   return { bytes: toBinary(FileDescriptorSetSchema, definition), captured };
 };
 
-const retainedDetailsSchema = z.object({
-  partial_observation: z.strictObject({
-    kind: z.literal("retained-evidence"),
-    evidence_id: z.string(),
-  }),
-});
-
 cliTest(
   "refuses conflicting descriptor file identities before registry import lookup through CLI/MCP",
   async ({ cli }) => {
@@ -144,18 +140,9 @@ cliTest(
         const text = protobufHar(captured, "application/x-protobuf");
         await writeFile(descriptor, bytes);
         await writeFile(capture, text);
-        const expected = {
-          code: "invalid_request",
-          details: {
-            issues: [
-              {
-                path: ["protobuf", "schema", "descriptor_set_path"],
-                reason: "invalid_format",
-                message: expect.stringContaining("Conflicting file identity"),
-              },
-            ],
-          },
-        };
+        const expected = expectedProtobufDescriptorRefusal(
+          "Conflicting file identity",
+        );
         if (change === "declarations" && !reverse) {
           const output = await cli.run({
             arguments: protobufHarRecordCliArguments(
@@ -174,7 +161,7 @@ cliTest(
         const error = parseMcpToolError(response).error;
         expect(error, `${change}-${reverse}`).toMatchObject(expected);
         if (change === "declarations") {
-          const source = retainedDetailsSchema.parse(
+          const source = retainedEvidenceDetailsSchema.parse(
             error.details,
           ).partial_observation;
           const retained = await call("inspect_analysis_view", {

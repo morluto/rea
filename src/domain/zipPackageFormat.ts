@@ -15,6 +15,7 @@ import {
   ZIP64_LOCATOR,
   readZip64DirectoryRecord,
   readZip64Locator,
+  zip64EndRecordOffsets,
   zip64EndUsesSingleVolume,
   zip64LocatorUsesSingleVolume,
   zipEndOfCentralDirectoryCandidates,
@@ -79,6 +80,9 @@ type TrailingDirectory = {
   readonly entries: bigint;
 };
 
+const zipReader = (bytes: Uint8Array): BinaryReader =>
+  new BinaryReader(Buffer.from(bytes), true, "zip");
+
 /** Resolve the end record without reading an extensible sector or directory. */
 const trailingDirectory = async (
   end: number,
@@ -90,30 +94,14 @@ const trailingDirectory = async (
     locatorAt < 0
       ? undefined
       : readZip64Locator(
-          new BinaryReader(
-            Buffer.from(await read(locatorAt, ZIP64_LOCATOR.bytes)),
-            true,
-            "zip",
-          ),
+          zipReader(await read(locatorAt, ZIP64_LOCATOR.bytes)),
           0,
         );
   if (locator !== undefined) {
-    const fallback = locatorAt - ZIP64_END.fixedBytes;
-    // A declared pointer covers adjusted offsets and variable-size records;
-    // the fixed-record fallback covers an unchanged archive after a prefix.
-    for (const at of [
-      locator.recordOffset <= BigInt(fallback)
-        ? Number(locator.recordOffset)
-        : -1,
-      fallback,
-    ]) {
+    for (const at of zip64EndRecordOffsets(locator.recordOffset, locatorAt)) {
       if (at < 0) continue;
       const record = readZip64DirectoryRecord(
-        new BinaryReader(
-          Buffer.from(await read(at, ZIP64_END.fixedBytes)),
-          true,
-          "zip",
-        ),
+        zipReader(await read(at, ZIP64_END.fixedBytes)),
         0,
         locatorAt - at,
       );
@@ -209,8 +197,9 @@ export const hasTrailingZipArchive = async (
     // Offsets written before leading bytes were prepended are shifted by them.
     if (frame.offset > BigInt(directory)) continue;
     const shift = directory - Number(frame.offset);
-    const header = Buffer.from(await read(directory, ZIP_CENTRAL_HEADER.bytes));
-    const headerReader = new BinaryReader(header, true, "zip");
+    const headerReader = zipReader(
+      await read(directory, ZIP_CENTRAL_HEADER.bytes),
+    );
     const extent = readZipCentralExtent(headerReader, 0, directoryBytes);
     if (!extent.ok) continue;
     const declaredLocal = await firstLocalOffset(
@@ -227,9 +216,8 @@ export const hasTrailingZipArchive = async (
     const localOffset = Number(declaredLocal) + shift;
     if (localOffset === 0 || localOffset > directory - ZIP_LOCAL_HEADER_BYTES)
       continue;
-    const local = Buffer.from(await read(localOffset, ZIP_LOCAL_HEADER_BYTES));
     const dataOffset = zipLocalDataOffset(
-      new BinaryReader(local, true, "zip"),
+      zipReader(await read(localOffset, ZIP_LOCAL_HEADER_BYTES)),
       localOffset,
     );
     if (dataOffset !== undefined && dataOffset <= directory) return true;

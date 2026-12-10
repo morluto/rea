@@ -1,20 +1,13 @@
+import { parseMetadata } from "../../fixtures/il2cpp/report.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
-import { il2cppMetadataSchema } from "../../../src/domain/il2cpp/il2cppMetadata.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createIl2cppMetadataFixture } from "../../fixtures/il2cpp/metadata.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-
-const parseResult = (value: unknown) =>
-  il2cppMetadataSchema.parse(
-    toolContract("inspect_il2cpp_metadata").outputSchema.parse(value)
-      .normalized_result,
-  );
 
 cliTest(
   "decodes shared-suffix IL2CPP names through CLI and MCP",
@@ -46,7 +39,7 @@ cliTest(
         },
       });
       expect(cliOutput.exitCode, cliOutput.stderr).toBe(0);
-      const cliResult = parseResult(cliOutput.json);
+      const cliResult = parseMetadata(cliOutput.json);
       expect(cliResult.types[0]?.name).toBe("Player");
       expect(cliResult.artifact.sha256).toBe(
         createHash("sha256").update(bytes).digest("hex"),
@@ -57,7 +50,7 @@ cliTest(
         detail: "complete",
       });
       expect(mcpOutput.isError, JSON.stringify(mcpOutput)).not.toBe(true);
-      const mcpResult = parseResult(mcpOutput.structuredContent);
+      const mcpResult = parseMetadata(mcpOutput.structuredContent);
       expect(mcpResult).toEqual(cliResult);
       expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
     }

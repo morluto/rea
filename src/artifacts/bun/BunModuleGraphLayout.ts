@@ -50,7 +50,7 @@ import {
 } from "../../domain/artifactReaderLimits.js";
 import {
   ArtifactReaderFailure,
-  malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
   abortIfNeeded,
   artifactReaderLimitFailure,
@@ -92,10 +92,7 @@ export interface BunGraphData {
 }
 
 /** One located graph payload. Pointers are relative to `data`. */
-export interface LocatedBunGraph {
-  readonly carrier: BunCarrier;
-  readonly payloadOffset: number;
-  readonly payloadLength: number;
+export interface LocatedBunGraph extends BunGraphClaim {
   readonly data: BunGraphData;
   readonly modules: BunStringPointer;
   readonly entryPointId: number;
@@ -110,33 +107,21 @@ export interface BunGraphClaim {
   readonly payloadLength: number;
 }
 
-export type BunStandaloneProbe =
+type BunStandaloneResult<Payload> =
   | { readonly status: "absent" }
   | { readonly status: "limited"; readonly failure: ArtifactReaderFailure }
-  | {
-      readonly status: "present";
-      readonly claim: BunGraphClaim;
-      readonly failure?: never;
-    }
-  | {
-      readonly status: "present";
-      readonly failure: ArtifactReaderFailure;
-      readonly claim?: never;
-    };
+  | ({ readonly status: "present"; readonly failure?: never } & Payload)
+  | ({ readonly status: "present"; readonly failure: ArtifactReaderFailure } & {
+      readonly [K in keyof Payload]?: never;
+    });
 
-export type BunStandaloneRecognition =
-  | { readonly status: "absent" }
-  | { readonly status: "limited"; readonly failure: ArtifactReaderFailure }
-  | {
-      readonly status: "present";
-      readonly graph: LocatedBunGraph;
-      readonly failure?: never;
-    }
-  | {
-      readonly status: "present";
-      readonly failure: ArtifactReaderFailure;
-      readonly graph?: never;
-    };
+export type BunStandaloneProbe = BunStandaloneResult<{
+  readonly claim: BunGraphClaim;
+}>;
+
+export type BunStandaloneRecognition = BunStandaloneResult<{
+  readonly graph: LocatedBunGraph;
+}>;
 
 interface BunProbeSource {
   readonly handle: FileHandle;
@@ -366,11 +351,10 @@ export const bunModuleCountLimit = (
     count,
   );
 
-export const bunFormatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact(
-    "bun-standalone",
-    `Bun standalone module graph is malformed: ${detail}`,
-  );
+export const bunFormatFailure = malformedArtifactFor(
+  "bun-standalone",
+  "Bun standalone module graph",
+);
 
 const bunTruncatedFailure = (detail: string): ArtifactReaderFailure =>
   truncatedArtifact(
@@ -400,9 +384,9 @@ const evaluateSection = async (
   );
   let prefixBytes = BUN_LENGTH_PREFIX_BYTES;
   let payloadLength = prefix.word(0, 64);
-  // Legacy Mach-O writers used a u32 length. Validate its suffix before
-  // interpreting payload bytes as the upper half of a current u64 prefix.
-  if (claim.carrier === "mach-o-section") {
+  // Mach-O and PE writers before Bun 1.3.4 used a u32 length. Validate its
+  // suffix before interpreting payload bytes as the upper half of a u64 prefix.
+  if (claim.carrier === "mach-o-section" || claim.carrier === "pe-section") {
     const legacyLength = prefix.u32(0);
     if (
       legacyLength >= BUN_GRAPH_SUFFIX_BYTES &&

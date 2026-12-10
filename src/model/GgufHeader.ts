@@ -56,6 +56,13 @@ interface GgufProgress {
   onLimitation(message: string): void;
 }
 
+const scalarMetadata = (value: JsonValue) => ({
+  value,
+  element_type: null,
+  element_count: null,
+  complete: true,
+});
+
 /** Explicit-endian GGUF v2/v3 metadata and tensor-directory parser. */
 export class GgufHeader {
   #little = true;
@@ -132,12 +139,7 @@ export class GgufHeader {
       rejectModel(`Unknown GGUF metadata type ${String(type)}`);
     this.reader.guarantee(width + requiredAfter);
     if (type === 8)
-      return {
-        value: await this.#text(retain, requiredAfter),
-        element_type: null,
-        element_count: null,
-        complete: true,
-      };
+      return scalarMetadata(await this.#text(retain, requiredAfter));
     if (type === 9) {
       // The frame is the counted unit and an empty innermost array still
       // occupies one, so charge it on entry instead of on a child visit.
@@ -278,12 +280,7 @@ export class GgufHeader {
         : value > 0
           ? "+Infinity"
           : "-Infinity";
-    return {
-      value: retain ? value : null,
-      element_type: null,
-      element_count: null,
-      complete: true,
-    };
+    return scalarMetadata(retain ? value : null);
   }
 
   async read(progress?: GgufProgress): Promise<{

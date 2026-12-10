@@ -1,7 +1,7 @@
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { expect, it, vi } from "vitest";
-import { createHash } from "node:crypto";
+import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -34,14 +34,19 @@ const defaults = inspectNugetNupkgInputSchema.parse({
   path: "/artifacts/Demo.Package.nupkg",
 });
 
-const artifactOf = (bytes: Uint8Array) => ({
-  path: defaults.path,
-  sha256: createHash("sha256").update(bytes).digest("hex"),
-  bytes: bytes.length,
-});
+const artifactOf = (bytes: Uint8Array) => fixtureArtifact(defaults.path, bytes);
 
 const parseFixture = (bytes: Uint8Array) =>
   parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults);
+
+const packageWithRelatedNuspec = (relationships: string, memberPath: string) =>
+  nugetNupkgFixture({
+    includeRels: false,
+    extraMembers: {
+      "_rels/.rels": relationships,
+      [memberPath]: ungroupedNuspec,
+    },
+  });
 
 const parseFixtureReport = async (bytes: Uint8Array) =>
   nugetNupkgSchema.parse(await parseFixture(bytes));
@@ -582,17 +587,14 @@ it.each([
 ])(
   "uses the declared OPC manifest TargetMode $mode",
   async ({ mode, selected, limitation }) => {
-    const bytes = await nugetNupkgFixture({
-      includeRels: false,
-      extraMembers: {
-        "_rels/.rels": `<?xml version="1.0" encoding="utf-8"?>
+    const bytes = await packageWithRelatedNuspec(
+      `<?xml version="1.0" encoding="utf-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Type="http://schemas.microsoft.com/packaging/2010/07/manifest" Target="content/Other.nuspec" TargetMode="${mode}" Id="R1" />
 </Relationships>
 `,
-        "content/Other.nuspec": ungroupedNuspec,
-      },
-    });
+      "content/Other.nuspec",
+    );
     const report = await parseFixtureReport(bytes);
     expect(report.nuspec).toMatchObject({
       path: selected ? "content/Other.nuspec" : "Demo.Package.nuspec",
@@ -617,16 +619,13 @@ const manifestRels = (
 `;
 
 it("uses the root nuspec when an unrelated relationship ends in /manifest", async () => {
-  const bytes = await nugetNupkgFixture({
-    includeRels: false,
-    extraMembers: {
-      "_rels/.rels": manifestRels("content/Other.nuspec").replace(
-        "http://schemas.microsoft.com/packaging/2010/07/manifest",
-        "https://example.invalid/manifest",
-      ),
-      "content/Other.nuspec": ungroupedNuspec,
-    },
-  });
+  const bytes = await packageWithRelatedNuspec(
+    manifestRels("content/Other.nuspec").replace(
+      "http://schemas.microsoft.com/packaging/2010/07/manifest",
+      "https://example.invalid/manifest",
+    ),
+    "content/Other.nuspec",
+  );
   const report = await parseFixture(bytes);
   expect(report.nuspec).toMatchObject({
     path: "Demo.Package.nuspec",
@@ -684,13 +683,7 @@ it.each([
 ])(
   "recognizes OPC manifest authority by expanded XML name ($label)",
   async ({ rels, selected }) => {
-    const bytes = await nugetNupkgFixture({
-      includeRels: false,
-      extraMembers: {
-        "_rels/.rels": rels,
-        "content/Other.nuspec": ungroupedNuspec,
-      },
-    });
+    const bytes = await packageWithRelatedNuspec(rels, "content/Other.nuspec");
     const report = await parseFixture(bytes);
     expect(report.nuspec).toMatchObject({
       path: selected ? "content/Other.nuspec" : "Demo.Package.nuspec",
@@ -705,13 +698,10 @@ it.each([
 it.for(["manifests/./Actual.nuspec", "/manifests/extra/../Actual.nuspec"])(
   "resolves dot segments in the manifest relationship Target %s",
   async (target) => {
-    const bytes = await nugetNupkgFixture({
-      includeRels: false,
-      extraMembers: {
-        "_rels/.rels": manifestRels(target),
-        "manifests/Actual.nuspec": ungroupedNuspec,
-      },
-    });
+    const bytes = await packageWithRelatedNuspec(
+      manifestRels(target),
+      "manifests/Actual.nuspec",
+    );
     const report = await parseFixtureReport(bytes);
     expect(report.nuspec).toMatchObject({
       path: "manifests/Actual.nuspec",
@@ -888,13 +878,10 @@ it.each([
 ])(
   "matches only ASCII case variants in an OPC target $target",
   async ({ target, source, id }) => {
-    const bytes = await nugetNupkgFixture({
-      includeRels: false,
-      extraMembers: {
-        "_rels/.rels": manifestRels(target),
-        "content/É.nuspec": ungroupedNuspec,
-      },
-    });
+    const bytes = await packageWithRelatedNuspec(
+      manifestRels(target),
+      "content/É.nuspec",
+    );
     const report = await parseFixture(bytes);
     expect(report.nuspec?.source).toBe(source);
     expect(report.identity?.id).toBe(id);
@@ -975,16 +962,10 @@ it("reports unknown coverage when the central directory leaves bytes unaccounted
 });
 
 it("follows multiple relationship spellings of a single physical manifest", async () => {
-  const bytes = await nugetNupkgFixture({
-    includeRels: false,
-    extraMembers: {
-      "_rels/.rels": manifestRels(
-        "/CONTENT/OTHER.nuspec",
-        "/content/./Other.nuspec",
-      ),
-      "content/Other.nuspec": ungroupedNuspec,
-    },
-  });
+  const bytes = await packageWithRelatedNuspec(
+    manifestRels("/CONTENT/OTHER.nuspec", "/content/./Other.nuspec"),
+    "content/Other.nuspec",
+  );
   const report = await parseFixture(bytes);
   expect(report.nuspec).toMatchObject({
     path: "content/Other.nuspec",

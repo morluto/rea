@@ -1,12 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createCli } from "../../../src/cli.js";
-import { silentLogger } from "../../../src/logger.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFirmwareInspectionClient } from "../../support/mcp/firmwareInspectionFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const MINI_SVD = `<device>
@@ -36,26 +32,9 @@ describe("inspect_firmware_mmio literal-pool CLI and MCP parity", () => {
     image.writeUInt32LE(0x4001_080c, 0x10);
     await writeFile(fwPath, image);
 
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider should start");
-    });
-    const server = createServer(
-      { kind: "session", session },
-      { environment: {}, logger: silentLogger },
+    const client = await connectFirmwareInspectionClient(
+      "firmware-mmio-literal-pool-test",
     );
-    const client = new Client(
-      { name: "firmware-mmio-literal-pool-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
 
     const mcpRes = await client.callTool({
       name: "inspect_firmware_mmio",
@@ -145,26 +124,9 @@ describe("inspect_firmware_mmio literal-pool CLI and MCP parity", () => {
     image.writeUInt32LE(0xe000_edd0, 0x14);
     await writeFile(fwPath, image);
 
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider should start");
-    });
-    const server = createServer(
-      { kind: "session", session },
-      { environment: {}, logger: silentLogger },
+    const client = await connectFirmwareInspectionClient(
+      "firmware-mmio-literal-pool-view-test",
     );
-    const client = new Client(
-      { name: "firmware-mmio-literal-pool-view-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
 
     const summaryRes = await client.callTool({
       name: "inspect_firmware_mmio",

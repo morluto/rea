@@ -1,3 +1,4 @@
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
@@ -29,16 +30,6 @@ const LEGACY = mbnLegacyImage({
   signature: SIGNATURE,
   certificateChain: CERTIFICATES,
 });
-
-const readAll = async (reader: QualcommMbnArtifactReader) => {
-  const coverage: unknown[] = [];
-  const entries = [];
-  for await (const entry of reader.entries(undefined, {
-    onCoverage: (value) => coverage.push(value),
-  }))
-    entries.push(entry);
-  return { entries, coverage };
-};
 
 it("inventories a legacy MBN by content and lists its regions", async () => {
   const snapshot = await scanCanonicalArtifactInventory(
@@ -98,7 +89,7 @@ it("opens region bytes and omits ranges past the file end", async () => {
   const path = await writeMbn("truncated.mbn", LEGACY.subarray(0, 400));
   const reader = new QualcommMbnArtifactReader(path);
   try {
-    const { entries, coverage } = await readAll(reader);
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
     expect(entries.map((entry) => entry.path)).toEqual([
       "header.bin",
       "code.bin",
@@ -129,7 +120,7 @@ it("reports an ELF MBN's hash segment header and hash count", async () => {
   const path = await writeMbn("modem.mdt", mbnElfWithHashSegment({ loads: 2 }));
   const reader = new QualcommMbnArtifactReader(path);
   try {
-    const { entries, coverage } = await readAll(reader);
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
     expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
     expect(entries.map((entry) => entry.path)).toEqual([
       "header.bin",
@@ -162,7 +153,7 @@ it("keeps header.bin and decoded header metadata when an ELF hash table runs pas
   const path = await writeMbn("truncated-table.mdt", truncated);
   const reader = new QualcommMbnArtifactReader(path);
   try {
-    const { entries, coverage } = await readAll(reader);
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
     expect(entries.map((entry) => entry.path)).toEqual(["header.bin"]);
     expect(
       (await buffer(await reader.open(entries[0]!))).equals(
@@ -212,7 +203,7 @@ it("omits stored regions that exceed the hash segment p_filesz", async () => {
   const path = await writeMbn("short-segment.mdt", image);
   const reader = new QualcommMbnArtifactReader(path);
   try {
-    const { entries, coverage } = await readAll(reader);
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
     expect(entries.map((entry) => entry.path)).toEqual(["header.bin"]);
     expect(coverage).toMatchObject([{ status: "unknown" }]);
     expect(reader.formatMetadata()).toMatchObject({
@@ -297,7 +288,7 @@ it("lists the first segment hashes inline and counts the rest", async () => {
   const path = await writeMbn("big.mdt", mbnElfWithHashSegment({ loads: 70 }));
   const reader = new QualcommMbnArtifactReader(path);
   try {
-    const { coverage } = await readAll(reader);
+    const { coverage } = await collectEntriesWithCoverage(reader);
     expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
     const elf = reader.formatMetadata()?.elf;
     expect(elf).toMatchObject({ hash_count: 72, omitted_segment_hashes: 8 });
@@ -325,7 +316,7 @@ it("publishes null hash_size and hash_count when code_size 192 does not match 3 
   );
   const reader = new QualcommMbnArtifactReader(path);
   try {
-    const { coverage } = await readAll(reader);
+    const { coverage } = await collectEntriesWithCoverage(reader);
     expect(coverage).toEqual([
       {
         status: "unknown",
@@ -358,7 +349,7 @@ it("fails an ELF without a hash segment when read directly", async () => {
     ),
   );
   try {
-    await expect(readAll(reader)).rejects.toMatchObject({
+    await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
       reason: "malformed",
       parseFailure: { format: "qualcomm-mbn", field: "header" },
     });
@@ -372,7 +363,7 @@ it("fails bytes that are not an MBN header", async () => {
     await writeMbn("zero.mbn", Buffer.alloc(64)),
   );
   try {
-    await expect(readAll(reader)).rejects.toMatchObject({
+    await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
       reason: "malformed",
       parseFailure: { format: "qualcomm-mbn", field: "header" },
     });

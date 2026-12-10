@@ -11,6 +11,7 @@ import {
 import { selectedHomeDirectorySettings } from "../config/homeDirectory.js";
 import { ok, err, type Result } from "../domain/result.js";
 import { macosMajorVersion } from "../domain/macosVersion.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import type { HopperReleaseError } from "./HopperReleaseFeed.js";
 import {
   hopperSetupSupport,
@@ -84,11 +85,22 @@ const collectProviderDiagnostics = async (
         const location = await findHopper(providerHost, configuration);
         if (!location.ok) return { hopperFailure: location.error };
         const hopperPath = location.value;
+        const hopperLinkerCheck =
+          providerHost.platform === "linux" && hopperPath !== undefined
+            ? await providerHost.linuxHopperLinkerCheck?.(hopperPath)
+            : undefined;
+        if (hopperLinkerCheck?.ok === false)
+          return { hopperPath, hopperLinkerCheck };
         const [hopperVersionCheck, hopperDemoCheck] = await settleConcurrent([
           optionalHopperVersionCheck(providerHost, hopperPath, configuration),
           optionalHopperDemoCheck(providerHost, hopperPath),
         ]);
-        return { hopperPath, hopperVersionCheck, hopperDemoCheck };
+        return {
+          hopperPath,
+          hopperLinkerCheck,
+          hopperVersionCheck,
+          hopperDemoCheck,
+        };
       })(),
       Promise.resolve(providerHost.providerInspections?.(clients)),
       ilspyFailure === undefined
@@ -96,8 +108,13 @@ const collectProviderDiagnostics = async (
         : Promise.resolve(ilspyFailure),
     ]);
 
-  const { hopperPath, hopperVersionCheck, hopperDemoCheck, hopperFailure } =
-    hopperOutcome;
+  const {
+    hopperPath,
+    hopperLinkerCheck,
+    hopperVersionCheck,
+    hopperDemoCheck,
+    hopperFailure,
+  } = hopperOutcome;
   // Setup eligibility is read from the same host facts setup planning reads.
   const hopperSupport =
     hopperFailure === undefined && hopperPath === undefined
@@ -114,6 +131,7 @@ const collectProviderDiagnostics = async (
   const checks = [
     hopperFailure ?? hopperCheck(providerHost, hopperPath, hopperSupport),
   ];
+  if (hopperLinkerCheck !== undefined) checks.push(hopperLinkerCheck);
   const timeout = optionalHopperStartupTimeoutCheck(
     providerHost,
     configuration,
@@ -142,6 +160,11 @@ const collectProviderDiagnostics = async (
             configuration,
             "REA_ILSPY_CMD_PATH",
             configuredIlspyCmdPath,
+          ),
+          ...staticSetting(
+            configuration,
+            "REA_WABT_BIN_DIRECTORY",
+            configuration.environment.REA_WABT_BIN_DIRECTORY,
           ),
         };
   return {
@@ -205,7 +228,11 @@ const staticSetting = (
   configured: string | undefined,
   discovered?: string,
 ): StaticDoctorProviderSettings => {
-  if (configuration.failure !== undefined) return {};
+  if (
+    configuration.failure !== undefined ||
+    configuration.unresolved?.has(name) === true
+  )
+    return {};
   const value = configured ?? discovered;
   if (value === undefined) return {};
   const source =
@@ -225,28 +252,23 @@ export const nodeCheck = ({
     remediation: `Install ${SUPPORTED_NODE_VERSION_PROSE}.`,
     classification: "missing_dependency",
   } as const;
-  if (runtime.id === "node")
-    return {
-      ...check(
-        "node",
-        supportsJavaScriptRuntime(runtime),
-        runtime.version,
-        failure,
-      ),
-      details: { runtime: "node", version: runtime.version },
-    };
+  const isNode = runtime.id === "node";
   return {
     ...check(
       "node",
       supportsJavaScriptRuntime(runtime),
-      `Bun ${runtime.version} (Node.js ${runtime.nodeCompatibilityVersion} compatibility)`,
+      isNode
+        ? runtime.version
+        : `Bun ${runtime.version} (Node.js ${runtime.nodeCompatibilityVersion} compatibility)`,
       failure,
     ),
-    details: {
-      runtime: "bun",
-      version: runtime.version,
-      node_compatibility_version: runtime.nodeCompatibilityVersion,
-    },
+    details: isNode
+      ? { runtime: "node", version: runtime.version }
+      : {
+          runtime: "bun",
+          version: runtime.version,
+          node_compatibility_version: runtime.nodeCompatibilityVersion,
+        },
   };
 };
 
@@ -368,7 +390,10 @@ const hopperRemediation = (
     return "Unset or update HOPPER_LAUNCHER_PATH to an executable Hopper launcher.";
   if (support?.supported === false)
     return `Automated Hopper setup is unavailable on this host: ${support.remediation} Configure a supported provider such as Ghidra or IDA, or set HOPPER_LAUNCHER_PATH to an existing launcher.`;
-  return "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH.";
+  return toolSetupRemediation(
+    "hopper",
+    "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH.",
+  );
 };
 
 const optionalHopperStartupTimeoutCheck = (

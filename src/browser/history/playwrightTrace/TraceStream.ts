@@ -1,3 +1,4 @@
+import { prefixedCanonicalId } from "../../../domain/canonicalDigest.js";
 import { decodeStrictUtf8 } from "../../../domain/strictUtf8.js";
 import { getHeapStatistics } from "node:v8";
 import { recordedJsonNumber } from "../../../domain/exactJsonNumber.js";
@@ -32,7 +33,7 @@ import {
   parseCaptureJsonForRetainedTypes,
   type SelectiveCaptureJsonResult,
 } from "../CaptureJson.js";
-import { TraceInventory, traceIdentity } from "./TraceInventory.js";
+import type { TraceInventory } from "./TraceInventory.js";
 import { traceLines, type TraceLineBudget } from "./TraceLines.js";
 import { projectTraceEvent } from "./TraceEventProjection.js";
 
@@ -120,7 +121,7 @@ class TraceStreamRead {
   constructor(readonly input: TraceStreamInput) {
     const { member, profileKnown } = input;
     this.stream = {
-      stream_id: traceIdentity("trace_stream", member.member_id),
+      stream_id: prefixedCanonicalId("trace_stream", member.member_id),
       member_id: member.member_id,
       role: member.path.endsWith(".network") ? "network" : "trace",
       version: profileKnown ? 10 : null,
@@ -202,24 +203,15 @@ class TraceStreamRead {
       this.#headerSeen = true;
       return;
     }
+    const raw = parsed.kind === "skipped" ? undefined : parsed.value;
+    if (this.stream.role === "trace" && !this.#headerSeen) {
+      this.header(raw, line.line);
+      return;
+    }
     if (parsed.kind === "skipped") {
-      if (this.stream.role === "trace" && !this.#headerSeen) {
-        this.#headerSeen = true;
-        this.diagnostic(
-          line.line,
-          "missing-context-header",
-          "A trace member has no initial context-options record; its event version stays unknown.",
-        );
-        return;
-      }
       if (!this.omitted.has(parsed.type))
         inventory.reserve(512 + parsed.type.length * 12);
       this.omitted.set(parsed.type, (this.omitted.get(parsed.type) ?? 0) + 1);
-      return;
-    }
-    const raw = parsed.value;
-    if (this.stream.role === "trace" && !this.#headerSeen) {
-      this.header(raw, line.line);
       return;
     }
     if (!captureObject(raw) || typeof raw.type !== "string") {
@@ -244,7 +236,10 @@ class TraceStreamRead {
       event = projectTraceEvent(
         raw,
         {
-          event_id: traceIdentity("trace_event", [member.member_id, line.line]),
+          event_id: prefixedCanonicalId("trace_event", [
+            member.member_id,
+            line.line,
+          ]),
           stream_id: this.stream.stream_id,
           ordinal: line.line - 1,
           source: {

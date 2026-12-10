@@ -54,6 +54,14 @@ const top = record("analyze_function_summary", [
 const unrelated = record("list_names");
 const PARTIAL = [top, middle, leaf, unrelated];
 
+const expectedMissingSourceRows = () => [
+  {
+    evidence_id: middle.evidence_id,
+    linked_evidence_id: source.evidence_id,
+    status: "missing",
+  },
+];
+
 const connect = async (
   options: {
     readonly profile?: "off" | "compact";
@@ -166,13 +174,7 @@ it.each(["compact"] as const)(
     // The record that names the absent source reports it without any payload.
     const missing = await links(exactly(middle));
     expect(missing.links).toEqual({ total: 1, retained: 0, missing: 1 });
-    expect(missing.rows).toEqual([
-      {
-        evidence_id: middle.evidence_id,
-        linked_evidence_id: source.evidence_id,
-        status: "missing",
-      },
-    ]);
+    expect(missing.rows).toEqual(expectedMissingSourceRows());
     expect(JSON.stringify(missing)).not.toContain("trace_feature");
 
     // The summary counts direct links only for its matching records.
@@ -201,13 +203,7 @@ it("follows retained links only when asked and leaves the rest unknown", async (
     examined_records: 3,
     links: { total: 3, retained: 2, missing: 1 },
     retained_closure: "incomplete",
-    rows: [
-      {
-        evidence_id: middle.evidence_id,
-        linked_evidence_id: source.evidence_id,
-        status: "missing",
-      },
-    ],
+    rows: expectedMissingSourceRows(),
   });
 
   // A branch without an absent link is complete, including a record with no links.
@@ -491,13 +487,7 @@ it.each(["off", "compact"] as const)(
       await links({ linked_evidence_id: source.evidence_id }),
     ).toMatchObject({
       links: { total: 1, retained: 0, missing: 1 },
-      rows: [
-        {
-          evidence_id: middle.evidence_id,
-          linked_evidence_id: source.evidence_id,
-          status: "missing",
-        },
-      ],
+      rows: expectedMissingSourceRows(),
     });
     expect(
       await links({ linked_evidence_id: unrelated.evidence_id }),

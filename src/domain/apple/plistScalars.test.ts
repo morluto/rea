@@ -1,4 +1,9 @@
-import { binaryPlistObjectTable } from "../../../tests/fixtures/binaryPlistObjectTable.js";
+import {
+  binaryPlistFromObjects,
+  binaryPlistInt64 as int64,
+  binaryPlistObjectTable,
+  binaryPlistUid,
+} from "../../../tests/fixtures/binaryPlistObjectTable.js";
 import { describe, expect, it } from "vitest";
 import { parseBinary } from "plist";
 
@@ -202,19 +207,8 @@ describe("binary plist scalar bounds", () => {
   );
 });
 
-const binaryPlistWithUid = (width: number, inputValue: bigint): Buffer => {
-  let value = inputValue;
-  const record = Buffer.alloc(width + 1);
-  record[0] = 0x80 | (width - 1);
-  for (let byte = width - 1; byte >= 0; byte -= 1) {
-    record[byte + 1] = Number(value & 0xffn);
-    value >>= 8n;
-  }
-  const offsetTable = 8 + record.length;
-  const bytes = Buffer.alloc(offsetTable + 1 + 32);
-  record.copy(bytes, 8);
-  return binaryPlistObjectTable(bytes, [8], offsetTable);
-};
+const binaryPlistWithUid = (width: number, value: bigint): Buffer =>
+  binaryPlistFromObjects([binaryPlistUid(width, value)]);
 
 describe("binary plist UID widths", () => {
   it.each([
@@ -403,13 +397,6 @@ const sharedScalarEntries = (scalar: Buffer): Buffer => {
     [8, scalarOffset, scalarOffset, siblingOffset],
     tableOffset,
   );
-};
-
-const int64 = (value: bigint): Buffer => {
-  const bytes = Buffer.alloc(9);
-  bytes[0] = 0x13;
-  bytes.writeBigInt64BE(value, 1);
-  return bytes;
 };
 
 describe("binary plist shared object-table entries", () => {

@@ -77,6 +77,16 @@ jobs:
       - uses: ./.github/actions/portable-build-cache
         with:
           build_cache_artifact: ${{ inputs.build_cache_artifact }}
+      - uses: ./.github/actions/ubuntu-archive
+      - name: Install ARM cross-compilation prerequisites
+        uses: ./.github/actions/host-apt-packages
+        with:
+          packages: clang lld llvm binutils
+      - name: Verify ARM ELF admission, Thumb decoding and CLI/MCP parity
+        shell: bash
+        run: |
+          export JAVA_HOME="$(printenv "JAVA_HOME_$GHIDRA_JAVA_MAJOR"_X64)"
+          npm run verify:ghidra:arm
       - name: Verify loader relocation handling with the native decompiler
         shell: bash
         run: |

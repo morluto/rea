@@ -5,7 +5,7 @@ import {
   requireMcpLifecycleResult,
   requireMcpOutput,
 } from "./lib/mcp-verifier-results.mjs";
-import { createHash } from "node:crypto";
+import { sha256 as hash } from "./lib/conformance-fixtures.mjs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -467,10 +467,6 @@ const outcome = report.typed_failure
 console.log(
   `PASS real Ghidra NativeAOT ${oracle.runtime}/${mode}: ${outcome}, source unchanged and runtime directory empty${report?.compute ? ", independent type/slot oracle and pseudocode" : ""}${report?.cli_metadata ? ", equivalent CLI" : ""}`,
 );
-
-function hash(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
 async function call(name, args = {}) {
   throwIfInterrupted();
   const response = await client.callTool(
