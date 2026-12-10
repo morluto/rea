@@ -23,7 +23,7 @@ export const PLACEHOLDER_COVERAGE = {
 export interface ByteBoundedRows<Row> {
   readonly rows: Row[];
   readonly total: number;
-  /** Rows after these fit `limit` but not the analysis-view page bytes. */
+  /** Bytes ended the page or required delivery of an oversized singleton. */
   readonly byte_limited: boolean;
 }
 
@@ -33,6 +33,7 @@ export interface ByteBoundedPageOwner {
   /** The page result without its rows, measured once as the page's fixed cost. */
   readonly envelope: JsonValue;
   readonly facet: string;
+  readonly allowOversizedSingleton?: boolean;
 }
 
 export const itemsPageOwner = (
@@ -71,7 +72,7 @@ export const measureByteBoundedRows = <Row>(owner: ByteBoundedPageOwner) => {
       { facet: owner.facet },
     );
   let bytes = viewPageBytesWithDigest(owner.envelope);
-  if (bytes > PAGE_BYTES) return tooLarge();
+  if (bytes > PAGE_BYTES && !owner.allowOversizedSingleton) return tooLarge();
   const selected: Row[] = [];
   let byteLimited = false;
   /** Admit one projected row, or end the page; false refuses the page. */
@@ -80,7 +81,10 @@ export const measureByteBoundedRows = <Row>(owner: ByteBoundedPageOwner) => {
       jsonValueByteLength(row as unknown as JsonValue, PAGE_BYTES - bytes) +
       Number(selected.length > 0);
     if (bytes + size > PAGE_BYTES) {
-      if (selected.length === 0) return false;
+      if (selected.length === 0) {
+        if (!owner.allowOversizedSingleton) return false;
+        selected.push(row);
+      }
       byteLimited = true;
       return true;
     }
@@ -100,7 +104,8 @@ export const measureByteBoundedRows = <Row>(owner: ByteBoundedPageOwner) => {
  * Select rows from `offset` up to `limit` that fit the analysis-view page
  * bytes beside `owner.envelope`. A row that does not fit ends the page with
  * byte_limited, so the next offset continues after the last returned row; a
- * first row that cannot fit alone is refused, naming the parent. Without
+ * first row that cannot fit alone is refused unless its owner delegates
+ * singleton delivery to the transport. Without
  * `matches`, only the page's rows are visited, and `project` runs only on
  * rows the page returns.
  */

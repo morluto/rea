@@ -148,11 +148,14 @@ export const projectSourceToBundleView = (
           "mapped_node_count",
         ]
       : ["current_node_kind", "score", "confidence"]);
-  const owner = itemsPageOwner(
-    shared.parent_evidence_id,
-    `source-to-bundle ${view.collection}`,
-    { ...shared, kind: view.kind, view, ...context },
-  );
+  const owner = {
+    ...itemsPageOwner(
+      shared.parent_evidence_id,
+      `source-to-bundle ${view.collection}`,
+      { ...shared, kind: view.kind, view, ...context },
+    ),
+    allowOversizedSingleton: true,
+  };
   if (view.collection === "mappings") {
     const page = selectByteBoundedViewRows(
       report.items,
