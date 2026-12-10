@@ -71,14 +71,25 @@ it("restores the session limitations from the linked record, reading it once", a
   const { calls, reply } = session([context]);
   const read = linkedSessionLimitationReader(reply);
   expect(result.limitations).not.toContain("a");
-  expect(await read(result)).toEqual(["call", "a", "b"]);
-  expect(await read(result)).toEqual(["call", "a", "b"]);
+  expect(await read(result)).toEqual(["a", "b"]);
+  expect(await read(result)).toEqual(["a", "b"]);
   expect(calls).toEqual([
     [
       "get_evidence_bundle",
       { detail: "records", filters: { evidence_id: context.evidence_id } },
     ],
   ]);
+});
+
+it("does not count inline text as a limitation delivered by reference", async () => {
+  const { linkedSessionLimitationReader } = await readerModule();
+  const { context, result } = referencedResult();
+  const read = linkedSessionLimitationReader(session([context]).reply);
+  const inline = { limitations: ["call", "a", "b"], evidence_links: [] };
+  expect(await read(inline)).toEqual([]);
+  expect(
+    await read({ ...inline, evidence_links: result.evidence_links }),
+  ).toEqual([]);
 });
 
 it("fails when the session does not return a linked record", async () => {

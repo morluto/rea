@@ -3,7 +3,7 @@ import { parseEvidence } from "#dist/domain/evidence.js";
 import { requireMcpLifecycleResult } from "./mcp-verifier-results.mjs";
 
 /**
- * Read the limitations that apply to the results of one MCP session. A
+ * Read the limitations a persistent MCP result delivers by reference. A
  * persistent MCP session states its session limitations once, in a record
  * that each result links, and the result carries one reference to it. The
  * reader reads each linked record once with get_evidence_bundle, as an agent
@@ -33,10 +33,13 @@ export const linkedSessionLimitationReader = (reply) => {
     const sourceEvidence = [];
     for (const id of evidence.evidence_links)
       sourceEvidence.push(await record(id));
-    // A result's links name the sources its execution carried.
-    return inlineLinkedSessionLimitations({
+    const delivered = inlineLinkedSessionLimitations({
       limitations: evidence.limitations,
       sourceEvidence,
     }).limitations;
+    // Reference delivery removes shared text from the call. Only text the
+    // linked record restored proves that an agent could follow its reference.
+    const inline = new Set(evidence.limitations);
+    return delivered.filter((text) => !inline.has(text));
   };
 };
