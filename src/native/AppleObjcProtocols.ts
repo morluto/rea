@@ -78,6 +78,9 @@ export const createObjcProtocolReader = (input: {
     onTruncated?: () => void,
   ): Generator<bigint, ObjcProtocolListResult, void> {
     const names: string[] = [];
+    // Each entry is its own pointer slot: an unreadable or bound entry
+    // leaves the list partial, and the entries after it are still read.
+    const entryFailures: string[] = [];
     try {
       const address = read.pointer(field);
       if (address === 0n) return ok(names);
@@ -88,9 +91,6 @@ export const createObjcProtocolReader = (input: {
           name: "objc_protocol_list_entries",
           maximum: 20_000,
         });
-      // Each entry is its own pointer slot: an unreadable or bound entry
-      // leaves the list partial, and the entries after it are still read.
-      const entryFailures: string[] = [];
       for (let index = 0n; index < count; index++) {
         if (!read.admit()) {
           onTruncated?.();
@@ -98,7 +98,8 @@ export const createObjcProtocolReader = (input: {
         }
         const slot = address + 8n + index * 8n;
         const entry = `entry at 0x${slot.toString(16)}`;
-        // A bind names a protocol in another image, not an address here.
+        // A bind names a protocol in another image, not an address here. A
+        // slot word that cannot be read ends the list itself.
         const external = read.bound(slot);
         if (external !== undefined) {
           entryFailures.push(
@@ -129,7 +130,7 @@ export const createObjcProtocolReader = (input: {
       return err({
         _tag: "ProtocolListUnreadable",
         names,
-        reason: errorMessage(cause),
+        reason: [...entryFailures, errorMessage(cause)].join("; "),
       });
     }
   }

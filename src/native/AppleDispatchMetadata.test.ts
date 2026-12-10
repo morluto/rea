@@ -2986,6 +2986,36 @@ describe("Objective-C adopted protocol-list count limit", () => {
   );
 });
 
+/** Bind the pointer slot at `slot` to `_OBJC_PROTOCOL_$_External`. */
+const bindSlot = (bytes: Buffer, slot: number) => {
+  bytes.writeBigUInt64LE(0n, slot);
+  const dyldInfo = 32 + 232;
+  bytes.writeUInt32LE(0x80000022, dyldInfo); // LC_DYLD_INFO_ONLY
+  bytes.writeUInt32LE(48, dyldInfo + 4);
+  bytes.writeUInt32LE(0xf00, dyldInfo + 16);
+  const bind = Buffer.from([
+    0x11, // SET_DYLIB_ORDINAL_IMM 1
+    0x40, // SET_SYMBOL_TRAILING_FLAGS_IMM 0
+    ...Buffer.from("_OBJC_PROTOCOL_$_External\0"),
+    0x51, // SET_TYPE_IMM pointer
+    0x70, // SET_SEGMENT_AND_OFFSET_ULEB segment 0 + `slot` (two-byte ULEB)
+    (slot & 0x7f) | 0x80,
+    slot >> 7,
+    0x90, // DO_BIND
+    0x00, // DONE
+  ]);
+  bytes.writeUInt32LE(bind.length, dyldInfo + 20);
+  bind.copy(bytes, 0xf00);
+  const dylib = dyldInfo + 48;
+  bytes.writeUInt32LE(0xc, dylib); // LC_LOAD_DYLIB
+  bytes.writeUInt32LE(56, dylib + 4);
+  bytes.writeUInt32LE(24, dylib + 8);
+  bytes.write("/usr/lib/libobjc.A.dylib\0", dylib + 24);
+  bytes.writeUInt32LE(3, 16);
+  bytes.writeUInt32LE(336, 20);
+  return bytes;
+};
+
 describe("Objective-C adopted protocol-list entries", () => {
   const unreadableSlot = 0xffffffffffffffffn;
   const pointer = (bytes: Buffer, at: number, offset: number) =>
@@ -3082,33 +3112,7 @@ describe("Objective-C adopted protocol-list entries", () => {
   });
 
   it("names a bound entry by its symbol and reads the entries after it", () => {
-    const bytes = adoptingProtocol(["Q", "slot", "R"]);
-    bytes.writeBigUInt64LE(0n, 0xa10);
-    const dyldInfo = 32 + 232;
-    bytes.writeUInt32LE(0x80000022, dyldInfo); // LC_DYLD_INFO_ONLY
-    bytes.writeUInt32LE(48, dyldInfo + 4);
-    bytes.writeUInt32LE(0xf00, dyldInfo + 16);
-    const bind = Buffer.from([
-      0x11, // SET_DYLIB_ORDINAL_IMM 1
-      0x40, // SET_SYMBOL_TRAILING_FLAGS_IMM 0
-      ...Buffer.from("_OBJC_PROTOCOL_$_External\0"),
-      0x51, // SET_TYPE_IMM pointer
-      0x70, // SET_SEGMENT_AND_OFFSET_ULEB segment 0 + offset 0xa10
-      0x90,
-      0x14,
-      0x90, // DO_BIND
-      0x00, // DONE
-    ]);
-    bytes.writeUInt32LE(bind.length, dyldInfo + 20);
-    bind.copy(bytes, 0xf00);
-    const dylib = dyldInfo + 48;
-    bytes.writeUInt32LE(0xc, dylib); // LC_LOAD_DYLIB
-    bytes.writeUInt32LE(56, dylib + 4);
-    bytes.writeUInt32LE(24, dylib + 8);
-    bytes.write("/usr/lib/libobjc.A.dylib\0", dylib + 24);
-    bytes.writeUInt32LE(3, 16);
-    bytes.writeUInt32LE(336, 20);
-
+    const bytes = bindSlot(adoptingProtocol(["Q", "slot", "R"]), 0xa10);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
     expect(records(result)).toMatchObject({
       FixtureProtocol: {
@@ -3121,7 +3125,31 @@ describe("Objective-C adopted protocol-list entries", () => {
     expect(reason).toContain(
       "entry at 0x100000a10 is bound to _OBJC_PROTOCOL_$_External",
     );
-    expect(reason).not.toContain("0x8");
+    expect(reason).not.toContain("pointer 0x8");
+  });
+
+  it("keeps a bound entry's reason when a later slot ends the list", () => {
+    // Slots at 0xff0 and 0xff8 are in the image; the third is past its end.
+    const bytes = withProtocolListSection(fixture());
+    pointer(bytes, 0x750, 0xfe8);
+    bytes.writeBigUInt64LE(3n, 0xfe8);
+    writeProtocol(bytes, 0xa40, "AdoptedQ");
+    pointer(bytes, 0xff8, 0xa40);
+    const result = decodeAppleDispatchMetadata(
+      bindSlot(bytes, 0xff0),
+      100,
+      provenance,
+    );
+    expect(records(result)).toMatchObject({
+      FixtureProtocol: {
+        adopted_protocols: ["AdoptedQ"],
+        decode: { status: "partial", reason: "protocol_list_unreadable" },
+      },
+      AdoptedQ: { decode: { status: "decoded" } },
+    });
+    expect(classCoverage(result)?.reason).toContain(
+      "entry at 0x100000ff0 is bound to _OBJC_PROTOCOL_$_External",
+    );
   });
 });
 
