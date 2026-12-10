@@ -176,13 +176,6 @@ const bomRefsFor = (
   });
 };
 
-/** First-seen bom-refs, including a recorded self-edge. */
-const uniqueRefs = (refs: readonly (string | undefined)[]): string[] => {
-  const selected = new Set<string>();
-  for (const ref of refs) if (ref !== undefined) selected.add(ref);
-  return [...selected];
-};
-
 /** An empty, `.` or `..` segment: empty, rooted, relative or trailing-slash paths. */
 const UNUSABLE_GO_SEGMENT = /(?:^|\/)\.{0,2}(?:\/|$)/u;
 /** Windows drive-relative and absolute directory syntax. */
@@ -572,7 +565,7 @@ const projectGoCycloneDx = (
       : [
           {
             ref: mainRef,
-            dependsOn: uniqueRefs(refs.slice(1)),
+            dependsOn: refs.slice(1),
           },
         ];
   const sourceCoverage: SourceCoverage =
@@ -612,6 +605,11 @@ const rustPackageBytes = (pkg: RustPackage): number =>
     ? PACKAGE_URL_OCCURRENCES * packageUrlBytes("cargo", pkg.name, pkg.version)
     : 0);
 
+/** First-seen validated dependency indices, including a recorded self-edge. */
+const rustDependencyTargets = (pkg: RustPackage): number[] => [
+  ...new Set(pkg.dependencies),
+];
+
 const rustScope = (
   kind: RustPackage["kind"],
 ): "required" | "excluded" | undefined =>
@@ -648,8 +646,8 @@ const projectRustCycloneDx = (
   // Edges expand small indices into full refs, so a report inside its own limit
   // can describe a document far past V8's string limit. Count before expanding.
   const expandedBytes = documentBytesAtLeast(minimumBytes, packages, (pkg) =>
-    [...new Set(pkg.dependencies)].reduce(
-      (sum, target) => sum + (refs[target]?.length ?? 0),
+    rustDependencyTargets(pkg).reduce(
+      (sum, target) => sum + refs[target]!.length,
       0,
     ),
   );
@@ -676,7 +674,7 @@ const projectRustCycloneDx = (
       ? undefined
       : packages.map((pkg, index) => ({
           ref: refs[index]!,
-          dependsOn: uniqueRefs(pkg.dependencies.map((target) => refs[target])),
+          dependsOn: rustDependencyTargets(pkg).map((target) => refs[target]!),
         }));
   const metadata = report.auditable_metadata;
   const rootIndex = metadata?.root_package_index ?? null;
