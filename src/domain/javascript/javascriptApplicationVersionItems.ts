@@ -351,12 +351,23 @@ const changedDimensions = (
     leftContent !== rightContent
   )
     dimensions.push("content");
-  if (!sameOrderedStrings(locationKeys(pair.left), locationKeys(pair.right)))
+  if (
+    !sameObservationValues(pair, ({ evidence: { location } }) =>
+      location.available ? location.value : location,
+    )
+  )
     dimensions.push("location");
   if (
-    !sameOrderedStrings(
-      propertyKeys(pair.left, sourceAnalysisUncertain),
-      propertyKeys(pair.right, sourceAnalysisUncertain),
+    !sameObservationValues(
+      pair,
+      ({ label, properties, source_map_reference }) => ({
+        label,
+        properties: comparisonPropertyValues(
+          properties,
+          sourceAnalysisUncertain,
+        ),
+        source_map_reference,
+      }),
     )
   )
     dimensions.push("properties");
@@ -377,16 +388,16 @@ const contentIdentity = (node: ApplicationNode): string | null => {
   return null;
 };
 
-const locationKeys = (node: ApplicationNode): string[] =>
-  node.observations
-    .map(({ evidence }) =>
-      canonicalJson(
-        evidence.location.available
-          ? evidence.location.value
-          : evidence.location,
-      ),
-    )
-    .sort(compareUnicodeCodePoints);
+const sameObservationValues = (
+  { left, right }: ApplicationVersionNodePair,
+  value: (observation: ApplicationNode["observations"][number]) => unknown,
+): boolean => {
+  const keys = (node: ApplicationNode): string[] =>
+    node.observations
+      .map((observation) => canonicalJson(value(observation)))
+      .sort(compareUnicodeCodePoints);
+  return sameOrderedStrings(keys(left), keys(right));
+};
 
 const SOURCE_FILE_KINDS = new Set([
   "javascript",
@@ -425,20 +436,6 @@ const UNCERTAIN_SOURCE_OMITTED_KEYS = new Set([
   "json_top_level_keys",
   "omitted_json_top_level_keys",
 ]);
-
-const propertyKeys = (
-  node: ApplicationNode,
-  sourceAnalysisUncertain: boolean,
-): string[] =>
-  node.observations
-    .map(({ label, properties: values, source_map_reference }) =>
-      canonicalJson({
-        label,
-        properties: comparisonPropertyValues(values, sourceAnalysisUncertain),
-        source_map_reference,
-      }),
-    )
-    .sort(compareUnicodeCodePoints);
 
 const comparisonPropertyValues = (
   values: ApplicationNode["observations"][number]["properties"],
