@@ -1,3 +1,4 @@
+import { rangeFits } from "./managedByteRange.js";
 import { isUtf8 } from "node:buffer";
 
 import { BinaryReader } from "../binaryContainer.js";
@@ -148,13 +149,7 @@ const requireRange = (
   length: number,
   scope: string,
 ): void => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(length) ||
-    offset < 0 ||
-    length < 0 ||
-    offset > bytes.length - length
-  )
+  if (!rangeFits(bytes, offset, length))
     throw managedFailure(
       "invalid-metadata-root",
       scope,
@@ -428,11 +423,23 @@ const readTablesHeader = (
   return { tableBytes, tablesOffset: tablesStream.offset, heaps, valid };
 };
 
-const readRowCounts = (
-  tableBytes: Buffer,
-  tablesOffset: number,
-  valid: bigint,
-): readonly number[] => {
+const buildRowSizeContext = (
+  rowCounts: readonly number[],
+  heaps: HeapSizes,
+): RowSizeContext => ({
+  tableSize: (index) => tableSize(index, rowCounts),
+  codedSize: (name) => codedSize(name, rowCounts),
+  stringSize: heaps.string,
+  guidSize: heaps.guid,
+  blobSize: heaps.blob,
+});
+
+const buildMetadataTables = ({
+  tableBytes,
+  heaps,
+  valid,
+  tablesOffset,
+}: ParsedTablesHeader): Pick<ManagedMetadataLayout, "tables" | "rowCounts"> => {
   const reader = new BinaryReader(tableBytes, true, "managed");
   const rowCounts = Array<number>(METADATA_TABLE_NAMES.length).fill(0);
   let tableCursor = 24;
@@ -449,40 +456,8 @@ const readRowCounts = (
     rowCounts[index] = count;
     tableCursor += 4;
   }
-  return rowCounts;
-};
-
-const buildRowSizeContext = (
-  rowCounts: readonly number[],
-  heaps: HeapSizes,
-): RowSizeContext => ({
-  tableSize: (index) => tableSize(index, rowCounts),
-  codedSize: (name) => codedSize(name, rowCounts),
-  stringSize: heaps.string,
-  guidSize: heaps.guid,
-  blobSize: heaps.blob,
-});
-
-const buildMetadataTables = ({
-  tableBytes,
-  rowCounts,
-  heaps,
-  valid,
-  tablesOffset,
-}: {
-  readonly tableBytes: Buffer;
-  readonly rowCounts: readonly number[];
-  readonly heaps: HeapSizes;
-  readonly valid: bigint;
-  readonly tablesOffset: number;
-}): ReadonlyMap<number, MetadataTableLayout> => {
   const tables = new Map<number, MetadataTableLayout>();
   const context = buildRowSizeContext(rowCounts, heaps);
-  let tableCursor = 24;
-  for (let index = 0; index < METADATA_TABLE_NAMES.length; index += 1) {
-    if ((valid & (1n << BigInt(index))) === 0n) continue;
-    tableCursor += 4;
-  }
   // CLR readers honor an optional extra-data word after the row counts.
   // Its value is opaque; it is not a length or part of the first table row.
   if (((tableBytes[6] ?? 0) & 0x40) !== 0) {
@@ -523,7 +498,7 @@ const buildMetadataTables = ({
     });
     tableCursor += byteLength;
   }
-  return tables;
+  return { tables, rowCounts };
 };
 
 /** Parse ECMA-335 stream and table layout with checked byte extents. */
@@ -560,18 +535,8 @@ export const readManagedMetadataLayout = (
       },
       { metadataHeader: { version, streamNames } },
     );
-  const { tableBytes, tablesOffset, heaps, valid } = readTablesHeader(
-    artifact,
-    selectTableStream(parsed),
-  );
-  const rowCounts = readRowCounts(tableBytes, tablesOffset, valid);
-  const tables = buildMetadataTables({
-    tableBytes,
-    rowCounts,
-    heaps,
-    valid,
-    tablesOffset,
-  });
+  const header = readTablesHeader(artifact, selectTableStream(parsed));
+  const { tables, rowCounts } = buildMetadataTables(header);
   const strings = resolveHeap("#Strings", heapDeclarations["#Strings"]);
   if (strings === null)
     throw managedFailure(
@@ -597,9 +562,9 @@ export const readManagedMetadataLayout = (
     userStrings: resolveHeap("#US", heapDeclarations["#US"]),
     tables,
     rowCounts,
-    stringIndexSize: heaps.string,
-    guidIndexSize: heaps.guid,
-    blobIndexSize: heaps.blob,
+    stringIndexSize: header.heaps.string,
+    guidIndexSize: header.heaps.guid,
+    blobIndexSize: header.heaps.blob,
     table: (index) => tables.get(index),
     tableIndexSize: (index) => tableSize(index, rowCounts),
     codedIndexSize: (name) => codedSize(name, rowCounts),

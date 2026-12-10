@@ -1,20 +1,16 @@
-import { Budget } from "../budget.js";
-import {
-  decodeLimit,
-  malformedInput,
-  type ParseFailureError,
-} from "../parseFailure.js";
+import { malformedInput, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
-  parseXmlDocumentWithinNodeLimit,
   xmlChildrenNamed,
   xmlFirstChildNamed,
   xmlFirstChildTrimmedText,
 } from "../xmlDocument.js";
 import {
-  DEFAULT_SVD_EXPANDED_CHARS,
-  DEFAULT_SVD_XML_NODES,
-} from "./firmwareMmio.js";
+  createSvdExpansionCharge,
+  readSvdPeripherals,
+  type SvdParseOptions,
+} from "./firmwareSvdXml.js";
+import { stripSvdLeadingZeros } from "./firmwareMmio.js";
 
 export interface SvdRegisterDescriptor {
   readonly name: string | null;
@@ -85,14 +81,6 @@ const intervalIndexCache = new WeakMap<
   CachedSvdIndex
 >();
 
-const stripLeadingZeros = (digits: string): string => {
-  let idx = 0;
-  while (idx < digits.length - 1 && digits.charCodeAt(idx) === 0x30) {
-    idx += 1;
-  }
-  return digits.slice(idx);
-};
-
 /** Parse an unsigned integer bounded before `BigInt` allocation to `maxAllowed` (default `2^64 - 1`). */
 const parseBigUint = (
   text: string | null,
@@ -102,14 +90,14 @@ const parseBigUint = (
   const trimmed = text.trim();
   const hexMatch = HEX_UINT.exec(trimmed);
   if (hexMatch !== null) {
-    const sig = stripLeadingZeros(hexMatch[1]!);
+    const sig = stripSvdLeadingZeros(hexMatch[1]!);
     if (sig.length > MAX_HEX_SIGNIFICANT_DIGITS) return null;
     const value = BigInt(`0x${sig}`);
     return value <= maxAllowed ? value : null;
   }
   const decMatch = DEC_UINT.exec(trimmed);
   if (decMatch !== null) {
-    const sig = stripLeadingZeros(decMatch[1]!);
+    const sig = stripSvdLeadingZeros(decMatch[1]!);
     if (sig.length > MAX_DEC_SIGNIFICANT_DIGITS) return null;
     const value = BigInt(sig);
     return value <= maxAllowed ? value : null;
@@ -206,41 +194,11 @@ const buildSvdIntervalIndex = (
 /** Parse CMSIS-SVD `<peripheral>` base addresses, `<addressBlock>` intervals, and `<register>` offsets under bounded XML budgets. */
 export const parseSvdPeripheralMap = (
   svdXml: string,
-  options?: {
-    readonly maxXmlNodes?: number;
-    readonly maxExpandedChars?: number;
-  },
+  options?: SvdParseOptions,
 ): Result<ParsedSvdPeripheralMap, SvdPeripheralParseError> => {
-  const maxXmlNodes = options?.maxXmlNodes ?? DEFAULT_SVD_XML_NODES;
-  const maxExpandedChars =
-    options?.maxExpandedChars ?? DEFAULT_SVD_EXPANDED_CHARS;
-
-  const docResult = parseXmlDocumentWithinNodeLimit(svdXml, {
-    maximumNodes: maxXmlNodes,
-    lineEndings: "normalize",
-  });
-  if (!docResult.ok) {
-    const failure = docResult.error;
-    if ("kind" in failure && failure.kind === "node-limit") {
-      return err(
-        decodeLimit(
-          "cmsis-svd",
-          `svd_xml exceeded the ${String(failure.maximum)}-node XML ceiling`,
-          { name: "max_svd_xml_nodes", maximum: failure.maximum },
-        ),
-      );
-    }
-    return err(failure);
-  }
-
-  const root = docResult.value.documentElement;
-  if (root === null || root.localName !== "device") {
-    return err(
-      malformedInput("cmsis-svd", "CMSIS-SVD root element must be <device>."),
-    );
-  }
-
-  const peripheralsEl = xmlFirstChildNamed(root, "peripherals");
+  const parsed = readSvdPeripherals(svdXml, options);
+  if (!parsed.ok) return parsed;
+  const { peripheralsEl, maxExpandedChars } = parsed.value;
   const skipped: string[] = [];
   if (peripheralsEl === undefined) {
     const empty: readonly SvdPeripheralBlock[] = [];
@@ -248,24 +206,11 @@ export const parseSvdPeripheralMap = (
     return ok({ peripherals: empty, skipped });
   }
 
-  const expandedBudget = new Budget(maxExpandedChars);
-  const chargeExpandedChars = (
-    chars: number,
-  ): SvdPeripheralParseError | null => {
-    const required = expandedBudget.used + chars;
-    if (!expandedBudget.tryCharge(chars)) {
-      return decodeLimit(
-        "cmsis-svd",
-        `CMSIS-SVD peripheral, address-block, and register expansion exceeded max_svd_expanded_chars (${String(maxExpandedChars)}).`,
-        {
-          name: "max_svd_expanded_chars",
-          maximum: maxExpandedChars,
-          required,
-        },
-      );
-    }
-    return null;
-  };
+  const chargeExpandedChars = createSvdExpansionCharge(
+    maxExpandedChars,
+    () =>
+      `CMSIS-SVD peripheral, address-block, and register expansion exceeded max_svd_expanded_chars (${String(maxExpandedChars)}).`,
+  );
 
   interface RawPeripheral {
     readonly name: string;

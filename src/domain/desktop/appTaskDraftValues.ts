@@ -486,6 +486,11 @@ const rank = (entry: DraftValue) =>
       ? 2
       : 3;
 
+type DraftChange = Pick<
+  DesktopStateDifference,
+  DraftValue["kind"] | `${DraftValue["kind"]}_count`
+>;
+
 /**
  * The values a file's net change added, changed and removed, at the pointers
  * the keyed diff names them by: a check's pointer and expected value ready to
@@ -495,15 +500,7 @@ const rank = (entry: DraftValue) =>
  * included.
  */
 export const draftValues = (
-  change: Pick<
-    DesktopStateDifference,
-    | "added"
-    | "changed"
-    | "removed"
-    | "added_count"
-    | "changed_count"
-    | "removed_count"
-  >,
+  change: DraftChange,
   context: ValueContext,
 ): { readonly values: DraftValue[]; readonly cut: boolean } => {
   const indexes = new Map<
@@ -558,17 +555,7 @@ export const draftValues = (
  * as only what its one end holds: added or removed. Against nothing, a
  * container's own entry changing says no more than that.
  */
-export const oneEnd = <
-  Change extends Pick<
-    DesktopStateDifference,
-    | "added"
-    | "changed"
-    | "removed"
-    | "added_count"
-    | "changed_count"
-    | "removed_count"
-  >,
->(
+export const oneEnd = <Change extends DraftChange>(
   change: Change,
   created: boolean,
 ): Change => ({

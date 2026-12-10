@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { discoverStructuredRasters } from "../../domain/structuredRasterDiscovery.js";
 import { materializeRasterSegments } from "../../domain/rasterLogicalSegments.js";
 import { planExport, reference } from "./StructuredRasterExportPlan.js";
@@ -72,7 +73,7 @@ it("requires exact admitted descriptor/hypothesis identities", () => {
   const prepared = fixture();
   expect(() =>
     planExport(prepared, input({ selections: [{ descriptor_offset: 999 }] })),
-  ).toThrow();
+  ).toThrow(AnalysisInputError);
   const h = prepared.report.tables[0]!.resources[0]!.hypotheses[0]!;
   const selected = planExport(
     prepared,
@@ -96,7 +97,7 @@ it("requires exact admitted descriptor/hypothesis identities", () => {
         selections: [{ descriptor_offset: 1000 }, { descriptor_offset: 1000 }],
       }),
     ),
-  ).toThrow();
+  ).toThrow(AnalysisInputError);
 });
 it("retains all 600 intersecting segments and stops a reference at a hole", () => {
   const prepared = fixture();
@@ -135,7 +136,7 @@ it("retains all 600 intersecting segments and stops a reference at a hole", () =
 it("does not silently substitute generic interpretation when requested family facts are unavailable", () => {
   expect(() =>
     planExport(fixture(), input({ resource_family: "record12-lut-registry" })),
-  ).toThrow();
+  ).toThrow(AnalysisInputError);
 });
 
 it("keeps complete export references beyond the inspection span budget", () => {

@@ -179,7 +179,7 @@ it("bounds independent work and propagates incomplete discovery and cancellation
       {},
       controller.signal,
     ),
-  ).toThrow();
+  ).toThrow(/aborted/iu);
   expect(
     discoverRasterRegistryFamily(
       f.bytes,

@@ -7,6 +7,24 @@ import {
   updateResidualUnknown,
 } from "./residualUnknown.js";
 
+it("defaults omitted authority, confidence, environment, probes and relationships", () => {
+  expect(
+    recordUnknownInputSchema.parse({
+      question: "Does this branch need an external service?",
+      severity: "medium",
+      domain: "protocol",
+    }),
+  ).toMatchObject({
+    required_authority: null,
+    required_confidence: "inferred",
+    required_environment: null,
+    recommended_probes: [],
+    relationships: [],
+    supporting_evidence_ids: [],
+    contradicting_evidence_ids: [],
+  });
+});
+
 it("accepts complete unknown questions, environment details and probe guidance", () => {
   const longText = "x".repeat(4_097);
   const parsed = recordUnknownInputSchema.parse({

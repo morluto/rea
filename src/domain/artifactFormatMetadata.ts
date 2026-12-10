@@ -1,9 +1,27 @@
 import { z } from "zod";
 import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
 import {
+  dotnetAssemblyMetadataSchema,
+  dotnetAssemblyResourceMetadataSchema,
+} from "./formatMetadata/dotnetAssemblyMetadata.js";
+import {
+  dotnetResourcesEntryMetadataSchema,
+  dotnetResourcesMetadataSchema,
+} from "./formatMetadata/dotnetResourcesMetadata.js";
+import {
   androidSuperImageMetadataSchema,
   androidSuperPartitionMetadataSchema,
 } from "./formatMetadata/androidSuperImageMetadata.js";
+import {
+  gameBoyRomEntryMetadataSchema,
+  gameBoyRomMetadataSchema,
+  gbaRomEntryMetadataSchema,
+  gbaRomMetadataSchema,
+} from "./formatMetadata/handheldRomMetadata.js";
+import {
+  psxExeEntryMetadataSchema,
+  psxExeMetadataSchema,
+} from "./formatMetadata/psxExeMetadata.js";
 import {
   macosPkgEntryMetadataSchema,
   macosPkgMetadataSchema,
@@ -39,6 +57,7 @@ import {
   dfuSeElementMetadataSchema,
   dfuSeMetadataSchema,
   espFlashImageMetadataSchema,
+  esp8266ImageMetadataSchema,
   espFlashPartitionMetadataSchema,
   espImageMetadataSchema,
   espImageSegmentMetadataSchema,
@@ -99,6 +118,10 @@ import {
   mqlProgramEntryMetadataSchema,
   mqlProgramMetadataSchema,
 } from "./formatMetadata/mqlProgramMetadata.js";
+import {
+  luaBytecodeEntryMetadataSchema,
+  luaBytecodeMetadataSchema,
+} from "./luaBytecode.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
@@ -112,6 +135,10 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   tarEntryMetadataSchema,
   arMetadataSchema,
   arEntryMetadataSchema,
+  dotnetResourcesMetadataSchema,
+  dotnetResourcesEntryMetadataSchema,
+  dotnetAssemblyMetadataSchema,
+  dotnetAssemblyResourceMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
   pyInstallerMetadataSchema,
@@ -162,6 +189,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   mcubootMetadataSchema,
   mcubootEntryMetadataSchema,
   qualcommMbnMetadataSchema,
+  esp8266ImageMetadataSchema,
   androidBootImageMetadataSchema,
   androidBootImageEntryMetadataSchema,
   androidDtboMetadataSchema,
@@ -183,10 +211,18 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   mediaAssetRegionMetadataSchema,
   ndsMetadataSchema,
   ndsEntryMetadataSchema,
+  luaBytecodeMetadataSchema,
+  luaBytecodeEntryMetadataSchema,
   megaDriveRomMetadataSchema,
   megaDriveRomEntryMetadataSchema,
+  gameBoyRomMetadataSchema,
+  gameBoyRomEntryMetadataSchema,
+  gbaRomMetadataSchema,
+  gbaRomEntryMetadataSchema,
   n64RomMetadataSchema,
   n64RomEntryMetadataSchema,
+  psxExeMetadataSchema,
+  psxExeEntryMetadataSchema,
 ]);
 export type ArtifactFormatMetadata = z.infer<
   typeof artifactFormatMetadataSchema
@@ -256,6 +292,18 @@ const declarationsByKind: {
         : {}),
     }),
   },
+  "dotnet-resources":
+    "The headers, type table and hash checks come from the resource set's own bytes, which content comparison covers.",
+  /** Value identity that member bytes alone do not carry. */
+  "dotnet-resources-entry": declaredFields(
+    "value_kind",
+    "type_code",
+    "user_type_name",
+  ),
+  "dotnet-assembly":
+    "The resource rows and directory come from the assembly's own bytes, which content comparison covers.",
+  /** What the manifest declares beyond the bytes: its visibility flags. The offset is layout. */
+  "dotnet-assembly-resource": declaredFields("flags"),
   tar: "Its fields come from the archive's own bytes, which content comparison covers.",
   /**
    * What a header declares about a member beyond its bytes: its type, its
@@ -348,6 +396,8 @@ const declarationsByKind: {
   ),
   "esp-image":
     "Its fields come from the image's own bytes, which content comparison covers.",
+  "esp8266-image":
+    "Its fields come from the image's own bytes, which content comparison covers.",
   /**
    * What a segment header declares: where its bytes load and how many there
    * are. Header offsets are layout, and the classification is derived.
@@ -407,10 +457,30 @@ const declarationsByKind: {
   "media-asset-region":
     "role and index restate the region's path; its stored bytes are compared by content.",
   nds: "Its header and table facts come from the ROM's own bytes, which content comparison covers.",
+  "lua-bytecode":
+    "Its header facts come from the chunk's own bytes, which content comparison covers.",
+  /** What the prototype declares beyond its instruction bytes. The code range is layout. */
+  "lua-bytecode-entry": declaredFields(
+    "source",
+    "linedefined",
+    "lastlinedefined",
+    "parameters",
+    "is_vararg",
+    "max_stack",
+    "instructions",
+    "constants",
+    "upvalues",
+    "children",
+    "line_info",
+  ),
   "n64-rom":
     "Its header, CIC and CRC facts come from the ROM's own bytes, which content comparison covers. source_order names the dump, not a change in the served image.",
   "n64-rom-entry":
     "role repeats the member path. source_order and decoded name the dump order; the served bytes are compared by content.",
+  "psx-exe":
+    "Its header facts come from the executable's own bytes, which content comparison covers.",
+  "psx-exe-entry":
+    "role repeats the member path and load_address is in the header bytes; content comparison covers its bytes.",
   /**
    * CPU load and entry addresses and overlay RAM and initialization facts.
    * The role restates the path, and the file and overlay IDs describe layout.
@@ -438,6 +508,14 @@ const declarationsByKind: {
                   },
           },
   },
+  "game-boy-rom":
+    "Its header and checksum facts come from the ROM's own bytes, which content comparison covers.",
+  "game-boy-rom-entry":
+    "Its role is in its path; content comparison covers its bytes.",
+  "gba-rom":
+    "Its header and checksum facts come from the ROM's own bytes, which content comparison covers.",
+  "gba-rom-entry":
+    "Its role is in its path; content comparison covers its bytes.",
   "mega-drive-rom":
     "Its header and vector facts come from the ROM's own bytes, which content comparison covers.",
   "mega-drive-rom-entry":
@@ -476,17 +554,17 @@ const declarationsByKind: {
    * placement: the image's name, index and data position are layout.
    */
   "fit-image": {
-    declaration: (metadata) => ({
-      type: metadata.type,
-      arch: metadata.arch,
-      os: metadata.os,
-      compression: metadata.compression,
-      load: metadata.load,
-      entry: metadata.entry,
-      image_data: metadata.image_data,
-      cipher_present: metadata.cipher_present,
-      cipher_algo: metadata.cipher_algo,
-    }),
+    ...declaredFields(
+      "type",
+      "arch",
+      "os",
+      "compression",
+      "load",
+      "entry",
+      "image_data",
+      "cipher_present",
+      "cipher_algo",
+    ),
     unreadable: (metadata) => metadata.unreadable_fields,
   },
 };

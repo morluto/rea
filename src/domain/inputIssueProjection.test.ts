@@ -39,6 +39,12 @@ const guidanceInputSchema = (operation: string): z.ZodType => {
   return contract.inputSchema;
 };
 
+const issueAt = (
+  path: readonly (string | number)[],
+  reason: string,
+  details: Readonly<Record<string, unknown>> = {},
+) => expect.objectContaining({ path, reason, ...details });
+
 describe("input issue projection", () => {
   it("builds application input errors with projected and semantic issues", () => {
     const schema = z.object({ count: z.number().int() });
@@ -696,14 +702,8 @@ describe("discriminated union nested alternatives and budget", () => {
     const issues = projectRejectedInput(applicationFeatureSeedSchema, input);
     expect(issues).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({
-          path: ["match"],
-          reason: "invalid_value",
-        }),
-        expect.objectContaining({
-          path: ["value"],
-          reason: "missing_argument",
-        }),
+        issueAt(["match"], "invalid_value"),
+        issueAt(["value"], "missing_argument"),
       ]),
     );
   });
@@ -712,11 +712,7 @@ describe("discriminated union nested alternatives and budget", () => {
     const input = { kind: "api", value: "foo", case_sensitive: "bad" };
     const issues = projectRejectedInput(applicationFeatureSeedSchema, input);
     expect(issues).toContainEqual(
-      expect.objectContaining({
-        path: ["case_sensitive"],
-        reason: "invalid_type",
-        expected: "boolean",
-      }),
+      issueAt(["case_sensitive"], "invalid_type", { expected: "boolean" }),
     );
     expect(issues.some((issue) => issue.path.join(".") === "value")).toBe(
       false,
@@ -749,9 +745,7 @@ describe("discriminated union nested alternatives and budget", () => {
       input,
     );
     expect(issues).toContainEqual(
-      expect.objectContaining({
-        path: ["changes", 0, "setting"],
-        reason: "invalid_value",
+      issueAt(["changes", 0, "setting"], "invalid_value", {
         expected: expect.arrayContaining([
           "asar.max_header_bytes",
           "ghidra.startup_timeout_ms",
@@ -768,12 +762,7 @@ describe("discriminated union nested alternatives and budget", () => {
     ]);
     const input = { kind: true };
     const issues = projectRejectedInput(schema, input);
-    expect(issues).toContainEqual(
-      expect.objectContaining({
-        path: ["kind"],
-        reason: "invalid_type",
-      }),
-    );
+    expect(issues).toContainEqual(issueAt(["kind"], "invalid_type"));
     expect(issues.some((issue) => issue.reason === "invalid_value")).toBe(
       false,
     );
@@ -800,15 +789,8 @@ describe("union discriminator variant selection and constraint preservation", ()
     const issues = projectInputIssues(parsed.error.issues, input);
     expect(issues).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({
-          path: ["mode"],
-          reason: "invalid_value",
-          expected: ["fast"],
-        }),
-        expect.objectContaining({
-          path: ["value"],
-          reason: "missing_argument",
-        }),
+        issueAt(["mode"], "invalid_value", { expected: ["fast"] }),
+        issueAt(["value"], "missing_argument"),
       ]),
     );
     expect(issues.some((issue) => issue.path.join(".") === "count")).toBe(
@@ -843,16 +825,8 @@ describe("union discriminator variant selection and constraint preservation", ()
       const issues = projectInputIssues(parsed.error.issues, input);
       expect(issues).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({
-            path: ["kind"],
-            reason: "invalid_value",
-            expected: ["a", "b"],
-          }),
-          expect.objectContaining({
-            path: ["kind"],
-            reason: "out_of_range",
-            minimum: 5,
-          }),
+          issueAt(["kind"], "invalid_value", { expected: ["a", "b"] }),
+          issueAt(["kind"], "out_of_range", { minimum: 5 }),
         ]),
       );
       const bounded = projectInputIssuesBounded(

@@ -1,4 +1,4 @@
-import { appendToMapList } from "../../domain/appendToMapList.js";
+import { groupByNonNullKey } from "../../domain/appendToMapList.js";
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 import {
@@ -27,9 +27,9 @@ import {
 import { isParseLimit } from "../../domain/parseFailureAnalysisError.js";
 import {
   ArtifactReaderFailure,
-  malformedArtifact,
+  malformedArtifactFor,
 } from "../../resources/index.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 
 // Fixed resource bounds; configurable ceilings are tracked in #6176.
 const FIT_MAX_IMAGES = 1024;
@@ -97,8 +97,7 @@ const CONFIGURATION_REFERENCES = [
 ] as const;
 
 const align4 = (value: number): number => Math.ceil(value / 4) * 4;
-const formatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact("fit", `FIT is malformed: ${detail}`);
+const formatFailure = malformedArtifactFor("fit", "FIT");
 const capacityFailure = (message: string): ArtifactReaderFailure =>
   new ArtifactReaderFailure("limit", message, { boundary: "capacity" });
 const nodeName = (node: FitNode): string =>
@@ -129,8 +128,6 @@ const propertyOf = (node: FitNode, name: string): FitProperty | undefined => {
 const valueOf = (fdt: Buffer, property: FitProperty): Buffer =>
   fdt.subarray(property.offset, property.offset + property.bytes);
 
-// A property value is data: a leading U+FEFF is not a file encoding signature.
-const utf8 = strictUtf8Decoder("preserve");
 const nulCount = (raw: Buffer): number => {
   let count = 0;
   for (let i = 0; i < raw.length; i += 1) if (raw[i] === 0) count += 1;
@@ -150,7 +147,8 @@ const nulStrings = (
   const raw = valueOf(fdt, property);
   if (raw.at(-1) !== 0 || nulCount(raw) > maxStrings) return undefined;
   try {
-    return utf8.decode(raw.subarray(0, -1)).split("\0");
+    // A property value is data: a leading U+FEFF is not a file encoding signature.
+    return decodeStrictUtf8(raw.subarray(0, -1), "preserve").split("\0");
   } catch {
     return undefined;
   }
@@ -624,11 +622,7 @@ export const readFitStructure = (
 ): FitStructure => {
   const { report: tree, structureLimitations } = parseFit(fdt, path);
   const byPath = new Map(tree.nodes.map((node) => [node.path, node]));
-  const children = new Map<string, FitNode[]>();
-  for (const node of tree.nodes) {
-    if (node.parent === null) continue;
-    appendToMapList(children, node.parent, node);
-  }
+  const children = groupByNonNullKey(tree.nodes, ({ parent }) => parent);
   const root = byPath.get("/");
   if (root === undefined || !byPath.has("/images"))
     throw formatFailure("/images node is missing");

@@ -158,6 +158,6 @@ mcpTest(
       },
     });
     expect(wrong.isError).toBe(true);
-    await expect(access(other)).rejects.toThrow();
+    await expect(access(other)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );

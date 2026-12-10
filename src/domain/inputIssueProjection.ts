@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import {
   AnalysisInputError,
+  type AnalysisInputErrorOptions,
   type AnalysisInputIssue,
 } from "./analysisErrorCore.js";
 import {
@@ -38,13 +39,17 @@ export const analysisInputErrorFromIssues = (
     ],
   );
 
-/** Report one semantic refusal after the caller input has passed schema validation. */
+type InvalidValueOptions<Options = AnalysisInputErrorOptions> =
+  Options extends unknown ? Omit<Options, "userMessage"> : never;
+
+/** Report one invalid field using the same message for the refusal and the issue. */
 export const invalidAnalysisInputValue = (
   operation: string,
   path: readonly (string | number)[],
   message: string,
+  options: InvalidValueOptions = {},
 ): AnalysisInputError =>
-  new AnalysisInputError(operation, { userMessage: message }, [
+  new AnalysisInputError(operation, { ...options, userMessage: message }, [
     { path, reason: "invalid_value", message },
   ]);
 
@@ -694,20 +699,26 @@ const projectIssue = (
     );
   if (issue.code === "unrecognized_keys")
     return projectUnrecognizedKeyIssues(issue.keys, path, input, operation);
-  if (issue.code === "invalid_type")
+  if (issue.code === "invalid_type" || issue.code === "invalid_value") {
+    const invalidType = issue.code === "invalid_type";
+    const reason = !invalidType
+      ? "invalid_value"
+      : valueAtPath(input, path) === undefined
+        ? "missing_argument"
+        : "invalid_type";
     return [
       {
         path,
-        reason:
-          valueAtPath(input, path) === undefined
-            ? "missing_argument"
-            : "invalid_type",
-        expected: safeExpected(issue.expected),
+        reason,
+        expected: invalidType
+          ? safeExpected(issue.expected)
+          : issue.values.filter(isSafeExpected),
         ...(viewGuidance !== undefined
           ? { message: viewGuidance.message }
           : {}),
       },
     ];
+  }
   if (issue.code === "too_small")
     return [boundedIssue(path, "minimum", numericBound(issue.minimum), issue)];
   if (issue.code === "too_big")
@@ -720,17 +731,6 @@ const projectIssue = (
         expected: issue.format,
         ...(issue.format === "regex" && issue.message.length > 0
           ? { message: issue.message }
-          : {}),
-      },
-    ];
-  if (issue.code === "invalid_value")
-    return [
-      {
-        path,
-        reason: "invalid_value",
-        expected: issue.values.filter(isSafeExpected),
-        ...(viewGuidance !== undefined
-          ? { message: viewGuidance.message }
           : {}),
       },
     ];

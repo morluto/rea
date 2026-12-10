@@ -43,7 +43,7 @@ it("publishes exclusive verified files and preserves existing output", async () 
     ).toBe(true);
     await expect(
       p.publish(output, async () => ({ value: 2 }), observation),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ userMessage: "Output root already exists" });
     expect(
       (await readFile(join(output, "a.raw"))).equals(Buffer.from([1, 2, 3])),
     ).toBe(true);
@@ -75,7 +75,7 @@ it("names the actual byte ceiling and rolls back earlier files", async () => {
         unit: "bytes",
       },
     });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await p.close();
   }
@@ -104,10 +104,12 @@ it("retains failed rollback until close retries it", async () => {
       ),
     ).rejects.toMatchObject({ cleanupIncomplete: true });
     await access(output);
-    await expect(p.close()).rejects.toThrow();
+    await expect(p.close()).rejects.toThrow(
+      /Artifact cleanup remains incomplete/u,
+    );
     blocked = false;
     await p.close();
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     blocked = false;
     await p.close();
@@ -153,7 +155,7 @@ it("refuses an existing directory without modifying caller data", async () => {
   try {
     await expect(
       p.publish(output, async () => ({ value: 1 }), observation),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ userMessage: "Output root already exists" });
     expect(await readFile(join(output, "keep"), "utf8")).toBe("original");
   } finally {
     await p.close();

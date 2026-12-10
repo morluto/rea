@@ -1,3 +1,4 @@
+import { StructuredRasterControlError } from "./structuredRasterGrammarValidation.js";
 import { expect, it } from "vitest";
 import {
   discoverStructuredRasters,
@@ -109,22 +110,24 @@ it("reports work exhaustion without manufacturing a table-end or payload base", 
 });
 it("rejects malformed grammar, budgets, coverage and cancelled work", () => {
   const { bytes } = fixture();
-  expect(() => discoverStructuredRasters(bytes, { maxWork: 0 })).toThrow();
+  expect(() => discoverStructuredRasters(bytes, { maxWork: 0 })).toThrow(
+    /maxWork must be an integer/u,
+  );
   expect(() =>
     discoverStructuredRasters(bytes, {
       grammar: { ...DEFAULT_STRUCTURED_RASTER_GRAMMAR, recordStride: 4 },
     }),
-  ).toThrow();
+  ).toThrow(StructuredRasterControlError);
   expect(() =>
     discoverStructuredRasters(bytes, {
       coverage: [{ offset: bytes.length, length: 1 }],
     }),
-  ).toThrow();
+  ).toThrow(/Coverage extends beyond materialized bytes/u);
   const controller = new AbortController();
   controller.abort();
-  expect(() =>
-    discoverStructuredRasters(bytes, {}, controller.signal),
-  ).toThrow();
+  expect(() => discoverStructuredRasters(bytes, {}, controller.signal)).toThrow(
+    /aborted/iu,
+  );
 });
 it("keeps structurally equivalent non-image data hypothetical and bytes unchanged", () => {
   const { bytes } = fixture();

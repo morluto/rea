@@ -114,7 +114,9 @@ it("verifies expected SHA before output creation", async () => {
     expect(
       (await s.export({ ...args(f), expected_sha256: "0".repeat(64) })).ok,
     ).toBe(false);
-    await expect(access(f.output_directory)).rejects.toThrow();
+    await expect(access(f.output_directory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     await s.close();
   }
@@ -168,11 +170,15 @@ it("shared scope retries retained publication rollback and closes without recurs
     expect(result.ok).toBe(false);
     if (result.ok) throw Error("expected refusal");
     expect(result.error.cleanupIncomplete).toBe(true);
-    await expect(shared.close()).rejects.toThrow();
+    await expect(shared.close()).rejects.toThrow(
+      /Artifact cleanup remains incomplete/u,
+    );
     blocked = false;
     await shared.close();
     expect(result.error.cleanupIncomplete).toBe(false);
-    await expect(access(f.output_directory)).rejects.toThrow();
+    await expect(access(f.output_directory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     blocked = false;
     writer.mockRestore();
@@ -298,7 +304,9 @@ it("refuses renderer allocation ceilings before output creation", async () => {
     expect(result.ok).toBe(false);
     expect(preflight).toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
-    await expect(access(f.output_directory)).rejects.toThrow();
+    await expect(access(f.output_directory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     preflight.mockRestore();
     create.mockRestore();
@@ -318,7 +326,9 @@ it("retains the admitted source identity when export decoding fails before publi
       bytes: f.bytes.length,
       sha256: f.expected_sha256,
     });
-    await expect(access(f.output_directory)).rejects.toThrow();
+    await expect(access(f.output_directory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     await s.close();
   }

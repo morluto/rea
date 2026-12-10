@@ -58,6 +58,7 @@ import {
 import {
   type JavaScriptSemanticAnalysisState,
   type JavaScriptSemanticBindingState,
+  type JavaScriptSemanticInitializer,
   type JavaScriptSemanticScopeState,
   type JavaScriptBindingIndex,
   currentSemanticScope,
@@ -112,8 +113,7 @@ import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference
 import {
   hasUncertainTypeOnlyModuleSideEffect,
   TYPE_ONLY_MODULE_SIDE_EFFECT_LIMITATION,
-  isTypeOnlyImportDeclaration,
-  isTypeOnlyImportSpecifier,
+  isTypeOnlyImport,
   semanticImportEqualsSpecifier,
 } from "./javascriptModuleDeclaration.js";
 import {
@@ -153,55 +153,43 @@ import { indexCommonJsExportReceiversSteps } from "./javascriptCommonJsExportRec
 import { createSemanticElectronAppPathChangeQuery } from "./javascriptElectronAppPathChanges.js";
 import type { JavaScriptModuleResolutionMode } from "./javascriptModuleResolutionMode.js";
 
-interface BindPatternInput {
-  readonly iterationSources?: JavaScriptSemanticBindingState["initializers"][number]["iterationSources"];
-  readonly pattern: t.Node;
-  readonly entryBody?: t.BlockStatement;
+interface BindingInput {
+  readonly iterationSources?: JavaScriptSemanticInitializer["iterationSources"];
   readonly initializer: t.Node | null;
   readonly scope: JavaScriptSemanticScopeState;
   readonly state: JavaScriptSemanticAnalysisState;
   readonly mutable: boolean;
   readonly declarationKind?: "var" | "let" | "const" | "using" | "await using";
   readonly letDeclarator?: t.VariableDeclarator;
-  readonly kind?: JavaScriptSemanticDefinition["kind"];
   readonly projection?: readonly (string | number | null)[];
+}
+
+type PatternGuardSource = Pick<
+  JavaScriptSemanticInitializer,
+  "node" | "projection" | "iterationSources"
+>;
+
+interface BindPatternInput extends BindingInput {
+  readonly pattern: t.Node;
+  readonly entryBody?: t.BlockStatement;
+  readonly kind?: JavaScriptSemanticDefinition["kind"];
   readonly referenceOnly?: boolean;
   readonly assignmentReference?: true;
   readonly copyKind?: "object-rest" | "array-rest";
   readonly copyProjectionOffset?: number;
   readonly copyExcludedKeys?: readonly string[];
   readonly copyStartIndex?: number;
-  readonly fallbackSources?: readonly {
-    readonly node: t.Node;
-    readonly projection: readonly (string | number | null)[];
-    readonly iterationSources?: NonNullable<
-      JavaScriptSemanticBindingState["initializers"][number]["iterationSources"]
-    >;
-  }[];
-  readonly requiredSources?: readonly {
-    readonly node: t.Node;
-    readonly projection: readonly (string | number | null)[];
-    readonly iterationSources?: NonNullable<
-      JavaScriptSemanticBindingState["initializers"][number]["iterationSources"]
-    >;
-  }[];
+  readonly fallbackSources?: readonly PatternGuardSource[];
+  readonly requiredSources?: readonly PatternGuardSource[];
 }
 
-interface AddBindingInput {
-  readonly iterationSources?: JavaScriptSemanticBindingState["initializers"][number]["iterationSources"];
-  readonly state: JavaScriptSemanticAnalysisState;
-  readonly scope: JavaScriptSemanticScopeState;
+interface AddBindingInput extends BindingInput {
   readonly name: string;
   readonly kind: JavaScriptSemanticDefinition["kind"];
-  readonly mutable: boolean;
-  readonly declarationKind?: "var" | "let" | "const" | "using" | "await using";
-  readonly letDeclarator?: t.VariableDeclarator;
   readonly definitionNode: t.Node;
-  readonly initializer: t.Node | null;
   readonly directOrigin?: JavaScriptModuleOrigin;
   readonly runtimeImport?: boolean;
   readonly selfNameAssignment?: JavaScriptSemanticBindingState["selfNameAssignment"];
-  readonly projection?: readonly (string | number | null)[];
 }
 
 /** Recover lexical bindings, aliases, constants, and module links. */
@@ -829,10 +817,7 @@ const resolveGlobalAliasFact = (
   node: t.Node,
   name: string,
 ): JavaScriptOpenReceiverFact | undefined => {
-  if (
-    resolveSemanticBindingState(state, node, name) !== undefined ||
-    semanticResolutionBlocked(state, node, name)
-  )
+  if (semanticBindingLookupAt(state, node, name).kind !== "ambient")
     return undefined;
   return openGlobalFact(name);
 };
@@ -2271,10 +2256,9 @@ const bindImports = (
   scope: JavaScriptSemanticScopeState,
   state: JavaScriptSemanticAnalysisState,
 ): void => {
-  if (isTypeOnlyImportDeclaration(node)) return;
+  if (isTypeOnlyImport(node)) return;
   for (const specifier of node.specifiers) {
-    if (t.isImportSpecifier(specifier) && isTypeOnlyImportSpecifier(specifier))
-      continue;
+    if (t.isImportSpecifier(specifier) && isTypeOnlyImport(specifier)) continue;
     const importedPath = t.isImportDefaultSpecifier(specifier)
       ? ["default"]
       : t.isImportNamespaceSpecifier(specifier)

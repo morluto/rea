@@ -70,6 +70,32 @@ export const createVerifierRun = (options = {}) => {
 };
 
 /**
+ * Record verifier phase facts and rethrow failed operations after recording them.
+ * @param {{ name: string, status: "verified" | "failed", elapsed_ms: number }[]} phases
+ * @returns {(name: string, operation: () => Promise<object | void>) => Promise<void>}
+ */
+export const createVerifierPhaseRecorder =
+  (phases) => async (name, operation) => {
+    const start = performance.now();
+    try {
+      const facts = await operation();
+      phases.push({
+        name,
+        status: "verified",
+        elapsed_ms: Math.round(performance.now() - start),
+        ...facts,
+      });
+    } catch (cause) {
+      phases.push({
+        name,
+        status: "failed",
+        elapsed_ms: Math.round(performance.now() - start),
+      });
+      throw cause;
+    }
+  };
+
+/**
  * Time sequential verifier phases with a monotonic clock.
  * @param {() => number} [now]
  */

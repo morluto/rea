@@ -1,4 +1,5 @@
 import { digestCanonicalValue } from "./canonicalDigest.js";
+import { comparisonStatusForRows } from "./comparisonStatus.js";
 import type {
   DimensionName,
   FunctionComparisonResult,
@@ -71,9 +72,7 @@ export const overallStatus = (
 ): FunctionComparisonResult["status"] => {
   if (match === "mismatched") return "changed";
   if (match === "ambiguous") return "unknown";
-  if (dimensions.some(({ status }) => status === "changed")) return "changed";
-  if (dimensions.some(({ status }) => status === "unknown")) return "unknown";
-  return "unchanged";
+  return comparisonStatusForRows(dimensions);
 };
 
 export const summarize = (dimensions: readonly FunctionDimension[]) => ({

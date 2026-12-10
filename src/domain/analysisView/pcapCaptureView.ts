@@ -1,6 +1,8 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields, facetPage } from "./analysisViewPageFields.js";
-import { appendToMapList } from "../appendToMapList.js";
+import { groupByNonNullKey } from "../appendToMapList.js";
+import { sameOrderedStrings } from "../canonicalOrdering.js";
 import {
   invalidAnalysisViewSubject,
   invalidAnalysisView,
@@ -8,16 +10,14 @@ import {
 import { z } from "zod";
 import { pcapResultSchemas } from "../pcap/pcapAnalysis.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
-import type { AnalysisError } from "../analysisErrorBase.js";
-import { ok, type Result } from "../result.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
+import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { completeWithinViewCoverage } from "./analysisViewCoverage.js";
 import { createByteBoundedFacetSelector } from "./byteBoundedViewRows.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { evidenceFileTarget } from "../evidence.js";
@@ -113,18 +113,6 @@ type PcapView = z.output<typeof pcapViewRequestSchema>;
 
 const readCaptureParent = createAnalysisViewResultReader(captureSchema);
 
-const parseParent = (
-  parent: AnalysisViewParent,
-): Result<Capture, AnalysisError> => {
-  const parsed = readCaptureParent(parent);
-  if (!parsed.ok) return parsed;
-  const subject = evidenceFileTarget(parent);
-  if (subject == null || subject.sha256 !== parsed.value.target.sha256)
-    return invalidAnalysisViewSubject(
-      "Packet parent subject must identify the report's SHA-256.",
-    );
-  return ok(parsed.value);
-};
 const summarize = ({
   endpoints,
   dns_queries,
@@ -158,29 +146,11 @@ const equalLabelsHex = (
   right: readonly string[] | null,
 ): boolean =>
   left === right ||
-  (left !== null &&
-    right !== null &&
-    left.length === right.length &&
-    left.every((label, index) => label === right[index]));
+  (left !== null && right !== null && sameOrderedStrings(left, right));
 
-const dnsQueriesByName = new WeakMap<
-  Capture,
-  ReadonlyMap<string, readonly DnsQuery[]>
->();
-
-const indexedDnsQueries = (
-  capture: Capture,
-): ReadonlyMap<string, readonly DnsQuery[]> => {
-  let byName = dnsQueriesByName.get(capture);
-  if (byName !== undefined) return byName;
-  const grouped = new Map<string, DnsQuery[]>();
-  for (const entry of capture.dns_queries) {
-    appendToMapList(grouped, entry.query, entry);
-  }
-  byName = grouped;
-  dnsQueriesByName.set(capture, byName);
-  return byName;
-};
+const indexedDnsQueries = cachedImmutableJsonIndex((capture: Capture) =>
+  groupByNonNullKey(capture.dns_queries, (entry) => entry.query),
+);
 
 const matchesDnsAddressQuery = (
   candidate: DnsQuery,
@@ -200,9 +170,9 @@ const selectDnsQuery = (
       ? candidate
       : undefined;
   }
-  const candidates = isImmutableJsonSnapshot(capture)
-    ? (indexedDnsQueries(capture).get(view.query) ?? [])
-    : capture.dns_queries;
+  const byName = indexedDnsQueries(capture);
+  const candidates =
+    byName === undefined ? capture.dns_queries : (byName.get(view.query) ?? []);
   let matched: DnsQuery | undefined;
   for (const candidate of candidates) {
     if (!matchesDnsAddressQuery(candidate, view)) continue;
@@ -263,9 +233,14 @@ export const projectPcapCaptureView = (
     return invalidAnalysisView(
       "Packet summary parents support summary and pcap fact pages.",
     );
-  const parsed = parseParent(parent);
+  const parsed = readCaptureParent(parent);
   if (!parsed.ok) return parsed;
   const capture = parsed.value;
+  const subject = evidenceFileTarget(parent);
+  if (subject == null || subject.sha256 !== capture.target.sha256)
+    return invalidAnalysisViewSubject(
+      "Packet parent subject must identify the report's SHA-256.",
+    );
   const shared = {
     ...viewParentIdentity(parent, "inspect_pcap_capture"),
     artifact: { path: capture.target.path, sha256: capture.target.sha256 },
@@ -278,13 +253,7 @@ export const projectPcapCaptureView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: summarize(capture),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, view, summarize(capture));
   if (view.facet === "diagnostics") {
     const value =
       view.stream === "tshark"

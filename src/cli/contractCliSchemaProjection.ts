@@ -26,6 +26,7 @@ import { optionFlagName } from "./optionFields.js";
 import {
   cliDecimalField,
   cliDecimalShape,
+  isNumericCore,
   publishArgvInput,
 } from "./options.js";
 
@@ -170,7 +171,7 @@ export const assertArgvField = (
       [...member.values].every((value) => typeof value === "string"));
   const scalar =
     current instanceof z.ZodString ||
-    current instanceof z.ZodNumber ||
+    isNumericCore(current) ||
     current instanceof z.ZodBoolean ||
     current instanceof z.ZodEnum ||
     (current instanceof z.ZodUnion &&

@@ -25,10 +25,12 @@ import {
 } from "./lib/ghidra-checkpoint-refusal.mjs";
 import {
   createVerifierRun,
+  createVerifierPhaseRecorder,
   completeVerifierRun,
   assertVerifierCleanupComplete,
 } from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { ghidraCheckpointEnvironment } from "./lib/ghidra-checkpoint-environment.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 if (process.platform === "win32")
@@ -42,32 +44,11 @@ const workspace = await VerifierFixture.open({
   private: false,
 });
 const root = workspace.path;
-const runtime = join(root, "runtime"),
-  checkpointDirectory = join(root, "checkpoints");
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const sourcePath = join(root, "fixture.c"),
   target = join(root, "checkpoint-fixture");
-const env = {
-  ...process.env,
-  HOME: root,
-  XDG_CONFIG_HOME: join(root, "config"),
-  XDG_CACHE_HOME: join(root, "cache"),
-  XDG_DATA_HOME: join(root, "data"),
-  TMPDIR: runtime,
-  JDK_JAVA_OPTIONS: `-Duser.home=${root}`,
-  REA_ANALYSIS_PROVIDER: "ghidra",
-  REA_GHIDRA_CHECKPOINT_DIR: checkpointDirectory,
-};
-for (const name of [
-  "REA_GHIDRA_PROJECT_PATH",
-  "REA_GHIDRA_PROGRAM_NAME",
-  "REA_GHIDRA_SEED_FILE",
-  "REA_GHIDRA_NATIVEAOT_JAR",
-  "REA_GHIDRA_LANGUAGE_ID",
-  "REA_GHIDRA_COMPILER_SPEC_ID",
-  "REA_GHIDRA_DISABLED_ANALYZERS",
-])
-  delete env[name];
+const env = ghidraCheckpointEnvironment(process.env, root);
+const { TMPDIR: runtime, REA_GHIDRA_CHECKPOINT_DIR: checkpointDirectory } = env;
 const compilerCommands = await createVerifierCommands();
 const report = {
   verifier: "ghidra-owned-checkpoints",
@@ -75,25 +56,7 @@ const report = {
   target: null,
 };
 
-async function phase(name, operation) {
-  const start = performance.now();
-  try {
-    const facts = await operation();
-    report.phases.push({
-      name,
-      status: "verified",
-      elapsed_ms: Math.round(performance.now() - start),
-      ...facts,
-    });
-  } catch (cause) {
-    report.phases.push({
-      name,
-      status: "failed",
-      elapsed_ms: Math.round(performance.now() - start),
-    });
-    throw cause;
-  }
-}
+const phase = createVerifierPhaseRecorder(report.phases);
 async function cli(procedure, flags = [], path = target) {
   try {
     const { stdout } = await compilerCommands.exec(

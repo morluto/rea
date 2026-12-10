@@ -14,6 +14,7 @@ import {
   analysisViewResultSchema,
 } from "../../src/domain/analysisView/analysisViewResult.js";
 import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
@@ -24,6 +25,13 @@ import {
   safetensorsFixture,
 } from "../fixtures/model/model.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import {
+  SAMPLE_TENSORS,
+  legacyCheckpointFixture,
+  python2StateDictPickle,
+  stateDictPickle,
+  storedZip,
+} from "../fixtures/model/pytorch.js";
 import { cliTest, createSharedMcpSession } from "../support/cli/cliFixture.js";
 
 /** A malformed model header is a target refusal on both adapters. */
@@ -55,6 +63,33 @@ const completeModelArguments = (
   ...options,
   "--json",
 ];
+
+cliTest(
+  "preserves Python 2 OrderedDict names through the model CLI",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-python2-state-dict-");
+    const path = join(root, "legacy.pth");
+    await writeFile(
+      path,
+      legacyCheckpointFixture({
+        dataPickle: python2StateDictPickle(SAMPLE_TENSORS),
+      }).bytes,
+    );
+    const result = await cli.run({ arguments: completeModelArguments(path) });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const report = modelArtifactSchema.parse(
+      INSPECT_MODEL_ARTIFACT_CONTRACT.outputSchema.parse(result.json)
+        .normalized_result,
+    );
+    expect(report.format).toBe("pytorch-legacy");
+    expect(
+      report.tensors.map(({ name, json_pointer }) => ({ name, json_pointer })),
+    ).toEqual([
+      { name: "encoder.weight", json_pointer: "/encoder.weight" },
+      { name: "encoder.bias", json_pointer: "/encoder.bias" },
+    ]);
+  },
+);
 
 const parseModelView = (
   response: {
@@ -213,9 +248,9 @@ cliTest(
         path,
         hash: "full",
       });
-      expect(response.isError, JSON.stringify(response)).not.toBe(true);
-      const summary = modelArtifactSummaryViewResultSchema.parse(
-        parseEvidence(response.structuredContent).normalized_result,
+      const summary = evidenceResult(
+        response,
+        modelArtifactSummaryViewResultSchema,
       );
       expect(summary.summary).toMatchObject({
         artifact: { path, sha256 },
@@ -440,9 +475,9 @@ cliTest(
         path,
         hash: "full",
       });
-      expect(mcpResponse.isError, JSON.stringify(mcpResponse)).not.toBe(true);
-      const summary = modelArtifactSummaryViewResultSchema.parse(
-        parseEvidence(mcpResponse.structuredContent).normalized_result,
+      const summary = evidenceResult(
+        mcpResponse,
+        modelArtifactSummaryViewResultSchema,
       );
       const sha256 = createHash("sha256").update(fixture.bytes).digest("hex");
       expect(summary.summary).toMatchObject({
@@ -582,9 +617,9 @@ it.each(["named", "default", "inventory-only"] as const)(
     await writeFile(path, ggufFixture({ metadata }).bytes);
     const call = await modelMcp.session.call();
     const response = await call("inspect_model_artifact", { path });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const summary = modelArtifactSummaryViewResultSchema.parse(
-      parseEvidence(response.structuredContent).normalized_result,
+    const summary = evidenceResult(
+      response,
+      modelArtifactSummaryViewResultSchema,
     );
     const present = kind === "named" || kind === "default";
     expect(summary.summary.chat_template_present).toBe(present);
@@ -624,10 +659,7 @@ it("keeps generated headline keys and imported compound metadata out of compact 
   );
   const call = await modelMcp.session.call();
   const compact = await call("inspect_model_artifact", { path });
-  expect(compact.isError, JSON.stringify(compact)).not.toBe(true);
-  const summary = modelArtifactSummaryViewResultSchema.parse(
-    parseEvidence(compact.structuredContent).normalized_result,
-  );
+  const summary = evidenceResult(compact, modelArtifactSummaryViewResultSchema);
   expect(summary.summary.headlines).toEqual([]);
   const full = parseEvidence(
     (await call("inspect_model_artifact", { path, detail: "complete" }))
@@ -652,9 +684,9 @@ it("keeps generated headline keys and imported compound metadata out of compact 
     source: { kind: "inline", evidence: imported },
     view: { kind: "summary" },
   });
-  expect(page.isError, JSON.stringify(page)).not.toBe(true);
-  const importedSummary = modelArtifactSummaryViewResultSchema.parse(
-    parseEvidence(page.structuredContent).normalized_result,
+  const importedSummary = evidenceResult(
+    page,
+    modelArtifactSummaryViewResultSchema,
   );
   expect(importedSummary.summary.headlines).toEqual([]);
 });
@@ -764,10 +796,7 @@ it("bounds compact model warnings and omits unselected long labels while retaini
     path,
     detail: "complete",
   });
-  expect(full.isError, JSON.stringify(full)).not.toBe(true);
-  const report = modelArtifactSchema.parse(
-    parseEvidence(full.structuredContent).normalized_result,
-  );
+  const report = evidenceResult(full, modelArtifactSchema);
   expect(report.tensors[0]).toMatchObject({ name, type });
   expect(report.metadata[0]).toMatchObject({ key, value: "kept" });
   expect(report.limitations.join(" ")).toContain(type);
@@ -841,10 +870,7 @@ const assertHistoricalModelPages = async (
       offset: 100,
     },
   });
-  expect(empty.isError, JSON.stringify(empty)).not.toBe(true);
-  const emptyView = analysisViewResultSchema.parse(
-    parseEvidence(empty.structuredContent).normalized_result,
-  );
+  const emptyView = evidenceResult(empty, analysisViewResultSchema);
   expect(emptyView.coverage).toMatchObject({ total: 0, exhausted: true });
   const unverified = await call("inspect_analysis_view", {
     source: {
@@ -939,9 +965,9 @@ cliTest(
         fileIdentity(parseEvidence(hashed.structuredContent).subject).sha256,
       ).toBe(createHash("sha256").update(fixture.bytes).digest("hex"));
       const summary = await call("inspect_model_artifact", { path });
-      expect(summary.isError, JSON.stringify(summary)).not.toBe(true);
-      const retained = modelArtifactSummaryViewResultSchema.parse(
-        parseEvidence(summary.structuredContent).normalized_result,
+      const retained = evidenceResult(
+        summary,
+        modelArtifactSummaryViewResultSchema,
       );
       expect(retained.summary.counts.tensors).toBe(report.tensors.length);
       const direct = await call("inspect_model_artifact", {
@@ -989,13 +1015,9 @@ cliTest(
     );
     const emptyGgufHeader = ggufFixture({ tensors: [], metadata: [] });
     const alignedOffset = Math.ceil(emptyGgufHeader.header.length / 32) * 32;
-    const emptyGguf = Buffer.concat([
-      emptyGgufHeader.header,
-      Buffer.alloc(alignedOffset - emptyGgufHeader.header.length),
-    ]);
     for (const [name, bytes] of [
       ["optional.safetensors", safetensors.bytes],
-      ["empty.gguf", emptyGguf],
+      ["empty.gguf", emptyGgufHeader.bytes],
     ] as const) {
       const path = join(root, name);
       await writeFile(path, bytes);
@@ -1287,3 +1309,33 @@ cliTest(
     expect(JSON.stringify(result.json)).not.toContain("ENOENT");
   },
 );
+
+it("previews PyTorch archive records in the MCP summary and counts the rest", async () => {
+  const root = await createTestTempDirectory("rea-model-pytorch-records-");
+  const path = join(root, "checkpoint.pt");
+  await writeFile(
+    path,
+    storedZip([
+      ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
+      ["archive/data/0", Buffer.alloc(24)],
+      ["archive/data/1", Buffer.alloc(8)],
+      ...Array.from(
+        { length: 30 },
+        (_, index) =>
+          [`archive/extra/${String(index)}`, Buffer.alloc(1)] as const,
+      ),
+    ]),
+  );
+  const call = await modelMcp.session.call();
+  const response = await call("inspect_model_artifact", { path });
+  const { summary } = evidenceResult(
+    response,
+    modelArtifactSummaryViewResultSchema,
+  );
+  expect(summary.pytorch).toMatchObject({
+    record_count: 31,
+    records_omitted: 15,
+    storage_count: 2,
+  });
+  expect(summary.pytorch?.records).toHaveLength(16);
+});

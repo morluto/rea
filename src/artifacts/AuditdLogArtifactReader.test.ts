@@ -1,6 +1,3 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-
 import { expect, it } from "vitest";
 
 import { AuditdLogArtifactReader } from "./AuditdLogArtifactReader.js";
@@ -11,7 +8,8 @@ import {
   AUDITD_RETAINED_TYPE_LIMIT,
 } from "../domain/linux/auditdLog.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 
 const record = (
   type: string,
@@ -22,24 +20,16 @@ const record = (
 ): string =>
   `type=${type} msg=audit(${String(seconds)}.${String(millis)}:${String(serial)}): ${body}`;
 
-const writeLog = async (name: string, text: string): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-auditd-");
-  const path = join(directory, name);
-  await writeFile(path, text);
-  return path;
-};
+const writeLog = (name: string, text: string | Uint8Array): Promise<string> =>
+  createTestTempFile("rea-auditd-", name, text);
 
 const metadataOf = async (text: string) => {
   const reader = new AuditdLogArtifactReader(await writeLog("audit.log", text));
   // The log declares no members, so the traversal only builds the inventory
   // and reports what it could not establish through the coverage callback.
-  const limitations: string[] = [];
   try {
-    for await (const _entry of reader.entries(undefined, {
-      onCoverage: (coverage) => limitations.push(...coverage.limitations),
-    })) {
-      // No members.
-    }
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    const limitations = coverage.flatMap((traversal) => traversal.limitations);
     const metadata = reader.formatMetadata();
     if (metadata?.kind !== "auditd-log")
       throw new Error("Expected auditd-log metadata");
@@ -272,9 +262,7 @@ const NON_UTF8 = Buffer.from([
 ]);
 
 it("keeps records with distinct non-UTF-8 bodies apart", async () => {
-  const directory = await createTestTempDirectory("rea-auditd-");
-  const path = join(directory, "audit.log");
-  await writeFile(path, NON_UTF8);
+  const path = await writeLog("audit.log", NON_UTF8);
   const reader = new AuditdLogArtifactReader(path);
   try {
     for await (const _entry of reader.entries()) {
@@ -442,9 +430,11 @@ it("keeps headers that differ only in invalid bytes as distinct events", async (
       Buffer.from([nodeSuffix]),
       Buffer.from(" type=SYSCALL msg=audit(1700000000.100:1000): x=1\n"),
     ]);
-  const directory = await createTestTempDirectory("rea-auditd-bytes-");
-  const path = join(directory, "audit.log");
-  await writeFile(path, Buffer.concat([lineWith(0x80), lineWith(0x81)]));
+  const path = await createTestTempFile(
+    "rea-auditd-bytes-",
+    "audit.log",
+    Buffer.concat([lineWith(0x80), lineWith(0x81)]),
+  );
   const reader = new AuditdLogArtifactReader(path);
   try {
     for await (const _entry of reader.entries()) {
@@ -496,10 +486,9 @@ it("bounds the omitted-label set of one event and reports a lower bound", async 
 });
 
 it("reports UTF-8 header text as written and raw bytes when it is not UTF-8", async () => {
-  const directory = await createTestTempDirectory("rea-auditd-text-");
-  const path = join(directory, "audit.log");
-  await writeFile(
-    path,
+  const path = await createTestTempFile(
+    "rea-auditd-text-",
+    "audit.log",
     Buffer.concat([
       Buffer.from(
         "node=hôte type=SYSCALL msg=audit(1700000000.100:1000): x=1\n",

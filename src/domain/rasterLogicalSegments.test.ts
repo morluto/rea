@@ -42,7 +42,9 @@ it("rejects overlaps, out of range and oversized spans before allocation", () =>
 });
 it("requires footer integrity before interpreting FGS record markers", () => {
   expect(() => parseFgsRasterSegments(new Uint8Array(64))).toThrow(/footer/);
-  expect(() => parseFgsRasterSegments(new Uint8Array(0))).toThrow();
+  expect(() => parseFgsRasterSegments(new Uint8Array(0))).toThrow(
+    /Truncated FGS footer/u,
+  );
 });
 
 it("validates FGS monotonic records, declared length, and CRC with independent encoder", () => {

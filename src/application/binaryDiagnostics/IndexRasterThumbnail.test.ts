@@ -71,14 +71,16 @@ it("rejects malformed layouts, short payload and excessive thumbnail size", () =
     { width: 1, height: 1, payloadOffset: 2, bitsPerPixel: 1 },
     { width: 1, height: 1, payloadOffset: 0, bitsPerPixel: 3 },
   ])
-    expect(() => renderIndexThumbnail(new Uint8Array(1), layout)).toThrow();
+    expect(() => renderIndexThumbnail(new Uint8Array(1), layout)).toThrow(
+      RangeError,
+    );
   expect(() =>
     renderIndexThumbnail(
       new Uint8Array(1),
       { width: 1, height: 1, payloadOffset: 0, bitsPerPixel: 1 },
       129,
     ),
-  ).toThrow();
+  ).toThrow(/maxSide must be an integer/u);
 });
 
 it.each([1, 2, 4, 8] as const)(

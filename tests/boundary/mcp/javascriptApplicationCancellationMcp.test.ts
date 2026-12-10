@@ -310,10 +310,21 @@ it("cancels one large source at its first worker boundary through the SDK and se
       retryable: true,
       details: { operation: TOOL, cleanup: "complete" },
     });
-    expect(statistics).toEqual({
-      relevant_files: 1,
-      parsed_javascript_files: 0,
-      parse_failures: 0,
+    // Holding the parent's progress notification leaves the worker free to
+    // finish a static checkpoint, which cancellation can retain.
+    const parsed = statistics.parsed_javascript_files;
+    expect([0, 1]).toContain(parsed);
+    expect(statistics).toMatchObject({ relevant_files: 1, parse_failures: 0 });
+    const evidence = test.session.evidenceById(evidenceId);
+    expect(evidence?.normalized_result).toMatchObject({
+      route_inventory: {
+        sources: [
+          {
+            path: "main.js",
+            status: parsed === 1 ? "complete" : "unavailable",
+          },
+        ],
+      },
     });
     // The SDK drops a cancelled request's reply once its handler returns.
     await observed.settled(SERVER_SIDE, "cancelled call settlement");

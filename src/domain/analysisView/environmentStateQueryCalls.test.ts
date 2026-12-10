@@ -238,21 +238,27 @@ describe("POSTs that read state", () => {
 });
 
 describe("POSTs that read state but stay writes", () => {
+  const readMembers = (members: string[]): Call => ({
+    method: "GET",
+    path: "/api/members",
+    tool: "get_members",
+    response: members,
+  });
+  const lookupMemberIds = (): Call => ({
+    method: "POST",
+    path: "/api/members/ids",
+    tool: "post_ids",
+    response: ["a"],
+  });
+
   it("keeps a lookup-named POST a write when a read its path relates to changes across it alone", () => {
-    const read = (members: string[]): Call => ({
-      method: "GET",
-      path: "/api/members",
-      tool: "get_members",
-      response: members,
-    });
-    const post: Call = {
-      method: "POST",
-      path: "/api/members/ids",
-      tool: "post_ids",
-      response: ["a"],
-    };
-    expect(readOnlyOf([read(["a"]), post, read(["a", "b"])])).toEqual([]);
-    expect(readOnlyOf([read(["a"]), post, read(["a"])])).toEqual(["post_ids"]);
+    const post = lookupMemberIds();
+    expect(
+      readOnlyOf([readMembers(["a"]), post, readMembers(["a", "b"])]),
+    ).toEqual([]);
+    expect(readOnlyOf([readMembers(["a"]), post, readMembers(["a"])])).toEqual([
+      "post_ids",
+    ]);
     // Another write between explains the change, so the POST stays read-only.
     const other: Call = {
       method: "PUT",
@@ -260,36 +266,25 @@ describe("POSTs that read state but stay writes", () => {
       tool: "put_member",
       response: {},
     };
-    expect(readOnlyOf([read(["a"]), post, other, read(["a", "b"])])).toEqual([
-      "post_ids",
-    ]);
+    expect(
+      readOnlyOf([readMembers(["a"]), post, other, readMembers(["a", "b"])]),
+    ).toEqual(["post_ids"]);
   });
 
   it("keeps a lookup-named POST a write when only another read-only POST sits between it and a changed read", () => {
-    const read = (members: string[]): Call => ({
-      method: "GET",
-      path: "/api/members",
-      tool: "get_members",
-      response: members,
-    });
-    const post: Call = {
-      method: "POST",
-      path: "/api/members/ids",
-      tool: "post_ids",
-      response: ["a"],
-    };
+    const post = lookupMemberIds();
     const refresh: Call = {
       method: "POST",
       path: "/api/collections/_superusers/auth-refresh",
       tool: "post_auth_refresh",
       response: { token: "x" },
     };
-    expect(readOnlyOf([read(["a"]), post, refresh, read(["a", "b"])])).toEqual([
-      "post_auth_refresh",
-    ]);
-    expect(readOnlyOf([read(["a"]), refresh, post, read(["a", "b"])])).toEqual([
-      "post_auth_refresh",
-    ]);
+    expect(
+      readOnlyOf([readMembers(["a"]), post, refresh, readMembers(["a", "b"])]),
+    ).toEqual(["post_auth_refresh"]);
+    expect(
+      readOnlyOf([readMembers(["a"]), refresh, post, readMembers(["a", "b"])]),
+    ).toEqual(["post_auth_refresh"]);
   });
 
   it("keeps a POST a write when one of its calls was redirected or went unanswered", () => {

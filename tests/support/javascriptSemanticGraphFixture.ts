@@ -5,6 +5,7 @@ import {
   JAVASCRIPT_SEMANTIC_RELATION_FAMILIES,
   type JavaScriptSemanticGraphInput,
   type JavaScriptSemanticGraphNode,
+  type JavaScriptSemanticGraphRelation,
   type JavaScriptSemanticEvidenceReference,
 } from "../../src/domain/javascript/javascriptSemanticGraphSchemas.js";
 import {
@@ -131,40 +132,26 @@ export const semanticFixtureInput = (
   const request = fixtureNode("request", "request", evidenceContexts, {
     endpoint: "https://example.invalid/v1",
   });
+  const resolvedRelation = (
+    source: JavaScriptSemanticGraphNode,
+    relation: JavaScriptSemanticGraphRelation["relation"],
+    target: JavaScriptSemanticGraphNode,
+  ) =>
+    createJavaScriptSemanticGraphRelation(
+      {
+        source_node_id: source.node_id,
+        target_node_id: target.node_id,
+        relation,
+        resolution: "resolved",
+        properties: {},
+        evidence: semanticGraphTestEvidence("inferred"),
+      },
+      evidenceContexts,
+    );
   const relations = [
-    createJavaScriptSemanticGraphRelation(
-      {
-        source_node_id: literal.node_id,
-        target_node_id: binding.node_id,
-        relation: "defines",
-        resolution: "resolved",
-        properties: {},
-        evidence: semanticGraphTestEvidence("inferred"),
-      },
-      evidenceContexts,
-    ),
-    createJavaScriptSemanticGraphRelation(
-      {
-        source_node_id: binding.node_id,
-        target_node_id: callable.node_id,
-        relation: "captures",
-        resolution: "resolved",
-        properties: {},
-        evidence: semanticGraphTestEvidence("inferred"),
-      },
-      evidenceContexts,
-    ),
-    createJavaScriptSemanticGraphRelation(
-      {
-        source_node_id: callable.node_id,
-        target_node_id: request.node_id,
-        relation: "constructs-request",
-        resolution: "resolved",
-        properties: {},
-        evidence: semanticGraphTestEvidence("inferred"),
-      },
-      evidenceContexts,
-    ),
+    resolvedRelation(literal, "defines", binding),
+    resolvedRelation(binding, "captures", callable),
+    resolvedRelation(callable, "constructs-request", request),
   ];
   const dynamic = withUnknown
     ? createJavaScriptSemanticGraphUnknown(

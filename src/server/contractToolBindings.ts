@@ -140,6 +140,8 @@ type EvidenceBinding<Input = unknown> = (
      * the raw request, when the operation projects a view of other Evidence.
      */
     readonly viewSource?: (input: unknown) => JsonValue | undefined;
+    /** Whether a completed result should be recorded in the investigation. */
+    readonly retainResult?: (input: unknown) => boolean;
     /**
      * Why the optional provider behind this operation failed to load. Every
      * call is then refused as unavailable before admission, naming the tool.
@@ -543,6 +545,7 @@ const createContractBindingHandler = (
       recordEvidence,
       withAdmittedAnalysis,
       binding.viewSource,
+      binding.retainResult,
     )(contract);
   return createRetainedSummaryToolHandler(
     server,

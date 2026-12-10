@@ -1,7 +1,7 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { completeOrUnknownCoverageSchema } from "../coverage.js";
 import { z } from "zod";
-import { requireMetadataReportSubject } from "./metadataReportSubject.js";
+import { createMetadataReportReader } from "./metadataReportSubject.js";
 import {
   rustBinarySchema,
   rustAuditableMetadataSchema,
@@ -10,30 +10,29 @@ import {
   type RustBinary,
 } from "../rust/rustBinary.js";
 import { ok } from "../result.js";
-import {
-  createAnalysisViewResultReader,
-  type AnalysisViewParent,
-} from "./analysisViewParent.js";
+import type { JsonValue } from "../jsonValue.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { rustBinaryViewRequestSchema } from "../rust/rustBinaryQuery.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import {
-  boundedViewLimitations,
+  artifactReportContext,
   boundedViewMessages,
-  completeWithinViewCoverage,
-  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
+import {
+  ANALYSIS_VIEW_PAGE_BYTES,
+  analysisViewPageTooLarge,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
+import { filterSet, matchingViewFields, pickFields } from "./selectViewRows.js";
 
 const count = z.number().int().nonnegative();
-
-const RUST_BINARY_RUNTIME_UNKNOWN =
-  "Embedded dependency records do not authenticate build provenance or establish complete runtime dependencies or target behavior.";
 
 /** Unknowns owned by the Rust binary view. Other projections reuse them. */
 export const rustBinaryUnknowns = (
@@ -42,18 +41,15 @@ export const rustBinaryUnknowns = (
   readonly values: readonly string[];
   readonly required: readonly string[];
 } => {
-  const metadata = report.auditable_metadata;
-  return {
-    required: [RUST_BINARY_RUNTIME_UNKNOWN],
-    values: [
-      RUST_BINARY_RUNTIME_UNKNOWN,
-      ...(metadata === null
-        ? [
-            "No cargo-auditable metadata was observed; missing metadata does not establish an empty dependency set.",
-          ]
-        : []),
-    ],
-  };
+  const required = [
+    "Embedded dependency records do not authenticate build provenance or establish complete runtime dependencies or target behavior.",
+  ];
+  const values = [...required];
+  if (report.auditable_metadata === null)
+    values.push(
+      "No cargo-auditable metadata was observed; missing metadata does not establish an empty dependency set.",
+    );
+  return { required, values };
 };
 export const rustBinarySummarySchema = z.strictObject({
   bytes: count,
@@ -90,7 +86,10 @@ export const rustBinaryViewContextSchema = z.strictObject({
   }),
 });
 
-const parseReport = createAnalysisViewResultReader(rustBinarySchema);
+export const readRustMetadataReport = createMetadataReportReader(
+  rustBinarySchema,
+  "Rust parent subject must identify the report's exact artifact.",
+);
 
 const summarize = (
   report: RustBinary,
@@ -153,27 +152,19 @@ export const projectRustBinaryView = (
     return invalidAnalysisView(
       "Rust Evidence supports summary, rust and cyclonedx views.",
     );
-  const parsed = parseReport(parent);
+  const parsed = readRustMetadataReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const subject = requireMetadataReportSubject(
-    parent,
-    report,
-    "Rust parent subject must identify the report's exact artifact.",
-  );
-  if (!subject.ok) return subject;
   const metadata = report.auditable_metadata;
   const unknowns = rustBinaryUnknowns(report);
   const shared = {
-    ...viewParentIdentity(parent, "inspect_rust_binary"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
+    ...artifactReportContext(parent, "inspect_rust_binary", report),
     source_coverage: {
       auditable_metadata_available: metadata !== null,
       embedded_records:
         metadata === null ? ("unknown" as const) : ("complete" as const),
       runtime_dependencies: "unknown" as const,
     },
-    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: boundedViewMessages(
       unknowns.values,
       parent.evidenceId,
@@ -183,62 +174,83 @@ export const projectRustBinaryView = (
   };
   const summary = summarize(report);
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary,
-      coverage: completeWithinViewCoverage(1),
-    });
-  if (metadata === null)
-    return ok({
-      kind: "rust" as const,
-      view,
-      ...shared,
-      rust: summary,
-      page: { collection: view.collection, rows: [] },
-      coverage: unavailableViewCoverage(),
-    });
-  const rustPage = <Collection extends "packages" | "edges", Row>(
+    return completeSummaryView(shared, view, summary);
+  const envelope = {
+    kind: "rust" as const,
+    view,
+    ...shared,
+    rust: summary,
+    page: { collection: view.collection, rows: [] },
+  };
+  const rustPage = <Collection extends "packages" | "edges", Row, Coverage>(
     collection: Collection,
-    selected: { rows: Row[]; total: number },
+    { items, coverage }: { items: Row[]; coverage: Coverage },
   ) => {
-    const { items, coverage } = selectedViewPage(view.offset, selected);
+    // Only empty and single-row pages can bypass the selector's byte check.
+    // The row may exceed the allowance, but the surrounding page must fit.
+    if (
+      items.length <= 1 &&
+      viewPageBytesWithDigest({ ...envelope, coverage } as JsonValue) >
+        ANALYSIS_VIEW_PAGE_BYTES
+    )
+      return analysisViewPageTooLarge(
+        parent.evidenceId,
+        "The Rust view exceeds the page byte allowance before adding any rows.",
+        { collection },
+      );
     return ok({
-      kind: "rust" as const,
-      view,
-      ...shared,
-      rust: summary,
+      ...envelope,
       page: { collection, rows: items },
       coverage,
     });
   };
+  if (metadata === null)
+    return rustPage(view.collection, {
+      items: [],
+      coverage: unavailableViewCoverage(),
+    });
   const indices = filterSet(view.indices);
   const fields = filterSet<string>(view.fields);
-  if (view.collection === "packages") {
-    const names = filterSet(view.names);
-    const versions = filterSet(view.versions);
-    const matchPackage =
-      names === undefined && versions === undefined
-        ? undefined
-        : (row: (typeof metadata.packages)[number]) =>
-            (names?.has(row.name) ?? true) &&
-            (versions?.has(row.version) ?? true);
-    const defaults = ["name", "version", "source", "kind", "root"];
+  const projectRustPage = <
+    Collection extends "packages" | "edges",
+    Source extends Record<string, unknown>,
+  >(
+    collection: Collection,
+    rows: readonly Source[],
+    matches: ((row: Source, index: number) => boolean) | undefined,
+    defaults: readonly string[],
+    optional: readonly string[] = [],
+  ) => {
     const columns =
       fields === undefined
         ? defaults
-        : [...defaults, "dependencies", "features"].filter((field) =>
-            fields.has(field),
-          );
-    const selected = selectViewRows(
-      metadata.packages,
-      view,
-      matchPackage,
-      (row, index) => ({ index, ...pickFields(row, columns) }),
-      indices,
+        : [...defaults, ...optional].filter((key) => fields.has(key));
+    const project = (row: Source, index: number) => ({
+      index,
+      ...pickFields(row, columns),
+    });
+    return rustPage(
+      collection,
+      selectViewPageWithSingleRowFallback(
+        rows,
+        view,
+        { matches, project, candidateIndices: indices },
+        envelope,
+        `Rust ${collection}`,
+      ),
     );
-    return rustPage("packages", selected);
+  };
+  if (view.collection === "packages") {
+    return projectRustPage(
+      "packages",
+      metadata.packages,
+      matchingViewFields([
+        ["name", view.names],
+        ["version", view.versions],
+      ]),
+      ["name", "version", "source", "kind", "root"],
+      ["dependencies", "features"],
+    );
   }
   const from = filterSet(view.from_indices);
   const to = filterSet(view.to_indices);
@@ -248,15 +260,8 @@ export const projectRustBinaryView = (
       : (row: (typeof metadata.dependency_edges)[number]) =>
           (from?.has(row.from_index) ?? true) &&
           (to?.has(row.to_index) ?? true);
-  const columns = ["from_index", "to_index"].filter(
-    (field) => fields?.has(field) ?? true,
-  );
-  const selected = selectViewRows(
-    metadata.dependency_edges,
-    view,
-    matchEdge,
-    (row, index) => ({ index, ...pickFields(row, columns) }),
-    indices,
-  );
-  return rustPage("edges", selected);
+  return projectRustPage("edges", metadata.dependency_edges, matchEdge, [
+    "from_index",
+    "to_index",
+  ]);
 };

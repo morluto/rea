@@ -1,4 +1,4 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import { hasUnpairedSurrogate } from "../../kernel/hasUnpairedSurrogate.js";
@@ -8,7 +8,6 @@ import {
   elfNativeExportsSchema as elf,
   type NativeExports,
 } from "../native/nativeExports.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -16,13 +15,9 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { namePrefixesSchema, startsWithAny } from "./namePrefixFilter.js";
+import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { artifactReportContext } from "./analysisViewCoverage.js";
 import {
   indexedRow,
   filterSet,
@@ -33,6 +28,7 @@ import {
 const peRow = pe.shape.exports.element;
 const elfRow = elf.shape.exports.element;
 const issue = pe.shape.issues.element;
+const fieldsByFormat = { pe: peRow.keyof(), elf: elfRow.keyof() };
 const sourceIndex = { source_index: z.int().nonnegative() };
 const page = analysisViewPageFields("native-exports");
 
@@ -53,7 +49,9 @@ export const nativeExportsViewRequestSchema = z.discriminatedUnion(
         "PE names or UTF-8 ELF source names; ELF names that are not valid UTF-8 never match",
       ),
       indices: z.array(z.int().nonnegative()).optional(),
-      fields: z.array(z.union([peRow.keyof(), elfRow.keyof()])).optional(),
+      fields: z
+        .array(z.union([fieldsByFormat.pe, fieldsByFormat.elf]))
+        .optional(),
     }),
     z.strictObject({
       ...page,
@@ -93,8 +91,9 @@ const exportNameMatcher = (
   selectedNames: readonly string[] | undefined,
   prefixes: readonly string[] | undefined,
 ): ((row: ExportRow) => boolean) | undefined => {
-  if (selectedNames === undefined && prefixes === undefined) return undefined;
   const names = filterSet(selectedNames);
+  const matchesTextName = nameFilter(names, prefixes);
+  if (matchesTextName === undefined) return undefined;
   const encodedNames =
     names === undefined
       ? undefined
@@ -110,24 +109,17 @@ const exportNameMatcher = (
     hasUnpairedSurrogate(prefix) ? [] : [Buffer.from(prefix, "utf8")],
   );
   return (row) => {
-    if ("name_utf8_decodable" in row) {
-      if (!row.name_utf8_decodable) return false;
-      const encoded = row.name_bytes_base64;
-      if (encoded !== null) {
-        if (encodedNames?.has(encoded) === false) return false;
-        if (prefixBytes === undefined) return true;
-        const bytes = Buffer.from(encoded, "base64");
-        return prefixBytes.some(
-          (prefix) =>
-            bytes.length >= prefix.length &&
-            bytes.subarray(0, prefix.length).equals(prefix),
-        );
-      }
-    }
-    return (
-      row.name !== null &&
-      (names === undefined || names.has(row.name)) &&
-      (prefixes === undefined || startsWithAny(row.name, prefixes))
+    if (!("name_utf8_decodable" in row)) return matchesTextName(row.name);
+    if (!row.name_utf8_decodable) return false;
+    const encoded = row.name_bytes_base64;
+    if (encoded === null) return matchesTextName(row.name);
+    if (encodedNames?.has(encoded) === false) return false;
+    if (prefixBytes === undefined) return true;
+    const bytes = Buffer.from(encoded, "base64");
+    return prefixBytes.some(
+      (prefix) =>
+        bytes.length >= prefix.length &&
+        bytes.subarray(0, prefix.length).equals(prefix),
     );
   };
 };
@@ -155,9 +147,7 @@ export const projectNativeExportsView = (
     limitation_count: limitations.length,
   };
   const shared = {
-    ...viewParentIdentity(parent, "inspect_native_exports"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, limitations),
+    ...artifactReportContext(parent, "inspect_native_exports", report),
     unknowns:
       report.coverage.status === "complete"
         ? []
@@ -167,38 +157,17 @@ export const projectNativeExportsView = (
           ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary,
-      coverage: completeWithinViewCoverage(exports.length),
-    });
+    return completeSummaryView(shared, view, summary, exports.length);
   const deliverPage = <Row>(selected: { rows: Row[]; total: number }) =>
-    ok({
-      ...shared,
-      kind: "native-exports" as const,
-      view,
-      exports: summary,
-      ...selectedViewPage(view.offset, selected),
-    });
+    selectedReportView(shared, view, { exports: summary }, selected);
   const indices = filterSet(view.indices);
-  if (view.collection === "issues") {
-    const selected = selectViewRows(
-      issues,
-      view,
-      undefined,
-      indexedRow,
-      indices,
+  if (view.collection === "issues")
+    return deliverPage(
+      selectViewRows(issues, view, undefined, indexedRow, indices),
     );
-    return deliverPage(selected);
-  }
-  const allowed =
-    report.format === "pe" ? peRow.keyof().options : elfRow.keyof().options;
-  const fields =
-    view.fields === undefined ? allowed : [...new Set(view.fields)];
-  const allowedFields: readonly string[] = allowed;
-  if (fields.some((field) => !allowedFields.includes(field)))
+  const allowed: readonly string[] = fieldsByFormat[report.format].options;
+  const fields = view.fields ?? allowed;
+  if (fields.some((field) => !allowed.includes(field)))
     return invalidAnalysisView(
       `Selected export fields do not belong to ${report.format}; available fields: ${allowed.join(", ")}.`,
     );
@@ -211,12 +180,10 @@ export const projectNativeExportsView = (
   const rows: readonly NativeExports["exports"][number][] = exports;
   const projectRow = (
     row: NativeExports["exports"][number],
-    source_index: number,
-  ) => ({
-    ...pickFields(row, columns),
-    source_index,
-  });
+    sourceIndex: number,
+  ) => indexedRow(pickFields(row, columns), sourceIndex);
   const matchesName = exportNameMatcher(view.names, view.name_prefixes);
-  const selected = selectViewRows(rows, view, matchesName, projectRow, indices);
-  return deliverPage(selected);
+  return deliverPage(
+    selectViewRows(rows, view, matchesName, projectRow, indices),
+  );
 };
