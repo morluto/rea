@@ -77,6 +77,15 @@ export const pathWithEvidence = {
   evidenceDelivery: true,
 } as const;
 
+export const pathEvidenceHelp = (
+  description: string,
+  pathDescription: string,
+) => ({
+  description,
+  ...pathWithEvidence,
+  fields: { path: { description: pathDescription } },
+});
+
 /** One contract from a contract group, keeping its exact schema types. */
 export const contractNamed = <
   Contracts extends readonly { readonly name: string }[],
