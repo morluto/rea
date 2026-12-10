@@ -16,6 +16,16 @@ export const uniqueSorted = <Value extends string>(
   values: readonly Value[],
 ): Value[] => [...new Set(values)].sort(compareUnicodeCodePoints);
 
+/** Sort rows in place by a string field in canonical code-point order. */
+export const sortByStringKey = <
+  Key extends string,
+  Row extends Record<Key, string>,
+>(
+  rows: Row[],
+  key: Key,
+): Row[] =>
+  rows.sort((left, right) => compareUnicodeCodePoints(left[key], right[key]));
+
 /** Index of the first string that does not follow its predecessor in code-point order. */
 export const firstNonIncreasingIndex = (
   values: readonly string[],
