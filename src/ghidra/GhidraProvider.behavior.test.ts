@@ -2409,7 +2409,7 @@ describe("Ghidra encryption reads that do not complete", () => {
       });
       if (!result.ok) throw result.error;
       expect(result.value.limitations).toContain(
-        "Encryption status of the analyzed Mach-O slice is unknown: its bytes could not be read. Results may be derived from ciphertext.",
+        "Encryption status of the analyzed Mach-O slice is unknown: its bytes could not be read (Ghidra target snapshot read or finalization did not complete). Results may be derived from ciphertext.",
       );
     }
     expect(counts.reads).toBe(1);

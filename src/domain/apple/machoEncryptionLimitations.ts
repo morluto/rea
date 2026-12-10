@@ -90,7 +90,7 @@ const unestablishedSlice = (program: MachoProgramInput): string =>
 
 /** The encryption state of the analyzed slice could not be established. */
 export const machoEncryptionUnknownLimitation = (reason: string): string =>
-  `Encryption status of the analyzed Mach-O slice is unknown: ${reason}. Results may be derived from ciphertext.`;
+  `Encryption status of the analyzed Mach-O slice is unknown: ${reason.replace(/\.+$/u, "")}. Results may be derived from ciphertext.`;
 
 // Range mapping keeps no allowance of its own. Only the selected slice is
 // mapped; its segment and section records are views into its load-command

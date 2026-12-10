@@ -949,7 +949,9 @@ export const createGhidraProviderClient = (input: {
           )
             throw read.error;
           return [
-            machoEncryptionUnknownLimitation("its bytes could not be read"),
+            machoEncryptionUnknownLimitation(
+              `its bytes could not be read (${read.error.message})`,
+            ),
           ];
         });
   const readEncryptionLimitations = async (

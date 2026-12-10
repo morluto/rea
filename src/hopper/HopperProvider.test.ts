@@ -645,8 +645,8 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
       replaceAfterAdmission: true,
     });
     expect(notes).not.toContain("ciphertext (cryptid");
-    expect(notes).toContain(
-      "Encryption status of the analyzed Mach-O slice is unknown: the selected input could not be read against its admitted digest. Results may be derived from ciphertext.",
+    expect(notes).toMatch(
+      /Encryption status of the analyzed Mach-O slice is unknown: the selected input could not be read against its admitted digest \(Active Mach-O target digest changed: expected [0-9a-f]{64}, observed [0-9a-f]{64}\)\. Results may be derived from ciphertext\./u,
     );
   });
 
