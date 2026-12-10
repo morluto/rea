@@ -89,12 +89,12 @@ Ghidra's default analyzer recovered; it is a starting inventory, not a verdict.
 Do not trust the report; refute it where it is cheap to refute:
 
 ```sh
-git clone --no-checkout https://github.com/LexLuthorPrimero/rxre-cleanroom
-cd rxre-cleanroom
-git checkout --detach fe3c6f70af5381edd640278ce45670da87721de9
-sha256sum -c SHA256SUMS          # compare files with this revision's manifest
-gcc -std=c11 -O2 -o verify_wc wc/src/wc_count.c wc/harness/verify_wc.c
-./verify_wc wc/corpus/cases_seed20261114.txt wc/corpus/matrix_native_wc.txt C
+git clone --no-checkout https://github.com/LexLuthorPrimero/rxre-cleanroom &&
+  cd rxre-cleanroom &&
+  git checkout --detach fe3c6f70af5381edd640278ce45670da87721de9 &&
+  sha256sum -c SHA256SUMS &&
+  gcc -std=c11 -O2 -o verify_wc wc/src/wc_count.c wc/harness/verify_wc.c &&
+  ./verify_wc wc/corpus/cases_seed20261114.txt wc/corpus/matrix_native_wc.txt C
 #   total=4899 mismatches=0
 ```
 
