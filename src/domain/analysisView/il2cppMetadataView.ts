@@ -1,6 +1,10 @@
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
+import {
+  filterSet,
+  matchingViewFields,
+  pickSourceOrderedFields,
+} from "./selectViewRows.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { z } from "zod";
 import {
@@ -352,7 +356,6 @@ const parseMetadataReport = (
 
 /** Compile caller selections once; large batches do not multiply per-row work. */
 const selection = (view: Request, report: Report) => {
-  const names = filterSet("names" in view ? view.names : undefined);
   const owners = filterSet(
     "declaring_types" in view ? view.declaring_types : undefined,
   );
@@ -364,7 +367,11 @@ const selection = (view: Request, report: Report) => {
       ? view.addresses?.map((value) => BigInt(value).toString(16))
       : undefined,
   );
-  const states = filterSet<string>(hasAddressFilters ? view.states : undefined);
+  const matchText = matchingViewFields<Record<string, unknown>>([
+    ["state", hasAddressFilters ? view.states : undefined],
+    ["name", "names" in view ? view.names : undefined],
+    ["namespace", view.collection === "types" ? view.namespaces : undefined],
+  ]);
   const methods = filterSet(
     view.collection === "parameters" ||
       view.collection === "parameter_types" ||
@@ -380,9 +387,6 @@ const selection = (view: Request, report: Report) => {
       : view.collection === "parameter_types"
         ? report.parameters?.[index]?.method
         : undefined;
-  const namespaces = filterSet(
-    view.collection === "types" ? view.namespaces : undefined,
-  );
   const imageIndices =
     view.collection === "types" ? view.image_indices : undefined;
   const ranges: { start: number; end: number }[] = [];
@@ -418,10 +422,8 @@ const selection = (view: Request, report: Report) => {
       moduleImages,
       issueRows,
       addresses,
-      states,
-      names,
+      matchText,
       owners,
-      namespaces,
       methods,
       imageIndices,
     ].every((filter) => filter === undefined)
@@ -442,21 +444,10 @@ const selection = (view: Request, report: Report) => {
         !addresses.has(BigInt(row.address).toString(16)))
     )
       return false;
-    if (states !== undefined && (!("state" in row) || !states.has(row.state)))
-      return false;
-    if (
-      names !== undefined &&
-      (!("name" in row) || row.name === null || !names.has(row.name))
-    )
-      return false;
+    if (matchText !== undefined && !matchText(row)) return false;
     if (
       owners !== undefined &&
       (!("declaring_type" in row) || !owners.has(row.declaring_type))
-    )
-      return false;
-    if (
-      namespaces !== undefined &&
-      (!("namespace" in row) || !namespaces.has(row.namespace))
     )
       return false;
     if (methods !== undefined) {
