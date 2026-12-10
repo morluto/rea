@@ -131,14 +131,14 @@ const registerSetupCommand = (
         .describe("Use sequential accessible setup prompts"),
     }),
     alias: { yes: "y" },
-    run: ({ options, structuredOutput }) =>
+    run: ({ options, structuredOutput, stdoutIsTerminal }) =>
       withCommandCancellation((signal) =>
         logCliCommand(
           logger,
           CLI_COMMANDS.setup,
           () =>
             runSetupCommand(
-              { options, structuredOutput },
+              { options, structuredOutput, stdoutIsTerminal },
               environment,
               signal,
               savedDefaults,
@@ -290,13 +290,18 @@ const runSetupCommand = async (
   input: {
     readonly options: SetupCommandOptions;
     readonly structuredOutput: boolean;
+    readonly stdoutIsTerminal: boolean;
   },
   environment: Readonly<NodeJS.ProcessEnv>,
   signal: AbortSignal,
   savedDefaults: ReadonlySet<string> | undefined,
 ) => {
   const { options } = input;
-  const interactive = setupIsInteractive(options, input.structuredOutput);
+  const interactive = setupIsInteractive(
+    options,
+    input.structuredOutput,
+    input.stdoutIsTerminal,
+  );
   const journey = createSetupJourney();
   const hasExplicitScope = setupHasExplicitScope(options);
   const [{ runSetup }, { systemSetupHost }, { createSystemDoctorHost }] =
@@ -334,7 +339,7 @@ const runSetupCommand = async (
   // terminal and no document was requested, so that terminal gets a rendered
   // summary instead. A plan that was not applied is shown in full, because
   // its remediation asks the reader to review it.
-  else if (!input.structuredOutput && process.stdout.isTTY === true) {
+  else if (!input.structuredOutput && input.stdoutIsTerminal) {
     if (result.status === "planned")
       renderSetupPlan(
         result.plannedActions,
@@ -427,15 +432,16 @@ const setupProviders = (options: SetupCommandOptions): readonly string[] => [
 const setupIsInteractive = (
   options: SetupCommandOptions,
   structuredOutput: boolean,
+  stdoutIsTerminal: boolean,
 ): boolean =>
   !options.yes &&
   !options.dryRun &&
   !structuredOutput &&
-  hasInteractiveTerminal();
+  hasInteractiveTerminal(stdoutIsTerminal);
 
-const hasInteractiveTerminal = (): boolean =>
+const hasInteractiveTerminal = (stdoutIsTerminal: boolean): boolean =>
   process.stdin.isTTY === true &&
-  process.stdout.isTTY === true &&
+  stdoutIsTerminal &&
   process.stderr.isTTY === true;
 
 const setupHasExplicitScope = (options: SetupCommandOptions): boolean =>
