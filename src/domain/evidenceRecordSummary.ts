@@ -188,10 +188,6 @@ function* matchingEvidenceRecords(
   }
 }
 
-/** A record's distinct direct links; the Evidence schema does not deduplicate them. */
-const directLinksOf = ({ evidence_links: links }: Evidence): string[] =>
-  uniqueSorted(links);
-
 interface EvidenceRecordPage {
   readonly offset?: number | undefined;
   readonly limit?: number | undefined;
@@ -215,7 +211,7 @@ export const summarizeEvidenceBundle = (
   let directLinks = 0;
   let missingDirectLinks = 0;
   for (const { evidence, native } of matchingEvidenceRecords(bundle, filters)) {
-    for (const link of directLinksOf(evidence)) {
+    for (const link of new Set(evidence.evidence_links)) {
       directLinks += 1;
       if (!retained.has(link)) missingDirectLinks += 1;
     }
@@ -490,7 +486,7 @@ export const inspectEvidenceLinks = (
   for (const evidence of bundle.records) {
     const id = evidence.evidence_id;
     if (!examined.has(id)) continue;
-    for (const link of directLinksOf(evidence)) {
+    for (const link of uniqueSorted(evidence.evidence_links)) {
       const status = retained.has(link) ? "retained" : "missing";
       if (status === "missing") hasMissingLink = true;
       if (linkedEvidenceId !== undefined && link !== linkedEvidenceId) continue;
