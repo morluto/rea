@@ -33,6 +33,10 @@ import {
 } from "./analysisViewErrors.js";
 import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
 import { pickFields } from "./selectViewRows.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
@@ -229,27 +233,47 @@ export const projectNativeInventoryView = (
       ? undefined
       : [...new Set(view.fields)].filter((field) => field !== "address");
   const selectingValue = fields?.includes("value") === true;
-  const selected = rows.slice(view.offset, view.offset + view.limit);
-  return ok({
-    ...shared,
-    kind: "native-inventory" as const,
+  const context = { ...shared, kind: "native-inventory" as const, view };
+  const selected = selectByteBoundedViewRows(
+    rows,
     view,
-    rows: selected.map((record, index) => ({
-      source_index: view.offset + index,
-      record:
-        fields === undefined
-          ? record
-          : {
-              address: record.address,
-              ...(selectingValue && record.string !== undefined
-                ? { string: record.string }
-                : {}),
-              ...(selectingValue && record.decoding !== undefined
-                ? { decoding: record.decoding }
-                : {}),
-              ...pickFields(record, fields),
-            },
-    })),
-    coverage: pageViewCoverage(view.offset, selected.length, rows.length),
+    {
+      matches: undefined,
+      project: (record, source_index) => ({
+        source_index,
+        record:
+          fields === undefined
+            ? record
+            : {
+                address: record.address,
+                ...(selectingValue && record.string !== undefined
+                  ? { string: record.string }
+                  : {}),
+                ...(selectingValue && record.decoding !== undefined
+                  ? { decoding: record.decoding }
+                  : {}),
+                ...pickFields(record, fields),
+              },
+      }),
+    },
+    {
+      parentEvidenceId: shared.parent_evidence_id,
+      facet: "native inventory",
+      envelope: {
+        ...context,
+        rows: [],
+        coverage: PLACEHOLDER_COVERAGE,
+      } as JsonValue,
+    },
+  );
+  if (!selected.ok) return selected;
+  return ok({
+    ...context,
+    rows: selected.value.rows,
+    coverage: pageViewCoverage(
+      view.offset,
+      selected.value.rows.length,
+      selected.value.total,
+    ),
   });
 };
