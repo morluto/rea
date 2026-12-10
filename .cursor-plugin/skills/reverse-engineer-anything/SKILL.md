@@ -62,12 +62,14 @@ to restart this agent so it loads the new version.
 A concrete CLI fallback for an operator-supplied JavaScript tree or ASAR is:
 
 ```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
+npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --detail complete --json
 ```
 
 No MCP registration or native engine is required. Read the returned Evidence,
-graph, limitations, and unknowns with the same care as an MCP result; the CLI
-returns the Evidence record directly. This fallback does not establish that
+graph, limitations, and unknowns with the same care as an MCP result; with
+`--detail complete`, the CLI returns the Evidence record directly. Without that
+flag, results above the 32 KiB agent result budget arrive as a summary envelope
+instead of the Evidence record. This fallback does not establish that
 MCP is configured. Native CLI tasks still require their selected engine.
 Prefer an existing `rea` CLI. When none is installed and REA package acquisition
 is within the authorized scope, use `npx -y rea-agents@latest` in its place from a
