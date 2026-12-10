@@ -1,6 +1,7 @@
 import { completeSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { erlangBeamSchema, type ErlangBeam } from "../erlang/beam.js";
+import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -14,14 +15,13 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   artifactReportContext,
-  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import {
-  filterSet,
-  pickSourceOrderedFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+  PLACEHOLDER_COVERAGE,
+  selectViewPageWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
 
 const atom = erlangBeamSchema.shape.atoms.unwrap().element;
 const exported = erlangBeamSchema.shape.exports.unwrap().element;
@@ -104,7 +104,12 @@ type Row = NonNullable<ErlangBeam[Table]>[number];
 type BeamView = z.infer<typeof erlangBeamViewRequestSchema>;
 
 /** Select already parsed rows; original atom/lambda indexes are never repurposed. */
-const selectRows = (source: readonly Row[], view: BeamView) => {
+const selectRows = (
+  source: readonly Row[],
+  view: BeamView,
+  context: { readonly parent_evidence_id: string },
+  envelope: JsonValue,
+) => {
   const names = filterSet(view.names);
   const indices = filterSet(view.indices);
   const modules = filterSet(
@@ -126,7 +131,14 @@ const selectRows = (source: readonly Row[], view: BeamView) => {
                 modules.has(row.module)))
           );
         };
-  return selectViewRows(source, view, matches, project, indices);
+  return selectViewPageWithSingleRowFallback(
+    source,
+    view,
+    { matches, project, candidateIndices: indices },
+    context,
+    `BEAM ${view.collection}`,
+    { envelope },
+  );
 };
 
 /** Project retained BEAM facts without reopening files or reinterpreting chunks. */
@@ -167,17 +179,19 @@ export const projectErlangBeamView = (
   };
   if (view.kind === "summary")
     return completeSummaryView(shared, view, summary, summary.counts.chunks);
+  const context = { ...shared, kind: "beam" as const, view, beam: summary };
   const rows = parsed.value[view.collection];
-  const { items, coverage } =
-    rows === null
-      ? { items: [], coverage: unavailableViewCoverage() }
-      : selectedViewPage(view.offset, selectRows(rows, view));
-  return ok({
-    ...shared,
-    kind: "beam" as const,
-    view,
-    beam: summary,
-    page: { collection: view.collection, items },
-    coverage,
-  });
+  const emptyPage = { collection: view.collection, items: [] };
+  if (rows === null)
+    return ok({
+      ...context,
+      page: emptyPage,
+      coverage: unavailableViewCoverage(),
+    });
+  const { items, coverage } = selectRows(rows, view, context, {
+    ...context,
+    page: emptyPage,
+    coverage: PLACEHOLDER_COVERAGE,
+  } as JsonValue);
+  return ok({ ...context, page: { ...emptyPage, items }, coverage });
 };
