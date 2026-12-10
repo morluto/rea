@@ -145,10 +145,11 @@ export const openRegularFile = async (
     readonly signal?: AbortSignal | undefined;
     /** Omission settles. Private files REA just wrote pass "as-written". */
     readonly changeTime?: ChangeTimeAdmission | undefined;
+    readonly openFile?: typeof open | undefined;
   },
 ): Promise<StableRegularFileDescriptor> => {
   assertRegularFileActive(options.signal);
-  const handle = await open(
+  const handle = await (options.openFile ?? open)(
     path,
     constants.O_RDONLY |
       (constants.O_NONBLOCK ?? 0) |

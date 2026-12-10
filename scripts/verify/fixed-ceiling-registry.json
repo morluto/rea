@@ -95,6 +95,12 @@
       "reason": "An individual JSON scalar must materialize as one JavaScript string, bounded by node:buffer constants.MAX_STRING_LENGTH."
     }
   },
+  "src/application/binaryDiagnostics/StructuredRasterAnalysis.ts": {
+    "limit.name": {
+      "class": "forwarding",
+      "reason": "Relays the FGS parser and raster materializer's named representation limits for the selected byte buffer, dense logical span and retained mapping table; the caller-adjustable hash read budget is independent."
+    }
+  },
   "src/artifacts/AndroidParserFailure.ts": {
     "ceiling.name": {
       "class": "forwarding",
