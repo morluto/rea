@@ -39,7 +39,7 @@ if ($reaMcp -or ($reaReadsStdin -and -not $reaObjectPipeline)) {
   try {
     $reaErrorCopy = $reaChild.StandardError.BaseStream.CopyToAsync([Console]::OpenStandardError())
     $reaChild.WaitForExit()
-    $reaErrorCopy.GetAwaiter().GetResult()
+    [void]$reaErrorCopy.GetAwaiter().GetResult()
     $reaExitCode = $reaChild.ExitCode
   } finally {
     $reaChild.Dispose()

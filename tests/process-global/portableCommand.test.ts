@@ -439,6 +439,17 @@ it.skipIf(process.platform !== "win32").each(["powershell.exe", "pwsh.exe"])(
         },
       );
       expect(result.stdout).toContain("caller:console-after");
+    } catch (cause) {
+      if (cause instanceof Error) {
+        throw new Error(
+          `Console caller probe failed: ${JSON.stringify({
+            stdout: "stdout" in cause ? cause.stdout : undefined,
+            stderr: "stderr" in cause ? cause.stderr : undefined,
+          })}`,
+          { cause },
+        );
+      }
+      throw cause;
     } finally {
       await commands.close();
     }
