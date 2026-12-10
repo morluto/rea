@@ -1,4 +1,6 @@
-import canonicalize from "canonicalize";
+import { canonicalJsonSerializer } from "../canonicalDigest.js";
+import { appendToMapList } from "../appendToMapList.js";
+import { incrementCount } from "../valueCounts.js";
 import { z } from "zod";
 
 import { IDENTIFIER_PATTERN } from "../stringPatterns.js";
@@ -8,6 +10,7 @@ import {
   comparableProcessObservationPayload,
   processObservationSourceSchema,
 } from "./processObservation.js";
+import { isRecord } from "../../kernel/isRecord.js";
 
 /**
  * A declared trace, event or variant identifier. The specification owns this
@@ -25,13 +28,13 @@ const cardinalitySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("optional") }),
   z.strictObject({
     kind: z.literal("exact"),
-    count: z.number().int().min(0),
+    count: z.int().min(0),
   }),
   z
     .strictObject({
       kind: z.literal("range"),
-      min: z.number().int().min(0),
-      max: z.number().int().min(0),
+      min: z.int().min(0),
+      max: z.int().min(0),
     })
     .refine(({ min, max }) => min <= max, {
       message: "cardinality min must not exceed max",
@@ -128,12 +131,9 @@ type AcyclicGraphFacts =
     };
 type GraphFacts = { readonly kind: "cyclic" } | AcyclicGraphFacts;
 
-export const canonicalTraceJson = (value: unknown): string => {
-  const serialized = canonicalize(value);
-  if (serialized === undefined)
-    throw new TypeError("Trace specification contains a non-JSON value");
-  return serialized;
-};
+export const canonicalTraceJson = canonicalJsonSerializer(
+  "Trace specification contains a non-JSON value",
+);
 
 export const processTraceCardinalityBounds = (
   cardinality: ProcessTraceSpecification["events"][number]["cardinality"],
@@ -317,8 +317,7 @@ const validateUnorderedGroups = (
     const overlaps = new Map<number, number>();
     for (const id of uniqueIds) {
       const priorGroups = memberships.get(id) ?? new Set<number>();
-      for (const prior of priorGroups)
-        overlaps.set(prior, (overlaps.get(prior) ?? 0) + 1);
+      for (const prior of priorGroups) incrementCount(overlaps, prior);
       priorGroups.add(groupIndex);
       memberships.set(id, priorGroups);
     }
@@ -427,11 +426,8 @@ const validatePartialOrderRelations = (
   unorderedGroups.markDeclaredPairConflicts(notBeforePairs, groupConflicts);
   const notBeforeConflictFlags = new Uint8Array(language.not_before.length);
   const constraintsBySource = new Map<string, number[]>();
-  for (const [index, constraint] of language.not_before.entries()) {
-    const indexes = constraintsBySource.get(constraint.event) ?? [];
-    indexes.push(index);
-    constraintsBySource.set(constraint.event, indexes);
-  }
+  for (const [index, constraint] of language.not_before.entries())
+    appendToMapList(constraintsBySource, constraint.event, index);
 
   // Keep only one origin's forward and backward closure live at a time. Pair
   // iteration stays in declaration order so the count and first missing pair
@@ -548,9 +544,25 @@ const countVariantEvents = (
   const counts = new Map<string, number>();
   for (const token of trace)
     for (const id of typeof token === "string" ? [token] : token.unordered)
-      counts.set(id, (counts.get(id) ?? 0) + 1);
+      incrementCount(counts, id);
   return counts;
 };
+
+/**
+ * Keys a finite trace by the observations it accepts. Matching treats each
+ * unordered token as a multiset, so its member order is not significant and a
+ * token that repeats one event accepts only that event's sequence.
+ */
+const finiteTraceKey = (
+  trace: readonly (string | { readonly unordered: readonly string[] })[],
+): string =>
+  canonicalTraceJson(
+    trace.flatMap((token): (string | readonly string[])[] => {
+      if (typeof token === "string") return [token];
+      const members = [...token.unordered].sort();
+      return members[0] === members.at(-1) ? members : [members];
+    }),
+  );
 
 const validateFiniteTraces = (
   specification: ProcessTraceSpecification,
@@ -572,14 +584,14 @@ const validateFiniteTraces = (
         path: [...variantPath, "id"],
       });
     variantIds.add(variant.id);
-    const canonicalTrace = canonicalTraceJson(variant.trace);
-    if (variantTraces.has(canonicalTrace))
+    const traceKey = finiteTraceKey(variant.trace);
+    if (variantTraces.has(traceKey))
       context.addIssue({
         code: "custom",
         message: "finite trace variants must not duplicate a trace",
         path: [...variantPath, "trace"],
       });
-    variantTraces.add(canonicalTrace);
+    variantTraces.add(traceKey);
     for (const [tokenIndex, token] of variant.trace.entries()) {
       const values = typeof token === "string" ? [token] : token.unordered;
       for (const [eventIndex, id] of values.entries())
@@ -644,11 +656,7 @@ export const processTraceSpecificationSchema =
       ignoredFieldsBySource.set(event.source, ignoredKey);
       if (
         ignoredFields.some(
-          (field) =>
-            typeof event.exact === "object" &&
-            event.exact !== null &&
-            !Array.isArray(event.exact) &&
-            field in event.exact,
+          (field) => isRecord(event.exact) && field in event.exact,
         )
       )
         context.addIssue({

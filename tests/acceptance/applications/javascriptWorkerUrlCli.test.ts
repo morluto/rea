@@ -1,10 +1,44 @@
-import { expect } from "vitest";
+import { runInNewContext } from "node:vm";
+
+import { transformSync } from "esbuild";
+import { expect, it } from "vitest";
 
 import type { JavaScriptApplicationGraph } from "../../../src/domain/javascript/javascriptApplicationGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+
+const typeOnlyWorkerImports = [
+  'import type { Worker } from "node:worker_threads";',
+  'import { type Worker } from "node:worker_threads";',
+];
+
+it.each(typeOnlyWorkerImports)(
+  "preserves the ambient Worker at runtime after erasing %s",
+  (prefix) => {
+    const workerUrls: string[] = [];
+    const { code } = transformSync(
+      `${prefix}\nnew Worker(new URL("./worker.js", import.meta.url));`,
+      {
+        loader: "ts",
+        format: "iife",
+        define: {
+          "import.meta.url": JSON.stringify("file:///fixture/main.ts"),
+        },
+      },
+    );
+    runInNewContext(code, {
+      URL,
+      Worker: class {
+        constructor(url: URL) {
+          workerUrls.push(url.href);
+        }
+      },
+    });
+    expect(workerUrls).toEqual(["file:///fixture/worker.js"]);
+  },
+);
 
 const workerReferences = (graph: JavaScriptApplicationGraph) =>
   graph.nodes
@@ -32,58 +66,46 @@ cliTest(
   "promotes Worker URLs only for known constructor bindings through the CLI",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-worker-identity-");
+    const resolvedWorker = (
+      prefix: string,
+      constructor: string,
+      suffix = "",
+    ) => ({ prefix, constructor, suffix, resolves: true });
     const identityCases = [
-      ...["globalThis", "window", "self"].map((namespace) => ({
-        prefix: "",
-        constructor: `new ${namespace}.Worker`,
-        suffix: "",
-        resolves: true,
-      })),
+      ...["globalThis", "window", "self"].map((namespace) =>
+        resolvedWorker("", `new ${namespace}.Worker`),
+      ),
       ...["worker_threads", "node:worker_threads"].flatMap((specifier) => [
-        {
-          prefix: `import { Worker } from "${specifier}";`,
-          constructor: "new Worker",
-          suffix: "",
-          resolves: true,
-        },
-        {
-          prefix: `import * as threads from "${specifier}";`,
-          constructor: "new threads.Worker",
-          suffix: "",
-          resolves: true,
-        },
+        resolvedWorker(`import { Worker } from "${specifier}";`, "new Worker"),
+        resolvedWorker(
+          `import * as threads from "${specifier}";`,
+          "new threads.Worker",
+        ),
       ]),
-      {
-        prefix: 'import { Worker as ThreadWorker } from "node:worker_threads";',
-        constructor: "new ThreadWorker",
-        suffix: "",
-        resolves: true,
-      },
-      {
-        prefix: 'import { Worker } from "node:worker_threads";',
-        constructor: "new (Worker as typeof Worker)",
-        suffix: "",
-        resolves: true,
-      },
-      {
-        prefix: 'import * as threads from "node:worker_threads";',
-        constructor: "new ((threads as typeof threads).Worker!)",
-        suffix: "",
-        resolves: true,
-      },
-      {
-        prefix:
-          'import { Worker } from "node:worker_threads"; function start(globalThis) { globalThis.URL = Fake;',
-        constructor: "new Worker",
-        suffix: "}",
-        resolves: true,
-      },
-      {
-        prefix: 'globalThis.unrelated = Fake; URL.extra = "metadata";',
-        constructor: "new Worker",
-        suffix: "",
-        resolves: true,
-      },
+      resolvedWorker(
+        'import { Worker as ThreadWorker } from "node:worker_threads";',
+        "new ThreadWorker",
+      ),
+      resolvedWorker(
+        'import { Worker } from "node:worker_threads";',
+        "new (Worker as typeof Worker)",
+      ),
+      resolvedWorker(
+        'import * as threads from "node:worker_threads";',
+        "new ((threads as typeof threads).Worker!)",
+      ),
+      resolvedWorker(
+        'import { Worker } from "node:worker_threads"; function start(globalThis) { globalThis.URL = Fake;',
+        "new Worker",
+        "}",
+      ),
+      resolvedWorker(
+        'globalThis.unrelated = Fake; URL.extra = "metadata";',
+        "new Worker",
+      ),
+      ...typeOnlyWorkerImports.map((prefix) =>
+        resolvedWorker(prefix, "new Worker"),
+      ),
       ...[
         ["class Worker {}", "new Worker", ""],
         ["globalThis.Worker = Fake;", "new Worker", ""],
@@ -94,16 +116,6 @@ cliTest(
         ["const custom = { Worker: class {} };", "new custom.Worker", ""],
         ["function start(window) {", "new window.Worker", "}"],
         ["function start(globalThis) {", "new globalThis.Worker", "}"],
-        [
-          'import type { Worker } from "node:worker_threads";',
-          "new Worker",
-          "",
-        ],
-        [
-          'import { type Worker } from "node:worker_threads";',
-          "new Worker",
-          "",
-        ],
         [
           'import type * as threads from "node:worker_threads";',
           "new threads.Worker",
@@ -279,12 +291,6 @@ cliTest(
         specifier: "./worker.js",
         resolved: "bundled/worker.js",
       },
-      {
-        source: "nested/literal.mjs",
-        expression: 'new Worker("./literal-worker.js");',
-        specifier: "./literal-worker.js",
-        resolved: "nested/literal-worker.js",
-      },
     ];
     await writeFixtureFiles(root, {
       ...Object.fromEntries(
@@ -390,6 +396,9 @@ cliTest(
         ]),
       ),
       "dynamic-base.mjs": 'new Worker(new URL("./worker.js", base));',
+      "empty-worker-url.mjs": 'new Worker("");',
+      "query-only-worker-url.mjs": 'new Worker("?cache=1");',
+      "fragment-only-worker-url.mjs": 'new Worker("#worker");',
       "shadowed.mjs":
         'function start(URL) { return new Worker(new URL("./worker.js", import.meta.url)); }',
       "typed-shadowed.ts":
@@ -473,6 +482,57 @@ cliTest(
 );
 
 cliTest(
+  "keeps string Worker paths unresolved because the document base is unknown",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-worker-document-base-");
+    // A browser resolves these strings against the document base URL, not the
+    // calling script; Node resolves them against the working directory.
+    const expressions = {
+      "scripts/main.js": 'new Worker("./worker.js")',
+      "scripts/service.js": 'navigator.serviceWorker.register("./sw.js")',
+    };
+    await writeFixtureFiles(root, {
+      "index.html": '<script src="./scripts/main.js"></script>',
+      ...Object.fromEntries(
+        Object.entries(expressions).map(([path, code]) => [path, `${code};`]),
+      ),
+      "worker.js": "self.postMessage('document-relative worker');",
+      "scripts/worker.js": "self.postMessage('script-relative decoy');",
+      "scripts/sw.js": "self.postMessage('script-relative decoy');",
+    });
+
+    const result = await analyzeJavaScriptDirectory("CLI", cli, root);
+    for (const [source, expression] of Object.entries(expressions)) {
+      const node = result.graph.nodes.find(
+        ({ kind, observations }) =>
+          (kind === "worker" || kind === "service-worker") &&
+          observations.some(
+            ({ evidence }) =>
+              evidence.location.available &&
+              evidence.location.value.kind === "source-range" &&
+              evidence.location.value.source === source,
+          ),
+      );
+      expect(node?.observations).toContainEqual(
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            declared_specifier: null,
+            expression,
+            resolved_path: null,
+          }),
+        }),
+      );
+      expect(
+        result.graph.edges.some(
+          ({ relation, source_node_id }) =>
+            relation === "maps_to" && source_node_id === node?.node_id,
+        ),
+      ).toBe(false);
+    }
+  },
+);
+
+cliTest(
   "bounds repeated ambient alias branches through the compiled CLI",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-worker-alias-branches-");
@@ -513,7 +573,7 @@ cliTest(
 
     const result = await analyzeJavaScriptDirectory(
       "CLI",
-      { run: (invocation) => cli.run({ ...invocation, timeoutMs: 20_000 }) },
+      { run: (invocation) => cli.run({ ...invocation }) },
       root,
     );
     expect(result.statistics.parse_failures).toBe(0);

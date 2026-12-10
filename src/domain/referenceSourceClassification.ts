@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { isJavaScriptSourcePath } from "./javascript/javascriptArtifactFiles.js";
 
 const SOURCE_CLASSIFICATIONS = [
   "source",
@@ -14,34 +15,7 @@ const SOURCE_CLASSIFICATIONS = [
 export type ReferenceSourceClassification =
   (typeof SOURCE_CLASSIFICATIONS)[number];
 
-const CODE_EXTENSIONS = new Set([
-  "js",
-  "mjs",
-  "cjs",
-  "jsx",
-  "ts",
-  "tsx",
-  "mts",
-  "cts",
-  "py",
-  "rs",
-  "go",
-  "java",
-  "c",
-  "h",
-  "cpp",
-  "hpp",
-  "cc",
-  "cxx",
-  "swift",
-  "m",
-  "mm",
-  "sh",
-  "cs",
-  "php",
-]);
-
-const LANGUAGE_BY_EXTENSION = new Map<string, string>([
+const CODE_LANGUAGE_BY_EXTENSION = new Map<string, string>([
   ["js", "JavaScript"],
   ["mjs", "JavaScript"],
   ["cjs", "JavaScript"],
@@ -54,6 +28,8 @@ const LANGUAGE_BY_EXTENSION = new Map<string, string>([
   ["rs", "Rust"],
   ["go", "Go"],
   ["java", "Java"],
+  ["kt", "Kotlin"],
+  ["kts", "Kotlin"],
   ["c", "C"],
   ["h", "C"],
   ["cpp", "C++"],
@@ -66,6 +42,9 @@ const LANGUAGE_BY_EXTENSION = new Map<string, string>([
   ["m", "Objective-C"],
   ["mm", "Objective-C++"],
   ["sh", "Shell"],
+]);
+
+const OTHER_LANGUAGE_BY_EXTENSION = new Map<string, string>([
   ["json", "JSON"],
   ["jsonc", "JSON"],
   ["yaml", "YAML"],
@@ -172,31 +151,15 @@ const DOCUMENTATION_EXTENSIONS = new Set([
 
 const DOCUMENTATION_FILENAMES = new Set([
   "readme",
-  "readme.md",
-  "readme.markdown",
-  "readme.txt",
   "changelog",
-  "changelog.md",
-  "changes.md",
-  "history.md",
-  "news.md",
   "license",
-  "license.md",
-  "license.txt",
   "copying",
-  "copying.md",
   "authors",
-  "authors.md",
   "contributing",
-  "contributing.md",
   "code_of_conduct",
-  "code_of_conduct.md",
   "security",
-  "security.md",
   "support",
-  "support.md",
   "faq",
-  "faq.md",
 ]);
 
 const GENERATED_DIRECTORY_NAMES = new Set([
@@ -213,7 +176,6 @@ const GENERATED_DIRECTORY_NAMES = new Set([
   ".svelte-kit",
   ".astro",
   "storybook-static",
-  "docs/api",
   ".codex",
   ".devin",
   ".factory",
@@ -224,6 +186,8 @@ const GENERATED_DIRECTORY_NAMES = new Set([
   ".tox",
   ".nyc_output",
 ]);
+
+const GENERATED_DIRECTORY_PATHS = [["docs", "api"]] as const;
 
 const VENDOR_DIRECTORY_NAMES = new Set([
   "node_modules",
@@ -284,44 +248,47 @@ const DOCUMENTATION_DIRECTORY_NAMES = new Set([
   "man",
 ]);
 
-const filenameIsTest = (filename: string): boolean => {
-  const lower = filename.toLowerCase();
-  if (lower.includes(".test.") || lower.includes(".spec.")) return true;
-  if (lower.startsWith("test_") || lower.startsWith("spec_")) return true;
-  if (lower.endsWith("_test") || lower.endsWith("_spec")) return true;
-  const stem = basenameParts(lower).base;
+const filenameIsTest = (filename: string, stem: string): boolean => {
+  if (filename.includes(".test.") || filename.includes(".spec.")) return true;
+  if (filename.startsWith("test_") || filename.startsWith("spec_")) return true;
+  if (filename.endsWith("_test") || filename.endsWith("_spec")) return true;
   return stem.endsWith("_test") || stem.endsWith("_spec");
 };
 
 const filenameIsGenerated = (filename: string): boolean => {
-  const lower = filename.toLowerCase();
-  if (lower.endsWith(".min.js") || lower.endsWith(".min.css")) return true;
-  if (lower.endsWith(".map")) return true;
-  if (lower.endsWith(".lock")) return true;
-  if (lower.endsWith(".d.ts") || lower.endsWith(".d.ts.map")) return true;
-  if (lower.endsWith(".d.mts") || lower.endsWith(".d.mts.map")) return true;
-  if (lower.endsWith(".d.cts") || lower.endsWith(".d.cts.map")) return true;
+  if (filename.endsWith(".min.js") || filename.endsWith(".min.css"))
+    return true;
+  if (filename.endsWith(".map")) return true;
+  if (filename.endsWith(".lock")) return true;
+  if (filename.endsWith(".d.ts")) return true;
+  if (filename.endsWith(".d.mts")) return true;
+  if (filename.endsWith(".d.cts")) return true;
   return false;
 };
 
 const basenameParts = (filename: string): { base: string; ext: string } => {
   const lastDot = filename.lastIndexOf(".");
-  if (lastDot <= 0) return { base: filename, ext: "" };
-  return { base: filename.slice(0, lastDot), ext: filename.slice(lastDot + 1) };
+  const base = lastDot > 0 ? filename.slice(0, lastDot) : filename;
+  // A JavaScript suffix may itself be the complete basename, as in `.MJS`.
+  const ext =
+    lastDot > 0 || (lastDot === 0 && isJavaScriptSourcePath(filename))
+      ? filename.slice(lastDot + 1)
+      : "";
+  return { base, ext };
 };
 
-const basenameMatch = (filename: string, set: ReadonlySet<string>): boolean => {
-  const lower = filename.toLowerCase();
-  return set.has(lower);
-};
+const isPathUnderAny = (
+  parts: readonly string[],
+  names: ReadonlySet<string>,
+): boolean => parts.some((segment) => names.has(segment));
 
-const isPathUnderAny = (path: string, names: ReadonlySet<string>): boolean => {
-  for (const segment of path.split("/")) {
-    if (segment === "") continue;
-    if (names.has(segment.toLowerCase())) return true;
-  }
-  return false;
-};
+const containsDirectoryPath = (
+  parts: readonly string[],
+  directory: readonly string[],
+): boolean =>
+  parts.some((_, start) =>
+    directory.every((segment, offset) => parts[start + offset] === segment),
+  );
 
 /** Detect a source language from a POSIX path. */
 export const detectReferenceSourceLanguage = (path: string): string | null => {
@@ -330,13 +297,15 @@ export const detectReferenceSourceLanguage = (path: string): string | null => {
   if (lower === "dockerfile" || lower.startsWith("dockerfile."))
     return "Dockerfile";
 
-  if (lower.endsWith(".d.ts")) return "TypeScript";
-  if (lower.endsWith(".d.mts")) return "TypeScript";
-  if (lower.endsWith(".d.cts")) return "TypeScript";
-
-  const parts = basenameParts(filename);
-  const extension = parts.ext.toLowerCase();
-  return LANGUAGE_BY_EXTENSION.get(extension) ?? null;
+  const { ext: extension } = basenameParts(filename);
+  if (extension === "C") return "C++";
+  if (extension === "M") return "Objective-C++";
+  const suffix = extension.toLowerCase();
+  return (
+    CODE_LANGUAGE_BY_EXTENSION.get(suffix) ??
+    OTHER_LANGUAGE_BY_EXTENSION.get(suffix) ??
+    null
+  );
 };
 
 /** Classify a reference source path deterministically. */
@@ -344,50 +313,52 @@ export const classifyReferenceSourcePath = (
   path: string,
 ): ReferenceSourceClassification[] => {
   const classifications: Set<ReferenceSourceClassification> = new Set();
-  const parts = path.split("/").filter((segment) => segment !== "");
+  const parts = path
+    .toLowerCase()
+    .split("/")
+    .filter((segment) => segment !== "");
   const filename = parts[parts.length - 1] ?? "";
-  const lower = filename.toLowerCase();
-
   if (parts.length === 0) {
     classifications.add("source");
     return [...classifications].sort();
   }
-  addDirectoryClassifications(path, classifications);
+  addDirectoryClassifications(parts, classifications);
   addFilenameClassifications(filename, classifications);
 
   if (
-    lower.endsWith(".json") ||
-    lower.endsWith(".yaml") ||
-    lower.endsWith(".yml")
+    filename.endsWith(".json") ||
+    filename.endsWith(".yaml") ||
+    filename.endsWith(".yml")
   ) {
     if (!classifications.has("manifest") && !classifications.has("config"))
       classifications.add("config");
   }
 
-  if (isPathUnderAny(path, SOURCE_DIRECTORY_NAMES)) {
+  if (isPathUnderAny(parts, SOURCE_DIRECTORY_NAMES)) {
     if (!classifications.has("vendor") && !classifications.has("generated"))
       classifications.add("source");
   }
 
-  if (classifications.size === 0) {
-    if (lower === "license" || lower === "copying")
-      classifications.add("documentation");
-    else classifications.add("unknown");
-  }
+  if (classifications.size === 0) classifications.add("unknown");
 
   return [...classifications].sort();
 };
 
 const addDirectoryClassifications = (
-  path: string,
+  parts: readonly string[],
   classifications: Set<ReferenceSourceClassification>,
 ): void => {
-  if (isPathUnderAny(path, TEST_DIRECTORY_NAMES)) classifications.add("test");
-  if (isPathUnderAny(path, DOCUMENTATION_DIRECTORY_NAMES))
+  if (isPathUnderAny(parts, TEST_DIRECTORY_NAMES)) classifications.add("test");
+  if (isPathUnderAny(parts, DOCUMENTATION_DIRECTORY_NAMES))
     classifications.add("documentation");
-  if (isPathUnderAny(path, VENDOR_DIRECTORY_NAMES))
+  if (isPathUnderAny(parts, VENDOR_DIRECTORY_NAMES))
     classifications.add("vendor");
-  if (isPathUnderAny(path, GENERATED_DIRECTORY_NAMES))
+  if (
+    isPathUnderAny(parts, GENERATED_DIRECTORY_NAMES) ||
+    GENERATED_DIRECTORY_PATHS.some((directory) =>
+      containsDirectoryPath(parts, directory),
+    )
+  )
     classifications.add("generated");
 };
 
@@ -395,15 +366,14 @@ const addFilenameClassifications = (
   filename: string,
   classifications: Set<ReferenceSourceClassification>,
 ): void => {
-  const extension = basenameParts(filename).ext.toLowerCase();
-  if (filenameIsTest(filename)) classifications.add("test");
+  const { base, ext: extension } = basenameParts(filename);
+  if (filenameIsTest(filename, base)) classifications.add("test");
   if (filenameIsGenerated(filename)) classifications.add("generated");
-  if (basenameMatch(filename, MANIFEST_FILENAMES))
-    classifications.add("manifest");
-  if (basenameMatch(filename, CONFIG_FILENAMES)) classifications.add("config");
+  if (MANIFEST_FILENAMES.has(filename)) classifications.add("manifest");
+  if (CONFIG_FILENAMES.has(filename)) classifications.add("config");
   if (DOCUMENTATION_EXTENSIONS.has(extension))
     classifications.add("documentation");
-  if (DOCUMENTATION_FILENAMES.has(filename.toLowerCase()))
+  if (DOCUMENTATION_FILENAMES.has(filename))
     classifications.add("documentation");
-  if (CODE_EXTENSIONS.has(extension)) classifications.add("source");
+  if (CODE_LANGUAGE_BY_EXTENSION.has(extension)) classifications.add("source");
 };

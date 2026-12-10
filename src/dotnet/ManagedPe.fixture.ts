@@ -1,3 +1,13 @@
+import {
+  StringHeap,
+  guidHeap,
+  managedUserStringHeap,
+  metadataStreamHeader,
+} from "../../scripts/fixtures/managed/pe.mjs";
+import {
+  uint16LE as u16,
+  uint32LE as u32,
+} from "../native/BinaryInteger.fixture.js";
 import { createHash } from "node:crypto";
 
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -8,6 +18,7 @@ interface ManagedPeFixtureOptions {
   readonly cliFlags?: number;
   readonly corruptMetadataSignature?: boolean;
   readonly customAttributeTypeRaw?: number;
+  readonly customAttributeValue?: Buffer;
   readonly extendsRaw?: number;
   readonly exportedTypes?: readonly {
     readonly namespace: string;
@@ -17,24 +28,46 @@ interface ManagedPeFixtureOptions {
   }[];
   readonly fieldName?: string;
   readonly fieldSignature?: Buffer;
+  /** Field rows; the last TypeDef owns them all, as with MethodDef rows. */
+  readonly fieldRowCount?: number;
+  /**
+   * Field rows owned by the first TypeDef; the last TypeDef owns the rest.
+   * Lets a test select a type with a few members while the bulk of the
+   * member inventory stays on another type.
+   */
+  readonly firstTypeFieldRowCount?: number;
+  /**
+   * Give every Field, MethodDef and MemberRef row its own name, like a real
+   * assembly, instead of sharing one name across all rows.
+   */
+  readonly distinctMemberNames?: boolean;
   readonly ilBody?: Buffer;
   readonly malformedAssemblyReferenceRows?: readonly number[];
   readonly malformedCustomAttributeRows?: readonly number[];
   readonly metadataExtraData?: number;
   readonly metadataValidMaskExtra?: bigint;
   readonly methodRowCount?: number;
+  /** MethodDef rows owned by the first TypeDef; the last TypeDef owns the rest. */
+  readonly firstTypeMethodRowCount?: number;
   readonly methodName?: string;
   readonly methodFlags?: number;
   readonly methodSignature?: Buffer;
   readonly moduleRowCount?: number;
   readonly assemblyRowCount?: number;
+  readonly assemblyName?: string;
+  readonly assemblyFlags?: number;
   readonly memberRefParentRaw?: number;
+  readonly memberRefRowCount?: number;
   readonly memberRefName?: string;
+  /** One name per MemberRef row; overrides memberRefName and the row count. */
+  readonly memberRefNames?: readonly string[];
   readonly memberRefSignature?: Buffer;
   /** Raw MethodDefOrRef coded values, one MethodSpec row each. */
   readonly methodSpecMethods?: readonly number[];
   /** Instantiation blob shared by every MethodSpec row. */
   readonly methodSpecInstantiation?: Buffer;
+  /** StandAloneSig LocalVarSig blobs, one row each. */
+  readonly standaloneSignatures?: readonly Buffer[];
   /** TypeSpec signature blobs, one TypeSpec row each. */
   readonly typeSpecSignatures?: readonly Buffer[];
   /** Raw ResolutionScope coded value of the TypeRef row; null by default. */
@@ -50,9 +83,27 @@ interface ManagedPeFixtureOptions {
   readonly references?: readonly string[];
   readonly resourceImplementationRaw?: number;
   readonly resourceData?: Buffer;
+  /** Embedded resources after `Fixture.resources`, in directory order. */
+  readonly extraResources?: readonly {
+    readonly name: string;
+    readonly data: Buffer;
+  }[];
   readonly targetFramework?: string | null;
   readonly typeName?: string;
   readonly typeNamespace?: string;
+  /** NestedClass rows as [nested, enclosing] TypeDef rows. */
+  readonly nestedTypes?: readonly (readonly [number, number])[];
+  /** TypeRef rows after the TargetFrameworkAttribute row, from row 2. */
+  readonly typeReferences?: readonly {
+    readonly namespace: string;
+    readonly name: string;
+    /** TypeRef row of the enclosing type, for a nested type. */
+    readonly enclosingRow?: number;
+  }[];
+  /** Raw #US stream bytes; omitted means the metadata has no #US stream. */
+  readonly userStringHeap?: Buffer;
+  readonly tableStreamName?: "#~" | "#-";
+  readonly competingTableStream?: "distinct" | "alias" | "outside-root";
   readonly virtualSectionSize?: number;
 }
 
@@ -60,29 +111,17 @@ const textEncoder = new TextEncoder();
 
 const align4 = (value: number): number => (value + 3) & ~3;
 
-const cString = (value: string): Buffer => Buffer.from(`${value}\0`, "utf8");
-
-class StringHeap {
-  readonly #chunks: Buffer[] = [Buffer.from([0])];
-  #size = 1;
-
-  get size(): number {
-    return this.#size;
-  }
-
-  add(value: string): number {
-    if (value.length === 0) return 0;
-    const index = this.#size;
-    const chunk = cString(value);
-    this.#chunks.push(chunk);
-    this.#size += chunk.length;
-    return index;
-  }
-
-  toBuffer(): Buffer {
-    return Buffer.concat(this.#chunks);
-  }
-}
+const compressedUnsigned = (value: number): Buffer =>
+  value <= 0x7f
+    ? Buffer.from([value])
+    : value <= 0x3fff
+      ? Buffer.from([0x80 | (value >> 8), value & 0xff])
+      : Buffer.from([
+          0xc0 | (value >> 24),
+          (value >> 16) & 0xff,
+          (value >> 8) & 0xff,
+          value & 0xff,
+        ]);
 
 class BlobHeap {
   readonly #chunks: Buffer[] = [Buffer.from([0])];
@@ -95,17 +134,7 @@ class BlobHeap {
   add(value: Buffer): number {
     if (value.length === 0) return 0;
     const index = this.#size;
-    const prefix =
-      value.length <= 0x7f
-        ? Buffer.from([value.length])
-        : value.length <= 0x3fff
-          ? Buffer.from([0x80 | (value.length >> 8), value.length & 0xff])
-          : Buffer.from([
-              0xc0 | (value.length >> 24),
-              (value.length >> 16) & 0xff,
-              (value.length >> 8) & 0xff,
-              value.length & 0xff,
-            ]);
+    const prefix = compressedUnsigned(value.length);
     this.#chunks.push(prefix, value);
     this.#size += value.length + prefix.length;
     return index;
@@ -115,11 +144,6 @@ class BlobHeap {
     return Buffer.concat(this.#chunks);
   }
 }
-
-const DEFAULT_MVID = Buffer.from([
-  0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xaa, 0xbb, 0xcc,
-  0xdd, 0xee, 0xff,
-]);
 
 /** Describe fixture bytes as the managed PE target consumed by static inspectors. */
 export const managedPeFixtureTarget = (
@@ -135,24 +159,6 @@ export const managedPeFixtureTarget = (
   executableRole: "application",
   managed: true,
 });
-
-const guidHeap = (mvid: Buffer = DEFAULT_MVID): Buffer => {
-  if (mvid.length !== 16)
-    throw new RangeError("Managed PE fixture MVID must be 16 bytes");
-  return Buffer.from(mvid);
-};
-
-const u16 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(2);
-  bytes.writeUInt16LE(value, 0);
-  return bytes;
-};
-
-const u32 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeUInt32LE(value, 0);
-  return bytes;
-};
 
 type MetadataIndexSize = 2 | 4;
 
@@ -312,14 +318,12 @@ const assemblyRow = (
   name: number,
   stringSize: MetadataIndexSize,
   blobSize: MetadataIndexSize,
+  flags = 0,
 ): Buffer =>
   Buffer.concat([
     u32(0x0000_8004),
-    u16(1),
-    u16(2),
-    u16(3),
-    u16(4),
-    u32(0),
+    ...[1, 2, 3, 4].map(u16),
+    u32(flags),
     metadataIndex(0, blobSize),
     metadataIndex(name, stringSize),
     metadataIndex(0, stringSize),
@@ -333,10 +337,7 @@ const assemblyRefRow = (
   blobSize: MetadataIndexSize,
 ): Buffer =>
   Buffer.concat([
-    u16(8),
-    u16(0),
-    u16(0),
-    u16(0),
+    ...[8, 0, 0, 0].map(u16),
     u32(0),
     metadataIndex(keyOrToken, blobSize),
     metadataIndex(
@@ -381,14 +382,28 @@ const customAttributeRow = ({
     metadataIndex(value, blobSize),
   ]);
 
+const fixtureResourceData = (options: ManagedPeFixtureOptions): Buffer =>
+  options.resourceData ?? Buffer.from("resource-data");
+
+/** Directory offsets of the extra resources, after `Fixture.resources`. */
+const fixtureResourceOffsets = (options: ManagedPeFixtureOptions): number[] => {
+  let offset = 4 + fixtureResourceData(options).length;
+  return (options.extraResources ?? []).map(({ data }) => {
+    const at = offset;
+    offset += 4 + data.length;
+    return at;
+  });
+};
+
 const manifestResourceRow = (
   name: number,
   stringSize: MetadataIndexSize,
   implementationSize: MetadataIndexSize,
   implementationRaw: number,
+  offset = 0,
 ): Buffer =>
   Buffer.concat([
-    u32(0),
+    u32(offset),
     u32(2),
     metadataIndex(name, stringSize),
     metadataIndex(implementationRaw, implementationSize),
@@ -411,29 +426,55 @@ const exportedTypeRow = (
 
 const fixedStringAttributeBlob = (value: string): Buffer => {
   const bytes = Buffer.from(textEncoder.encode(value));
-  if (bytes.length > 0x7f)
-    throw new RangeError("Managed PE fixture target framework is too long");
-  return Buffer.concat([Buffer.from([1, 0, bytes.length]), bytes, u16(0)]);
+  return Buffer.concat([
+    Buffer.from([1, 0]),
+    compressedUnsigned(bytes.length),
+    bytes,
+    u16(0),
+  ]);
 };
 
-const metadataStreamHeader = (
-  relativeOffset: number,
-  size: number,
-  name: string,
-): Buffer => {
-  const named = cString(name);
-  const paddedName = Buffer.alloc(align4(named.length));
-  named.copy(paddedName);
-  return Buffer.concat([u32(relativeOffset), u32(size), paddedName]);
+/** A #US heap whose items carry the ECMA-335 terminal flag, and their tokens. */
+export const fixtureUserStringHeap = (
+  values: readonly string[],
+): { readonly heap: Buffer; readonly tokens: readonly string[] } => {
+  const { heap, offsets } = managedUserStringHeap(values, 0x3fff);
+  return {
+    heap,
+    tokens: offsets.map(
+      (offset) => `0x70${offset.toString(16).padStart(6, "0")}`,
+    ),
+  };
 };
 
 const metadataRoot = (
-  tables: Buffer,
-  strings: Buffer,
-  guid: Buffer,
-  blob: Buffer,
+  {
+    tables,
+    strings,
+    guid,
+    blob,
+    userStrings,
+  }: {
+    readonly tables: Buffer;
+    readonly strings: Buffer;
+    readonly guid: Buffer;
+    readonly blob: Buffer;
+    readonly userStrings?: Buffer | undefined;
+  },
   tableStreamName: "#~" | "#-" = "#~",
+  competingTableStream?: ManagedPeFixtureOptions["competingTableStream"],
 ): Buffer => {
+  const alternateName = tableStreamName === "#~" ? "#-" : "#~";
+  const streams: readonly (readonly [string, Buffer])[] = [
+    [tableStreamName, tables],
+    ...(competingTableStream === undefined
+      ? []
+      : [[alternateName, Buffer.alloc(24)] as const]),
+    ["#Strings", strings],
+    ...(userStrings === undefined ? [] : [["#US", userStrings] as const]),
+    ["#GUID", guid],
+    ["#Blob", blob],
+  ];
   const version = Buffer.from("v4.0.30319\0\0", "utf8");
   const header = Buffer.concat([
     u32(0x424a_5342),
@@ -443,34 +484,31 @@ const metadataRoot = (
     u32(version.length),
     version,
     u16(0),
-    u16(4),
+    u16(streams.length),
   ]);
-  const streamHeaderSize =
-    metadataStreamHeader(0, 0, tableStreamName).length +
-    metadataStreamHeader(0, 0, "#Strings").length +
-    metadataStreamHeader(0, 0, "#GUID").length +
-    metadataStreamHeader(0, 0, "#Blob").length;
+  const streamHeaderSize = streams.reduce(
+    (total, [name]) => total + metadataStreamHeader(0, 0, name).length,
+    0,
+  );
   let offset = align4(header.length + streamHeaderSize);
-  const tablesOffset = offset;
-  offset = align4(offset + tables.length);
-  const stringsOffset = offset;
-  offset = align4(offset + strings.length);
-  const guidOffset = offset;
-  offset = align4(offset + guid.length);
-  const blobOffset = offset;
-  const headers = Buffer.concat([
-    metadataStreamHeader(tablesOffset, tables.length, tableStreamName),
-    metadataStreamHeader(stringsOffset, strings.length, "#Strings"),
-    metadataStreamHeader(guidOffset, guid.length, "#GUID"),
-    metadataStreamHeader(blobOffset, blob.length, "#Blob"),
-  ]);
-  const root = Buffer.alloc(align4(blobOffset + blob.length));
+  const placed = streams.map(([name, data]) => {
+    const at = offset;
+    offset = align4(offset + data.length);
+    return { name, data, at };
+  });
+  const headers = Buffer.concat(
+    placed.map(({ name, data, at }, index) => {
+      if (index === 1 && competingTableStream === "alias")
+        return metadataStreamHeader(placed[0]!.at, tables.length, name);
+      if (index === 1 && competingTableStream === "outside-root")
+        return metadataStreamHeader(offset, data.length, name);
+      return metadataStreamHeader(at, data.length, name);
+    }),
+  );
+  const root = Buffer.alloc(offset);
   header.copy(root, 0);
   headers.copy(root, header.length);
-  tables.copy(root, tablesOffset);
-  strings.copy(root, stringsOffset);
-  guid.copy(root, guidOffset);
-  blob.copy(root, blobOffset);
+  for (const { data, at } of placed) data.copy(root, at);
   return root;
 };
 
@@ -493,18 +531,17 @@ const tablesStream = (
     if (tableRows === undefined) continue;
     counts.push(u32(tableRows.length));
   }
-  const data: Buffer[] = [];
-  for (let index = 0; index <= 44; index += 1) {
-    const tableRows = rows.get(index);
-    if (tableRows === undefined) continue;
-    data.push(...tableRows);
-  }
-  return Buffer.concat([
+  const stream = [
     header,
     ...counts,
     ...(extraData === undefined ? [] : [u32(extraData)]),
-    ...data,
-  ]);
+  ];
+  for (let index = 0; index <= 44; index += 1) {
+    const tableRows = rows.get(index);
+    if (tableRows === undefined) continue;
+    for (const row of tableRows) stream.push(row);
+  }
+  return Buffer.concat(stream);
 };
 
 interface FixtureMetadataRowContext {
@@ -521,13 +558,22 @@ interface FixtureMetadataRowContext {
     readonly additionalTypeNames: readonly number[];
     readonly typeNamespace: number;
     readonly fieldName: number;
+    readonly fieldNames: readonly number[];
     readonly methodName: number;
+    readonly methodNames: readonly number[];
+    readonly memberRefNames: readonly number[];
     readonly pinvokeModuleName: number | null;
     readonly pinvokeImportName: number | null;
     readonly resourceName: number;
+    readonly extraResourceNames: readonly number[];
     readonly exportedTypes: readonly {
       readonly name: number;
       readonly namespace: number;
+    }[];
+    readonly typeReferences: readonly {
+      readonly name: number;
+      readonly namespace: number;
+      readonly enclosingRow?: number;
     }[];
     readonly tokenBlob: number;
     readonly fieldSignature: number;
@@ -536,6 +582,7 @@ interface FixtureMetadataRowContext {
     readonly attributeBlob: number;
     readonly typeSpecSignatures: readonly number[];
     readonly methodSpecInstantiation: number;
+    readonly standaloneSignatures: readonly number[];
   };
   readonly heapSizes: {
     readonly strings: MetadataIndexSize;
@@ -562,6 +609,13 @@ const repeatedRows = (
   count: number,
   createRow: () => Buffer,
 ): readonly Buffer[] => Array.from({ length: count }, createRow);
+
+/** One name per row when distinct names were generated, else the shared name. */
+const cycleName = (names: readonly number[], index: number): number => {
+  const name = names[index % names.length];
+  if (name === undefined) throw new Error("Fixture name list is empty");
+  return name;
+};
 
 const customAttributeRows = (
   {
@@ -607,12 +661,68 @@ const exportedTypeTable = (
         ],
       ];
 
+const typeRefTable = (
+  options: ManagedPeFixtureOptions,
+  indexes: FixtureMetadataRowContext["indexes"],
+  heapSizes: FixtureMetadataRowContext["heapSizes"],
+  widths: FixtureIndexWidths,
+): readonly [number, readonly Buffer[]] => [
+  1,
+  [
+    typeRefRow(
+      indexes.attributeName,
+      indexes.attributeNamespace,
+      heapSizes.strings,
+      metadataIndex(options.typeRefScopeRaw ?? 0, widths.resolutionScope),
+    ),
+    ...indexes.typeReferences.map(({ name, namespace, enclosingRow }) =>
+      typeRefRow(
+        name,
+        namespace,
+        heapSizes.strings,
+        metadataIndex(
+          enclosingRow === undefined ? 0 : (enclosingRow << 2) | 3,
+          widths.resolutionScope,
+        ),
+      ),
+    ),
+  ],
+];
+
+const nestedClassTable = (
+  options: ManagedPeFixtureOptions,
+  widths: FixtureIndexWidths,
+): readonly (readonly [number, readonly Buffer[]])[] =>
+  (options.nestedTypes?.length ?? 0) === 0
+    ? []
+    : [
+        [
+          41,
+          (options.nestedTypes ?? []).map(([nested, enclosing]) =>
+            Buffer.concat([
+              metadataIndex(nested, widths.table(2)),
+              metadataIndex(enclosing, widths.table(2)),
+            ]),
+          ),
+        ],
+      ];
+
 const specTables = (
   options: ManagedPeFixtureOptions,
   indexes: FixtureMetadataRowContext["indexes"],
   heapSizes: FixtureMetadataRowContext["heapSizes"],
   widths: FixtureIndexWidths,
 ): readonly (readonly [number, readonly Buffer[]])[] => [
+  ...(indexes.standaloneSignatures.length === 0
+    ? []
+    : ([
+        [
+          17,
+          indexes.standaloneSignatures.map((signature) =>
+            metadataIndex(signature, heapSizes.blobs),
+          ),
+        ],
+      ] as const)),
   ...(indexes.typeSpecSignatures.length === 0
     ? []
     : ([
@@ -645,12 +755,12 @@ const fixtureIndexWidths = ({
 }: FixtureMetadataRowContext): FixtureIndexWidths => {
   const rowCounts = new Map<number, number>([
     [0, options.moduleRowCount ?? 1],
-    [1, 1],
+    [1, indexes.typeReferences.length + 1],
     [2, indexes.additionalTypeNames.length + 1],
-    [4, 1],
+    [4, options.fieldRowCount ?? 1],
     [6, options.methodRowCount ?? 1],
     [8, 0],
-    [10, 1],
+    [10, options.memberRefNames?.length ?? options.memberRefRowCount ?? 1],
     [
       12,
       options.targetFramework === null
@@ -660,10 +770,12 @@ const fixtureIndexWidths = ({
     ...(indexes.pinvokeModuleName === null ? [] : ([[26, 1]] as const)),
     ...(indexes.pinvokeImportName === null ? [] : ([[28, 1]] as const)),
     [27, indexes.typeSpecSignatures.length],
+    [17, indexes.standaloneSignatures.length],
     [32, options.assemblyRowCount ?? 1],
     [35, referenceStringIndexes.length],
     [39, indexes.exportedTypes.length],
     [40, 1],
+    [41, options.nestedTypes?.length ?? 0],
     [43, options.methodSpecMethods?.length ?? 0],
   ]);
   const count = (table: number): number => rowCounts.get(table) ?? 0;
@@ -690,6 +802,32 @@ const fixtureIndexWidths = ({
   };
 };
 
+const typeDefTable = (
+  options: ManagedPeFixtureOptions,
+  indexes: FixtureMetadataRowContext["indexes"],
+  heapSizes: FixtureMetadataRowContext["heapSizes"],
+  widths: FixtureIndexWidths,
+  nestedRows: ReadonlySet<number>,
+): readonly [number, readonly Buffer[]] => [
+  2,
+  [...indexes.additionalTypeNames, indexes.typeName].map((name, index) =>
+    typeDefRow({
+      name,
+      flags: nestedRows.has(index + 1) ? 0x0010_0002 : 0x0010_0001,
+      namespace: indexes.typeNamespace,
+      fieldList: index === 0 ? 1 : 1 + (options.firstTypeFieldRowCount ?? 0),
+      methodList: index === 0 ? 1 : 1 + (options.firstTypeMethodRowCount ?? 0),
+      stringSize: heapSizes.strings,
+      typeDefOrRefSize: widths.typeDefOrRef,
+      fieldListSize: widths.table(4),
+      methodListSize: widths.table(6),
+      ...(options.extendsRaw === undefined
+        ? {}
+        : { extendsRaw: options.extendsRaw }),
+    }),
+  ),
+];
+
 const fixtureMetadataRows = ({
   options,
   methodRva,
@@ -704,6 +842,9 @@ const fixtureMetadataRows = ({
     indexes,
     heapSizes,
   });
+  const nestedRows = new Set(
+    (options.nestedTypes ?? []).map(([nested]) => nested),
+  );
   const rows = new Map<number, readonly Buffer[]>([
     [
       0,
@@ -711,51 +852,24 @@ const fixtureMetadataRows = ({
         moduleRow(indexes.moduleName, heapSizes.strings, heapSizes.guids),
       ),
     ],
-    [
-      1,
-      [
-        typeRefRow(
-          indexes.attributeName,
-          indexes.attributeNamespace,
-          heapSizes.strings,
-          metadataIndex(options.typeRefScopeRaw ?? 0, widths.resolutionScope),
-        ),
-      ],
-    ],
-    [
-      2,
-      [...indexes.additionalTypeNames, indexes.typeName].map((name) =>
-        typeDefRow({
-          name,
-          namespace: indexes.typeNamespace,
-          fieldList: 1,
-          methodList: 1,
-          stringSize: heapSizes.strings,
-          typeDefOrRefSize: widths.typeDefOrRef,
-          fieldListSize: widths.table(4),
-          methodListSize: widths.table(6),
-          ...(options.extendsRaw === undefined
-            ? {}
-            : { extendsRaw: options.extendsRaw }),
-        }),
-      ),
-    ],
+    typeRefTable(options, indexes, heapSizes, widths),
+    typeDefTable(options, indexes, heapSizes, widths, nestedRows),
     [
       4,
-      [
+      Array.from({ length: options.fieldRowCount ?? 1 }, (_, index) =>
         fieldRow(
-          indexes.fieldName,
+          cycleName(indexes.fieldNames, index),
           indexes.fieldSignature,
           heapSizes.strings,
           heapSizes.blobs,
         ),
-      ],
+      ),
     ],
     [
       6,
-      repeatedRows(options.methodRowCount ?? 1, () =>
+      Array.from({ length: options.methodRowCount ?? 1 }, (_, index) =>
         methodDefRow({
-          name: indexes.methodName,
+          name: cycleName(indexes.methodNames, index),
           signature: indexes.methodSignature,
           stringSize: heapSizes.strings,
           blobSize: heapSizes.blobs,
@@ -769,18 +883,23 @@ const fixtureMetadataRows = ({
     ],
     [
       10,
-      [
-        memberRefRow({
-          name: indexes.constructorName,
-          signature: indexes.constructorSignature,
-          stringSize: heapSizes.strings,
-          blobSize: heapSizes.blobs,
-          parentSize: widths.memberRefParent,
-          ...(options.memberRefParentRaw === undefined
-            ? {}
-            : { parentRaw: options.memberRefParentRaw }),
-        }),
-      ],
+      Array.from(
+        {
+          length:
+            options.memberRefNames?.length ?? options.memberRefRowCount ?? 1,
+        },
+        (_, index) =>
+          memberRefRow({
+            name: cycleName(indexes.memberRefNames, index),
+            signature: indexes.constructorSignature,
+            stringSize: heapSizes.strings,
+            blobSize: heapSizes.blobs,
+            parentSize: widths.memberRefParent,
+            ...(options.memberRefParentRaw === undefined
+              ? {}
+              : { parentRaw: options.memberRefParentRaw }),
+          }),
+      ),
     ],
     [12, customAttributeRows({ options, indexes, heapSizes }, widths)],
     ...(indexes.pinvokeModuleName === null
@@ -809,7 +928,12 @@ const fixtureMetadataRows = ({
     [
       32,
       repeatedRows(options.assemblyRowCount ?? 1, () =>
-        assemblyRow(indexes.assemblyName, heapSizes.strings, heapSizes.blobs),
+        assemblyRow(
+          indexes.assemblyName,
+          heapSizes.strings,
+          heapSizes.blobs,
+          options.assemblyFlags,
+        ),
       ),
     ],
     [
@@ -826,6 +950,7 @@ const fixtureMetadataRows = ({
     ],
     ...exportedTypeTable(options, indexes, heapSizes, widths),
     ...specTables(options, indexes, heapSizes, widths),
+    ...nestedClassTable(options, widths),
     [
       40,
       [
@@ -834,6 +959,15 @@ const fixtureMetadataRows = ({
           heapSizes.strings,
           widths.implementation,
           options.resourceImplementationRaw ?? 0,
+        ),
+        ...fixtureResourceOffsets(options).map((offset, index) =>
+          manifestResourceRow(
+            indexes.extraResourceNames[index]!,
+            heapSizes.strings,
+            widths.implementation,
+            0,
+            offset,
+          ),
         ),
       ],
     ],
@@ -871,7 +1005,7 @@ const buildManagedFixtureMetadata = (
   const strings = new StringHeap();
   const blobs = new BlobHeap();
   const moduleName = strings.add("Fixture.dll");
-  const assemblyName = strings.add("Fixture.Managed");
+  const assemblyName = strings.add(options.assemblyName ?? "Fixture.Managed");
   const attributeName = strings.add("TargetFrameworkAttribute");
   const attributeNamespace = strings.add("System.Runtime.Versioning");
   const constructorName = strings.add(options.memberRefName ?? ".ctor");
@@ -883,6 +1017,29 @@ const buildManagedFixtureMetadata = (
   const typeNamespace = strings.add(options.typeNamespace ?? "Fixture");
   const fieldName = strings.add(options.fieldName ?? "counter");
   const methodName = strings.add(options.methodName ?? "Main");
+  const distinctNames = <T>(
+    count: number,
+    single: T,
+    distinct: (index: number) => T,
+  ): readonly T[] =>
+    options.distinctMemberNames === true
+      ? Array.from({ length: count }, (_, index) => distinct(index))
+      : [single];
+  const fieldNames = distinctNames(
+    options.fieldRowCount ?? 1,
+    fieldName,
+    (index) => strings.add(`Field${String(index)}`),
+  );
+  const methodNames = distinctNames(
+    options.methodRowCount ?? 1,
+    methodName,
+    (index) => strings.add(`Method${String(index)}`),
+  );
+  const memberRefNames =
+    options.memberRefNames?.map((name) => strings.add(name)) ??
+    distinctNames(options.memberRefRowCount ?? 1, constructorName, (index) =>
+      strings.add(`Member${String(index)}`),
+    );
   const pinvokeModuleName =
     options.pinvoke === undefined
       ? null
@@ -892,10 +1049,20 @@ const buildManagedFixtureMetadata = (
       ? null
       : strings.add(options.pinvoke.importName ?? "MessageBoxW");
   const resourceName = strings.add("Fixture.resources");
+  const extraResourceNames = (options.extraResources ?? []).map(({ name }) =>
+    strings.add(name),
+  );
   const exportedTypes = (options.exportedTypes ?? []).map(
     ({ namespace, name }) => ({
       name: strings.add(name),
       namespace: strings.add(namespace),
+    }),
+  );
+  const typeReferences = (options.typeReferences ?? []).map(
+    ({ namespace, name, enclosingRow }) => ({
+      name: strings.add(name),
+      namespace: strings.add(namespace),
+      ...(enclosingRow === undefined ? {} : { enclosingRow }),
     }),
   );
   const referenceNames = options.references ?? ["System.Runtime"];
@@ -909,13 +1076,17 @@ const buildManagedFixtureMetadata = (
   const methodSignature = blobs.add(
     options.methodSignature ?? Buffer.from([0x00, 0x00, 0x01]),
   );
+  const standaloneSignatures = (options.standaloneSignatures ?? []).map(
+    (signature) => blobs.add(signature),
+  );
   const referenceBlobs = referenceBlobIndexes(blobs, options);
   const attributeBlob = blobs.add(
-    fixedStringAttributeBlob(
-      options.targetFramework === null
-        ? ".NETCoreApp,Version=v8.0"
-        : (options.targetFramework ?? ".NETCoreApp,Version=v8.0"),
-    ),
+    options.customAttributeValue ??
+      fixedStringAttributeBlob(
+        options.targetFramework === null
+          ? ".NETCoreApp,Version=v8.0"
+          : (options.targetFramework ?? ".NETCoreApp,Version=v8.0"),
+      ),
   );
   const stringSize = indexSize(strings.size);
   const blobSize = indexSize(blobs.size);
@@ -934,14 +1105,20 @@ const buildManagedFixtureMetadata = (
       additionalTypeNames,
       typeNamespace,
       fieldName,
+      fieldNames,
       methodName,
+      methodNames,
+      memberRefNames,
       pinvokeModuleName,
       pinvokeImportName,
       resourceName,
+      extraResourceNames,
       exportedTypes,
+      typeReferences,
       tokenBlob,
       fieldSignature,
       methodSignature,
+      standaloneSignatures,
       attributeBlob,
       ...referenceBlobs,
     },
@@ -952,15 +1129,20 @@ const buildManagedFixtureMetadata = (
     (guidSize === 4 ? 0x02 : 0) |
     (blobSize === 4 ? 0x04 : 0);
   const metadata = metadataRoot(
-    tablesStream(
-      rows,
-      options.metadataValidMaskExtra ?? 0n,
-      heapFlags,
-      options.metadataExtraData,
-    ),
-    strings.toBuffer(),
-    guidHeap(options.mvid),
-    blobs.toBuffer(),
+    {
+      tables: tablesStream(
+        rows,
+        options.metadataValidMaskExtra ?? 0n,
+        heapFlags,
+        options.metadataExtraData,
+      ),
+      strings: strings.toBuffer(),
+      guid: guidHeap(options.mvid),
+      blob: blobs.toBuffer(),
+      userStrings: options.userStringHeap,
+    },
+    options.tableStreamName,
+    options.competingTableStream,
   );
   if (options.corruptMetadataSignature === true) metadata.writeUInt32LE(0, 0);
   return metadata;
@@ -970,10 +1152,14 @@ const buildManagedFixtureImage = (
   options: ManagedPeFixtureOptions,
   buildMetadata: (methodRva: number) => Buffer,
 ): Buffer => {
-  const resourceData = options.resourceData ?? Buffer.from("resource-data");
+  const resourceData = fixtureResourceData(options);
   const resourceDirectory = Buffer.concat([
     u32(resourceData.length),
     resourceData,
+    ...(options.extraResources ?? []).flatMap(({ data }) => [
+      u32(data.length),
+      data,
+    ]),
   ]);
   const initialMetadata = buildMetadata(0);
   const resourceOffset = Math.max(
@@ -1189,10 +1375,12 @@ export const buildManagedMemberPointerFixture = (
     if (fieldPointers !== null) rows.set(3, fieldPointers.map(u16));
     if (methodPointers !== null) rows.set(5, methodPointers.map(u16));
     return metadataRoot(
-      tablesStream(rows, 0n, 0),
-      strings.toBuffer(),
-      guidHeap(),
-      blobs.toBuffer(),
+      {
+        tables: tablesStream(rows, 0n, 0),
+        strings: strings.toBuffer(),
+        guid: guidHeap(),
+        blob: blobs.toBuffer(),
+      },
       options.streamName ?? "#-",
     );
   });
@@ -1202,9 +1390,138 @@ export const buildManagedMemberPointerFixture = (
   return image;
 };
 
+/**
+ * Two top-level types A and B, each enclosing a nested type named Inner with
+ * one method M and one field F; the first Inner also encloses Leaf with a
+ * method M. Every method shares the fixture body. Swapping the enclosing
+ * types keeps every row but moves each Inner, with its Leaf, under the other
+ * top-level type. NestedClass rows pair a nested TypeDef row with its
+ * enclosing row and may be replaced to exercise malformed metadata.
+ */
+export const buildManagedNestedTypeFixture = ({
+  swapEnclosing = false,
+  nestedClassRows,
+  literalTopLevelName,
+  topLevelTypes = false,
+}: {
+  readonly swapEnclosing?: boolean;
+  readonly nestedClassRows?: readonly (readonly [number, number])[];
+  readonly literalTopLevelName?: string;
+  readonly topLevelTypes?: boolean;
+} = {}): Buffer => {
+  const image = buildManagedFixtureImage({}, (methodRva) => {
+    const strings = new StringHeap();
+    const blobs = new BlobHeap();
+    const moduleName = strings.add("Nested.dll");
+    const assemblyName = strings.add("Fixture.Nested");
+    const namespace = strings.add("Fixture");
+    const typeNames = [
+      "<Module>",
+      "A",
+      "B",
+      "Inner",
+      literalTopLevelName ?? (topLevelTypes ? "OtherInner" : "Inner"),
+      "Leaf",
+    ].map((name) => strings.add(name));
+    const methodName = strings.add("M");
+    const fieldName = strings.add("F");
+    const objectName = strings.add("Object");
+    const systemNamespace = strings.add("System");
+    const runtimeName = strings.add("System.Runtime");
+    const methodSignature = blobs.add(Buffer.from([0x20, 0, 0x08]));
+    const fieldSignature = blobs.add(Buffer.from([0x06, 0x08]));
+    // TypeDef rows 4 and 5 own one method and one field each; row 6 owns a method.
+    const memberList = [1, 1, 1, 1, 2, 3];
+    const rows = new Map<number, readonly Buffer[]>([
+      [0, [moduleRow(moduleName, 2, 2)]],
+      [
+        1,
+        [
+          Buffer.concat([
+            u16((1 << 2) | 2),
+            u16(objectName),
+            u16(systemNamespace),
+          ]),
+        ],
+      ],
+      [
+        2,
+        typeNames.map((name, index) =>
+          typeDefRow({
+            name,
+            namespace: index === 1 || index === 2 ? namespace : 0,
+            fieldList: Math.min(memberList[index] ?? 1, 3),
+            methodList: memberList[index] ?? 1,
+            stringSize: 2,
+            typeDefOrRefSize: 2,
+            fieldListSize: 2,
+            methodListSize: 2,
+            extendsRaw: index === 0 ? 0 : (1 << 2) | 1,
+            flags:
+              index <= 2 ||
+              topLevelTypes ||
+              (index === 4 && literalTopLevelName !== undefined)
+                ? 0x0010_0001
+                : 0x0010_0002,
+          }),
+        ),
+      ],
+      [4, [1, 2].map(() => fieldRow(fieldName, fieldSignature, 2, 2))],
+      [
+        6,
+        [1, 2, 3].map(() =>
+          methodDefRow({
+            name: methodName,
+            signature: methodSignature,
+            stringSize: 2,
+            blobSize: 2,
+            parameterSize: 2,
+            parameterList: 1,
+            rva: methodRva,
+            flags: 0x0086,
+          }),
+        ),
+      ],
+      [
+        41,
+        (
+          nestedClassRows ??
+          (topLevelTypes
+            ? []
+            : [
+                [4, swapEnclosing ? 3 : 2],
+                [5, swapEnclosing ? 2 : 3],
+                [6, 4],
+              ])
+        )
+          .filter(
+            ([nested]) => literalTopLevelName === undefined || nested !== 5,
+          )
+          .map(([nested, enclosing]) =>
+            Buffer.concat([u16(nested), u16(enclosing)]),
+          ),
+      ],
+      [32, [assemblyRow(assemblyName, 2, 2)]],
+      [35, [assemblyRefRow(runtimeName, 0, false, 2, 2)]],
+    ]);
+    return metadataRoot({
+      tables: tablesStream(rows, 0n, 0),
+      strings: strings.toBuffer(),
+      guid: guidHeap(),
+      blob: blobs.toBuffer(),
+    });
+  });
+  // The shared PE shell defaults to an executable; this fixture is a DLL.
+  image.writeUInt16LE(image.readUInt16LE(0x84 + 18) | 0x2000, 0x84 + 18);
+  image.writeUInt32LE(0, 0x0200 + 20);
+  return image;
+};
+
 /** Build a syntactically valid PE32 fixture with no CLI directory. */
-export const buildNativePeFixture = (): Buffer => {
-  const image = buildManagedPeFixture();
+export const buildNativePeFixture = (
+  options: Pick<ManagedPeFixtureOptions, "references"> = {},
+): Buffer => {
+  const image = buildManagedPeFixture(options);
   const cliDirectory = 0x84 + 20 + 96 + 14 * 8;
   image.writeUInt32LE(0, cliDirectory);
   image.writeUInt32LE(0, cliDirectory + 4);

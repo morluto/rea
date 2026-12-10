@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ProcessOwnershipInspectionCancelled } from "../../../src/process/ProcessInspectionCancellation.js";
 import { PendingOperations } from "../../../src/process/PendingOperations.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { ProviderStartupDeadline } from "../../../src/process/ProviderDeadline.js";
@@ -18,7 +19,7 @@ import {
   spawnOwnedProviderProcess,
   type ProviderProcessDiagnostic,
 } from "../../../src/process/ProviderProcess.js";
-import { WINDOWS_NATIVE_AUTHORITY_UNAVAILABLE_REASON } from "../../../src/process/WindowsAuthority.js";
+import * as nativeLoader from "../../../src/windows/WindowsNativeLoader.js";
 import {
   spawnProviderProcessFixture,
   stopProviderProcessFixture,
@@ -63,7 +64,6 @@ describe("provider process runtime and wait primitives", () => {
 
     const first = runtime.close();
     const second = runtime.close();
-    expect(second).toBe(first);
     await Promise.all([first, second]);
     await expect(access(runtime.path)).rejects.toMatchObject({
       code: "ENOENT",
@@ -71,12 +71,25 @@ describe("provider process runtime and wait primitives", () => {
   });
 
   it("fails closed for a Windows runtime root without native DACL authority", async () => {
-    await expect(
-      PrivateRuntimeRoot.create({ platform: "win32" }),
-    ).rejects.toMatchObject({
-      code: "private-runtime-root-authority-unavailable",
-      message: WINDOWS_NATIVE_AUTHORITY_UNAVAILABLE_REASON,
-    });
+    const authority = vi
+      .spyOn(nativeLoader, "systemWindowsNativeAuthority")
+      .mockReturnValue({
+        available: false,
+        failureStage: "self-test",
+        reason: "Native DACL self-test failed with Win32 error 145",
+        retryable: true,
+      });
+    try {
+      await expect(
+        PrivateRuntimeRoot.create({ platform: "win32" }),
+      ).rejects.toMatchObject({
+        code: "private-runtime-root-authority-unavailable",
+        message: "Native DACL self-test failed with Win32 error 145",
+        retryable: true,
+      });
+    } finally {
+      authority.mockRestore();
+    }
   });
 
   it("classifies external cancellation during startup", async () => {
@@ -188,7 +201,43 @@ describe("provider process runtime and wait primitives", () => {
 });
 
 describe("provider process output and cleanup primitives", () => {
-  it("retains complete stdout and stderr beyond the former fixed ceiling", async () => {
+  it("marks retained provider output that cannot be represented as UTF-8", async () => {
+    const child = spawnProviderProcessFixture("invalid-utf8");
+    const supervisor = new ProviderProcessSupervisor({
+      process: child,
+      ownsProcessLifetime: true,
+    });
+
+    await expect(supervisor.waitForOutputClose(2_000)).resolves.toBe(true);
+    expect(supervisor.snapshot()).toMatchObject({
+      stdout: { text: "a�b", invalidUtf8: true },
+      stderr: { text: "c�d", invalidUtf8: true },
+    });
+    await expect(supervisor.stop()).resolves.toMatchObject({
+      status: "already-exited",
+    });
+  });
+
+  it("marks a retained byte prefix that cuts a valid multibyte UTF-8 character", async () => {
+    const child = spawnProviderProcessFixture("valid-multibyte");
+    const supervisor = new ProviderProcessSupervisor(
+      { process: child, ownsProcessLifetime: true },
+      { maxDiagnosticBytes: 2 },
+    );
+
+    await expect(supervisor.waitForOutputClose(2_000)).resolves.toBe(true);
+    expect(supervisor.snapshot()).toMatchObject({
+      stdout: { text: "�", bytes: 2, observedBytes: 3, invalidUtf8: true },
+      diagnosticTruncated: true,
+    });
+    await expect(supervisor.stop()).resolves.toMatchObject({
+      status: "already-exited",
+    });
+  });
+
+  // Without a selected diagnostic budget every byte is retained; a selected
+  // budget drains and reports overflow (providerProcessOutput.test.ts).
+  it("retains complete stdout and stderr when no diagnostic budget is selected", async () => {
     const outputBytes = 70_000;
     const child = spawnProviderProcessFixture("burst", outputBytes);
     const diagnostics: ProviderProcessDiagnostic[] = [];
@@ -235,6 +284,7 @@ describe("provider process output and cleanup primitives", () => {
         ownsProcessLifetime: true,
       });
       await waitForProviderProcessReady(child);
+      const signal = vi.spyOn(child, "kill");
 
       const first = supervisor.stop({
         terminationGraceMs: 20,
@@ -244,11 +294,13 @@ describe("provider process output and cleanup primitives", () => {
         terminationGraceMs: 20,
         killGraceMs: 500,
       });
-      // Concurrent callers must share one escalation instead of signalling
-      // the same child twice.
-      expect(second).toBe(first);
-      await expect(first).resolves.toEqual({ status: "killed" });
+      // Both callers observe the completed escalation.
+      await expect(Promise.all([first, second])).resolves.toEqual([
+        { status: "killed" },
+        { status: "killed" },
+      ]);
       expect(child.signalCode).toBe("SIGKILL");
+      expect(signal.mock.calls).toEqual([["SIGTERM"], ["SIGKILL"]]);
     },
   );
 
@@ -459,7 +511,10 @@ describe("provider process memory limits", () => {
         platform: "linux",
         memoryLimitBytes: 704 * 1024 * 1024,
       }),
-    ).rejects.toThrow("require the Windows Job Object launcher");
+    ).rejects.toMatchObject({
+      _tag: "ProcessAdmissionError",
+      code: "memory_limit_unsupported",
+    });
   });
 });
 
@@ -469,14 +524,17 @@ describe("provider startup cancellation", () => {
     const cancellation = new Error("provider launch already cancelled");
     controller.abort(cancellation);
 
-    await expect(
-      spawnOwnedProviderProcess({
-        command: `${tmpdir()}/rea-provider-must-not-spawn-after-cancel`,
-        arguments: [],
-        runId: "provider-process-pre-aborted-run",
-        signal: controller.signal,
-      }),
-    ).rejects.toBe(cancellation);
+    const failure: unknown = await spawnOwnedProviderProcess({
+      command: `${tmpdir()}/rea-provider-must-not-spawn-after-cancel`,
+      arguments: [],
+      runId: "provider-process-pre-aborted-run",
+      signal: controller.signal,
+    }).catch((cause: unknown) => cause);
+    expect(failure).toBeInstanceOf(ProcessOwnershipInspectionCancelled);
+    if (!(failure instanceof ProcessOwnershipInspectionCancelled))
+      throw new Error("Expected tagged launch cancellation");
+    expect(failure.reason).toBe(cancellation);
+    expect(failure.cause).toBe(cancellation);
   });
 
   it.skipIf(process.platform !== "darwin")(
@@ -500,7 +558,14 @@ describe("provider startup cancellation", () => {
           signal: controller.signal,
         });
         controller.abort(cancellation);
-        await expect(starting).rejects.toBe(cancellation);
+        const failure: unknown = await starting.catch(
+          (cause: unknown) => cause,
+        );
+        expect(failure).toBeInstanceOf(ProcessOwnershipInspectionCancelled);
+        if (!(failure instanceof ProcessOwnershipInspectionCancelled))
+          throw new Error("Expected tagged preparation cancellation");
+        expect(failure.reason).toBe(cancellation);
+        expect(failure.cause).toBe(cancellation);
         expect(prepare).toHaveBeenCalledOnce();
       } finally {
         prepare.mockRestore();

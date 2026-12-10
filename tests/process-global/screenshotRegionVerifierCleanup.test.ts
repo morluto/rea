@@ -1,4 +1,5 @@
-import { stat } from "node:fs/promises";
+import { stat, rm } from "node:fs/promises";
+import { VerifierFixture } from "../../scripts/lib/verifier-fixture.mjs";
 
 import { beforeEach, expect, it, vi } from "vitest";
 
@@ -12,6 +13,12 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 vi.mock("../../scripts/lib/verifier-run.mjs", () => ({
   completeVerifierRun: vi.fn(),
 }));
+
+const fixtureFor = (path: string) =>
+  new VerifierFixture({
+    path,
+    close: () => rm(path, { recursive: true, force: true }),
+  });
 
 const run = {
   run_id: "screenshot-verifier-test",
@@ -43,7 +50,7 @@ it("releases the workspace only after every close and the lineage check", async 
     return completed;
   });
   expect(
-    await finishScreenshotVerifier(run, workspace, [
+    await finishScreenshotVerifier(run, fixtureFor(workspace), [
       () => {
         closed.push("client");
       },
@@ -74,7 +81,7 @@ it.each(["client", "transport", "browser"])(
       return undefined;
     });
     await expect(
-      finishScreenshotVerifier(run, workspace, tasks, [primary]),
+      finishScreenshotVerifier(run, fixtureFor(workspace), tasks, [primary]),
     ).rejects.toMatchObject({ errors: [primary, cleanup] });
     expect(closed).toEqual(["client", "transport", "browser"]);
     expect(completeVerifierRun).toHaveBeenCalledWith(run);
@@ -88,7 +95,7 @@ it("collects multiple close failures even without a verification failure", async
   await expect(
     finishScreenshotVerifier(
       run,
-      workspace,
+      fixtureFor(workspace),
       failures.map((failure) => async () => {
         throw failure;
       }),
@@ -124,9 +131,9 @@ it.each(["live", "unavailable", "error"])(
                 reason: "identity could not be verified",
               },
       });
-    await expect(finishScreenshotVerifier(run, workspace, [])).rejects.toThrow(
-      "cleanup failed",
-    );
+    await expect(
+      finishScreenshotVerifier(run, fixtureFor(workspace), []),
+    ).rejects.toThrow("cleanup failed");
     expect((await stat(workspace)).isDirectory()).toBe(true);
   },
 );
@@ -135,7 +142,29 @@ it("preserves a verification failure when cleanup succeeds", async () => {
   const workspace = await createTestTempDirectory("rea-screenshot-cleanup-");
   const primary = new Error("comparison failed");
   await expect(
-    finishScreenshotVerifier(run, workspace, [], [primary]),
+    finishScreenshotVerifier(run, fixtureFor(workspace), [], [primary]),
   ).rejects.toMatchObject({ errors: [primary] });
+  await expect(stat(workspace)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("retains a retryable fixture lease for a failed close", async () => {
+  const workspace = await createTestTempDirectory("rea-screenshot-cleanup-");
+  const fixture = fixtureFor(workspace);
+  let attempts = 0;
+  let failure: unknown;
+  try {
+    await finishScreenshotVerifier(run, fixture, [
+      () => {
+        if (++attempts === 1) throw new Error("first close failed");
+      },
+    ]);
+  } catch (cause) {
+    failure = cause;
+  }
+  expect(failure).toMatchObject({ cleanupLeases: [fixture] });
+  expect((await stat(workspace)).isDirectory()).toBe(true);
+  await fixture.release();
+  expect(attempts).toBe(2);
+  expect(completeVerifierRun).toHaveBeenCalledTimes(1);
   await expect(stat(workspace)).rejects.toMatchObject({ code: "ENOENT" });
 });

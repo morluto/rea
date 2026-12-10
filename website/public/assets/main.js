@@ -1,9 +1,61 @@
+// The header shows the saved count before the first paint; label it, and
+// ask GitHub again at most once an hour.
+async function initializeGitHubStars(t) {
+  const link = document.querySelector(".nav-github");
+  const count = link?.querySelector(".nav-github-count");
+  if (count === null || count === undefined) return;
+  const key = "rea-github-stars";
+  const show = (stars) => {
+    const formatted = new Intl.NumberFormat(
+      document.documentElement.lang,
+    ).format(stars);
+    const label = t("REA on GitHub ({count})", { count: formatted });
+    count.textContent = formatted;
+    count.hidden = false;
+    link.setAttribute("aria-label", label);
+    link.setAttribute("title", label);
+  };
+  const valid = (stars) => Number.isSafeInteger(stars) && stars >= 0;
+  let savedStars = null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (valid(saved?.stars)) savedStars = saved;
+  } catch {
+    // Without storage the count appears once GitHub answers.
+  }
+  if (savedStars !== null) show(savedStars.stars);
+  if (savedStars !== null && Date.now() - savedStars.time < 3_600_000) return;
+
+  try {
+    const response = await fetch("https://api.github.com/repos/morluto/rea", {
+      headers: { Accept: "application/vnd.github+json" },
+      credentials: "omit",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return;
+    const repository = await response.json();
+    const stars = repository.stargazers_count;
+    if (!valid(stars)) return;
+    show(stars);
+    try {
+      localStorage.setItem(key, JSON.stringify({ stars, time: Date.now() }));
+    } catch {
+      // Private browsing can refuse storage; the count still shows.
+    }
+  } catch {
+    // Keep the repository link usable when GitHub is unavailable.
+  }
+}
+
 async function initializeWebsite() {
   const { t } = await import("./i18n.js");
 
   function initializeCopyButtons() {
     document.querySelectorAll("[data-copy]").forEach((button) => {
       const label = button.textContent;
+      // Each click restarts the label's lifetime; an earlier timer must not
+      // reset the label of a later click.
+      let restoreLabel;
       button.addEventListener("click", async () => {
         const target = document.getElementById(
           button.getAttribute("data-copy"),
@@ -36,7 +88,8 @@ async function initializeWebsite() {
             );
         }
 
-        window.setTimeout(() => {
+        window.clearTimeout(restoreLabel);
+        restoreLabel = window.setTimeout(() => {
           button.textContent = label;
         }, 2000);
       });
@@ -80,27 +133,37 @@ async function initializeWebsite() {
 
   initializeStepComparisons();
 
-  function initializeFaqAnswers() {
-    const answers = document.querySelectorAll("[data-faq] details[id]");
-    if (answers.length === 0) return;
-
-    const revealAnswer = (fragment) => {
-      answers.forEach((answer) => {
-        if (`#${answer.id}` === fragment) answer.open = true;
-      });
+  function initializeLinkedDetails() {
+    const revealTarget = (fragment) => {
+      if (!fragment.startsWith("#")) return;
+      let id;
+      try {
+        id = decodeURIComponent(fragment.slice(1));
+      } catch {
+        return;
+      }
+      const target = document.getElementById(id);
+      let opened = false;
+      for (let element = target; element; element = element.parentElement) {
+        if (element instanceof HTMLDetailsElement && !element.open) {
+          element.open = true;
+          opened = true;
+        }
+      }
+      if (opened) target.scrollIntoView({ block: "start" });
     };
     window.addEventListener("hashchange", () =>
-      revealAnswer(window.location.hash),
+      revealTarget(window.location.hash),
     );
-    document.querySelectorAll('[data-faq] a[href^="#"]').forEach((link) => {
+    document.querySelectorAll('a[href^="#"]').forEach((link) => {
       link.addEventListener("click", () =>
-        revealAnswer(link.getAttribute("href")),
+        revealTarget(link.getAttribute("href")),
       );
     });
-    revealAnswer(window.location.hash);
+    revealTarget(window.location.hash);
   }
 
-  initializeFaqAnswers();
+  initializeLinkedDetails();
 
   function initializeBackToTop() {
     const link = document.querySelector(".back-to-top");
@@ -126,36 +189,9 @@ async function initializeWebsite() {
 
   initializeBackToTop();
 
-  async function initializeGitHubStars() {
-    const link = document.querySelector(".nav-github");
-    const count = link?.querySelector(".nav-github-count");
-    if (count === null || count === undefined) return;
-
-    try {
-      const response = await fetch("https://api.github.com/repos/morluto/rea", {
-        headers: { Accept: "application/vnd.github+json" },
-        credentials: "omit",
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!response.ok) return;
-      const repository = await response.json();
-      const stars = repository.stargazers_count;
-      if (!Number.isSafeInteger(stars) || stars < 0) return;
-
-      const formatted = new Intl.NumberFormat(
-        document.documentElement.lang,
-      ).format(stars);
-      const label = t("REA on GitHub ({count})", { count: formatted });
-      count.textContent = formatted;
-      count.hidden = false;
-      link.setAttribute("aria-label", label);
-      link.setAttribute("title", label);
-    } catch {
-      // Keep the repository link usable when GitHub is unavailable.
-    }
-  }
-
-  initializeGitHubStars();
+  return initializeGitHubStars(t);
 }
 
-initializeWebsite();
+initializeWebsite().catch((cause) => {
+  console.error("Website initialization failed", cause);
+});

@@ -27,7 +27,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     const control = await processes.run(
       process.execPath,
       [join(root, "entry.mjs"), "abc", " mode "],
-      { env: { REA_ENDPOINT: "endpoint" }, timeoutMs: 15_000 },
+      { env: { REA_ENDPOINT: "endpoint" } },
     );
     expect(control.exitCode, control.stderr).toBe(0);
     expect(JSON.parse(control.stdout)).toEqual([
@@ -53,6 +53,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       ["environment", "REA_ENDPOINT"],
       ["environment", "REA_MISSING"],
     ]);
+    expect(sources.length).toBeGreaterThan(0);
     expect(sources.every((node) => node.properties.value === null)).toBe(true);
     const endpoint = graph.nodes.find(
       (node) => node.kind === "binding" && node.label === "endpoint",
@@ -74,5 +75,26 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
           : [],
       );
     }
+  },
+);
+
+cliTest.for(["CLI", "stdio MCP"] as const)(
+  "does not claim an argv value after an unknown object selection escapes through %s",
+  async (surface, { cli }) => {
+    const root = await createTestTempDirectory("rea-config-escape-");
+    await writeFixtureFiles(root, {
+      "entry.mjs": [
+        'throw new Error("static fixture must never execute");',
+        "export function run(key) { patch(process.argv[key]); return process.argv[3]; }",
+        "export function independent() { return process.env.PORT; }",
+      ].join("\n"),
+    });
+    const graph = (await analyzeJavaScriptDirectory(surface, cli, root))
+      .semantic_graph;
+    const reads = graph.nodes
+      .filter((node) => node.kind === "config-source")
+      .map((node) => [node.properties.source_kind, node.properties.key]);
+    expect(reads).not.toContainEqual(["argv", "3"]);
+    expect(reads).toContainEqual(["environment", "PORT"]);
   },
 );

@@ -11,6 +11,11 @@ const batchScript = fileURLToPath(
   new URL("../../../scripts/ci/job-timings-batch.mjs", import.meta.url),
 );
 
+const readBatchManifest = async (outputDirectory: string) =>
+  JSON.parse(
+    await readFile(join(outputDirectory, "batch-manifest.json"), "utf8"),
+  );
+
 it("collects the latest attempt for recent completed CI and Release runs into a bounded manifest", async () => {
   const recent = new Date().toISOString();
   const fixture = await createFixture([
@@ -18,6 +23,8 @@ it("collects the latest attempt for recent completed CI and Release runs into a 
       workflow_runs: [
         {
           id: 42,
+          event: "push",
+          head_branch: "main",
           run_attempt: 3,
           status: "completed",
           conclusion: "failure",
@@ -43,61 +50,21 @@ it("collects the latest attempt for recent completed CI and Release runs into a 
         },
       ],
     },
-    [
-      {
-        jobs: [
-          {
-            name: "Release lane",
-            status: "completed",
-            conclusion: "success",
-            created_at: recent,
-            started_at: recent,
-            completed_at: new Date(Date.parse(recent) + 50_000).toISOString(),
-            steps: [],
-          },
-        ],
-      },
-    ],
-    [
-      {
-        jobs: [
-          {
-            name: "Failed lane",
-            status: "completed",
-            conclusion: "failure",
-            created_at: recent,
-            started_at: recent,
-            completed_at: new Date(Date.parse(recent) + 55_000).toISOString(),
-            steps: [],
-          },
-        ],
-      },
-    ],
-    [
-      {
-        jobs: [
-          {
-            name: "Cancelled lane",
-            status: "completed",
-            conclusion: "cancelled",
-            created_at: recent,
-            started_at: recent,
-            completed_at: new Date(Date.parse(recent) + 30_000).toISOString(),
-            steps: [],
-          },
-        ],
-      },
-    ],
+    completedJobs(43, 2, "Release lane", "success", recent, 50),
+    completedJobs(42, 3, "Failed lane", "failure", recent, 55),
+    completedJobs(41, 1, "Cancelled lane", "cancelled", recent, 30),
   ]);
   const result = await runBatch(fixture);
-  const manifest = JSON.parse(
-    await readFile(
-      join(fixture.outputDirectory, "batch-manifest.json"),
-      "utf8",
-    ),
-  );
+  const manifest = await readBatchManifest(fixture.outputDirectory);
   const calls = JSON.parse(await readFile(fixture.calls, "utf8"));
 
+  for (const workflow of ["ci.yml", "release.yml"])
+    expect(calls).toContainEqual([
+      "api",
+      expect.stringContaining(
+        `/workflows/${workflow}/runs?status=completed&exclude_pull_requests=true`,
+      ),
+    ]);
   expect(result.stdout).toContain("3 collected runs");
   expect(
     await readFile(join(fixture.directory, "summary.md"), "utf8"),
@@ -116,18 +83,35 @@ it("collects the latest attempt for recent completed CI and Release runs into a 
   expect(manifest.errors).toEqual([]);
   expect(manifest.runs).toMatchObject([
     { id: 43, runAttempt: 2, conclusion: "success" },
-    { id: 42, runAttempt: 3, conclusion: "failure" },
-    { id: 41, runAttempt: 1, conclusion: "cancelled" },
+    {
+      id: 42,
+      runAttempt: 3,
+      conclusion: "failure",
+      event: "push",
+      headBranch: "main",
+    },
+    {
+      id: 41,
+      runAttempt: 1,
+      conclusion: "cancelled",
+      event: null,
+      headBranch: null,
+    },
   ]);
-  expect(manifest.runs).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        status: "collected",
-        rawPath: expect.any(String),
-        reportPath: expect.any(String),
-      }),
-    ]),
-  );
+  for (const { id, runAttempt, status, rawPath, reportPath } of manifest.runs) {
+    const directory = join(
+      fixture.outputDirectory,
+      "runs",
+      `${id}-${runAttempt}`,
+    );
+    expect({ status, rawPath, reportPath }).toEqual({
+      status: "collected",
+      rawPath: join(directory, "jobs.json"),
+      reportPath: join(directory, "report.json"),
+    });
+    await expect(readFile(rawPath, "utf8")).resolves.toBeTruthy();
+    await expect(readFile(reportPath, "utf8")).resolves.toBeTruthy();
+  }
   expect(calls).toContainEqual([
     "api",
     "--paginate",
@@ -150,6 +134,51 @@ it("collects the latest attempt for recent completed CI and Release runs into a 
   expect(failedReport.jobs[0].execution.seconds).toBe(55);
 });
 
+it("counts only confirmed prediction attempts and assigned portable runner time", async () => {
+  const at = new Date().toISOString();
+  const run = {
+    id: 72,
+    run_attempt: 1,
+    event: "pull_request",
+    status: "completed",
+    conclusion: "failure",
+    created_at: at,
+  };
+  const job = (name: string, seconds: number) =>
+    completedJobs(72, 1, name, "success", at, seconds)[0]!.jobs[0]!;
+  const classifier = job("Classify changes", 8);
+  const jobs = [
+    {
+      ...classifier,
+      steps: [
+        {
+          name: "Record affected-test prediction before the full suite",
+          conclusion: "success",
+        },
+      ],
+    },
+    { ...job("Test shard (1/12)", 50), runner_id: 1 },
+    { ...job("Source tests", 40), runner_id: 2 },
+    { ...job("Test shard (2/12)", 10), runner_id: 0, conclusion: "cancelled" },
+    { ...job("Test shard (3/12)", 10), runner_id: 3, completed_at: null },
+    { ...job("Static checks", 100), runner_id: 4 },
+  ];
+  const fixture = await createFixture([
+    { workflow_runs: [run] },
+    { workflow_runs: [] },
+    [{ jobs }],
+  ]);
+  await runBatch(fixture);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.runs[0].selectionShadow).toEqual({
+    measuredSeconds: 90,
+    unknownJobs: 1,
+  });
+  expect(
+    await readFile(join(fixture.directory, "summary.md"), "utf8"),
+  ).toContain("1.5 observed source and shard runner-minutes");
+});
+
 it("records listing and per-run errors without claiming complete coverage", async () => {
   const recent = new Date().toISOString();
   const fixture = await createFixture([
@@ -168,12 +197,7 @@ it("records listing and per-run errors without claiming complete coverage", asyn
     { jobs: "malformed" },
   ]);
   await runBatch(fixture);
-  const manifest = JSON.parse(
-    await readFile(
-      join(fixture.outputDirectory, "batch-manifest.json"),
-      "utf8",
-    ),
-  );
+  const manifest = await readBatchManifest(fixture.outputDirectory);
   expect(manifest.selection.exhaustive).toBe(false);
   expect(manifest.errors).toMatchObject([
     { scope: "workflow:Release" },
@@ -219,12 +243,7 @@ it("retains a partial manifest when its collection budget is exhausted", async (
     ],
     { cwd: fixture.directory, env: fixtureEnvironment(fixture) },
   );
-  const manifest = JSON.parse(
-    await readFile(
-      join(fixture.outputDirectory, "batch-manifest.json"),
-      "utf8",
-    ),
-  );
+  const manifest = await readBatchManifest(fixture.outputDirectory);
   expect(manifest.coverage).toMatchObject({
     selectedRuns: 2,
     collectedRuns: 0,
@@ -233,6 +252,35 @@ it("retains a partial manifest when its collection budget is exhausted", async (
   expect(manifest.runs[0]).toMatchObject({ status: "error" });
   expect(manifest.truncation.join(" ")).toContain("Time budget");
 });
+
+function completedJobs(
+  runId: number,
+  attempt: number,
+  name: string,
+  conclusion: string,
+  startedAt: string,
+  seconds: number,
+) {
+  return [
+    {
+      jobs: [
+        {
+          run_id: runId,
+          run_attempt: attempt,
+          name,
+          status: "completed",
+          conclusion,
+          created_at: startedAt,
+          started_at: startedAt,
+          completed_at: new Date(
+            Date.parse(startedAt) + seconds * 1000,
+          ).toISOString(),
+          steps: [],
+        },
+      ],
+    },
+  ];
+}
 
 async function createFixture(responses: unknown[]) {
   const directory = await createTestTempDirectory("rea-ci-job-timings-batch-");

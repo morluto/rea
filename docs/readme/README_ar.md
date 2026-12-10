@@ -1,273 +1,205 @@
 <div align="center">
 
-[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · **العربية** · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md)
+<img src="../assets/rea-logo.png" alt="شعار REA: هندسة عكسية لأي شيء" width="200">
 
 # REA: هندسة عكسية لأي شيء
 
-### خادم MCP واحد للهندسة العكسية للملفات الثنائية والتطبيقات والسلوك أثناء التشغيل.
-
 **وجدت ميزة تعجبك؟ افهم طريقة عملها حتى مستوى الشيفرة الثنائية.**
 
-[![npm version](https://img.shields.io/npm/v/rea-agents?style=flat-square&color=cb3837)](https://www.npmjs.com/package/rea-agents)
-[![MCP tool catalog](https://img.shields.io/badge/MCP-tool_catalog-5c4ee5?style=flat-square)](../mcp-contracts.md#generated-catalog)
-[![Node.js requirements](https://img.shields.io/badge/Node.js-requirements-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#current-status)
+اسأل وكيل البرمجة الخاص بك عن تطبيق أو لعبة أو موقع. يتيح له REA أن ينظر إلى الداخل،<br />
+ويشرح طريقة عمل الميزة، ويعرض الأدلة، ويبني نسخة منها لمشروعك.
+
+[![نجوم GitHub](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
+[![التنزيلات الشهرية من npm](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
+[![ترخيص MIT](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
 [![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
-[![MIT license](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
-[![Discord](https://img.shields.io/discord/1556595354999332884?logo=discord&logoColor=white&label=Discord&color=5865F2)](https://discord.gg/GkcryMnJDM)
 
-<a href="https://trendshift.io/repositories/82054?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-82054" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/82054" alt="morluto%2Frea | Trendshift" width="250" height="55"/></a>
+<sub>[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · **العربية** · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md) · [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · [বাংলা](README_bn.md)</sub>
 
-**[الموقع](https://rea.tools/ar/) · [الأدلة](https://rea.tools/ar/guides/) · [دراسات الحالة](https://rea.tools/ar/showcase/)**
-
-[البدء السريع](#البدء-السريع) · [كيف يعمل REA](#كيف-يعمل-rea) · [ما الذي يمكنك تحليله](#ما-الذي-يمكنك-تحليله) · [دراسات الحالة](#دراسات-الحالة) · [الأسئلة الشائعة](#الأسئلة-الشائعة) · [التوثيق](#التوثيق)
-
-<code>npx rea-agents setup</code>
+<a href="https://rea.tools/ar/get-started/"><img alt="ابدأ الآن" src="https://img.shields.io/badge/Get%20started-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.gg/GkcryMnJDM"><img alt="انضم إلينا على Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="تابع REA على X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 <br />
 
-<img src="../assets/rea-hopper-analysis.png" alt="REA يشغّل جسر التحليل داخل Hopper لفحص ملف ثنائي للشيفرة الأصلية" width="1200" />
+<img src="../assets/readme/hero.jpg" alt="وكيل البرمجة الخاص بك يسأل REA عمّا يفعله /usr/bin/true. يفتح REA البرنامج في Hopper، ويجد نقطة الدخول عند العنوان 0x100000368، ويعرض التعليمتين: mov w0, #0x0 وret. يُبلغ البرنامج بالنجاح ثم ينتهي." width="1000" />
 
-<br /><br />
-
-<table aria-label="مجتمع REA">
-<tr>
-<td align="center" width="360">
-  <a href="https://discord.gg/GkcryMnJDM">
-    <img src="../assets/discord.svg" height="42" alt="Discord" /><br />
-    <strong>انضم إلى مجتمع الهندسة العكسية</strong>
-  </a><br />
-  <sub>Discord · أسئلة وأجوبة · مشاركة النتائج</sub>
-</td>
-</tr>
-</table>
-
-<br />
+<sub>REA يفتح برنامجًا حقيقيًا في Hopper لأحد الوكلاء. تأتي الإجابة مع التعليمات التي تستند إليها.</sub>
 
 </div>
 
----
+## ماذا يفعل REA
 
-هل وجدت في تطبيق ميزة تريد إضافتها إلى منتجك؟ اطلب من وكيلك استقصاءها باستخدام REA. يستطيع فحص التطبيق من دون شيفرته المصدرية، وشرح طريقة عمل الميزة وعرض الأدلة، ثم بناء نسخة تناسب مشروعك.
+هل وجدت في تطبيق ميزة تريد إضافتها إلى منتجك؟ اطلب من وكيلك استقصاءها
+باستخدام REA. يستطيع فحص التطبيق من دون شيفرته المصدرية، وشرح طريقة عمل
+الميزة، وعرض الأدلة، ثم بناء نسخة تناسب مشروعك.
 
-يربط REA وكيلك بأدوات لفحص الملفات الثنائية للشيفرة الأصلية، وتطبيقات JavaScript وElectron، وتجميعات .NET، والمواقع. يمكنك أيضًا استخدام الأدوات نفسها من الطرفية. يجري التحليل محليًا، وتتضمن النتائج الأدلة والقيود التي تستند إليها كل خلاصة.
+يربط REA وكيلك بأدوات لفحص الملفات الثنائية للشيفرة الأصلية، وتطبيقات
+JavaScript وElectron، وتجميعات .NET، والمواقع. يمكنك أيضًا استخدام الأدوات
+نفسها من الطرفية. يجري التحليل على جهازك، وتتضمن النتائج الأدلة والقيود التي
+تستند إليها كل خلاصة.
 
-يسجّل الإعداد REA لدى وكيلك ويثبّت تعليمات سير العمل المطابقة. يمكن لتحليل الشيفرة الأصلية استخدام تثبيت موجود من Hopper أو Ghidra؛ ويمكن للإعداد أيضًا تثبيت Hopper اختياريًا بعد موافقتك. لا يحتاج التحليل الثابت لـ JavaScript إلى أي من المحركين.
+## البدء
 
-> **[زر موقع REA](https://rea.tools/ar/)** للاطلاع على تعليمات الإعداد والأدلة المصوّرة ودراسات الحالة الفعلية.
+**[اتبع دليل الإعداد على rea.tools](https://rea.tools/ar/get-started/)**. يرشدك
+الدليل خطوة بخطوة بحسب جهازك ووكيلك، ويعطيك نصًا جاهزًا تلصقه ليتولى وكيلك
+إعداد REA نيابةً عنك.
 
-## البدء السريع
+لم تستخدم وكيل ذكاء اصطناعي من قبل؟ ابدأ بـ[دليل المبتدئين](https://rea.tools/ar/guides/new-to-ai-agents/). هل المصطلح جديد عليك؟ اقرأ [ما الهندسة العكسية](https://rea.tools/ar/guides/what-is-reverse-engineering/).
 
-### إعداد وكيلك
-
-بعد تثبيت Node.js وnpm، نفّذ:
+بعد تثبيت [Node.js](https://rea.tools/ar/get-started/#install-node)، شغّل هذا
+الأمر من مجلد موثوق خارج المشروع الذي تريد تحليله:
 
 ```bash
 npx rea-agents setup
 ```
 
-اختر الوكلاء، وراجع التغييرات المقترحة، ثم وافق عليها. يضيف الإعداد خادم MCP الخاص بـ REA وتعليمات سير العمل المطابقة، مع الاحتفاظ بنسخ احتياطية من الإعدادات الموجودة. أعد تشغيل وكيلك بعد ذلك.
+اختر وكيلك، ووافق على خطة الإعداد، ثم أعد تشغيل الوكيل. يحتفظ الإعداد أولًا
+بنسخة احتياطية من إعداداتك الحالية. يمكن لتحليل الشيفرة الأصلية استخدام Hopper
+أو Ghidra أو IDA أو Kuna إن كان لديك أحدها؛ ويمكن للإعداد تثبيت Hopper لك بعد
+أن يستأذنك. ثم جرّب [أول استقصاء لك](https://rea.tools/ar/first-investigation/).
 
-يدعم الإعداد Claude Code وCodex وCursor وGemini CLI وGrok Build و[وكلاء آخرين](../installation.md#supported-agents). راجع [التثبيت والإعداد](../installation.md) لتهيئة موفّري التحليل وتسجيل MCP يدويًا.
+للتحديث لاحقًا، شغّل `npx rea-agents@latest setup` مرة أخرى، أو اطلب من وكيلك
+تحديث REA. احصل على REA من هذا المستودع فقط، أو من [rea.tools](https://rea.tools/ar/)
+أو من [حزمة rea-agents على npm](https://www.npmjs.com/package/rea-agents).
 
-### اطلب من وكيلك
+يعمل الإعداد مع [الوكلاء المدعومين](../getting-started/installation.md#supported-agents)؛
+ويمكن للوكلاء الآخرين الذين يدعمون خوادم MCP المحلية استخدام
+[التسجيل اليدوي](../getting-started/installation.md#mcp-registry). ويشرح
+[دليل التثبيت](../getting-started/installation.md) أيضًا التحديثات واستكشاف
+الأخطاء وإصلاحها.
 
-```text
-استقصِ طريقة عمل البحث في تطبيق Notes، واعرض الأدلة، ثم ابنِ ميزة مشابهة لمشروعي.
-```
+## دراسات الحالة
 
-استبدل Notes بالتطبيق المستهدف وحدّد الميزة التي تريد فهمها.
+يبدأ كل مثال بسؤال واحد يُطرح على وكيل. اقرأ دراسة الحالة لترى الأدلة التي
+أعادها REA وكيف جرى التحقق من النتيجة.
 
-### استخدام الطرفية
+### لعبة الديناصور: غيّر سرعة اللعبة
 
-افحص مجلد تطبيق JavaScript/Electron بعد فك حزمه، أو ملف ASAR:
+<a href="https://rea.tools/ar/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="لعبة الديناصور المعاد بناؤها في منتصف قفزة مع شريط تمرير للسرعة، بجانب إجابة الوكيل: تبدأ السرعة من 6 وتزداد بمقدار 0.001 مع كل تحديث، ما دامت أقل من 13." width="800" /></a>
 
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
+اعثر على القاعدة التي تجعل اللعبة تتسارع، ثم أعد بناءها مع شريط تمرير للسرعة.
+[العب اللعبة المعاد بناؤها](https://rea.tools/ar/examples/dino-lab/)
 
-تتضمن النتيجة الوحدات وعمليات الاستيراد وحدود Electron والأدلة المتعلقة بها. استبدل المسار بمسار هدفك، مثل `"D:/apps/example"` على Windows.
+### Notion: تتبّع عملية النسخ من الصفحة إلى الحافظة
 
-لتثبيت أمر `rea` للاستخدام المعتاد:
+<a href="https://rea.tools/ar/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="مسار أمر النسخ في Notion، من الصفحة مرورًا بـ preload والعملية الرئيسية وصولًا إلى حافظة Electron، عبر القناة notion:clipboard:write." width="800" /></a>
 
-```bash
-npm install --global rea-agents
-rea --help
-```
+تتبّع خطوة بخطوة كيف ينسخ تطبيق Notion لسطح المكتب النص وHTML، مع الشيفرة في
+كل خطوة. [اقرأ دراسة الحالة](https://rea.tools/ar/showcase/notion/)
 
-لتحليل الشيفرة الأصلية، هيّئ موفّرًا أولًا. راجع [دليل CLI وEvidence](../cli.md) لأوامر تحليل الشيفرة الأصلية، واختيار الموفّر، واللقطات، والاستخدام في السكربتات.
+### Aegis: أعد بناء رموز تسجيل الدخول في تطبيق Android
 
-### تحديث REA
+<a href="https://rea.tools/ar/showcase/aegis/"><img src="../assets/readme/aegis.jpg" alt="عرض توضيحي يحوّل وقتًا على الساعة إلى فترة مدتها 30 ثانية ورمز من ست خانات، بجانب إجابة الوكيل: يمزج التطبيق رقم الفترة مع مفتاح الحساب." width="800" /></a>
 
-يتطور REA بسرعة، وتتضمن الإصدارات الجديدة إصلاحات متكررة للأخطاء. حافظ على تحديث نسختك.
+اكتشف كيف يُنشئ تطبيق المصادقة Aegis رموز تسجيل الدخول المكوّنة من ست خانات،
+ثم أعد بناء الحساب مع ساعة يمكنك تحريكها. [اقرأ دراسة الحالة](https://rea.tools/ar/showcase/aegis/)
 
-لواجهة CLI المثبّتة عبر npm:
+### DX-Ball: استعد توزيع الصوت في لعبة
 
-```bash
-rea update
-```
+<a href="https://rea.tools/ar/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="حساب توزيع الصوت في DX-Ball، من الدالة عند العنوان 0x00406400 إلى شيفرة C مُصانة جرى التحقق منها مقابل 3,205 حالة من البرنامج الأصلي." width="800" /></a>
 
-لتحديث تسجيلات الوكلاء والمهارة، نفّذ أمر الإعداد الذي يعرضه التحديث.
+استعد الطريقة التي يحدد بها موضع الطوبة الجهة التي تسمع منها صوت الاصطدام،
+وتحقق من شيفرة C المعاد بناؤها مقابل الأصل في 3,205 حالة.
+[اقرأ دراسة الحالة](https://rea.tools/ar/showcase/dx-ball/) ·
+[مستودع إعادة البناء](https://github.com/N0zoM1z0/dx-ball)
 
-إذا كنت تستخدم `npx`، فحدّث إعداد وكيلك بالأمر التالي:
+### CTF: حلّ برنامج التحقق من العلم
 
-```bash
-npx rea-agents@latest setup
-```
+<a href="https://rea.tools/ar/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="إحدى أقنعة برنامج التحقق من العلم وهي تختار موضعًا واحدًا، بجانب إجابة الوكيل: 26 قناعًا تعطي 26 معادلة، وحلّها يكشف العلم." width="800" /></a>
 
-راجع تغييرات الإعداد وأعد تشغيل وكيلك. لأوامر CLI التي تنفّذها مرة واحدة، استخدم `npx rea-agents@latest` متبوعًا بالأمر المطلوب.
+اعثر على عمليات التحقق في تحدي masked squares من DownUnderCTF، وحوّلها إلى
+معادلات، ثم أكّد العلم باستخدام البرنامج الأصلي.
+[اقرأ دراسة الحالة](https://rea.tools/ar/showcase/ctf/)
+
+### TH04: استعد حلقات الرصاص في لعبة DOS
+
+<a href="https://rea.tools/ar/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="حلقتان من 16 رصاصة، إحداهما ثابتة والأخرى موجّهة نحو اللاعب، تفصل بين رصاصاتها 16 وحدة زاوية." width="800" /></a>
+
+اكتشف كيف توزّع لعبة PC-98 حلقة من الرصاص وتوجّهها نحو اللاعب.
+[اقرأ دراسة الحالة](https://rea.tools/ar/showcase/th04/) ·
+[مستودع إعادة البناء](https://github.com/N0zoM1z0/th04)
+
+[اطّلع على جميع دراسات الحالة](https://rea.tools/ar/showcase/)
+
+هل استخدمت REA في شيء مثير للاهتمام؟ شاركه في
+[issue](https://github.com/morluto/rea/issues) أو
+[pull request](https://github.com/morluto/rea/pulls)، واذكر الهدف وسؤالك وما
+توصلت إليه.
 
 ## كيف يعمل REA
 
-يستدعي وكيلك REA عبر MCP لفحص الهدف وتتبع الشيفرة ذات الصلة. يعيد REA النتائج مع أدلتها. يستخدمها الوكيل لطرح أسئلة متابعة، أو شرح السلوك، أو كتابة تنفيذ واختباره. تستخدم أوامر CLI سير العمل نفسه.
+1. **تسأل** وكيلك عن تطبيق أو لعبة أو موقع على جهازك.
+2. **ينظر REA إلى الداخل** نيابةً عن وكيلك، باستخدام أدوات مثل Hopper أو
+   Ghidra أو IDA، ويجد الشيفرة التي تقف وراء الميزة.
+3. **يقرأ وكيلك الأدلة**: الشيفرة، وأماكن استخدامها، وما لا يزال مجهولًا.
+   ويمكنه أن يطرح على REA أسئلة إضافية.
+4. **يستخدم وكيلك ما تعلّمه** لشرح الميزة، أو لبناء نسخة منها لمشروعك
+   واختبارها.
 
-![مسار الاستقصاء في REA: يسأل وكيلك عن هدف محلي، ويفحصه REA ويتتبعه بأدوات التحليل، ثم يستخدم الوكيل الشيفرة والمراجع والجوانب غير المحسومة التي أعادتها الأدوات لشرح السلوك وتنفيذه واختباره.](../../website/public/assets/figures/rea-investigation-flow.svg)
-
-[افتح الشكل بحجمه الكامل](../../website/public/assets/figures/rea-investigation-flow.svg).
+تتصل الوكلاء بـ REA عبر MCP، وتنفّذ أداة سطر الأوامر الخطوات نفسها.
 
 <a id="current-status"></a>
 
 ## ما الذي يمكنك تحليله
 
-يتطلب REA إصدار Node.js 22.x (>=22.19) أو 24.x (>=24.11) أو 26+، إضافة إلى npm. تعتمد الأدوات الإضافية والأنظمة المضيفة المدعومة على الهدف:
-
-| الهدف                           | ما يعيده REA                                                                                               | المتطلبات والدليل                                                                                                             |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| الملفات الثنائية للشيفرة الأصلية | شيفرة شبه برمجية، وتعليمات تجميع، وسلاسل نصية، ورموز، واستدعاءات، ومراجع                                    | Hopper أو Ghidra أو IDA؛ [تحليل الشيفرة الأصلية](https://rea.tools/ar/guides/native/)                                          |
-| بنية ELF دون تشغيل              | الأقسام والمقاطع والرموز ومعلومات إعادة التموضع الأصلية، وآليات الحماية المحتملة المستدلّ عليها بالفحص الثابت | pwntools يوفّره المستدعي على Linux x64؛ [تشخيص الملفات الثنائية](../binary-diagnostics.md)                                     |
-| شيفرة EVM البايتية              | محددات التوجيه، وإزاحات البايتات، والمعاملات المستنتجة، وقابلية تغيير الحالة                                | مدخل محلي يحمل بايتات خامًا أو تمثيلًا سداسيًا عشريًا على Linux x64؛ [دليل EVM دون تشغيل](../evm-bytecode.md)                      |
-| Rust binaries                   | Embedded cargo-auditable dependency list                                                                   | [Rust binaries](../rust-binaries.md)                                                                                          |
-| أعطال Linux المسجّلة             | سجلات note الخام، ومسجّلات المعالج/الإشارات لكل خيط مسجّل، وترشيحات اختيارية لخرائط الذاكرة                     | pwntools يوفّره المستدعي على Linux x64؛ GDB/pwndbg اختياريان؛ [الأعطال المسجّلة](../recorded-crashes.md)                         |
-| JavaScript / Electron           | الوحدات، وعمليات الاستيراد، وخرائط المصدر، والمسارات، وIPC، وعلاقات إضافات الشيفرة الأصلية                    | Node.js وnpm؛ [تحليل التطبيقات](https://rea.tools/ar/guides/javascript/)                                                      |
-| المواقع                         | بنية الصفحة، والسكربتات، وملاحظات الشبكة، ولقطات الشاشة المطلوبة                                            | متصفح من عائلة Chrome؛ [تحليل المتصفح](https://rea.tools/ar/guides/browser/)                                                  |
-| تسجيلات الشبكة المحفوظة          | الطلبات، والاستجابات، ومحتويات الحمولة المتاحة، ومواضعها في المصدر                                          | HAR؛ وmitmdump على Linux لتسجيلات mitmproxy بصيغتها الأصلية؛ [دليل تسجيلات الشبكة](../web-network-captures.md)                   |
-| التقاط الحزم                    | نقاط النهاية وDNS وTLS SNI وتوزيع البروتوكولات وطلبات HTTP                                                  | tshark وcapinfos يوفّرهما المُستدعي؛ [دليل pcap](../pcap-analysis.md)                                                           |
-| تجميعات .NET                    | البيانات الوصفية، وتعليمات CIL، واعتماديات الشيفرة الأصلية المعلنة، ومقارنات البناء                         | فحص ثابت؛ [دليل الشيفرة المُدارة](../managed-code-analysis.md)                                                                 |
-| حزم Android APK                 | تصريحات ملف manifest، والأصناف، والدوال الناتجة عن فك الترجمة، والمراجع                                     | JADX دون واجهة رسومية وJDK كامل على Linux/macOS/Windows x64؛ [دليل Android](../android-analysis.md)                           |
-| أجهزة Android                   | الأجهزة والحزم والعمليات والسجلات والدامبات ولقطات الشاشة ونقل APK/الملفات                                   | adb يوفّره المُستدعي (محاكي أو جهاز)؛ [دليل ADB](../adb-device-analysis.md)                                                     |
-| مشاريع JEB                      | وحدات المشروع من المحرك وبصمات المصنّفات والكود الزائف للأنواع/الدوال                                        | عميل JEB يبدأه المُستدعي ويقدّم MCP، ويُختار عبر REA_JEB_MCP_URL؛ [دليل JEB](../jeb-analysis.md)                                 |
-| موارد Android                   | البيان المفكوك الترميز وجداول السلاسل واللغات وحقائق الإصدار                                                 | مُشغّل Apktool يوفّره المُستدعي؛ [دليل الموارد](../apktool-resource-analysis.md)                                                  |
-| تطبيقات Flutter                 | بصمة لقطة Dart وهشوش المكتبات لكل ABI وأصل بناء المحرك                                                     | لا شيء (تحليل APK ساكن)؛ [دليل Flutter](../flutter-analysis.md)                                                                |
-| البرامج الثابتة                 | المناطق، ونتائج الاستخراج، وما يُمرّر إلى تحليل الشيفرة الأصلية                                                | Binwalk / Unblob على Linux؛ [دليل البرامج الثابتة](../firmware-analysis.md)                                                   |
-| الحزم المسجلة                   | حقول مختارة وقيم متكررة ومرشحات وقواعد فك الترميز                                                          | Linux: TShark 4.x + prlimit; [دليل التقاط الحزم](../packet-captures.md)                                                       |
-| الإشارات المنطقية المسجلة        | تعليقات مفكك الترميز ونطاقات العينات ومعلومات التشخيص                                                      | Linux: sigrok-cli 0.7.2 + prlimit; [دليل الإشارات](../signal-recordings.md)                                                    |
-| الحزم والموارد                  | قوائم الملفات، والبصمات، وملفات plist، وبنية حزم Apple، والموارد المستخرجة                                 | [دليل تحليل الملفات وJavaScript](../javascript-artifact-reconstruction.md)، [تطبيقات Apple](../apple-application-analysis.md) |
-| سلوك العمليات                   | مخرجات الطرفية، والتفاعلات، وملاحظات الخروج ونظام الملفات، ومقارنات التشغيل                                  | Linux/macOS مع PTY أصلي؛ [تسجيل سلوك العمليات](../process-capture.md)                                                         |
-
-يقرأ الفحص الثابت لـ JavaScript و.NET الملفات المقدّمة دون تشغيل التطبيق. يشغّل التسجيل أثناء التنفيذ الهدف المحدد أو يتفاعل معه بصلاحيات مستخدمك؛ ويشرح كل دليل للتسجيل أثناء التنفيذ آثاره.
+يغطي REA الملفات الثنائية للشيفرة الأصلية، وتطبيقات JavaScript وElectron،
+والمواقع، وتجميعات .NET، وتطبيقات Android، والبرامج الثابتة، ونشاط التشغيل
+ونشاط الشبكة المسجّلين. راجع
+[التنسيقات المدعومة والمتطلبات](../reference/supported-targets.md) و
+[الأدلة](https://rea.tools/ar/guides/).
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-تختلف صيغ ملفات الشيفرة الأصلية والأنظمة المضيفة المدعومة باختلاف الموفّر. راجع [إعداد Hopper وGhidra](../installation.md#hopper)، و[دليل IDA](../ida-provider.md)، و[دعم Ghidra التجريبي على Windows](../windows-ghidra-p0.md). يدعم Ghidra أيضًا [تحليل DOS ذي 16 بت](../ghidra-dos.md). لاختيار الموفّر، راجع [دليل CLI](../cli.md#choose-a-provider). تحقّق من [توفر الميزات في الإصدارات](../installation.md#released-package-and-main) للميزات المضافة بعد أحدث إصدار على npm.
+لفك تجميع الشيفرة الأصلية، اختر موفّرًا يدعم تنسيق هدفك ونظام تشغيل جهازك.
+راجع [اختيار موفّر التحليل المتعمق](../reference/supported-targets.md#choosing-a-deep-analysis-provider). هل تستخدم Ghidra أو IDA بالفعل؟ راجع [استخدام Ghidra أو IDA مع وكيل ذكاء اصطناعي](https://rea.tools/ar/guides/ghidra-ida-ai-agent/).
 
-## دراسات الحالة
+## ماذا يتضمن أيضًا
 
-[![رسوم توضيحية لأمثلة توزيع الصوت في DX-Ball وجسر الحافظة في Notion وحلقة الطلقات في TH04](../assets/rea-showcases.png)](https://rea.tools/ar/showcase/)
+- **أداة سطر أوامر.** شغّل التحليل نفسه من الطرفية، مثلًا
+  `npx -y rea-agents@latest analyze-javascript-application /path/to/app --json`.
+  راجع [دليل CLI وEvidence](../getting-started/cli.md).
+- **بيئات تدريب للوكلاء.** ابنِ نسخة محلية من جلسة ويب مسجّلة أو من تطبيق سطح
+  مكتب يعمل على Linux، ليتدرّب الوكيل على مهمة ويتحقق من نتيجتها. راجع
+  [إنشاء بيئة تعلم معزز](https://rea.tools/ar/guides/rl-environments/).
 
-### DX-Ball: إعادة بناء حساب توزيع الصوت بين القناتين
+## أسئلة
 
-تتبّع استدعاء صوت إلى الدالة المساعدة التي تحوّل الموضع إلى توزيع بين القناتين، وافحص التعليمات، وحوّل الشيفرة شبه البرمجية غير المكتملة إلى C. تجتاز إعادة البناء 3,205 حالات اختبار على x86 الأصلي، وتعيد إنتاج جميع بايتات الدالة المترجمة البالغ عددها 63 بايتًا.
-
-[اقرأ دراسة الحالة](https://rea.tools/ar/showcase/dx-ball/) ·
-[مستودع إعادة البناء](https://github.com/N0zoM1z0/dx-ball)
-
-### Notion: تتبّع جسر الحافظة في Electron
-
-اعثر على API الحافظة في عملية العرض، وتتبّعه عبر preload وIPC إلى العملية الرئيسية، وافحص صيغة الحافظة ذات التنسيق الغني.
-
-[اقرأ دراسة الحالة](https://rea.tools/ar/showcase/notion/)
-
-### TH04: استعادة حساب حلقة المقذوفات في DOS
-
-افحص تعليمات اللعبة الأصلية على PC-98 ذات 16 بت، واستعد حساب الزوايا الثابتة والموجّهة نحو الهدف، وقارن شيفرة C++ المعاد بناؤها بمخرجات المترجم المستخدم آنذاك.
-
-[اقرأ دراسة الحالة](https://rea.tools/ar/showcase/th04/) ·
-[مستودع إعادة البناء](https://github.com/N0zoM1z0/th04)
-
-إذا استخدمت REA لفحص هدف مثير للاهتمام، فنود الاطلاع عليه. شارك حالتك في [issue](https://github.com/morluto/rea/issues) أو [pull request](https://github.com/morluto/rea/pulls)، مع ذكر الهدف، وسؤالك، وكيف ساعدك REA، وما توصلت إليه.
-
-## الأسئلة الشائعة
-
-<details>
-<summary><strong>أي وكلاء يمكنهم استخدام REA؟</strong></summary>
-
-أي وكيل يدعم خوادم MCP المحلية. يهيّئ الإعداد [الوكلاء المدعومين](../installation.md#supported-agents)؛ ويمكن للعملاء الآخرين استخدام [تسجيل MCP يدويًا](../installation.md#mcp-registry).
-
-</details>
-
-<details>
-<summary><strong>هل أحتاج إلى Hopper أو Ghidra أو IDA؟</strong></summary>
-
-يستخدم تحليل الشيفرة الأصلية المتعمق أحدها. يعمل الفحص الثابت لـ JavaScript و.NET دون محرك لتحليل الشيفرة الأصلية. يستطيع الإعداد تثبيت Hopper بعد الموافقة؛ أما Ghidra وIDA فيستخدمان تثبيتاتك الموجودة. راجع [إعداد الموفّرين](../installation.md#hopper).
-
-</details>
-
-<details>
-<summary><strong>هل أحتاج إلى تشغيل Hopper أولًا؟</strong></summary>
-
-يشغّل REA برنامج Hopper عندما تحتاج العملية إليه. على macOS، قد تظهر عند التشغيل الأول نافذة تطلب اختيار وضع العرض التجريبي أو تفعيل الترخيص. راجع [تشغيل Hopper واستكشاف الأخطاء](../installation.md#launcher-paths-and-troubleshooting).
-
-</details>
-
-<details>
-<summary><strong>ماذا يفعل تثبيت المهارة من skills.sh؟</strong></summary>
-
-توفّر المهارة تعليمات الاستقصاء لوكيلك. استخدم `npx rea-agents setup` لتسجيل خادم MCP الخاص بـ REA وتثبيت التعليمات المطابقة، ثم أعد تشغيل وكيلك. راجع [تثبيت المهارة وحدها](../installation.md#skill-only-installation).
-
-</details>
-
-<details>
-<summary><strong>ما الشيفرة التي يعيدها REA؟</strong></summary>
-
-يعيد تحليل الشيفرة الأصلية شيفرة شبه برمجية وتعليمات تجميع. يستعيد تحليل JavaScript/Electron الوحدات والعلاقات بينها. يستخدم وكيلك هذه النتائج لكتابة تنفيذ واختباره؛ وتقدّم [دراسات الحالة](#دراسات-الحالة) أمثلة عملية.
-
-</details>
-
-<details>
-<summary><strong>هل يرفع REA تطبيقي؟</strong></summary>
-
-يحلّل REA الأهداف محليًا. يتلقى وكيلك نتائج الأدوات، ولموفّر النموذج الذي يستخدمه سياسة بيانات خاصة به.
-
-</details>
-
-<details>
-<summary><strong>ماذا أفعل إذا واجهت خطأ؟</strong></summary>
-
-حدّث أولًا؛ فقد يكون إصدار حديث قد أصلح المشكلة بالفعل.
-
-لواجهة CLI المثبّتة عبر npm:
-
-```bash
-rea update
-```
-
-لإعداد الوكيل عبر `npx`:
-
-```bash
-npx rea-agents@latest setup
-```
-
-إذا كنت تستخدم وكيلًا، فأكمل [تحديث الإعداد](#تحديث-rea) وأعد تشغيله. أعد محاولة المهمة نفسها. إذا استمرت المشكلة، [افتح issue](https://github.com/morluto/rea/issues) يتضمن إصدار REA، ونوع الهدف، وخطوات إعادة الإنتاج، ومخرجات الخطأ.
-
-</details>
+هل تتساءل إن كنت تحتاج إلى Hopper، أو إن كان تطبيقك سيُرفع إلى مكان ما، أو
+ماذا تفعل عندما يتعطل شيء؟ ستجد الإجابات في [الأسئلة الشائعة](https://rea.tools/ar/faq/)،
+ويسعدنا دائمًا أن تسأل على [Discord](https://discord.gg/GkcryMnJDM).
 
 ## التوثيق
 
-ابدأ بـ [الأدلة العملية](https://rea.tools/ar/guides/) على الموقع. للخيارات الدقيقة والمتطلبات وعقود النتائج:
+ابدأ بـ [الأدلة العملية](https://rea.tools/ar/guides/) على الموقع. للخيارات
+الدقيقة والمتطلبات وعقود النتائج:
 
-- [التثبيت والإعداد](../installation.md): تسجيل الوكلاء، وتهيئة الموفّرين، والتحديثات، وإلغاء التثبيت.
-- [الجاهزية واستكشاف الأخطاء](../installation.md#check-readiness-for-your-task): تشخيص وكيل أو محرك تحليل محدد.
-- [CLI وEvidence](../cli.md): الأوامر، واختيار الموفّر، واللقطات، والاستيراد/التصدير، وحالات الخروج.
-- [عقود MCP](../mcp-contracts.md) و[تعليمات الوكلاء](../mcp-prompts.md): نتائج الأدوات، والجلسات، والاستقصاءات الموجّهة.
-- [كتالوج الأدوات](../mcp-contracts.md#generated-catalog): قائمة الأدوات والموفّرين وأوامر CLI المولّدة أثناء البناء.
-- [خطة العمل](../roadmap.md): الأعمال المخطط لها ومتابعة القدرات.
+- [التثبيت والإعداد](../getting-started/installation.md): تسجيل الوكلاء، وتهيئة الموفّرين، والتحديثات، وإلغاء التثبيت.
+- [الجاهزية واستكشاف الأخطاء](../getting-started/installation.md#check-readiness-for-your-task): تشخيص وكيل أو محرك تحليل محدد.
+- [CLI وEvidence](../getting-started/cli.md): الأوامر، واختيار الموفّر، واللقطات، والاستيراد/التصدير، وحالات الخروج.
+- [عقود MCP](../reference/mcp-contracts.md) و[تعليمات الوكلاء](../getting-started/mcp-prompts.md): نتائج الأدوات، والجلسات، والاستقصاءات الموجّهة.
+- [كتالوج الأدوات](../reference/mcp-contracts.md#generated-catalog): قائمة مولّدة بالأدوات والموفّرين وأوامر CLI.
 
-أبلغ عن الثغرات وفق [SECURITY.md](../../SECURITY.md).
+أبلغ عن الثغرات الأمنية وفق [SECURITY.md](../../SECURITY.md).
 
-## سجل النجوم
+## المجتمع
 
-🎉 **170,000 نجمة على GitHub — شكرًا لكم!**
+- **[Discord](https://discord.gg/GkcryMnJDM)**: اطرح أسئلتك وشارك ما تستقصيه.
+- **[X (@reatools)](https://x.com/reatools)**: الإصدارات الجديدة ودراسات الحالة الجديدة.
+- **[GitHub issues](https://github.com/morluto/rea/issues)**: أبلغ عن خطأ أو اطلب ميزة أو دعم تنسيق ملفات.
 
-شكرًا لكل من يستخدم REA، ويبلّغ عن الأخطاء، ويقترح ميزات، ويختبر إصدارات البناء، ويساهم بالإصلاحات.
+## المساهمة
+
+نرحّب بمساعدتك في تطوير REA! [افتح issue](https://github.com/morluto/rea/issues)
+للإبلاغ عن خطأ أو اقتراح ميزة، أو [أرسل pull request](https://github.com/morluto/rea/pulls)
+لتحسين الشيفرة أو التوثيق. راجع [CONTRIBUTING.md](../../CONTRIBUTING.md) لإعداد
+بيئة التطوير والفحوص، و[دليل الاختبار](../development/testing.md) لمسارات
+التحقق.
+
+شكرًا لكل من يستخدم REA، ويبلّغ عن الأخطاء، ويختبر إصدارات البناء، ويساهم
+بالإصلاحات.
+
+<a href="https://rea.tools/ar/contributors/">
+  <img src="../../website/public/contributors/avatars.png" alt="المساهمون في REA" />
+</a>
 
 <a href="https://www.star-history.com/?repos=morluto%2Frea&amp;type=date">
   <picture>
@@ -281,30 +213,25 @@ npx rea-agents@latest setup
 
 راجع [DISCLAIMER.md](../../DISCLAIMER.md) للحصول على إرشادات الاستخدام المسؤول.
 
-REA مخصص للبحث والتعليم والتشغيل البيني وحفظ البرمجيات بشكل قانوني، ولتحليل البرمجيات التي تملكها أو لديك تفويض لفحصها.
+يشمل موقف المشروع من الاستخدام غير القانوني أو غير المصرّح به جميع إصدارات REA
+وقنوات توزيعه ومنصاته؛ وتحتفظ كل نسخة بالتراخيص المنطبقة عليها.
 
-The project's position on illegal or unauthorized use covers all REA
-versions, distribution channels, and platforms; each copy retains its
-applicable licenses.
-
-## المساهمة
-
-نرحّب بمساعدتك في تطوير REA! [افتح issue](https://github.com/morluto/rea/issues) للإبلاغ عن خطأ أو اقتراح ميزة، أو [أرسل pull request](https://github.com/morluto/rea/pulls) لتحسين الشيفرة أو التوثيق.
-
-راجع [CONTRIBUTING.md](../../CONTRIBUTING.md) لإعداد بيئة التطوير والفحوص، و[دليل الاختبار](../testing.md) لمسارات التحقق، و[خريطة البنية](../architecture.mermaid) لهيكل المشروع.
+REA مخصص للبحث والتعليم والتشغيل البيني وحفظ البرمجيات بشكل قانوني، ولتحليل
+البرمجيات التي تملكها أو لديك تفويض لفحصها.
 
 ## الترخيص
 
 [MIT](../../LICENSE)
 
-REA-authored code is licensed under MIT. Third-party material retains its own
-licenses and copyright notices; see [Third-party notices](../../THIRD_PARTY_NOTICES.md)
-for the dependency inventory, preserved license texts, and external-tool terms.
+الشيفرة التي كتبها مؤلفو REA مرخّصة بموجب MIT. تحتفظ مواد الأطراف الثالثة
+بتراخيصها وإشعارات حقوق النشر الخاصة بها؛ راجع
+[إشعارات الأطراف الثالثة](../../THIRD_PARTY_NOTICES.md) للاطلاع على قائمة
+التبعيات ونصوص التراخيص المحفوظة وشروط الأدوات الخارجية.
 
-**You must legally obtain and be authorized to use commercial tools**, including
-IDA Pro / Hex-Rays decompilers, Hopper, and JEB, under their applicable licenses.
-REA grants no tool license, key, or activation entitlement. Trials and demos
-remain subject to vendor terms, including user, feature, automation, and output
-sharing restrictions. Cracked copies, stolen keys, unauthorized key sharing,
-and bypassing license restrictions are not authorized. This guidance does not
-amend MIT or third-party licenses.
+**يجب أن تحصل على الأدوات التجارية بطريقة قانونية وأن تكون مخوّلًا باستخدامها**،
+بما في ذلك أدوات فك التجميع IDA Pro / Hex-Rays وHopper وJEB، وفق تراخيصها
+المنطبقة. لا يمنح REA أي ترخيص أو مفتاح أو حق تفعيل لأي أداة. تظل النسخ
+التجريبية ونسخ العرض خاضعة لشروط المورّدين، بما في ذلك القيود المتعلقة
+بالمستخدمين والميزات والأتمتة ومشاركة المخرجات. النسخ المكسورة الحماية،
+والمفاتيح المسروقة، ومشاركة المفاتيح دون تصريح، والتحايل على قيود الترخيص كلها
+غير مصرّح بها. لا تعدّل هذه الإرشادات ترخيص MIT أو تراخيص الأطراف الثالثة.

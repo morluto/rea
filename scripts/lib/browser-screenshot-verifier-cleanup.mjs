@@ -1,49 +1,45 @@
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
 import { completeVerifierRun } from "./verifier-run.mjs";
 
-/** Finish all owned resources before releasing inputs or reporting success. */
+/** Finish every owned resource and verify lineage before releasing fixture inputs. */
 export async function finishScreenshotVerifier(
   run,
-  workspace,
+  fixture,
   closeTasks,
   failures = [],
 ) {
   const cleanupFailures = [];
-  for (const close of closeTasks) {
-    try {
-      await close();
-    } catch (cause) {
-      cleanupFailures.push(cause);
-    }
-  }
   let completed;
   try {
-    completed = await completeVerifierRun(run);
-    const lineage = completed.process_lineage;
-    assert.equal(lineage.status, "verified", JSON.stringify(lineage));
-    assert.deepEqual(
-      lineage.descendants,
-      [],
-      "Screenshot verifier left live descendants",
-    );
+    await fixture.closeEarly([
+      ...closeTasks,
+      async () => {
+        completed = await completeVerifierRun(run);
+        const lineage = completed.process_lineage;
+        assert.equal(lineage.status, "verified", JSON.stringify(lineage));
+        assert.deepEqual(
+          lineage.descendants,
+          [],
+          "Screenshot verifier left live descendants",
+        );
+      },
+    ]);
+    await fixture.release();
   } catch (cause) {
-    cleanupFailures.push(cause);
-  }
-  if (cleanupFailures.length === 0) {
-    try {
-      await rm(workspace, { recursive: true, force: true });
-    } catch (cause) {
-      cleanupFailures.push(cause);
-    }
+    cleanupFailures.push(
+      ...(cause instanceof AggregateError ? cause.errors : [cause]),
+    );
   }
   if (failures.length || cleanupFailures.length) {
-    throw new AggregateError(
+    const failure = new AggregateError(
       [...failures, ...cleanupFailures],
       cleanupFailures.length
-        ? `Screenshot verifier cleanup failed; workspace retained at ${workspace}`
+        ? `Screenshot verifier cleanup failed; workspace retained at ${fixture.path}`
         : "Screenshot verification failed",
     );
+    throw cleanupFailures.length
+      ? Object.assign(failure, { cleanupLeases: [fixture] })
+      : failure;
   }
   return completed;
 }

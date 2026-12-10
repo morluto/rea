@@ -1,3 +1,4 @@
+import { coverageStatusSchema } from "./coverage.js";
 import { posix } from "node:path";
 
 import { z } from "zod";
@@ -8,17 +9,17 @@ import {
   createReferenceSourcePathLookup,
   isPortableAbsoluteReferenceTarget,
 } from "./referenceSourcePathIdentity.js";
+import { addSortedUniqueIssue } from "./zodCollectionSteps.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
-import { digestSchema } from "./../domain/digests.js";
-import { prefixedDigestSchema } from "./../domain/digests.js";
-const boundedTextSchema = z.string().min(1);
+import { digestSchema, prefixedDigestSchema } from "./digests.js";
+import { nonEmptyTextSchema } from "./textSchemas.js";
 const relativePathSchema = z
   .string()
   .min(1)
   .refine(
     (path) =>
       !path.startsWith("/") &&
-      !path.includes("\\") &&
+      !path.includes("\0") &&
       path
         .split("/")
         .every((part) => part !== "" && part !== "." && part !== ".."),
@@ -39,7 +40,9 @@ const classificationSchema = z.enum([
 const entryBaseShape = {
   path: relativePathSchema,
   classifications: z.array(classificationSchema).min(1),
-  limitations: z.array(boundedTextSchema),
+  limitations: z.array(nonEmptyTextSchema),
+  // Host presentation is retained evidence, separate from relocatable semantics.
+  local_diagnostics: z.array(nonEmptyTextSchema).exactOptional(),
 };
 
 const sourceFileBaseShape = {
@@ -48,17 +51,17 @@ const sourceFileBaseShape = {
   language: z.string().min(1).nullable(),
 };
 
-const sourceFileSchema = z.union([
+const sourceFileSchema = z.discriminatedUnion("content_state", [
   z.strictObject({
     ...sourceFileBaseShape,
     sha256: digestSchema,
-    size: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    size: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
     content_state: z.literal("hashed"),
   }),
   z.strictObject({
     ...sourceFileBaseShape,
     sha256: z.null(),
-    size: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
+    size: z.int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
     content_state: z.enum([
       "redacted-secret",
       "excluded",
@@ -85,14 +88,13 @@ const symlinkTargetSchema = z
   .min(1)
   .refine(
     (target) =>
-      isPortableAbsoluteReferenceTarget(target) ||
-      (!target.startsWith("/") &&
-        !target.includes("\\") &&
-        posix.normalize(target) === target),
+      !target.includes("\0") &&
+      (isPortableAbsoluteReferenceTarget(target) ||
+        (!target.startsWith("/") && posix.normalize(target) === target)),
     "Expected a normalized POSIX symlink target",
   );
 
-const sourceSymlinkSchema = z.union([
+const sourceSymlinkSchema = z.discriminatedUnion("target_state", [
   z.strictObject({
     ...entryBaseShape,
     kind: z.literal("symlink"),
@@ -107,15 +109,20 @@ const sourceSymlinkSchema = z.union([
   }),
 ]);
 
-const sourceEntrySchema = z.union([
+const sourceEntrySchema = z.discriminatedUnion("kind", [
   sourceFileSchema,
   sourceDirectorySchema,
   sourceSymlinkSchema,
+  z.strictObject({
+    ...entryBaseShape,
+    kind: z.literal("unknown"),
+  }),
 ]);
 
 const sourceRelationshipSchema = z.strictObject({
   from_path: relativePathSchema,
   to: z.string().min(1),
+  source_specifier: z.string().min(1).exactOptional(),
   kind: z.enum(["imports", "requires", "references", "declares-module"]),
   resolution: z.enum(["internal", "external", "unresolved", "unknown"]),
   parse_state: z.enum(["parsed", "partial", "unknown"]),
@@ -124,22 +131,24 @@ const sourceRelationshipSchema = z.strictObject({
 const parseFailureSchema = z.strictObject({
   path: relativePathSchema,
   parser: z.string().min(1),
-  reason: boundedTextSchema,
+  reason: nonEmptyTextSchema,
 });
 
 const exclusionSchema = z.discriminatedUnion("reason", [
   z.strictObject({
     path: relativePathSchema,
+    entry_kind: z.enum(["file", "directory", "symlink", "other", "unknown"]),
     reason: z.enum([
       "configured-secret",
       "project-ignored",
       "default-ignored",
       "caller-excluded",
     ]),
-    pattern: boundedTextSchema,
+    pattern: nonEmptyTextSchema,
   }),
   z.strictObject({
     path: relativePathSchema,
+    entry_kind: z.enum(["file", "directory", "symlink", "other", "unknown"]),
     reason: z.enum(["symlink-escape", "unreadable"]),
   }),
 ]);
@@ -169,7 +178,7 @@ const graphShape = {
   authority: z.literal("historical-reference"),
   root_alias: z.literal("$REFERENCE_ROOT"),
   root_sha256: digestSchema,
-  inventory_state: z.enum(["complete", "partial", "unknown"]),
+  inventory_state: coverageStatusSchema,
   entries: z.array(sourceEntrySchema),
   relationships: z.array(sourceRelationshipSchema),
   parse_failures: z.array(parseFailureSchema),
@@ -185,18 +194,23 @@ const graphShape = {
       .min(1)
       .regex(/^[\w .:@\x2f+\x2d]+$/u),
   }),
-  limitations: z.array(boundedTextSchema),
+  limitations: z.array(nonEmptyTextSchema),
 };
 
-const historicalSourceGraphStructureSchema = z
+/** A graph whose fields and invariants hold, before its commitment is checked. */
+export const historicalSourceGraphStructureSchema = z
   .strictObject(graphShape)
   .superRefine(checkGraphInvariants);
 
+/** Whether a structurally valid graph's root commitment matches its entries. */
+export const historicalSourceGraphCommitmentHolds = (
+  graph: z.infer<typeof historicalSourceGraphStructureSchema>,
+): boolean =>
+  computeRootSha256(graph.entries, graph.exclusions) === graph.root_sha256;
+
 export const historicalSourceGraphSchema =
   historicalSourceGraphStructureSchema.superRefine((graph, context) => {
-    if (
-      computeRootSha256(graph.entries, graph.exclusions) !== graph.root_sha256
-    )
+    if (!historicalSourceGraphCommitmentHolds(graph))
       context.addIssue({
         code: "custom",
         message: "Historical source root commitment does not match entries",
@@ -215,9 +229,9 @@ const historicalSourceManifestBaseSchema = z.strictObject({
   manifest_id: prefixedDigestSchema("hsm"),
   graph_sha256: digestSchema,
   root_sha256: digestSchema,
-  inventory_state: z.enum(["complete", "partial", "unknown"]),
-  entry_count: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-  relationship_count: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  inventory_state: coverageStatusSchema,
+  entry_count: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
+  relationship_count: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
 });
 
 export type HistoricalSourceGraph = z.infer<typeof historicalSourceGraphSchema>;
@@ -228,60 +242,68 @@ export type HistoricalSourceManifest = z.infer<
   typeof historicalSourceManifestBaseSchema
 >;
 
+/** Whether source facts prevent an inventory from being claimed complete. */
+export const historicalSourceInventoryHasPartialFacts = (
+  input: Pick<
+    HistoricalSourceGraphInput,
+    | "entries"
+    | "relationships"
+    | "parse_failures"
+    | "exclusions"
+    | "limitations"
+  >,
+): boolean =>
+  input.limitations.length > 0 ||
+  input.exclusions.length > 0 ||
+  input.parse_failures.length > 0 ||
+  input.entries.some(
+    (entry) =>
+      entry.limitations.length > 0 ||
+      (entry.kind === "file" && entry.content_state !== "hashed") ||
+      (entry.kind === "directory" && entry.tree_state !== "enumerated") ||
+      (entry.kind === "symlink" && entry.target_state !== "internal") ||
+      entry.kind === "unknown",
+  ) ||
+  input.relationships.some(
+    ({ parse_state, resolution }) =>
+      parse_state !== "parsed" ||
+      resolution === "unresolved" ||
+      resolution === "unknown",
+  );
+
 /** Stable identity used to sort and deduplicate source parse failures. */
 export const historicalSourceParseFailureKey = (
   failure: HistoricalSourceGraphInput["parse_failures"][number],
 ): string => `${failure.path}\u0000${failure.parser}\u0000${failure.reason}`;
 
-const relationshipKey = (
-  relationship: z.infer<typeof sourceRelationshipSchema>,
+/** Stable identity used to sort and deduplicate source relationships. */
+export const historicalSourceRelationshipKey = (
+  relationship: HistoricalSourceGraphInput["relationships"][number],
 ): string =>
-  `${relationship.from_path}\u0000${relationship.to}\u0000${relationship.kind}\u0000${relationship.resolution}\u0000${relationship.parse_state}`;
+  `${relationship.from_path}\u0000${relationship.to}\u0000${relationship.kind}\u0000${relationship.resolution}\u0000${relationship.parse_state}${relationship.source_specifier === undefined ? "" : `\u0000${relationship.source_specifier}`}`;
 
 const checkSortedUnique = (
   values: readonly string[],
   field: string,
   context: z.RefinementCtx,
-): void => {
-  for (let index = 1; index < values.length; index += 1)
-    if (
-      compareUnicodeCodePoints(values[index - 1] ?? "", values[index] ?? "") >=
-      0
-    ) {
-      context.addIssue({
-        code: "custom",
-        message: `${field} must be sorted and unique by Unicode code point`,
-        path: [field, index],
-      });
-      return;
-    }
+): void => addSortedUniqueIssue(values, [field], field, context);
+
+/** Derive the canonical language and manifest indexes from inventoried files. */
+export const historicalSourceIndexes = (
+  entries: readonly z.infer<typeof sourceEntrySchema>[],
+): Pick<HistoricalSourceGraphInput, "languages" | "manifests"> => {
+  const languages = new Set<string>();
+  const manifests: string[] = [];
+  for (const entry of entries) {
+    if (entry.kind !== "file") continue;
+    if (entry.language !== null) languages.add(entry.language);
+    if (entry.classifications.includes("manifest")) manifests.push(entry.path);
+  }
+  return {
+    languages: [...languages].sort(compareUnicodeCodePoints),
+    manifests: manifests.sort(compareUnicodeCodePoints),
+  };
 };
-
-/** Derive the canonical language index from inventoried source files. */
-export const historicalSourceLanguages = (
-  entries: readonly z.infer<typeof sourceEntrySchema>[],
-): string[] =>
-  [
-    ...new Set(
-      entries.flatMap((entry) =>
-        entry.kind === "file" && entry.language !== null
-          ? [entry.language]
-          : [],
-      ),
-    ),
-  ].sort(compareUnicodeCodePoints);
-
-/** Derive the canonical manifest path index from inventoried source files. */
-export const historicalSourceManifests = (
-  entries: readonly z.infer<typeof sourceEntrySchema>[],
-): string[] =>
-  entries
-    .flatMap((entry) =>
-      entry.kind === "file" && entry.classifications.includes("manifest")
-        ? [entry.path]
-        : [],
-    )
-    .sort(compareUnicodeCodePoints);
 
 type GraphStructure = z.infer<typeof historicalSourceGraphStructureSchema>;
 
@@ -320,10 +342,50 @@ const checkSymlinks = (
   context: z.RefinementCtx,
 ): void => {
   const lookupPath = createReferenceSourcePathLookup(paths);
+  const excludedPaths = createReferenceSourcePathLookup(
+    graph.exclusions.map(({ path }) => path),
+  );
+  const excludedKinds = new Map<
+    string,
+    Set<"file" | "directory" | "symlink" | "other" | "unknown">
+  >();
+  for (const { path, entry_kind } of graph.exclusions) {
+    const kinds = excludedKinds.get(path) ?? new Set();
+    kinds.add(entry_kind);
+    excludedKinds.set(path, kinds);
+  }
   for (const [index, entry] of graph.entries.entries()) {
     if (entry.kind !== "symlink") continue;
     if (entry.target === null) continue;
-    const absolute = isPortableAbsoluteReferenceTarget(entry.target);
+    const resolved = posix.normalize(
+      posix.join(posix.dirname(entry.path), entry.target),
+    );
+    const escapesRoot = resolved.startsWith("../") || resolved === "..";
+    // The root is implicit; every other internal target needs an exact or
+    // uniquely Unicode-equivalent recorded inventory identity.
+    const inventoried =
+      resolved === "." || lookupPath.resolve(resolved) !== undefined;
+    const exactExcluded = excludedPaths.resolve(resolved);
+    let excluded = exactExcluded !== undefined;
+    for (
+      let candidate = posix.dirname(resolved);
+      candidate !== "." && candidate !== "/";
+      candidate = posix.dirname(candidate)
+    ) {
+      const excludedAncestor = excludedPaths.resolve(candidate);
+      if (excludedAncestor === undefined) continue;
+      const kinds = excludedKinds.get(excludedAncestor);
+      if (kinds?.size !== 1 || !kinds.has("directory")) {
+        excluded = false;
+        break;
+      }
+      excluded = true;
+    }
+    const ownedRelativeTarget =
+      !entry.target.startsWith("/") && !escapesRoot && inventoried;
+    const absolute =
+      isPortableAbsoluteReferenceTarget(entry.target) &&
+      !(entry.target_state === "internal" && ownedRelativeTarget);
     if (
       (entry.target_state === "external" && !absolute) ||
       (entry.target_state === "internal" && absolute)
@@ -334,18 +396,11 @@ const checkSymlinks = (
         path: ["entries", index, "target"],
       });
     if (entry.target_state !== "internal") continue;
-    const resolved = posix.normalize(
-      posix.join(posix.dirname(entry.path), entry.target),
-    );
-    if (
-      resolved.startsWith("../") ||
-      resolved === ".." ||
-      // The inventory root is implicit rather than an entry with path ".".
-      (resolved !== "." && lookupPath.resolve(resolved) === undefined)
-    )
+    if (escapesRoot || (!inventoried && !excluded))
       context.addIssue({
         code: "custom",
-        message: "Internal symlink target must resolve to an inventoried entry",
+        message:
+          "Internal symlink target must resolve to an inventoried entry or a recorded exclusion",
         path: ["entries", index, "target"],
       });
   }
@@ -355,25 +410,9 @@ const checkCompleteInventory = (
   graph: GraphStructure,
   context: z.RefinementCtx,
 ): void => {
-  if (graph.inventory_state !== "complete") return;
-  const partialEntry = graph.entries.some(
-    (entry) =>
-      entry.limitations.length > 0 ||
-      (entry.kind === "file" && entry.content_state !== "hashed") ||
-      (entry.kind === "directory" && entry.tree_state !== "enumerated") ||
-      (entry.kind === "symlink" && entry.target_state !== "internal"),
-  );
-  const partialRelationship = graph.relationships.some(
-    ({ parse_state, resolution }) =>
-      parse_state !== "parsed" ||
-      ["unresolved", "unknown"].includes(resolution),
-  );
   if (
-    !partialEntry &&
-    !partialRelationship &&
-    graph.parse_failures.length === 0 &&
-    graph.exclusions.length === 0 &&
-    graph.limitations.length === 0
+    graph.inventory_state !== "complete" ||
+    !historicalSourceInventoryHasPartialFacts(graph)
   )
     return;
   context.addIssue({
@@ -402,7 +441,7 @@ function checkGraphInvariants(
   checkSortedUnique(graph.languages, "languages", context);
   checkSortedUnique(graph.manifests, "manifests", context);
   checkSortedUnique(
-    graph.relationships.map(relationshipKey),
+    graph.relationships.map(historicalSourceRelationshipKey),
     "relationships",
     context,
   );
@@ -420,30 +459,16 @@ function checkGraphInvariants(
     context,
   );
 
-  if (
-    canonicalJson(graph.languages, "Reference source graph") !==
-    canonicalJson(
-      historicalSourceLanguages(graph.entries),
-      "Reference source graph",
+  const indexes = historicalSourceIndexes(graph.entries);
+  for (const [field, message] of [
+    ["languages", "languages must be derived from file entries"],
+    ["manifests", "manifests must be derived from classified file entries"],
+  ] as const)
+    if (
+      canonicalJson(graph[field], "Reference source graph") !==
+      canonicalJson(indexes[field], "Reference source graph")
     )
-  )
-    context.addIssue({
-      code: "custom",
-      message: "languages must be derived from file entries",
-      path: ["languages"],
-    });
-  if (
-    canonicalJson(graph.manifests, "Reference source graph") !==
-    canonicalJson(
-      historicalSourceManifests(graph.entries),
-      "Reference source graph",
-    )
-  )
-    context.addIssue({
-      code: "custom",
-      message: "manifests must be derived from classified file entries",
-      path: ["manifests"],
-    });
+      context.addIssue({ code: "custom", message, path: [field] });
 
   const paths = new Set(graph.entries.map(({ path }) => path));
   checkRelationships(graph, paths, context);
@@ -478,6 +503,11 @@ const rootCommitment = (
           target: entry.target,
           target_state: entry.target_state,
         };
+      case "unknown":
+        return {
+          kind: entry.kind,
+          path: entry.path,
+        };
     }
   }),
   exclusions,
@@ -503,15 +533,17 @@ export const createHistoricalSourceGraph = (
   });
 };
 
-/** Parse a graph and reject stale or caller-invented root commitments. */
-export const parseHistoricalSourceGraph = (
-  input: unknown,
-): HistoricalSourceGraph => historicalSourceGraphSchema.parse(input);
-
-/** Compute a deterministic graph commitment containing no absolute root path. */
-export const computeHistoricalSourceGraphSha256 = (input: unknown): string =>
+/** Commit semantic graph facts while retaining host-local diagnostic metadata separately. */
+const computeHistoricalSourceGraphSha256 = (
+  graph: HistoricalSourceGraph,
+): string =>
   digestCanonicalValue(
-    parseHistoricalSourceGraph(input),
+    {
+      ...graph,
+      entries: graph.entries.map(
+        ({ local_diagnostics: _local, ...entry }) => entry,
+      ),
+    },
     "Reference source graph",
   );
 
@@ -519,7 +551,7 @@ export const computeHistoricalSourceGraphSha256 = (input: unknown): string =>
 export const createHistoricalSourceManifest = (
   input: unknown,
 ): HistoricalSourceManifest => {
-  const graph = parseHistoricalSourceGraph(input);
+  const graph = historicalSourceGraphSchema.parse(input);
   const semantic = {
     schema: "HistoricalSourceManifest" as const,
     authority: "historical-reference" as const,
@@ -533,18 +565,4 @@ export const createHistoricalSourceManifest = (
     ...semantic,
     manifest_id: `hsm_${digestCanonicalValue(semantic, "Reference source graph")}`,
   });
-};
-
-/** Parse and verify a historical source manifest's semantic identifier. */
-export const parseHistoricalSourceManifest = (
-  input: unknown,
-): HistoricalSourceManifest => {
-  const manifest = historicalSourceManifestBaseSchema.parse(input);
-  const { manifest_id: manifestId, ...semantic } = manifest;
-  if (
-    `hsm_${digestCanonicalValue(semantic, "Reference source graph")}` !==
-    manifestId
-  )
-    throw new TypeError("Historical source manifest identifier does not match");
-  return manifest;
 };

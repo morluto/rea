@@ -1,19 +1,39 @@
 import { z } from "zod";
+import {
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "./parameterBudget.js";
+
+/** Additional regional pixel comparisons; full-image work has separate admission. */
+export const SCREENSHOT_REGION_PIXEL_VISIT_BUDGET = {
+  minimum: 1,
+  maximum: Number.MAX_SAFE_INTEGER,
+  default_value: 64 * 1024 * 1024,
+  unit: "count",
+} as const satisfies ParameterBudget;
+
+export const screenshotRegionPixelVisitBudgetSchema = parameterBudgetSchema(
+  SCREENSHOT_REGION_PIXEL_VISIT_BUDGET,
+)
+  .removeDefault()
+  .optional();
 
 /** Half-open rectangle in decoded PNG pixels, relative to the image origin. */
 export const webScreenshotRegionSchema = z.strictObject({
-  x: z.number().int().nonnegative(),
-  y: z.number().int().nonnegative(),
-  width: z.number().int().positive(),
-  height: z.number().int().positive(),
+  x: z.int().nonnegative(),
+  y: z.int().nonnegative(),
+  width: z.int().positive(),
+  height: z.int().positive(),
 });
 export type WebScreenshotRegion = z.infer<typeof webScreenshotRegionSchema>;
 
+export const webScreenshotRegionsSchema = z.array(webScreenshotRegionSchema);
+
 const pixelMetricsShape = {
-  compared_pixels: z.number().int().positive(),
-  changed_pixels: z.number().int().nonnegative(),
+  compared_pixels: z.int().positive(),
+  changed_pixels: z.int().nonnegative(),
   changed_ratio: z.number().min(0).max(1),
-  maximum_channel_delta: z.number().int().min(0).max(255),
+  maximum_channel_delta: z.int().min(0).max(255),
   mean_absolute_channel_delta: z.number().min(0).max(255),
   changed_bounds: webScreenshotRegionSchema.nullable(),
 };

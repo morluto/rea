@@ -4,6 +4,10 @@ import type * as t from "@babel/types";
 export interface SymbolicEnvironment {
   readonly values: ReadonlyMap<string, SymbolicValue>;
   readonly parent?: SymbolicEnvironment;
+  /** Stable activation identity, shared by its completed views. */
+  readonly activation?: object;
+  /** Known synchronous caller, distinct from lexical capture. */
+  readonly caller?: SymbolicEnvironment;
   /** Source point at which the current function is being symbolically executed. */
   readonly point?: t.Node;
   /** Lexical function scope for point-sensitive local initializer checks. */
@@ -12,6 +16,8 @@ export interface SymbolicEnvironment {
   readonly scopeNode?: t.Function;
   /** Completion boundary proven for this captured activation. */
   readonly completedAt?: t.Node;
+  /** Shared completion facts must remain unchanged through this later exit. */
+  readonly commonThrough?: t.Node;
 }
 
 export interface SymbolicCondition {
@@ -26,6 +32,23 @@ export interface SymbolicMetadata {
   readonly conditionUnresolved?: true;
 }
 
+export interface SymbolicMemberWrites {
+  /**
+   * Members the binding this value was read through visibly writes. Writes
+   * invalidate values independently of whether the member is enumerable.
+   */
+  readonly overwrittenMembers?: ReadonlySet<string>;
+  /** Enumeration overrides proven or left uncertain at this read boundary. */
+  readonly memberEnumeration?: ReadonlyMap<
+    string,
+    "present" | "absent" | "unknown"
+  >;
+  /** Array membership uncertainty, independent of invalidated argument values. */
+  readonly memberEnumerationUnknownCount?: number;
+  /** Descriptor changes remove the ordinary literal-property guarantees. */
+  readonly memberDescriptorChanges?: ReadonlySet<string>;
+}
+
 export interface SymbolicFunction extends SymbolicMetadata {
   readonly kind: "function";
   readonly node: t.Function;
@@ -36,12 +59,21 @@ export interface SymbolicFunction extends SymbolicMetadata {
 }
 
 export type SymbolicValue = (
-  | { readonly kind: "unknown"; readonly reason: string }
+  | {
+      readonly kind: "unknown";
+      readonly reason: string;
+      /** Stands for an unknown number of further elements, as a spread may. */
+      readonly unknownCount?: true;
+    }
   | {
       readonly kind: "literal";
       readonly value: string | number | boolean | null | undefined;
     }
-  | { readonly kind: "external"; readonly path: readonly string[] }
+  | {
+      readonly kind: "external";
+      readonly path: readonly string[];
+      readonly loaderAuthority?: "candidate";
+    }
   | {
       readonly kind: "object";
       readonly node: t.ObjectExpression;
@@ -51,6 +83,8 @@ export type SymbolicValue = (
       readonly kind: "namespace";
       readonly bindingId: string;
       readonly environment: SymbolicEnvironment;
+      /** Namespace identity does not establish the mutable root's runtime value. */
+      readonly runtimeValueUnknown?: true;
     }
   | {
       readonly kind: "loader";
@@ -62,14 +96,30 @@ export type SymbolicValue = (
       readonly values: ReadonlyMap<string, SymbolicValue>;
     }
   | { readonly kind: "union"; readonly values: readonly SymbolicValue[] }
+  | { readonly kind: "iterator" }
+  | {
+      readonly kind: "promise";
+      readonly value: SymbolicValue;
+      readonly returnPoint?: t.Node;
+    }
   | SymbolicFunction
 ) &
-  SymbolicMetadata;
+  SymbolicMetadata &
+  SymbolicMemberWrites;
 
 export const symbolicUnknown = (reason: string): SymbolicValue => ({
   kind: "unknown",
   reason,
 });
+/** The unknown rest of an argument list or array, such as an unknown spread. */
+export const symbolicUnknownCount = (reason: string): SymbolicValue => ({
+  kind: "unknown",
+  reason,
+  unknownCount: true,
+});
+export const symbolicHasUnknownCount = (
+  value: SymbolicValue | undefined,
+): boolean => value?.kind === "unknown" && value.unknownCount === true;
 export const symbolicVariants = (
   value: SymbolicValue,
 ): readonly SymbolicValue[] =>
@@ -81,6 +131,7 @@ export const symbolicUnion = (
   return unique.length === 1 ? unique[0]! : { kind: "union", values: unique };
 };
 export const symbolicTruth = (value: SymbolicValue): boolean | undefined => {
+  if (value.kind === "namespace" && value.runtimeValueUnknown) return undefined;
   if (value.kind === "union") {
     const choices = value.values.map(symbolicTruth);
     return choices.length > 0 &&
@@ -90,9 +141,16 @@ export const symbolicTruth = (value: SymbolicValue): boolean | undefined => {
   }
   return value.kind === "literal"
     ? Boolean(value.value)
-    : ["function", "object", "namespace", "array", "record", "loader"].includes(
-          value.kind,
-        )
+    : [
+          "function",
+          "object",
+          "namespace",
+          "array",
+          "record",
+          "loader",
+          "promise",
+          "iterator",
+        ].includes(value.kind)
       ? true
       : undefined;
 };

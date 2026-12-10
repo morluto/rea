@@ -1,23 +1,33 @@
+import { completeSummaryView } from "./analysisViewBase.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import {
+  invalidAnalysisViewSubject,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import { z } from "zod";
-import type { AnalysisError } from "../analysisErrorBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
-import { err, ok, type Result } from "../result.js";
+import { ok } from "../result.js";
+import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   wasmArtifactSchema,
   wasmArtifactMatchesSubject,
 } from "../wasm/wasmArtifact.js";
-import { analysisInputErrorFromIssues } from "../inputIssueProjection.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  analysisViewInputError,
-  type AnalysisViewParent,
-  type AnalysisViewRequest,
-  type UnsignedAnalysisView,
-} from "./analysisView.js";
+  ownedView,
+  type AdmittedView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
 import {
   completeWithinViewCoverage,
-  pageViewCoverage,
+  type AnalysisViewCoverage,
 } from "./analysisViewCoverage.js";
-import { analysisTextPage } from "./analysisViewText.js";
+import {
+  analysisTextPage,
+  analysisTextPageItemSchema,
+} from "./analysisViewText.js";
+import { evidenceSubjectTarget } from "../evidence.js";
 
 /** Source forms and text from completed WASM Evidence; this never executes a VM. */
 export const wasmViewRequestSchema = z.strictObject({
@@ -33,8 +43,8 @@ export const wasmViewRequestSchema = z.strictObject({
     "details",
     "tool_profile",
   ]),
-  offset: z.number().int().nonnegative().default(0),
-  limit: z.number().int().positive().default(64),
+  offset: z.int().nonnegative().default(0),
+  limit: z.int().positive().default(64),
 });
 
 export const wasmViewItemSchema = z.union([
@@ -43,88 +53,63 @@ export const wasmViewItemSchema = z.union([
   wasmArtifactSchema.shape.candidates,
   wasmArtifactSchema.shape.glue,
   wasmArtifactSchema.shape.tool_profile,
-  z.strictObject({ text: z.string(), unit: z.literal("utf16-code-units") }),
+  analysisTextPageItemSchema,
 ]);
 
 /** Counts are observations of the completed producer, independent of runtime semantics. */
 export const wasmSummarySchema = z.strictObject({
   bytes: wasmArtifactSchema.shape.artifact.shape.bytes,
   validation: wasmArtifactSchema.shape.validation,
+  debug_name_metadata: wasmArtifactSchema.shape.debug_name_metadata,
+  custom_section_warnings: wasmArtifactSchema.shape.custom_section_warnings,
   available_counts: z.strictObject({
-    sections: z.number().int().nonnegative(),
-    imports: z.number().int().nonnegative(),
-    exports: z.number().int().nonnegative(),
-    candidates: z.number().int().nonnegative(),
-    glue: z.number().int().nonnegative(),
+    sections: z.int().nonnegative(),
+    imports: z.int().nonnegative(),
+    exports: z.int().nonnegative(),
+    candidates: z.int().nonnegative(),
+    glue: z.int().nonnegative(),
   }),
   wat: wasmArtifactSchema.shape.wat
     .omit({ text: true })
-    .extend({ code_units: z.number().int().nonnegative() }),
+    .extend({ code_units: z.int().nonnegative() }),
   tool_profile: wasmArtifactSchema.shape.tool_profile,
   runtime_execution: wasmArtifactSchema.shape.runtime_execution,
   network_fetch: wasmArtifactSchema.shape.network_fetch,
-  limitation_count: z.number().int().nonnegative(),
+  limitation_count: z.int().nonnegative(),
 });
+
+const readWasmArtifact = createAnalysisViewResultReader(wasmArtifactSchema);
 
 /** Read the exact retained WABT forms with source identity and explicit uncertainty. */
 export const projectWasmArtifactView = (
   parent: AnalysisViewParent,
-  view: AnalysisViewRequest,
-): Result<UnsignedAnalysisView, AnalysisError> => {
-  if (view.kind !== "summary" && view.kind !== "wasm")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message: "WASM Evidence supports summary and wasm views.",
-        },
-      ]),
+  admitted: AdmittedView,
+) => {
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof wasmViewRequestSchema>
+  >(admitted, "summary", "wasm");
+  if (view === undefined)
+    return invalidAnalysisView(
+      "WASM Evidence supports summary and wasm views.",
     );
-  const parsed = wasmArtifactSchema.safeParse(parent.normalizedResult);
-  if (!parsed.success)
-    return err(
-      analysisInputErrorFromIssues(
-        "inspect_analysis_view",
-        parsed.error.issues.map((issue) => ({
-          ...issue,
-          path: ["source", "normalized_result", ...issue.path],
-        })),
-        { source: { normalized_result: parent.normalizedResult } },
-        { cause: parsed.error },
-      ),
-    );
-  const report = parsed.data;
+  const parsed = readWasmArtifact(parent);
+  if (!parsed.ok) return parsed;
+  const report = parsed.value;
   if (
     !wasmArtifactMatchesSubject(
       report.artifact,
-      parent.subject == null
-        ? null
-        : {
-            path: parent.subject.local_path,
-            sha256: parent.subject.digest.sha256,
-            format: parent.subject.format,
-          },
+      evidenceSubjectTarget(parent.subject),
     )
   )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "subject"],
-          reason: "invalid_value",
-          message:
-            "WASM parent Evidence subject must identify the report's exact path and SHA-256.",
-        },
-      ]),
+    return invalidAnalysisViewSubject(
+      "WASM parent Evidence subject must identify the report's file format and SHA-256.",
     );
   const limitations = uniqueSorted([
     ...parent.limitations,
     ...report.limitations,
   ]);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_wasm_artifact" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_wasm_artifact"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations,
     unknowns: [
@@ -136,54 +121,42 @@ export const projectWasmArtifactView = (
         : []),
     ],
   };
-  if (view.kind === "summary")
-    return ok({
-      kind: "summary",
-      view,
-      ...shared,
-      summary: {
-        bytes: report.artifact.bytes,
-        validation: report.validation,
-        available_counts: {
-          sections: report.sections.length,
-          imports: report.imports.length,
-          exports: report.exports.length,
-          candidates: report.candidates.length,
-          glue: report.glue.length,
-        },
-        wat: {
-          sha256: report.wat.sha256,
-          representation: report.wat.representation,
-          code_units: report.wat.text.length,
-        },
-        tool_profile: report.tool_profile,
-        runtime_execution: report.runtime_execution,
-        network_fetch: report.network_fetch,
-        limitation_count: limitations.length,
+  if (view.kind === "summary") {
+    const summary = {
+      bytes: report.artifact.bytes,
+      validation: report.validation,
+      debug_name_metadata: report.debug_name_metadata,
+      custom_section_warnings: report.custom_section_warnings,
+      available_counts: {
+        sections: report.sections.length,
+        imports: report.imports.length,
+        exports: report.exports.length,
+        candidates: report.candidates.length,
+        glue: report.glue.length,
       },
-      coverage: completeWithinViewCoverage(
-        report.sections.length + report.imports.length + report.exports.length,
-        report.sections.length + report.imports.length + report.exports.length,
-      ),
-    });
+      wat: {
+        sha256: report.wat.sha256,
+        representation: report.wat.representation,
+        code_units: report.wat.text.length,
+      },
+      tool_profile: report.tool_profile,
+      runtime_execution: report.runtime_execution,
+      network_fetch: report.network_fetch,
+      limitation_count: limitations.length,
+    };
+    const examined =
+      report.sections.length + report.imports.length + report.exports.length;
+    return completeSummaryView(shared, view, summary, examined);
+  }
+  const result = <Item>(item: Item, coverage: AnalysisViewCoverage) =>
+    ok({ kind: "wasm" as const, view, item, coverage, ...shared });
   if (view.facet === "tool_profile") {
     if (view.offset !== 0)
-      return err(
-        analysisViewInputError([
-          {
-            path: ["view", "offset"],
-            reason: "invalid_value",
-            message: "Singleton tool_profile requires offset 0.",
-          },
-        ]),
+      return invalidAnalysisView(
+        "Singleton tool_profile requires offset 0.",
+        "offset",
       );
-    return ok({
-      kind: "wasm",
-      view,
-      item: report.tool_profile,
-      coverage: completeWithinViewCoverage(1, 1),
-      ...shared,
-    });
+    return result(report.tool_profile, completeWithinViewCoverage(1));
   }
   if (
     view.facet === "wat" ||
@@ -192,17 +165,18 @@ export const projectWasmArtifactView = (
   ) {
     const text = view.facet === "wat" ? report.wat.text : report[view.facet];
     const page = analysisTextPage(text, view.offset, view.limit, view.facet);
-    return page.ok
-      ? ok({ kind: "wasm", view, ...page.value, ...shared })
-      : page;
+    return page.ok ? result(page.value.item, page.value.coverage) : page;
   }
   const rows = report[view.facet];
-  const item = rows.slice(view.offset, view.offset + view.limit);
-  return ok({
-    kind: "wasm",
+  type Row = (typeof rows)[number];
+  const context = { kind: "wasm", view, ...shared };
+  const page = selectViewPageWithSingleRowFallback<Row, Row>(
+    rows,
     view,
-    item,
-    coverage: pageViewCoverage(view.offset, item.length, rows.length),
-    ...shared,
-  });
+    { matches: undefined, project: (row) => row },
+    context,
+    `WASM ${view.facet}`,
+  );
+  // The selector returns a subset of one homogeneous facet.
+  return result(page.items as typeof rows, page.coverage);
 };

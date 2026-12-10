@@ -1,0 +1,300 @@
+import { coverageStatusSchema } from "../coverage.js";
+import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { z } from "zod";
+import {
+  protobufDecodingSchema,
+  protobufDecodingObjectSchema,
+  protobufFieldSchema,
+  protobufFrameSchema,
+  type ProtobufDecoding,
+  type ProtobufField,
+} from "../protobufWire.js";
+import type { WebNetworkCapture } from "../webNetworkCapture.js";
+import { filterSet } from "./selectViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
+import { jsonValueByteLength } from "../jsonValueByteLength.js";
+import { ok } from "../result.js";
+import {
+  ANALYSIS_VIEW_PAGE_BYTES,
+  analysisViewPageTooLarge,
+} from "./analysisViewErrors.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
+import { PLACEHOLDER_COVERAGE } from "./byteBoundedViewRows.js";
+import { pageViewCoverage } from "./analysisViewCoverage.js";
+
+const body = {
+  record_ordinal: z.number().int().nonnegative(),
+  body_pointer: z.string(),
+  body_sha256: z.string(),
+  body_status: protobufDecodingSchema.shape.status,
+  offset_basis: protobufDecodingSchema.shape.offset_basis,
+};
+const bodyRow = protobufDecodingObjectSchema
+  .omit({
+    pointer: true,
+    body_sha256: true,
+    offset_basis: true,
+    frames: true,
+    fields: true,
+  })
+  .extend({
+    ...body,
+    frame_count: z.number().int().nonnegative(),
+    field_count: z.number().int().nonnegative(),
+  });
+const frameRow = protobufFrameSchema.extend(body);
+const fieldRow = protobufFieldSchema.extend(body);
+const page = {
+  kind: z.literal("protobuf"),
+  record_ordinals: z.array(z.number().int().nonnegative()).optional(),
+  body_pointers: z.array(z.string()).optional(),
+  offset: z.number().int().nonnegative().default(0),
+  limit: z.number().int().positive().default(64),
+};
+
+/** Batch selectors intersect; omitted filters select all retained decoding facts. */
+export const protobufViewRequestSchema = z.discriminatedUnion("collection", [
+  z.strictObject({
+    ...page,
+    collection: z.literal("bodies"),
+    fields: z.array(bodyRow.keyof()).optional(),
+  }),
+  z.strictObject({
+    ...page,
+    collection: z.literal("frames"),
+    frame_indices: z.array(z.number().int().nonnegative()).optional(),
+    fields: z.array(frameRow.keyof()).optional(),
+  }),
+  z.strictObject({
+    ...page,
+    collection: z.literal("fields"),
+    frame_indices: z.array(z.number().int().nonnegative()).optional(),
+    field_ids: z.array(z.string()).optional(),
+    field_numbers: z.array(z.number().int().positive()).optional(),
+    schema_names: z.array(z.string()).optional(),
+    fields: z.array(fieldRow.keyof()).optional(),
+  }),
+]);
+const embeddedRowFields = new Set(["frames", "fields", "pointer"]);
+const optInRowFields = new Set(["text", "schema_value", "schema_enum_values"]);
+
+const requiredBodyFields = {
+  record_ordinal: true,
+  body_pointer: true,
+  body_sha256: true,
+  body_status: true,
+  offset_basis: true,
+} as const;
+const mandatoryFields = {
+  bodies: requiredBodyFields,
+  frames: { ...requiredBodyFields, index: true, offset: true },
+  fields: {
+    ...requiredBodyFields,
+    index: true,
+    frame_index: true,
+    field_id: true,
+    parent_field_id: true,
+    offset: true,
+    payload_offset: true,
+    payload_bytes: true,
+  },
+} as const;
+export const protobufViewItemsSchema = z.union([
+  z.array(bodyRow.partial().required(mandatoryFields.bodies)),
+  z.array(frameRow.partial().required(mandatoryFields.frames)),
+  z.array(fieldRow.partial().required(mandatoryFields.fields)),
+]);
+export const protobufViewContextSchema = z.strictObject({
+  source_status: coverageStatusSchema,
+  retained_decoded_bodies: z.number().int().nonnegative(),
+});
+type Request = z.output<typeof protobufViewRequestSchema>;
+type Body = { recordOrdinal: number; decoding: ProtobufDecoding };
+const checkedBodies = new WeakMap<object, readonly Body[]>();
+interface FieldSelection {
+  readonly key: string;
+  readonly frames: ReadonlySet<number> | undefined;
+  readonly ids: ReadonlySet<string> | undefined;
+  readonly numbers: ReadonlySet<number> | undefined;
+  readonly names: ReadonlySet<string> | undefined;
+  readonly rows: WeakMap<object, readonly ProtobufField[]> | undefined;
+}
+const fieldQueries = new WeakMap<object, FieldSelection>();
+const fieldSelection = (
+  report: WebNetworkCapture,
+  bodies: readonly Body[],
+  view: Extract<Request, { collection: "fields" }>,
+  reusable: boolean,
+): FieldSelection | undefined => {
+  const selectors = [
+    view.frame_indices,
+    view.field_ids,
+    view.field_numbers,
+    view.schema_names,
+  ];
+  if (selectors.every((value) => value === undefined)) return undefined;
+  const key = JSON.stringify(selectors);
+  const cached = reusable ? fieldQueries.get(report) : undefined;
+  if (cached?.key === key) return cached;
+  // Selector strings must fit within one 8-byte reference per retained field.
+  // One filter per parent avoids multiplying large keys/sets by its body count.
+  const referenceBytes = bodies.reduce(
+    (sum, body) => sum + body.decoding.fields.length * 8,
+    0,
+  );
+  const cache = reusable && key.length * 2 <= referenceBytes;
+  const selection: FieldSelection = {
+    key,
+    frames: filterSet(view.frame_indices),
+    ids: filterSet(view.field_ids),
+    numbers: filterSet(view.field_numbers),
+    names: filterSet(view.schema_names),
+    rows: cache ? new WeakMap() : undefined,
+  };
+  if (cache) fieldQueries.set(report, selection);
+  return selection;
+};
+const selectFields = (
+  decoding: ProtobufDecoding,
+  selection: FieldSelection | undefined,
+): readonly ProtobufField[] => {
+  if (selection === undefined) return decoding.fields;
+  const cached = selection.rows?.get(decoding);
+  if (cached !== undefined) return cached;
+  const { frames, ids, numbers, names } = selection;
+  const rows = decoding.fields.filter(
+    (field) =>
+      (frames === undefined || frames.has(field.frame_index)) &&
+      (ids === undefined || ids.has(field.field_id)) &&
+      (numbers === undefined || numbers.has(field.number)) &&
+      (names === undefined ||
+        (field.schema_name !== undefined && names.has(field.schema_name))),
+  );
+  selection.rows?.set(decoding, rows);
+  return rows;
+};
+
+/** Pages select owner-parsed facts; neither payloads nor descriptors are decoded again. */
+export const projectProtobufCapturePage = <
+  Shared extends { readonly parent_evidence_id: string },
+>(
+  report: WebNetworkCapture,
+  view: Request,
+  shared: Shared,
+) => {
+  const reusable = isImmutableJsonSnapshot(report);
+  let bodies = reusable ? checkedBodies.get(report) : undefined;
+  if (bodies === undefined) {
+    bodies = report.records.flatMap((record) =>
+      (record.protobuf ?? []).map((decoding) => ({
+        recordOrdinal: record.ordinal,
+        decoding,
+      })),
+    );
+    if (reusable) checkedBodies.set(report, bodies);
+  }
+  const selection =
+    view.collection === "fields"
+      ? fieldSelection(report, bodies, view, reusable)
+      : undefined;
+  const ordinals = filterSet(view.record_ordinals);
+  const pointers = filterSet(view.body_pointers);
+  const frames =
+    view.collection === "frames" ? filterSet(view.frame_indices) : undefined;
+  const mandatory = Object.keys(mandatoryFields[view.collection]);
+  const fields = view.fields;
+  let total = 0;
+  const items: Record<string, unknown>[] = [];
+  const envelope = {
+    ...shared,
+    kind: "protobuf" as const,
+    view,
+    retained_decoded_bodies: bodies.length,
+  };
+  const tooLarge = () =>
+    analysisViewPageTooLarge(
+      shared.parent_evidence_id,
+      "The selected Protobuf projection cannot fit in one analysis-view page.",
+      { collection: view.collection },
+    );
+  let pageBytes = viewPageBytesWithDigest({
+    ...envelope,
+    items: [],
+    source_status: "complete", // Reserve the longest possible status.
+    coverage: PLACEHOLDER_COVERAGE,
+  } as unknown as JsonValue);
+  if (pageBytes > ANALYSIS_VIEW_PAGE_BYTES) return tooLarge();
+  let byteLimited = false;
+  let sourceStatus: "complete" | "partial" | "unknown" =
+    report.protobuf_coverage?.status === "partial"
+      ? "partial"
+      : bodies.length === 0
+        ? "unknown"
+        : "complete";
+  for (const entry of bodies) {
+    const { recordOrdinal, decoding } = entry;
+    if (
+      (ordinals !== undefined && !ordinals.has(recordOrdinal)) ||
+      (pointers !== undefined && !pointers.has(decoding.pointer))
+    )
+      continue;
+    if (decoding.status !== "complete") sourceStatus = "partial";
+    const rows =
+      view.collection === "bodies"
+        ? [decoding]
+        : view.collection === "frames"
+          ? frames === undefined
+            ? decoding.frames
+            : decoding.frames.filter((frame) => frames.has(frame.index))
+          : selectFields(decoding, selection);
+    const from = Math.max(0, view.offset - total);
+    const to = Math.min(rows.length, view.offset + view.limit - total);
+    for (let index = from; index < to && !byteLimited; index++) {
+      const source = rows[index]!;
+      const row: Record<string, unknown> =
+        view.collection === "bodies"
+          ? {
+              ...decoding,
+              frame_count: decoding.frames.length,
+              field_count: decoding.fields.length,
+            }
+          : source;
+      const projected: Record<string, unknown> = {
+        record_ordinal: recordOrdinal,
+        body_pointer: decoding.pointer,
+        body_sha256: decoding.body_sha256,
+        body_status: decoding.status,
+        offset_basis: decoding.offset_basis,
+      };
+      for (const key of fields ?? Object.keys(row))
+        if (
+          !embeddedRowFields.has(key) &&
+          (fields != null || !optInRowFields.has(key)) &&
+          Object.hasOwn(row, key)
+        )
+          projected[key] = row[key];
+      for (const key of mandatory)
+        if (Object.hasOwn(row, key)) projected[key] = row[key];
+      const rowBytes =
+        jsonValueByteLength(
+          projected as JsonValue,
+          ANALYSIS_VIEW_PAGE_BYTES - pageBytes,
+        ) + Number(items.length > 0);
+      if (pageBytes + rowBytes > ANALYSIS_VIEW_PAGE_BYTES) {
+        if (items.length === 0) return tooLarge();
+        // Keep counting matches and collecting source coverage across later bodies.
+        byteLimited = true;
+        break;
+      }
+      pageBytes += rowBytes;
+      items.push(projected);
+    }
+    total += rows.length;
+  }
+  return ok({
+    ...envelope,
+    items: protobufViewItemsSchema.parse(items),
+    source_status: sourceStatus,
+    coverage: pageViewCoverage(view.offset, items.length, total),
+  });
+};

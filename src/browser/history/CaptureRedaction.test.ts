@@ -1,5 +1,9 @@
+import { LosslessNumber } from "lossless-json";
 import { expect, it } from "vitest";
-import { CaptureRedaction } from "./CaptureRedaction.js";
+import {
+  CaptureRedaction,
+  isCaptureCredentialHeaderBytes,
+} from "./CaptureRedaction.js";
 
 it.each([
   {
@@ -26,7 +30,7 @@ it.each([
   "excludes URL userinfo after optional whitespace while preserving the original header text: $value",
   ({ value, expected }) => {
     const redactor = new CaptureRedaction([]);
-    expect(redactor.text(value, "/response/headers/0/value", true)).toBe(
+    expect(redactor.text(value, "/response/headers/0/value", {})).toBe(
       expected,
     );
     expect(redactor.redactions).toEqual([
@@ -56,7 +60,7 @@ it.each([
   "/\t/user:password@example.test/path",
 ])("excludes credentials whose raw URL span is ambiguous: %s", (value) => {
   const redactor = new CaptureRedaction([]);
-  expect(redactor.text(value, "/request/url", true)).toBeNull();
+  expect(redactor.text(value, "/request/url", {})).toBeNull();
   expect(redactor.redactions).toEqual([
     { pointer: "/request/url", reason: "transport-credential" },
   ]);
@@ -66,7 +70,7 @@ it.each([
 it("uses non-special URL authority rules to remove the complete userinfo span", () => {
   const value = "custom://user:secret@part\\more:password@host/path";
   const redactor = new CaptureRedaction([]);
-  expect(redactor.text(value, "/response/redirectURL", true)).toBe(
+  expect(redactor.text(value, "/response/redirectURL", {})).toBe(
     "custom://host/path",
   );
   expect(redactor.redactions).toEqual([
@@ -83,7 +87,7 @@ it("preserves noncanonical URLs and path/query userinfo lookalikes without parse
     "//invalid host\\user:password@literal",
   ]) {
     const redactor = new CaptureRedaction([]);
-    expect(redactor.text(value, "/request/url", true)).toBe(value);
+    expect(redactor.text(value, "/request/url", {})).toBe(value);
     expect(redactor.redactions).toEqual([]);
   }
 });
@@ -104,4 +108,48 @@ it("matches scalar UTF-8 declarations and complete surrogate pairs exactly", () 
   expect(
     new CaptureRedaction(["\ud83d\ude00"]).sensitiveBytes(Buffer.from("😀")),
   ).toBe(true);
+});
+
+it("redacts a recorded decimal when its normalized reported value is sensitive", () => {
+  const value = new LosslessNumber("1.000e21");
+  expect(new CaptureRedaction([]).number(value, "/count")).toEqual({
+    reported: 1e21,
+    literal: "1.000e21",
+  });
+  expect(new CaptureRedaction(["1e+21"]).number(value, "/count")).toBeNull();
+});
+
+it.each(["authorization", "Authorization", "COOKIE", "Proxy-Authorization"])(
+  "matches a credential header name in bytes in any ASCII case: %s",
+  (name) => {
+    const bytes = Buffer.from(`x-${name}:`);
+    expect(isCaptureCredentialHeaderBytes(bytes, 2, 2 + name.length)).toBe(
+      true,
+    );
+  },
+);
+
+it("does not match a credential header name by prefix or inside another name", () => {
+  const bytes = Buffer.from("Authorizations");
+  expect(isCaptureCredentialHeaderBytes(bytes, 0, bytes.length)).toBe(false);
+  expect(isCaptureCredentialHeaderBytes(bytes, 0, 12)).toBe(false);
+});
+
+it("interprets a relative redirect against the recorded request URL's scheme", () => {
+  // A backslash ends the authority only for special schemes, so this userinfo
+  // exists only when the redirect resolves against the non-special request URL.
+  const location = "//user\\:password@example.test/next";
+  const redactor = new CaptureRedaction([], {
+    request: { url: "ssh://host.example.test/start" },
+  });
+  expect(
+    redactor.text(
+      location,
+      "/response/redirectURL",
+      redactor.harTransportUrl("/response/redirectURL"),
+    ),
+  ).toBe("//example.test/next");
+  expect(redactor.redactions).toEqual([
+    { pointer: "/response/redirectURL", reason: "transport-credential" },
+  ]);
 });

@@ -4,15 +4,33 @@ import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
 import { createStrippedAsarAddon } from "../../fixtures/strippedAsarAddon.js";
+import { completeEvidenceCliArguments } from "../../support/completeEvidenceByDefault.js";
 
 const execute = promisify(execFile);
 const run = async (arguments_: readonly string[]): Promise<unknown> => {
   const { stdout } = await execute(
     process.execPath,
-    ["scripts/rea.mjs", ...arguments_, "--json"],
+    [
+      "scripts/rea.mjs",
+      ...(await completeEvidenceCliArguments(arguments_)),
+      "--json",
+    ],
     { cwd: process.cwd(), maxBuffer: 16 * 1024 * 1024 },
   );
   return JSON.parse(stdout);
+};
+
+const runFailure = async (arguments_: readonly string[]): Promise<unknown> => {
+  try {
+    await run(arguments_);
+  } catch (cause: unknown) {
+    if (typeof cause !== "object" || cause === null || !("stdout" in cause))
+      throw cause;
+    const stdout = cause.stdout;
+    if (typeof stdout !== "string") throw cause;
+    return JSON.parse(stdout);
+  }
+  throw new Error("Expected the CLI command to fail");
 };
 
 it.each(["analyze-javascript-application", "analyze"])(
@@ -40,9 +58,61 @@ it.each(["analyze-javascript-application", "analyze"])(
 
 it("rejects the JavaScript integrity policy on binary-only inspection", async () => {
   await expect(
-    run(["inspect", "unused.asar", "--integrityPolicy", "record-and-continue"]),
+    run([
+      "inspect",
+      "unused.asar",
+      "--integrity-policy",
+      "record-and-continue",
+    ]),
   ).rejects.toMatchObject({
     code: 1,
-    stdout: expect.stringContaining("Unknown flag: --integrityPolicy"),
+    stdout: expect.stringContaining("Unknown flag: --integrity-policy"),
   });
+});
+
+it.each(["fail", "record-and-continue"] as const)(
+  "rejects the explicitly selected %s integrity policy on a binary analyze target",
+  async (policy) => {
+    const failure = await runFailure([
+      "analyze",
+      "unused.bin",
+      "--integrity-policy",
+      policy,
+    ]);
+    expect(failure).toMatchObject({
+      code: "invalid_request",
+      details: {
+        issues: [
+          {
+            path: ["integrityPolicy"],
+            reason: "invalid_value",
+            message: expect.stringMatching(
+              /--integrity-policy.*static JavaScript ASAR\/directory.*native program target.*does not take it/u,
+            ),
+          },
+        ],
+      },
+    });
+  },
+);
+
+it("still routes a binary analyze target without an integrity policy", async () => {
+  await expect(run(["analyze", "unused.bin"])).rejects.toMatchObject({
+    code: 1,
+    stdout: expect.stringContaining("target does not exist"),
+  });
+});
+
+it("advertises the optional integrity policy without an undefined union", async () => {
+  const schema = (await run(["analyze", "--schema"])) as {
+    options?: { properties?: { integrityPolicy?: unknown } };
+  };
+  const policy = schema.options?.properties?.integrityPolicy;
+  expect(policy).toMatchObject({
+    type: "string",
+    enum: ["fail", "record-and-continue"],
+    default: "fail",
+    description: "Behavior when declared application integrity does not match",
+  });
+  expect(JSON.stringify(policy)).not.toContain("undefined");
 });

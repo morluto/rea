@@ -1,17 +1,19 @@
-import { createHash } from "node:crypto";
-
 import { z } from "zod";
 
 import {
+  groupUnknownHistories,
   parseEvidenceBundle,
-  serializeEvidenceBundle,
+  referencedEvidenceIds,
+  serializeValidatedEvidenceBundle,
   type EvidenceBundle,
 } from "./evidenceBundle.js";
+import { AnalysisInputError } from "./analysisErrorCore.js";
 import type { ResidualUnknown } from "./residualUnknown.js";
-import { digestSchema } from "./../domain/digests.js";
-import { prefixedDigestSchema } from "./../domain/digests.js";
+import { digestSchema, prefixedDigestSchema } from "./../domain/digests.js";
+import { compareAsciiStrings, uniqueSorted } from "./canonicalOrdering.js";
 import { comparisonStatusSchema } from "./comparisonStatus.js";
 import { localPathStringSchema } from "./localPath.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
 const classificationSchema = z.enum([
@@ -29,7 +31,7 @@ export const bundleComparisonInputSchema = z.strictObject({
   right_bundle_path: localPathStringSchema,
   record_pairs: z
     .array(
-      z.object({
+      z.strictObject({
         left_evidence_id: evidenceIdSchema,
         right_evidence_id: evidenceIdSchema,
       }),
@@ -59,16 +61,16 @@ export const bundleComparisonResultSchema = z.object({
   left_bundle_sha256: digestSchema,
   right_bundle_sha256: digestSchema,
   summary: z.object({
-    records_unchanged: z.number().int().min(0),
-    records_added: z.number().int().min(0),
-    records_removed: z.number().int().min(0),
-    records_changed: z.number().int().min(0),
-    unknowns_unchanged: z.number().int().min(0),
-    unknowns_added: z.number().int().min(0),
-    unknowns_removed: z.number().int().min(0),
-    unknowns_advanced: z.number().int().min(0),
-    unknowns_diverged: z.number().int().min(0),
-    unresolved: z.number().int().min(0),
+    records_unchanged: z.int().min(0),
+    records_added: z.int().min(0),
+    records_removed: z.int().min(0),
+    records_changed: z.int().min(0),
+    unknowns_unchanged: z.int().min(0),
+    unknowns_added: z.int().min(0),
+    unknowns_removed: z.int().min(0),
+    unknowns_advanced: z.int().min(0),
+    unknowns_diverged: z.int().min(0),
+    unresolved: z.int().min(0),
   }),
   changes: z.array(bundleChangeSchema),
   limitations: z.array(z.string()),
@@ -78,7 +80,7 @@ export type BundleComparisonResult = z.infer<
   typeof bundleComparisonResultSchema
 >;
 type BundleChange = z.infer<typeof bundleChangeSchema>;
-type RecordPair = z.infer<
+export type BundleRecordPair = z.infer<
   typeof bundleComparisonInputSchema
 >["record_pairs"][number];
 
@@ -86,7 +88,7 @@ type RecordPair = z.infer<
 export const compareBundles = (
   leftInput: unknown,
   rightInput: unknown,
-  recordPairs: readonly RecordPair[] = [],
+  recordPairs: readonly BundleRecordPair[] = [],
 ): BundleComparisonResult => {
   const left = parseEvidenceBundle(leftInput);
   const right = parseEvidenceBundle(rightInput);
@@ -95,18 +97,15 @@ export const compareBundles = (
   const recordResult = compareRecords(left, right, recordPairs);
   const unknownResult = compareUnknowns(left, right);
   const changes = [...recordResult.changes, ...unknownResult.changes].sort(
-    compareChanges,
+    (left, right) =>
+      compareAsciiStrings(changeSortKey(left), changeSortKey(right)),
   );
   const unresolved = changes.filter(
     ({ conclusion_kind: kind }) => kind !== "observed_change",
   ).length;
   return bundleComparisonResultSchema.parse({
     status:
-      leftDigest === rightDigest && changes.length === 0
-        ? "unchanged"
-        : unresolved > 0
-          ? "unknown"
-          : "changed",
+      unresolved > 0 ? "unknown" : changes.length > 0 ? "changed" : "unchanged",
     left_bundle_sha256: leftDigest,
     right_bundle_sha256: rightDigest,
     summary: {
@@ -126,7 +125,7 @@ export const compareBundles = (
 const compareRecords = (
   left: EvidenceBundle,
   right: EvidenceBundle,
-  pairs: readonly RecordPair[],
+  pairs: readonly BundleRecordPair[],
 ) => {
   const leftIds = new Set(left.records.map(({ evidence_id: id }) => id));
   const rightIds = new Set(right.records.map(({ evidence_id: id }) => id));
@@ -134,20 +133,31 @@ const compareRecords = (
   const pairedRight = new Set<string>();
   const changes: BundleChange[] = [];
   let changed = 0;
-  for (const pair of pairs) {
+  for (const [index, pair] of pairs.entries()) {
     if (!leftIds.has(pair.left_evidence_id))
-      throw new TypeError(
+      throw recordPairFailure(
+        index,
+        "left_evidence_id",
         `Explicit pair references missing left evidence ${pair.left_evidence_id}`,
       );
     if (!rightIds.has(pair.right_evidence_id))
-      throw new TypeError(
+      throw recordPairFailure(
+        index,
+        "right_evidence_id",
         `Explicit pair references missing right evidence ${pair.right_evidence_id}`,
       );
-    if (
-      pairedLeft.has(pair.left_evidence_id) ||
-      pairedRight.has(pair.right_evidence_id)
-    )
-      throw new TypeError("Explicit evidence pairs must be one-to-one");
+    if (pairedLeft.has(pair.left_evidence_id))
+      throw recordPairFailure(
+        index,
+        "left_evidence_id",
+        "Explicit evidence pairs must be one-to-one",
+      );
+    if (pairedRight.has(pair.right_evidence_id))
+      throw recordPairFailure(
+        index,
+        "right_evidence_id",
+        "Explicit evidence pairs must be one-to-one",
+      );
     pairedLeft.add(pair.left_evidence_id);
     pairedRight.add(pair.right_evidence_id);
     if (pair.left_evidence_id === pair.right_evidence_id) continue;
@@ -164,15 +174,10 @@ const compareRecords = (
       limitations: [],
     });
   }
-  const common = [...leftIds].filter(
-    (id) => rightIds.has(id) && !pairedLeft.has(id) && !pairedRight.has(id),
-  );
-  const removed = [...leftIds].filter(
-    (id) => !pairedLeft.has(id) && (!rightIds.has(id) || pairedRight.has(id)),
-  );
-  const added = [...rightIds].filter(
-    (id) => !pairedRight.has(id) && (!leftIds.has(id) || pairedLeft.has(id)),
-  );
+  for (const id of pairedLeft) leftIds.delete(id);
+  for (const id of pairedRight) rightIds.delete(id);
+  const removed = [...leftIds].filter((id) => !rightIds.has(id));
+  const added = [...rightIds].filter((id) => !leftIds.has(id));
   for (const [ids, side] of [
     [removed, "left"],
     [added, "right"],
@@ -194,7 +199,7 @@ const compareRecords = (
   return {
     changes,
     summary: {
-      records_unchanged: common.length + pairs.length - changed,
+      records_unchanged: leftIds.size - removed.length + pairs.length - changed,
       records_added: 0,
       records_removed: 0,
       records_changed: changed,
@@ -202,9 +207,18 @@ const compareRecords = (
   };
 };
 
+const recordPairFailure = (
+  index: number,
+  field: keyof BundleRecordPair,
+  message: string,
+): AnalysisInputError =>
+  new AnalysisInputError("compare_bundles", { userMessage: message }, [
+    { path: ["record_pairs", index, field], reason: "invalid_value", message },
+  ]);
+
 const compareUnknowns = (left: EvidenceBundle, right: EvidenceBundle) => {
-  const leftHistories = histories(left.unknowns);
-  const rightHistories = histories(right.unknowns);
+  const leftHistories = groupUnknownHistories(left.unknowns);
+  const rightHistories = groupUnknownHistories(right.unknowns);
   const ids = [...new Set([...leftHistories.keys(), ...rightHistories.keys()])];
   const changes: BundleChange[] = [];
   const summary = {
@@ -221,19 +235,19 @@ const compareUnknowns = (left: EvidenceBundle, right: EvidenceBundle) => {
       changes.push(unknownChange(id, "unknown", leftHistory, rightHistory));
       continue;
     }
-    const leftDigests = leftHistory.map(
-      ({ revision_digest: digest }) => digest,
-    );
-    const rightDigests = rightHistory.map(
-      ({ revision_digest: digest }) => digest,
-    );
-    if (same(leftDigests, rightDigests)) {
+    const sharedLength = Math.min(leftHistory.length, rightHistory.length);
+    let matching = 0;
+    while (
+      matching < sharedLength &&
+      leftHistory[matching]!.revision_digest ===
+        rightHistory[matching]!.revision_digest
+    )
+      matching += 1;
+    const advanced = matching === sharedLength;
+    if (advanced && leftHistory.length === rightHistory.length) {
       summary.unknowns_unchanged += 1;
       continue;
     }
-    const advanced =
-      isPrefix(leftDigests, rightDigests) ||
-      isPrefix(rightDigests, leftDigests);
     summary[advanced ? "unknowns_advanced" : "unknowns_diverged"] += 1;
     changes.push(
       unknownChange(
@@ -274,59 +288,17 @@ const unknownChange = (
       : [],
 });
 
-const histories = (unknowns: readonly ResidualUnknown[]) => {
-  const output = new Map<string, ResidualUnknown[]>();
-  for (const unknown of unknowns) {
-    const history = output.get(unknown.unknown_id) ?? [];
-    history.push(unknown);
-    output.set(unknown.unknown_id, history);
-  }
-  return output;
-};
-
 const historyEvidenceIds = (history: readonly ResidualUnknown[]): string[] =>
-  [
-    ...new Set(
-      history.flatMap((item) => [
-        ...item.supporting_evidence_ids,
-        ...item.contradicting_evidence_ids,
-        ...item.mutation_evidence_ids,
-        ...(item.resolution?.evidence_ids ?? []),
-      ]),
-    ),
-  ].sort(ascii);
+  uniqueSorted(history.flatMap(referencedEvidenceIds));
 
 const bundleDigest = (bundle: EvidenceBundle): string =>
-  createHash("sha256").update(serializeEvidenceBundle(bundle)).digest("hex");
+  sha256Hex(serializeValidatedEvidenceBundle(bundle));
 
-const same = (left: readonly string[], right: readonly string[]): boolean =>
-  left.length === right.length &&
-  left.every((value, index) => value === right[index]);
-
-const isPrefix = (
-  shorter: readonly string[],
-  longer: readonly string[],
-): boolean =>
-  shorter.length < longer.length &&
-  shorter.every((value, index) => value === longer[index]);
-
-const ascii = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
-const compareChanges = (left: BundleChange, right: BundleChange): number =>
-  ascii(
-    [
-      left.entity,
-      left.key,
-      left.classification,
-      left.left_digest ?? "",
-      left.right_digest ?? "",
-    ].join("\u0000"),
-    [
-      right.entity,
-      right.key,
-      right.classification,
-      right.left_digest ?? "",
-      right.right_digest ?? "",
-    ].join("\u0000"),
-  );
+const changeSortKey = (change: BundleChange): string =>
+  [
+    change.entity,
+    change.key,
+    change.classification,
+    change.left_digest ?? "",
+    change.right_digest ?? "",
+  ].join("\u0000");

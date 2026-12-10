@@ -1,12 +1,28 @@
-import { digestCanonicalValue } from "../domain/canonicalDigest.js";
+import {
+  artifactGraphDigest,
+  artifactIdForContent,
+  artifactManifestId,
+  occurrenceIdForLocation,
+} from "../domain/artifactIdentity.js";
+import type {
+  ArtifactEdge,
+  ArtifactNode,
+  ArtifactOccurrence,
+  IntegrityContradiction,
+} from "../domain/artifactGraph.js";
 import { createEvidence } from "../domain/evidence.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
 
-const inventory = (digit: string) => {
+const provider = {
+  id: "rea-artifact",
+  name: "REA artifact graph",
+  version: "1",
+} as const;
+
+const inventoryEvidence = (path: string, digit: string) => {
   const sha = digit.repeat(64);
-  const artifactId = `art_${digestCanonicalValue({ sha256: sha }, "Artifact example")}`;
-  const occurrenceId = `occ_${digestCanonicalValue({ root: artifactId }, "Artifact example")}`;
-  const nodes = [
+  const artifactId = artifactIdForContent(sha);
+  const nodes: ArtifactNode[] = [
     {
       artifact_id: artifactId,
       format: "file",
@@ -18,11 +34,16 @@ const inventory = (digit: string) => {
       limitations: [],
     },
   ];
-  const occurrences = [
+  const occurrences: ArtifactOccurrence[] = [
     {
-      occurrence_id: occurrenceId,
+      occurrence_id: occurrenceIdForLocation({
+        rootArtifactId: artifactId,
+        logicalPath: ".",
+        entryKind: "file",
+      }),
       artifact_id: artifactId,
       parent_occurrence_id: null,
+      relationship_coverage: "complete",
       logical_path: ".",
       entry_kind: "file",
       artifact_kind: "resource",
@@ -36,68 +57,44 @@ const inventory = (digit: string) => {
       limitations: [],
     },
   ];
-  const graphSha256 = digestCanonicalValue(
-    {
-      nodes,
-      occurrences,
-      edges: [],
-      integrity_contradictions: [],
-    },
-    "Artifact example",
-  );
-  return jsonValueSchema.parse({
+  const edges: ArtifactEdge[] = [];
+  const integrityContradictions: IntegrityContradiction[] = [];
+  const graphSha256 = artifactGraphDigest({
+    nodes,
+    occurrences,
+    edges,
+    contradictions: integrityContradictions,
+  });
+  const result = jsonValueSchema.parse({
     manifest: {
-      manifest_id: `agm_${digestCanonicalValue(
-        {
-          root_artifact_id: artifactId,
-          graph_sha256: graphSha256,
-        },
-        "Artifact example",
-      )}`,
+      manifest_id: artifactManifestId(artifactId, graphSha256),
       root_artifact_id: artifactId,
       root_sha256: sha,
       root_format: "file",
       graph_sha256: graphSha256,
       node_count: nodes.length,
       occurrence_count: occurrences.length,
-      edge_count: 0,
+      edge_count: edges.length,
     },
     nodes,
     occurrences,
-    edges: [],
+    edges,
     provenance: [],
+    integrity_contradictions: integrityContradictions,
+    coverage: { scope: "root", status: "complete" },
     limitations: [],
+  });
+  return createEvidence({ path, sha256: sha, format: "file" }, provider, {
+    operation: "inventory_artifact",
+    parameters: {},
+    result,
+    confidence: "observed",
+    authority: "shipped-artifact",
   });
 };
 
-const provider = {
-  id: "rea-artifact",
-  name: "REA artifact graph",
-  version: "1",
-} as const;
-
 /** Canonical complete inputs used to advertise artifact comparison. */
 export const ARTIFACT_COMPARISON_EXAMPLE = {
-  left: createEvidence(
-    { path: "fixture-left", sha256: "0".repeat(64), format: "file" },
-    provider,
-    {
-      operation: "inventory_artifact",
-      parameters: {},
-      result: inventory("0"),
-      confidence: "observed",
-      authority: "shipped-artifact",
-    },
-  ),
-  right: createEvidence(
-    { path: "fixture-right", sha256: "1".repeat(64), format: "file" },
-    provider,
-    {
-      operation: "inventory_artifact",
-      parameters: {},
-      result: inventory("1"),
-      confidence: "observed",
-      authority: "shipped-artifact",
-    },
-  ),
+  left: inventoryEvidence("fixture-left", "0"),
+  right: inventoryEvidence("fixture-right", "1"),
 } as const;

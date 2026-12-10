@@ -27,7 +27,7 @@ Relocation section '.rel.data' at offset 0x118 contains 2 entries:
 
 Symbol table '.symtab' contains 4 entries:
    Num:    Value  Size Type    Bind   Vis      Ndx Name
-     0: 00000000     0 NOTYPE  LOCAL  DEFAULT  UND 
+     0: 00000000     0 NOTYPE  LOCAL  DEFAULT  UND
      1: 00000000    16 FUNC    GLOBAL DEFAULT    1 func
      2: 00008000     4 OBJECT  GLOBAL DEFAULT    3 far_data
      3: 00000000     0 NOTYPE  GLOBAL DEFAULT  UND ext_data
@@ -124,14 +124,24 @@ describe("MIPS relocatable real-verifier expectations", () => {
   });
 
   it.each([
-    ["a HI16 without the signed-low carry", 0x10000n, 0x3c010001],
-    ["a jump to the wrong target", 0x10008n, 0x0c004001],
-    ["a rewritten opcode", 0x10004n, 0x8c238010],
-    ["an unrelocated external word", 0x10014n, 0],
-  ])("rejects %s", (_label, address, value) => {
+    [
+      "a HI16 without the signed-low carry",
+      0x10000n,
+      0x3c010001,
+      "HI16 at 0x10000 with LO16 at 0x10004",
+    ],
+    [
+      "a jump to the wrong target",
+      0x10008n,
+      0x0c004001,
+      "R_MIPS_26 at 0x10008",
+    ],
+    ["a rewritten opcode", 0x10004n, 0x8c238010, "LO16 opcode 0x10004"],
+    ["an unrelocated external word", 0x10014n, 0, "R_MIPS_32 at 0x10014"],
+  ])("rejects %s", (_label, address, value, failure) => {
     const changed = words();
     changed.set(address, value);
-    expect(() => check({ words: changed })).toThrow();
+    expect(() => check({ words: changed })).toThrow(failure);
   });
 
   it("rejects a failed or missing Ghidra relocation", () => {

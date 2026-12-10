@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
+import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { chromium } from "playwright-core";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -15,6 +13,9 @@ import { createWebScreenshotArtifact } from "../dist/domain/webScreenshot.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { finishScreenshotVerifier } from "./lib/browser-screenshot-verifier-cleanup.mjs";
 import { createVerifierRun } from "./lib/verifier-run.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
+import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
+import { startRuntimeFixtureBrowser } from "./lib/browser-runtime-fixture-lifecycle.mjs";
 
 const executable = process.env.REA_BROWSER_EXECUTABLE;
 assert.ok(
@@ -22,8 +23,10 @@ assert.ok(
   "Set absolute REA_BROWSER_EXECUTABLE",
 );
 const run = createVerifierRun();
+const commands = await createVerifierCommands();
 const started = performance.now();
-const workspace = await mkdtemp(join(tmpdir(), "rea-spatial-verifier-"));
+const fixture = await VerifierFixture.open({ prefix: "rea-spatial-verifier-" });
+const workspace = fixture.path;
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const html = await readFile(
   new URL("./fixtures/visual-coding-page.html", import.meta.url),
@@ -36,21 +39,22 @@ const transport = new StdioClientTransport({
   stderr: "pipe",
 });
 let browser;
+let browserFixture;
 let completed;
 const failures = [];
 const cases = [];
 try {
   await client.connect(transport);
-  browser = await chromium.launch({
-    executablePath: executable,
-    headless: true,
-  });
+  browserFixture = await startRuntimeFixtureBrowser(executable, "about:blank");
+  browser = await chromium.connectOverCDP(
+    "http://127.0.0.1:" + browserFixture.port,
+  );
   const tool = (await client.listTools()).tools.find(
     ({ name }) => name === "compare_web_screenshots",
   );
-  assert.ok(tool?.outputSchema);
+  assert.ok(tool);
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
-  const validate = ajv.compile(tool.outputSchema);
+  const validate = ajv.compile(canonicalOutputSchema(tool.name));
   for (const [width, scale] of [
     [800, 1],
     [390, 1],
@@ -174,8 +178,14 @@ try {
 } finally {
   completed = await finishScreenshotVerifier(
     run,
-    workspace,
-    [() => client.close(), () => transport.close(), () => browser?.close()],
+    fixture,
+    [
+      () => client.close(),
+      () => transport.close(),
+      () => browser?.close(),
+      () => browserFixture?.close(),
+      () => commands.close(),
+    ],
     failures,
   );
 }
@@ -206,7 +216,7 @@ async function compareBoth(input, workspace, validate) {
       ),
     ),
   );
-  const { stdout } = await promisify(execFile)(
+  const { stdout } = await commands.exec(
     process.execPath,
     [
       entrypoint,

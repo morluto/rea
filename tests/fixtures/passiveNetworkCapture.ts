@@ -1,0 +1,97 @@
+import { completeCapture } from "../../src/domain/browserCompleteness.fixture.js";
+import { buildWebPageInspection } from "../support/browser/webPageInspection.js";
+import type { WebPageInspection } from "../../src/domain/browserObservationSchemas.js";
+import {
+  classifyBrowserCompleteness,
+  type BrowserDroppedEventKind,
+} from "../../src/domain/browserCompleteness.js";
+
+/** Owned normalized comparison input, not a claim about live CDP inventory coverage. */
+export const passiveNetworkCapture = (paths: readonly string[] = ["/a"]) => {
+  const origin = "https://app.example.test";
+  const timestamp = "2026-10-14T00:00:00.000Z";
+  return buildWebPageInspection({
+    browser: {
+      product: "normalized-fixture",
+      protocol_version: "1.3",
+      revision: "fixture",
+      user_agent: "fixture",
+      js_version: "fixture",
+    },
+    target: {
+      target_id: "page",
+      type: "page",
+      title: "Fixture",
+      url: origin,
+      origin,
+      attached: false,
+    },
+    capture_window: {
+      started_at: timestamp,
+      ended_at: timestamp,
+      observation_ms: 0,
+    },
+    completeness: completeCapture(),
+    network: {
+      requests: paths.map((path, index) => ({
+        request_id: `request-${String(index)}`,
+        url: `${origin}${path}`,
+        origin,
+        method: "GET",
+        resource_type: "Document",
+        status: 200,
+        mime_type: "text/html",
+        encoded_data_length: 10,
+        redirects: [],
+        initiator: { type: "parser", url: null, line: null, column: null },
+        body_shapes: { status: "unavailable", request: null, response: null },
+      })),
+      websocket_connections: [],
+      coverage_started_at: timestamp,
+      prior_activity_available: false,
+    },
+    scripts: { total: 0, items: [] },
+    console: {
+      events: [],
+      coverage_started_at: timestamp,
+      prior_activity_available: false,
+    },
+    limitations: [
+      "Synthetic normalized inventory for offline comparison tests; not recorded from a live browser.",
+    ],
+  });
+};
+
+/** Declare policy omission so missing body shapes do not limit comparison. */
+export const unselectBodyShapes = (
+  capture: WebPageInspection,
+): WebPageInspection => {
+  capture.completeness.excluded.push({
+    section: "json_body_shapes",
+    reason: "not_approved",
+    count: null,
+  });
+  for (const request of capture.network.requests)
+    request.body_shapes.status = "not_approved";
+  return capture;
+};
+
+/** Use the production completeness classifier without inventing section-list entries. */
+export const withPassiveDroppedEvents = (
+  capture: WebPageInspection,
+  dropped: Partial<Record<BrowserDroppedEventKind, number>>,
+): WebPageInspection => {
+  const { completeness } = capture;
+  const { total: _total, ...counts } = completeness.dropped_events;
+  return {
+    ...capture,
+    completeness: classifyBrowserCompleteness({
+      policyFilteredSections: new Set(completeness.policy_filtered_sections),
+      attachLimitedSections: new Set(completeness.attach_limited_sections),
+      truncatedSections: new Set(completeness.truncated_sections),
+      unavailableSections: new Set(completeness.unavailable_sections),
+      excluded: completeness.excluded,
+      droppedEvents: { ...counts, ...dropped },
+    }),
+  };
+};

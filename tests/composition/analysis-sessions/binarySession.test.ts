@@ -1,20 +1,33 @@
 import {
+  fileSubjectTarget,
+  displayedEvidenceSubject,
+} from "../../fixtures/evidenceSubject.js";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
+import {
   createAnalysisExecution,
   type AnalysisClient,
   type AnalysisProvider,
-} from "../../../src/application/AnalysisProvider.js";
+} from "../../../src/ports/AnalysisProvider.js";
 import type { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import type { RecordUnknownInput } from "../../../src/domain/residualUnknown.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
-import { HopperStartError } from "../../../src/domain/hopperErrors.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { HopperStartError } from "../../../src/hopper/HopperErrors.js";
 import { ProviderAdapterError } from "../../../src/domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
+import { AnalysisCleanupLease } from "../../../src/resources/AnalysisCleanupLease.js";
 import { err, ok as resultOk } from "../../../src/domain/result.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
-import { observed as ok } from "../../fixtures/analysisExecution.js";
+import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
+import {
+  noProviderEffects,
+  createFixtureProviderIdentity,
+  observed as ok,
+} from "../../fixtures/analysisExecution.js";
 import {
   ControllableAnalysisClient,
   createBinarySessionTargets,
@@ -23,9 +36,16 @@ import {
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { copyFile, writeFile } from "node:fs/promises";
-import { extname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import {
+  copyFile,
+  link,
+  mkdir,
+  realpath,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, extname, join } from "node:path";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 const client = (fail = false): AnalysisClient => ({
   execute: () => Promise.resolve(fail ? err(new HopperStartError()) : ok(null)),
@@ -75,7 +95,7 @@ describe("detached provider and target metadata", () => {
     const [first] = await createBinarySessionTargets();
     const session = createTestBinarySession(createCacheProvider([]));
     expect((await session.open(first)).ok).toBe(true);
-    expect(session.status()).toMatchObject({
+    expect(await session.status()).toMatchObject({
       analysis_run: {
         run_id: expect.any(String),
         process_lineage: { status: "not_observed" },
@@ -119,12 +139,12 @@ describe("detached provider and target metadata", () => {
       }),
     };
     const session = createTestBinarySession(provider);
-    expect(session.status()).toMatchObject({
+    expect(await session.status()).toMatchObject({
       open: false,
       provider_operation_health: null,
     });
     expect((await session.open(first)).ok).toBe(true);
-    expect(session.status()).toMatchObject({
+    expect(await session.status()).toMatchObject({
       open: true,
       provider_operation_health: {
         state: "busy",
@@ -141,7 +161,7 @@ describe("detached provider and target metadata", () => {
       },
     });
     healthState = "exited";
-    expect(session.status()).toMatchObject({
+    expect(await session.status()).toMatchObject({
       open: true,
       provider_operation_health: {
         state: "exited",
@@ -158,11 +178,375 @@ describe("detached provider and target metadata", () => {
       },
     });
     await session.close();
-    expect(session.status()).toMatchObject({
+    expect(await session.status()).toMatchObject({
       open: false,
       provider_operation_health: null,
     });
   });
+});
+
+it("preserves the exact abort reason before external mutation admission", async () => {
+  const session = createTestBinarySession(() => {
+    throw new Error("Cancelled mutation must not start a provider");
+  });
+  const reason = { request: "cancel before external mutation" };
+  const operation = vi.fn(async () => resultOk(null));
+  const result = await session.withAdmittedExternalMutation(
+    undefined,
+    AbortSignal.abort(reason),
+    operation,
+    (_value, error) => error,
+  );
+  if (result.ok) throw new Error("Expected external mutation cancellation");
+  expect(result.error._tag).toBe("AnalysisCancelledError");
+  expect(result.error.cause).toBe(reason);
+  expect(operation).not.toHaveBeenCalled();
+  await session.close();
+});
+
+it.each([
+  ["symlink", symlink],
+  ["hard link", link],
+] as const)(
+  "queues analysis and retires the target after an external mutation through a %s",
+  async (_kind, createAlias) => {
+    const [target] = await createBinarySessionTargets();
+    const alias = join(dirname(target), "alias.hop");
+    await createAlias(target, alias);
+    const calls: string[] = [];
+    const clientDigests: string[] = [];
+    const base = createCacheProvider(calls);
+    const session = createTestBinarySession({
+      ...base,
+      createClient: (...arguments_) => {
+        clientDigests.push(arguments_[0].sha256);
+        return base.createClient(...arguments_);
+      },
+    });
+    expect((await session.open(target)).ok).toBe(true);
+    expect(session.activeTarget()?.path).toBe(target);
+    const originalDigest = session.activeTarget()?.sha256;
+    expect(originalDigest).toEqual(expect.any(String));
+    const started = createDeferred<void>();
+    const release = createDeferred<void>();
+
+    const mutation = session.withAdmittedExternalMutation(
+      alias,
+      undefined,
+      async () => {
+        expect(session.activeTarget()?.path).toBe(target);
+        started.resolve();
+        await release.promise;
+        await writeFile(alias, "changed by external provider");
+        return resultOk("provider finished");
+      },
+      (_value, error) => error,
+    );
+    onTestFinished(async () => {
+      release.resolve();
+      try {
+        await mutation;
+      } finally {
+        await session.close();
+      }
+    });
+    await awaitAcknowledgement(started.promise, mutation, "external mutation");
+    const queuedAnalysis = session.execute("address_name", {});
+    expect(calls).toEqual([]);
+
+    release.resolve();
+    await expect(mutation).resolves.toMatchObject({
+      ok: true,
+      value: { ok: true, value: "provider finished" },
+    });
+    expect((await queuedAnalysis).ok).toBe(false);
+    expect(session.activeTarget()).toBeUndefined();
+    expect(calls).toEqual([]);
+    expect(clientDigests).toEqual([]);
+    expect((await session.open(target)).ok).toBe(true);
+    expect((await session.execute("address_name", {})).ok).toBe(true);
+    expect(session.activeTarget()?.sha256).toEqual(expect.any(String));
+    expect(session.activeTarget()?.sha256).not.toBe(originalDigest);
+    expect(clientDigests).toEqual([session.activeTarget()?.sha256]);
+    expect(calls).toEqual(["address_name"]);
+    await session.close();
+  },
+);
+
+it("leaves analysis unbound when a command returns before its writer finishes", async () => {
+  const [target] = await createBinarySessionTargets();
+  const session = createTestBinarySession(createCacheProvider([]));
+  expect((await session.open(target)).ok).toBe(true);
+  const originalDigest = session.activeTarget()?.sha256;
+  expect(originalDigest).toEqual(expect.any(String));
+  const releaseWriter = createDeferred<void>();
+  let writer: Promise<void> | undefined;
+  onTestFinished(async () => {
+    releaseWriter.resolve();
+    try {
+      await writer;
+    } finally {
+      await session.close();
+    }
+  });
+  const result = await session.withAdmittedExternalMutation(
+    target,
+    undefined,
+    async () => {
+      writer = releaseWriter.promise.then(() =>
+        writeFile(target, "delayed write"),
+      );
+      return resultOk("command replied");
+    },
+    (_value, error) => error,
+  );
+  expect(result).toEqual(resultOk(resultOk("command replied")));
+  expect(session.activeTarget()).toBeUndefined();
+  releaseWriter.resolve();
+  await expect(writer).resolves.toBeUndefined();
+  expect((await session.execute("address_name", {})).ok).toBe(false);
+  expect((await session.open(target)).ok).toBe(true);
+  expect(session.activeTarget()?.sha256).toEqual(expect.any(String));
+  expect(session.activeTarget()?.sha256).not.toBe(originalDigest);
+  await session.close();
+});
+
+it.each([false, true])(
+  "reports external writer cleanup until its owner releases it (target already open: %s)",
+  async (alreadyOpen) => {
+    const [target] = await createBinarySessionTargets();
+    const session = createTestBinarySession(createCacheProvider([]));
+    const failure = new ProviderCleanupError(
+      "external-debugger",
+      ["external-run"],
+      {},
+    );
+    const release = vi.fn(async () => {});
+    const lease = new AnalysisCleanupLease(release, ["external-run"]);
+    lease.bindCleanupError(failure);
+    try {
+      if (alreadyOpen) expect((await session.open(target)).ok).toBe(true);
+      expect(await session.status()).toMatchObject({ cleanup_pending: false });
+      const mutation = await session.withAdmittedExternalMutation(
+        target,
+        undefined,
+        async () => err(failure),
+        (_value, error) => error,
+      );
+      expect(mutation).toEqual(resultOk(err(failure)));
+      expect(session.activeTarget()).toBeUndefined();
+      expect(await session.status()).toMatchObject({ cleanup_pending: true });
+      expect(await session.open(target)).toEqual({
+        ok: false,
+        error: failure,
+        targetAtCompletion: null,
+        providerIdAtCompletion: null,
+        selection: { kind: "none" },
+      });
+      const anotherMutation = vi.fn(async () => resultOk(null));
+      expect(
+        await session.withAdmittedExternalMutation(
+          target,
+          undefined,
+          anotherMutation,
+          (_value, error) => error,
+        ),
+      ).toEqual(err(failure));
+      expect(anotherMutation).not.toHaveBeenCalled();
+
+      await session.close({ cleanupRetry: { operation: "close_binary" } });
+      expect(release).not.toHaveBeenCalled();
+      const status = await session.status();
+      expect(status).toMatchObject({ cleanup_pending: true });
+      expect(status).not.toHaveProperty("cleanup_retry");
+      await lease.release();
+      expect(await session.status()).toMatchObject({ cleanup_pending: false });
+      expect((await session.open(target)).ok).toBe(true);
+    } finally {
+      await lease.release();
+      await session.close();
+    }
+  },
+);
+
+it("does not offer close retry while an external owner also blocks cleanup", async () => {
+  const [target] = await createBinarySessionTargets();
+  const externalFailure = new ProviderCleanupError(
+    "external-debugger",
+    ["external-run"],
+    {},
+  );
+  const clientFailure = new ProviderCleanupError("fixture", ["client-run"], {});
+  let clientReleased = false;
+  const externalLease = new AnalysisCleanupLease(async () => {}, [
+    "external-run",
+  ]);
+  const clientLease = new AnalysisCleanupLease(async () => {
+    clientReleased = true;
+  }, ["client-run"]);
+  externalLease.bindCleanupError(externalFailure);
+  clientLease.bindCleanupError(clientFailure);
+  const provider = createCacheProvider([]);
+  const session = createTestBinarySession({
+    ...provider,
+    createClient: (...args) => {
+      const client = provider.createClient(...args);
+      return {
+        ...client,
+        close: () =>
+          clientReleased ? client.close() : Promise.resolve(err(clientFailure)),
+      };
+    },
+  });
+  try {
+    expect((await session.open(target)).ok).toBe(true);
+    await session.execute("address_name", {
+      address: "0x1000",
+      document: "fixture",
+    });
+    await session.withAdmittedExternalMutation(
+      target,
+      undefined,
+      async () => err(externalFailure),
+      (_value, error) => error,
+    );
+    expect(
+      (await session.close({ cleanupRetry: { operation: "close_binary" } })).ok,
+    ).toBe(false);
+    expect(await session.status()).toMatchObject({
+      open: false,
+      cleanup_pending: true,
+    });
+    expect(await session.status()).not.toHaveProperty("cleanup_retry");
+  } finally {
+    await clientLease.release();
+    await externalLease.release();
+    const closed = await session.close();
+    if (!closed.ok) throw closed.error;
+  }
+});
+
+it("preserves Evidence records while retiring the client after an external mutation", async () => {
+  const [target] = await createBinarySessionTargets();
+  const session = createTestBinarySession(createCacheProvider([]));
+  expect((await session.open(target)).ok).toBe(true);
+  expect(
+    (await session.execute("address_name", { address: "0x1000" })).ok,
+  ).toBe(true);
+  recordNetworkReachabilityUnknown(session, "medium");
+  const before = session.exportEvidenceBundle();
+
+  const result = await session.withAdmittedExternalMutation(
+    target,
+    undefined,
+    async () => resultOk("observed"),
+    (_value, error) => error,
+  );
+
+  expect(result.ok).toBe(true);
+  expect(session.exportEvidenceBundle().records).toEqual(before.records);
+  expect(session.listUnknowns()).toHaveLength(1);
+  await session.close();
+});
+
+it("requires explicitly reopening an app bundle after a session mutation", async () => {
+  const directory = await createTestTempDirectory("rea-session-app-rebind-");
+  const app = join(directory, "Fixture.app");
+  const executable = join(app, "Fixture");
+  await mkdir(app, { recursive: true });
+  await writeFile(
+    join(app, "Info.plist"),
+    "<plist><dict><key>CFBundleExecutable</key><string>Fixture</string></dict></plist>",
+  );
+  await writeFile(executable, thinMach(0xfeedfacf, 0x0100000c));
+  const session = createTestBinarySession(createCacheProvider([]));
+  expect((await session.open(app)).ok).toBe(true);
+  const initial = session.activeTarget();
+  expect(initial?.sourcePath).toBe(await realpath(app));
+
+  const result = await session.withAdmittedExternalMutation(
+    initial?.path ?? executable,
+    undefined,
+    async () => resultOk("observed"),
+    (_value, error) => error,
+  );
+
+  if (!result.ok) throw result.error;
+  expect(result).toMatchObject({
+    ok: true,
+    value: { ok: true, value: "observed" },
+  });
+  expect(session.activeTarget()).toBeUndefined();
+  expect((await session.open(app)).ok).toBe(true);
+  expect(session.activeTarget()).toMatchObject({
+    path: await realpath(executable),
+    sourcePath: await realpath(app),
+    bundleInfoPlist: await realpath(join(app, "Info.plist")),
+  });
+  await session.close();
+});
+
+it("retires an auxiliary-only session after an external mutation", async () => {
+  const [target] = await createBinarySessionTargets();
+  const session = createTestBinarySession(() => ({
+    execute: () => Promise.resolve(ok(null)),
+    close: () => Promise.resolve(resultOk(null)),
+  }));
+  expect((await session.open(target)).ok).toBe(true);
+
+  const result = await session.withAdmittedExternalMutation(
+    target,
+    undefined,
+    async () => resultOk("observed"),
+    (_value, error) => error,
+  );
+
+  expect(result).toMatchObject({
+    ok: true,
+    value: { ok: true, value: "observed" },
+  });
+  expect(session.activeTarget()).toBeUndefined();
+  await session.close();
+});
+
+it("keeps an externally mutated session unbound until cleanup is retried", async () => {
+  const [target] = await createBinarySessionTargets();
+  const cleanupError = new ProviderCleanupError("fixture", ["provider-child"], {
+    reason: "process group is still alive",
+  });
+  let created = 0;
+  let closeAttempts = 0;
+  const session = createTestBinarySession(() => {
+    created += 1;
+    return {
+      execute: () => Promise.resolve(ok(null)),
+      close: () =>
+        Promise.resolve(
+          ++closeAttempts === 1 ? err(cleanupError) : resultOk(null),
+        ),
+    };
+  });
+  expect((await session.open(target)).ok).toBe(true);
+  expect(session.activeTarget()).toBeDefined();
+  expect(created).toBe(1);
+
+  const mutation = await session.withAdmittedExternalMutation(
+    target,
+    undefined,
+    async () => resultOk("dispatched"),
+    (_value, error) => error,
+  );
+
+  expect(closeAttempts).toBe(1);
+  if (mutation.ok) throw new Error("Expected cleanup failure");
+  expect(mutation.error).toBeInstanceOf(ProviderCleanupError);
+  expect(mutation.error.cleanupIncomplete).toBe(true);
+  expect(session.activeTarget()).toBeUndefined();
+  expect((await session.execute("address_name", {})).ok).toBe(false);
+  expect(created).toBe(1);
+  expect((await session.open(target)).ok).toBe(true);
+  expect(created).toBe(2);
+  await session.close();
 });
 
 describe("opening previewed targets", () => {
@@ -281,17 +665,10 @@ describe("evidence metadata imports and snapshot cache", () => {
     const before = session.exportAnalysisSnapshot();
     if (!before.ok) throw before.error;
     const existing = session.exportEvidenceBundle().records[0];
-    if (existing === undefined || existing.subject === null)
+    if (existing === undefined)
       throw new Error("Expected artifact-bound Evidence");
     const addition = createEvidence(
-      {
-        path: existing.subject.local_path,
-        sha256: existing.subject.digest.sha256,
-        format: existing.subject.format,
-        ...(existing.subject.architecture === null
-          ? {}
-          : { architecture: existing.subject.architecture }),
-      },
+      fileSubjectTarget(existing.subject),
       { id: "fixture", name: "Fixture", version: "1" },
       {
         predicateType: "rea.analysis",
@@ -302,10 +679,24 @@ describe("evidence metadata imports and snapshot cache", () => {
     );
     expect(
       session.importEvidenceBundle(createEvidenceBundle([addition])),
-    ).toEqual({ ok: true, value: 1 });
+    ).toEqual({
+      ok: true,
+      value: {
+        recordsAdded: 1,
+        unknownsAdded: 0,
+        totalRecords: before.value.evidence_bundle.records.length + 1,
+      },
+    });
     expect(
       session.importEvidenceBundle(createEvidenceBundle([addition])),
-    ).toEqual({ ok: true, value: 0 });
+    ).toEqual({
+      ok: true,
+      value: {
+        recordsAdded: 0,
+        unknownsAdded: 0,
+        totalRecords: before.value.evidence_bundle.records.length + 1,
+      },
+    });
     expect(session.exportAnalysisSnapshot()).toMatchObject({
       ok: true,
       value: {
@@ -326,83 +717,101 @@ describe("evidence metadata imports and snapshot cache", () => {
     expect(session.exportAnalysisSnapshot().ok).toBe(true);
     await session.close();
   });
+});
 
-  it("keeps changed evidence metadata out of snapshots until the session is recreated", async () => {
-    const [target] = await createBinarySessionTargets();
-    const calls: string[] = [];
-    const session = createTestBinarySession(createCacheProvider(calls));
-    expect((await session.open(target)).ok).toBe(true);
-    expect(
-      (
-        await session.execute("address_name", {
-          address: "0x1000",
-          document: "first",
-        })
-      ).ok,
-    ).toBe(true);
-    const baseline = session.exportAnalysisSnapshot();
-    if (!baseline.ok) throw baseline.error;
-
-    const evidence = session
-      .exportEvidenceBundle()
-      .records.find(({ operation }) => operation === "address_name");
-    if (evidence === undefined || evidence.subject === null)
-      throw new Error("Expected artifact-bound Evidence");
-    const callsAfterInitialRead = [...calls];
-
-    const relocated = {
-      ...evidence,
-      subject: {
-        ...evidence.subject,
-        local_path: `${evidence.subject.local_path}.moved`,
-        name: `${evidence.subject.name}.moved`,
-      },
-    };
-    expect(
-      session.importEvidenceBundle(createEvidenceBundle([relocated])),
-    ).toEqual({ ok: true, value: 0 });
-    expect(session.exportEvidenceBundle().records).toContainEqual(relocated);
-    expect(
-      (
-        await session.execute("address_name", {
-          address: "0x1000",
-          document: "first",
-        })
-      ).ok,
-    ).toBe(true);
-    expect(calls).toHaveLength(callsAfterInitialRead.length + 1);
-    expect(session.exportAnalysisSnapshot()).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "EvidenceIntegrityError",
-      },
-    });
-    expect((await session.open(target)).ok).toBe(true);
-    expect(session.exportAnalysisSnapshot().ok).toBe(false);
-    expect(session.importAnalysisSnapshot(baseline.value)).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "EvidenceIntegrityError",
-      },
-    });
-    expect(session.exportEvidenceBundle().records).toContainEqual(relocated);
-    const callsAfterInvalidation = calls.length;
-    expect(
-      (
-        await session.execute("address_name", {
-          address: "0x1000",
-          document: "first",
-        })
-      ).ok,
-    ).toBe(true);
-    expect(calls).toHaveLength(callsAfterInvalidation + 1);
-    await session.close();
-    expect((await session.open(target, { snapshot: baseline.value })).ok).toBe(
-      true,
-    );
-    expect(session.exportAnalysisSnapshot().ok).toBe(true);
-    await session.close();
-  });
+describe("Evidence display metadata refresh", () => {
+  it.each(["active", "unrelated"] as const)(
+    "refreshes %s Evidence display metadata without invalidating provider observations",
+    async (scope) => {
+      const [target] = await createBinarySessionTargets();
+      const calls: string[] = [];
+      const session = createTestBinarySession(createCacheProvider(calls));
+      try {
+        expect((await session.open(target)).ok).toBe(true);
+        const parameters = { address: "0x1000", document: "first" };
+        const initial = await session.execute("address_name", parameters);
+        if (!initial.ok) throw initial.error;
+        const baseline = session.exportAnalysisSnapshot();
+        if (!baseline.ok) throw baseline.error;
+        const activeEvidence = baseline.value.evidence_bundle.records.find(
+          ({ operation }) => operation === "address_name",
+        );
+        if (
+          activeEvidence === undefined ||
+          activeEvidence.subject.identity.kind !== "file"
+        )
+          throw new Error("Expected artifact-bound Evidence");
+        const evidence =
+          scope === "active"
+            ? activeEvidence
+            : createEvidence(
+                { path: "/unrelated", sha256: "f".repeat(64), format: "elf" },
+                { id: "fixture", name: "Fixture", version: "1" },
+                { operation: "health", parameters: {}, result: true },
+              );
+        expect(session.recordEvidence(evidence).ok).toBe(true);
+        if (evidence.subject.identity.kind !== "file")
+          throw new Error("Expected a subject");
+        const relocated = {
+          ...evidence,
+          subject: displayedEvidenceSubject(evidence.subject, {
+            local_path: `${evidence.subject.local_path}.moved`,
+            name: `${evidence.subject.name}.moved`,
+          }),
+        };
+        const changed = vi.fn();
+        const unsubscribe = session.onAnalysisSnapshotChanged(changed);
+        expect(
+          session.importEvidenceBundle(createEvidenceBundle([relocated])),
+        ).toEqual({
+          ok: true,
+          value: {
+            recordsAdded: 0,
+            unknownsAdded: 0,
+            totalRecords: session.immutableEvidenceBundle().records.length,
+          },
+        });
+        expect(changed).toHaveBeenCalledTimes(1);
+        unsubscribe();
+        expect(session.evidenceById(evidence.evidence_id)).toEqual(relocated);
+        const refreshed = session.exportAnalysisSnapshot();
+        if (!refreshed.ok) throw refreshed.error;
+        if (scope === "active") {
+          expect(refreshed.value.entries[0]?.execution.subject.local_path).toBe(
+            relocated.subject.local_path,
+          );
+          expect(refreshed.value.evidence_bundle.records).toContainEqual(
+            relocated,
+          );
+        } else {
+          expect(refreshed.value.entries).toEqual(baseline.value.entries);
+          expect(refreshed.value.evidence_bundle.records).not.toContainEqual(
+            relocated,
+          );
+        }
+        const callsAfterInitialRead = [...calls];
+        const replay = await session.execute("address_name", parameters);
+        if (!replay.ok) throw replay.error;
+        expect(replay.value.result).toEqual(initial.value.result);
+        expect(replay.value.subject?.path).toBe(target);
+        expect(calls).toEqual(callsAfterInitialRead);
+        // Import follows the same display-refresh path without poisoning the session.
+        expect(
+          session.importAnalysisSnapshot({
+            ...baseline.value,
+            entries: [],
+            workflow_entries: [],
+          }).ok,
+        ).toBe(true);
+        expect(session.exportAnalysisSnapshot()).toMatchObject({
+          ok: true,
+          value: { entries: baseline.value.entries },
+        });
+      } finally {
+        expect(await session.close()).toEqual({ ok: true, value: null });
+      }
+    },
+  );
 });
 
 describe("snapshot invalidation at mutation dispatch", () => {
@@ -491,8 +900,8 @@ describe("snapshot invalidation at mutation dispatch", () => {
         ...parameters,
         name: "after",
       });
-      await started.promise;
       try {
+        await awaitAcknowledgement(started.promise, writing, "session write");
         const during = await session.execute("address_name", parameters);
         if (!during.ok) throw during.error;
         expect(during.value.result).toBe("after");
@@ -567,7 +976,19 @@ describe("replay of exact immutable calls", () => {
     expect(mismatch.importAnalysisSnapshot(snapshot.value).ok).toBe(true);
     const opened = await mismatch.open(second);
     expect(opened.ok).toBe(false);
-    if (!opened.ok) expect(opened.error._tag).toBe("EvidenceIntegrityError");
+    if (!opened.ok) {
+      expect(opened.error._tag).toBe("EvidenceIntegrityError");
+      expect(projectAnalysisError(opened.error).details).toMatchObject({
+        binding_mismatch: {
+          target: {
+            snapshot: {
+              identity: { sha256: snapshot.value.target.identity.sha256 },
+            },
+            selected: { identity: { sha256: expect.any(String) } },
+          },
+        },
+      });
+    }
     await mismatch.close();
 
     const profileMismatchCalls: string[] = [];
@@ -594,7 +1015,14 @@ describe("replay of exact immutable calls", () => {
     expect(profileOpened.ok).toBe(false);
     if (!profileOpened.ok) {
       expect(profileOpened.error._tag).toBe("EvidenceIntegrityError");
-      expect(profileOpened.error.message).toContain("profile_mismatch");
+      expect(projectAnalysisError(profileOpened.error).details).toMatchObject({
+        binding_mismatch: {
+          profile_digest: {
+            snapshot: snapshot.value.binding.analysis_profile.digest,
+            selected: expect.any(String),
+          },
+        },
+      });
     }
     expect(profileMismatchCalls).toEqual([]);
     await profileMismatch.close();
@@ -607,8 +1035,16 @@ describe("replay of exact immutable calls", () => {
       snapshot.value,
     );
     expect(activeImport.ok).toBe(false);
-    if (!activeImport.ok)
-      expect(activeImport.error.message).toContain("profile_mismatch");
+    if (!activeImport.ok) {
+      expect(projectAnalysisError(activeImport.error).details).toMatchObject({
+        binding_mismatch: {
+          profile_digest: {
+            snapshot: snapshot.value.binding.analysis_profile.digest,
+            selected: expect.any(String),
+          },
+        },
+      });
+    }
     await activeProfileMismatch.close();
   });
 });
@@ -658,19 +1094,165 @@ describe("snapshot switch rollback", () => {
 });
 
 describe("snapshot cache eligibility", () => {
-  it("does not snapshot reads that depend on the provider cursor", async () => {
-    const [first] = await createBinarySessionTargets();
-    const calls: string[] = [];
-    const session = createTestBinarySession(createCacheProvider(calls));
-    await openAndExecuteAddressName(session, first, {});
-    expect((await session.execute("address_name", {})).ok).toBe(true);
-    expect(calls).toEqual(["address_name", "address_name"]);
-    expect(session.exportAnalysisSnapshot()).toMatchObject({
-      ok: true,
-      value: { entries: [] },
+  it.each([
+    "decode_interface_builder",
+    "inspect_asset_catalog",
+    "inspect_keyed_archive",
+    "trace_dylib_resolution",
+  ] as const)(
+    "reobserves resource-scoped %s without executable snapshot Evidence",
+    async (operation) => {
+      const [target] = await createBinarySessionTargets();
+      const provider = createCacheProvider([]);
+      const [baseCapability] = provider.capabilities();
+      if (baseCapability === undefined)
+        throw new Error("Expected fixture capability");
+      provider.capabilities = () => [
+        { ...baseCapability, operation, cachePolicy: "snapshot" },
+      ];
+      let observations = 0;
+      provider.createClient = () => ({
+        execute: async (name) =>
+          resultOk(
+            createAnalysisExecution(
+              name === "health" ? null : ++observations,
+              provider.identity(),
+            ),
+          ),
+        close: async () => resultOk(null),
+      });
+      const session = createTestBinarySession(provider);
+      try {
+        expect((await session.open(target)).ok).toBe(true);
+        for (const observation of [1, 2]) {
+          const result = await session.execute(operation, {});
+          expect(result).toMatchObject({
+            ok: true,
+            value: { result: observation },
+          });
+          if (result.ok) expect(result.value.evidenceId).toBeUndefined();
+        }
+        expect(session.exportEvidenceBundle().records).toEqual([]);
+        expect(session.exportAnalysisSnapshot()).toMatchObject({
+          ok: true,
+          value: { entries: [] },
+        });
+      } finally {
+        await session.close();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "retains source Evidence independently of snapshot eligibility (live=%s)",
+    async (live) => {
+      const [target] = await createBinarySessionTargets();
+      const provider = createCacheProvider([]);
+      const capabilities = provider.capabilities();
+      provider.capabilities = () =>
+        capabilities.map((capability) => ({
+          ...capability,
+          ...(live ? { cachePolicy: "live" as const } : {}),
+        }));
+      const source = createEvidence(
+        unknownTarget("not-observed"),
+        provider.identity(),
+        {
+          operation: "health",
+          parameters: { facet: "saved-analysis-report" },
+          result: { original_analysis: "unknown" },
+        },
+        { immutable: true },
+      );
+      provider.createClient = () => ({
+        execute: async () =>
+          resultOk(
+            createAnalysisExecution("name", provider.identity(), {
+              sourceEvidence: [source],
+            }),
+          ),
+        close: async () => resultOk(null),
+      });
+      const session = createTestBinarySession(provider);
+      try {
+        expect((await session.open(target)).ok).toBe(true);
+        const parameters: Readonly<Record<string, JsonValue>> = live
+          ? { address: "0x1000", document: "main" }
+          : {};
+        const evidenceIds: Array<string | undefined> = [];
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const result = await session.execute("address_name", parameters);
+          if (!result.ok) throw result.error;
+          evidenceIds.push(result.value.evidenceId);
+        }
+        const records = session.exportEvidenceBundle().records;
+        if (live) {
+          expect(evidenceIds).toEqual([expect.any(String), evidenceIds[0]]);
+          expect(records.map((record) => record.evidence_id)).toEqual(
+            expect.arrayContaining([source.evidence_id, evidenceIds[0]]),
+          );
+        } else {
+          expect(evidenceIds).toEqual([undefined, undefined]);
+          expect(records).toEqual([source]);
+        }
+        expect(session.exportAnalysisSnapshot()).toMatchObject({
+          ok: true,
+          value: { entries: [] },
+        });
+      } finally {
+        await session.close();
+      }
+    },
+  );
+
+  it("rejects invalid source Evidence on a non-replayable observation", async () => {
+    const [target] = await createBinarySessionTargets();
+    const provider = createCacheProvider([]);
+    const source = createEvidence(
+      unknownTarget("not-observed"),
+      provider.identity(),
+      {
+        operation: "health",
+        parameters: {},
+        result: "original",
+      },
+    );
+    provider.createClient = () => ({
+      execute: async () =>
+        resultOk(
+          createAnalysisExecution("name", provider.identity(), {
+            sourceEvidence: [{ ...source, normalized_result: "tampered" }],
+          }),
+        ),
+      close: async () => resultOk(null),
     });
-    await session.close();
+    const session = createTestBinarySession(provider);
+    try {
+      expect((await session.open(target)).ok).toBe(true);
+      const result = await session.execute("address_name", {});
+      expect(result).toMatchObject({
+        ok: false,
+        error: { _tag: "EvidenceIntegrityError" },
+      });
+      expect(session.exportEvidenceBundle().records).toEqual([]);
+    } finally {
+      await session.close();
+    }
   });
+});
+
+it("does not snapshot reads that depend on the provider cursor", async () => {
+  const [first] = await createBinarySessionTargets();
+  const calls: string[] = [];
+  const session = createTestBinarySession(createCacheProvider(calls));
+  await openAndExecuteAddressName(session, first, {});
+  expect((await session.execute("address_name", {})).ok).toBe(true);
+  expect(calls).toEqual(["address_name", "address_name"]);
+  expect(session.exportAnalysisSnapshot()).toMatchObject({
+    ok: true,
+    value: { entries: [] },
+  });
+  await session.close();
 });
 
 describe("provider health and availability", () => {
@@ -693,7 +1275,7 @@ describe("provider health and availability", () => {
     });
     expect((await session.open(first)).ok).toBe(true);
     expect((await session.execute("address_name", {})).ok).toBe(false);
-    expect(session.status()).toMatchObject({
+    expect(await session.status()).toMatchObject({
       capabilities: expect.arrayContaining([
         expect.objectContaining({
           provider: {
@@ -714,7 +1296,7 @@ describe("provider health and availability", () => {
     });
     expect(changes).toBe(1);
     expect((await session.open(second)).ok).toBe(true);
-    expect(session.status()).toMatchObject({
+    expect(await session.status()).toMatchObject({
       capabilities: expect.arrayContaining([
         expect.objectContaining({
           provider: {
@@ -771,7 +1353,7 @@ describe("provider health and availability", () => {
       { ok: true },
     );
     expect(delivered).toBe(1);
-    expect(session.status()).toMatchObject({
+    expect(await session.status()).toMatchObject({
       capabilities: expect.arrayContaining([
         expect.objectContaining({
           provider: {
@@ -806,6 +1388,24 @@ describe("provider health and availability", () => {
   });
 });
 
+it("preserves the exact abort reason before composed admission", async () => {
+  const session = createTestBinarySession(() => {
+    throw new Error("Cancelled admission must not start a provider");
+  });
+  const reason = { request: "cancel before composed admission" };
+  const operation = vi.fn(async () => null);
+  const result = await session.withAdmittedAnalysis(
+    "binary_overview",
+    AbortSignal.abort(reason),
+    operation,
+  );
+  if (result.ok) throw new Error("Expected composed admission cancellation");
+  expect(result.error._tag).toBe("AnalysisCancelledError");
+  expect(result.error.cause).toBe(reason);
+  expect(operation).not.toHaveBeenCalled();
+  await session.close();
+});
+
 describe("typed unavailability without dispatching", () => {
   it("returns typed unavailability without dispatching a partial provider", async () => {
     const [first] = await createBinarySessionTargets();
@@ -818,15 +1418,7 @@ describe("typed unavailability without dispatching", () => {
           operation: "address_name",
           available: false,
           reason: "fixture intentionally omits symbol lookup",
-          effects: {
-            mutatesArtifact: false,
-            launchesProcess: false,
-            mayShowUi: false,
-            mayAccessNetwork: false,
-            mayWriteFilesystem: false,
-            changesPermissions: false,
-            requiresRoot: false,
-          },
+          effects: noProviderEffects(),
           limitations: ["No symbol lookup implementation."],
         },
       ],
@@ -868,22 +1460,6 @@ describe("typed unavailability without dispatching", () => {
     expect(await session.close()).toEqual({ ok: true, value: null });
   });
 
-  it("keeps the active client when a switch fails", async () => {
-    const [first, second] = await createBinarySessionTargets();
-    let created = 0;
-    const session = createTestBinarySession(() => client(created++ === 1));
-    expect((await session.open(first)).ok).toBe(true);
-    expect((await session.open(second)).ok).toBe(false);
-    expect(session.status()).toMatchObject({
-      open: true,
-      sha256:
-        "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
-      architecture: null,
-    });
-    expect(JSON.stringify(session.status())).toContain("first.hop");
-    expect(created).toBe(3);
-  });
-
   it("orders calls between queued transitions without deadlocking", async () => {
     const [first, second] = await createBinarySessionTargets();
     const clients: ControllableAnalysisClient[] = [];
@@ -915,42 +1491,63 @@ describe("typed unavailability without dispatching", () => {
     expect((await secondCall).ok).toBe(true);
     expect((await closing).ok).toBe(true);
     expect((await afterClose).ok).toBe(false);
-    expect(session.status()).toMatchObject({ open: false });
+    expect(await session.status()).toMatchObject({ open: false });
     expect(clients[0]?.closed).toBe(1);
     expect(clients[1]?.closed).toBe(1);
   });
+});
 
-  it("cancels a composed admission queued behind open without invoking it", async () => {
-    const [first] = await createBinarySessionTargets();
-    const health = createDeferred<ReturnType<typeof ok>>();
-    const session = createTestBinarySession(
-      () => new ControllableAnalysisClient(health.promise),
-    );
-    const opening = session.open(first);
-    const controller = new AbortController();
-    let invoked = false;
-    const admitted = session.withAdmittedAnalysis(
-      "binary_overview",
-      controller.signal,
-      async () => {
-        invoked = true;
-        return null;
-      },
-    );
-    controller.abort();
-    await expect(admitted).resolves.toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisCancelledError",
-        operation: "binary_overview",
+it.each(["direct", "composed"] as const)(
+  "cancels a %s call before a blocked target transition completes",
+  async (entry) => {
+    const [first, second] = await createBinarySessionTargets();
+    const invoke = vi.fn(async () => ok(null));
+    const session = createTestBinarySession(() => ({
+      execute: (operation) =>
+        operation === "health" ? Promise.resolve(ok(null)) : invoke(),
+      close: async () => resultOk(null),
+    }));
+    const refusedSnapshot = new ProviderAdapterError("fixture", "open_binary");
+    const loading = createDeferred<void>();
+    const release = createDeferred<void>();
+    expect((await session.open(first)).ok).toBe(true);
+    const opening = session.open(second, {
+      loadSnapshot: async () => {
+        loading.resolve();
+        await release.promise;
+        return err(refusedSnapshot);
       },
     });
-    expect(invoked).toBe(false);
-    health.resolve(ok(null));
-    expect((await opening).ok).toBe(true);
-    await session.close();
-  });
-});
+    onTestFinished(async () => {
+      release.resolve();
+      await opening.finally(() => session.close());
+    });
+    await awaitAcknowledgement(loading.promise, opening, "snapshot load");
+    const controller = new AbortController();
+    const reason = { request: "cancel queued call" };
+    const call =
+      entry === "direct"
+        ? session.execute("binary_overview", {}, { signal: controller.signal })
+        : session.withAdmittedAnalysis(
+            "binary_overview",
+            controller.signal,
+            invoke,
+          );
+    controller.abort(reason);
+    await awaitAcknowledgement(call, opening, "queued cancellation");
+    const result = await call;
+    if (result.ok) throw new Error("Expected queued cancellation");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "binary_overview",
+    });
+    expect(result.error.cause).toBe(reason);
+    expect(invoke).not.toHaveBeenCalled();
+    release.resolve();
+    expect(await opening).toHaveProperty("error", refusedSnapshot);
+    expect(session.activeTarget()?.path).toBe(first);
+  },
+);
 
 describe("active client replacement", () => {
   it("replaces the active client when a canonical path changes contents", async () => {
@@ -1078,9 +1675,10 @@ describe("cancellation during profile resolution", () => {
     const [first] = await createBinarySessionTargets();
     const provider = createCacheProvider([]);
     const controller = new AbortController();
+    const failure = new Error("Profile resolution failed before cancellation");
     provider.resolveAnalysisProfile = () => {
-      controller.abort();
-      return Promise.reject(new Error("Profile resolution cancelled"));
+      controller.abort({ caller: "late profile rejection" });
+      return Promise.reject(failure);
     };
     const session = createTestBinarySession(provider);
     try {
@@ -1088,7 +1686,11 @@ describe("cancellation during profile resolution", () => {
         session.open(first, { signal: controller.signal }),
       ).resolves.toMatchObject({
         ok: false,
-        error: { _tag: "AnalysisCancelledError", operation: "open_binary" },
+        error: {
+          _tag: "ProviderAdapterError",
+          operation: "resolve_analysis_profile",
+          cause: failure,
+        },
       });
       // Allow Node to report any rejection abandoned by the cancellation path.
       await new Promise<void>((resolve) => setImmediate(resolve));
@@ -1098,58 +1700,75 @@ describe("cancellation during profile resolution", () => {
     }
   });
 
-  it("cancels profile resolution even when the provider ignores its signal", async () => {
+  it("joins a signal-ignoring profile producer before cancellation and session close settle", async () => {
     const [first] = await createBinarySessionTargets();
     const provider = createCacheProvider([]);
+    if (provider.resolveAnalysisProfile === undefined)
+      throw new Error("Expected the fixture profile resolver");
+    const resolveProfile = provider.resolveAnalysisProfile.bind(provider);
+    const admitted = createDeferred<void>();
+    const release = createDeferred<void>();
     let observedSignal: AbortSignal | undefined;
     let created = 0;
-    provider.resolveAnalysisProfile = (_target, options) => {
+    provider.resolveAnalysisProfile = async (target, options) => {
       observedSignal = options?.signal;
-      return new Promise<never>(() => undefined);
+      admitted.resolve();
+      await release.promise;
+      return resolveProfile(target);
     };
     provider.createClient = () => {
-      created += 1;
+      created++;
       return new ControllableAnalysisClient();
     };
     const session = createTestBinarySession(provider);
     const controller = new AbortController();
-    const opening = session.open(first, { signal: controller.signal });
-    while (observedSignal === undefined)
+    const reason = { caller: "profile cancellation" };
+    let openSettled = false;
+    const opening = session
+      .open(first, { signal: controller.signal })
+      .then((result) => {
+        openSettled = true;
+        return result;
+      });
+    let closeSettled = false;
+    let closing: ReturnType<typeof session.close> | undefined;
+    try {
+      await awaitAcknowledgement(
+        admitted.promise,
+        opening,
+        "profile admission",
+      );
+      controller.abort(reason);
+      closing = session.close().then((result) => {
+        closeSettled = true;
+        return result;
+      });
       await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(observedSignal).toBe(controller.signal);
-
-    controller.abort();
-
-    await expect(opening).resolves.toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError", operation: "open_binary" },
-    });
-    expect(created).toBe(0);
+      expect(observedSignal?.reason).toBe(reason);
+      expect(openSettled).toBe(false);
+      expect(closeSettled).toBe(false);
+      expect(await session.status()).toMatchObject({ cleanup_pending: true });
+      release.resolve();
+      await expect(opening).resolves.toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisCancelledError", cause: reason },
+      });
+      expect(await closing).toEqual(resultOk(null));
+      expect(created).toBe(0);
+      expect(await session.status()).toMatchObject({ cleanup_pending: false });
+    } finally {
+      controller.abort(reason);
+      release.resolve();
+      try {
+        await Promise.all([opening, closing]);
+      } finally {
+        await session.close();
+      }
+    }
   });
+});
 
-  it("cancels a call while it waits for a transition", async () => {
-    const [first] = await createBinarySessionTargets();
-    const health = createDeferred<ReturnType<typeof ok>>();
-    const session = createTestBinarySession(
-      () => new ControllableAnalysisClient(health.promise),
-    );
-    const opening = session.open(first);
-    const controller = new AbortController();
-    const call = session.execute(
-      "binary_overview",
-      {},
-      {
-        signal: controller.signal,
-      },
-    );
-    controller.abort();
-    const result = await call;
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error._tag).toBe("AnalysisCancelledError");
-    health.resolve(ok(null));
-    await opening;
-  });
-
+describe("cancellation during client transitions", () => {
   it("closes a failed candidate and reopens the previous target", async () => {
     const [first, second] = await createBinarySessionTargets();
     const clients: ControllableAnalysisClient[] = [];
@@ -1167,7 +1786,14 @@ describe("cancellation during profile resolution", () => {
     expect(clients[1]?.closed).toBe(1);
     expect(clients[0]?.closed).toBe(1);
     expect(clients[2]?.closed).toBe(0);
-    expect(JSON.stringify(session.status())).toContain("first.hop");
+    expect(await session.status()).toMatchObject({
+      open: true,
+      sha256:
+        "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+      architecture: null,
+    });
+    expect(clients).toHaveLength(3);
+    expect(JSON.stringify(await session.status())).toContain("first.hop");
     await session.close();
     await session.close();
     expect(clients[2]?.closed).toBe(1);
@@ -1210,7 +1836,7 @@ describe("cancellation during profile resolution", () => {
     expect((await session.open(first)).ok).toBe(true);
 
     expect(await session.close()).toEqual(err(cleanupError));
-    expect(session.status()).toMatchObject({
+    expect(await session.status()).toMatchObject({
       open: false,
       analysis_activity: { status: "not_observed", providers: [] },
     });
@@ -1235,9 +1861,15 @@ describe("no replacement start", () => {
     });
     expect((await session.open(first)).ok).toBe(true);
 
-    expect(await session.open(second)).toEqual(err(cleanupError));
+    expect(await session.open(second)).toEqual({
+      ok: false,
+      error: cleanupError,
+      targetAtCompletion: null,
+      providerIdAtCompletion: null,
+      selection: { kind: "none" },
+    });
     expect(created).toBe(1);
-    expect(session.status()).toMatchObject({ open: false });
+    expect(await session.status()).toMatchObject({ open: false });
   });
 });
 
@@ -1279,16 +1911,49 @@ describe("selector origin forwarding", () => {
   });
 });
 
+it("requires explicit close before an external mutation of an active Ghidra session", async () => {
+  const [target] = await createBinarySessionTargets();
+  const base = createCacheProvider([]);
+  const identity = { id: "ghidra", name: "Ghidra", version: "fixture" };
+  const session = createTestBinarySession({
+    ...base,
+    identity: () => identity,
+    resolveAnalysisProfile: async () =>
+      resultOk({
+        profile: createAnalysisProfile(identity, { fixture: true }),
+      }),
+    capabilities: () =>
+      base.capabilities().map((capability) => ({
+        ...capability,
+        provider: identity,
+      })),
+  });
+  expect((await session.open(target)).ok).toBe(true);
+  expect(session.providerIdentity().id).toBe("ghidra");
+  const mutate = vi.fn(async () => resultOk("mutated"));
+  const result = await session.withAdmittedExternalMutation(
+    target,
+    undefined,
+    mutate,
+    (_value, error) => error,
+  );
+  if (result.ok) throw new Error("external mutation was admitted");
+  // A session precondition, not unreadable provider output.
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "capability_unavailable",
+    remediation: { action: expect.stringContaining("call close_binary") },
+  });
+  expect(mutate).not.toHaveBeenCalled();
+  expect(session.activeTarget()?.path).toBe(target);
+  await session.close();
+});
+
 describe("reference truncation forwarding", () => {
   const referenceProvider = (
     referencesTruncated: boolean | undefined,
     calls: string[],
   ): AnalysisProvider => {
-    const identity = {
-      id: "fixture",
-      name: "Fixture analysis provider",
-      version: "1",
-    } as const;
+    const identity = createFixtureProviderIdentity();
     return {
       identity: () => identity,
       resolveAnalysisProfile: () =>
@@ -1303,15 +1968,7 @@ describe("reference truncation forwarding", () => {
           operation: "xrefs",
           available: true,
           reason: null,
-          effects: {
-            mutatesArtifact: false,
-            launchesProcess: false,
-            mayShowUi: false,
-            mayAccessNetwork: false,
-            mayWriteFilesystem: false,
-            changesPermissions: false,
-            requiresRoot: false,
-          },
+          effects: noProviderEffects(),
           limitations: [],
         },
       ],

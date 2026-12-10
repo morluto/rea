@@ -8,16 +8,19 @@ import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { CdpBrowserProvider } from "../../dist/browser/CdpBrowserProvider.js";
+import { listBrowserTargetsInputSchema } from "../../dist/domain/browserObservation.js";
 import { CdpConnection } from "../../dist/browser/CdpConnection.js";
 import { parseEvidence } from "../../dist/domain/evidence.js";
 import { webExecutionSchema } from "../../dist/domain/webExecution.js";
 import { webEventListenersSchema } from "../../dist/domain/webEventListeners.js";
 import { startBrowserRuntimeSite } from "../fixtures/browser-runtime-site.mjs";
+import { requireOrdinaryWindowsVerifierCaller } from "./windows-ordinary-user-verifier.mjs";
 import { mcpTextValue } from "./mcp-verifier-results.mjs";
 import {
   startRuntimeFixtureBrowser,
-  closeRuntimeFixtureResources,
+  waitForRuntimeFixtureSources,
 } from "./browser-runtime-fixture-lifecycle.mjs";
+import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { verifyRuntimeTargetTermination } from "./browser-runtime-termination-e2e.mjs";
 import { verifyRuntimeInvalidSelectors } from "./browser-runtime-selector-e2e.mjs";
 import {
@@ -25,6 +28,7 @@ import {
   triggerRuntimeFixtureAction,
   isolatedFixtureUrl,
 } from "./browser-runtime-world-e2e.mjs";
+import { completeEvidenceClient } from "./complete-evidence.mjs";
 
 // Arming, progress delivery, isolated-world proof and the page action cross
 // separate transports. Leave time for their round trips on shared CI runners;
@@ -36,19 +40,21 @@ export async function verifyBrowserRuntime(
   executable,
   entrypoint = fileURLToPath(new URL("../rea.mjs", import.meta.url)),
 ) {
+  await requireOrdinaryWindowsVerifierCaller();
   await access(executable);
   const site = await startBrowserRuntimeSite();
   let fixture;
-  let primaryError;
   let action;
   let client;
-  try {
+  return withVerifierCleanup(async () => {
     fixture = await startRuntimeFixtureBrowser(executable, site.origin);
     const endpoint = `http://127.0.0.1:${fixture.port}`;
-    const targets = await new CdpBrowserProvider().listTargets({
-      cdp_endpoint: endpoint,
-      allowed_origins: [site.origin],
-    });
+    const targets = await new CdpBrowserProvider().listTargets(
+      listBrowserTargetsInputSchema.parse({
+        cdp_endpoint: endpoint,
+        allowed_origins: [site.origin],
+      }),
+    );
     if (!targets.ok) throw targets.error;
     const target = targets.value.targets[0];
     assert.ok(target, "owned fixture page target missing");
@@ -58,7 +64,7 @@ export async function verifyBrowserRuntime(
       page.webSocketDebuggerUrl,
       "inspect_web_page",
     );
-    await ready(action);
+    await waitForRuntimeFixtureSources(action);
     let isolatedContext = await createRuntimeIsolatedWorld(action);
     const env = {
       ...process.env,
@@ -99,7 +105,9 @@ export async function verifyBrowserRuntime(
       env,
       stderr: "pipe",
     });
-    client = new Client({ name: "web-runtime-real-e2e", version: "1" });
+    client = completeEvidenceClient(
+      new Client({ name: "web-runtime-real-e2e", version: "1" }),
+    );
     await client.connect(transport);
     const invalidSelectors = await verifyRuntimeInvalidSelectors(
       client,
@@ -173,20 +181,12 @@ export async function verifyBrowserRuntime(
       fresh_mcp: freshMcpProof,
       page_remained_open: true,
     };
-  } catch (cause) {
-    primaryError = cause;
-    throw cause;
-  } finally {
-    await closeRuntimeFixtureResources(
-      [
-        () => client?.close(),
-        () => action?.close(),
-        () => fixture?.close(),
-        () => site.close(),
-      ],
-      primaryError,
-    );
-  }
+  }, [
+    () => client?.close(),
+    () => action?.close(),
+    () => fixture?.close(),
+    () => site.close(),
+  ]);
 }
 
 async function executionMcp(
@@ -201,7 +201,12 @@ async function executionMcp(
   const response = await client.callTool(
     {
       name: "observe_web_execution",
-      arguments: { ...input, observation_ms: executionObservationMs },
+      // The assertions read the complete observation, whatever its size.
+      arguments: {
+        ...input,
+        observation_ms: executionObservationMs,
+        detail: "complete",
+      },
     },
     {
       timeout: 40_000,
@@ -228,19 +233,6 @@ async function executionMcp(
   );
 }
 
-async function ready(connection) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const result = await connection.send("Runtime.evaluate", {
-      expression:
-        "typeof chosen === 'function' && typeof untouched === 'function'",
-      returnByValue: true,
-    });
-    if (result.result.value === true) return;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error("Runtime fixture sources did not load");
-}
-
 async function executionCli(entrypoint, input, env, action, isolatedContext) {
   const child = spawn(
     process.execPath,
@@ -251,6 +243,9 @@ async function executionCli(entrypoint, input, env, action, isolatedContext) {
       input.target_id,
       "--observation-ms",
       String(executionObservationMs),
+      // The assertions read the complete observation, whatever its size.
+      "--detail",
+      "complete",
       "--json",
     ],
     { env, stdio: ["ignore", "pipe", "pipe"] },
@@ -271,7 +266,11 @@ async function executionCli(entrypoint, input, env, action, isolatedContext) {
   });
   try {
     const [code] = await once(child, "close");
-    assert.equal(code, 0, stderr);
+    assert.equal(
+      code,
+      0,
+      `observe-web-execution exited ${String(code)} (signal ${String(child.signalCode)})\nstdout:\n${stdout}\nstderr:\n${stderr}`,
+    );
     assert.ok(actionPromise, "CLI did not report an actual armed point");
     await actionPromise;
     return stdout;
@@ -420,13 +419,12 @@ async function reloadFixture(connection) {
       () => reject(new Error("Fixture reload did not commit")),
       5000,
     );
-    const remove = connection.onEvent((event) => {
-      if (
-        event.method === "Page.frameNavigated" &&
-        !event.params.frame?.parentId
-      )
-        resolve();
-    });
+    const remove = connection.onRegisteredEvent(
+      "Page.frameNavigated",
+      (registered) => {
+        if (registered.payload.facts.parentRelation === "root") resolve();
+      },
+    );
     dispose = () => {
       clearTimeout(timer);
       remove();
@@ -436,7 +434,7 @@ async function reloadFixture(connection) {
   try {
     await connection.send("Page.reload", { ignoreCache: true });
     await committed;
-    await ready(connection);
+    await waitForRuntimeFixtureSources(connection);
   } finally {
     dispose();
   }

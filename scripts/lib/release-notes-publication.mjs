@@ -1,79 +1,32 @@
 import { valid } from "semver";
 import { z } from "zod";
+import { readMergedReleasePullRequest } from "./release-pull-request.mjs";
 import {
   releaseInventorySchema,
+  resolveReleaseCommit,
   verifyInventoryHistory,
   verifyReleaseNotes,
 } from "./release-notes.mjs";
 
-const sha = z.string().regex(/^[a-f0-9]{40}$/u);
 const repository = z.string().regex(/^[\w.-]+\/[\w.-]+$/u);
-const pullRequest = z.object({
-  number: z.number().int().positive(),
-  body: z.string(),
-  merged_at: z.string().nullable(),
-  merge_commit_sha: sha.nullable(),
-  head: z.object({
-    ref: z.string(),
-    repo: z.object({ full_name: z.string() }).nullable(),
-  }),
-  labels: z.array(z.object({ name: z.string() })),
-});
 
 /** Read the reviewed Git snapshot and live PR before Release Please can mutate tags. */
 export async function verifyNotesPublication(run, options) {
   const repo = repository.parse(options.repository);
-  const source = sha.parse(
-    (
-      await run("git", [
-        "rev-parse",
-        "--verify",
-        "--end-of-options",
-        `${options.source}^{commit}`,
-      ])
-    ).trim(),
-  );
+  const source = await resolveReleaseCommit(run, options.source);
   const read = (path) => run("git", ["show", `${source}:${path}`]);
   const { version } = z
     .object({ version: z.string() })
     .parse(JSON.parse(await read("package.json")));
   if (valid(version) !== version || version.includes("+"))
     throw new Error("Invalid reviewed package version");
-  let candidates;
-  if (options.pr !== undefined) {
-    const number = z.coerce.number().int().positive().parse(options.pr);
-    candidates = [
-      pullRequest.parse(
-        JSON.parse(await run("gh", ["api", `repos/${repo}/pulls/${number}`])),
-      ),
-    ];
-  } else {
-    candidates = z
-      .array(z.array(pullRequest))
-      .parse(
-        JSON.parse(
-          await run("gh", [
-            "api",
-            "--paginate",
-            "--slurp",
-            `repos/${repo}/commits/${source}/pulls?per_page=100`,
-          ]),
-        ),
-      )
-      .flat();
-  }
-  const matching = candidates.filter(
-    (pr) =>
-      pr.merged_at !== null &&
-      pr.merge_commit_sha === source &&
-      pr.head.repo?.full_name.toLowerCase() === repo.toLowerCase() &&
-      pr.head.ref.startsWith("release-please--branches--"),
-  );
-  if (matching.length !== 1)
+  const pr = await readMergedReleasePullRequest(run, { ...options, source });
+  if (pr === undefined)
     throw new Error(
       "Expected exactly one merged Release Please PR for the reviewed source",
     );
-  const pr = matching[0];
+  if (pr.body === null)
+    throw new Error("The merged release PR has no release notes body");
   const path = `docs/releases/${version}.contributions.json`;
   const present =
     (
@@ -111,8 +64,10 @@ export async function verifyNotesPublication(run, options) {
       "Contribution inventory does not start at the published baseline tag",
     );
   await verifyInventoryHistory(run, inventory, source);
-  return {
-    status: "verified",
-    ...verifyReleaseNotes(inventory, await read("CHANGELOG.md"), pr.body),
-  };
+  const { report } = verifyReleaseNotes(
+    inventory,
+    await read("CHANGELOG.md"),
+    pr.body,
+  );
+  return { status: "verified", ...report };
 }
