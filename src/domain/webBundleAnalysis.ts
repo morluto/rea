@@ -26,8 +26,9 @@ import {
 } from "./browserDeadline.js";
 import { emptyArraySchema } from "./emptyArraySchema.js";
 import {
-  inspectWebPageWithSourceInputSchema,
+  inspectWebPageWithSourceShapeSchema,
   recordedBrowserOriginSchema,
+  refineStorageCaptureOptions,
 } from "./browserObservation.js";
 import {
   webTextArtifactMetadataSchema,
@@ -56,7 +57,8 @@ const fetchedLimitNames = Object.keys(fetchedSourceMapLimitsSchema.shape).join(
   ", ",
 );
 
-export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
+export const analyzeWebBundleInputSchema = inspectWebPageWithSourceShapeSchema
+  .omit({ include_cache_storage_entries: true, worker_target_ids: true })
   .safeExtend({
     fetch_source_maps: z.boolean().default(false),
     semantic_precision: javaScriptSemanticPrecisionSchema
@@ -86,6 +88,7 @@ export const analyzeWebBundleInputSchema = inspectWebPageWithSourceInputSchema
       `Next source-map fetch deadline in ${webBundleDeadline(DEFAULT_SOURCE_MAP_FETCH_TIMEOUT_MS)}. After response cleanup, an overrun yields an item limitation (fetch_failed). Pending or failed cleanup returns an error with the retained owner. source_map_limits separately bound response bytes, representation and decoding.`,
     ),
   })
+  .superRefine(refineStorageCaptureOptions)
   .superRefine((input, context) => {
     if (input.source_map_limits !== undefined && !input.fetch_source_maps)
       context.addIssue({

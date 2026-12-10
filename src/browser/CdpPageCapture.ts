@@ -248,6 +248,15 @@ const captureAuthorizedPage = async (
       storageCapture.keysExclusion,
       null,
     );
+  if (!input.include_cache_storage_entries)
+    state.events.completeness.exclude(
+      "cache_storage_entries",
+      "not_approved",
+      null,
+    );
+  else
+    for (const reason of storageCapture.cacheEntriesExclusions)
+      state.events.completeness.exclude("cache_storage_entries", reason, null);
   await reportCapture(context.progress, 3, "Normalizing browser evidence");
   await state.workers?.drain(frameIds);
   assertObservedCaptureValid(state);
