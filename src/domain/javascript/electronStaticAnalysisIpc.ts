@@ -18,9 +18,11 @@ import {
   argumentNode,
   calleeName,
   range,
+  sourceSlice,
 } from "./javascriptStaticAnalysisHelpers.js";
 import { semanticStaticPropertyName } from "./javascriptAstValues.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { evaluateSemanticExpression } from "./javascriptSemanticValues.js";
 import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.js";
 import type {
@@ -91,6 +93,13 @@ const inspectIpcCall = (
               ...descriptor,
               handler_kind: handlerKind(handlerNode),
               handler_location: range(handlerNode),
+              ...(t.isFunction(handlerNode)
+                ? {
+                    handler_source_sha256: sha256Hex(
+                      sourceSlice(context.source, handlerNode),
+                    ),
+                  }
+                : {}),
             };
   if (channel === null) context.accumulator.unknownFindings += 1;
   if (findingState.handler_kind === "missing")
