@@ -18685,6 +18685,8 @@ msgstr ""
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}we've been working on {ph2}{ph3} {ph4}learn more{ph5}{ph6}"
 msgstr ""
+"{ph0}{ph1}hemos estado trabajando en {ph2}{ph3} {ph4}más "
+"información{ph5}{ph6}"
 
 #~ msgctxt "page:get-started/index.html"
 #~ msgid ""
