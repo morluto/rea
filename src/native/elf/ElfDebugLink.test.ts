@@ -199,12 +199,15 @@ it("keeps a Latin1 debuglink byte as untrusted text", async () => {
 
 it("does not decode a duplicate, compressed, or nobits debuglink", async () => {
   expect(
-    (await parse(elfDebugLinkFixture({ repeatDebuglink: true }))).debuglink,
+    await parse(elfDebugLinkFixture({ repeatDebuglink: true })),
   ).toMatchObject({
-    status: "malformed",
-    location: null,
-    crc32_hex: null,
-    reason: "debuglink_duplicate_section",
+    debuglink: {
+      status: "malformed",
+      location: null,
+      crc32_hex: null,
+      reason: "debuglink_duplicate_section",
+    },
+    coverage: { examined_sections: 2 },
   });
   expect(
     (await parse(elfDebugLinkFixture({ debuglinkFlags: 0x800 }))).debuglink,

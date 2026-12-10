@@ -1,6 +1,6 @@
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { Writable } from "node:stream";
 
 import { estimateTokenCount } from "tokenx";
@@ -35,11 +35,7 @@ const runRows = async (
   expectedExitCode = 0,
 ): Promise<string> => {
   const args = ["rows", ...flags];
-  const { destination, text: capturedText } = captureOutput();
-  const output = createCliResultOutput(
-    parseCliOutputArguments(args),
-    destination,
-  );
+  const { output, text: capturedText } = captureResultOutput(args);
   if (output === undefined) throw new Error("Missing CLI output owner");
   const cli = createCommandCli(output);
   registerCliCommand(cli, "rows", { run: () => value });
@@ -369,11 +365,11 @@ it.each(["selected", "toString", "constructor"])(
   async (filter) => {
     const value = [[{ selected: false }, {}], [{ selected: 0 }], []];
     const before = structuredClone(value);
-    const { destination, text: capturedText } = captureOutput();
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["--json", "--filter-output", filter]),
-      destination,
-    );
+    const { output, text: capturedText } = captureResultOutput([
+      "--json",
+      "--filter-output",
+      filter,
+    ]);
     await output?.write(value, {
       command: "rows",
       duration: "0ms",
@@ -657,11 +653,7 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
       "--filter-output",
       "rows[0,1],rows.length",
     ];
-    const { destination, text: capturedText } = captureOutput();
-    const output = createCliResultOutput(
-      parseCliOutputArguments(args),
-      destination,
-    );
+    const { output, text: capturedText } = captureResultOutput(args);
     await output?.write({ rows: [1, 2] }, { command: "rows", duration: "0ms" });
     expect(output?.error).toMatchObject({
       code: "invalid_request",

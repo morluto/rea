@@ -92,11 +92,7 @@ const FORMAT = "dotnet-resources";
 
 /** Little-endian reads; callers check every range before reading. */
 const littleEndian = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    FORMAT,
-  );
+  BinaryReader.fromView(bytes, true, FORMAT);
 
 /** Whether the bytes start with a resource set's magic and a usable header. */
 export const hasDotnetResourcesHeader = (prefix: Uint8Array): boolean => {

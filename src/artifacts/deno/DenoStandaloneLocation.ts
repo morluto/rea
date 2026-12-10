@@ -57,7 +57,7 @@ import {
 import {
   abortIfNeeded,
   ArtifactReaderFailure,
-  malformedArtifact,
+  malformedArtifactFor,
   artifactParseFailure,
 } from "../../resources/index.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
@@ -976,11 +976,10 @@ const collapseRanges = async (
   };
 };
 
-const denoCarrierFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact(
-    "deno-standalone",
-    `Deno compile carrier is malformed: ${detail}`,
-  );
+const denoCarrierFailure = malformedArtifactFor(
+  "deno-standalone",
+  "Deno compile carrier",
+);
 
 const denoLimit = (
   message: string,

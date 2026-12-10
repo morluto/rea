@@ -1,10 +1,10 @@
-import { selectedReportView } from "./analysisViewBase.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { z } from "zod";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import {
   labviewArtifactSchema,
   labviewSectionSchema,
 } from "../labview/labviewArtifact.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -13,10 +13,7 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  artifactReportContext,
-  completeWithinViewCoverage,
-} from "./analysisViewCoverage.js";
+import { artifactReportContext } from "./analysisViewCoverage.js";
 import { selectViewRows } from "./selectViewRows.js";
 
 export const labviewArtifactViewRequestSchema = z.strictObject({
@@ -84,11 +81,7 @@ interface SectionIndex {
   readonly byBlock: ReadonlyMap<string, readonly number[]>;
 }
 
-const sectionIndexes = new WeakMap<LabviewReport, SectionIndex>();
-
-const sectionIndex = (report: LabviewReport): SectionIndex => {
-  const known = sectionIndexes.get(report);
-  if (known !== undefined) return known;
+const buildSectionIndex = (report: LabviewReport): SectionIndex => {
   let total = 0;
   for (const block of report.blocks) total += block.sections.length;
   const blockOf = new Uint32Array(total);
@@ -108,12 +101,10 @@ const sectionIndex = (report: LabviewReport): SectionIndex => {
       at += 1;
     }
   });
-  const built = { blockOf, sectionOf, byBlock };
-  // The reader returns one frozen report per sealed parent, so the index is
-  // reused across pages of the same Evidence.
-  if (Object.isFrozen(report)) sectionIndexes.set(report, built);
-  return built;
+  return { blockOf, sectionOf, byBlock };
 };
+
+const cachedSectionIndex = cachedImmutableJsonIndex(buildSectionIndex);
 
 /**
  * Bounded projections of one retained LabVIEW inspection: a summary of the
@@ -134,7 +125,7 @@ export const projectLabviewArtifactView = (
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;
-  const index = sectionIndex(r);
+  const index = cachedSectionIndex(r) ?? buildSectionIndex(r);
   const facts = {
     artifact: r.artifact,
     container: r.container,
@@ -150,13 +141,7 @@ export const projectLabviewArtifactView = (
     unknowns: [],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary: facts,
-      coverage: completeWithinViewCoverage(r.blocks.length),
-    });
+    return completeSummaryView(shared, view, facts, r.blocks.length);
 
   if (view.block !== undefined && view.collection !== "sections")
     return invalidAnalysisView("block filters only the sections collection.");

@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { digestSchema } from "../digests.js";
 import { z } from "zod";
@@ -12,7 +13,7 @@ import {
   apkSignatureViewItemsSchema,
   apkSignatureViewRequestSchema,
 } from "../apkSignature/apkSignatureQuery.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import type { JsonValue } from "../jsonValue.js";
 import { ok, type Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
@@ -31,7 +32,6 @@ import {
 import {
   boundedViewLimitations,
   boundedViewMessages,
-  completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { evidenceSubjectTarget } from "../evidence.js";
@@ -97,24 +97,7 @@ interface Checked {
   readonly summary: z.infer<typeof apkSignatureSummarySchema>;
   readonly unknowns: readonly string[];
 }
-const checked = new WeakMap<object, Checked>();
-const readReport = createAnalysisViewResultReader(apkSignatureResultSchema);
-const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const reusable = isImmutableJsonSnapshot(report);
-  const cached = reusable ? checked.get(report) : undefined;
-  // Parent identity is checked on every read, independently of reusable facts.
-  const subject = evidenceSubjectTarget(parent.subject);
-  if (
-    subject !== undefined &&
-    !apkSignatureMatchesSubject(report.artifact, subject)
-  )
-    return invalidAnalysisViewSubject(
-      "APK subject does not match its recorded artifact",
-    );
-  if (cached !== undefined) return ok(cached);
+const buildChecked = (report: ApkSignatureResult): Checked => {
   const unknowns = [
     "Declared signer and rotation identities are unverified; authenticity and v1 entry coverage remain unknown.",
   ];
@@ -184,9 +167,24 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
       authenticity: "unknown",
     },
   });
-  const value = { report, summary, unknowns };
-  if (reusable) checked.set(report, value);
-  return ok(value);
+  return { report, summary, unknowns };
+};
+const checked = cachedImmutableJsonIndex(buildChecked);
+const readReport = createAnalysisViewResultReader(apkSignatureResultSchema);
+const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
+  const parsed = readReport(parent);
+  if (!parsed.ok) return parsed;
+  const report = parsed.value;
+  // Parent identity is checked on every read, independently of reusable facts.
+  const subject = evidenceSubjectTarget(parent.subject);
+  if (
+    subject !== undefined &&
+    !apkSignatureMatchesSubject(report.artifact, subject)
+  )
+    return invalidAnalysisViewSubject(
+      "APK subject does not match its recorded artifact",
+    );
+  return ok(checked(report) ?? buildChecked(report));
 };
 
 /** Borrow canonical parsed facts; allocate rows only as this selected collection is visited. */
@@ -281,13 +279,7 @@ export const projectApkSignatureView = (
     ),
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary,
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, view, summary);
   const ids = filterSet(view.ids);
   const signers = filterSet(view.signer_ids);
   const fields = filterSet<string>(view.fields);

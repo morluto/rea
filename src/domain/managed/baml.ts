@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { coverageStatusSchema } from "../coverage.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import {
   parameterBudgetLimit,
@@ -133,11 +133,7 @@ const bamlElementSchema = z.strictObject({
 });
 
 export const bamlDocumentSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: count,
-  }),
+  artifact: artifactReportSourceSchema(count),
   format: z.strictObject({
     feature: z.literal("MSBAML"),
     reader_version: z.string(),

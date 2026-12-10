@@ -7,7 +7,11 @@ import {
   DEFAULT_ISO9660_READER_LIMITS,
   type Iso9660ReaderLimits,
 } from "../domain/artifactReaderLimits.js";
-import { buildIso9660Image } from "../domain/iso9660/iso9660.fixture.js";
+import {
+  bothEndian16,
+  bothEndian32,
+  buildIso9660Image,
+} from "../domain/iso9660/iso9660.fixture.js";
 import { artifactReaderLifecycleCases } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
@@ -51,15 +55,12 @@ const image = () =>
     ],
   });
 
-const bothEndian16 = (bytes: Buffer, at: number, value: number): void => {
-  bytes.writeUInt16LE(value, at);
-  bytes.writeUInt16BE(value, at + 2);
-};
-
-const bothEndian32 = (bytes: Buffer, at: number, value: number): void => {
-  bytes.writeUInt32LE(value, at);
-  bytes.writeUInt32BE(value, at + 4);
-};
+const multiExtentImage = () =>
+  buildIso9660Image({
+    files: [
+      { path: "file", bytes: Buffer.alloc(SECTOR + 1), extents: [SECTOR, 1] },
+    ],
+  });
 
 const rejectsAt = async (
   bytes: Buffer,
@@ -251,11 +252,7 @@ it.each([
 ] as const)(
   "keeps a section whose %s flag differs out of the multi-extent file",
   async (_flag, bit) => {
-    const { bytes, layout } = buildIso9660Image({
-      files: [
-        { path: "file", bytes: Buffer.alloc(SECTOR + 1), extents: [SECTOR, 1] },
-      ],
-    });
+    const { bytes, layout } = multiExtentImage();
     // The first section is an associated (or hidden) file missing its final
     // section; the next record is the ordinary file's.
     const first = layout.primaryRecords.get("file")!;
@@ -754,11 +751,7 @@ it("enforces configurable descriptor_count, record_count, and directory_bytes li
 });
 
 it("rejects a directory as the final section of a file", async () => {
-  const { bytes, layout } = buildIso9660Image({
-    files: [
-      { path: "file", bytes: Buffer.alloc(SECTOR + 1), extents: [SECTOR, 1] },
-    ],
-  });
+  const { bytes, layout } = multiExtentImage();
   const first = layout.primaryRecords.get("file")!;
   bytes[first + bytes[first]! + 25] = 2;
   await expect(inventory(bytes)).rejects.toMatchObject({
@@ -811,11 +804,7 @@ it("rejects an interleaved file whose gaps carry it past the declared volume", a
 });
 
 it("reports the record of the section whose extent is invalid", async () => {
-  const { bytes, layout } = buildIso9660Image({
-    files: [
-      { path: "file", bytes: Buffer.alloc(SECTOR + 1), extents: [SECTOR, 1] },
-    ],
-  });
+  const { bytes, layout } = multiExtentImage();
   const second =
     layout.primaryRecords.get("file")! +
     bytes[layout.primaryRecords.get("file")!]!;
@@ -901,11 +890,7 @@ const longChain = () => {
 };
 
 it("checks a continuing extent before reading the final section", async () => {
-  const { bytes, layout } = buildIso9660Image({
-    files: [
-      { path: "file", bytes: Buffer.alloc(SECTOR + 1), extents: [SECTOR, 1] },
-    ],
-  });
+  const { bytes, layout } = multiExtentImage();
   const first = layout.primaryRecords.get("file")!;
   bothEndian32(bytes, first + 2, 0xffffffff);
   const second = first + bytes[first]!;

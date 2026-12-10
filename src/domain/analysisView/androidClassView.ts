@@ -1,25 +1,17 @@
-import { completeSummaryView } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView, subjectContext } from "./analysisViewBase.js";
 import { z } from "zod";
 
 import { androidResultSchemas } from "../android/androidAnalysis.js";
 import { androidClassViewRequestSchema } from "../android/androidClassQuery.js";
-import { evidenceSubjectTarget } from "../evidence.js";
 import { boundedList } from "../boundedList.js";
 import { ok } from "../result.js";
 import { nameFilter } from "./namePrefixFilter.js";
-import {
-  invalidAnalysisViewSubject,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  byteBoundedItemsPage,
-} from "./analysisViewCoverage.js";
+import { byteBoundedItemsPage } from "./analysisViewCoverage.js";
 import {
   ownedView,
   type AdmittedView,
@@ -226,16 +218,15 @@ export const projectAndroidClassView = (
   const parsed = readClass(parent);
   if (!parsed.ok) return parsed;
   // The engine artifact digest is the JAR; it cannot identify the APK.
-  const subject = evidenceSubjectTarget(parent.subject);
-  if (subject === undefined)
-    return invalidAnalysisViewSubject(
-      "Android class views require the recorded APK subject identity.",
-    );
+  const artifactContext = subjectContext(
+    parent,
+    INSPECT_ANDROID_CLASS_OPERATION,
+    "Android class views require the recorded APK subject identity.",
+  );
+  if (!artifactContext.ok) return artifactContext;
   const value = parsed.value;
   const shared = {
-    ...viewParentIdentity(parent, INSPECT_ANDROID_CLASS_OPERATION),
-    artifact: { path: subject.path, sha256: subject.sha256 },
-    limitations: boundedViewLimitations(parent),
+    ...artifactContext.value,
     unknowns: [
       "Static class and method analysis does not establish runtime behavior or APK authenticity.",
     ],

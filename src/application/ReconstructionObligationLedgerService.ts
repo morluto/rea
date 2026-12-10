@@ -1,3 +1,4 @@
+import { inferredWorkflowObservation } from "./InferredWorkflowObservation.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
@@ -42,13 +43,9 @@ export const buildResolvedReconstructionObligationLedgerEvidence = (
         ledger_id: ledger.ledger_id,
         closure_digest: ledger.closure_digest,
       },
-      result: ledger,
+      ...inferredWorkflowObservation(ledger),
       rawResult: null,
-      confidence: "inferred",
-      authority: "analyst-inference",
       environment: null,
-      limitations: ledger.limitations,
-      evidenceLinks: ledger.evidence_links,
     },
   );
 };

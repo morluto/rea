@@ -239,6 +239,22 @@ describe("Ghidra launcher failure lines", () => {
       "java.io.FileNotFoundException: C:\\x\\java_home.save (The system cannot find the path specified)",
     ],
     ["only a mention", "Reading java_home.save failed"],
+    [
+      "an owner refusal that names no owner",
+      "ERROR Abort due to error: ghidra.util.NotOwnerException: Project is owned by  (HeadlessAnalyzer)  ",
+    ],
+    [
+      "Ghidra's refusal to open an older project",
+      "ghidra.util.NotOwnerException: Older projects may only be opened as a View.",
+    ],
+    [
+      "a setting refusal with malformed JSON",
+      'java.lang.IllegalArgumentException: REA setting rejected: {"setting":',
+    ],
+    [
+      "a refusal naming a setting no pre-script owns",
+      'java.lang.IllegalArgumentException: REA setting rejected: {"setting":"REA_GHIDRA_SEED_FILE","constraint":"x"}',
+    ],
     ["no output", ""],
   ])("does not classify %s", (_label, line) => {
     expect(ghidraLauncherFailure("stderr", line)).toBeUndefined();
@@ -253,6 +269,45 @@ describe("Ghidra launcher failure lines", () => {
     ).toMatchObject({
       kind: "missing_program",
       requested: "target.bin (HeadlessAnalyzer)",
+    });
+  });
+
+  it.each([
+    [
+      "Ghidra 12.2's headless log line",
+      "ERROR Abort due to error: ghidra.util.NotOwnerException: Project is owned by windowsuser (HeadlessAnalyzer)  ",
+      "windowsuser",
+    ],
+    [
+      "an exception line without a log suffix",
+      "ghidra.util.NotOwnerException: Project is owned by windowsuser",
+      "windowsuser",
+    ],
+    [
+      "an owner name with a space",
+      "ERROR Abort due to error: ghidra.util.NotOwnerException: Project is owned by Jane Doe (HeadlessAnalyzer)  ",
+      "Jane Doe",
+    ],
+  ])("records the owner from %s", (_label, line, owner) => {
+    expect(ghidraLauncherFailure("stdout", line)).toEqual({
+      kind: "project_not_owned",
+      stream: "stdout",
+      line,
+      owner,
+    });
+  });
+
+  it("records the setting a pre-analysis script refused", () => {
+    // Ghidra 12.2's headless report line for a refusal thrown by a pre-script.
+    const line =
+      'ERROR REPORT SCRIPT ERROR:  (HeadlessAnalyzer) java.lang.IllegalArgumentException: REA setting rejected: {"setting":"REA_GHIDRA_DISABLED_ANALYZERS","constraint":"names No Such Analyzer, which is not an analyzer in this Ghidra installation"}';
+    expect(ghidraLauncherFailure("stdout", line)).toEqual({
+      kind: "setting_rejected",
+      stream: "stdout",
+      line,
+      setting: "REA_GHIDRA_DISABLED_ANALYZERS",
+      constraint:
+        "names No Such Analyzer, which is not an analyzer in this Ghidra installation",
     });
   });
 });

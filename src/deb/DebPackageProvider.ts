@@ -1,11 +1,10 @@
+import { inspectScopedBufferedArtifact } from "../providers/inspectBufferedArtifact.js";
 import { DEB_PACKAGE_PROVIDER_IDENTITY } from "./DebPackageProviderIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import {
   ArtifactResourceScope,
   completedStableArtifactObservation,
-  projectArtifactCloseFailure,
-  readStableArtifact,
-  type StableArtifactSnapshot,
+  closeArtifactResources,
 } from "../resources/index.js";
 import type { DebPackagePort } from "../ports/deb/DebPackagePort.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
@@ -18,7 +17,6 @@ import {
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { err, ok } from "../domain/result.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
 import {
@@ -140,54 +138,35 @@ export class DebPackageProvider implements DebPackagePort {
   readonly identity = DEB_PACKAGE_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
-  async close(): Promise<void> {
-    try {
-      await this.#resources.close();
-    } catch (cause: unknown) {
-      throw projectArtifactCloseFailure(
-        cause,
-        DEB_PACKAGE_PROVIDER_IDENTITY.id,
-        OPERATION,
-      );
-    }
+  close(): Promise<void> {
+    return closeArtifactResources(
+      () => this.#resources.close(),
+      DEB_PACKAGE_PROVIDER_IDENTITY,
+      OPERATION,
+    );
   }
 
-  async inspect(input: InspectDebPackageInput, options?: ExecutionOptions) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      const report = await this.#resources.run(async () => {
-        snapshot = await readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        );
-        return parseDebPackage(
-          snapshot.bytes,
-          {
-            path: input.path,
-            sha256: snapshot.sha256,
-            bytes: snapshot.bytes.length,
-          },
-          input,
-          options?.signal,
-        );
-      });
-      return ok(report);
-    } catch (cause) {
-      const failure = classifyProviderFailure(cause, failureDialect(input));
-      // The read already completed; its byte identity stays on the parser refusal.
-      if (snapshot !== undefined) {
-        const observation = completedStableArtifactObservation(
-          cause,
-          input.path,
-          snapshot,
-        );
-        if (observation !== undefined)
-          failure.retainPartialObservation(observation);
-      }
-      return err(failure);
-    }
+  inspect(input: InspectDebPackageInput, options?: ExecutionOptions) {
+    return inspectScopedBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      (bytes, artifact) =>
+        parseDebPackage(bytes, artifact, input, options?.signal),
+      (cause, input, snapshot) => {
+        const failure = classifyProviderFailure(cause, failureDialect(input));
+        // The read already completed; its byte identity stays on the parser refusal.
+        if (snapshot !== undefined) {
+          const observation = completedStableArtifactObservation(
+            cause,
+            input.path,
+            snapshot,
+          );
+          if (observation !== undefined)
+            failure.retainPartialObservation(observation);
+        }
+        return failure;
+      },
+    );
   }
 }

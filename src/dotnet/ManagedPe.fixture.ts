@@ -1,4 +1,10 @@
 import {
+  StringHeap,
+  guidHeap,
+  managedUserStringHeap,
+  metadataStreamHeader,
+} from "../../scripts/fixtures/managed/pe.mjs";
+import {
   uint16LE as u16,
   uint32LE as u32,
 } from "../native/BinaryInteger.fixture.js";
@@ -105,30 +111,6 @@ const textEncoder = new TextEncoder();
 
 const align4 = (value: number): number => (value + 3) & ~3;
 
-const cString = (value: string): Buffer => Buffer.from(`${value}\0`, "utf8");
-
-class StringHeap {
-  readonly #chunks: Buffer[] = [Buffer.from([0])];
-  #size = 1;
-
-  get size(): number {
-    return this.#size;
-  }
-
-  add(value: string): number {
-    if (value.length === 0) return 0;
-    const index = this.#size;
-    const chunk = cString(value);
-    this.#chunks.push(chunk);
-    this.#size += chunk.length;
-    return index;
-  }
-
-  toBuffer(): Buffer {
-    return Buffer.concat(this.#chunks);
-  }
-}
-
 const compressedUnsigned = (value: number): Buffer =>
   value <= 0x7f
     ? Buffer.from([value])
@@ -163,11 +145,6 @@ class BlobHeap {
   }
 }
 
-const DEFAULT_MVID = Buffer.from([
-  0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xaa, 0xbb, 0xcc,
-  0xdd, 0xee, 0xff,
-]);
-
 /** Describe fixture bytes as the managed PE target consumed by static inspectors. */
 export const managedPeFixtureTarget = (
   bytes: Buffer,
@@ -182,12 +159,6 @@ export const managedPeFixtureTarget = (
   executableRole: "application",
   managed: true,
 });
-
-const guidHeap = (mvid: Buffer = DEFAULT_MVID): Buffer => {
-  if (mvid.length !== 16)
-    throw new RangeError("Managed PE fixture MVID must be 16 bytes");
-  return Buffer.from(mvid);
-};
 
 type MetadataIndexSize = 2 | 4;
 
@@ -463,65 +434,17 @@ const fixedStringAttributeBlob = (value: string): Buffer => {
   ]);
 };
 
-/**
- * Lay out ECMA-335 #US items (compressed length, UTF-16LE, terminal flag byte)
- * and return the `ldstr` token that names each value.
- */
-// ECMA-335 II.24.2.4 terminal flag: 1 when a code unit has a high byte or a
-// low byte in 0x01-0x08, 0x0E-0x1F, 0x27, 0x2D, or 0x7F.
-const userStringFlag = (text: Buffer): number => {
-  for (let index = 0; index < text.length; index += 2) {
-    const unit = text.readUInt16LE(index);
-    if (
-      unit > 0xff ||
-      (unit >= 0x01 && unit <= 0x08) ||
-      (unit >= 0x0e && unit <= 0x1f) ||
-      unit === 0x27 ||
-      unit === 0x2d ||
-      unit === 0x7f
-    )
-      return 1;
-  }
-  return 0;
-};
-
 /** A #US heap whose items carry the ECMA-335 terminal flag, and their tokens. */
 export const fixtureUserStringHeap = (
   values: readonly string[],
 ): { readonly heap: Buffer; readonly tokens: readonly string[] } => {
-  const items: Buffer[] = [Buffer.from([0])];
-  const tokens: string[] = [];
-  let size = 1;
-  for (const value of values) {
-    const text = Buffer.from(value, "utf16le");
-    const length = text.length + 1;
-    if (length > 0x3fff)
-      throw new RangeError("Managed PE fixture user string is too long");
-    const prefix =
-      length < 0x80
-        ? Buffer.from([length])
-        : Buffer.from([0x80 | (length >> 8), length & 0xff]);
-    tokens.push(`0x70${size.toString(16).padStart(6, "0")}`);
-    const item = Buffer.concat([
-      prefix,
-      text,
-      Buffer.from([userStringFlag(text)]),
-    ]);
-    items.push(item);
-    size += item.length;
-  }
-  return { heap: Buffer.concat(items), tokens };
-};
-
-const metadataStreamHeader = (
-  relativeOffset: number,
-  size: number,
-  name: string,
-): Buffer => {
-  const named = cString(name);
-  const paddedName = Buffer.alloc(align4(named.length));
-  named.copy(paddedName);
-  return Buffer.concat([u32(relativeOffset), u32(size), paddedName]);
+  const { heap, offsets } = managedUserStringHeap(values, 0x3fff);
+  return {
+    heap,
+    tokens: offsets.map(
+      (offset) => `0x70${offset.toString(16).padStart(6, "0")}`,
+    ),
+  };
 };
 
 const metadataRoot = (

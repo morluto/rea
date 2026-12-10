@@ -5,6 +5,7 @@ import { sanitizeBrowserUrl } from "../domain/browserObservation.js";
 import { createWebTextArtifact } from "../domain/webContentArtifact.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { isRecord } from "../kernel/isRecord.js";
+import type { ProgressReporter } from "../ports/ProgressReporter.js";
 
 export type UnknownRecord = Readonly<Record<string, unknown>>;
 
@@ -75,6 +76,13 @@ export const sourceExcluded = (
   reason: string,
 ): { included: false; reason: string } => ({ included: false, reason });
 
+export const throwIfElectronInspectionCancelled = (
+  signal?: AbortSignal,
+): void => {
+  if (signal?.aborted === true)
+    throw cancelledBy("inspect_electron_page", signal);
+};
+
 export const delayWithCancellation = async (
   durationMs: number,
   operation: BrowserObservationOperation,
@@ -100,3 +108,16 @@ export const delayWithCancellation = async (
     remaining -= delay;
   }
 };
+
+export const reportCapture = async (
+  progress: ProgressReporter | undefined,
+  completed: number,
+  message: string,
+): Promise<void> =>
+  await progress?.report({
+    phase: "browser_observation",
+    completed,
+    total: 3,
+    message,
+    ...(completed === 3 ? { terminal: true } : {}),
+  });

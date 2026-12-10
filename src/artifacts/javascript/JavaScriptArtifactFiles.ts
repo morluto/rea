@@ -27,7 +27,7 @@ import type {
   JavaScriptUnanalyzedArtifactLookup,
   JavaScriptArtifactFileSet,
 } from "../../domain/javascript/javascriptArtifactFiles.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 interface ExpectedFile {
@@ -390,11 +390,12 @@ const readText = async (
   try {
     return {
       included: true,
-      value: strictUtf8Decoder(
+      value: decodeStrictUtf8(
+        bytes,
         input.expected.kind === "javascript" || input.expected.kind === "html"
           ? "preserve"
           : "strip-signature",
-      ).decode(bytes),
+      ),
     };
   } catch (cause: unknown) {
     // Non-UTF8 bytes are counted; the fixed reason preserves the schema.

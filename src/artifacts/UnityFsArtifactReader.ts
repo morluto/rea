@@ -1,3 +1,4 @@
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { Budget } from "../domain/budget.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
@@ -136,10 +137,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
     }
     // A close while paused at yield must not turn a cleared map into completion.
     this.#assertOpen(signal);
-    options?.onCoverage?.({
-      status: trailing.length === 0 ? "complete" : "unknown",
-      limitations: trailing,
-    });
+    options?.onCoverage?.(readerCoverageFromLimitations(trailing));
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {

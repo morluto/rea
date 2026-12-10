@@ -1,4 +1,5 @@
 import { EVMOLE_VERSION } from "../../../src/evm/EvmoleProviderIdentity.js";
+import { emptyEvmoleReplyJson } from "../../fixtures/evm/interface.js";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -220,20 +221,7 @@ it.each([
         )
           await writeFile(request.reply_path, "malformed worker reply");
         else {
-          const bytes = Buffer.from("60006000f3", "hex");
-          await writeFile(
-            request.reply_path,
-            JSON.stringify({
-              ok: true,
-              version: EVMOLE_VERSION,
-              bytecode: {
-                sha256: createHash("sha256").update(bytes).digest("hex"),
-                bytes: bytes.length,
-                hex: bytes.toString("hex"),
-              },
-              raw: { functions: [] },
-            }),
-          );
+          await writeFile(request.reply_path, emptyEvmoleReplyJson());
         }
         return spawnOwnedProviderProcess({
           ...spawn,
@@ -486,20 +474,7 @@ it("releases a retained process independently while a root cleanup retry remains
       const request = JSON.parse(await readFile(requestPath, "utf8")) as {
         reply_path: string;
       };
-      const bytes = Buffer.from("60006000f3", "hex");
-      await writeFile(
-        request.reply_path,
-        JSON.stringify({
-          ok: true,
-          version: EVMOLE_VERSION,
-          bytecode: {
-            sha256: createHash("sha256").update(bytes).digest("hex"),
-            bytes: bytes.length,
-            hex: bytes.toString("hex"),
-          },
-          raw: { functions: [] },
-        }),
-      );
+      await writeFile(request.reply_path, emptyEvmoleReplyJson());
       const launched = await spawnOwnedProviderProcess({
         ...spawn,
         command: process.execPath,

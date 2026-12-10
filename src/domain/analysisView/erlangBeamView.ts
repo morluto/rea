@@ -4,6 +4,8 @@ import { erlangBeamSchema, type ErlangBeam } from "../erlang/beam.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
+  completeDelivery,
+  summaryDelivery,
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
@@ -92,14 +94,10 @@ export const erlangBeamSummarySchema = erlangBeamSchema
     }),
     limitation_count: count,
   });
-export const erlangBeamCompleteDeliveryShape = {
-  detail: z.literal("complete").optional().default("complete"),
-  view: z.never().exactOptional(),
-};
-export const erlangBeamSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  view: erlangBeamViewRequestSchema.exactOptional(),
-};
+export const erlangBeamCompleteDeliveryShape = completeDelivery();
+export const erlangBeamSummaryDeliveryShape = summaryDelivery(
+  erlangBeamViewRequestSchema,
+);
 const readReport = createAnalysisViewResultReader(erlangBeamSchema);
 type Table = "atoms" | "exports" | "imports" | "lambdas" | "chunks";
 type Row = NonNullable<ErlangBeam[Table]>[number];

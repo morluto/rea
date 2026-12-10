@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import type { AnalysisError } from "../analysisErrorBase.js";
@@ -8,7 +9,7 @@ import {
   type AndroidManifestComponent,
 } from "../android/androidManifestComponents.js";
 import type { JsonValue } from "../jsonValue.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
 import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
@@ -28,7 +29,7 @@ import {
 import {
   ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
   analysisViewPageTooLarge,
-  analysisViewInputError,
+  invalidAnalysisViewOperation,
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
@@ -143,15 +144,8 @@ export const projectAndroidPackageView = (
       "Android package Evidence supports summary, manifest and component views.",
     );
   if (parent.operation !== "inspect_android_package")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "operation"],
-          reason: "invalid_value",
-          message:
-            "Android package views require inspect_android_package Evidence.",
-        },
-      ]),
+    return invalidAnalysisViewOperation(
+      "Android package views require inspect_android_package Evidence.",
     );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
@@ -178,23 +172,17 @@ export const projectAndroidPackageView = (
   if (view.kind === "summary") {
     const { text, ...manifest } = report.manifest;
     const { items, ...components } = report.components;
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...report,
-        manifest: {
-          ...manifest,
-          text_code_units: text.length,
-          text_included: false as const,
-        },
-        components: {
-          ...components,
-          ...countComponents(items, () => true),
-        },
+    return completeSummaryView(shared, view, {
+      ...report,
+      manifest: {
+        ...manifest,
+        text_code_units: text.length,
+        text_included: false as const,
       },
-      coverage: completeWithinViewCoverage(1),
+      components: {
+        ...components,
+        ...countComponents(items, () => true),
+      },
     });
   }
   if (view.facet === "manifest") {

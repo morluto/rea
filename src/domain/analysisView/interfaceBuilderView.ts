@@ -1,3 +1,4 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { countValues } from "../valueCounts.js";
@@ -28,10 +29,6 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
 import { evidenceFileTarget, evidenceSubjectDisplay } from "../evidence.js";
 
 const page = analysisViewPageFields("interface-builder");
@@ -143,7 +140,7 @@ const summarizeInterfaceBuilder = (
       truncated: graph.truncated,
       limitation_count: limitationCount,
     }),
-    coverage: completeWithinViewCoverage(total),
+    total,
   };
 };
 
@@ -189,13 +186,13 @@ export const projectInterfaceBuilderView = (
         : []),
     ],
   };
-  if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      ...summarizeInterfaceBuilder(report, limitations.length),
-    });
+  if (view.kind === "summary") {
+    const { summary, total } = summarizeInterfaceBuilder(
+      report,
+      limitations.length,
+    );
+    return completeSummaryView(shared, view, summary, total);
+  }
   const document =
     view.collection === "nodes" || view.collection === "edges"
       ? view.document
@@ -223,13 +220,10 @@ export const projectInterfaceBuilderView = (
         : view.collection === "documents"
           ? select(report.documents)
           : select(graph.coverage);
-  const { items, coverage } = selectedViewPage(view.offset, selected);
-  return ok({
-    kind: "interface-builder" as const,
+  return selectedReportView(
+    shared,
     view,
-    items,
-    ...shared,
-    source_truncated: graph.truncated,
-    coverage,
-  });
+    { source_truncated: graph.truncated },
+    selected,
+  );
 };

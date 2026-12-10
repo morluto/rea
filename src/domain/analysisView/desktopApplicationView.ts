@@ -1,3 +1,5 @@
+import { completeSummaryView } from "./analysisViewBase.js";
+import { ok } from "../result.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
@@ -17,10 +19,6 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -28,8 +26,8 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
-import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
-import { ok } from "../result.js";
+import { filterSet, pickFields } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 
 // Bound diagnostic context independently of the retained report size. Previews
 // are display values; stable file IDs select the original paths and all issues.
@@ -239,11 +237,10 @@ export const projectDesktopApplicationView = (
         });
       else group.count++;
     }
-    return ok({
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      ...shared,
-      summary: {
+      {
         root: report.root,
         source_coverage: report.coverage,
         available_counts: {
@@ -259,8 +256,8 @@ export const projectDesktopApplicationView = (
         next_probe_groups: [...groups.values()],
         deferred_probes: report.deferred_probes,
       },
-      coverage: completeWithinViewCoverage(report.files.length),
-    });
+      report.files.length,
+    );
   }
   const rows: readonly DesktopViewRow[] = report[view.collection];
   let matches: ((row: DesktopViewRow) => boolean) | undefined;
@@ -298,21 +295,28 @@ export const projectDesktopApplicationView = (
     view.fields === undefined
       ? undefined
       : new Set<string>([idField, ...view.fields]);
-  const selected = selectViewRows(rows, view, matches, (row) =>
-    fields === undefined
-      ? row
-      : pickFields(row as Record<string, unknown>, fields),
+  const context = {
+    ...shared,
+    kind: view.kind,
+    view,
+    source_coverage: report.coverage,
+  };
+  const page = selectViewPageWithSingleRowFallback(
+    rows,
+    view,
+    {
+      matches,
+      project: (row) =>
+        fields === undefined
+          ? row
+          : pickFields(row as Record<string, unknown>, fields),
+    },
+    context,
+    `desktop application ${view.collection}`,
   );
   return ok({
-    kind: "desktop-application" as const,
-    view,
-    ...shared,
-    source_coverage: report.coverage,
-    items: desktopViewItemsSchema.parse(selected.rows),
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
+    ...context,
+    items: desktopViewItemsSchema.parse(page.items),
+    coverage: page.coverage,
   });
 };

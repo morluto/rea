@@ -1,3 +1,4 @@
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import type { FileHandle } from "node:fs/promises";
@@ -117,10 +118,7 @@ export class WxapkgArtifactReader implements ArtifactReader {
     // A close while paused at yield must not turn a cleared map into completion.
     this.#assertOpen(signal);
     const limitations = [...this.#coverageLimitations];
-    options?.onCoverage?.({
-      status: limitations.length === 0 ? "complete" : "unknown",
-      limitations,
-    });
+    options?.onCoverage?.(readerCoverageFromLimitations(limitations));
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {

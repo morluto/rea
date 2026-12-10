@@ -1,4 +1,5 @@
 import { countValues } from "../valueCounts.js";
+import { sameOrderedStrings } from "../canonicalOrdering.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { absenceClaimable, canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
@@ -19,11 +20,6 @@ import {
   type ApplicationVersionNodePair,
 } from "./javascriptApplicationVersionKeys.js";
 
-/** All classified entities and their complete ambiguity candidate sets. */
-export interface ApplicationVersionItemProjection {
-  readonly items: ApplicationVersionComparisonItem[];
-}
-
 interface ItemContext {
   readonly leftGraph: JavaScriptApplicationGraph;
   readonly rightGraph: JavaScriptApplicationGraph;
@@ -33,10 +29,8 @@ interface ItemContext {
   readonly rightNativeEvidenceByDigest: ReadonlyMap<string, readonly string[]>;
   readonly pairByLeft: ReadonlyMap<string, string>;
   readonly pairByRight: ReadonlyMap<string, string>;
-  readonly leftRelationships: RelationshipIndex;
-  readonly rightRelationships: RelationshipIndex;
-  readonly leftUnresolvedEndpointKinds: ReadonlySet<string | null>;
-  readonly rightUnresolvedEndpointKinds: ReadonlySet<string | null>;
+  readonly leftIndex: ComparisonGraphIndex;
+  readonly rightIndex: ComparisonGraphIndex;
 }
 
 type ItemContextInput = Omit<
@@ -45,10 +39,8 @@ type ItemContextInput = Omit<
   | "rightNativeEvidenceByDigest"
   | "pairByLeft"
   | "pairByRight"
-  | "leftRelationships"
-  | "rightRelationships"
-  | "leftUnresolvedEndpointKinds"
-  | "rightUnresolvedEndpointKinds"
+  | "leftIndex"
+  | "rightIndex"
 > & {
   readonly leftNativeEvidence: readonly Evidence[];
   readonly rightNativeEvidence: readonly Evidence[];
@@ -61,9 +53,10 @@ interface IndexedRelationship {
   readonly coverageLimited: boolean;
 }
 
-interface RelationshipIndex {
+interface ComparisonGraphIndex {
   readonly nodeById: ReadonlyMap<string, ApplicationNode>;
   readonly adjacency: ReadonlyMap<string, readonly IndexedRelationship[]>;
+  readonly unresolvedEndpointKinds: ReadonlySet<string | null>;
 }
 
 type ComparisonItemSemantic<
@@ -77,7 +70,7 @@ type ComparisonItemSemantic<
 export const classifyJavaScriptApplicationVersions = (
   matching: ApplicationVersionMatchingProjection,
   context: ItemContextInput,
-): ApplicationVersionItemProjection => {
+): ApplicationVersionComparisonItem[] => {
   const pairByLeft = new Map<string, string>();
   const pairByRight = new Map<string, string>();
   for (const { left, right } of matching.pairs) {
@@ -96,10 +89,8 @@ export const classifyJavaScriptApplicationVersions = (
     ),
     pairByLeft,
     pairByRight,
-    leftRelationships: indexRelationships(context.leftGraph),
-    rightRelationships: indexRelationships(context.rightGraph),
-    leftUnresolvedEndpointKinds: unresolvedEndpointKinds(context.leftGraph),
-    rightUnresolvedEndpointKinds: unresolvedEndpointKinds(context.rightGraph),
+    leftIndex: indexComparisonGraph(context.leftGraph),
+    rightIndex: indexComparisonGraph(context.rightGraph),
   };
   const leftItems = matching.unmatchedLeft.map((node) =>
     unmatchedItem("left", node, matching, fullContext),
@@ -107,15 +98,13 @@ export const classifyJavaScriptApplicationVersions = (
   const rightItems = matching.unmatchedRight.map((node) =>
     unmatchedItem("right", node, matching, fullContext),
   );
-  return {
-    items: [
-      ...matching.pairs.map((pair) => matchedItem(pair, fullContext)),
-      ...leftItems,
-      ...rightItems,
-    ].sort((left, right) =>
-      compareUnicodeCodePoints(left.item_id, right.item_id),
-    ),
-  };
+  return [
+    ...matching.pairs.map((pair) => matchedItem(pair, fullContext)),
+    ...leftItems,
+    ...rightItems,
+  ].sort((left, right) =>
+    compareUnicodeCodePoints(left.item_id, right.item_id),
+  );
 };
 
 const matchedItem = (
@@ -267,9 +256,7 @@ const unmatchedItem = (
   if (!ownPresenceUncertain(node) && !unresolvedEndpointTarget(node)) {
     const endpointGap = oppositeEndpointUncertain(
       node,
-      onLeft
-        ? context.rightUnresolvedEndpointKinds
-        : context.leftUnresolvedEndpointKinds,
+      (onLeft ? context.rightIndex : context.leftIndex).unresolvedEndpointKinds,
     );
     if (endpointGap) limitation = ENDPOINT_ABSENCE_LIMITATION;
     else if (
@@ -320,18 +307,6 @@ const unresolvedEndpointTarget = (node: ApplicationNode): boolean =>
   node.kind === "endpoint" &&
   applicationEndpointCorrespondence(node).targetResolution !== "exact";
 
-const unresolvedEndpointKinds = (
-  graph: JavaScriptApplicationGraph,
-): ReadonlySet<string | null> => {
-  const kinds = new Set<string | null>();
-  for (const node of graph.nodes) {
-    if (node.kind !== "endpoint") continue;
-    const identity = applicationEndpointCorrespondence(node);
-    if (identity.targetResolution !== "exact") kinds.add(identity.endpointKind);
-  }
-  return kinds;
-};
-
 const oppositeEndpointUncertain = (
   node: ApplicationNode,
   kinds: ReadonlySet<string | null>,
@@ -376,10 +351,10 @@ const changedDimensions = (
     leftContent !== rightContent
   )
     dimensions.push("content");
-  if (!sameStringList(locationKeys(pair.left), locationKeys(pair.right)))
+  if (!sameOrderedStrings(locationKeys(pair.left), locationKeys(pair.right)))
     dimensions.push("location");
   if (
-    !sameStringList(
+    !sameOrderedStrings(
       propertyKeys(pair.left, sourceAnalysisUncertain),
       propertyKeys(pair.right, sourceAnalysisUncertain),
     )
@@ -400,16 +375,6 @@ const contentIdentity = (node: ApplicationNode): string | null => {
   )
     return node.identity.source_sha256;
   return null;
-};
-
-const sameStringList = (
-  left: readonly string[],
-  right: readonly string[],
-): boolean => {
-  if (left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index += 1)
-    if (left[index] !== right[index]) return false;
-  return true;
 };
 
 const locationKeys = (node: ApplicationNode): string[] =>
@@ -506,9 +471,18 @@ const comparisonPropertyValues = (
   };
 };
 
-const indexRelationships = (
+const indexComparisonGraph = (
   graph: JavaScriptApplicationGraph,
-): RelationshipIndex => {
+): ComparisonGraphIndex => {
+  const nodeById = new Map<string, ApplicationNode>();
+  const unresolvedEndpointKinds = new Set<string | null>();
+  for (const node of graph.nodes) {
+    nodeById.set(node.node_id, node);
+    if (node.kind !== "endpoint") continue;
+    const identity = applicationEndpointCorrespondence(node);
+    if (identity.targetResolution !== "exact")
+      unresolvedEndpointKinds.add(identity.endpointKind);
+  }
   const adjacency = new Map<string, IndexedRelationship[]>();
   for (const edge of graph.edges) {
     const coverageLimited =
@@ -527,10 +501,7 @@ const indexRelationships = (
         coverageLimited,
       });
   }
-  return {
-    nodeById: new Map(graph.nodes.map((value) => [value.node_id, value])),
-    adjacency,
-  };
+  return { nodeById, adjacency, unresolvedEndpointKinds };
 };
 
 /** Positive topology differences and unresolved neighbor identity are independent facts. */
@@ -586,7 +557,7 @@ const relationshipFacts = (
   context: ItemContext,
 ) => {
   const { nodeById, adjacency } =
-    side === "left" ? context.leftRelationships : context.rightRelationships;
+    side === "left" ? context.leftIndex : context.rightIndex;
   const matches = side === "left" ? context.pairByLeft : context.pairByRight;
   const paired: RelationshipBucket = { comparable: [], possible: [] };
   const unpaired: RelationshipBucket = { comparable: [], possible: [] };

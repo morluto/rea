@@ -18,7 +18,7 @@ import {
   IPS_METADATA_SHAPE,
 } from "./AppleIpsJsonShape.js";
 import type { LosslessJson } from "./losslessJson.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 
 type Artifact = AppleIps["artifact"];
 
@@ -30,8 +30,6 @@ const IPS_LIMITATIONS = [
   "Frames join a caller-selected Mach-O or dSYM only by matching slice LC_UUID and architecture; function and symbol resolution at a joined static address stays unobserved.",
   "Symbol names printed inside the report are recorded claims and are not verified.",
 ];
-
-const utf8 = strictUtf8Decoder("strip-signature");
 
 const canonicalUuid = (
   raw: string | null,
@@ -316,7 +314,7 @@ const threadsOf = (
 const crashText = (bytes: Buffer): { metadata: string; body: string } => {
   let text: string;
   try {
-    text = utf8.decode(bytes);
+    text = decodeStrictUtf8(bytes, "strip-signature");
   } catch {
     throw malformedInput(
       APPLE_IPS_FORMAT,

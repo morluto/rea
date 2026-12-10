@@ -1,6 +1,6 @@
 import * as t from "@babel/types";
 
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import type { ElectronStaticValue } from "./electronStaticAnalysisTypes.js";
 import {
   readExactJavaScriptLiteral,
@@ -118,10 +118,9 @@ export const collectContextBridgeMembers = (
     unknown: 0,
   };
   collectMembersAt(node, [], state);
-  const members = [...new Set(state.members)].sort(compareUnicodeCodePoints);
   return {
     status: "object-literal",
-    members,
+    members: uniqueSorted(state.members),
     unknown: state.unknown,
   };
 };
