@@ -56,6 +56,54 @@ describe.skipIf(process.platform === "win32")(
       },
     );
 
+    cliTest.for(["json", "toon"] as const)(
+      "keeps the command status when the reader closes after the complete %s diagnostic",
+      async (format, { processes }) => {
+        const args = [
+          resolve("scripts/rea.mjs"),
+          "demangle-swift",
+          "missing",
+          ...Array<string>(2048).fill("bad\nsymbol"),
+          "--format",
+          format,
+        ];
+        const env = { PATH: process.env.PATH ?? "", REA_LOG_LEVEL: "silent" };
+        const reference = await processes.run(process.execPath, args, { env });
+        expect(reference).toMatchObject({ exitCode: 1, stderr: "" });
+        expect(reference.stdout).toContain("symbols.2047");
+        const document = Buffer.from(reference.stdout);
+
+        const child = processes.spawn(
+          process.execPath,
+          [
+            "--import",
+            resolve("tests/fixtures/stdoutReadCompletion.mjs"),
+            ...args,
+          ],
+          { env: { ...env, REA_TEST_DOCUMENT_BYTES: String(document.length) } },
+        );
+        const chunks: Buffer[] = [];
+        let received = 0;
+        let stderr = "";
+        child.stderr
+          .setEncoding("utf8")
+          .on("data", (text: string) => (stderr += text));
+        child.stdout.on("data", (chunk: Buffer) => {
+          chunks.push(chunk);
+          received += chunk.length;
+          if (received === document.length) {
+            child.stdout.once("close", () => child.stdin.end("received"));
+            child.stdout.destroy();
+          }
+        });
+        const code = await new Promise<number | null>((done) =>
+          child.once("close", done),
+        );
+        expect(Buffer.concat(chunks).equals(document)).toBe(true);
+        expect({ code, stderr }).toEqual({ code: 1, stderr: "" });
+      },
+    );
+
     // macOS can fail a write to a socket-pair stdout whose reader closed with
     // ENOTCONN instead of EPIPE; both mean the reader has gone.
     cliTest(

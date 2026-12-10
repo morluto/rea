@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { ok } from "../result.js";
+import { incrementCount } from "../valueCounts.js";
+import { sortedCountEntries } from "./analysisViewCounts.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { templateRulesSchema } from "./environmentManifestView.js";
 import type { StateView } from "./environmentStateRules.js";
@@ -112,11 +114,11 @@ export const summarizeEnvironmentCoverage = (state: {
 }): EnvironmentCoverage => {
   let answered = 0;
   let recorded = 0;
-  const reasons: Record<string, number> = {};
+  const reasons = new Map<string, number>();
   for (const view of state.views)
     if (view.shape === "recorded") {
       recorded++;
-      reasons[view.reason] = (reasons[view.reason] ?? 0) + 1;
+      incrementCount(reasons, view.reason);
     } else answered++;
   const served: { tool: string; effect: WriteEffect }[] = [];
   const withheld: EnvironmentCoverage["writes"]["withheld"] = [];
@@ -136,11 +138,7 @@ export const summarizeEnvironmentCoverage = (state: {
     reads: {
       state: answered,
       recorded,
-      recorded_reasons: Object.fromEntries(
-        Object.entries(reasons).sort(([left], [right]) =>
-          left < right ? -1 : left > right ? 1 : 0,
-        ),
-      ),
+      recorded_reasons: Object.fromEntries(sortedCountEntries(reasons)),
     },
     writes: { served, withheld },
   };

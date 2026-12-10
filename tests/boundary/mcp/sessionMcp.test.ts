@@ -14,7 +14,7 @@ import { createEvidence } from "../../../src/domain/evidence.js";
 import { ProcessCaptureResourceScope } from "../../../src/process/capture/ProcessCaptureLifecycle.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createHash } from "node:crypto";
-import { readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { link, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
@@ -27,6 +27,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import type { AndroidAnalysisPort } from "../../../src/ports/android/AndroidAnalysisPort.js";
 import {
+  noProviderEffects,
   createFixtureProviderIdentity,
   observed as ok,
 } from "../../fixtures/analysisExecution.js";
@@ -194,6 +195,61 @@ describe("MCP snapshot lifecycle ordering", () => {
         entry.execution.result,
       ]),
     ).toEqual([["address_name", first]]);
+  });
+});
+
+describe("MCP output files never replace the open target", () => {
+  it("refuses overwrite: true when the destination is the open target or a hard link to it, for every session writer", async () => {
+    const root = await createTestTempDirectory("rea-mcp-protect-target-");
+    const owned: Array<{ close(): Promise<unknown> }> = [];
+    try {
+      const { mcp, first } = await createSessionMcpHarness(
+        root,
+        provider,
+        owned,
+      );
+      await callOk(mcp, "open_binary", { path: first });
+      // Another name for the same file: only a device and inode comparison refuses it.
+      const alias = join(root, "alias.hop");
+      await link(first, alias);
+      const original = await readFile(first);
+      for (const destination of [first, alias])
+        for (const [name, args] of [
+          ["close_binary", { snapshot_path: destination, overwrite: true }],
+          ["reset_investigation", { save_path: destination, overwrite: true }],
+          ["export_evidence_bundle", { path: destination, overwrite: true }],
+        ] as const) {
+          const refusal = `${destination} is the open analysis target; choose another destination.`;
+          expect(
+            parseMcpToolError(await mcp.callTool({ name, arguments: args })),
+            `${name} ${destination}`,
+          ).toMatchObject({
+            error: {
+              code: "invalid_request",
+              message: refusal,
+              remediation: { action: refusal },
+              details: {
+                operation: "write",
+                reason: "exists",
+                path: destination,
+              },
+            },
+          });
+          for (const path of [first, alias])
+            expect(
+              Buffer.compare(await readFile(path), original),
+              `${name} ${destination} left ${path}`,
+            ).toBe(0);
+        }
+      expect(
+        structured(
+          await mcp.callTool({ name: "binary_session", arguments: {} }),
+        ).result,
+      ).toMatchObject({ open: true });
+    } finally {
+      // Release the session before the temporary directory's own cleanup runs.
+      await Promise.all(owned.map((resource) => resource.close()));
+    }
   });
 });
 
@@ -886,15 +942,7 @@ const provider = (closed: string[]): AnalysisProvider => {
     operation: "current_document",
     available: true,
     reason: null,
-    effects: {
-      mutatesArtifact: false,
-      launchesProcess: false,
-      mayShowUi: false,
-      mayAccessNetwork: false,
-      mayWriteFilesystem: false,
-      changesPermissions: false,
-      requiresRoot: false,
-    },
+    effects: noProviderEffects(),
     limitations: [],
   };
   return {

@@ -10,7 +10,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, matchesGlob, relative, sep } from "node:path";
+import { dirname, join, matchesGlob, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import ts from "typescript6";
@@ -225,6 +225,14 @@ it.each([
   ["tests/support/analysis-efficiency/test_catalog_eval.py", "python"],
   ["scripts/run-python-tests.py", "python"],
   ["scripts/verify-browser-request.mjs", "browser"],
+  ["scripts/verify-screenshot-regions.mjs", "browser"],
+  ["scripts/fixtures/visual-coding-page.html", "browser"],
+  ["src/domain/pngVisualDiff.ts", "browser"],
+  ["src/domain/screenshotRegion.ts", "browser"],
+  ["src/domain/screenshotRegionDiff.ts", "browser"],
+  ["src/application/BrowserEvidence.ts", "browser"],
+  ["src/contracts/browserToolContracts.ts", "browser"],
+  ["src/cli/browserAdvancedCommands.ts", "browser"],
   ["scripts/lib/browser-request-e2e.mjs", "browser"],
   ["scripts/fixtures/browser-request-site.mjs", "browser"],
   ["scripts/lib/browser-nested-source-map-e2e.mjs", "web_source_map"],
@@ -269,6 +277,10 @@ it.each([
   ["src/server/browserToolBindings.ts", "web_runtime"],
   ["src/go/GoBinaryProvider.ts", "go_binary"],
   ["scripts/verify-go-binary.mjs", "go_binary"],
+  // The real Rizin gates' own helpers import this shared process owner, so
+  // it selects the Rizin lane even on the fast tier's shared boundary.
+  ["src/process/ownedDebuggerSession.ts", "rizin_provider"],
+  ["src/process/ownedDebuggerSession.ts", "reverse_tools"],
   ["bridge/android/ReaJadxBridge.java", "android_metadata"],
   ["src/android/JadxRelease.ts", "android_metadata"],
   [
@@ -282,6 +294,32 @@ it.each([
   expect(await classifyPaths([path])).toMatchObject({
     [scope]: true,
   });
+});
+
+it("selects the real Rizin lane for its gates and every file they import", async () => {
+  const root = new URL("../../../", import.meta.url);
+  const workflow = await readFile(
+    new URL(".github/workflows/real-rizin.yml", root),
+    "utf8",
+  );
+  const gates = [...new Set(workflow.match(/tests\/\S+\.test\.ts/gu))];
+  expect(gates).not.toEqual([]);
+  const inputs = new Set(gates);
+  for (const gate of gates)
+    for (const { fileName } of ts.preProcessFile(
+      await readFile(new URL(gate, root), "utf8"),
+    ).importedFiles)
+      if (fileName.startsWith("."))
+        inputs.add(
+          posix
+            .join(posix.dirname(gate), fileName)
+            .replace(/\.(m?)js$/u, ".$1ts"),
+        );
+  const unselected: string[] = [];
+  for (const input of inputs)
+    if ((await classifyPaths([input])).rizin_provider !== true)
+      unselected.push(input);
+  expect(unselected).toEqual([]);
 });
 
 it.each(["src/domain/webCaptureDiffSchemas.ts", "src/domain/webScreenshot.ts"])(
@@ -357,6 +395,13 @@ it.each(["cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"])(
   },
 );
 
+const docsAndCodeScope = () => ({
+  code: true,
+  docs: true,
+  runtime: false,
+  package: false,
+});
+
 it("retains code checks when documentation code is removed or renamed to Markdown", async () => {
   const { directory } = await fixture();
   const base = await change(directory, ["docs/.vitepress/config.ts"]);
@@ -366,23 +411,15 @@ it("retains code checks when documentation code is removed or renamed to Markdow
     "docs/configuration.md",
   ]);
   const head = await commit(directory);
-  expect(await classify(directory, base, head)).toMatchObject({
-    code: true,
-    docs: true,
-    runtime: false,
-    package: false,
-  });
+  expect(await classify(directory, base, head)).toMatchObject(
+    docsAndCodeScope(),
+  );
 });
 
 it("selects code checks for documentation filenames containing line separators", async () => {
   expect(
     await classifyPaths(["docs/.vitepress/navigation\u2028menu.ts"]),
-  ).toMatchObject({
-    code: true,
-    docs: true,
-    runtime: false,
-    package: false,
-  });
+  ).toMatchObject(docsAndCodeScope());
 });
 
 it.each([
@@ -733,24 +770,13 @@ it("routes license inventories to docs checks and keeps blame-ignore edits forma
     runtime: false,
     package: false,
   });
-  expect(await classifyPaths(["licenses/npm-dependencies.txt"])).toMatchObject({
-    code: true,
-    docs: true,
-    runtime: false,
-    package: false,
-  });
-  expect(await classifyPaths(["THIRD_PARTY_NOTICES.md"])).toMatchObject({
-    code: true,
-    docs: true,
-    runtime: false,
-    package: false,
-  });
-  expect(await classifyPaths(["LICENSE"])).toMatchObject({
-    code: true,
-    docs: true,
-    runtime: false,
-    package: false,
-  });
+  expect(await classifyPaths(["licenses/npm-dependencies.txt"])).toMatchObject(
+    docsAndCodeScope(),
+  );
+  expect(await classifyPaths(["THIRD_PARTY_NOTICES.md"])).toMatchObject(
+    docsAndCodeScope(),
+  );
+  expect(await classifyPaths(["LICENSE"])).toMatchObject(docsAndCodeScope());
   for (const staticOnly of [
     "scripts/lib/module-layers.baseline.json",
     "scripts/verify/architecture-guards.mjs",
@@ -770,12 +796,9 @@ it("routes license inventories to docs checks and keeps blame-ignore edits forma
     "scripts/generate-completion-ledger.mjs",
     "scripts/lib/completion-ledger-generation.mts",
   ]) {
-    expect(await classifyPaths([docsAndCode]), docsAndCode).toMatchObject({
-      code: true,
-      docs: true,
-      runtime: false,
-      package: false,
-    });
+    expect(await classifyPaths([docsAndCode]), docsAndCode).toMatchObject(
+      docsAndCodeScope(),
+    );
   }
   expect(
     await classifyPaths([
@@ -1232,6 +1255,12 @@ it("retains native Inspector verification on every documented package host", asy
   }
 });
 
+const appleVerificationCase = (path: string) =>
+  [
+    path,
+    { code: true, apple: true, package: false, runtime: false },
+  ] satisfies [string, object];
+
 it.each([
   [
     "src/evm/client.ts",
@@ -1456,22 +1485,14 @@ it.each([
     "src/artifacts/NativeDmgArtifactReader.ts",
     { code: true, runtime: true, apple: true, package: false, evm: false },
   ],
-  [
+  appleVerificationCase(
     "tests/acceptance/artifactDmgAttachmentRecoveryCli.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "tests/process-global/dmgCancellationReason.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
+  ),
+  appleVerificationCase("tests/process-global/dmgCancellationReason.test.ts"),
+  appleVerificationCase(
     "tests/boundary/providers/native/nativeDmgArtifactReader.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "scripts/verify/apple/example.mjs",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
+  ),
+  appleVerificationCase("scripts/verify/apple/example.mjs"),
   [
     "src/process/WindowsExecutable.ts",
     { code: true, runtime: true, package: true },
@@ -1606,26 +1627,15 @@ it.each([
     "scripts/verify-claude-client.mjs",
     { code: true, runtime: false, package: false, browser: false },
   ],
-  [
+  appleVerificationCase(
     "tests/boundary/process/darwinProcessRunTokenReader.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "tests/boundary/cli/nativePlistCli.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "tests/boundary/process/nativeUiVerifierLane.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
+  ),
+  appleVerificationCase("tests/boundary/cli/nativePlistCli.test.ts"),
+  appleVerificationCase("tests/boundary/process/nativeUiVerifierLane.test.ts"),
+  appleVerificationCase(
     "tests/boundary/providers/native/nativeUiOffscreenWindow.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "tests/conformance/native/ui-offscreen.swift",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
+  ),
+  appleVerificationCase("tests/conformance/native/ui-offscreen.swift"),
   [
     "src/artifacts/InesArtifactReader.ts",
     { code: true, apple: true, package: false, runtime: true },
@@ -1634,90 +1644,35 @@ it.each([
     "src/domain/inesContainer.ts",
     { code: true, apple: true, docs: true, package: false, runtime: true },
   ],
-  [
-    "tests/fixtures/ines.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "tests/acceptance/inesContainer.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "tests/boundary/filesystem/inesArtifact.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "tests/boundary/filesystem/inesCancellation.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
+  appleVerificationCase("tests/fixtures/ines.ts"),
+  appleVerificationCase("tests/acceptance/inesContainer.test.ts"),
+  appleVerificationCase("tests/boundary/filesystem/inesArtifact.test.ts"),
+  appleVerificationCase("tests/boundary/filesystem/inesCancellation.test.ts"),
+  ...[
     "scripts/ci/qualified-package-envelope.mjs",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "scripts/ci/prepare-npm-publication.mjs",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "scripts/ci/npm-release-state.mjs",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/boundary/filesystem/windowsNpxRegistration.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/boundary/filesystem/clientConfigurationEnvironment.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/boundary/filesystem/clientConfigurationLayeredEnvironment.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/acceptance/setup/registrationRuntimeEnvironmentCli.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientRegistrationEnvironment.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientRegistrationStatus.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientRegistrationIdentity.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationDocument.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationFiles.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationPublication.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationCleanup.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/DshCordisPatch.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/DshCordisYaml.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/desktop/AgentEnvBridgeSources.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
+  ].map(
+    (path) =>
+      [
+        path,
+        { code: true, package: true, runtime: true, apple: false },
+      ] satisfies [string, Record<string, boolean>],
+  ),
   [
     "scripts/verify-packed-bridge.mjs",
     {
@@ -2001,6 +1956,7 @@ it.each([
   ["web_runtime", "real-web-runtime"],
   ["web_source_map", "real-web-source-map"],
   ["agentenv", "real-agentenv"],
+  ["rizin_provider", "real-rizin"],
   ["nativeaot", "nativeaot-fixtures"],
   ["ghidra_bridge", "ghidra-bridge-sources"],
   ["website", "website-check"],
@@ -2142,14 +2098,8 @@ it.each([
     },
   ],
   ["docs/.vitepress/config.ts", { code: true, docs: true, package: false }],
-  [
-    "docs/package.json",
-    { code: true, docs: true, runtime: false, package: false },
-  ],
-  [
-    "docs/.vitepress/package.json",
-    { code: true, docs: true, runtime: false, package: false },
-  ],
+  ["docs/package.json", docsAndCodeScope()],
+  ["docs/.vitepress/package.json", docsAndCodeScope()],
   ["package-lock.json", { code: true, docs: true, runtime: true }],
   [
     "scripts/generate-third-party-inventory.mjs",
@@ -2463,6 +2413,7 @@ const scopesSchema = z.object({
     }),
   ),
   MANUAL_VERIFIERS: z.array(z.string()),
+  AUTOMATIC_VERIFIERS: z.array(z.string()),
 });
 
 const loadScopes = async () =>
@@ -2514,7 +2465,8 @@ it("owns every explicit native-host test path with the lane that runs it", async
 });
 
 it("never runs a manual-only verifier from an automatic workflow", async () => {
-  const { MANUAL_VERIFIERS, CI_LANES } = await loadScopes();
+  const { MANUAL_VERIFIERS, AUTOMATIC_VERIFIERS, CI_LANES } =
+    await loadScopes();
   const ownedAutomaticInputs = Object.values(CI_LANES).flatMap(
     (lane) => lane.earlyInputs ?? [],
   );
@@ -2557,9 +2509,15 @@ it("never runs a manual-only verifier from an automatic workflow", async () => {
   }
   expect(files.size).toBeGreaterThan(0);
   expect(
+    [...files].filter((file) =>
+      AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)),
+    ),
+  ).toEqual(AUTOMATIC_VERIFIERS);
+  expect(
     [...files].filter(
       (file) =>
         MANUAL_VERIFIERS.some((pattern) => matchesGlob(file, pattern)) &&
+        !AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)) &&
         !ownedAutomaticInputs.some((pattern) => matchesGlob(file, pattern)),
     ),
   ).toEqual([]);
@@ -2569,6 +2527,7 @@ it.each([
   "scripts/run-typescript.mjs",
   "scripts/run-typescript.d.mts",
   "scripts/run-turbo.mjs",
+  "scripts/run-turbo.d.mts",
   "turbo.json",
   "tsconfig.json",
   "tsconfig.build.json",

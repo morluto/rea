@@ -37,8 +37,18 @@ class PrivateDaclTrusteeVerifier {
   explicit PrivateDaclTrusteeVerifier(PrivateDaclReadback readback) noexcept
       : readback_(readback) {}
 
-  PrivateDaclTrusteeOutcome verifyAceCount() const {
-    if (!readback_.hasAcl || readback_.aceCount != 2) {
+  PrivateDaclTrusteeOutcome verifyAdmission(bool root) const {
+    if (!readback_.hasAcl) {
+      return {false, kPrivateDaclAccessDenied,
+              formatPrivateDaclTrusteeReadback("Private object requires a present DACL",
+                                               readback_)};
+    }
+    if (root && !readback_.protectedDacl) {
+      return {false, kPrivateDaclAccessDenied,
+              formatPrivateDaclTrusteeReadback(
+                  "Private root DACL allows inheritance", readback_)};
+    }
+    if (readback_.aceCount != 2) {
       return {false, kPrivateDaclAccessDenied,
               formatPrivateDaclTrusteeReadback("Private DACL contains unexpected trustees",
                                                readback_)};

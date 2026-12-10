@@ -60,9 +60,20 @@ export interface XarTocRefusal {
   readonly error: MacosPkgParseError;
 }
 
+/** A heap byte range the TOC declares, relative to the start of the heap. */
+export interface XarHeapRange {
+  readonly offset: number;
+  readonly size: number;
+}
+
 export interface XarToc {
   readonly files: readonly XarTocFile[];
   readonly signatures: readonly XarTocSignature[];
+  /**
+   * Heap ranges other than file data: the TOC checksum, signature blobs and
+   * extended attribute data. A record whose extent is unreadable is omitted.
+   */
+  readonly metadataRanges: readonly XarHeapRange[];
   readonly refusals: readonly XarTocRefusal[];
 }
 
@@ -141,6 +152,18 @@ const parseData = (
   });
 };
 
+/** Read an `<offset>` and a size field; an unreadable extent stays undeclared. */
+const heapRange = (
+  element: Element,
+  sizeField: "size" | "length",
+): XarHeapRange | undefined => {
+  const offset = nonNegativeInteger(childText(element, "offset"), "offset");
+  const size = nonNegativeInteger(childText(element, sizeField), sizeField);
+  return offset.ok && size.ok
+    ? { offset: offset.value, size: size.value }
+    : undefined;
+};
+
 const commonName = (distinguishedName: string): string | null => {
   for (const line of distinguishedName.split(/\n/u)) {
     const trimmed = line.trim();
@@ -173,10 +196,9 @@ const parseCertificates = (parent: Element): XarCertificateNames[] => {
 };
 
 const parseSignature = (
-  toc: Element,
+  element: Element | undefined,
   tag: "signature" | "x-signature",
 ): XarTocSignature | null => {
-  const element = childElement(toc, tag);
   if (element === undefined) return null;
   const algorithm = element.getAttribute("style")?.trim() || null;
   return {
@@ -196,6 +218,7 @@ const unsafeName = (name: string): boolean =>
 
 interface WalkState {
   readonly files: XarTocFile[];
+  readonly metadataRanges: XarHeapRange[];
   readonly refusals: XarTocRefusal[];
   visitedFiles: number;
   totalPathBytes: number;
@@ -212,15 +235,16 @@ const walkFiles = (
       return err(
         macosPkgLimitFailure(
           `XAR TOC declares more than ${String(MACOS_PKG_MAX_TOC_FILES)} files`,
-          {
-            name: "macos_pkg_toc_files",
-            maximum: MACOS_PKG_MAX_TOC_FILES,
-            required: state.visitedFiles + 1,
-          },
+          { name: "macos_pkg_toc_files", maximum: MACOS_PKG_MAX_TOC_FILES },
           "file",
         ),
       );
     state.visitedFiles += 1;
+    // Extended attribute data occupies heap bytes even when the file is refused.
+    for (const ea of childElements(file, "ea")) {
+      const range = heapRange(ea, "length");
+      if (range !== undefined) state.metadataRanges.push(range);
+    }
     const refusalPath = prefix === "" ? null : prefix;
     const names = childElements(file, "name").map(
       (element) => element.textContent ?? "",
@@ -356,17 +380,35 @@ const parseXarTocDocument = (
     );
   const state: WalkState = {
     files: [],
+    metadataRanges: [],
     refusals: [],
     visitedFiles: 0,
     totalPathBytes: 0,
   };
   const walked = walkFiles(toc, "", 0, state);
   if (!walked.ok) return walked;
+  const signature = childElement(toc, "signature");
+  const xSignature = childElement(toc, "x-signature");
   const signatures = [
-    parseSignature(toc, "signature"),
-    parseSignature(toc, "x-signature"),
+    parseSignature(signature, "signature"),
+    parseSignature(xSignature, "x-signature"),
   ].filter((record): record is XarTocSignature => record !== null);
-  return ok({ files: state.files, signatures, refusals: state.refusals });
+  // The TOC checksum and each signature blob are stored at declared heap ranges.
+  for (const element of [
+    childElement(toc, "checksum"),
+    signature,
+    xSignature,
+  ]) {
+    const range =
+      element === undefined ? undefined : heapRange(element, "size");
+    if (range !== undefined) state.metadataRanges.push(range);
+  }
+  return ok({
+    files: state.files,
+    signatures,
+    metadataRanges: state.metadataRanges,
+    refusals: state.refusals,
+  });
 };
 
 export const heapRangeRefusal = (

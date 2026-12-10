@@ -24,11 +24,17 @@ import {
 import {
   nativeDataTypeDefinitionsInputSchema,
   nativeDataTypeInputSchema,
+  NATIVE_DATA_TYPE_SELECTOR_RULE,
 } from "../domain/native/nativeDataType.js";
 import { nativeInstructionInputSchema } from "../domain/native/nativeInstruction.js";
 import { functionInstructionInputSchema } from "./functionInstructionContract.js";
 import { HOPPER_MEMORY_TOOL_DEFINITIONS } from "./hopperMemoryContracts.js";
 import { nativeSearchInput } from "../domain/native/nativeSearch.js";
+import {
+  MAX_INSTRUCTION_SEARCH_MATCHES,
+  instructionQueryFields,
+  validateInstructionSearch,
+} from "../domain/native/nativeInstructionSearch.js";
 import { decompileAnalysisSchema } from "../domain/analysisView/procedurePseudocodeSchemas.js";
 
 export const decompileAnalysisSelection = decompileAnalysisSchema
@@ -49,6 +55,7 @@ const OFFICIAL_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "procedure_references",
   "xrefs",
   "search_bytes",
+  "search_instructions",
   "read_bytes",
   "address_to_file_offset",
 ]);
@@ -114,7 +121,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "inspect_native_data_type",
     evidenceEffects,
-    "Inspect one recovered or caller-defined type by exact database category path or defined typed data address. Returns observed size, alignment, packing, fields, bitfields, enum values, and child type identities; source-level authority and flexible-tail semantics remain unknown unless substantiated.",
+    `Inspect one recovered or caller-defined type by exact database category path or defined typed data address. ${NATIVE_DATA_TYPE_SELECTOR_RULE} Returns observed size, alignment, packing, fields, bitfields, enum values, and child type identities; source-level authority and flexible-tail semantics remain unknown unless substantiated.`,
     nativeDataTypeInputSchema,
   ),
   official(
@@ -128,6 +135,35 @@ export const OFFICIAL_TOOL_CONTRACTS = [
     evidenceEffects,
     "Resolve one explicit static call site using typed provider call references. Preserves ambiguous targets as candidates and unresolved computed calls as unknown; does not execute code or traverse a call graph.",
     nativeInstructionInputSchema,
+  ),
+  official(
+    "search_instructions",
+    evidenceEffects,
+    "Find analyzed instructions by mnemonic, operand text and decoded immediate value, e.g. every use of the constant 0x5a827999, every cpuid or rdtsc, every svc #0x80, or every mrs that reads TPIDR_EL0. Supplied criteria must all match; at least one of mnemonic, operand and scalar is required. Scope to one procedure or inclusive start/end bounds; otherwise loaded non-overlay memory. Each match has its address, containing function, mnemonic, operands, bytes and the operand and immediate that matched. scalar matches immediate (Scalar) operands only, including memory displacements, not branch or call targets or RIP/PC-relative addresses. Only disassembled instructions are searched and split or loaded constants are not reconstructed, so an empty result is not proof of absence; use search_bytes for encodings. Pages stop at limit matches or the ghidra.instruction_search_max_instructions budget (truncated true); reuse the same query with next_cursor to continue. Ghidra only; other providers report the capability unavailable.",
+    z
+      .strictObject({
+        ...instructionQueryFields,
+        procedure: procedure
+          .optional()
+          .describe(
+            "Search only this procedure's body, by name or address; excludes start and end.",
+          ),
+        start: address.optional().describe("Inclusive start address."),
+        end: address.optional().describe("Inclusive end address."),
+        limit: z
+          .int()
+          .min(1)
+          .max(MAX_INSTRUCTION_SEARCH_MATCHES)
+          .default(100)
+          .describe("Maximum matches on this page."),
+        cursor: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("next_cursor from the same query and scope."),
+        document,
+      })
+      .superRefine(validateInstructionSearch),
   ),
   official(
     "address_name",

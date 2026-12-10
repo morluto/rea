@@ -1,3 +1,4 @@
+import { hexDigitValue } from "../../kernel/hexDigitValue.js";
 import { z } from "zod";
 import { addressCoordinate } from "./addressCoordinate.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
@@ -21,21 +22,14 @@ export const bytePatternFields = {
     ),
 };
 
-const hexDigit = (code: number): number | undefined => {
-  if (code >= 48 && code <= 57) return code - 48;
-  if (code >= 65 && code <= 70) return code - 55;
-  if (code >= 97 && code <= 102) return code - 87;
-  return undefined;
-};
-
 const readBytePair = (
   value: string,
   offset: number,
 ): number | "wildcard" | undefined => {
   if (value[offset] === "?" && value[offset + 1] === "?") return "wildcard";
-  const high = hexDigit(value.charCodeAt(offset));
-  const low = hexDigit(value.charCodeAt(offset + 1));
-  return high === undefined || low === undefined ? undefined : high * 16 + low;
+  const high = hexDigitValue(value.charCodeAt(offset));
+  const low = hexDigitValue(value.charCodeAt(offset + 1));
+  return high < 0 || low < 0 ? undefined : high * 16 + low;
 };
 
 const nextPairOffset = (value: string, offset: number): number => {

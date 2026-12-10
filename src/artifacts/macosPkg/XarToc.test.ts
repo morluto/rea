@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import {
+  MACOS_PKG_MAX_TOC_FILES,
   MACOS_PKG_MAX_TOC_PATH_BYTES,
   MACOS_PKG_MAX_TOC_XML_NODES,
 } from "../../domain/macosPkgFormat.js";
@@ -34,6 +35,25 @@ it("refuses TOC XML past the node allowance before building a DOM", () => {
       },
     },
   });
+});
+
+it("refuses TOC files past the file allowance without claiming a total", () => {
+  const files = Array.from(
+    { length: MACOS_PKG_MAX_TOC_FILES + 8 },
+    (_, index) =>
+      `<file id="${String(index + 1)}"><name>f${String(index)}</name><type>file</type></file>`,
+  ).join("");
+  const parsed = parseXarTocXml(toc(files));
+  expect(parsed.ok).toBe(false);
+  if (parsed.ok) return;
+  expect(parsed.error).toMatchObject({
+    kind: "limit",
+    failure: {
+      limit: { name: "macos_pkg_toc_files", maximum: MACOS_PKG_MAX_TOC_FILES },
+    },
+  });
+  // The walk stops at the first excess file, so the TOC's count is unknown.
+  expect(parsed.error).not.toHaveProperty("failure.limit.required");
 });
 
 it("returns the syntax depth limit for a TOC instead of a malformed document", () => {
@@ -92,7 +112,10 @@ it("refuses TOC nested paths past the expanded path-byte allowance before joinin
 it("keeps valid TOC files and signatures alongside named refusals for damaged records", () => {
   const parsed = parseXarTocXml(
     toc(
-      '<signature style="RSA"/>' +
+      '<x-signature style="CMS"><offset>10</offset><size>4</size></x-signature>' +
+        '<signature style="RSA"/>' +
+        '<signature style="ignored"><offset>20</offset><size>5</size></signature>' +
+        "<checksum><offset>0</offset><size>4</size></checksum>" +
         '<file id="1"><name>PackageInfo</name><type>file</type></file>' +
         '<file id="2"><name>broken.bin</name><type>file</type><data><offset>0</offset><length>4</length></data></file>' +
         '<file id="3"><name>../escape</name><type>file</type></file>' +
@@ -105,7 +128,14 @@ it("keeps valid TOC files and signatures alongside named refusals for damaged re
     "PackageInfo",
     "Bom",
   ]);
-  expect(parsed.value.signatures).toHaveLength(1);
+  expect(parsed.value.signatures).toEqual([
+    { kind: "signature", algorithm: "RSA", certificates: [] },
+    { kind: "x-signature", algorithm: "CMS", certificates: [] },
+  ]);
+  expect(parsed.value.metadataRanges).toEqual([
+    { offset: 0, size: 4 },
+    { offset: 10, size: 4 },
+  ]);
   expect(parsed.value.refusals).toEqual([
     expect.objectContaining({
       path: "broken.bin",

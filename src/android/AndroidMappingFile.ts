@@ -3,6 +3,7 @@ import {
   artifactFilePrimaryFacts,
   ArtifactReaderFailure,
   projectStableArtifactFailure,
+  projectSelectedArtifactFileFailure,
   stableArtifactInputOptions,
   readerIntegrityFailure,
   type ArtifactResourceScope,
@@ -15,7 +16,6 @@ import {
 import { parseProguardMapping } from "../domain/android/proguardMapping.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
-  AnalysisAccessDeniedError,
   AnalysisCancelledError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
@@ -27,7 +27,6 @@ import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import type { LimitRef } from "../domain/parseFailure.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { isSelectedRegularFileError } from "../filesystem/RegularFile.js";
 import { jadxOperationTimeoutGuidance } from "./JadxOperationTimeout.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -127,22 +126,14 @@ const readFailurePrimary = (
       owned.message,
       stableArtifactInputOptions(owned),
     );
-  if (primary instanceof Error && "code" in primary) {
-    if (primary.code === "EACCES" || primary.code === "EPERM")
-      return new AnalysisAccessDeniedError(
-        read.operation,
-        read.path,
-        primary.code,
-        { cause: primary },
-      );
-    if (isSelectedRegularFileError(primary))
-      return invalidMapping(
-        read,
-        "invalid_value",
-        `Selected mapping file could not be read (${primary.code}): ${read.path}`,
-        { cause: primary },
-      );
-  }
+  const selected = projectSelectedArtifactFileFailure(
+    primary,
+    read.operation,
+    read.path,
+    "mapping file",
+    "mapping_path",
+  );
+  if (selected !== undefined) return selected;
   // The scope can refuse admission during shutdown before any physical read.
   if (
     owned?.reason === "unavailable" &&

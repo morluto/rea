@@ -768,7 +768,10 @@ it("reports a missing launcher as a capability gap with recovery", async () => {
   expect(projected).toMatchObject({ code: "capability_unavailable" });
   expect(projected.details).toMatchObject({
     provider_id: "apktool",
-    reason: expect.stringContaining("REA_APKTOOL_COMMAND") as unknown,
+    reason: "The selected apktool launcher was not found: /nonexistent/apktool",
+  });
+  expect(projected.remediation).toMatchObject({
+    action: expect.stringContaining("REA_APKTOOL_COMMAND") as unknown,
   });
 });
 
@@ -811,8 +814,14 @@ it("rejects a target that is not a readable file", async () => {
     operation: "decode_android_resources",
     input: { path: join(root, "absent.apk"), include_strings: true },
   });
-  // A missing APK is the selected target's state, not a schema violation.
-  expect(projected).toMatchObject({ code: "target_unavailable" });
+  // A missing APK is the shared selected-file refusal, which names its own
+  // next step rather than pointing at the input schema.
+  expect(projected).toMatchObject({
+    code: "invalid_request",
+    remediation: {
+      action: "Select an existing, readable regular file as path, then retry.",
+    },
+  });
   expect(projected).not.toHaveProperty("recovery");
 });
 

@@ -221,7 +221,7 @@ it("retains target-free history on close and clears it only through an explicit 
   });
   expect(parseMcpToolError(missing)).toMatchObject({
     error: {
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       details: { reason: "missing", evidence_id: seeded.source.evidence_id },
     },
   });

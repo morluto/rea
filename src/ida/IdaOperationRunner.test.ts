@@ -28,7 +28,9 @@ it("rejects invalid string addresses before reading and resolves canonical selec
 
   await expect(
     runner.run("list_strings", { address: "invalid" }),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    issues: [expect.objectContaining({ path: [], code: "invalid_format" })],
+  });
   expect(producer.calls).toEqual([]);
   expect(await runner.run("list_strings", { address: "0X0010" })).toEqual([
     { address: "0x10", value: "selected" },

@@ -163,6 +163,10 @@ it.each([0, 1])(
     expect(
       parseArtifactInspectionInventoryResult(input, target).inventory.complete,
     ).toBe(true);
+    expect(
+      parseArtifactInventoryEvidence(inspectionEvidence(input)).inventory
+        .complete,
+    ).toBe(true);
     input.substeps[index]!.evidence.evidence_id = `ev_${"f".repeat(64)}`;
     expect(() =>
       parseArtifactInspectionInventoryResult(input, target),

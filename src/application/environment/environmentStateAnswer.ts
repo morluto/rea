@@ -7,7 +7,6 @@ import {
   collectionMatch,
   collectionPathOf,
   decodedSegment,
-  allLines,
   listItems,
   listsAll,
   missingRequiredFields,
@@ -59,8 +58,7 @@ import {
   callQuery,
   callSegments,
   checkedLine,
-  queryLine,
-  unfilteredLine,
+  fallbackListLine,
 } from "./environmentStateCallLines.js";
 import type { EnvironmentStateStore } from "./environmentStateStore.js";
 
@@ -77,36 +75,28 @@ export type StateProvenance =
         | "projection"
         | "variant";
     }
-  | {
+  | (Pick<StateEntity, "type" | "collection" | "id"> & {
       readonly source: "state";
       readonly view: "item";
-      readonly type: string;
-      readonly collection: string;
-      readonly id: string;
-    }
-  | {
+    })
+  | (Pick<StateEntity, "type" | "collection"> & {
       readonly source: "state";
       readonly view: "list";
-      readonly type: string;
-      readonly collection: string;
       readonly membership: "all" | "query" | "recorded";
       readonly listed: number;
-    }
+    })
   | {
       readonly source: "state";
       readonly view: "document" | "document-write";
       readonly path: string;
     }
-  | {
+  | (Pick<StateEntity, "type" | "collection" | "id"> & {
       readonly source: "state";
       /** A write applied to the state, or the recorded answer for an entity it does not hold. */
       readonly view: "create" | "update" | "delete" | "missing";
-      readonly type: string;
-      readonly collection: string;
-      readonly id: string;
       /** Every entity a bulk call wrote, in body order; `id` is the first. */
       readonly ids?: readonly string[];
-    };
+    });
 
 /** A replay answer that also says whether the state or a recording produced it. */
 export interface StateAnswer extends ReplayResult {
@@ -330,12 +320,11 @@ const deletedEntity = (
 export const missingAnswer = (
   serving: StateServing,
   tool: EnvironmentManifestTool,
-  missing: {
-    readonly type: string;
-    readonly collection: string;
-    readonly id: string;
-  },
+  type: string,
+  call: ItemCall,
 ): Result<StateAnswer, AnalysisError> => {
+  const { id, segments } = call;
+  const collection = `/${segments.map(({ text }) => text).join("/")}`;
   // A read also answers with a 2xx JSON null, the absence the write gate accepts; a write never does, as a 2xx would
   // report success for an entity that is not there.
   const nullAbsence = tool.method === "GET";
@@ -354,7 +343,7 @@ export const missingAnswer = (
   // The tool's own recorded absence first, else that of an item view of the type.
   const itemTools = new Set(
     [...serving.store.state.views.values()].flatMap((view) =>
-      view.shape === "item" && view.type === missing.type ? [view.tool] : [],
+      view.shape === "item" && view.type === type ? [view.tool] : [],
     ),
   );
   const recorded =
@@ -368,12 +357,12 @@ export const missingAnswer = (
     return err(
       refused(
         tool,
-        `The state holds no ${missing.type} entity ${missing.id} in ${missing.collection}.`,
+        `The state holds no ${type} entity ${id} in ${collection}.`,
       ),
     );
   return ok({
     ...replayAnswer(serving.source, recorded, false),
-    state: { source: "state", view: "missing", ...missing },
+    state: { source: "state", view: "missing", type, collection, id },
   });
 };
 
@@ -408,11 +397,7 @@ const answerItem = (
         ?.exact === true
     )
       return fromRecording(source, tool, args, replayed, observedQuery);
-    return missingAnswer(serving, tool, {
-      type: view.type,
-      collection: `/${call.segments.map(({ text }) => text).join("/")}`,
-      id: call.id,
-    });
+    return missingAnswer(serving, tool, view.type, call);
   }
   if (replayed !== undefined)
     return fromRecording(source, tool, args, replayed, observedQuery);
@@ -610,13 +595,7 @@ const answerCheckedLine = (
   const base =
     named?.exchange ??
     (view.shape === "list"
-      ? (unfilteredLine(
-          serving.source,
-          tool,
-          allLines(view),
-          args,
-          observedQuery,
-        ) ?? queryLine(serving.source, tool, view, args, observedQuery))
+      ? fallbackListLine(serving.source, tool, view, args, observedQuery)
       : undefined);
   if (base === undefined)
     return fromRecording(
@@ -644,26 +623,17 @@ export const answerFromState = (
   args: ReplayArguments,
   observedQuery?: ObservedQuery,
 ): Result<StateAnswer, AnalysisError> => {
-  if (hasRepeatedQueryArgument(tool, args))
-    return fromRecording(
-      serving.source,
-      tool,
-      args,
-      "query-multiplicity",
-      observedQuery,
-    );
-  const view = serving.store.state.views.get(tool.name);
-  if (view === undefined)
-    return fromRecording(serving.source, tool, args, "no-view", observedQuery);
+  const repeated = hasRepeatedQueryArgument(tool, args);
+  const view = repeated ? undefined : serving.store.state.views.get(tool.name);
+  if (view === undefined || view.shape === "recorded") {
+    const reason = repeated
+      ? "query-multiplicity"
+      : view === undefined
+        ? "no-view"
+        : view.reason;
+    return fromRecording(serving.source, tool, args, reason, observedQuery);
+  }
   switch (view.shape) {
-    case "recorded":
-      return fromRecording(
-        serving.source,
-        tool,
-        args,
-        view.reason,
-        observedQuery,
-      );
     case "item":
       return answerItem(serving, tool, view, args, observedQuery);
     case "list":

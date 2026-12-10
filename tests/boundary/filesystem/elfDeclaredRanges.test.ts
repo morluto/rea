@@ -1,13 +1,12 @@
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { readNativeHeaderFormat } from "../../../src/domain/binaryTarget.js";
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
 import { readElfFixedHeader } from "../../../src/domain/elfFixedHeader.js";
 import { expectBinaryTargetError } from "../../fixtures/binaryTargetAdmission.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
 
 const image = (bits: 32 | 64, little: boolean) => {
   const bytes = Buffer.alloc(368);
@@ -54,9 +53,11 @@ const image = (bits: 32 | 64, little: boolean) => {
 };
 
 const admit = async (bytes: Buffer) => {
-  const directory = await createTestTempDirectory("rea-elf-declared-ranges-");
-  const path = join(directory, "image.elf");
-  await writeFile(path, bytes);
+  const path = await createTestTempFile(
+    "rea-elf-declared-ranges-",
+    "image.elf",
+    bytes,
+  );
   const result = await parseBinaryTarget(path);
   const digest = createHash("sha256").update(bytes).digest("hex");
   expect(
