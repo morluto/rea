@@ -230,9 +230,14 @@ it.skipIf(process.platform !== "win32").each([
               "-NonInteractive",
               "-ExecutionPolicy",
               "Bypass",
-              "-File",
-              join(root, "rea.ps1"),
-              mode,
+              ...(shell === "powershell.exe" && mode === "-"
+                ? [
+                    // Windows PowerShell rejects a lone "-" during -File
+                    // argument binding, before the launcher starts.
+                    "-Command",
+                    `& '${join(root, "rea.ps1").replaceAll("'", "''")}' '-'; exit $LASTEXITCODE`,
+                  ]
+                : ["-File", join(root, "rea.ps1"), mode]),
             ],
       cwd: root,
       environment: process.env,
