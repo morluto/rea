@@ -31,7 +31,8 @@ vi.mock("../../../src/pcap/PcapNativeBound.js", async (importOriginal) => ({
     typeof import("../../../src/pcap/PcapNativeBound.js")
   >()),
   // Exercise the provider's capture consumer with real owned children on hosts
-  // where its production native bound is unavailable (including macOS).
+  // where its production native bound is unavailable (including macOS). Each
+  // provider also describes Linux so host admission reaches that consumer.
   preparePcapNativeBound: async () => ({ nativeBound: {}, limitations: [] }),
 }));
 
@@ -109,6 +110,7 @@ const fixture = async (
     };
   };
   const provider = new PcapProvider({
+    platform: "linux",
     environment: {
       REA_TSHARK_COMMAND: tools.tshark,
       REA_CAPINFOS_COMMAND: tools.capinfos,
@@ -167,6 +169,7 @@ const probeCleanupFixture = async (rereadCloseFailure = false) => {
     });
   };
   const provider = new PcapProvider({
+    platform: "linux",
     environment: {
       REA_TSHARK_COMMAND: tools.tshark,
       REA_CAPINFOS_COMMAND: tools.capinfos,

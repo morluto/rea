@@ -1,4 +1,4 @@
-import { it } from "vitest";
+import { expect, it } from "vitest";
 
 import { PCAP_TOOL_REMEDIATION } from "../../../src/pcap/PcapConfiguration.js";
 import { expectConfigurationRefusal, serveCli } from "./cliServeHarness.js";
@@ -13,6 +13,20 @@ it.each([
     REA_TSHARK_COMMAND: "/nonexistent/tshark",
     REA_CAPINFOS_COMMAND: "/nonexistent/capinfos",
   });
+  // Only Linux and Windows bound capture decoding natively; elsewhere the host
+  // is refused before any tool setting is read, so no setting is named.
+  if (
+    argv[0] === "inspect-pcap-capture" &&
+    !["linux", "win32"].includes(process.platform)
+  ) {
+    expectConfigurationRefusal(
+      result,
+      "Packet summaries require an enforceable native memory bound",
+      "Run packet-capture summaries on Linux",
+    );
+    expect(result.stdout).not.toContain("REA_TSHARK_COMMAND");
+    return;
+  }
   expectConfigurationRefusal(
     result,
     "The selected tshark executable /nonexistent/tshark could not be found",
