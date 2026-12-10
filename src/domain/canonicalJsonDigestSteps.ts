@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { CanonicalDigestError } from "./canonicalDigest.js";
 import type { JsonValue } from "./jsonValue.js";
+import { jsonStringChunkEnd } from "./jsonSerialization.js";
 
 type DigestFrame =
   | { readonly kind: "separator" }
@@ -19,9 +21,14 @@ type DigestFrame =
       written: number;
     };
 
-/** Hash owned, validated JSON in bounded steps without a document-sized string. */
+/**
+ * Hash owned, validated JSON in bounded steps without a document-sized string.
+ * A `counted` total grows by the UTF-8 bytes hashed: the canonical text's exact
+ * length, which equals `jsonValueByteLength` for JSON without undefined members.
+ */
 export function* canonicalJsonDigestSteps(
   value: JsonValue,
+  counted?: { bytes: number },
 ): Generator<void, string> {
   const hash = createHash("sha256");
   const ancestors = new Set<object>();
@@ -34,6 +41,8 @@ export function* canonicalJsonDigestSteps(
   const emit = (part: string): void => {
     buffered += part;
     if (buffered.length >= 8192) {
+      if (counted !== undefined)
+        counted.bytes += Buffer.byteLength(buffered, "utf8");
       hash.update(buffered);
       buffered = "";
       flushed = true;
@@ -56,17 +65,7 @@ export function* canonicalJsonDigestSteps(
           emit('"');
           continue;
         }
-        let end = Math.min(frame.index + 8192, frame.value.length);
-        const last = frame.value.charCodeAt(end - 1);
-        const next = frame.value.charCodeAt(end);
-        if (
-          end < frame.value.length &&
-          last >= 0xd800 &&
-          last <= 0xdbff &&
-          next >= 0xdc00 &&
-          next <= 0xdfff
-        )
-          end -= 1;
+        const end = jsonStringChunkEnd(frame.value, frame.index);
         emit(JSON.stringify(frame.value.slice(frame.index, end)).slice(1, -1));
         frame.index = end;
         stack.push(frame);
@@ -137,14 +136,12 @@ export function* canonicalJsonDigestSteps(
         stack.push({ kind: "string", value: item, index: 0 });
       } else if (item === null || typeof item !== "object") {
         if (typeof item === "number" && !Number.isFinite(item))
-          throw new Error(
-            Number.isNaN(item)
-              ? "NaN is not allowed"
-              : "Infinity is not allowed",
+          throw new CanonicalDigestError(
+            Number.isNaN(item) ? "nan" : "infinity",
           );
         emit(JSON.stringify(item));
       } else {
-        if (ancestors.has(item)) throw new Error("Circular reference detected");
+        if (ancestors.has(item)) throw new CanonicalDigestError("circular");
         ancestors.add(item);
         if (Array.isArray(item)) {
           emit("[");
@@ -166,7 +163,11 @@ export function* canonicalJsonDigestSteps(
         }
       }
     }
-    if (buffered !== "") hash.update(buffered);
+    if (buffered !== "") {
+      if (counted !== undefined)
+        counted.bytes += Buffer.byteLength(buffered, "utf8");
+      hash.update(buffered);
+    }
     return hash.digest("hex");
   } finally {
     stack.length = 0;

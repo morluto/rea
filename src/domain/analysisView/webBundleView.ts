@@ -1,0 +1,321 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import { z } from "zod";
+import { boundedList } from "../boundedList.js";
+import type { AnalysisError } from "../analysisErrorBase.js";
+import type { JsonValue } from "../jsonValue.js";
+import { ok, type Result } from "../result.js";
+import {
+  webBundleAnalysisSchema,
+  type WebBundleAnalysis,
+} from "../webBundleAnalysis.js";
+import { recordedBrowserOriginSchema } from "../browserObservation.js";
+import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
+import {
+  ownedView,
+  type AdmittedView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
+import {
+  boundedViewMessages,
+  completeWithinViewCoverage,
+  byteBoundedItemsPage,
+} from "./analysisViewCoverage.js";
+import {
+  ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
+  analysisViewPageTooLarge,
+  invalidAnalysisViewOperation,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
+import {
+  viewPageBytesWithDigest,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
+import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+
+const endpointSchema =
+  webBundleAnalysisSchema.shape.observations.shape.endpoints.element;
+const inferenceSchema = webBundleAnalysisSchema.shape.inferences.element;
+const sourceLocationSchema = endpointSchema.shape.location;
+const basisSchema = inferenceSchema.shape.basis.element;
+
+const pageShape = {
+  kind: z.literal("web-bundle"),
+  offset: z.number().int().nonnegative().default(0),
+  limit: z.number().int().positive().default(64),
+};
+
+export const webBundleViewRequestSchema = z.discriminatedUnion("collection", [
+  z.strictObject({
+    ...pageShape,
+    collection: z.literal("endpoints"),
+    indices: z.array(z.number().int().nonnegative()).optional(),
+    values: z.array(z.string()).optional(),
+    script_keys: z.array(z.string()).optional(),
+    mechanisms: z.array(z.string()).optional(),
+    fields: z.array(endpointSchema.keyof()).optional(),
+  }),
+  z.strictObject({
+    ...pageShape,
+    collection: z.literal("inferences"),
+    indices: z.array(z.number().int().nonnegative()).optional(),
+    kinds: z.array(inferenceSchema.shape.kind).optional(),
+    values: z.array(z.string()).optional(),
+    script_keys: z.array(z.string()).optional(),
+    fields: z.array(inferenceSchema.keyof()).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("web-bundle"),
+    collection: z.literal("summary"),
+  }),
+]);
+
+export const webBundleSummarySchema = z.strictObject({
+  target_url: z.string(),
+  target_origin: recordedBrowserOriginSchema.nullable(),
+  scripts_observed: z.number().int().nonnegative(),
+  scripts_analyzed: z.number().int().nonnegative(),
+  counts: z.strictObject({
+    endpoints: z.number().int().nonnegative(),
+    inferences: z.number().int().nonnegative(),
+    endpoint_candidates: z.number().int().nonnegative(),
+    chunks: z.number().int().nonnegative(),
+    routes: z.number().int().nonnegative(),
+  }),
+  completeness: webBundleAnalysisSchema.shape.completeness,
+  limitation_count: z.number().int().nonnegative(),
+});
+
+export const webBundleEndpointRowSchema = z.strictObject({
+  source_index: z.number().int().nonnegative(),
+  value: endpointSchema.shape.value.optional(),
+  mechanism: endpointSchema.shape.mechanism.optional(),
+  location: sourceLocationSchema.optional(),
+  occurrences: endpointSchema.shape.occurrences.optional(),
+  script_keys: endpointSchema.shape.script_keys.optional(),
+});
+
+export const webBundleInferenceRowSchema = z.strictObject({
+  source_index: z.number().int().nonnegative(),
+  kind: inferenceSchema.shape.kind.optional(),
+  value: inferenceSchema.shape.value.optional(),
+  confidence: inferenceSchema.shape.confidence.optional(),
+  basis: z.array(basisSchema).optional(),
+});
+
+export const webBundleViewItemsSchema = z.union([
+  z.array(webBundleEndpointRowSchema),
+  z.array(webBundleInferenceRowSchema),
+]);
+
+const readReport = createAnalysisViewResultReader(webBundleAnalysisSchema);
+
+/**
+ * Call sites each source unknown repeats on every summary and page. The
+ * shared fields are copied into every view before the page budget applies,
+ * so per-call detail stays a small prefix; the parent keeps every call site.
+ */
+const VIEW_CALL_SITES = 20;
+
+/**
+ * A web bundle's unknowns as views repeat them: per-call detail is a prefix,
+ * with the count of call sites only the parent Evidence lists.
+ */
+export const webBundleViewSourceUnknownsSchema = z.array(
+  webBundleAnalysisSchema.shape.unknowns.element.extend({
+    call_sites_omitted: z.int().min(1).exactOptional(),
+  }),
+);
+
+const viewSourceUnknowns = (
+  unknowns: WebBundleAnalysis["unknowns"],
+): z.output<typeof webBundleViewSourceUnknownsSchema> =>
+  unknowns.map((unknown) => {
+    if (unknown.call_sites === undefined) return unknown;
+    const { items, omitted } = boundedList(unknown.call_sites, VIEW_CALL_SITES);
+    return omitted === 0
+      ? unknown
+      : { ...unknown, call_sites: [...items], call_sites_omitted: omitted };
+  });
+
+/** Historical projection of completed analyze_web_bundle Evidence. */
+export const projectWebBundleView = (
+  parent: AnalysisViewParent,
+  admitted: AdmittedView,
+) => {
+  const selected = ownedView<
+    SummaryAnalysisView | z.output<typeof webBundleViewRequestSchema>
+  >(admitted, "summary", "web-bundle");
+  if (selected === undefined)
+    return invalidAnalysisView("Select a web-bundle or summary view.", "kind");
+  if (parent.operation !== "analyze_web_bundle")
+    return invalidAnalysisViewOperation(
+      "Web-bundle views require analyze_web_bundle Evidence.",
+    );
+
+  const parsed = readReport(parent);
+  if (!parsed.ok) return parsed;
+  const report: WebBundleAnalysis = parsed.value;
+
+  const sourceLimitations = [
+    ...new Set([...parent.limitations, ...report.limitations]),
+  ];
+
+  const shared = {
+    ...viewParentIdentity(parent, "analyze_web_bundle"),
+    artifact: parent.artifact ?? null,
+    target_url: report.capture.target_url,
+    target_origin: report.capture.target_origin,
+    source_unknowns: viewSourceUnknowns(report.unknowns),
+    limitations: boundedViewMessages(
+      sourceLimitations,
+      parent.evidenceId,
+      "limitations",
+    ),
+    unknowns: boundedViewMessages(
+      [
+        "Static bundle findings are observations or bounded inferences; REA does not execute captured JavaScript.",
+        "String-built routes and endpoints, encrypted configuration, and server-side behavior may remain unknown.",
+        ...report.unknowns.map((u) => `${u.dimension}: ${u.reason}`),
+      ],
+      parent.evidenceId,
+      "unknowns",
+    ),
+  };
+
+  const tooLarge = (collection: string): Result<never, AnalysisError> =>
+    analysisViewPageTooLarge(
+      parent.evidenceId,
+      "The requested web-bundle page cannot fit the analysis-view byte budget; select fewer fields or a smaller selection. The complete parent is retained.",
+      { collection },
+    );
+
+  const finishPage = <Page>(collection: string, result: Page) =>
+    viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
+      ? tooLarge(collection)
+      : ok(result);
+
+  if (selected.kind === "summary" || selected.collection === "summary") {
+    const summary: z.output<typeof webBundleSummarySchema> = {
+      target_url: report.capture.target_url,
+      target_origin: report.capture.target_origin,
+      scripts_observed: report.capture.scripts_observed,
+      scripts_analyzed: report.capture.scripts_analyzed,
+      counts: {
+        endpoints: report.observations.endpoints.length,
+        inferences: report.inferences.length,
+        endpoint_candidates: report.inferences.reduce(
+          (count, inference) =>
+            count + Number(inference.kind === "endpoint_candidate"),
+          0,
+        ),
+        chunks: report.observations.chunks.nodes.length,
+        routes: report.observations.routes.length,
+      },
+      completeness: report.completeness,
+      limitation_count: sourceLimitations.length,
+    };
+
+    const coverage = completeWithinViewCoverage(1);
+    if (selected.kind === "summary")
+      return finishPage("summary", {
+        kind: "summary" as const,
+        view: selected,
+        ...shared,
+        summary,
+        coverage,
+      });
+    return finishPage("summary", {
+      kind: "web-bundle" as const,
+      view: selected,
+      ...shared,
+      completeness: report.completeness,
+      items: [],
+      summary,
+      byte_limited: false,
+      coverage,
+    });
+  }
+
+  const view = selected;
+  type Item = z.output<typeof webBundleViewItemsSchema>[number];
+  const indices = filterSet(view.indices);
+  const values = filterSet(view.values);
+  const scriptKeys = filterSet(view.script_keys);
+  const fields = filterSet<string>(view.fields);
+  const deliverRows = <T extends object>(
+    rows: readonly T[],
+    collectionFilter: ReadonlySet<string> | undefined,
+    matches: (row: T) => boolean,
+  ) => {
+    const filters = [values, scriptKeys, collectionFilter];
+    const baseEnvelope = {
+      ...shared,
+      kind: "web-bundle" as const,
+      view,
+      completeness: report.completeness,
+      items: [],
+      summary: null,
+      byte_limited: false,
+      coverage: WIDEST_VIEW_PAGE_COVERAGE,
+    };
+
+    const selectedRows = selectByteBoundedViewRows(
+      indices?.size === 0 || filters.some((filter) => filter?.size === 0)
+        ? []
+        : rows,
+      view,
+      {
+        matches: filters.every((filter) => filter === undefined)
+          ? undefined
+          : matches,
+        project: (row, source_index): Item => ({
+          source_index,
+          ...pickSourceOrderedFields(row, fields),
+        }),
+        candidateIndices: indices,
+      },
+      {
+        parentEvidenceId: parent.evidenceId,
+        envelope: baseEnvelope as unknown as JsonValue,
+        facet: view.collection,
+      },
+    );
+    if (!selectedRows.ok) return tooLarge(view.collection);
+
+    return finishPage(
+      view.collection,
+      byteBoundedItemsPage(baseEnvelope, {
+        ...selectedRows.value,
+        rows: webBundleViewItemsSchema.parse(selectedRows.value.rows),
+      }),
+    );
+  };
+
+  if (view.collection === "endpoints") {
+    const mechanisms = filterSet(view.mechanisms);
+    return deliverRows(
+      report.observations.endpoints,
+      mechanisms,
+      (row) =>
+        (values === undefined || values.has(row.value)) &&
+        (scriptKeys === undefined ||
+          (row.script_keys !== undefined
+            ? row.script_keys.some((key) => scriptKeys.has(key))
+            : scriptKeys.has(row.location.script_key))) &&
+        (mechanisms === undefined || mechanisms.has(row.mechanism)),
+    );
+  }
+
+  const kinds = filterSet(view.kinds);
+  return deliverRows(
+    report.inferences,
+    kinds,
+    (row) =>
+      (kinds === undefined || kinds.has(row.kind)) &&
+      (values === undefined || values.has(row.value)) &&
+      (scriptKeys === undefined ||
+        row.basis.some((basis) => scriptKeys.has(basis.script_key))),
+  );
+};

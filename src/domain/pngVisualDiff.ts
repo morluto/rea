@@ -1,0 +1,518 @@
+import { constants as zlibConstants, inflateSync } from "node:zlib";
+
+import type {
+  CompareWebScreenshotsInput,
+  WebScreenshotArtifact,
+  WebScreenshotDiff,
+} from "./webScreenshot.js";
+import {
+  AnalysisResourceConstraintError,
+  unsupportedTarget,
+} from "./analysisErrorCore.js";
+import { decodeCanonicalBase64 } from "./webScreenshot.js";
+import {
+  createPngChunkReader,
+  hasPngSignature,
+  readPngIhdrFacts,
+  type PngIhdrFacts,
+} from "./pngHeader.js";
+import { BinaryReader } from "./binaryContainer.js";
+import { fixedAllowanceOptions } from "./fixedAllowanceRemediation.js";
+import { SCREENSHOT_REGION_PIXEL_VISIT_BUDGET } from "./screenshotRegion.js";
+import {
+  estimateScreenshotRegionBytes,
+  admitScreenshotRegions,
+  compareScreenshotRegions,
+} from "./screenshotRegionDiff.js";
+
+interface DecodedPng {
+  readonly width: number;
+  readonly height: number;
+  readonly rgba: Buffer;
+}
+
+interface ParsedPng {
+  readonly bytes: Buffer;
+  readonly width: number;
+  readonly height: number;
+  readonly channels: number;
+  readonly compressed: readonly Buffer[];
+  readonly transparentColor: readonly number[] | undefined;
+  readonly expectedRawBytes: bigint;
+  readonly rgbaBytes: bigint;
+}
+
+/** Conservative allowance for the simultaneously live PNG comparison buffers. */
+const PNG_COMPARISON_WORKING_MEMORY_BYTES = 256 * 1024 * 1024;
+const PNG_INFLATE_CHUNK_BYTES = zlibConstants.Z_DEFAULT_CHUNK;
+
+/** Compare two validated screenshots using deterministic RGBA metrics. */
+export const comparePngScreenshots = (
+  input: CompareWebScreenshotsInput,
+): WebScreenshotDiff => {
+  const regionMetadataBytes =
+    input.regions === undefined
+      ? undefined
+      : estimateScreenshotRegionBytes(input.regions);
+  admitEncodedInputPair(input.before, input.after, regionMetadataBytes);
+  const beforePlan = parsePng(input.before, "before");
+  const afterPlan = parsePng(input.after, "after");
+  admitPngPair(beforePlan, afterPlan, regionMetadataBytes);
+  if (input.regions !== undefined)
+    admitScreenshotRegions(
+      beforePlan,
+      afterPlan,
+      input.regions,
+      input.max_region_pixel_visits ??
+        SCREENSHOT_REGION_PIXEL_VISIT_BUDGET.default_value,
+    );
+  const before = decodePng(beforePlan, "retained");
+  const after = decodePng(afterPlan, "temporary");
+  if (before.width !== after.width || before.height !== after.height)
+    return {
+      status: "dimension_mismatch",
+      changed_bounds: null,
+      ...(input.regions === undefined ? {} : { region_diffs: null }),
+      before: dimensions(before),
+      after: dimensions(after),
+      channel_threshold: input.channel_threshold,
+      compared_pixels: 0,
+      changed_pixels: null,
+      changed_ratio: null,
+      maximum_channel_delta: null,
+      mean_absolute_channel_delta: null,
+      limitations: limitations(),
+    };
+  return {
+    before: dimensions(before),
+    after: dimensions(after),
+    channel_threshold: input.channel_threshold,
+    limitations: limitations(),
+    ...compareScreenshotRegions(
+      before,
+      after,
+      input.channel_threshold,
+      input.regions,
+    ),
+  };
+};
+
+/**
+ * Whether every pixel of a PNG has one RGBA value, decoded with the
+ * comparison's checks and encodings within the working-memory budget it
+ * keeps for a pair; undefined when the PNG cannot be decoded so.
+ */
+export const isOneColourPng = (dataBase64: string): boolean | undefined => {
+  let rgba: Buffer;
+  try {
+    const plan = parsePng({ data_base64: dataBase64 }, "image");
+    admitPngPair(plan, plan);
+    rgba = decodePng(plan, "temporary").rgba;
+  } catch {
+    return undefined;
+  }
+  // A uniform frame matches itself shifted by one RGBA pixel.
+  return rgba.subarray(4).equals(rgba.subarray(0, -4));
+};
+
+const parsePng = (
+  artifact: Pick<WebScreenshotArtifact, "data_base64">,
+  field: "before" | "after" | "image",
+): ParsedPng => {
+  const bytes = decodeCanonicalBase64(artifact.data_base64);
+  if (bytes === undefined || !hasPngSignature(bytes))
+    throw new TypeError("Invalid PNG signature");
+  const readChunk = createPngChunkReader(bytes);
+  let offset = 8;
+  let header: PngIhdrFacts | undefined;
+  const compressed: Buffer[] = [];
+  let sawEnd = false;
+  let sawPalette = false;
+  let imageDataEnded = false;
+  let paletteEntries = 0;
+  let transparentColor: readonly number[] | undefined;
+  let sawTransparency = false;
+  let unsupportedReason: string | undefined;
+  while (offset < bytes.length) {
+    const chunk = readChunk(offset);
+    if (!chunk.ok) throw new TypeError(chunk.error);
+    const { type, data, nextOffset } = chunk.value;
+    const length = data.length;
+    if (type !== "IDAT" && compressed.length > 0) imageDataEnded = true;
+    if (type === "IHDR") {
+      if (offset !== 8 || header !== undefined)
+        throw new TypeError("Invalid PNG header order");
+      const parsed = readPngIhdrFacts(data);
+      if (!parsed.ok) throw new TypeError(parsed.error);
+      header = parsed.value;
+    } else if (header === undefined)
+      throw new TypeError("Invalid PNG header order");
+    else if (type === "tRNS") {
+      if (sawTransparency || compressed.length > 0)
+        throw new TypeError("Invalid PNG transparency order");
+      sawTransparency = true;
+      if (header.colorType === 2 && data.length === 6) {
+        const sampleMask = (1 << header.bitDepth) - 1;
+        const transparency = new BinaryReader(data, false, "png");
+        transparentColor = [
+          transparency.u16(0),
+          transparency.u16(2),
+          transparency.u16(4),
+        ].map((value) => value & sampleMask);
+      } else if (
+        (header.colorType === 0 && data.length === 2) ||
+        (header.colorType === 3 &&
+          sawPalette &&
+          data.length > 0 &&
+          data.length <= paletteEntries)
+      ) {
+        unsupportedReason ??=
+          "PNG transparency for this color type is not supported.";
+      } else {
+        throw new TypeError("Unsupported PNG transparency");
+      }
+    } else if (type === "PLTE") {
+      if (
+        sawPalette ||
+        sawTransparency ||
+        compressed.length > 0 ||
+        length === 0 ||
+        length > 768 ||
+        length % 3 !== 0 ||
+        (header.colorType === 3 && length / 3 > 2 ** header.bitDepth) ||
+        (header.colorType !== 2 &&
+          header.colorType !== 3 &&
+          header.colorType !== 6)
+      )
+        throw new TypeError("Invalid PNG palette");
+      sawPalette = true;
+      paletteEntries = length / 3;
+    } else if (type === "IDAT") {
+      if (imageDataEnded) throw new TypeError("Nonconsecutive PNG image data");
+      compressed.push(data);
+    } else if (type === "IEND") {
+      if (length !== 0 || nextOffset !== bytes.length)
+        throw new TypeError("Invalid PNG end chunk");
+      sawEnd = true;
+      break;
+    } else if (/^[A-Z]/u.test(type)) {
+      unsupportedReason ??= `Unsupported critical PNG chunk ${type}.`;
+    }
+    offset = nextOffset;
+  }
+  if (header === undefined || !sawEnd || compressed.length === 0)
+    throw new TypeError("Incomplete PNG");
+  if (header.colorType === 3 && !sawPalette)
+    throw new TypeError("Missing PNG palette");
+  if (unsupportedReason !== undefined)
+    throw unsupportedTarget(
+      "compare_web_screenshots",
+      field,
+      "png",
+      unsupportedReason,
+    );
+  if (
+    header.bitDepth !== 8 ||
+    (header.colorType !== 2 && header.colorType !== 6) ||
+    header.interlaceMethod !== 0
+  )
+    throw unsupportedTarget(
+      "compare_web_screenshots",
+      field,
+      "png",
+      "PNG encoding is not supported for pixel comparison.",
+    );
+  const pixels = BigInt(header.width) * BigInt(header.height);
+  const channels = header.colorType === 6 ? 4 : 3;
+  const expectedRawBytes =
+    (BigInt(header.width) * BigInt(channels) + 1n) * BigInt(header.height);
+  return {
+    bytes,
+    width: header.width,
+    height: header.height,
+    channels,
+    compressed,
+    transparentColor,
+    expectedRawBytes,
+    rgbaBytes: pixels * 4n,
+  };
+};
+
+const decodePng = (
+  plan: ParsedPng,
+  lifetime: "retained" | "temporary",
+): DecodedPng => {
+  const expected = Number(plan.expectedRawBytes);
+  const raw = inflatePng(Buffer.concat(plan.compressed), expected + 1);
+  if (raw.byteLength !== expected) throw new TypeError("Unexpected PNG size");
+  // Keep the first RGBA frame in exactly sized storage while the second
+  // inflates. RGB already gets a separate RGBA buffer during expansion.
+  const samples =
+    plan.channels === 4 && lifetime === "retained"
+      ? Buffer.alloc(Number(plan.rgbaBytes))
+      : raw.subarray(0, raw.length - plan.height);
+  unfilter(raw, samples, plan.width, plan.height, plan.channels);
+  return {
+    width: plan.width,
+    height: plan.height,
+    rgba: expandRgba(samples, plan.channels, plan.transparentColor),
+  };
+};
+
+const admitEncodedInputPair = (
+  before: WebScreenshotArtifact,
+  after: WebScreenshotArtifact,
+  regionMetadataBytes = 0n,
+): void => {
+  const sourceBytes =
+    BigInt(before.bytes) + BigInt(after.bytes) + regionMetadataBytes;
+  if (sourceBytes > BigInt(PNG_COMPARISON_WORKING_MEMORY_BYTES))
+    throw pngWorkingMemoryError(sourceBytes, null, null, regionMetadataBytes);
+};
+
+const admitPngPair = (
+  before: ParsedPng,
+  after: ParsedPng,
+  regionMetadataBytes = 0n,
+): void => {
+  // Input buffers remain live for both plans. For each decode, count the
+  // concatenated IDAT, rounded zlib output chunks, any concatenated inflate
+  // result and any separate RGBA allocation. The first frame has exactly sized
+  // pixels; the temporary RGBA frame reuses its inflated rows.
+  const inputBytes =
+    BigInt(before.bytes.byteLength + after.bytes.byteLength) +
+    regionMetadataBytes;
+  const estimate = (current: ParsedPng, retained: ParsedPng | undefined) => {
+    const compressedBytes = current.compressed.reduce(
+      (total, chunk) => total + BigInt(chunk.byteLength),
+      0n,
+    );
+    const separateRgba =
+      current.channels === 3 || retained === undefined ? current.rgbaBytes : 0n;
+    return (
+      inputBytes +
+      (retained?.rgbaBytes ?? 0n) +
+      compressedBytes +
+      inflateBufferAllowance(current.expectedRawBytes) +
+      separateRgba
+    );
+  };
+  const estimateBytes = [
+    estimate(before, undefined),
+    estimate(after, before),
+  ].reduce((maximum, value) => (value > maximum ? value : maximum), 0n);
+  if (estimateBytes > BigInt(PNG_COMPARISON_WORKING_MEMORY_BYTES))
+    throw pngWorkingMemoryError(
+      estimateBytes,
+      before,
+      after,
+      regionMetadataBytes,
+    );
+};
+
+const inflateBufferAllowance = (expectedRawBytes: bigint): bigint => {
+  const chunkBytes = BigInt(PNG_INFLATE_CHUNK_BYTES);
+  const maximumOutputBytes = expectedRawBytes + 1n;
+  const roundUpToChunk = (bytes: bigint): bigint =>
+    ((bytes + chunkBytes - 1n) / chunkBytes) * chunkBytes;
+
+  // Node checks maxOutputLength after writing a chunk, so a rejected stream can
+  // retain one chunk's worth of output past the limit before it throws.
+  const rejectedOutputChunks = roundUpToChunk(
+    maximumOutputBytes + chunkBytes - 1n,
+  );
+
+  // Sync zlib retains each output chunk while Buffer.concat creates the final
+  // result. A full final chunk also allocates the next scratch chunk first.
+  const returnedOutputChunks = roundUpToChunk(maximumOutputBytes);
+  const scratchChunk =
+    expectedRawBytes % chunkBytes === 0n ||
+    maximumOutputBytes % chunkBytes === 0n
+      ? chunkBytes
+      : 0n;
+  const concatenatedOutput =
+    maximumOutputBytes > chunkBytes ? maximumOutputBytes : 0n;
+  const returnedOutput =
+    returnedOutputChunks + scratchChunk + concatenatedOutput;
+
+  return rejectedOutputChunks > returnedOutput
+    ? rejectedOutputChunks
+    : returnedOutput;
+};
+
+const pngWorkingMemoryError = (
+  estimateBytes: bigint,
+  before: Pick<ParsedPng, "width" | "height"> | null,
+  after: Pick<ParsedPng, "width" | "height"> | null,
+  regionMetadataBytes = 0n,
+) =>
+  new AnalysisResourceConstraintError(
+    "compare_web_screenshots",
+    "memory",
+    "Screenshot comparison exceeds REA's 256 MiB estimated working-memory budget.",
+    {
+      boundary: "png-screenshot-comparison",
+      estimated_working_memory_bytes: estimateBytes.toString(),
+      maximum_working_memory_bytes: PNG_COMPARISON_WORKING_MEMORY_BYTES,
+      ...(regionMetadataBytes === 0n
+        ? {}
+        : { estimated_region_metadata_bytes: regionMetadataBytes.toString() }),
+      before_dimensions:
+        before === null ? null : { width: before.width, height: before.height },
+      after_dimensions:
+        after === null ? null : { width: after.width, height: after.height },
+    },
+    fixedAllowanceOptions(
+      "The screenshot comparison working-memory allowance",
+      "bytes",
+      {
+        limit: PNG_COMPARISON_WORKING_MEMORY_BYTES,
+        unit: "bytes",
+        narrowing:
+          regionMetadataBytes === 0n
+            ? "Capture smaller screenshots or reduce their viewport dimensions."
+            : "Capture smaller screenshots or compare fewer regions.",
+      },
+    ),
+  );
+
+const inflatePng = (compressed: Buffer, maxOutputLength: number): Buffer => {
+  try {
+    return inflateSync(compressed, {
+      maxOutputLength,
+      chunkSize: PNG_INFLATE_CHUNK_BYTES,
+    });
+  } catch (cause: unknown) {
+    if (
+      cause instanceof Error &&
+      "code" in cause &&
+      (cause.code === "Z_DATA_ERROR" ||
+        cause.code === "Z_BUF_ERROR" ||
+        cause.code === "Z_NEED_DICT" ||
+        cause.code === "ERR_BUFFER_TOO_LARGE")
+    )
+      throw new TypeError("Invalid PNG image data", { cause });
+    throw cause;
+  }
+};
+
+const unfilter = (
+  raw: Buffer,
+  decoded: Buffer,
+  width: number,
+  height: number,
+  channels: number,
+): void => {
+  const rowBytes = width * channels;
+  // In-place output trails unread input by one filter byte per row. Forward
+  // reconstruction preserves both the unread samples and the previous row.
+  for (let row = 0; row < height; row += 1) {
+    const rawOffset = row * (rowBytes + 1);
+    const sourceOffset = rawOffset + 1;
+    const outputOffset = row * rowBytes;
+    const filter = raw[rawOffset];
+    switch (filter) {
+      case 0:
+        raw.copy(decoded, outputOffset, sourceOffset, sourceOffset + rowBytes);
+        break;
+      case 1:
+        for (let column = 0; column < rowBytes; column += 1) {
+          const left =
+            column >= channels
+              ? (decoded[outputOffset + column - channels] ?? 0)
+              : 0;
+          decoded[outputOffset + column] =
+            ((raw[sourceOffset + column] ?? 0) + left) & 0xff;
+        }
+        break;
+      case 2:
+        for (let column = 0; column < rowBytes; column += 1) {
+          const above =
+            row > 0 ? (decoded[outputOffset + column - rowBytes] ?? 0) : 0;
+          decoded[outputOffset + column] =
+            ((raw[sourceOffset + column] ?? 0) + above) & 0xff;
+        }
+        break;
+      case 3:
+        for (let column = 0; column < rowBytes; column += 1) {
+          const left =
+            column >= channels
+              ? (decoded[outputOffset + column - channels] ?? 0)
+              : 0;
+          const above =
+            row > 0 ? (decoded[outputOffset + column - rowBytes] ?? 0) : 0;
+          decoded[outputOffset + column] =
+            ((raw[sourceOffset + column] ?? 0) +
+              Math.floor((left + above) / 2)) &
+            0xff;
+        }
+        break;
+      case 4:
+        for (let column = 0; column < rowBytes; column += 1) {
+          const left =
+            column >= channels
+              ? (decoded[outputOffset + column - channels] ?? 0)
+              : 0;
+          const above =
+            row > 0 ? (decoded[outputOffset + column - rowBytes] ?? 0) : 0;
+          const upperLeft =
+            row > 0 && column >= channels
+              ? (decoded[outputOffset + column - rowBytes - channels] ?? 0)
+              : 0;
+          decoded[outputOffset + column] =
+            ((raw[sourceOffset + column] ?? 0) +
+              paeth(left, above, upperLeft)) &
+            0xff;
+        }
+        break;
+      default:
+        throw new TypeError("Unsupported PNG filter");
+    }
+  }
+};
+
+const expandRgba = (
+  decoded: Buffer,
+  channels: number,
+  transparentColor: readonly number[] | undefined,
+): Buffer => {
+  if (channels === 4) return decoded;
+  const rgba = Buffer.alloc((decoded.length / channels) * 4);
+  for (
+    let source = 0, target = 0;
+    source < decoded.length;
+    source += 3, target += 4
+  ) {
+    rgba[target] = decoded[source] ?? 0;
+    rgba[target + 1] = decoded[source + 1] ?? 0;
+    rgba[target + 2] = decoded[source + 2] ?? 0;
+    rgba[target + 3] =
+      transparentColor !== undefined &&
+      transparentColor.every(
+        (value, channel) => decoded[source + channel] === value,
+      )
+        ? 0
+        : 255;
+  }
+  return rgba;
+};
+
+const paeth = (left: number, above: number, upperLeft: number): number => {
+  const prediction = left + above - upperLeft;
+  const leftDistance = Math.abs(prediction - left);
+  const aboveDistance = Math.abs(prediction - above);
+  const upperLeftDistance = Math.abs(prediction - upperLeft);
+  return leftDistance <= aboveDistance && leftDistance <= upperLeftDistance
+    ? left
+    : aboveDistance <= upperLeftDistance
+      ? above
+      : upperLeft;
+};
+
+const dimensions = ({ width, height }: DecodedPng) => ({ width, height });
+
+const limitations = (): string[] => [
+  "Pixel comparison does not perform OCR, semantic layout analysis, or perceptual color correction.",
+  "Only non-interlaced 8-bit RGB and RGBA PNG screenshots are accepted.",
+  "PNG tRNS transparency is accepted only as a six-byte RGB color key; tRNS on RGBA or with another length is rejected.",
+];

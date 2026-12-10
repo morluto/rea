@@ -4,6 +4,7 @@ import { ok } from "../domain/result.js";
 import {
   parseApktoolYml,
   parseDecodedStrings,
+  type DecodedStringEntry,
   parseManifestPackage,
 } from "./ApktoolDecodeOutput.js";
 
@@ -36,6 +37,7 @@ const REAL_YML = [
 describe("parseApktoolYml", () => {
   it("projects version and SDK facts from a real apktool.yml", () => {
     expect(parseApktoolYml(REAL_YML)).toEqual({
+      packageName: null,
       versionName: "1.2.3",
       versionCode: "7",
       minSdkVersion: "24",
@@ -49,6 +51,7 @@ describe("parseApktoolYml", () => {
         '!!brut.androlib.meta.MetaInfo\nversionInfo:\n  versionName: "2.0.0"\n  versionCode: 45\n',
       ),
     ).toEqual({
+      packageName: null,
       versionName: "2.0.0",
       versionCode: "45",
       minSdkVersion: null,
@@ -74,6 +77,7 @@ describe("parseApktoolYml", () => {
         ].join("\n"),
       ),
     ).toEqual({
+      packageName: null,
       versionName: "01.2.3",
       versionCode: "045",
       minSdkVersion: "24",
@@ -92,6 +96,7 @@ describe("parseApktoolYml", () => {
         ].join("\n"),
       ),
     ).toEqual({
+      packageName: null,
       versionName: "null",
       versionCode: "0045",
       minSdkVersion: null,
@@ -101,12 +106,155 @@ describe("parseApktoolYml", () => {
 
   it("reports null facts for unrelated YAML", () => {
     expect(parseApktoolYml("version: 2.7.0\n")).toEqual({
+      packageName: null,
       versionName: null,
       versionCode: null,
       minSdkVersion: null,
       targetSdkVersion: null,
     });
   });
+
+  // Source-derived fixtures from Apktool 3.0.3 VersionInfo.write and
+  // YamlStringEscapeUtils at 18b5e99cb56ff9451e8aa55b065dcf5bbd616975.
+  it.each([
+    ["1.0 #beta", "1.0 #beta"],
+    [String.raw`1.0\\beta`, String.raw`1.0\beta`],
+    [String.raw`1.0 \uD83D\uDE80`, "1.0 🚀"],
+    [String.raw`literal \\uD83D\\uDE80`, String.raw`literal \uD83D\uDE80`],
+    [String.raw`release \"quoted\"`, 'release "quoted"'],
+    ["'release'", "'release'"],
+    ["1.0: beta", "1.0: beta"],
+    ["[beta]", "[beta]"],
+    ["  release  ", "  release  "],
+    ["release\u2028beta", "release\u2028beta"],
+    ["null", "null"],
+    ["", ""],
+    ['"1.0 #beta"', "1.0 #beta"],
+  ])(
+    "reads Apktool 3 version string %j without YAML scalar loss",
+    (source, expected) => {
+      expect(
+        parseApktoolYml(
+          `version: 3.0.3\nversionInfo:\n  versionCode: 7\n  versionName: ${source}\nsdkInfo:\n  minSdkVersion: 24\n  targetSdkVersion: 35\n`,
+        ),
+      ).toEqual({
+        packageName: null,
+        versionName: expected,
+        versionCode: "7",
+        minSdkVersion: "24",
+        targetSdkVersion: "35",
+      });
+    },
+  );
+
+  it("keeps Apktool 2 quoted and plain YAML semantics", () => {
+    expect(
+      parseApktoolYml(
+        String.raw`version: 2.7.0
+versionInfo:
+  versionName: 'literal \n #beta'
+  versionCode: 0045
+sdkInfo:
+  minSdkVersion: null
+  targetSdkVersion: 35 # comment
+`,
+      ),
+    ).toEqual({
+      packageName: null,
+      versionName: String.raw`literal \n #beta`,
+      versionCode: "0045",
+      minSdkVersion: null,
+      targetSdkVersion: "35",
+    });
+  });
+
+  it("keeps Apktool 3 field ownership across nested decoys and CRLF", () => {
+    expect(
+      parseApktoolYml(
+        [
+          "version: 3.0.3",
+          "versionName: root decoy",
+          "versionInfo:",
+          "  custom:",
+          "    versionName: nested decoy",
+          "  versionName: 1.0 #beta",
+          "other:",
+          "  versionName: unrelated decoy",
+          "",
+        ].join("\r\n"),
+      ),
+    ).toMatchObject({ versionName: "1.0 #beta" });
+  });
+
+  it.each([
+    [
+      "versionInfo:\n  versionName: one\n  versionName: two\n",
+      "apktool.yml has a duplicate versionInfo.versionName field",
+    ],
+    [
+      "versionInfo:\n  versionName: one\nversionInfo:\n  versionName: two\n",
+      "apktool.yml has an invalid versionInfo mapping",
+    ],
+    [
+      "version: 2.7.0\nversionInfo:\n  versionName: ambiguous\n",
+      "apktool.yml has a duplicate producer version",
+    ],
+    [
+      String.raw`versionInfo:
+  versionName: invalid\uZZZZ
+`,
+      "apktool.yml has an invalid Apktool 3 string",
+    ],
+  ])("rejects ambiguous or malformed Apktool 3 fields", (fields, refusal) => {
+    expect(() => parseApktoolYml(`version: 3.0.3\n${fields}`)).toThrow(refusal);
+  });
+});
+
+describe("parseApktoolYml Apktool 2.9+ metadata dialect", () => {
+  // Source-derived from ApkInfo.write, VersionInfo.write and YamlWriter at
+  // Apktool v2.9.0 and v2.12.1, whose string escaping matches 3.0.3.
+  const yml = (version: string, versionName: string) =>
+    [
+      `version: ${version}`,
+      "apkFileName: app-release.apk",
+      "isFrameworkApk: false",
+      "usesFramework:",
+      "  ids:",
+      "  - 1",
+      "  tag: null",
+      "sdkInfo:",
+      "  minSdkVersion: 24",
+      "  targetSdkVersion: 34",
+      "packageInfo:",
+      "  forcedPackageId: 127",
+      "  renameManifestPackage: null",
+      "versionInfo:",
+      "  versionCode: 7",
+      `  versionName: ${versionName}`,
+      "sharedLibrary: false",
+      "sparseResources: false",
+      "doNotCompress:",
+      "- arsc",
+      "",
+    ].join("\n");
+
+  it.each([
+    ["2.9.0", "1.0 #beta", "1.0 #beta"],
+    ["2.9.3", String.raw`release \"quoted\"`, 'release "quoted"'],
+    ["2.12.1", "1.0: beta", "1.0: beta"],
+    ["2.12.1", "", ""],
+  ])(
+    "reads Apktool %s version string %j as its writer escaped it",
+    (version, source, expected) => {
+      expect(parseApktoolYml(yml(version, source))).toEqual({
+        packageName: null,
+        versionName: expected,
+        versionCode: "7",
+        minSdkVersion: "24",
+        targetSdkVersion: "34",
+      });
+    },
+  );
 });
 
 describe("parseManifestPackage", () => {
@@ -151,6 +299,14 @@ describe("parseManifestPackage", () => {
   });
 });
 
+const expectDecodedStrings = (
+  xml: string,
+  entries: readonly DecodedStringEntry[],
+  unparsedCount: number,
+): void => {
+  expect(parseDecodedStrings(xml)).toEqual(ok({ entries, unparsedCount }));
+};
+
 describe("parseDecodedStrings", () => {
   it("projects entries from a real decoded strings.xml", () => {
     const stringsXml = [
@@ -162,53 +318,47 @@ describe("parseDecodedStrings", () => {
       "</resources>",
       "",
     ].join("\n");
-    expect(parseDecodedStrings(stringsXml)).toEqual(
-      ok({
-        entries: [
-          { name: "api_endpoint", value: "https://api.example.com/v1" },
-          { name: "app_name", value: "ApktoolProbe" },
-          { name: "debug_flag", value: "true" },
-        ],
-        unparsedCount: 0,
-      }),
+    expectDecodedStrings(
+      stringsXml,
+      [
+        { name: "api_endpoint", value: "https://api.example.com/v1" },
+        { name: "app_name", value: "ApktoolProbe" },
+        { name: "debug_flag", value: "true" },
+      ],
+      0,
     );
   });
 
   it("counts entries with nested markup instead of flattening them", () => {
     const stringsXml =
       '<resources><string name="styled">Hello <b>world</b></string><string name="plain">ok</string></resources>';
-    expect(parseDecodedStrings(stringsXml)).toEqual(
-      ok({
-        entries: [{ name: "plain", value: "ok" }],
-        unparsedCount: 1,
-      }),
-    );
+    expectDecodedStrings(stringsXml, [{ name: "plain", value: "ok" }], 1);
   });
 
   it("preserves escaped entities verbatim", () => {
     const stringsXml =
       '<resources><string name="escaped">a &amp; b &lt;c&gt;</string></resources>';
-    expect(parseDecodedStrings(stringsXml)).toEqual(
-      ok({
-        entries: [{ name: "escaped", value: "a &amp; b &lt;c&gt;" }],
-        unparsedCount: 0,
-      }),
+    expectDecodedStrings(
+      stringsXml,
+      [{ name: "escaped", value: "a &amp; b &lt;c&gt;" }],
+      0,
     );
   });
 
+  it("ignores foreign namespace string elements", () => {
+    const xml =
+      '<resources><string xmlns="urn:vendor" name="foreign">decoy</string><string name="local">one</string></resources>';
+    expectDecodedStrings(xml, [{ name: "local", value: "one" }], 0);
+  });
+
   it("preserves literal U+FFFD and unaffected sibling strings", () => {
-    expect(
-      parseDecodedStrings(
-        '<resources><string name="good">Hello</string><string name="edge">\uFFFD</string></resources>',
-      ),
-    ).toEqual(
-      ok({
-        entries: [
-          { name: "good", value: "Hello" },
-          { name: "edge", value: "\uFFFD" },
-        ],
-        unparsedCount: 0,
-      }),
+    expectDecodedStrings(
+      '<resources><string name="good">Hello</string><string name="edge">\uFFFD</string></resources>',
+      [
+        { name: "good", value: "Hello" },
+        { name: "edge", value: "\uFFFD" },
+      ],
+      0,
     );
   });
 
@@ -219,79 +369,54 @@ describe("parseDecodedStrings", () => {
     expect(parseDecodedStrings(xml)).toMatchObject({
       ok: false,
       error: {
-        _tag: "ApktoolStringsDocumentError",
-        reason: "malformed",
-        cause: { _tag: "XmlDocumentParseError" },
+        _tag: "ParseFailureError",
+        kind: "malformed",
+        failure: { format: "xml" },
       },
     });
   });
 
   it("keeps empty, self-closing, and reordered string attributes", () => {
-    expect(
-      parseDecodedStrings(
-        '<resources><string translatable="false" name="empty"/><string name="paired"></string></resources>',
-      ),
-    ).toEqual(
-      ok({
-        entries: [
-          { name: "empty", value: "" },
-          { name: "paired", value: "" },
-        ],
-        unparsedCount: 0,
-      }),
+    expectDecodedStrings(
+      '<resources><string translatable="false" name="empty"/><string name="paired"></string></resources>',
+      [
+        { name: "empty", value: "" },
+        { name: "paired", value: "" },
+      ],
+      0,
     );
   });
 
   it("ignores comments without mistaking them for nested markup", () => {
-    expect(
-      parseDecodedStrings(
-        '<resources><!-- <string name="fake">bad</string> --><string name="real">before<!-- note -->after</string></resources>',
-      ),
-    ).toEqual(
-      ok({
-        entries: [{ name: "real", value: "beforeafter" }],
-        unparsedCount: 0,
-      }),
+    expectDecodedStrings(
+      '<resources><!-- <string name="fake">bad</string> --><string name="real">before<!-- note -->after</string></resources>',
+      [{ name: "real", value: "beforeafter" }],
+      0,
     );
   });
 
   it("does not include a trailing document comment in the last string", () => {
-    expect(
-      parseDecodedStrings(
-        '<resources><string name="a">one</string></resources><!-- </string> -->',
-      ),
-    ).toEqual(
-      ok({
-        entries: [{ name: "a", value: "one" }],
-        unparsedCount: 0,
-      }),
+    expectDecodedStrings(
+      '<resources><string name="a">one</string></resources><!-- </string> -->',
+      [{ name: "a", value: "one" }],
+      0,
     );
   });
 
   it("preserves source whitespace and entity spelling", () => {
-    expect(
-      parseDecodedStrings(
-        '<resources><string name="raw">  a &amp; b  </string></resources>',
-      ),
-    ).toEqual(
-      ok({
-        entries: [{ name: "raw", value: "  a &amp; b  " }],
-        unparsedCount: 0,
-      }),
+    expectDecodedStrings(
+      '<resources><string name="raw">  a &amp; b  </string></resources>',
+      [{ name: "raw", value: "  a &amp; b  " }],
+      0,
     );
   });
 
   it("keeps source slices aligned across CRLF and CR line endings", () => {
     for (const newline of ["\r\n", "\r"]) {
-      expect(
-        parseDecodedStrings(
-          `<resources>${newline}  <string name="raw">x &amp; y</string>${newline}</resources>`,
-        ),
-      ).toEqual(
-        ok({
-          entries: [{ name: "raw", value: "x &amp; y" }],
-          unparsedCount: 0,
-        }),
+      expectDecodedStrings(
+        `<resources>${newline}  <string name="raw">x &amp; y</string>${newline}</resources>`,
+        [{ name: "raw", value: "x &amp; y" }],
+        0,
       );
     }
   });
@@ -299,9 +424,11 @@ describe("parseDecodedStrings", () => {
 
 describe("string document validity and omission counts", () => {
   it("counts a string with no name as unsupported instead of emitting an empty name", () => {
-    expect(
-      parseDecodedStrings("<resources><string>value</string></resources>"),
-    ).toEqual(ok({ entries: [], unparsedCount: 1 }));
+    expectDecodedStrings(
+      "<resources><string>value</string></resources>",
+      [],
+      1,
+    );
   });
 
   it("distinguishes malformed XML from counted unsupported string markup", () => {
@@ -309,26 +436,38 @@ describe("string document validity and omission counts", () => {
       parseDecodedStrings("<resources><string name='broken'>no</resources>"),
     ).toMatchObject({
       ok: false,
-      error: { _tag: "ApktoolStringsDocumentError", reason: "malformed" },
+      error: {
+        _tag: "ParseFailureError",
+        kind: "malformed",
+        failure: { format: "xml" },
+      },
     });
-    expect(
-      parseDecodedStrings(
-        '<resources><string name="styled">Hello <b>world</b></string></resources>',
-      ),
-    ).toEqual(ok({ entries: [], unparsedCount: 1 }));
+    expectDecodedStrings(
+      '<resources><string name="styled">Hello <b>world</b></string></resources>',
+      [],
+      1,
+    );
   });
 });
 
-it.each(["<manifest/>", '<other><string name="a">one</string></other>'])(
-  "keeps a wrong document root separate from an entry count: %s",
-  (xml) => {
-    const parsed = parseDecodedStrings(xml);
-    expect(parsed).toMatchObject({
-      ok: false,
-      error: { _tag: "ApktoolStringsDocumentError", reason: "wrong_root" },
-    });
-    expect(parsed).not.toHaveProperty("value");
-    if (parsed.ok) throw new Error("Expected document failure");
-    expect(parsed.error).not.toHaveProperty("unparsedCount");
-  },
-);
+it.each([
+  "<manifest/>",
+  '<other><string name="a">one</string></other>',
+  '<resources xmlns="urn:vendor"><string name="a">one</string></resources>',
+])("keeps a wrong document root separate from an entry count: %s", (xml) => {
+  const parsed = parseDecodedStrings(xml);
+  expect(parsed).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "ParseFailureError",
+      kind: "malformed",
+      failure: {
+        format: "android-string-resources",
+        field: "documentElement",
+      },
+    },
+  });
+  expect(parsed).not.toHaveProperty("value");
+  if (parsed.ok) throw new Error("Expected document failure");
+  expect(parsed.error).not.toHaveProperty("unparsedCount");
+});

@@ -9,7 +9,6 @@ import {
   contributionSummary,
   readReleaseHistory,
   releaseInventorySchema,
-  selectedReleaseNotes,
   verifyInventoryHistory,
   verifyReleaseNotes,
 } from "./lib/release-notes.mjs";
@@ -73,6 +72,7 @@ async function main() {
       notes: { type: "string", default: "CHANGELOG.md" },
       "pr-body": { type: "string" },
       source: { type: "string" },
+      "target-branch": { type: "string" },
       output: { type: "string" },
       summary: { type: "boolean", default: false },
     },
@@ -84,7 +84,7 @@ async function main() {
         "publication requires --repository and --source; --pr selects the merged release PR",
       );
     process.stdout.write(
-      `${JSON.stringify(await verifyNotesPublication(run, values), null, 2)}\n`,
+      `${JSON.stringify(await verifyNotesPublication(run, { ...values, targetBranch: values["target-branch"] }), null, 2)}\n`,
     );
     return;
   }
@@ -119,7 +119,11 @@ async function main() {
   const body = values["pr-body"]
     ? await readFile(values["pr-body"], "utf8")
     : undefined;
-  const report = verifyReleaseNotes(inventory, notes, body);
+  const { notes: rendered, report } = verifyReleaseNotes(
+    inventory,
+    notes,
+    body,
+  );
   if (command === "check") {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     return;
@@ -128,7 +132,6 @@ async function main() {
     throw new Error(
       "render requires --output (an existing file is never overwritten)",
     );
-  const rendered = selectedReleaseNotes(notes, inventory.version);
   await writeFile(values.output, `${rendered}\n`, { flag: "wx" });
 }
 

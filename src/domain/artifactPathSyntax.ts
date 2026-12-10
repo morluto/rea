@@ -1,3 +1,5 @@
+import { hexDigitValue } from "../kernel/hexDigitValue.js";
+import { decodeStrictUtf8 } from "./strictUtf8.js";
 /**
  * Pure string predicates for artifact path syntax. The local artifact
  * resolver, the Electron native specifier check, and (by reference) the
@@ -27,6 +29,14 @@ export const looksExternal = (value: string): boolean =>
 export const stripQueryAndFragment = (value: string): string =>
   value.split("#", 1)[0]?.split("?", 1)[0] ?? "";
 
+/** A POSIX path spelling that explicitly names a directory. */
+export const isDirectoryPathForm = (path: string): boolean =>
+  path.endsWith("/") ||
+  path.endsWith("/.") ||
+  path.endsWith("/..") ||
+  path === "." ||
+  path === "..";
+
 /** Path syntax admitted for a canonical artifact path. */
 export const admitsCanonicalPathSyntax = (value: string): boolean =>
   !value.includes("\0") &&
@@ -49,9 +59,6 @@ export const htmlUrlText = (value: string): string => {
   return value.slice(start, end).replace(/[\t\n\r]/gu, "");
 };
 
-const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-const UTF8_ENCODER = new TextEncoder();
-
 /**
  * Percent-decode a URL path as the URL standard does: valid `%XX` sequences
  * become bytes and any other `%` stays literal. Returns null when the bytes
@@ -60,20 +67,25 @@ const UTF8_ENCODER = new TextEncoder();
  */
 export const percentDecodeUrlPath = (value: string): string | null => {
   if (!/%[0-9a-f]{2}/iu.test(value)) return value;
-  const bytes: number[] = [];
-  for (let index = 0; index < value.length;) {
-    const escape = value.slice(index, index + 3);
-    if (/^%[0-9a-f]{2}$/iu.test(escape)) {
-      bytes.push(Number.parseInt(escape.slice(1), 16));
-      index += 3;
-      continue;
+  // Percent escapes are ASCII, so their markers cannot be confused with a
+  // UTF-8 code unit. Compact the encoded path into its own byte buffer.
+  const bytes = Buffer.from(value, "utf8");
+  let written = 0;
+  for (let read = 0; read < bytes.length; read++) {
+    const byte = bytes[read]!;
+    if (byte === 0x25 && read + 2 < bytes.length) {
+      const high = hexDigitValue(bytes[read + 1]!);
+      const low = hexDigitValue(bytes[read + 2]!);
+      if (high >= 0 && low >= 0) {
+        bytes[written++] = (high << 4) | low;
+        read += 2;
+        continue;
+      }
     }
-    const character = String.fromCodePoint(value.codePointAt(index) ?? 0);
-    bytes.push(...UTF8_ENCODER.encode(character));
-    index += character.length;
+    bytes[written++] = byte;
   }
   try {
-    const decoded = UTF8.decode(new Uint8Array(bytes));
+    const decoded = decodeStrictUtf8(bytes.subarray(0, written), "preserve");
     return decoded.includes("\0") ? null : decoded;
   } catch (cause: unknown) {
     // Invalid UTF-8 cannot name an inventoried path.

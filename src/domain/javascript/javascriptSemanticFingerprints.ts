@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
-
+import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
 import { runtimeFunctionParameters } from "./javascriptAstValues.js";
 
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
+import { incrementCount } from "../valueCounts.js";
 import type { JavaScriptSemanticCallAnalysis } from "./javascriptSemanticCalls.js";
 import type {
   JavaScriptSemanticCallable,
@@ -19,6 +19,7 @@ import type {
 import { semanticCallableIdForNode } from "./javascriptSemanticProjection.js";
 import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.js";
 import { traverseJavaScriptAstSteps } from "./javascriptSemanticTraversal.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 interface SemanticFingerprintCollectionInput {
   readonly state: JavaScriptSemanticAnalysisState;
@@ -55,10 +56,9 @@ export function* collectJavaScriptSemanticFingerprintsSteps(
     calls.callSites,
     ({ callerCallableId }) => callerCallableId,
   );
-  const captureCountByCallable = countByOwner(
-    calls.closureCaptures,
-    ({ callableId }) => callableId,
-  );
+  const captureCountByCallable = new Map<string, number>();
+  for (const { callableId } of calls.closureCaptures)
+    incrementCount(captureCountByCallable, callableId);
   const promiseEffectsByOwner = groupByOwner(promises, ownerId);
   const eventEffectsByOwner = groupByOwner(events, ownerId);
   const timerEffectsByOwner = groupByOwner(timers, ownerId);
@@ -83,10 +83,25 @@ export function* collectJavaScriptSemanticFingerprintsSteps(
     const networkEffects = networkEffectsByOwner.get(callable.callableId) ?? [];
     const resourceEffects =
       resourceEffectsByOwner.get(callable.callableId) ?? [];
+    const conditionalBuiltinEffects =
+      timerEffects.some(
+        ({ builtinAuthority }) => builtinAuthority === "candidate",
+      ) ||
+      childProcessEffects.some(
+        ({ builtinAuthority }) => builtinAuthority === "candidate",
+      ) ||
+      networkEffects.some(
+        ({ builtinAuthority }) => builtinAuthority === "candidate",
+      ) ||
+      resourceEffects.some(
+        ({ builtinAuthority }) => builtinAuthority === "candidate",
+      );
     fingerprints.push({
       callableId: callable.callableId,
       status:
-        parserPartial || callable.returnCoverage.status !== "complete"
+        parserPartial ||
+        conditionalBuiltinEffects ||
+        callable.returnCoverage.status !== "complete"
           ? "partial"
           : "complete",
       components: {
@@ -101,9 +116,7 @@ export function* collectJavaScriptSemanticFingerprintsSteps(
             promiseEffects,
           ),
         ),
-        literalSetSha256: digest(
-          [...new Set(syntax.literals)].sort(compareUnicodeCodePoints),
-        ),
+        literalSetSha256: digest(uniqueSorted(syntax.literals)),
         effects: [
           ...(isAsyncCallable(node) ? (["async"] as const) : []),
           ...(childProcessEffects.length > 0
@@ -120,6 +133,11 @@ export function* collectJavaScriptSemanticFingerprintsSteps(
         "The fingerprint is a static candidate and does not prove behavioral equivalence.",
         ...(parserPartial
           ? ["Incomplete semantic recovery makes this fingerprint partial."]
+          : []),
+        ...(conditionalBuiltinEffects
+          ? [
+              "A built-in effect has conditional loader or mutation identity, so its fingerprint contribution is partial.",
+            ]
           : []),
       ],
     });
@@ -138,23 +156,9 @@ const groupByOwner = <T, K extends string | null>(
   const grouped = new Map<K, T[]>();
   for (const value of values) {
     const owner = getOwner(value);
-    const ownedValues = grouped.get(owner);
-    if (ownedValues === undefined) grouped.set(owner, [value]);
-    else ownedValues.push(value);
+    appendToMapList(grouped, owner, value);
   }
   return grouped;
-};
-
-const countByOwner = <T, K extends string | null>(
-  values: readonly T[],
-  getOwner: (value: T) => K,
-): Map<K, number> => {
-  const counts = new Map<K, number>();
-  for (const value of values) {
-    const owner = getOwner(value);
-    counts.set(owner, (counts.get(owner) ?? 0) + 1);
-  }
-  return counts;
 };
 
 interface FingerprintSyntax {
@@ -291,4 +295,4 @@ const isAsyncCallable = (node: t.Node): boolean =>
   t.isFunction(node) && node.async;
 
 const digest = (value: readonly string[]): string =>
-  createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  sha256Hex(JSON.stringify(value));

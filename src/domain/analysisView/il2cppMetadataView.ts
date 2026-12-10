@@ -1,0 +1,622 @@
+import { completeSummaryView } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import {
+  filterSet,
+  pickSourceOrderedFields,
+  selectViewRows,
+} from "./selectViewRows.js";
+import { z } from "zod";
+import {
+  invalidAnalysisViewSubject,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
+import type { AnalysisError } from "../analysisErrorBase.js";
+import type { JsonValue } from "../jsonValue.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
+import {
+  il2cppMetadataImageSchema,
+  il2cppMetadataMemberSchema,
+  il2cppMetadataMethodSchema,
+  il2cppMetadataSectionSchema,
+  il2cppMetadataParameterSchema,
+  il2cppMetadataStringLiteralSchema,
+  il2cppMethodAddressSchema,
+  il2cppGenericMethodInstanceSchema,
+  il2cppGenericMethodIssueSchema,
+  il2cppGenericMethodLinkSchema,
+  il2cppBinaryLinkSchema,
+  il2cppCodeGenModuleSchema,
+  il2cppTypeReferenceSchema,
+  il2cppMetadataObjectSchema,
+  il2cppMetadataParentSchema,
+  il2cppMetadataMemberCollections,
+  il2cppMetadataBinaryCollections,
+  il2cppMetadataTypeSchema,
+} from "../il2cpp/il2cppMetadata.js";
+import { ok, type Result } from "../result.js";
+import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
+import {
+  ownedView,
+  type AdmittedView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
+import { pageViewCoverage } from "./analysisViewCoverage.js";
+import { evidenceFileTarget } from "../evidence.js";
+
+const createStateCountsSchema = () =>
+  z
+    .strictObject({
+      code: z.number().int().nonnegative(),
+      no_body: z.number().int().nonnegative(),
+      unknown: z.number().int().nonnegative(),
+    })
+    .nullable();
+
+const countsSchema = z.strictObject({
+  sections: z.number().int().nonnegative(),
+  images: z.number().int().nonnegative(),
+  types: z.number().int().nonnegative(),
+  methods: z.number().int().nonnegative(),
+  nested_types: z.number().int().nonnegative(),
+  fields: z.number().int().nonnegative().nullable(),
+  properties: z.number().int().nonnegative().nullable(),
+  events: z.number().int().nonnegative().nullable(),
+  parameters: z.number().int().nonnegative().nullable(),
+  string_literals: z.number().int().nonnegative().nullable(),
+  code_gen_modules: z.number().int().nonnegative().nullable(),
+  method_addresses: z.number().int().nonnegative().nullable(),
+  /** method_addresses rows per state; null when native observations were not collected. */
+  method_address_states: createStateCountsSchema(),
+  return_types: z.number().int().nonnegative().nullable(),
+  field_types: z.number().int().nonnegative().nullable(),
+  parameter_types: z.number().int().nonnegative().nullable(),
+  /** Null unless generic_instances was requested, or before it was collected. */
+  generic_method_instances: z.number().int().nonnegative().nullable(),
+  /** generic_method_instances rows per state; null as above. */
+  generic_method_instance_states: createStateCountsSchema(),
+  /** generic_methods.issues rows; null as above. */
+  generic_method_issues: z.number().int().nonnegative().nullable(),
+});
+
+const summaryRowFields = {
+  sections: true,
+  images: true,
+  types: true,
+  methods: true,
+  fields: true,
+  properties: true,
+  events: true,
+  parameters: true,
+  string_literals: true,
+  method_addresses: true,
+  return_types: true,
+  field_types: true,
+  parameter_types: true,
+  generic_method_instances: true,
+} as const;
+const summaryRowFieldNames = Object.keys(summaryRowFields);
+
+export const il2cppMetadataSummarySchema = il2cppMetadataObjectSchema
+  .omit({ ...summaryRowFields, binary: true })
+  .extend({
+    // Links retained before generic instances existed omit generic_methods.
+    // Issues page through generic_method_issues; the summary keeps a count.
+    binary: il2cppBinaryLinkSchema
+      .omit({ code_gen_modules: true })
+      .extend({
+        generic_methods: il2cppGenericMethodLinkSchema
+          .omit({ issues: true })
+          .nullable(),
+      })
+      .partial({ generic_methods: true })
+      .nullable()
+      .optional(),
+    counts: countsSchema,
+  });
+
+const indexSchema = z.number().int().nonnegative();
+const indexedProjection = <Shape extends z.ZodRawShape>(
+  source: z.ZodObject<Shape, z.core.$strict>,
+) => {
+  const row = source.extend({ index: indexSchema });
+  return {
+    fields: () => z.array(row.keyof()).optional(),
+    items: z.array(row.partial().required({ index: true })),
+  };
+};
+const indexedRows = {
+  section: indexedProjection(il2cppMetadataSectionSchema),
+  image: indexedProjection(il2cppMetadataImageSchema),
+  type: indexedProjection(il2cppMetadataTypeSchema),
+  method: indexedProjection(il2cppMetadataMethodSchema),
+  member: indexedProjection(il2cppMetadataMemberSchema),
+  parameter: indexedProjection(il2cppMetadataParameterSchema),
+  stringLiteral: indexedProjection(il2cppMetadataStringLiteralSchema),
+  methodAddress: indexedProjection(il2cppMethodAddressSchema),
+  typeReference: indexedProjection(il2cppTypeReferenceSchema),
+  codeGenModule: indexedProjection(il2cppCodeGenModuleSchema),
+  genericInstance: indexedProjection(il2cppGenericMethodInstanceSchema),
+  genericIssue: indexedProjection(il2cppGenericMethodIssueSchema),
+};
+const indexPage = {
+  kind: z.literal("il2cpp-metadata"),
+  indices: z.array(indexSchema).optional(),
+  offset: indexSchema.default(0),
+  limit: z.number().int().positive().default(64),
+};
+const page = { ...indexPage, names: z.array(z.string()).optional() };
+const declaringTypes = z.array(z.number().int().min(-1)).optional();
+
+/** Filters intersect; pages use metadata order and always retain the source row index. */
+export const il2cppMetadataViewRequestSchema = z.discriminatedUnion(
+  "collection",
+  [
+    z.strictObject({
+      ...page,
+      collection: z.literal("sections"),
+      fields: indexedRows.section.fields(),
+    }),
+    z.strictObject({
+      ...page,
+      collection: z.literal("images"),
+      fields: indexedRows.image.fields(),
+    }),
+    z.strictObject({
+      ...page,
+      collection: z.literal("types"),
+      image_indices: z.array(indexSchema).optional(),
+      namespaces: z.array(z.string()).optional(),
+      declaring_types: declaringTypes,
+      fields: indexedRows.type.fields(),
+    }),
+    z.strictObject({
+      ...page,
+      collection: z.literal("methods"),
+      declaring_types: declaringTypes,
+      fields: indexedRows.method.fields(),
+    }),
+    ...(["fields", "properties", "events"] as const).map((collection) =>
+      z.strictObject({
+        ...page,
+        collection: z.literal(collection),
+        declaring_types: declaringTypes,
+        fields: indexedRows.member.fields(),
+      }),
+    ),
+    z.strictObject({
+      ...page,
+      collection: z.literal("parameters"),
+      method_indices: z.array(indexSchema).optional(),
+      fields: indexedRows.parameter.fields(),
+    }),
+    z.strictObject({
+      ...indexPage,
+      collection: z.literal("string_literals"),
+      fields: indexedRows.stringLiteral.fields(),
+    }),
+    z.strictObject({
+      ...indexPage,
+      collection: z.literal("method_addresses"),
+      addresses: z.array(z.string().regex(/^0x[0-9a-fA-F]{1,16}$/u)).optional(),
+      states: z.array(il2cppMethodAddressSchema.shape.state).optional(),
+      fields: indexedRows.methodAddress.fields(),
+    }),
+    z.strictObject({
+      ...page,
+      collection: z.literal("generic_method_instances"),
+      /** Metadata method indices of the generic definitions. */
+      method_indices: z.array(indexSchema).optional(),
+      addresses: z.array(z.string().regex(/^0x[0-9a-fA-F]{1,16}$/u)).optional(),
+      states: z.array(il2cppGenericMethodInstanceSchema.shape.state).optional(),
+      fields: indexedRows.genericInstance.fields(),
+    }),
+    z.strictObject({
+      ...indexPage,
+      collection: z.literal("generic_method_issues"),
+      /** genericMethodTable rows the issues leave unknown. */
+      rows: z.array(indexSchema).optional(),
+      fields: indexedRows.genericIssue.fields(),
+    }),
+    z.strictObject({
+      ...indexPage,
+      collection: z.literal("code_gen_modules"),
+      image_indices: z.array(indexSchema).optional(),
+      fields: indexedRows.codeGenModule.fields(),
+    }),
+    ...(["return_types", "field_types"] as const).map((collection) =>
+      z.strictObject({
+        ...page,
+        collection: z.literal(collection),
+        fields: indexedRows.typeReference.fields(),
+      }),
+    ),
+    z.strictObject({
+      ...page,
+      collection: z.literal("parameter_types"),
+      // Owners come from the retained parameters collection.
+      method_indices: z.array(indexSchema).optional(),
+      fields: indexedRows.typeReference.fields(),
+    }),
+  ],
+);
+
+export const il2cppMetadataViewItemsSchema = z.union(
+  Object.values(indexedRows).map((row) => row.items),
+);
+
+export const il2cppMetadataViewContextSchema = z.strictObject({
+  metadata_version: il2cppMetadataObjectSchema.shape.metadata_version,
+  counts: countsSchema,
+  binary_source: il2cppBinaryLinkSchema
+    .pick({
+      artifact: true,
+      format: true,
+      architecture: true,
+      image_base: true,
+    })
+    .optional(),
+});
+
+type Report = z.infer<typeof il2cppMetadataParentSchema>;
+type Request = z.infer<typeof il2cppMetadataViewRequestSchema>;
+type BinaryLink = NonNullable<Report["binary"]>;
+type CollectionRows = Omit<Report, "binary"> & {
+  code_gen_modules: BinaryLink["code_gen_modules"];
+  generic_method_issues: NonNullable<BinaryLink["generic_methods"]>["issues"];
+};
+type Rows = CollectionRows[Request["collection"]];
+type Row = NonNullable<Rows>[number];
+type IndexedRow = { index: number } & Record<string, JsonValue>;
+
+const rowsFor = (
+  report: Report,
+  collection: Request["collection"],
+): Rows | null | undefined => {
+  const binary = report.binary;
+  if (collection === "code_gen_modules") return binary?.code_gen_modules;
+  if (collection === "generic_method_issues") {
+    const generic = binary?.generic_methods;
+    return generic === null ? null : generic?.issues;
+  }
+  if (
+    binary == null &&
+    il2cppMetadataBinaryCollections.some((name) => name === collection)
+  )
+    return undefined;
+  return report[collection];
+};
+interface CheckedReport {
+  readonly report: Report;
+  readonly counts: z.infer<typeof countsSchema>;
+}
+
+const readMetadataReport = createAnalysisViewResultReader(
+  il2cppMetadataParentSchema,
+);
+
+const countStates = (
+  rows: readonly { readonly state: string }[] | null | undefined,
+) => {
+  if (rows == null) return null;
+  const counts = { code: 0, no_body: 0, unknown: 0 };
+  for (const { state } of rows) {
+    if (state === "code") counts.code++;
+    else if (state === "no-body") counts.no_body++;
+    else counts.unknown++;
+  }
+  return counts;
+};
+
+const buildMetadataFacts = (report: Report): CheckedReport => {
+  const rowCount = (collection: Request["collection"]) =>
+    rowsFor(report, collection)?.length ?? null;
+  const methodAddresses =
+    report.binary == null ? undefined : report.method_addresses;
+  return {
+    report,
+    counts: {
+      sections: report.sections.length,
+      images: report.images.length,
+      types: report.types.length,
+      methods: report.methods.length,
+      nested_types: report.types.reduce(
+        (count, type) => count + Number(type.declaring_type !== -1),
+        0,
+      ),
+      fields: report.fields?.length ?? null,
+      properties: report.properties?.length ?? null,
+      events: report.events?.length ?? null,
+      parameters: report.parameters?.length ?? null,
+      string_literals: report.string_literals?.length ?? null,
+      code_gen_modules: rowCount("code_gen_modules"),
+      method_addresses: methodAddresses?.length ?? null,
+      method_address_states: countStates(methodAddresses),
+      return_types: rowCount("return_types"),
+      field_types: rowCount("field_types"),
+      parameter_types: rowCount("parameter_types"),
+      generic_method_instances: report.generic_method_instances?.length ?? null,
+      generic_method_instance_states: countStates(
+        report.generic_method_instances,
+      ),
+      generic_method_issues: rowCount("generic_method_issues"),
+    },
+  };
+};
+const cachedMetadataFacts = cachedImmutableJsonIndex(buildMetadataFacts);
+
+const parseMetadataReport = (
+  parent: AnalysisViewParent,
+): Result<CheckedReport, AnalysisError> => {
+  const parsed = readMetadataReport(parent);
+  if (!parsed.ok) return parsed;
+  const report = parsed.value;
+  return ok(cachedMetadataFacts(report) ?? buildMetadataFacts(report));
+};
+
+/** Compile caller selections once; large batches do not multiply per-row work. */
+const selection = (view: Request, report: Report) => {
+  const names = filterSet("names" in view ? view.names : undefined);
+  const owners = filterSet(
+    "declaring_types" in view ? view.declaring_types : undefined,
+  );
+  const hasAddressFilters =
+    view.collection === "method_addresses" ||
+    view.collection === "generic_method_instances";
+  const addresses = filterSet(
+    hasAddressFilters
+      ? view.addresses?.map((value) => BigInt(value).toString(16))
+      : undefined,
+  );
+  const states = filterSet<string>(hasAddressFilters ? view.states : undefined);
+  const methods = filterSet(
+    view.collection === "parameters" ||
+      view.collection === "parameter_types" ||
+      view.collection === "generic_method_instances"
+      ? view.method_indices
+      : undefined,
+  );
+  // A parameter type row is owned by the method of the parameter at its
+  // index; parameter and generic instance rows name their method.
+  const parameterOwner = (row: Row, index: number) =>
+    "method" in row
+      ? row.method
+      : view.collection === "parameter_types"
+        ? report.parameters?.[index]?.method
+        : undefined;
+  const namespaces = filterSet(
+    view.collection === "types" ? view.namespaces : undefined,
+  );
+  const imageIndices =
+    view.collection === "types" ? view.image_indices : undefined;
+  const ranges: { start: number; end: number }[] = [];
+  if (imageIndices !== undefined) {
+    const selected = [...new Set(imageIndices)]
+      .flatMap((index) => {
+        const image = report.images[index];
+        return image === undefined || image.type_count === 0
+          ? []
+          : [
+              {
+                start: image.type_start,
+                end: image.type_start + image.type_count,
+              },
+            ];
+      })
+      .sort((a, b) => a.start - b.start);
+    for (const range of selected) {
+      const last = ranges.at(-1);
+      if (last !== undefined && range.start <= last.end)
+        last.end = Math.max(last.end, range.end);
+      else ranges.push(range);
+    }
+  }
+  const issueRows = filterSet(
+    view.collection === "generic_method_issues" ? view.rows : undefined,
+  );
+  const moduleImages = filterSet(
+    view.collection === "code_gen_modules" ? view.image_indices : undefined,
+  );
+  if (
+    [
+      moduleImages,
+      issueRows,
+      addresses,
+      states,
+      names,
+      owners,
+      namespaces,
+      methods,
+      imageIndices,
+    ].every((filter) => filter === undefined)
+  )
+    return undefined;
+  return (row: Row, index: number) => {
+    if (
+      moduleImages !== undefined &&
+      (!("image" in row) || !moduleImages.has(row.image))
+    )
+      return false;
+    if (issueRows !== undefined && (!("row" in row) || !issueRows.has(row.row)))
+      return false;
+    if (
+      addresses !== undefined &&
+      (!("address" in row) ||
+        row.address === null ||
+        !addresses.has(BigInt(row.address).toString(16)))
+    )
+      return false;
+    if (states !== undefined && (!("state" in row) || !states.has(row.state)))
+      return false;
+    if (
+      names !== undefined &&
+      (!("name" in row) || row.name === null || !names.has(row.name))
+    )
+      return false;
+    if (
+      owners !== undefined &&
+      (!("declaring_type" in row) || !owners.has(row.declaring_type))
+    )
+      return false;
+    if (
+      namespaces !== undefined &&
+      (!("namespace" in row) || !namespaces.has(row.namespace))
+    )
+      return false;
+    if (methods !== undefined) {
+      const method = parameterOwner(row, index);
+      if (method === null || method === undefined || !methods.has(method))
+        return false;
+    }
+    if (imageIndices === undefined) return true;
+    let lower = 0;
+    let upper = ranges.length;
+    while (lower < upper) {
+      const middle = lower + Math.floor((upper - lower) / 2);
+      if (ranges[middle]!.start <= index) lower = middle + 1;
+      else upper = middle;
+    }
+    const range = ranges[lower - 1];
+    return range !== undefined && index < range.end;
+  };
+};
+
+/** Reuse retained facts; source indices stay distinct from filtered page offsets. */
+export const projectIl2cppMetadataView = (
+  parent: AnalysisViewParent,
+  admitted: AdmittedView,
+) => {
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof il2cppMetadataViewRequestSchema>
+  >(admitted, "summary", "il2cpp-metadata");
+  if (view === undefined)
+    return invalidAnalysisView(
+      "IL2CPP metadata Evidence supports summary and selected sections, images, types, methods, member, parameter, string literal, method address, type reference, generic method instance and generic method issue pages.",
+    );
+  const parsed = parseMetadataReport(parent);
+  if (!parsed.ok) return parsed;
+  const { report, counts } = parsed.value;
+  const subject = evidenceFileTarget(parent);
+  if (
+    subject != null &&
+    (subject.format !== "file" || subject.sha256 !== report.artifact.sha256)
+  )
+    return invalidAnalysisViewSubject(
+      "IL2CPP metadata artifact identity does not match its parent subject.",
+    );
+  const shared = {
+    ...viewParentIdentity(parent, "inspect_il2cpp_metadata"),
+    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
+    limitations: [...parent.limitations],
+    unknowns: [
+      ...(report.binary != null && report.binary.code_gen_modules_field === null
+        ? [
+            "Module-array association is inferred from executable byte patterns; instruction boundaries and runtime use remain unverified.",
+          ]
+        : []),
+      ...(report.binary != null && report.binary.types_field === null
+        ? [
+            "Type-table association and types_count are inferred from executable byte patterns and Il2CppType-shaped records; instruction boundaries and runtime use remain unverified.",
+          ]
+        : []),
+      ...[
+        ...il2cppMetadataMemberCollections,
+        ...il2cppMetadataBinaryCollections,
+      ]
+        .filter((name) => report[name] === undefined)
+        .map(
+          (name) =>
+            `Retained Evidence did not collect ${name}; its count is unknown. Reinspect the metadata to acquire these facts.`,
+        ),
+      ...(report.binary != null && report.generic_method_instances === undefined
+        ? [
+            "Retained Evidence did not collect generic_method_instances; its count is unknown. Reinspect with generic_instances to acquire these facts.",
+          ]
+        : report.generic_method_instances === null
+          ? [
+              "Generic method instances were not requested; their count is unknown.",
+            ]
+          : []),
+      report.binary == null
+        ? "Names come from unencrypted metadata only; native code addresses and runtime registration remain unknown."
+        : report.binary.generic_methods == null
+          ? "Addresses come from static binary tables; runtime behavior and generic instance code remain unknown."
+          : "Addresses come from static binary tables; runtime behavior and generic instances outside genericMethodTable remain unknown.",
+      ...(evidenceFileTarget(parent) === undefined
+        ? [
+            "The parent has no recorded subject; its normalized artifact identity cannot be cross-checked against a subject digest.",
+          ]
+        : []),
+    ],
+  };
+  if (view.kind === "summary") {
+    const identity: Omit<typeof report, keyof typeof summaryRowFields> = {
+      ...report,
+    };
+    for (const key of summaryRowFieldNames)
+      Reflect.deleteProperty(identity, key);
+    const binary =
+      report.binary == null
+        ? report.binary
+        : (({ code_gen_modules: _modules, generic_methods, ...facts }) => ({
+            ...facts,
+            ...(generic_methods === undefined
+              ? {}
+              : {
+                  generic_methods:
+                    generic_methods === null
+                      ? null
+                      : (({ issues: _issues, ...registration }) =>
+                          registration)(generic_methods),
+                }),
+          }))(report.binary);
+    return completeSummaryView(shared, view, {
+      ...identity,
+      ...(binary === undefined ? {} : { binary }),
+      counts,
+    });
+  }
+  const rows = rowsFor(report, view.collection);
+  if (rows === null)
+    return invalidAnalysisView(
+      "Generic method instances were not requested for this Evidence, so they are unknown; inspect again with generic_instances and binary_path.",
+      "collection",
+    );
+  if (rows === undefined)
+    return invalidAnalysisView(
+      `Retained Evidence did not collect ${view.collection}; inspect the metadata again to acquire these facts.`,
+      "collection",
+    );
+  const matches = selection(view, report);
+  const selectedFields = filterSet<string>(view.fields);
+  const project = (row: Row, index: number): IndexedRow => {
+    if (selectedFields === undefined) return { index, ...row };
+    return { index, ...pickSourceOrderedFields(row, selectedFields) };
+  };
+  const { rows: items, total } = selectViewRows(
+    rows,
+    view,
+    matches,
+    project,
+    filterSet(view.indices),
+  );
+  return ok({
+    kind: "il2cpp-metadata" as const,
+    view,
+    ...shared,
+    items,
+    metadata_version: report.metadata_version,
+    ...(report.binary == null
+      ? {}
+      : {
+          binary_source: {
+            artifact: report.binary.artifact,
+            format: report.binary.format,
+            architecture: report.binary.architecture,
+            image_base: report.binary.image_base,
+          },
+        }),
+    counts,
+    coverage: pageViewCoverage(view.offset, items.length, total),
+  });
+};

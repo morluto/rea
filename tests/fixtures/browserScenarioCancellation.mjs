@@ -1,3 +1,4 @@
+import { emptyBrowserScenarioEvents } from "./browserScenarioEmptyEvents.mjs";
 import assert from "node:assert/strict";
 import { dirname, resolve } from "node:path";
 import { registerHooks } from "node:module";
@@ -34,6 +35,9 @@ class ControlledSession {
       process.stderr.write("REA_CONTROLLED_PROFILE_CALLBACK\n");
     },
   });
+  get cleanupLease() {
+    return this.cleanup.cleanupLease;
+  }
   currentUrl() {
     return this.initialUrl;
   }
@@ -48,16 +52,7 @@ class ControlledSession {
     return 0;
   }
   events() {
-    return {
-      retained: 0,
-      dropped: 0,
-      items: [],
-      omissions: {
-        by_kind: [],
-        network_transactions: [],
-        network_transaction_range: null,
-      },
-    };
+    return emptyBrowserScenarioEvents();
   }
   async perform(action, signal) {
     assert.equal(action.action, "wait_for_timeout");
@@ -66,7 +61,11 @@ class ControlledSession {
       await new Promise((resolveWait, reject) => {
         timer = setTimeout(resolveWait, 60000);
         abort = () =>
-          reject(new AnalysisCancelledError("capture_browser_scenario"));
+          reject(
+            new AnalysisCancelledError("capture_browser_scenario", {
+              cause: signal?.reason,
+            }),
+          );
         signal?.addEventListener("abort", abort, { once: true });
         process.stderr.write(
           "REA_CONTROLLED_BROWSER_READY signal_present=" +

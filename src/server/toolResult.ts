@@ -1,204 +1,135 @@
-import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
-import type { CallToolResult } from "@modelcontextprotocol/server";
+import { isNativeObservationOperation } from "../domain/native/nativeObservation.js";
+import { isNativeInventoryOperation } from "../domain/native/nativeInventory.js";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
-
-import type { ToolContract } from "../contracts/toolContractTypes.js";
+import { ToolResultDelivery } from "./ToolResultDelivery.js";
+import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../domain/agentResultBudget.js";
+import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
+import { inspectAnalysisViewInputSchema } from "../domain/analysisView/analysisViewRequest.js";
+import { smallerBatchDecompileSelection } from "../domain/analysisView/batchDecompileView.js";
 import type { Evidence } from "../domain/evidence.js";
-import { inspectAnalysisViewInputSchema } from "../domain/analysisView/analysisView.js";
-import {
-  projectAnalysisError,
-  type AnalysisErrorProjection,
-} from "../domain/analysisErrorProjection.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
-import type { Result } from "../domain/result.js";
-import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
-import {
-  encodeToolResult,
-  MCP_RESULT_STRING_LIMIT,
-  TARGET_CONTENT_RESULT_META,
-} from "./toolResultEncoding.js";
+import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 
-/** Create one delivery policy from the already selected, parsed response budget. */
+/** Compose native Evidence continuation with the selected, parsed response budget. */
 export const createToolResultDelivery = (
   maximumResponseBytes: number | undefined,
+  /** The server's captured launch environment, read only for its budget seed. */
+  environment: Readonly<Record<string, string | undefined>> = {},
 ): ToolResultDelivery =>
-  new ToolResultDelivery(maximumResponseBytes ?? STDIO_DEFAULT_MAX_BUFFER_SIZE);
+  new ToolResultDelivery(
+    maximumResponseBytes ?? STDIO_DEFAULT_MAX_BUFFER_SIZE,
+    retainedEvidenceContinuation,
+    undefined,
+    environment[AGENT_RESULT_BUDGET_ENVIRONMENT],
+  );
 
-/** Offer a named, schema-validated source page only for retained native analysis. */
-const nativeEvidenceContinuation = (
-  evidence: Evidence,
+/**
+ * Halve a caller-selected page that did not fit. Null means no smaller page
+ * exists; undefined means the selection was not a page, so the owner's first
+ * page applies.
+ */
+const smallerPage = (
+  selected: JsonValue | undefined,
+): JsonValue | null | undefined => {
+  if (
+    typeof selected !== "object" ||
+    selected === null ||
+    Array.isArray(selected) ||
+    typeof selected.limit !== "number"
+  )
+    return undefined;
+  return selected.limit > 1
+    ? { ...selected, limit: Math.floor(selected.limit / 2) }
+    : null;
+};
+
+/** A named, schema-validated call reading one view of one source. */
+const continuationOf = (
+  source: JsonValue,
+  view: unknown,
 ): Readonly<Record<string, JsonValue>> => {
-  if (evidence.operation !== "analyze_function") return {};
-  const input = inspectAnalysisViewInputSchema.safeParse({
-    source: { kind: "retained-evidence", evidence_id: evidence.evidence_id },
-    view: { kind: "native", facet: "pseudocode", offset: 0 },
-  });
+  const input = inspectAnalysisViewInputSchema.safeParse({ source, view });
   if (!input.success) return {};
   return {
     continuation: {
       name: INSPECT_ANALYSIS_VIEW_OPERATION,
-      arguments: jsonValueSchema.parse(input.data),
+      arguments: ownedJsonValueSchema.parse(input.data),
     },
   };
 };
 
-/** Immutable encoding and recovery policy shared by one MCP server. */
-export class ToolResultDelivery {
-  readonly resultBudgetBytes: number;
-  constructor(maximumResponseBytes: number) {
-    this.resultBudgetBytes = maximumResponseBytes - 1024;
-    Object.freeze(this);
+/** Offer a next page for analysis whose owner supports paging. */
+const retainedEvidenceContinuation = (
+  evidence: Evidence,
+  selected?: JsonValue,
+  viewSource?: JsonValue,
+): Readonly<Record<string, JsonValue>> => {
+  // A view continues from the caller's own source, which need not be retained.
+  if (evidence.operation === INSPECT_ANALYSIS_VIEW_OPERATION) {
+    const view = smallerBatchDecompileSelection(evidence.normalized_result);
+    return view === undefined || viewSource === undefined
+      ? {}
+      : continuationOf(viewSource, view);
   }
+  const smaller = smallerPage(selected);
+  if (smaller === null) return {};
+  const view = smaller ?? ownerFirstPage(evidence);
+  return view === undefined
+    ? {}
+    : continuationOf(
+        { kind: "retained-evidence", evidence_id: evidence.evidence_id },
+        view,
+      );
+};
 
-  /** Serialize a plain application result or its actionable error. */
-  toCallToolResult(
-    result: Result<JsonValue, AnalysisError>,
-    contract: ToolContract,
-  ): CallToolResult {
-    return result.ok
-      ? this.successResult(
-          contract.kind === "session" ? { result: result.value } : result.value,
-          contract,
-        )
-      : this.toErrorToolResult(result.error, contract.returnsTargetContent);
-  }
+const firstPage = (kind: string, collection?: string): JsonValue => ({
+  kind,
+  ...(collection === undefined ? {} : { collection }),
+  offset: 0,
+  limit: 64,
+});
 
-  /** Deliver Evidence using the producer's explicit recording acknowledgment. */
-  toEvidenceToolResult(
-    evidence: Evidence,
-    contract: ToolContract,
-    recorded: Result<unknown, AnalysisError> | undefined,
-  ): CallToolResult {
-    return recorded !== undefined && !recorded.ok
-      ? this.toErrorToolResult(recorded.error, contract.returnsTargetContent)
-      : this.successResult(evidence, contract, {
-          evidence_id: evidence.evidence_id,
-          ...(recorded === undefined
-            ? {}
-            : {
-                evidence_reference: {
-                  kind: "retained-evidence",
-                  evidence_id: evidence.evidence_id,
-                },
-                ...nativeEvidenceContinuation(evidence),
-              }),
-        });
+/** The first page an owner offers when its complete retained result does not fit. */
+const ownerFirstPage = (evidence: Evidence): JsonValue | undefined => {
+  switch (evidence.operation) {
+    case "trace_web_source_location":
+      return { kind: "source-location", collection: "matches", offset: 0 };
+    case "analyze_function":
+    case "procedure_pseudo_code":
+      return { kind: "native", facet: "pseudocode", offset: 0 };
+    case "inspect_native_instruction":
+      return firstPage("native-instruction-references", "incoming_references");
+    case "trace_application_feature":
+      return firstPage("feature-trace", "paths");
+    case "batch_decompile":
+      return firstPage("batch-decompile", "items");
+    case "inspect_esp_nvs":
+      return firstPage("esp-nvs", "entries");
+    case "inspect_firmware_mmio":
+      return firstPage("firmware-mmio", "accesses");
+    case "inspect_firmware_vector_table": {
+      const { architecture } =
+        (evidence.normalized_result as { architecture?: unknown } | null) ?? {};
+      const kind = "firmware-vector-table";
+      switch (architecture) {
+        case "riscv":
+          return firstPage(kind, "riscv_slots");
+        case "arm-a-r":
+          return firstPage(kind, "arm_ar_slots");
+        case "avr":
+          return firstPage(kind, "avr_slots");
+        case "m68k":
+          return firstPage(kind, "m68k_entries");
+        default:
+          return firstPage(kind, "arm_entries");
+      }
+    }
+    case "inspect_labview_artifact":
+      return firstPage("labview-artifact", "blocks");
+    default:
+      if (isNativeInventoryOperation(evidence.operation))
+        return firstPage("native-inventory");
+      if (isNativeObservationOperation(evidence.operation))
+        return firstPage("native-observation");
+      return undefined;
   }
-
-  /**
-   * Project an error without allocating oversized repeated MCP text.
-   * `targetContent` is the failing tool's `returnsTargetContent`: a failure
-   * can carry target-derived text (a message, captured output, or a partial
-   * observation), so it is marked exactly like that tool's successful results.
-   */
-  toErrorToolResult(
-    error: AnalysisError,
-    targetContent: boolean,
-  ): CallToolResult {
-    return this.projectedErrorResult(
-      projectAnalysisError(error),
-      targetContent,
-    );
-  }
-
-  /** Deliver the original failure with the producer-acknowledged partial Evidence reference. */
-  toRecordedPartialErrorToolResult(
-    error: AnalysisError,
-    evidenceId: string,
-    recorded: Result<unknown, AnalysisError>,
-    targetContent: boolean,
-  ): CallToolResult {
-    if (!recorded.ok) return this.toErrorToolResult(error, targetContent);
-    const projected = projectAnalysisError(error);
-    return this.projectedErrorResult(
-      {
-        ...projected,
-        details: {
-          ...projected.details,
-          partial_observation: {
-            kind: "retained-evidence",
-            evidence_id: evidenceId,
-          },
-        },
-      },
-      targetContent,
-    );
-  }
-
-  private projectedErrorResult(
-    projected: AnalysisErrorProjection,
-    targetContent: boolean,
-  ): CallToolResult {
-    const structuredContent = { error: projected };
-    // Errors reach the wire as text only; the structured copy is a private
-    // carrier the transport removes after its own budget check.
-    const encoded = encodeToolResult(
-      structuredContent,
-      this.resultBudgetBytes,
-      "error-text",
-      targetContent,
-    );
-    // The transport retains an oversized projected error before replacing it
-    // with a recoverable delivery constraint, using this same budget.
-    return {
-      content: encoded.ok ? [{ type: "text", text: encoded.text }] : [],
-      structuredContent,
-      isError: true,
-      ...(targetContent ? { _meta: TARGET_CONTENT_RESULT_META } : {}),
-    };
-  }
-
-  private successResult(
-    value: JsonValue,
-    contract: ToolContract,
-    recovery: Readonly<Record<string, JsonValue>> = {},
-  ): CallToolResult {
-    const encoded = encodeToolResult(
-      value,
-      this.resultBudgetBytes,
-      "structured-and-text",
-      contract.returnsTargetContent,
-    );
-    if (encoded.ok)
-      return {
-        content: [{ type: "text", text: encoded.text }],
-        structuredContent: value,
-        ...(contract.returnsTargetContent
-          ? { _meta: TARGET_CONTENT_RESULT_META }
-          : {}),
-      };
-    const retainedEvidence = recovery.evidence_reference !== undefined;
-    const recoveryAdvice =
-      recovery.continuation !== undefined
-        ? "Call inspect_analysis_view with the supplied continuation arguments to read retained pseudocode. Follow coverage.next_offset for subsequent pages; reduce the page limit if needed, or export the complete retained Evidence."
-        : retainedEvidence
-          ? "Export retained evidence to consume the complete analysis, or use complete CLI JSON output."
-          : encoded.constraint === "string-length"
-            ? "Use complete CLI JSON output to consume the analysis."
-            : "Use a larger MCP response budget with a matching client receive buffer, or use complete CLI JSON output to consume the analysis.";
-    return this.toErrorToolResult(
-      new AnalysisResourceConstraintError(
-        contract.name,
-        "transport",
-        encoded.constraint === "string-length"
-          ? `The operation completed, but its complete MCP response exceeds Node's single-string representation limit. ${recoveryAdvice}`
-          : `The operation completed, but its complete MCP response exceeds the stdio response budget. The analysis result was not truncated. ${recoveryAdvice}`,
-        {
-          boundary: "mcp-response",
-          default_receive_buffer_bytes: STDIO_DEFAULT_MAX_BUFFER_SIZE,
-          result_budget_bytes: this.resultBudgetBytes,
-          max_string_code_units: MCP_RESULT_STRING_LIMIT,
-          response_bytes_at_least: encoded.bytesAtLeast,
-          response_code_units_at_least: encoded.codeUnitsAtLeast,
-          constraint: encoded.constraint,
-          ...recovery,
-        },
-        recovery.continuation === undefined
-          ? undefined
-          : { remediationAction: recoveryAdvice },
-      ),
-      contract.returnsTargetContent,
-    );
-  }
-}
+};

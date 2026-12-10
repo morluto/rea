@@ -10,29 +10,33 @@ import {
   browserScenarioStepSchema,
 } from "./browserScenarioCaptureValues.js";
 
-/** Step-indexed browser scenario observation. */
-export const browserScenarioCaptureSchema = z
+/** Retained observations also admit legacy omission of event-family selection. */
+export const retainedBrowserScenarioCaptureSchema = z
   .strictObject({
     browser: z.strictObject({
       mode: z.enum(["launch", "connect"]),
       process_ownership: z.enum(["provider-owned", "external"]),
-      cleanup: z.enum(["terminated-owned-process", "disconnected-external"]),
+      cleanup: z.enum([
+        "terminated-owned-process",
+        "disconnected-external",
+        "incomplete",
+      ]),
       product: z.string().min(1),
       version: z.string().min(1),
     }),
     scenario: z.strictObject({
       start_origin: z.string().min(1),
-      action_count: z.number().int().min(1),
+      action_count: z.int().min(1),
       secret_references: z.array(z.string().min(1)),
       network_content: browserNetworkContentSelectionValuesSchema,
-      event_families: z.array(browserScenarioEventFamilySchema),
+      event_families: z.array(browserScenarioEventFamilySchema).optional(),
       limits: browserScenarioCaptureLimitsValuesSchema,
     }),
-    duration_ms: z.number().int().min(0),
+    duration_ms: z.int().min(0),
     steps: z.array(browserScenarioStepSchema).min(1),
     events: z.strictObject({
-      retained: z.number().int().min(0),
-      dropped: z.number().int().min(0),
+      retained: z.int().min(0),
+      dropped: z.int().min(0),
       items: z.array(browserScenarioEventSchema),
       omissions: browserScenarioEventOmissionsSchema,
     }),
@@ -109,6 +113,18 @@ export const browserScenarioCaptureSchema = z
         message: "Event references an unknown step index",
       });
   });
+
+export type RetainedBrowserScenarioCapture = z.infer<
+  typeof retainedBrowserScenarioCaptureSchema
+>;
+
+/** Current producers must record the caller's event-family selection. */
+export const browserScenarioCaptureSchema =
+  retainedBrowserScenarioCaptureSchema.safeExtend({
+    scenario: retainedBrowserScenarioCaptureSchema.shape.scenario.extend({
+      event_families: z.array(browserScenarioEventFamilySchema),
+    }),
+  });
 export type BrowserScenarioCapture = z.infer<
   typeof browserScenarioCaptureSchema
 >;
@@ -118,11 +134,7 @@ export type BrowserScenarioCaptureData = Omit<
   BrowserScenarioCapture,
   "browser" | "steps" | "completeness" | "events"
 > & {
-  readonly browser: Omit<BrowserScenarioCapture["browser"], "cleanup"> & {
-    readonly cleanup:
-      | BrowserScenarioCapture["browser"]["cleanup"]
-      | "incomplete";
-  };
+  readonly browser: BrowserScenarioCapture["browser"];
   readonly steps: readonly BrowserScenarioCapture["steps"][number][];
   readonly events: Omit<BrowserScenarioCapture["events"], "items"> & {
     readonly items: readonly BrowserScenarioCapture["events"]["items"][number][];

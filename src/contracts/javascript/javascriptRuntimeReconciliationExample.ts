@@ -1,7 +1,10 @@
+import { javascriptApplicationExampleCounts } from "./javascriptApplicationExampleCounts.js";
+import { unknownTarget } from "../../domain/targetIdentity.js";
 import { createEvidence } from "../../domain/evidence.js";
 import {
   createJavaScriptApplicationGraph,
   createJavaScriptApplicationNode,
+  createJavaScriptApplicationEdge,
 } from "../../domain/javascript/javascriptApplicationGraph.js";
 import { createWebTextArtifact } from "../../domain/webContentArtifact.js";
 import {
@@ -63,11 +66,46 @@ const asset = createJavaScriptApplicationNode({
     },
   ],
 });
+const root = createJavaScriptApplicationNode({
+  kind: "artifact",
+  identity: {
+    strategy: "content-digest",
+    stability: "global-exact",
+    sha256: applicationSha256,
+  },
+  observations: [
+    {
+      label: "artifact root",
+      properties: { format: "directory" },
+      evidence: {
+        ...graphEvidence,
+        artifact: {
+          available: true,
+          artifact_id: `art_${applicationSha256}`,
+          sha256: applicationSha256,
+        },
+        location: {
+          available: true,
+          value: { kind: "artifact-path", path: "artifact-root" },
+        },
+        extractor: { ...graphEvidence.extractor, operation: "inventory-root" },
+      },
+    },
+  ],
+});
 const graph = createJavaScriptApplicationGraph({
   schema: "JavaScriptApplicationGraph",
-  root_node_ids: [asset.node_id],
-  nodes: [asset],
-  edges: [],
+  root_node_ids: [root.node_id],
+  nodes: [asset, root],
+  edges: [
+    createJavaScriptApplicationEdge({
+      source_node_id: root.node_id,
+      target_node_id: asset.node_id,
+      relation: "contains",
+      properties: { path: "renderer.js" },
+      evidence: graphEvidence,
+    }),
+  ],
   coverage: completeCoverage,
   limitations: [],
 });
@@ -137,41 +175,7 @@ export const JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE = createEvidence(
       integrity_contradictions: [],
       graph,
       semantic_graph: semanticGraph,
-      summary: {
-        browser_windows: 0,
-        explicit_web_preferences: 0,
-        preload_entrypoints: 0,
-        context_bridge_apis: 0,
-        exposed_api_members: 0,
-        ipc: {
-          operations: 0,
-          literal_channels: 0,
-          dynamic_channel_operations: 0,
-          renderer_transmissions: 0,
-          renderer_listeners: 0,
-          main_handlers: 0,
-          paired_renderer_transmissions: 0,
-          ambiguous_renderer_transmissions: 0,
-          unpaired_literal_renderer_transmissions: 0,
-        },
-        sender_validation_observations: 0,
-        utility_processes: 0,
-        resolved_utility_entrypoints: 0,
-        native_addon_bindings: 0,
-        resolved_native_addon_bindings: 0,
-      },
-      statistics: {
-        relevant_files: 1,
-        nested_asar_containers: 0,
-        text_bytes_read: script.bytes,
-        invalid_utf8_files: 0,
-        parsed_javascript_files: 1,
-        skipped_javascript_files: 0,
-        visited_ast_nodes: 1,
-        findings: 0,
-        modules: 0,
-        parse_failures: 0,
-      },
+      ...javascriptApplicationExampleCounts(script.bytes, 7),
       limitations: [],
     },
     confidence: "derived",
@@ -180,7 +184,7 @@ export const JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE = createEvidence(
 );
 
 const runtimeEvidence = createEvidence(
-  undefined,
+  unknownTarget("not-observed"),
   {
     id: "rea-cdp-electron",
     name: "REA Electron file-page CDP observation provider",
@@ -216,7 +220,11 @@ const runtimeEvidence = createEvidence(
       },
       completeness: browserCompleteness(),
       frames: [],
-      dom: { total_nodes: 0, nodes: [] },
+      dom: {
+        total_nodes: 0,
+        node_value_length_unit: "utf8-bytes",
+        nodes: [],
+      },
       scripts: {
         total: 1,
         items: [

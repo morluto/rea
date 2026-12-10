@@ -1,8 +1,16 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import {
+  changedEvidenceSubject,
+  UNKNOWN_EVIDENCE_SUBJECT,
+} from "../../../tests/fixtures/evidenceSubject.js";
 import { createHash } from "node:crypto";
 import { createEvidence } from "../evidence.js";
+import { freezeJsonSnapshot } from "../immutableJson.js";
 import { webNetworkCaptureSchema } from "../webNetworkCapture.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectAnalysisView } from "./analysisView.js";
+import { analysisViewRequestSchema } from "./analysisViewRequest.js";
+import { timedCaptureEvidence } from "../../../tests/fixtures/analysisView.js";
 
 const capture = () => {
   const body = Buffer.from("original body");
@@ -68,6 +76,7 @@ const capture = () => {
   return {
     report,
     parent: {
+      predicateType: evidence.predicate_type,
       evidenceId: evidence.evidence_id,
       operation: evidence.operation,
       normalizedResult: report,
@@ -76,6 +85,182 @@ const capture = () => {
     },
   };
 };
+
+it("continues byte-limited complete capture pages in retained record order", () => {
+  const { parent, report } = capture();
+  const records = Array.from({ length: 12 }, (_, index) => ({
+    ...report.records[0]!,
+    ordinal: 32 - index,
+    reported: {
+      response: { content: { text: `${String(index)}:${"é".repeat(60_000)}` } },
+    },
+    binary_fields: [],
+    numeric_literals: [],
+  }));
+  const source = {
+    ...parent,
+    normalizedResult: { ...report, records, total_records: 40 },
+  };
+  const read = (offset: number) => {
+    const result = projectAnalysisView(source, {
+      kind: "capture",
+      detail: "complete",
+      offset,
+      limit: records.length,
+    });
+    if (!result.ok) throw result.error;
+    if (result.value.kind !== "capture")
+      throw new Error("Expected capture page");
+    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    return result.value;
+  };
+  const first = read(0);
+  expect(first.coverage.total).toBe(records.length);
+  const next = first.coverage.next_offset;
+  if (next === null) throw new Error("Expected capture continuation");
+  expect(next).toBe(first.items.length);
+  const second = read(next);
+  expect(second.coverage.next_offset).toBeNull();
+  expect([...first.items, ...second.items]).toEqual(records);
+});
+
+it("names the retained parent when a complete capture record cannot fit alone", () => {
+  const { parent, report } = capture();
+  const record = {
+    ...report.records[0]!,
+    reported: {
+      response: { content: { text: "x".repeat(ANALYSIS_VIEW_PAGE_BYTES) } },
+    },
+    binary_fields: [],
+    numeric_literals: [],
+  };
+  const source = {
+    ...parent,
+    normalizedResult: { ...report, records: [record] },
+  };
+  expect(
+    projectAnalysisView(source, {
+      kind: "capture",
+      detail: "complete",
+      offset: 0,
+      limit: 1,
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      reportedLimits: {
+        parent_evidence_id: parent.evidenceId,
+        limit_bytes: ANALYSIS_VIEW_PAGE_BYTES,
+      },
+    },
+  });
+  expect(
+    projectAnalysisView(source, {
+      kind: "capture",
+      detail: "preview",
+      offset: 0,
+      limit: 1,
+    }),
+  ).toMatchObject({
+    ok: true,
+    value: { items: [{ ordinal: record.ordinal }] },
+  });
+});
+
+it("uses qlog event headlines without promoting HTTP-shaped extensions", () => {
+  const { report } = capture();
+  const first = report.records[0];
+  if (first === undefined) throw new Error("Expected a capture record");
+  const qlog = webNetworkCaptureSchema.parse({
+    ...report,
+    format: "qlog",
+    qlog: {
+      profile: "aioquic-1.5.0-json-0.3",
+      scope: "all-recorded-events-before-selection",
+      body_bytes: "not-reported",
+      clock: {
+        unit: "milliseconds",
+        domain: "unix-epoch",
+        basis: "selected-aioquic-profile-not-producer-authentication",
+      },
+      traces: [],
+    },
+    total_records: 1,
+    records: [
+      {
+        ...first,
+        ordinal: 0,
+        reported: {
+          name: "transport:packet_sent",
+          time: 1.25,
+          request: { url: { payload: "event-extension" } },
+          type: { payload: "event-extension" },
+        },
+        numeric_literals: [],
+        binary_fields: [],
+      },
+    ],
+  });
+  if (qlog.artifact.sha256 === null) throw new Error("Expected fixture digest");
+  const evidence = createEvidence(
+    { ...qlog.artifact, sha256: qlog.artifact.sha256, format: "file" },
+    qlog.decoder,
+    {
+      operation: "inspect_web_network_capture",
+      parameters: {},
+      result: qlog,
+      confidence: "observed",
+      authority: "historical-reference",
+    },
+  );
+  const preview = projectAnalysisView(
+    {
+      predicateType: evidence.predicate_type,
+      evidenceId: evidence.evidence_id,
+      operation: evidence.operation,
+      normalizedResult: qlog,
+      subject: evidence.subject,
+      limitations: evidence.limitations,
+    },
+    { kind: "capture", detail: "preview", offset: 0, limit: 1 },
+  );
+  expect(preview.ok && preview.value).toMatchObject({
+    items: [{ reported: { name: "transport:packet_sent", time: 1.25 } }],
+  });
+  expect(JSON.stringify(preview)).not.toContain("event-extension");
+});
+
+it("checks each parent's subject even after its immutable capture has been validated", () => {
+  const { parent } = capture();
+  const source = {
+    ...parent,
+    normalizedResult: freezeJsonSnapshot(parent.normalizedResult),
+  };
+  expect(projectAnalysisView(source, { kind: "summary" }).ok).toBe(true);
+  expect(
+    projectAnalysisView(
+      { ...source, subject: UNKNOWN_EVIDENCE_SUBJECT },
+      { kind: "summary" },
+    ).ok,
+  ).toBe(false);
+  if (source.subject.identity.kind !== "file")
+    throw new Error("Expected fixture subject");
+  expect(
+    projectAnalysisView(
+      {
+        ...source,
+        subject: changedEvidenceSubject(source.subject, {
+          sha256: "e".repeat(64),
+        }),
+      },
+      { kind: "summary" },
+    ).ok,
+  ).toBe(false);
+  expect(projectAnalysisView(source, { kind: "summary" }).ok).toBe(true);
+});
 
 it("keeps selected-record page coverage distinct from capture coverage and unsafe number absence", () => {
   const { parent, report } = capture();
@@ -130,12 +315,12 @@ it("keeps selected-record page coverage distinct from capture coverage and unsaf
   });
 });
 
-it("retains explicitly unknown digests and rejects a different subject path", () => {
+it("retains explicitly unknown digests and rejects a different subject digest", () => {
   const { parent, report } = capture();
   const unknown = projectAnalysisView(
     {
       ...parent,
-      subject: null,
+      subject: UNKNOWN_EVIDENCE_SUBJECT,
       normalizedResult: {
         ...report,
         artifact: { ...report.artifact, sha256: null },
@@ -149,11 +334,14 @@ it("retains explicitly unknown digests and rejects a different subject path", ()
   expect(unknown.ok && unknown.value.unknowns.join(" ")).toContain(
     "excluded artifact digest",
   );
-  if (parent.subject === null) throw new Error("Expected fixture subject");
+  if (parent.subject.identity.kind !== "file")
+    throw new Error("Expected fixture subject");
   const mismatched = projectAnalysisView(
     {
       ...parent,
-      subject: { ...parent.subject, local_path: "/different/source.saz" },
+      subject: changedEvidenceSubject(parent.subject, {
+        sha256: "e".repeat(64),
+      }),
     },
     { kind: "summary" },
   );
@@ -263,6 +451,7 @@ const nativePreview = (
   });
   const preview = projectAnalysisView(
     {
+      predicateType: evidence.predicate_type,
       evidenceId: evidence.evidence_id,
       operation: evidence.operation,
       normalizedResult: report,
@@ -711,18 +900,6 @@ it.each([
     "bytes that are not its text",
     { binaryFields: [retainedBytes("/request/path", "/b")] },
   ],
-  [
-    "a byte count that is not its text",
-    { binaryFields: [{ ...retainedBytes("/request/path", "/a"), bytes: 3 }] },
-  ],
-  [
-    "a digest that is not its text",
-    {
-      binaryFields: [
-        { ...retainedBytes("/request/path", "/a"), sha256: "0".repeat(64) },
-      ],
-    },
-  ],
 ] as const)(
   "keeps a mitmproxy path with %s out of the preview",
   (_label, facets) => {
@@ -759,6 +936,100 @@ it.each([
     });
   },
 );
+
+it.each([
+  ["an unrelated", "/".repeat(1_000_000), { method: "GET", path: "/a" }],
+  [
+    "a path-descendant",
+    `/request/path${"/0".repeat(500_000)}`,
+    { method: "GET" },
+  ],
+])(
+  "indexes %s million-character facet pointer by its headline prefix only",
+  (_label, pointer, request) => {
+    // Count set additions, not elapsed time or heap, so every Node version
+    // catches a regression. Only the pointer and strings cut from it are this
+    // long here; indexing every ancestor added one per "/" it held.
+    let longAdditions = 0;
+    const add = Set.prototype.add;
+    const addSpy = vi.spyOn(Set.prototype, "add").mockImplementation(function (
+      this: Set<unknown>,
+      value: unknown,
+    ) {
+      if (typeof value === "string" && value.length > 1_000) longAdditions++;
+      return add.call(this, value);
+    });
+    let reported: unknown;
+    try {
+      reported = nativePreview(
+        "mitmproxy",
+        { method: "GET", path: "/a" },
+        {
+          response: { http_version: "HTTP/1.1", reason: "OK" },
+          sidecars: [{ pointer, producer_type: "integer", literal: "1" }],
+        },
+      ).items[0]?.reported;
+    } finally {
+      addSpy.mockRestore();
+    }
+    expect(longAdditions).toBe(0);
+    expect(reported).toEqual({
+      type: "http",
+      request,
+      response: { http_version: "HTTP/1.1", reason: "OK" },
+    });
+  },
+);
+
+// Indexing only headline coordinates must not change what the preview
+// withholds or keeps beside many facets the headline checks never consult.
+it("keeps headline omissions and controls beside many unrelated facets", () => {
+  const unrelated = Array.from({ length: 20_000 }, (_, index) => ({
+    pointer: `/extension/values/${index}`,
+    producer_type: "integer",
+    literal: String(index),
+  }));
+  const [item] = nativePreview(
+    "mitmproxy",
+    {
+      method: "GET",
+      scheme: "https",
+      host: "secret.test",
+      port: 443,
+      path: "/a",
+    },
+    {
+      response: { http_version: "HTTP/1.1", reason: "OK", status_code: 200 },
+      sidecars: [
+        ...unrelated,
+        { pointer: "/request/port", producer_type: "integer", literal: "443" },
+        {
+          pointer: "/response/status_code",
+          producer_type: "integer",
+          literal: "200",
+        },
+        // A facet beneath the path says the producer held a container there.
+        { pointer: "/request/path/0", producer_type: "integer", literal: "1" },
+      ],
+      redactions: [
+        { pointer: "/request/host", reason: "explicit-sensitive-value" },
+      ],
+    },
+  ).items;
+  expect(item?.reported).toEqual({
+    type: "http",
+    request: { method: "GET", scheme: "https", port: 443 },
+    response: { http_version: "HTTP/1.1", reason: "OK", status_code: 200 },
+  });
+  expect(item?.numeric_literals).toEqual([
+    { pointer: "/request/port", producer_type: "integer", literal: "443" },
+    {
+      pointer: "/response/status_code",
+      producer_type: "integer",
+      literal: "200",
+    },
+  ]);
+});
 
 it("keeps an unpaired-surrogate path out despite replacement-character bytes", () => {
   const reported = nativePreview(
@@ -857,3 +1128,197 @@ it.each(["scheme", "host", "port", "authority"])(
     expect(JSON.stringify(reported)).not.toContain("password");
   },
 );
+
+it.each(["base64", "bytes", "sha256", "duplicate"] as const)(
+  "refuses inconsistent retained binary %s at parent admission",
+  (fault) => {
+    const { parent, report } = capture();
+    const record = report.records[0]!;
+    const binary = record.binary_fields[0]!;
+    if (binary.state !== "retained")
+      throw new Error("Expected retained source bytes");
+    const changed = {
+      ...binary,
+      ...(fault === "base64"
+        ? { content_base64: "!!!!" }
+        : fault === "bytes"
+          ? { bytes: binary.bytes + 1 }
+          : { sha256: "0".repeat(64) }),
+    };
+    const invalid = {
+      ...report,
+      records: [
+        {
+          ...record,
+          binary_fields: fault === "duplicate" ? [binary, binary] : [changed],
+        },
+      ],
+    };
+    const projected = projectAnalysisView(
+      { ...parent, normalizedResult: invalid },
+      { kind: "capture", detail: "preview", offset: 0, limit: 1 },
+    );
+    expect(projected).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisInputError" },
+    });
+  },
+);
+
+it.each([
+  "/response/content/text",
+  "/response/content",
+  "/response",
+  "",
+  "binary-redaction",
+  "control",
+])(
+  "respects retained response-body authority without altering raw facts: %s",
+  (marker) => {
+    const seed = timedCaptureEvidence([
+      ["GET", "/api/items", [{ id: 1, name: "withheld-value" }]],
+    ]);
+    const report = webNetworkCaptureSchema.parse(seed.normalized_result);
+    const record = report.records[0]!;
+    if (marker === "binary-redaction")
+      record.binary_fields.push({
+        pointer: "/response/content/text",
+        representation: "har-base64-content",
+        state: "redacted",
+        content_base64: null,
+        bytes: null,
+        sha256: null,
+      });
+    else if (marker !== "control")
+      record.redactions.push({
+        pointer: marker,
+        reason: "explicit-sensitive-value",
+      });
+    const evidence = createEvidence(
+      {
+        path: report.artifact.path,
+        sha256: report.artifact.sha256!,
+        format: "file",
+      },
+      report.decoder,
+      {
+        operation: seed.operation,
+        parameters: seed.parameters,
+        result: report,
+      },
+    );
+    const parent = {
+      predicateType: evidence.predicate_type,
+      evidenceId: evidence.evidence_id,
+      operation: evidence.operation,
+      normalizedResult: evidence.normalized_result,
+      subject: evidence.subject,
+      parameters: evidence.parameters,
+      limitations: evidence.limitations,
+    };
+    const state = projectAnalysisView(
+      parent,
+      analysisViewRequestSchema.parse({ kind: "environment-state" }),
+    );
+    if (!state.ok || state.value.kind !== "environment-state")
+      throw new Error("Expected retained state projection");
+    expect(
+      JSON.stringify(state.value.entities).includes("withheld-value"),
+    ).toBe(marker === "control");
+    const complete = projectAnalysisView(parent, {
+      kind: "capture",
+      detail: "complete",
+      offset: 0,
+      limit: 1,
+    });
+    expect(
+      complete.ok && JSON.stringify(complete.value).includes("withheld-value"),
+    ).toBe(true);
+  },
+);
+
+it("continues qlog contribution pages at the next retained frame", () => {
+  const { parent, report } = capture();
+  const contributions = Array.from({ length: 16_000 }, (_, ordinal) => ({
+    record_ordinal: ordinal,
+    frame_index: 0,
+    offset: String(ordinal * 1200),
+    length: "1200",
+    fin: null,
+  }));
+  const qlogParent = {
+    ...parent,
+    normalizedResult: {
+      ...report,
+      format: "qlog",
+      qlog: {
+        profile: "aioquic-1.5.0-json-0.3",
+        scope: "all-recorded-events-before-selection",
+        body_bytes: "not-reported",
+        clock: {
+          unit: "milliseconds",
+          domain: "unix-epoch",
+          basis: "selected-aioquic-profile-not-producer-authentication",
+        },
+        traces: [
+          {
+            trace_index: 0,
+            location: { kind: "json-pointer", pointer: "/traces/0" },
+            event_count: contributions.length,
+            odcid: null,
+            vantage_point: "client",
+            incomplete_fact_records: [],
+            loss_declarations: [],
+            streams: [
+              {
+                stream_id: "0",
+                direction: "sent",
+                confidence: "derived",
+                scope: "observed-stream-frame-ranges",
+                contributions,
+                covered_ranges: [{ start: "0", end: "19200000" }],
+                unique_bytes: "19200000",
+                frame_length_sum: "19200000",
+                repeated_bytes: "0",
+                reported_final_sizes: [],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  const read = (offset: number) => {
+    const result = projectAnalysisView(qlogParent, {
+      kind: "qlog",
+      facet: "contributions",
+      trace_index: 0,
+      stream_id: "0",
+      direction: "sent",
+      offset,
+      limit: contributions.length,
+    });
+    if (!result.ok) throw result.error;
+    if (
+      result.value.kind !== "qlog" ||
+      result.value.page.facet !== "contributions"
+    )
+      throw new Error("Expected qlog contributions");
+    return {
+      items: result.value.page.items,
+      coverage: result.value.coverage,
+      bytes: Buffer.byteLength(JSON.stringify(result.value)),
+    };
+  };
+  const first = read(0);
+  expect(first.bytes).toBeLessThanOrEqual(1024 * 1024);
+  expect(first.coverage.total).toBe(contributions.length);
+  const next = first.coverage.next_offset;
+  if (next === null) throw new Error("Expected qlog continuation");
+  expect(next).toBe(first.items.length);
+  expect(next).toBeGreaterThan(0);
+  const second = read(next);
+  expect(second.bytes).toBeLessThanOrEqual(1024 * 1024);
+  expect(second.coverage.next_offset).toBeNull();
+  expect([...first.items, ...second.items]).toEqual(contributions);
+});
