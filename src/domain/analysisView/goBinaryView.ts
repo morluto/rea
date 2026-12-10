@@ -262,8 +262,6 @@ export const projectGoBinaryView = (
           }),
     });
   }
-  const indices = filterSet(view.indices);
-  const fields = filterSet<string>(view.fields);
   const projectPage = <
     Request extends z.output<typeof goBinaryViewRequestSchema>,
     Source extends Record<string, unknown>,
@@ -273,6 +271,7 @@ export const projectGoBinaryView = (
     matches: ((row: Source, index: number) => boolean) | undefined,
     fieldKeys: readonly (keyof Source & string)[],
   ) => {
+    const fields = filterSet<string>(rows === null ? undefined : view.fields);
     const selectedFields =
       fields === undefined
         ? fieldKeys
@@ -298,7 +297,7 @@ export const projectGoBinaryView = (
                 index,
                 ...pickFields(row, selectedFields),
               }),
-              candidateIndices: indices,
+              candidateIndices: filterSet(request.indices),
             },
             pageEnvelope,
             `Go ${collection}`,
