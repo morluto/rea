@@ -323,6 +323,7 @@ const PATH_SCOPES = {
     "tests/process-global/portableCommand.test.ts",
     "tests/process-global/portableInventory.test.ts",
     "tests/process-global/curatedWindowsLane.test.ts",
+    "tests/acceptance/windowsProcessModulePathsCli.test.ts",
     "src/desktop/AgentEnvBridgeSources.ts",
     "src/ghidra/GhidraBridgeSources.ts",
     "native/windows/**",
