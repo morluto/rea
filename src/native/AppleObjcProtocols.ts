@@ -71,6 +71,9 @@ export const createObjcProtocolReader = (input: {
     onTruncated?: () => void,
   ): Generator<bigint, ObjcProtocolListResult, void> {
     const names: string[] = [];
+    // An unreadable entry ends only that entry: each entry is its own
+    // pointer slot, so entries after a failed one are still read.
+    const entryFailures: string[] = [];
     try {
       const address = read.pointer(field);
       if (address === 0n) return ok(names);
@@ -86,10 +89,26 @@ export const createObjcProtocolReader = (input: {
           onTruncated?.();
           break;
         }
-        const protocol = read.pointer(address + 8n + index * 8n);
-        names.push(name(protocol));
+        const slot = address + 8n + index * 8n;
+        let protocol: bigint;
+        try {
+          protocol = read.pointer(slot);
+          names.push(name(protocol));
+        } catch (cause: unknown) {
+          if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
+          entryFailures.push(
+            `protocol list entry at 0x${slot.toString(16)}: ${errorMessage(cause)}`,
+          );
+          continue;
+        }
         yield protocol;
       }
+      if (entryFailures.length > 0)
+        return err({
+          _tag: "ProtocolListUnreadable",
+          names,
+          reason: entryFailures.join("; "),
+        });
       return ok(names);
     } catch (cause: unknown) {
       if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
