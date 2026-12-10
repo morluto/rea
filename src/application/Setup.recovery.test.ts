@@ -218,8 +218,9 @@ describe("setup recovery and readiness guidance", () => {
 });
 
 describe("setup failure cleanup projection", () => {
-  it("projects a configuration failure together with failed host cleanup", async () => {
-    const configPath = "/fixture/home/vscode/settings.json";
+  const configPath = "/fixture/home/vscode/settings.json";
+
+  const projectConfigurationFailure = async (host: FakeSetupHost) => {
     const primary = new ConfigurationError("Client config could not be read", {
       settings: [
         {
@@ -232,14 +233,6 @@ describe("setup failure cleanup projection", () => {
         resources: [configPath],
       },
     });
-    class SetupHostWithCleanupFailure extends FakeSetupHost {
-      close = async () =>
-        setupCleanupError(undefined, {
-          reason: "Setup could not release its client configuration resources.",
-          resources: [],
-        });
-    }
-    const host = new SetupHostWithCleanupFailure();
     host.clients = [
       {
         name: "codex",
@@ -261,8 +254,20 @@ describe("setup failure cleanup projection", () => {
     expect(failure).toBeInstanceOf(AnalysisError);
     if (!(failure instanceof AnalysisError))
       throw new Error("Expected setup to preserve a typed analysis failure");
+    return projectAnalysisError(failure);
+  };
 
-    const projected = projectAnalysisError(failure);
+  it("projects a configuration failure together with failed host cleanup", async () => {
+    class SetupHostWithCleanupFailure extends FakeSetupHost {
+      close = async () =>
+        setupCleanupError(undefined, {
+          reason: "Setup could not release its client configuration resources.",
+          resources: [],
+        });
+    }
+    const projected = await projectConfigurationFailure(
+      new SetupHostWithCleanupFailure(),
+    );
     expect(projected).toMatchObject({
       code: "cleanup_incomplete",
       details: {
@@ -298,23 +303,7 @@ describe("setup failure cleanup projection", () => {
   it.each(["report", "throw"] as const)(
     "reports host-owned cleanup resources alongside the primary's: %s",
     async (outcome) => {
-      const configPath = "/fixture/home/vscode/settings.json";
       const retainedPath = "/fixture/home/retained/handle.bin";
-      const primary = new ConfigurationError(
-        "Client config could not be read",
-        {
-          settings: [
-            {
-              setting: configPath,
-              constraint: "The selected config could not be read.",
-            },
-          ],
-          cleanup: {
-            reason: "The admitted config handle remains open.",
-            resources: [configPath],
-          },
-        },
-      );
       class HostWithRetainedResource extends FakeSetupHost {
         close = async () => {
           const reason = `Artifact cleanup remains incomplete: ${retainedPath}`;
@@ -326,30 +315,9 @@ describe("setup failure cleanup projection", () => {
           });
         };
       }
-      const host = new HostWithRetainedResource();
-      host.clients = [
-        {
-          name: "codex",
-          registrationProfile: supportedClientRegistrationProfile("codex"),
-          configPath,
-        },
-      ];
-      host.inspectClientConfiguration = async () => {
-        throw primary;
-      };
-
-      const failure = await runSetup(
-        { ...options(true), clientIds: ["codex"] },
-        host,
-      ).then(
-        () => undefined,
-        (cause: unknown) => cause,
+      const projected = await projectConfigurationFailure(
+        new HostWithRetainedResource(),
       );
-      expect(failure).toBeInstanceOf(AnalysisError);
-      if (!(failure instanceof AnalysisError))
-        throw new Error("Expected setup to preserve a typed analysis failure");
-
-      const projected = projectAnalysisError(failure);
       // The host still owns a resource the primary failure never saw; the
       // projection must list it, not bury it in a free-text reason.
       expect(projected).toMatchObject({
