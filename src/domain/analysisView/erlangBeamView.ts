@@ -103,52 +103,16 @@ type Table = "atoms" | "exports" | "imports" | "lambdas" | "chunks";
 type Row = NonNullable<ErlangBeam[Table]>[number];
 type BeamView = z.infer<typeof erlangBeamViewRequestSchema>;
 
-/** Select already parsed rows; original atom/lambda indexes are never repurposed. */
-const selectRows = (
-  source: readonly Row[],
-  view: BeamView,
-  context: { readonly parent_evidence_id: string },
-  envelope: JsonValue,
-) => {
-  const names = filterSet(view.names);
-  const indices = filterSet(view.indices);
-  const modules = filterSet(
-    view.collection === "imports" ? view.modules : undefined,
-  );
-  const fields = filterSet<string>(view.fields);
-  const project = (row: Row, source_index: number): { source_index: number } =>
-    Object.assign(pickSourceOrderedFields(row, fields), { source_index });
-  const matches =
-    names === undefined && modules === undefined
-      ? undefined
-      : (row: Row) => {
-          const name = "name" in row ? row.name : row.function;
-          return (
-            (names === undefined || (name !== null && names.has(name))) &&
-            (modules === undefined ||
-              ("module" in row &&
-                row.module !== null &&
-                modules.has(row.module)))
-          );
-        };
-  return selectViewPageWithSingleRowFallback(
-    source,
-    view,
-    { matches, project, candidateIndices: indices },
-    context,
-    `BEAM ${view.collection}`,
-    { envelope },
-  );
-};
-
 /** Project retained BEAM facts without reopening files or reinterpreting chunks. */
 export const projectErlangBeamView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
 ) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof erlangBeamViewRequestSchema>
-  >(admitted, "summary", "beam");
+  const view = ownedView<SummaryAnalysisView | BeamView>(
+    admitted,
+    "summary",
+    "beam",
+  );
   if (view === undefined)
     return invalidAnalysisView(
       "BEAM Evidence supports summary and beam views.",
@@ -179,19 +143,46 @@ export const projectErlangBeamView = (
   };
   if (view.kind === "summary")
     return completeSummaryView(shared, view, summary, summary.counts.chunks);
-  const context = { ...shared, kind: "beam" as const, view, beam: summary };
-  const rows = parsed.value[view.collection];
-  const emptyPage = { collection: view.collection, items: [] };
+  const page = { collection: view.collection, items: [] };
+  const envelope = {
+    ...shared,
+    kind: "beam" as const,
+    view,
+    beam: summary,
+    page,
+  };
+  const rows: readonly Row[] | null = parsed.value[view.collection];
   if (rows === null)
-    return ok({
-      ...context,
-      page: emptyPage,
-      coverage: unavailableViewCoverage(),
-    });
-  const { items, coverage } = selectRows(rows, view, context, {
-    ...context,
-    page: emptyPage,
-    coverage: PLACEHOLDER_COVERAGE,
-  } as JsonValue);
-  return ok({ ...context, page: { ...emptyPage, items }, coverage });
+    return ok({ ...envelope, coverage: unavailableViewCoverage() });
+  // Select already parsed rows; original atom/lambda indexes are never repurposed.
+  const names = filterSet(view.names);
+  const indices = filterSet(view.indices);
+  const modules = filterSet(
+    view.collection === "imports" ? view.modules : undefined,
+  );
+  const fields = filterSet<string>(view.fields);
+  const project = (row: Row, source_index: number): { source_index: number } =>
+    Object.assign(pickSourceOrderedFields(row, fields), { source_index });
+  const matches =
+    names === undefined && modules === undefined
+      ? undefined
+      : (row: Row) => {
+          const name = "name" in row ? row.name : row.function;
+          return (
+            (names === undefined || (name !== null && names.has(name))) &&
+            (modules === undefined ||
+              ("module" in row &&
+                row.module !== null &&
+                modules.has(row.module)))
+          );
+        };
+  const { items, coverage } = selectViewPageWithSingleRowFallback(
+    rows,
+    view,
+    { matches, project, candidateIndices: indices },
+    envelope,
+    `BEAM ${view.collection}`,
+    { envelope: { ...envelope, coverage: PLACEHOLDER_COVERAGE } as JsonValue },
+  );
+  return ok({ ...envelope, page: { ...page, items }, coverage });
 };
