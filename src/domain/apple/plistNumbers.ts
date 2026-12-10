@@ -14,6 +14,10 @@ export interface PlistNumberLiterals {
 export const incompletePlistNumberLimitation =
   "Property-list number metadata could not be completely observed; decoded numbers may lose integer precision and exact integer/real association is unavailable.";
 
+export const isSafePlistInteger = (value: bigint): boolean =>
+  value >= BigInt(Number.MIN_SAFE_INTEGER) &&
+  value <= BigInt(Number.MAX_SAFE_INTEGER);
+
 /** Collect facts at the decoder boundary before integer values are rounded. */
 export const createPlistNumberCollector = () => {
   const integers = new Map<number, Set<string>>();
@@ -21,11 +25,7 @@ export const createPlistNumberCollector = () => {
   let unsafeIntegerLiterals = 0;
   return {
     integer: (exact: bigint) => {
-      if (
-        exact >= BigInt(Number.MIN_SAFE_INTEGER) &&
-        exact <= BigInt(Number.MAX_SAFE_INTEGER)
-      )
-        return;
+      if (isSafePlistInteger(exact)) return;
       unsafeIntegerLiterals++;
       const rounded = Number(exact);
       integers.set(
