@@ -29,6 +29,9 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
 const LIST_BYTES = 6 * 1024;
 const REQUIRES_BYTES = 2 * 1024;
 const SECTION_BYTES = 2 * 1024;
+/** Form rows and the resource entries they index share one list's allowance. */
+const FORM_BYTES = 4 * 1024;
+const RESOURCE_BYTES = 2 * 1024;
 
 const count = z.int().nonnegative();
 const formFields = delphiBinaryFieldsSchema.shape.forms.shape.items.element;
@@ -97,10 +100,15 @@ export const delphiBinarySummarySchema = delphiBinaryFieldsSchema
     }),
     forms: z.strictObject({
       coverage: delphiBinaryFieldsSchema.shape.forms.shape.coverage,
+      resources: boundedList(
+        delphiBinaryFieldsSchema.shape.forms.shape.resources.element,
+        "RT_RCDATA entries holding forms, which form rows name by resource_index",
+        RESOURCE_BYTES,
+      ),
       items: boundedList(
         formFields
           .pick({
-            resource: true,
+            resource_index: true,
             offset: true,
             bytes: true,
             status: true,
@@ -111,6 +119,7 @@ export const delphiBinarySummarySchema = delphiBinaryFieldsSchema
           })
           .extend({ object_count: count, event_handler_count: count }),
         "Forms in resource order",
+        FORM_BYTES,
       ),
     }),
     limitation_count: count,
@@ -203,9 +212,10 @@ export const projectDelphiBinaryView = (
     },
     forms: {
       coverage: report.forms.coverage,
+      resources: byteBoundedList(report.forms.resources, RESOURCE_BYTES),
       items: byteBoundedList(
         report.forms.items.map((form) => ({
-          resource: form.resource,
+          resource_index: form.resource_index,
           offset: form.offset,
           bytes: form.bytes,
           status: form.status,
@@ -216,7 +226,7 @@ export const projectDelphiBinaryView = (
           object_count: form.objects.length,
           event_handler_count: form.event_handlers.length,
         })),
-        LIST_BYTES,
+        FORM_BYTES,
       ),
     },
     limitation_count: report.limitations.length,

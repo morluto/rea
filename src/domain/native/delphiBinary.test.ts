@@ -664,6 +664,7 @@ const markers = (
       },
     },
     forms: {
+      resources: [],
       items: [],
       coverage: {
         status: "complete",

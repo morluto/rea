@@ -154,12 +154,20 @@ export type DfmStopReason = (typeof DFM_STOP_REASONS)[number];
 /** Forms left unread when a later read of the inspection failed. */
 export const DFM_INSPECTION_FAILED = "inspection_failed";
 
+/** An RT_RCDATA entry's name or ID, conventionally the form class name in capitals. */
+export const dfmResourceKeySchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("name"), name: z.string() }),
+  z.strictObject({ kind: z.literal("id"), id: uint }),
+]);
+export type DfmResourceKey = z.infer<typeof dfmResourceKeySchema>;
+
 export const dfmFormSchema = z.strictObject({
-  /** The RT_RCDATA entry, conventionally the form class name in capitals. */
-  resource: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("name"), name: z.string() }),
-    z.strictObject({ kind: z.literal("id"), id: uint }),
-  ]),
+  /**
+   * Index of the form's RT_RCDATA entry in `forms.resources`. Each language
+   * of an entry is its own form, so the entry's name is stored once there
+   * rather than repeated per language.
+   */
+  resource_index: uint,
   language: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("name"), name: z.string() }),
     z.strictObject({ kind: z.literal("id"), id: uint }),

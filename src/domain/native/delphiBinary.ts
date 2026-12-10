@@ -16,7 +16,7 @@ import {
   absoluteLocalPathStringSchema,
   localPathStringSchema,
 } from "../localPath.js";
-import { dfmFormSchema } from "./delphiDfm.js";
+import { dfmFormSchema, dfmResourceKeySchema } from "./delphiDfm.js";
 import { DELPHI_VMT_LAYOUT_IDS, delphiClassSchema } from "./delphiVmt.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 
@@ -245,6 +245,8 @@ export const delphiBinaryFieldsSchema = z.strictObject({
     }),
   }),
   forms: z.strictObject({
+    /** Each RT_RCDATA entry holding a form, once, in resource order. */
+    resources: z.array(dfmResourceKeySchema),
     items: z.array(dfmFormSchema),
     coverage: z.strictObject({
       /** `partial` when a form budget stopped decoding or a failed inspection left forms unread. */
@@ -280,6 +282,13 @@ export const delphiBinarySchema = delphiBinaryFieldsSchema.superRefine(
         path: ["verdict"],
         message: "Verdict does not follow from the reported markers",
       });
+    for (const [index, form] of report.forms.items.entries())
+      if (form.resource_index >= report.forms.resources.length)
+        context.addIssue({
+          code: "custom",
+          path: ["forms", "items", index, "resource_index"],
+          message: "A form's resource index names a listed resource",
+        });
     if (
       (report.vmt.coverage.status === "partial") !==
       (report.vmt.coverage.stop_reason !== null)

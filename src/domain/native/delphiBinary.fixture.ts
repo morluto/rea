@@ -302,16 +302,18 @@ export const delphiPeFixture = ({
   readonly classes?: readonly FixtureClass[];
   readonly resources?: readonly {
     readonly name: string | number;
+    /** The RT_RCDATA language; entries sharing a name are one resource. */
+    readonly language?: number;
     readonly payload: Buffer;
   }[];
   readonly layout?: FixtureLayout;
 }) => {
   const image = peResourceFixture(
     plus,
-    resources.map(({ name, payload }) => ({
+    resources.map(({ name, language = 0, payload }) => ({
       type: 10,
       name,
-      language: 0,
+      language,
       payload,
     })),
     Math.max(
