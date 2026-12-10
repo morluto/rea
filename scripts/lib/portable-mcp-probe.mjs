@@ -19,13 +19,26 @@ assert.ok(
 const client = new Client({ name: "rea-portable-verifier", version: "1.0.0" });
 const errors = [];
 let closed = false;
+let phase = "opening";
+let beforeTransportClose;
 client.onerror = (cause) => {
   if (errors.length < 4) errors.push(String(cause).slice(0, 2048));
 };
 client.onclose = () => {
   closed = true;
 };
-const transport = new VerifierStdioTransport({
+class ProbeTransport extends VerifierStdioTransport {
+  close() {
+    beforeTransportClose ??= {
+      phase,
+      pid: this.pid,
+      closed,
+      errors: [...errors],
+    };
+    return super.close();
+  }
+}
+const transport = new ProbeTransport({
   ...invocation,
   env: process.env,
   stderr: "inherit",
@@ -41,6 +54,7 @@ try {
       "Missing expected probe tool: " + tool,
     );
     if (mode === "analysis") assert.equal(typeof input_path, "string");
+    phase = "calling";
     const result = await client.callTool({
       name: tool,
       arguments: mode === "pipe" ? {} : { input_path },
@@ -49,7 +63,9 @@ try {
     const value =
       result.structuredContent ??
       JSON.parse(result.content.find(({ type }) => type === "text").text);
+    phase = "pinging";
     await client.ping();
+    phase = "complete";
     return value;
   }, [() => owner.close()]);
   process.stdout.write(JSON.stringify(payload) + "\n");
@@ -59,6 +75,7 @@ try {
       portable_mcp: {
         command: invocation.command,
         mode: invocation.args.at(-1),
+        beforeTransportClose,
         pid: transport.pid,
         closed,
         errors,

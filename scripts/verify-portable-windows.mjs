@@ -249,9 +249,18 @@ try {
     "sdk %REA_PORTABLE_PROBE% & !NAME! 中文",
     `
       import { createInterface } from "node:readline";
+      const diagnostic = (event, facts = {}) => {
+        console.error(JSON.stringify({ portable_pipe_fixture: { event, ...facts } }));
+      };
+      diagnostic("fixture_started");
       const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+      process.stdin.once("data", (chunk) => {
+        diagnostic("first_input", { bytes: chunk.length, prefix: chunk.subarray(0, 8).toString("hex") });
+      });
+      let requests = 0;
       input.on("line", (line) => {
         const request = JSON.parse(line);
+        if (requests++ < 8) diagnostic("request_received", { method: request.method, id: request.id });
         if (request.id === undefined) return;
         const result = request.method === "initialize"
           ? {
@@ -273,7 +282,9 @@ try {
                 },
               }
             : {};
-        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\\n");
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\\n", (error) => {
+          if (requests <= 8) diagnostic("response_written", { id: request.id, error: error?.message });
+        });
       });
     `,
   );
