@@ -13,6 +13,7 @@ import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { ok } from "../../../src/domain/result.js";
+import { evidenceOf } from "../../fixtures/mcpEvidenceEnvelope.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
@@ -23,12 +24,6 @@ import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-const evidenceOf = <Schema extends z.ZodType>(schema: Schema) =>
-  z.object({
-    evidence_id: z.string(),
-    parameters: z.record(z.string(), z.unknown()),
-    normalized_result: schema,
-  });
 const countSchema = z.object({
   returned: z.number(),
   total: z.number().nullable(),

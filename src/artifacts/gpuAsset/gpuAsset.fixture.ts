@@ -12,26 +12,44 @@ const u32s = (...values: number[]): Buffer => {
   return bytes;
 };
 
-/** DDS with a DX10 header for a 256x256 texture with one mip. */
+interface DdsFixtureLayout {
+  readonly width?: number;
+  readonly height?: number;
+  readonly pitch?: number;
+  readonly mips?: number;
+  readonly layers?: number;
+}
+
+/** DDS with a DX10 header, defaulting to one 256x256 texture. */
 export const ddsDx10Fixture = (
   dxgiFormat: number,
   payloadBytes = 65_536,
+  {
+    width = 256,
+    height = 256,
+    pitch,
+    mips = 1,
+    layers = 1,
+  }: DdsFixtureLayout = {},
 ): Buffer => {
   const pixelFormat = Buffer.concat([
     u32s(32, 0x4),
     Buffer.from("DX10", "latin1"),
     u32s(0, 0, 0, 0, 0),
   ]);
+  const flags =
+    (pitch === undefined ? 0x81007 : 0x100f) | (mips > 1 ? 0x20000 : 0);
+  const caps = 0x1000 | (mips > 1 ? 0x400008 : 0);
   const header = Buffer.concat([
-    u32s(124, 0x81007, 256, 256, 65_536, 0, 1),
+    u32s(124, flags, height, width, pitch ?? 65_536, 0, mips),
     Buffer.alloc(44),
     pixelFormat,
-    u32s(0x1000, 0, 0, 0, 0),
+    u32s(caps, 0, 0, 0, 0),
   ]);
   return Buffer.concat([
     Buffer.from("DDS ", "latin1"),
     header,
-    u32s(dxgiFormat, 3, 0, 1, 0),
+    u32s(dxgiFormat, 3, 0, layers, 0),
     fill(payloadBytes),
   ]);
 };
@@ -108,6 +126,45 @@ export const ktxFixture = (): Buffer =>
     u32s(64),
     fill(64),
   ]);
+
+/** KTX 1.0 OES palette and 2x2/1x1 mip indices in one imageSize block. */
+export const ktxPalettedFixture = (
+  internalFormat = 0x8b91,
+  littleEndian = true,
+): Buffer => {
+  const paletteFormat = (internalFormat - 0x8b90) % 5;
+  const fourBitIndices = internalFormat < 0x8b95;
+  const entryBytes = [3, 4, 2, 2, 2][paletteFormat]!;
+  const paletteBytes = (fourBitIndices ? 16 : 256) * entryBytes;
+  const payload = fill(paletteBytes + (fourBitIndices ? 3 : 5));
+  const bytes = Buffer.alloc(
+    68 + payload.length + ((4 - (payload.length % 4)) % 4),
+  );
+  KTX1_IDENTIFIER.copy(bytes);
+  const write32 = littleEndian
+    ? bytes.writeUInt32LE.bind(bytes)
+    : bytes.writeUInt32BE.bind(bytes);
+  const baseFormat =
+    paletteFormat === 0 || paletteFormat === 2 ? 0x1907 : 0x1908;
+  [
+    0x04030201,
+    0,
+    1,
+    0,
+    internalFormat,
+    baseFormat,
+    2,
+    2,
+    0,
+    0,
+    1,
+    2,
+    0,
+  ].forEach((value, index) => write32(value, 12 + index * 4));
+  write32(payload.length, 64);
+  payload.copy(bytes, 68);
+  return bytes;
+};
 
 /** KTX 2.0, VK_FORMAT_R8G8B8A8_UNORM (37) 4x4, one level, Zstandard scheme. */
 export const ktx2Fixture = (): Buffer => {

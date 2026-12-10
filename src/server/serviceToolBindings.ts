@@ -40,7 +40,7 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { WebSourceLocationService } from "../application/WebSourceLocationService.js";
 import { toolContract } from "../contracts/toolContracts.js";
 import { redactExplicitFailure } from "../domain/explicitSensitiveFailure.js";
-import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
+import { parseAnalysisInput } from "../application/AnalysisInput.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import {
@@ -138,6 +138,7 @@ import {
   readSessionStatus,
   type SessionStatusToolOptions,
 } from "./sessionStatusTool.js";
+import { jsonValueResult } from "./jsonValueResult.js";
 
 /** The runtime settings owner and the delivery whose limits it reports. */
 export interface AnalysisSettingsToolOptions {
@@ -188,6 +189,10 @@ export interface AnalysisViewToolOptions {
   readonly agentBudgetSeed?: string | undefined;
 }
 
+const transientViewPageSchema = z.looseObject({
+  retain_page: z.literal(false),
+});
+
 const viewInputSourceSchema = z.looseObject({
   source: analysisViewSourceSchema,
 });
@@ -202,12 +207,6 @@ const analysisViewOverflowSource = (input: unknown): JsonValue | undefined => {
     ? ownedJsonValueSchema.parse(parsed.data.source)
     : undefined;
 };
-
-/** Deliver a workflow's typed output as the JSON value its contract declares. */
-const jsonValueResult = <Error>(
-  result: Result<unknown, Error>,
-): Result<JsonValue, Error> =>
-  result.ok ? ok(ownedJsonValueSchema.parse(result.value)) : result;
 
 type Bind<Service> = (
   service: Service,
@@ -416,20 +415,19 @@ const SERVICE_TOOL_BINDINGS = {
         // issue paths as plain text.
         admission: "application",
         run: async (rawInput, options) => {
-          const parsed = contract.inputSchema.safeParse(rawInput);
-          if (!parsed.success)
+          const parsed = parseAnalysisInput(
+            contract.name,
+            rawInput,
+            contract.inputSchema,
+          );
+          if (!parsed.ok)
             return err(
               redactExplicitFailure(
-                analysisInputErrorFromIssues(
-                  contract.name,
-                  parsed.error.issues,
-                  rawInput,
-                  { cause: parsed.error },
-                ),
+                parsed.error,
                 captureSensitiveValues(rawInput),
               ),
             );
-          const { detail, ...input } = parsed.data;
+          const { detail, ...input } = parsed.value;
           const parameters = detail === undefined ? {} : { detail };
           const ready = delivery.preflight(parameters);
           if (!ready.ok) return ready;
@@ -487,13 +485,17 @@ const SERVICE_TOOL_BINDINGS = {
   analysisSettings: (({ settings, delivery }) => ({
     inspect_analysis_settings: {
       admission: "sdk",
-      value: async (input) =>
-        jsonValueResult(
-          ok({
-            ...settings.inspect(input),
-            constraints: analysisSettingsConstraints(delivery),
-          }),
-        ),
+      value: async (input) => {
+        const inspected = settings.inspect(input);
+        return jsonValueResult(
+          inspected.ok
+            ? ok({
+                ...inspected.value,
+                constraints: analysisSettingsConstraints(delivery),
+              })
+            : inspected,
+        );
+      },
     },
     update_analysis_settings: {
       admission: "application",
@@ -506,6 +508,8 @@ const SERVICE_TOOL_BINDINGS = {
     inspect_analysis_view: {
       admission: "application",
       viewSource: analysisViewOverflowSource,
+      retainResult: (input) =>
+        !transientViewPageSchema.safeParse(input).success,
       run: (input, { signal }) =>
         inspectAnalysisView(input, retention.evidenceById, {
           ...(signal === undefined ? {} : { signal }),
@@ -776,17 +780,13 @@ const SERVICE_TOOL_BINDINGS = {
       inspect_binary_layout: {
         admission: "application",
         run: async (rawInput, options) => {
-          const parsed = contract.inputSchema.safeParse(rawInput);
-          if (!parsed.success)
-            return err(
-              analysisInputErrorFromIssues(
-                contract.name,
-                parsed.error.issues,
-                rawInput,
-                { cause: parsed.error },
-              ),
-            );
-          const { detail, ...input } = parsed.data;
+          const parsed = parseAnalysisInput(
+            contract.name,
+            rawInput,
+            contract.inputSchema,
+          );
+          if (!parsed.ok) return parsed;
+          const { detail, ...input } = parsed.value;
           const parameters = detail === undefined ? {} : { detail };
           const ready = delivery.preflight(parameters);
           if (!ready.ok) return ready;

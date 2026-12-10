@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { commandOutput } from "../../fixtures/commandOutput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { systemDoctorHost } from "../../../src/application/Doctor.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
@@ -31,27 +32,9 @@ it("threads the selected host and environment into system diagnostics", async ()
         signal: expect.any(AbortSignal),
       });
       calls.push({ command, arguments: arguments_, environment: options?.env });
-      if (command === "/usr/bin/sw_vers")
-        return {
-          stdout: "15.0\n",
-          stderr: "",
-          stdoutBytes: 5,
-          stderrBytes: 0,
-        };
-      if (command === "ldd")
-        return {
-          stdout: "linux-vdso.so.1",
-          stderr: "",
-          stdoutBytes: Buffer.byteLength("linux-vdso.so.1"),
-          stderrBytes: 0,
-        };
-      if (command === "which")
-        return {
-          stdout: "/selected/bin/rea\n",
-          stderr: "",
-          stdoutBytes: 18,
-          stderrBytes: 0,
-        };
+      if (command === "/usr/bin/sw_vers") return commandOutput("15.0\n");
+      if (command === "ldd") return commandOutput("linux-vdso.so.1");
+      if (command === "which") return commandOutput("/selected/bin/rea\n");
       throw new Error(`Unexpected diagnostic command: ${command}`);
     },
   });
@@ -61,7 +44,12 @@ it("threads the selected host and environment into system diagnostics", async ()
   expect(host.architecture).toBe("x64");
   await host.installationLaunchers?.();
   expect(await host.macosVersion()).toBe("15.0");
-  await host.executable(process.execPath);
+  expect(await host.executable(process.execPath)).toBe(true);
+  expect(calls.map(({ command }) => command)).toEqual([
+    "which",
+    "/usr/bin/sw_vers",
+  ]);
+  await host.linuxHopperLinkerCheck?.(process.execPath);
 
   expect(calls.map(({ command }) => command)).toEqual([
     "which",
@@ -77,7 +65,7 @@ it.each([
   "macosVersion",
   "installationLaunchers",
   "brewHopperPath",
-  "executable",
+  "linuxHopperLinkerCheck",
   "ilspyCmdVersion",
 ] as const)(
   "preserves cancellation through the %s fallback",
@@ -258,12 +246,7 @@ it.each([
       environment: { HOME: join(root, "home") },
       execFileOutput: async (_command, arguments_) => {
         calls.push(arguments_);
-        return {
-          stdout: `${caskroom}\n`,
-          stderr: "",
-          stdoutBytes: Buffer.byteLength(`${caskroom}\n`),
-          stderrBytes: 0,
-        };
+        return commandOutput(`${caskroom}\n`);
       },
     });
 
@@ -302,12 +285,7 @@ it.skipIf(process.platform === "win32").each(["absolute", "home"])(
     const host = systemDoctorHost({
       platform: "darwin",
       environment: { HOME: home },
-      execFileOutput: async () => ({
-        stdout: `${caskroom}\n`,
-        stderr: "",
-        stdoutBytes: Buffer.byteLength(`${caskroom}\n`),
-        stderrBytes: 0,
-      }),
+      execFileOutput: async () => commandOutput(`${caskroom}\n`),
     });
     const discovered = await host.brewHopperPath();
     expect(discovered).toBe(`${home}/apps/../${suffix}`);
@@ -323,12 +301,7 @@ it("reports no Homebrew Hopper when the cask has no receipt", async () => {
     environment: { HOME: caskroom },
     execFileOutput: async (_command, arguments_) => {
       calls.push(arguments_);
-      return {
-        stdout: `${caskroom}\n`,
-        stderr: "",
-        stdoutBytes: Buffer.byteLength(`${caskroom}\n`),
-        stderrBytes: 0,
-      };
+      return commandOutput(`${caskroom}\n`);
     },
   });
 
@@ -355,12 +328,7 @@ it("groups the Windows npm shims `where` lists under one installation", async ()
       if (command !== "where")
         throw new Error(`Unexpected diagnostic command: ${command}`);
       const stdout = `${listed.join("\r\n")}\r\n`;
-      return {
-        stdout,
-        stderr: "",
-        stdoutBytes: Buffer.byteLength(stdout),
-        stderrBytes: 0,
-      };
+      return commandOutput(stdout);
     },
   });
   const launchers = (await host.installationLaunchers?.()) ?? [];
@@ -389,12 +357,7 @@ it.skipIf(process.platform === "win32")(
       environment: { PATH: "/selected/bin" },
       execFileOutput: async () => {
         const stdout = `${launchers.join("\n")}\n`;
-        return {
-          stdout,
-          stderr: "",
-          stdoutBytes: Buffer.byteLength(stdout),
-          stderrBytes: 0,
-        };
+        return commandOutput(stdout);
       },
     });
     const resolved = (await host.installationLaunchers?.()) ?? [];

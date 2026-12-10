@@ -55,19 +55,23 @@ import { MAX_INSPECT_ELF_NOTE_ENTRIES } from "../../domain/native/elfNotes.js";
 import {
   elfStringTableText,
   observeElfStringTableEntry,
-  observeElfStringTableWindow,
 } from "../../domain/elfStringTable.js";
+import {
+  STREAM_WINDOW_BYTES,
+  HardeningSymbolNameWindow,
+} from "./HardeningSymbolNameWindow.js";
 import {
   type ElfNoteTableWalk,
   type GnuPropertyWord,
   readGnuPropertyWordsSteps,
 } from "../elf/ElfNoteParser.js";
 import {
-  BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryResourceFailure,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
   nativeStructureFailure,
   BinaryReader,
+  exactBinaryNumber as exact,
 } from "../../domain/binaryContainer.js";
 import {
   ELF_PT_GNU_PROPERTY,
@@ -82,7 +86,10 @@ import {
   type ElfProgramDeclaration,
   type NativeSection,
 } from "../../domain/native/nativeSectionDirectory.js";
-import type { ByteSource } from "../../domain/byteSource.js";
+import {
+  readByteSourceSlice,
+  type ByteSource,
+} from "../../domain/byteSource.js";
 
 const ET_EXEC = 2;
 const ET_DYN = 3;
@@ -126,16 +133,6 @@ const NON_EXECUTABLE_STACK_DEFAULT = new Set([
   EM_AARCH64,
   EM_RISCV,
 ]);
-
-function malformed(message: string): never {
-  throw new BinaryFormatFailure("malformed", message);
-}
-
-const exact = (value: bigint, label: string): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    malformed(`${label} exceeds exact host precision`);
-  return Number(value);
-};
 
 const budgetFailure = (count: number, label: string): BinaryResourceFailure =>
   new BinaryResourceFailure(
@@ -190,8 +187,6 @@ type MapVa = (va: bigint, size: bigint) => FileMapping;
 
 const isSpan = (program: ElfProgramDeclaration): program is SpanProgram =>
   program.type !== 2;
-
-const STREAM_WINDOW_BYTES = 65536;
 
 type HardeningStep = {
   readonly kind: "read";
@@ -250,10 +245,6 @@ export const readElfHardeningFromHandle = async (
   assertArtifactReadActive(signal);
   await assertElfDeclaredRangesFromReader(source);
   assertArtifactReadActive(signal);
-  const readRange = (offset: number, length: number): Promise<Buffer> =>
-    source.prefix !== undefined && offset + length <= source.prefix.length
-      ? Promise.resolve(source.prefix.subarray(offset, offset + length))
-      : source.readRange(offset, length);
   const steps = elfHardeningSteps(
     source.size,
     directory,
@@ -263,8 +254,8 @@ export const readElfHardeningFromHandle = async (
   let next = steps.next();
   while (!next.done) {
     assertArtifactReadActive(signal);
-    const step = next.value;
-    next = steps.next(await readRange(step.offset, step.length));
+    const { offset, length } = next.value;
+    next = steps.next(await readByteSourceSlice(source, offset, length));
   }
   return next.value;
 };
@@ -731,8 +722,7 @@ function* readSymbolNames(
   let symChunkFirst = 0;
   let symChunkCount = 0;
   const stringEnd = stringFileOffset + stringSize;
-  let strWinBuf: Buffer = Buffer.alloc(0);
-  let strWinStart = 0;
+  const names = new HardeningSymbolNameWindow();
   let stackProtector: SymbolName | undefined;
   let fortify: SymbolName | undefined;
   let scanned = 0;
@@ -762,35 +752,14 @@ function* readSymbolNames(
       malformed("ELF dynamic symbol name offset is outside the string table");
     const absPos = stringFileOffset + nameOffset;
     const remaining = stringEnd - absPos;
-    const maximum = MAX_BINARY_HARDENING_SYMBOL_NAME_BYTES;
-    const observe = () =>
-      observeElfStringTableWindow(
-        strWinBuf.subarray(
-          absPos - strWinStart,
-          absPos - strWinStart + maximum,
-        ),
+    const observed =
+      names.cachedAt(absPos, remaining) ??
+      names.replace(
+        absPos,
         remaining,
+        yield* readSlice(absPos, names.readLength(remaining)),
       );
-    const cached =
-      absPos >= strWinStart && absPos < strWinStart + strWinBuf.length
-        ? observe()
-        : null;
-    let observed = cached;
-    if (
-      cached === null ||
-      (cached.state === "truncated" &&
-        cached.scanLimited &&
-        cached.examinedBytes < maximum)
-    ) {
-      const readLen = Math.min(
-        Math.max(STREAM_WINDOW_BYTES, maximum),
-        remaining,
-      );
-      strWinBuf = yield* readSlice(absPos, readLen);
-      strWinStart = absPos;
-      observed = observe();
-    }
-    if (observed === null || observed.state === "outside")
+    if (observed.state === "outside")
       malformed("ELF dynamic symbol name offset is outside the string table");
     scanned += observed.examinedBytes;
     if (scanned > MAX_BINARY_HARDENING_SYMBOL_SCAN_BYTES)

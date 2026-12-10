@@ -1,7 +1,6 @@
 import { z } from "zod";
 
-const names = (description: string) =>
-  z.array(z.string().min(1)).min(1).optional().describe(description);
+import { nameFilter } from "../analysisView/analysisViewPageFields.js";
 
 /** One page of the decoded string rows, across the decoded tables. */
 export const apktoolStringsViewRequestSchema = z.strictObject({
@@ -16,8 +15,8 @@ export const apktoolStringsViewRequestSchema = z.strictObject({
     .describe(
       "Decoded tables to read: null for the default table, or a locale exactly as string_tables[].locale reports it. Omit for every decoded table.",
     ),
-  names: names("Exact string resource names"),
-  name_prefixes: names("String resource name prefixes, matched exactly"),
+  names: nameFilter("Exact string resource names"),
+  name_prefixes: nameFilter("String resource name prefixes, matched exactly"),
 });
 
 /** Exact decoded AndroidManifest.xml text; positions count UTF-16 code units. */

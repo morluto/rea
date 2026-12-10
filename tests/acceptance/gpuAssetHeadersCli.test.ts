@@ -1,22 +1,20 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
 
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   ddsBc7Fixture,
   ddsDx10Fixture,
   glbFixture,
+  glbWithJson,
   ktx2Fixture,
   ktxFixture,
+  ktxPalettedFixture,
 } from "../../src/artifacts/gpuAsset/gpuAsset.fixture.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
 
 const cases = [
   {
@@ -43,6 +41,12 @@ const cases = [
     bytes: ktx2Fixture(),
     region: "levels/0.bin",
   },
+  {
+    format: "ktx",
+    name: "paletted.ktx",
+    bytes: ktxPalettedFixture(),
+    region: "levels/0.bin",
+  },
 ] as const;
 
 cliTest.for(cases)(
@@ -54,13 +58,7 @@ cliTest.for(cases)(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe(format);
     expect(graph.coverage.status).toBe("complete");
     expect(
@@ -71,13 +69,7 @@ cliTest.for(cases)(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    onTestFinished(() =>
-      rm(result.output_root, { recursive: true, force: true }),
-    );
+    const result = readTemporaryArtifactExtraction(extracted);
     const row = graph.occurrences.find((item) => item.logical_path === region);
     const range = row?.source_location;
     expect(range).toBeDefined();
@@ -99,13 +91,7 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     expect(graph.coverage.status).toBe("unknown");
     expect(
       graph.occurrences.find((row) => row.logical_path === ".")
@@ -135,6 +121,27 @@ cliTest.for([
     extent: "truncated",
   },
   {
+    label: "an R1_UNORM payload missing its final byte",
+    dxgiFormat: 66,
+    payloadBytes: 8_191,
+    expected: 8_192,
+    extent: "truncated",
+  },
+  {
+    label: "a complete G8R8_G8B8_UNORM payload",
+    dxgiFormat: 69,
+    payloadBytes: 131_072,
+    expected: 131_072,
+    extent: "consistent",
+  },
+  {
+    label: "an R8G8_B8G8_UNORM payload with a trailing byte",
+    dxgiFormat: 68,
+    payloadBytes: 131_073,
+    expected: 131_072,
+    extent: "trailing-bytes",
+  },
+  {
     label: "an NV12 header with no payload",
     dxgiFormat: 103,
     payloadBytes: 0,
@@ -150,13 +157,7 @@ cliTest.for([
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     expect(graph.coverage.status).toBe(
       extent === "consistent" ? "complete" : "unknown",
     );
@@ -193,24 +194,11 @@ cliTest(
   async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-glb-array-root-cli-");
     const source = join(directory, "array-root.glb");
-    const json = Buffer.from("[]  ", "utf8");
-    const header = Buffer.alloc(20);
-    header.write("glTF", 0, "latin1");
-    header.writeUInt32LE(2, 4);
-    header.writeUInt32LE(20 + json.length, 8);
-    header.writeUInt32LE(json.length, 12);
-    header.write("JSON", 16, "latin1");
-    await writeFile(source, Buffer.concat([header, json]));
+    await writeFile(source, glbWithJson("[]", Buffer.alloc(0)));
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     expect(graph.coverage.status).toBe("unknown");
     expect(graph.limitations).toContain(
       "The GLB JSON chunk is not a readable JSON object; collection counts were not read.",

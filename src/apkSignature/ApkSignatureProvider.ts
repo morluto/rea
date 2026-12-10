@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { nodeSha2Hash } from "../kernel/nodeSha2Hash.js";
 import { apkSignatureAdmission } from "./ApkSignatureAdmission.js";
 
 import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
@@ -43,7 +43,6 @@ import {
 import {
   computeApkContentDigestStreaming,
   type ContentDigestAlgorithm,
-  type HashFactory,
 } from "../domain/apkSignature/apkContentDigest.js";
 import {
   centralDirectoryV1SignatureEntries,
@@ -94,16 +93,6 @@ interface DigestMatcher {
   readonly layoutPreventedRecompute: () => boolean;
 }
 
-const nodeHash: HashFactory = (algorithm) => {
-  const hash = createHash(algorithm);
-  return {
-    update: (data) => {
-      hash.update(data);
-    },
-    digest: () => new Uint8Array(hash.digest()),
-  };
-};
-
 /** Recompute each referenced SHA-256/512 content digest at most once, streaming in 1 MiB chunks. */
 const buildDigestMatcher = async (
   handle: StableArtifactHandle,
@@ -134,7 +123,7 @@ const buildDigestMatcher = async (
             eocd: eocdBytes,
           },
           { tail, blockStart, algorithm },
-          nodeHash,
+          nodeSha2Hash,
         ),
       );
   }

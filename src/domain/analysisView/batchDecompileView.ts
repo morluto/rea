@@ -1,8 +1,5 @@
-import type { JsonValue } from "../jsonValue.js";
-import {
-  PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
@@ -24,8 +21,6 @@ import { ok } from "../result.js";
 import {
   boundedViewLimitations,
   boundedViewMessages,
-  completeWithinViewCoverage,
-  pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
@@ -41,7 +36,7 @@ import {
   analysisTextPage,
   analysisTextPageItemSchema,
 } from "./analysisViewText.js";
-import { selectViewRows, filterSet } from "./selectViewRows.js";
+import { filterSet } from "./selectViewRows.js";
 
 const OPERATION = "batch_decompile" as const;
 
@@ -253,59 +248,34 @@ const summarizeBatch = (items: readonly BatchDecompileItem[]) => {
   };
 };
 
-const batchUnknowns = (items: readonly BatchDecompileItem[]): string[] => {
-  const unknownIdentity = items.filter(
-    ({ procedure }) => procedure.status === "unknown",
-  ).length;
-  return [
-    ...(unknownIdentity === 0
-      ? []
-      : [
-          `${String(unknownIdentity)} items have unknown procedure identity; their address is the caller's selector, not an observed entry.`,
-        ]),
-    "Evidence limitations aggregate every item's provider observations; each item row also carries its own observation's limitations. A batch covers only its selected procedures, and exhausting a page establishes nothing outside it.",
-  ];
-};
-
 const itemRow = (
   item: BatchDecompileItem,
   index: number,
   includePseudocode: boolean,
 ): z.output<typeof batchDecompileRowSchema> => {
-  const identity = {
-    index,
-    address: item.address,
-    procedure: item.procedure,
-  };
-  if (item.status === "ok")
-    return {
-      ...identity,
-      status: "ok",
-      pseudocode_code_units: item.pseudocode.length,
-      ...(includePseudocode ? { pseudocode: item.pseudocode } : {}),
-      ...(item.limitations === undefined
-        ? {}
-        : { limitations: item.limitations }),
-    };
-  if (item.status === "unavailable")
-    return {
-      ...identity,
-      status: "unavailable",
-      reason: item.reason,
-      ...(item.pseudocode_absence === undefined
-        ? {}
-        : { pseudocode_absence: item.pseudocode_absence }),
-      ...(item.limitations === undefined
-        ? {}
-        : { limitations: item.limitations }),
-    };
+  const { address, procedure, limitations } = item;
+  const result =
+    item.status === "ok"
+      ? {
+          status: "ok" as const,
+          pseudocode_code_units: item.pseudocode.length,
+          ...(includePseudocode ? { pseudocode: item.pseudocode } : {}),
+        }
+      : item.status === "unavailable"
+        ? {
+            status: "unavailable" as const,
+            reason: item.reason,
+            ...(item.pseudocode_absence === undefined
+              ? {}
+              : { pseudocode_absence: item.pseudocode_absence }),
+          }
+        : { status: "error" as const, error: item.error };
   return {
-    ...identity,
-    status: "error",
-    error: item.error,
-    ...(item.limitations === undefined
-      ? {}
-      : { limitations: item.limitations }),
+    index,
+    address,
+    procedure,
+    ...result,
+    ...(limitations === undefined ? {} : { limitations }),
   };
 };
 
@@ -329,30 +299,33 @@ export const projectBatchDecompileView = (
   const parsed = checkedBatch(parent);
   if (!parsed.ok) return parsed;
   const batch = parsed.value;
-  const shared = {
+  const sharedFor = (unknownIdentity: number) => ({
     ...viewParentIdentity(parent, OPERATION),
     artifact: parent.artifact ?? null,
     limitations: boundedViewLimitations(parent),
-    unknowns: boundedViewMessages(
-      [],
-      parent.evidenceId,
-      "unknowns",
-      batchUnknowns(batch.items),
-    ),
-  };
+    unknowns: boundedViewMessages([], parent.evidenceId, "unknowns", [
+      ...(unknownIdentity === 0
+        ? []
+        : [
+            `${String(unknownIdentity)} items have unknown procedure identity; their address is the caller's selector, not an observed entry.`,
+          ]),
+      "Evidence limitations aggregate every item's provider observations; each item row also carries its own observation's limitations. A batch covers only its selected procedures, and exhausting a page establishes nothing outside it.",
+    ]),
+  });
   const context = batchContext(parent, batch);
-  if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...context,
-        ...summarizeBatch(batch.items),
-        limitation_count: new Set(parent.limitations).size,
-      },
-      coverage: completeWithinViewCoverage(1),
+  if (view.kind === "summary") {
+    const summary = summarizeBatch(batch.items);
+    const shared = sharedFor(summary.procedures.unknown_identity);
+    return completeSummaryView(shared, view, {
+      ...context,
+      ...summary,
+      limitation_count: new Set(parent.limitations).size,
     });
+  }
+  let unknownIdentity = 0;
+  for (const { procedure } of batch.items)
+    if (procedure.status === "unknown") unknownIdentity++;
+  const shared = sharedFor(unknownIdentity);
   if (view.collection === "items") {
     const indices = filterSet(view.where.indices);
     const addresses = filterSet(view.where.addresses);
@@ -372,39 +345,15 @@ export const projectBatchDecompileView = (
       ...shared,
       ...context,
     };
-    const page = selectByteBoundedViewRows(
-      batch.items,
-      view,
-      {
-        matches: (item, index) =>
-          (indices === undefined || indices.has(index)) && matches(item),
-        project: projectItem,
-      },
-      {
-        parentEvidenceId: parent.evidenceId,
-        envelope: {
-          ...envelope,
-          items: [],
-          coverage: PLACEHOLDER_COVERAGE,
-        } as unknown as JsonValue,
-        facet: "batch decompile item",
-      },
-    );
-    // A body may exceed the view allowance yet fit the transport alone.
-    // Keep the transport's existing single-body recovery if it cannot fit.
-    const { rows, total } = page.ok
-      ? page.value
-      : selectViewRows(
-          batch.items,
-          { ...view, limit: 1 },
-          matches,
-          projectItem,
-          indices,
-        );
     return ok({
       ...envelope,
-      items: rows,
-      coverage: pageViewCoverage(view.offset, rows.length, total),
+      ...selectViewPageWithSingleRowFallback(
+        batch.items,
+        view,
+        { matches, project: projectItem, candidateIndices: indices },
+        envelope,
+        "batch decompile item",
+      ),
     });
   }
   const item = batch.items[view.index];

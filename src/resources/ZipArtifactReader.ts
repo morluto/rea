@@ -17,6 +17,7 @@ import {
   type ArtifactReaderTraversal,
   type ArtifactTraversalOptions,
 } from "./ArtifactReader.js";
+import { zipMemberSize } from "./boundedZipMember.js";
 import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import { DEFAULT_ZIP_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
@@ -65,15 +66,13 @@ import type { ZipPackageFormat } from "../domain/zipPackageFormat.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { decodeZipCp437 } from "../domain/zip/zipEntryText.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import {
   ZstandardFramingError,
   zstandardFrameChunks,
 } from "../domain/compression/zstandardFrameChunks.js";
-
-const ZIP_UTF8_DECODER = strictUtf8Decoder("preserve");
 
 /** Fixed method-93 decoder window: 2^27 bytes, matching the ELF/GPU decoders. */
 const ZIP_ZSTANDARD_WINDOW_LOG_MAX = 27;
@@ -597,11 +596,17 @@ const decodeStrictZipUtf8 = (bytes: Uint8Array, message: string): string => {
   try {
     // Keep the adapter's path semantics aligned with zip.js's default decoder:
     // a leading U+FEFF is part of a member name, not a transport signature.
-    return ZIP_UTF8_DECODER.decode(bytes);
+    return decodeStrictUtf8(bytes, "preserve");
   } catch (cause: unknown) {
     throw malformedArtifact("zip", message, { cause, field: "name" });
   }
 };
+
+// Keep tiny deflate jobs in zip.js's bundled decoder to avoid a worker
+// transfer and native stream setup per member. This threshold only selects
+// the decoder. Both paths use zip.js's CRC, size, and overlap checks.
+const INLINE_ZIP_DEFLATE_BYTES = 64 * 1024;
+const ZIP_DEFLATE_METHOD = 8;
 
 const extractStream = (
   entry: FileEntry,
@@ -643,12 +648,21 @@ const extractStream = (
       output.destroy(toError(typedZipFailure(reason, entry.compressionMethod)));
     },
   });
+  const inlineDeflate =
+    entry.compressionMethod === ZIP_DEFLATE_METHOD &&
+    (zipMemberSize(entry.compressedSize) ?? Infinity) <=
+      INLINE_ZIP_DEFLATE_BYTES &&
+    (zipMemberSize(entry.uncompressedSize) ?? Infinity) <=
+      INLINE_ZIP_DEFLATE_BYTES;
   const completion = verifySource()
     .then(() =>
       entry.getData(writable, {
         signal: controller.signal,
         checkSignature: true,
         checkOverlappingEntry: true,
+        ...(inlineDeflate
+          ? { useWebWorkers: false, useCompressionStream: false }
+          : {}),
         onprogress: () => assertArtifactReadActive(signal),
       }),
     )
