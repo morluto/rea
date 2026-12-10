@@ -182,124 +182,166 @@ const POSTGREST_CHAIN_MODIFIERS: ReadonlySet<string> = new Set([
   "geojson",
 ]);
 
-const STORAGE_METHOD_SPECS: Readonly<
-  Record<
-    string,
+interface StorageMethodSpec {
+  readonly method: JavaScriptSdkHttpMethod;
+  readonly pathFor: (bucket: string, objectPath?: string) => string;
+  readonly optionsArgIndex: number;
+  readonly pathArgIndex?: number;
+}
+
+const STORAGE_METHOD_SPECS: ReadonlyMap<string, StorageMethodSpec> = new Map<
+  string,
+  StorageMethodSpec
+>([
+  [
+    "upload",
     {
-      readonly method: JavaScriptSdkHttpMethod;
-      readonly pathFor: (bucket: string, objectPath?: string) => string;
-      readonly optionsArgIndex: number;
-      readonly pathArgIndex?: number;
-    }
-  >
-> = {
-  upload: {
-    method: "POST",
-    pathFor: (bucket, objectPath) =>
-      objectPath === undefined
-        ? `/storage/v1/object/${bucket}`
-        : `/storage/v1/object/${bucket}/${objectPath}`,
-    optionsArgIndex: 2,
-    pathArgIndex: 0,
-  },
-  update: {
-    method: "PUT",
-    pathFor: (bucket, objectPath) =>
-      objectPath === undefined
-        ? `/storage/v1/object/${bucket}`
-        : `/storage/v1/object/${bucket}/${objectPath}`,
-    optionsArgIndex: 2,
-    pathArgIndex: 0,
-  },
-  download: {
-    method: "GET",
-    pathFor: (bucket, objectPath) =>
-      objectPath === undefined
-        ? `/storage/v1/object/${bucket}`
-        : `/storage/v1/object/${bucket}/${objectPath}`,
-    optionsArgIndex: 1,
-    pathArgIndex: 0,
-  },
-  getPublicUrl: {
-    method: "GET",
-    pathFor: (bucket, objectPath) =>
-      objectPath === undefined
-        ? `/storage/v1/object/public/${bucket}`
-        : `/storage/v1/object/public/${bucket}/${objectPath}`,
-    optionsArgIndex: 1,
-    pathArgIndex: 0,
-  },
-  list: {
-    method: "POST",
-    pathFor: (bucket) => `/storage/v1/object/list/${bucket}`,
-    optionsArgIndex: 1,
-  },
-  remove: {
-    method: "DELETE",
-    pathFor: (bucket) => `/storage/v1/object/${bucket}`,
-    optionsArgIndex: 1,
-  },
-  createSignedUrl: {
-    method: "POST",
-    pathFor: (bucket, objectPath) =>
-      objectPath === undefined
-        ? `/storage/v1/object/sign/${bucket}`
-        : `/storage/v1/object/sign/${bucket}/${objectPath}`,
-    optionsArgIndex: 2,
-    pathArgIndex: 0,
-  },
-  createSignedUrls: {
-    method: "POST",
-    pathFor: (bucket) => `/storage/v1/object/sign/${bucket}`,
-    optionsArgIndex: 2,
-  },
-  createSignedUploadUrl: {
-    method: "POST",
-    pathFor: (bucket, objectPath) =>
-      objectPath === undefined
-        ? `/storage/v1/object/upload/sign/${bucket}`
-        : `/storage/v1/object/upload/sign/${bucket}/${objectPath}`,
-    optionsArgIndex: 1,
-    pathArgIndex: 0,
-  },
-  uploadToSignedUrl: {
-    method: "PUT",
-    pathFor: (bucket, objectPath) =>
-      objectPath === undefined
-        ? `/storage/v1/object/upload/sign/${bucket}`
-        : `/storage/v1/object/upload/sign/${bucket}/${objectPath}`,
-    optionsArgIndex: 3,
-    pathArgIndex: 0,
-  },
-  move: {
-    method: "POST",
-    pathFor: () => "/storage/v1/object/move",
-    optionsArgIndex: 2,
-  },
-  copy: {
-    method: "POST",
-    pathFor: () => "/storage/v1/object/copy",
-    optionsArgIndex: 2,
-  },
-  info: {
-    method: "GET",
-    pathFor: (bucket, objectPath) =>
-      objectPath === undefined
-        ? `/storage/v1/object/info/authenticated/${bucket}`
-        : `/storage/v1/object/info/authenticated/${bucket}/${objectPath}`,
-    optionsArgIndex: 1,
-    pathArgIndex: 0,
-  },
-  exists: {
-    method: "HEAD",
-    pathFor: (bucket, objectPath) =>
-      objectPath === undefined
-        ? `/storage/v1/object/${bucket}`
-        : `/storage/v1/object/${bucket}/${objectPath}`,
-    optionsArgIndex: 1,
-    pathArgIndex: 0,
-  },
-};
+      method: "POST",
+      pathFor: (bucket, objectPath) =>
+        objectPath === undefined
+          ? `/storage/v1/object/${bucket}`
+          : `/storage/v1/object/${bucket}/${objectPath}`,
+      optionsArgIndex: 2,
+      pathArgIndex: 0,
+    },
+  ],
+  [
+    "update",
+    {
+      method: "PUT",
+      pathFor: (bucket, objectPath) =>
+        objectPath === undefined
+          ? `/storage/v1/object/${bucket}`
+          : `/storage/v1/object/${bucket}/${objectPath}`,
+      optionsArgIndex: 2,
+      pathArgIndex: 0,
+    },
+  ],
+  [
+    "download",
+    {
+      method: "GET",
+      pathFor: (bucket, objectPath) =>
+        objectPath === undefined
+          ? `/storage/v1/object/${bucket}`
+          : `/storage/v1/object/${bucket}/${objectPath}`,
+      optionsArgIndex: 1,
+      pathArgIndex: 0,
+    },
+  ],
+  [
+    "getPublicUrl",
+    {
+      method: "GET",
+      pathFor: (bucket, objectPath) =>
+        objectPath === undefined
+          ? `/storage/v1/object/public/${bucket}`
+          : `/storage/v1/object/public/${bucket}/${objectPath}`,
+      optionsArgIndex: 1,
+      pathArgIndex: 0,
+    },
+  ],
+  [
+    "list",
+    {
+      method: "POST",
+      pathFor: (bucket) => `/storage/v1/object/list/${bucket}`,
+      optionsArgIndex: 1,
+    },
+  ],
+  [
+    "remove",
+    {
+      method: "DELETE",
+      pathFor: (bucket) => `/storage/v1/object/${bucket}`,
+      optionsArgIndex: 1,
+    },
+  ],
+  [
+    "createSignedUrl",
+    {
+      method: "POST",
+      pathFor: (bucket, objectPath) =>
+        objectPath === undefined
+          ? `/storage/v1/object/sign/${bucket}`
+          : `/storage/v1/object/sign/${bucket}/${objectPath}`,
+      optionsArgIndex: 2,
+      pathArgIndex: 0,
+    },
+  ],
+  [
+    "createSignedUrls",
+    {
+      method: "POST",
+      pathFor: (bucket) => `/storage/v1/object/sign/${bucket}`,
+      optionsArgIndex: 2,
+    },
+  ],
+  [
+    "createSignedUploadUrl",
+    {
+      method: "POST",
+      pathFor: (bucket, objectPath) =>
+        objectPath === undefined
+          ? `/storage/v1/object/upload/sign/${bucket}`
+          : `/storage/v1/object/upload/sign/${bucket}/${objectPath}`,
+      optionsArgIndex: 1,
+      pathArgIndex: 0,
+    },
+  ],
+  [
+    "uploadToSignedUrl",
+    {
+      method: "PUT",
+      pathFor: (bucket, objectPath) =>
+        objectPath === undefined
+          ? `/storage/v1/object/upload/sign/${bucket}`
+          : `/storage/v1/object/upload/sign/${bucket}/${objectPath}`,
+      optionsArgIndex: 3,
+      pathArgIndex: 0,
+    },
+  ],
+  [
+    "move",
+    {
+      method: "POST",
+      pathFor: () => "/storage/v1/object/move",
+      optionsArgIndex: 2,
+    },
+  ],
+  [
+    "copy",
+    {
+      method: "POST",
+      pathFor: () => "/storage/v1/object/copy",
+      optionsArgIndex: 2,
+    },
+  ],
+  [
+    "info",
+    {
+      method: "GET",
+      pathFor: (bucket, objectPath) =>
+        objectPath === undefined
+          ? `/storage/v1/object/info/authenticated/${bucket}`
+          : `/storage/v1/object/info/authenticated/${bucket}/${objectPath}`,
+      optionsArgIndex: 1,
+      pathArgIndex: 0,
+    },
+  ],
+  [
+    "exists",
+    {
+      method: "HEAD",
+      pathFor: (bucket, objectPath) =>
+        objectPath === undefined
+          ? `/storage/v1/object/${bucket}`
+          : `/storage/v1/object/${bucket}/${objectPath}`,
+      optionsArgIndex: 1,
+      pathArgIndex: 0,
+    },
+  ],
+]);
 
 const VALID_IDENTIFIER_TARGET = /^[A-Za-z_][A-Za-z0-9_.-]*$/u;
 const VALID_FUNCTION_TARGET = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/u;
@@ -340,19 +382,62 @@ const isSupabasePackage = (specifier: string): boolean =>
     (pkg) => specifier === pkg || specifier.startsWith(`${pkg}/`),
   );
 
-const isRelativeModuleSpecifier = (specifier: string): boolean =>
-  specifier.startsWith(".") || specifier.startsWith("/");
+const KNOWN_FOREIGN_PACKAGES: ReadonlySet<string> = new Set([
+  "knex",
+  "pg",
+  "postgres",
+  "mysql",
+  "mysql2",
+  "sqlite3",
+  "better-sqlite3",
+  "redis",
+  "@redis/client",
+  "ioredis",
+  "typeorm",
+  "sequelize",
+  "mongoose",
+  "drizzle-orm",
+  "@prisma/client",
+  "prisma",
+  "kysely",
+  "@mikro-orm/core",
+  "objection",
+  "@sanity/client",
+  "contentful",
+  "firebase",
+  "firebase-admin",
+  "appwrite",
+  "pocketbase",
+  "axios",
+  "got",
+  "ky",
+]);
+
+const BUNDLED_RUNTIME_MARKERS = [
+  "@supabase/supabase-js",
+  "@supabase/ssr",
+  "PostgrestClient",
+  "FunctionsClient",
+  "StorageClient",
+  "GoTrueClient",
+  "SupabaseClient",
+  "X-Client-Info",
+] as const;
+
+const isKnownForeignPackage = (specifier: string): boolean => {
+  for (const pkg of KNOWN_FOREIGN_PACKAGES) {
+    if (specifier === pkg || specifier.startsWith(`${pkg}/`)) return true;
+  }
+  return false;
+};
 
 const isExternalForeignBinding = (
   binding: JavaScriptSemanticBindingState | undefined,
 ): boolean =>
   binding !== undefined &&
   binding.runtimeImport &&
-  binding.directOrigins.length > 0 &&
-  !binding.directOrigins.some(
-    (origin) =>
-      isSupabasePackage(origin.specifier) ||
-      isRelativeModuleSpecifier(origin.specifier),
+  binding.directOrigins.some((origin) =>
+    isKnownForeignPackage(origin.specifier),
   );
 
 /** Extract a clean HTTP(S) origin without credentials, path, or query. */
@@ -383,26 +468,37 @@ const looksLikeSupabaseKey = (value: string | undefined): boolean =>
     value.startsWith("sb_publishable_") ||
     value.startsWith("sb_secret_"));
 
+/** Iteratively resolve stable identifier aliases within the configured expression depth budget. */
+const resolveStableExpression = (
+  node: t.Node | null | undefined,
+  index: JavaScriptBindingIndex,
+): t.Node | undefined => {
+  if (node === null || node === undefined) return undefined;
+  const maxSteps = Math.max(1, index.bindings.precision.expression_depth);
+  const seen = new Set<string>();
+  let current: t.Node = unwrapJavaScriptExpression(node).node;
+  for (let step = 0; step < maxSteps; step += 1) {
+    if (!t.isIdentifier(current)) return current;
+    const binding = resolveSemanticBindingState(
+      index.bindings,
+      current,
+      current.name,
+    );
+    if (binding === undefined || seen.has(binding.bindingId)) return current;
+    seen.add(binding.bindingId);
+    const init = semanticStableInitializer(binding, index.bindings);
+    if (init === undefined || init.projection.length !== 0) return current;
+    current = unwrapJavaScriptExpression(init.node).node;
+  }
+  return t.isIdentifier(current) ? undefined : current;
+};
+
 const resolveLiteralString = (
   node: t.Node | null | undefined,
   index: JavaScriptBindingIndex,
-  seen = new Set<string>(),
 ): string | undefined => {
-  if (node === null || node === undefined) return undefined;
-  const unwrapped = unwrapJavaScriptExpression(node).node;
-  const literal = stringValue(unwrapped);
-  if (literal !== undefined) return literal;
-  if (!t.isIdentifier(unwrapped)) return undefined;
-  const binding = resolveSemanticBindingState(
-    index.bindings,
-    unwrapped,
-    unwrapped.name,
-  );
-  if (binding === undefined || seen.has(binding.bindingId)) return undefined;
-  seen.add(binding.bindingId);
-  const init = semanticStableInitializer(binding, index.bindings);
-  if (init === undefined || init.projection.length !== 0) return undefined;
-  return resolveLiteralString(init.node, index, seen);
+  const resolved = resolveStableExpression(node, index);
+  return resolved === undefined ? undefined : stringValue(resolved);
 };
 
 const objectLiteralKeys = (node: t.Node | null | undefined): string[] => {
@@ -436,22 +532,11 @@ const payloadKeys = (node: t.Node | null | undefined): string[] => {
 const resolveObjectExpression = (
   node: t.Node | null | undefined,
   index: JavaScriptBindingIndex,
-  seen = new Set<string>(),
 ): t.ObjectExpression | undefined => {
-  if (node === null || node === undefined) return undefined;
-  const unwrapped = unwrapJavaScriptExpression(node).node;
-  if (t.isObjectExpression(unwrapped)) return unwrapped;
-  if (!t.isIdentifier(unwrapped)) return undefined;
-  const binding = resolveSemanticBindingState(
-    index.bindings,
-    unwrapped,
-    unwrapped.name,
-  );
-  if (binding === undefined || seen.has(binding.bindingId)) return undefined;
-  seen.add(binding.bindingId);
-  const init = semanticStableInitializer(binding, index.bindings);
-  if (init === undefined || init.projection.length !== 0) return undefined;
-  return resolveObjectExpression(init.node, index, seen);
+  const resolved = resolveStableExpression(node, index);
+  return resolved !== undefined && t.isObjectExpression(resolved)
+    ? resolved
+    : undefined;
 };
 
 const isExplicitNullish = (node: t.Node): boolean =>
@@ -468,22 +553,11 @@ const hasDynamicObjectProperties = (obj: t.ObjectExpression): boolean =>
 const resolveLiteralBoolean = (
   node: t.Node | null | undefined,
   index: JavaScriptBindingIndex,
-  seen = new Set<string>(),
 ): boolean | undefined => {
-  if (node === null || node === undefined) return undefined;
-  const unwrapped = unwrapJavaScriptExpression(node).node;
-  if (t.isBooleanLiteral(unwrapped)) return unwrapped.value;
-  if (!t.isIdentifier(unwrapped)) return undefined;
-  const binding = resolveSemanticBindingState(
-    index.bindings,
-    unwrapped,
-    unwrapped.name,
-  );
-  if (binding === undefined || seen.has(binding.bindingId)) return undefined;
-  seen.add(binding.bindingId);
-  const init = semanticStableInitializer(binding, index.bindings);
-  if (init === undefined || init.projection.length !== 0) return undefined;
-  return resolveLiteralBoolean(init.node, index, seen);
+  const resolved = resolveStableExpression(node, index);
+  return resolved !== undefined && t.isBooleanLiteral(resolved)
+    ? resolved.value
+    : undefined;
 };
 
 const resolveBooleanOption = (
@@ -626,13 +700,15 @@ interface ChainStep {
   readonly method: string;
 }
 
-/** Collect a fluent method call chain from innermost call outward. */
+/** Collect a fluent method call chain from innermost call outward, stopping at a recognized client factory call. */
 const collectCallChain = (
   outermost: CallNode,
+  isFactoryCall: (node: CallNode) => boolean,
 ): { readonly root: t.Node; readonly steps: readonly ChainStep[] } => {
   const reversed: ChainStep[] = [];
   let current: t.Node = outermost;
   while (isCallNode(current)) {
+    if (isFactoryCall(current)) break;
     const callee: t.Node = unwrapJavaScriptExpression(current.callee).node;
     if (!isMemberNode(callee)) break;
     const method = semanticStaticPropertyKey(callee.property, callee.computed);
@@ -678,6 +754,7 @@ const classifyClientFactoryCall = (
   node: t.Node,
   index: JavaScriptBindingIndex,
   foreignBindings: ReadonlySet<string>,
+  hasBundledRuntimeMarker: boolean,
 ): ClientBindingFact | undefined => {
   const unwrapped = unwrapJavaScriptExpression(node).node;
   if (!isCallNode(unwrapped) && !t.isNewExpression(unwrapped)) return undefined;
@@ -716,7 +793,11 @@ const classifyClientFactoryCall = (
     return { explicitFactory: true, origin: literalOrigin ?? null };
   }
   if (shortName === "createClient") {
-    if (hostedOrigin || looksLikeSupabaseKey(secondArg))
+    if (
+      hostedOrigin ||
+      looksLikeSupabaseKey(secondArg) ||
+      (hasBundledRuntimeMarker && unwrapped.arguments.length >= 2)
+    )
       return { explicitFactory: true, origin: literalOrigin ?? null };
     return undefined;
   }
@@ -745,13 +826,21 @@ export const createSupabaseSdkScan = (
   source: string,
   index: JavaScriptBindingIndex,
 ): JavaScriptClientSdkScan => {
-  const hasSourceMarker = SUPABASE_SOURCE_MARKERS.some((marker) =>
+  const hasBundledRuntimeMarker = BUNDLED_RUNTIME_MARKERS.some((marker) =>
     source.includes(marker),
   );
+  const hasSourceMarker =
+    hasBundledRuntimeMarker ||
+    SUPABASE_SOURCE_MARKERS.some((marker) => source.includes(marker));
   const discoveredOrigins = new Set<string>();
   const foreignBindings = new Set<string>();
   const clientBindings = new Map<string, ClientBindingFact>();
   const exportedClients = new Map<string, string | null>();
+  const reexportedClients = new Map<
+    string,
+    { readonly source_specifier: string; readonly source_name: string }
+  >();
+  const wildcardReexports = new Set<string>();
   const rawCalls: CallNode[] = [];
 
   for (const binding of index.bindings.bindingsById.values()) {
@@ -820,6 +909,7 @@ export const createSupabaseSdkScan = (
       init.node,
       index,
       foreignBindings,
+      hasBundledRuntimeMarker,
     );
     if (factory !== undefined)
       registerClientBinding(binding.bindingId, factory);
@@ -856,56 +946,134 @@ export const createSupabaseSdkScan = (
   const resolveBindingClient = (
     node: t.Node,
   ): ClientBindingFact | undefined => {
-    const unwrapped = unwrapJavaScriptExpression(node).node;
-    const direct = classifyClientFactoryCall(unwrapped, index, foreignBindings);
+    const resolved = resolveStableExpression(node, index);
+    if (resolved === undefined) return undefined;
+    const direct = classifyClientFactoryCall(
+      resolved,
+      index,
+      foreignBindings,
+      hasBundledRuntimeMarker,
+    );
     if (direct !== undefined) return direct;
-    if (!t.isIdentifier(unwrapped)) return undefined;
+    if (!t.isIdentifier(resolved)) return undefined;
     const binding = resolveSemanticBindingState(
       index.bindings,
-      unwrapped,
-      unwrapped.name,
+      resolved,
+      resolved.name,
     );
     return binding === undefined
       ? undefined
       : clientBindings.get(binding.bindingId);
   };
 
+  const resolveImportTarget = (
+    node: t.Node,
+  ):
+    | { readonly source_specifier: string; readonly source_name: string }
+    | undefined => {
+    const resolved = resolveStableExpression(node, index);
+    if (resolved === undefined || !t.isIdentifier(resolved)) return undefined;
+    const binding = resolveSemanticBindingState(
+      index.bindings,
+      resolved,
+      resolved.name,
+    );
+    if (binding === undefined || foreignBindings.has(binding.bindingId))
+      return undefined;
+    const origin = binding.directOrigins[0];
+    if (origin === undefined || !binding.runtimeImport) return undefined;
+    return {
+      source_specifier: origin.specifier,
+      source_name: origin.importedPath[0] ?? "*",
+    };
+  };
+
   const inspectExports = (node: t.Node): void => {
+    if (t.isExportAllDeclaration(node)) {
+      wildcardReexports.add(node.source.value);
+      return;
+    }
     if (t.isExportNamedDeclaration(node)) {
+      const sourceSpecifier = node.source?.value;
       if (t.isVariableDeclaration(node.declaration)) {
         for (const declarator of node.declaration.declarations) {
           if (!t.isIdentifier(declarator.id)) continue;
           const fact = resolveBindingClient(declarator.id);
           if (fact !== undefined) recordExport(declarator.id.name, fact.origin);
+          else {
+            const target = resolveImportTarget(declarator.id);
+            if (target !== undefined)
+              reexportedClients.set(declarator.id.name, target);
+          }
         }
       }
       for (const spec of node.specifiers) {
+        if (t.isExportNamespaceSpecifier(spec)) {
+          if (sourceSpecifier !== undefined) {
+            const exportedName = t.isIdentifier(spec.exported)
+              ? spec.exported.name
+              : spec.exported.value;
+            reexportedClients.set(exportedName, {
+              source_specifier: sourceSpecifier,
+              source_name: "*",
+            });
+          }
+          continue;
+        }
         if (!t.isExportSpecifier(spec)) continue;
-        const fact = resolveBindingClient(spec.local);
-        if (fact === undefined) continue;
         const exported = t.isIdentifier(spec.exported)
           ? spec.exported.name
           : spec.exported.value;
-        recordExport(exported, fact.origin);
+        if (sourceSpecifier !== undefined) {
+          const localName = t.isIdentifier(spec.local)
+            ? spec.local.name
+            : spec.local.value;
+          reexportedClients.set(exported, {
+            source_specifier: sourceSpecifier,
+            source_name: localName,
+          });
+          continue;
+        }
+        const fact = resolveBindingClient(spec.local);
+        if (fact !== undefined) {
+          recordExport(exported, fact.origin);
+          continue;
+        }
+        const target = resolveImportTarget(spec.local);
+        if (target !== undefined) reexportedClients.set(exported, target);
       }
       return;
     }
     if (t.isExportDefaultDeclaration(node)) {
       const fact = resolveBindingClient(node.declaration);
-      if (fact !== undefined) recordExport("default", fact.origin);
+      if (fact !== undefined) {
+        recordExport("default", fact.origin);
+        return;
+      }
+      const target = resolveImportTarget(node.declaration);
+      if (target !== undefined) reexportedClients.set("default", target);
       return;
     }
     if (t.isAssignmentExpression(node) && node.operator === "=") {
       const left = unwrapJavaScriptExpression(node.left).node;
       if (!isMemberNode(left)) return;
       const leftName = calleeName(left);
+      const exportName =
+        leftName === "module.exports"
+          ? "default"
+          : leftName.startsWith("exports.")
+            ? leftName.slice("exports.".length)
+            : leftName.startsWith("module.exports.")
+              ? leftName.slice("module.exports.".length)
+              : undefined;
+      if (exportName === undefined) return;
       const fact = resolveBindingClient(node.right);
-      if (fact === undefined) return;
-      if (leftName === "module.exports") recordExport("default", fact.origin);
-      else if (leftName.startsWith("exports."))
-        recordExport(leftName.slice("exports.".length), fact.origin);
-      else if (leftName.startsWith("module.exports."))
-        recordExport(leftName.slice("module.exports.".length), fact.origin);
+      if (fact !== undefined) {
+        recordExport(exportName, fact.origin);
+        return;
+      }
+      const target = resolveImportTarget(node.right);
+      if (target !== undefined) reexportedClients.set(exportName, target);
     }
   };
 
@@ -960,6 +1128,7 @@ export const createSupabaseSdkScan = (
       unwrapped,
       index,
       foreignBindings,
+      hasBundledRuntimeMarker,
     );
     if (directFactory !== undefined) {
       return {
@@ -1020,7 +1189,12 @@ export const createSupabaseSdkScan = (
       }
       if (isCallNode(node)) {
         // Also collect literal origins from standalone createClient(...) calls.
-        const factory = classifyClientFactoryCall(node, index, foreignBindings);
+        const factory = classifyClientFactoryCall(
+          node,
+          index,
+          foreignBindings,
+          hasBundledRuntimeMarker,
+        );
         if (factory !== undefined && factory.origin !== null)
           discoveredOrigins.add(factory.origin);
         if (!isInnerChainedCall(node, index.bindings.parentsByNode))
@@ -1090,12 +1264,14 @@ export const createSupabaseSdkScan = (
         path: string,
         resolution: ReceiverResolution,
       ): { readonly value: string; readonly origin: string | null } => {
-        // When a local factory exists, keep its resolved origin (including explicit null)
-        // instead of falling back to another client's literal project URL.
+        // Keep local factory origins (including explicit null) and imported
+        // bindings unknown until cross-chunk resolution resolves their export.
         const origin =
           resolution.client !== undefined
             ? resolution.client.origin
-            : uniqueOrigin;
+            : resolution.importSpecifier !== undefined
+              ? null
+              : uniqueOrigin;
         return {
           value: origin === null ? path : `${origin}${path}`,
           origin,
@@ -1121,7 +1297,16 @@ export const createSupabaseSdkScan = (
       };
 
       for (const outermost of rawCalls) {
-        const { root, steps } = collectCallChain(outermost);
+        const { root, steps } = collectCallChain(
+          outermost,
+          (node) =>
+            classifyClientFactoryCall(
+              node,
+              index,
+              foreignBindings,
+              hasBundledRuntimeMarker,
+            ) !== undefined,
+        );
         if (steps.length === 0) continue;
         if (isExcludedGlobalReceiver(root, index)) continue;
 
@@ -1201,7 +1386,7 @@ export const createSupabaseSdkScan = (
                   const spec =
                     opStep === undefined
                       ? undefined
-                      : STORAGE_METHOD_SPECS[opStep.method];
+                      : STORAGE_METHOD_SPECS.get(opStep.method);
                   if (
                     spec !== undefined ||
                     hasLocalReceiverEvidence(resolution)
@@ -1438,10 +1623,21 @@ export const createSupabaseSdkScan = (
         }
       }
 
+      const reexportedList = [...reexportedClients.entries()]
+        .sort(([left], [right]) => compareUnicodeCodePoints(left, right))
+        .map(([export_name, target]) => ({
+          export_name,
+          source_specifier: target.source_specifier,
+          source_name: target.source_name,
+        }));
+      const wildcardList = uniqueSorted([...wildcardReexports]);
       const clientSummaries: JavaScriptSdkClientSummary[] =
+        hasSourceMarker ||
         clientBindings.size > 0 ||
         discoveredOrigins.size > 0 ||
         exportedClients.size > 0 ||
+        reexportedList.length > 0 ||
+        wildcardList.length > 0 ||
         endpoints.length > 0
           ? [
               {
@@ -1452,6 +1648,12 @@ export const createSupabaseSdkScan = (
                     compareUnicodeCodePoints(left, right),
                   )
                   .map(([export_name, origin]) => ({ export_name, origin })),
+                ...(reexportedList.length === 0
+                  ? {}
+                  : { reexported_clients: reexportedList }),
+                ...(wildcardList.length === 0
+                  ? {}
+                  : { wildcard_reexports: wildcardList }),
                 has_sdk_marker:
                   hasSourceMarker ||
                   clientBindings.size > 0 ||

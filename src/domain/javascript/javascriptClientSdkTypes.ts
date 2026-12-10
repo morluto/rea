@@ -39,6 +39,12 @@ export interface JavaScriptSdkClientSummary {
     readonly export_name: string;
     readonly origin: string | null;
   }[];
+  readonly reexported_clients?: readonly {
+    readonly export_name: string;
+    readonly source_specifier: string;
+    readonly source_name: string;
+  }[];
+  readonly wildcard_reexports?: readonly string[];
   readonly has_sdk_marker: boolean;
 }
 

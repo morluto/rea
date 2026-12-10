@@ -65,6 +65,16 @@ const sdkClientSummarySchema = z.strictObject({
       origin: z.string().nullable(),
     }),
   ),
+  reexported_clients: z
+    .array(
+      z.strictObject({
+        export_name: z.string(),
+        source_specifier: z.string(),
+        source_name: z.string(),
+      }),
+    )
+    .exactOptional(),
+  wildcard_reexports: strings.exactOptional(),
   has_sdk_marker: z.boolean(),
 });
 const sdkDeferredCallSchema = z.strictObject({

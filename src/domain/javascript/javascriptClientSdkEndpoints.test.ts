@@ -452,7 +452,7 @@ describe("supabase-js client SDK static endpoint detection", () => {
     }
   });
 
-  it("rejects foreign query/client packages and uncorroborated table builders", () => {
+  it("rejects foreign query/client packages and uncorroborated table builders, while keeping local @/ path aliases and rejecting unimported bundle rpc", () => {
     const foreignSource = `
       import knex from "knex";
       import { createClient } from "redis";
@@ -469,13 +469,46 @@ describe("supabase-js client SDK static endpoint detection", () => {
       foreignAnalysis.endpoints.filter((e) => e.sdk_profile === "supabase-js"),
     ).toEqual([]);
 
-    // Uncorroborated builder.from("rows").select("*") stays unpromoted even in a bundle that has Supabase elsewhere.
+    // Local alias imports such as @/integrations/supabase/client are not treated as foreign packages.
+    const aliasSource = `
+      import { supabase } from "@/integrations/supabase/client";
+      supabase.from("items").select("*").eq("id", itemId);
+      supabase.rpc("approve_item", { id: itemId });
+      supabase.functions.invoke("notify", { body: { id: itemId } });
+      supabase.storage.from("avatars").toString();
+      supabase.storage.from("avatars").upload("a.png", file);
+    `;
+    const aliasFound = sdkEndpoints(aliasSource);
+    expect(aliasFound).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          value: "/rest/v1/items",
+          method: "GET",
+          target_name: "items",
+        }),
+        expect.objectContaining({
+          value: "/rest/v1/rpc/approve_item",
+          method: "POST",
+        }),
+        expect.objectContaining({
+          value: "/functions/v1/notify",
+          method: "POST",
+        }),
+        expect.objectContaining({
+          value: "/storage/v1/object/avatars/a.png",
+          method: "POST",
+        }),
+      ]),
+    );
+
+    // Uncorroborated builder.from("rows").select("*") and unimported local.rpc("ping") stay unpromoted even in a bundle with Supabase.
     const sbChunk = analyzeJavaScriptStaticSource(`
       import { createClient } from "@supabase/supabase-js";
       export const sb = createClient("https://proj.supabase.co", "eyJhbGciOiJIUzI1NiJ9.a.b");
     `);
     const sqlChunk = analyzeJavaScriptStaticSource(`
-      export function query(builder) {
+      export function query(builder, localTransport) {
+        localTransport.rpc("ping", { ok: true });
         return builder.from("rows").select("*");
       }
     `);
@@ -495,5 +528,138 @@ describe("supabase-js client SDK static endpoint detection", () => {
     ]);
     expect(resolved[1]?.endpoints).toEqual([]);
     expect(resolved[1]?.promotedCalls).toEqual([]);
+  });
+
+  it("supports namespace factory chains, re-exported clients, marker-only runtimes, bounded alias chains, and overrides leaked literal origins", () => {
+    // Namespace factory call chains: sdk.createClient(...).from(...).select(...) and .rpc(...)
+    const namespaceFound = sdkEndpoints(`
+      import * as sdk from "@supabase/supabase-js";
+      sdk.createClient("https://nsproj.supabase.co", "eyJhbGciOiJIUzI1NiJ9.a.b").from("notes").select("*");
+      sdk.createClient("https://nsproj.supabase.co", "eyJhbGciOiJIUzI1NiJ9.a.b").rpc("flush_notes", {});
+    `);
+    expect(namespaceFound).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          value: "https://nsproj.supabase.co/rest/v1/notes",
+          method: "GET",
+          mechanism: "sdk:supabase-js:from.select",
+        }),
+        expect.objectContaining({
+          value: "https://nsproj.supabase.co/rest/v1/rpc/flush_notes",
+          method: "POST",
+          mechanism: "sdk:supabase-js:rpc",
+        }),
+      ]),
+    );
+
+    // Deep alias chains stay bounded without overflowing the call stack.
+    const chainLines = ['const a0 = "https://deepproj.supabase.co";'];
+    for (let i = 1; i <= 250; i += 1)
+      chainLines.push(`const a${i} = a${i - 1};`);
+    chainLines.push(
+      'import { createClient } from "@supabase/supabase-js";',
+      'const c = createClient(a250, "eyJhbGciOiJIUzI1NiJ9.a.b");',
+      'c.from("deep_items").select("*");',
+    );
+    expect(() => sdkEndpoints(chainLines.join("\n"))).not.toThrow();
+
+    // Cross-chunk re-exports, marker-only runtime RPCs, and consumer literal origin override.
+    const clientChunk = analyzeJavaScriptStaticSource(`
+      import { createClient } from "@supabase/supabase-js";
+      export const db = createClient("https://reexport.supabase.co", "eyJhbGciOiJIUzI1NiJ9.a.b");
+    `);
+    const barrelChunk = analyzeJavaScriptStaticSource(`
+      export { db } from "./client.js";
+    `);
+    const consumerChunk = analyzeJavaScriptStaticSource(`
+      import { db } from "./index.js";
+      db.from("widgets").select("*");
+    `);
+    const runtimeMarkerChunk = analyzeJavaScriptStaticSource(`
+      const marker = "PostgrestClient";
+      export const customClient = makeWrapper(runtimeConfig);
+    `);
+    const markerRpcCaller = analyzeJavaScriptStaticSource(`
+      import { customClient } from "./runtime.js";
+      customClient.rpc("create_widget", { title: "hi" });
+    `);
+    const dynOriginClient = analyzeJavaScriptStaticSource(`
+      import { createClient } from "@supabase/supabase-js";
+      export const dynDb = createClient(runtimeUrl, runtimeKey);
+    `);
+    const consumerWithUnrelatedLiteral = analyzeJavaScriptStaticSource(`
+      import { dynDb } from "./dyn-client.js";
+      const docUrl = "https://wrongliteral.supabase.co";
+      dynDb.functions.invoke("dyn-edge", { body: { a: 1 } });
+    `);
+    const bundleResolved = resolveBundleClientSdkFindings([
+      {
+        id: "src/client.js",
+        endpoints: clientChunk.endpoints,
+        sdkClients: clientChunk.sdk_clients ?? [],
+        deferredCalls: clientChunk.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "src/index.js",
+        endpoints: barrelChunk.endpoints,
+        sdkClients: barrelChunk.sdk_clients ?? [],
+        deferredCalls: barrelChunk.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "src/consumer.js",
+        endpoints: consumerChunk.endpoints,
+        sdkClients: consumerChunk.sdk_clients ?? [],
+        deferredCalls: consumerChunk.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "src/runtime.js",
+        endpoints: runtimeMarkerChunk.endpoints,
+        sdkClients: runtimeMarkerChunk.sdk_clients ?? [],
+        deferredCalls: runtimeMarkerChunk.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "src/caller.js",
+        endpoints: markerRpcCaller.endpoints,
+        sdkClients: markerRpcCaller.sdk_clients ?? [],
+        deferredCalls: markerRpcCaller.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "src/dyn-client.js",
+        endpoints: dynOriginClient.endpoints,
+        sdkClients: dynOriginClient.sdk_clients ?? [],
+        deferredCalls: dynOriginClient.deferred_sdk_calls ?? [],
+      },
+      {
+        id: "src/dyn-consumer.js",
+        endpoints: consumerWithUnrelatedLiteral.endpoints,
+        sdkClients: consumerWithUnrelatedLiteral.sdk_clients ?? [],
+        deferredCalls: consumerWithUnrelatedLiteral.deferred_sdk_calls ?? [],
+      },
+    ]);
+    expect(bundleResolved[2]?.promotedCalls).toContainEqual(
+      expect.objectContaining({
+        resolvedValue: "https://reexport.supabase.co/rest/v1/widgets",
+        binding_evidence: expect.objectContaining({
+          resolved_source: "src/client.js",
+          origin_source: "literal-factory",
+        }),
+      }),
+    );
+    expect(bundleResolved[4]?.promotedCalls).toContainEqual(
+      expect.objectContaining({
+        resolvedValue: "/rest/v1/rpc/create_widget",
+        binding_evidence: expect.objectContaining({
+          resolved_source: "src/runtime.js",
+          origin_source: "unknown",
+        }),
+      }),
+    );
+    expect(bundleResolved[6]?.endpoints[0]).toMatchObject({
+      value: "/functions/v1/dyn-edge",
+      binding_evidence: expect.objectContaining({
+        resolved_source: "src/dyn-client.js",
+        origin_source: "unknown",
+      }),
+    });
   });
 });

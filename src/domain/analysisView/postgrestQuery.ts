@@ -166,11 +166,58 @@ const compareOrderValues = (
   return undefined;
 };
 
+const isScalar = (
+  value: JsonValue | undefined,
+): value is string | number | boolean =>
+  typeof value === "string" ||
+  typeof value === "number" ||
+  typeof value === "boolean";
+
+const jsonValuesEqual = (left: JsonValue, right: JsonValue): boolean => {
+  if (left === right) return true;
+  if (
+    left === null ||
+    right === null ||
+    typeof left !== "object" ||
+    typeof right !== "object"
+  )
+    return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((item, index) => jsonValuesEqual(item, right[index]!))
+    );
+  }
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  return (
+    leftKeys.length === rightKeys.length &&
+    leftKeys.every(
+      (key) =>
+        Object.hasOwn(right, key) && jsonValuesEqual(left[key]!, right[key]!),
+    )
+  );
+};
+
+/** PostgREST equality compares scalars by string form or whole JSON containers, never array membership. */
+const postgrestValueEquals = (field: JsonValue, rawTarget: string): boolean => {
+  if (isScalar(field)) return String(field) === rawTarget;
+  const trimmed = rawTarget.trim();
+  if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) return false;
+  try {
+    const parsed = JSON.parse(trimmed) as JsonValue;
+    return jsonValuesEqual(field, parsed);
+  } catch {
+    return false;
+  }
+};
+
 /** Evaluate one parsed PostgREST filter against a single entity field value, preserving SQL UNKNOWN for nulls before negation. */
 export const evaluatePostgrestFilter = (
   filter: PostgrestFilter,
   field: JsonValue | undefined,
-  holds: (field: JsonValue | undefined, value: string) => boolean,
 ): boolean => {
   if (filter.operator === "is") {
     const matched =
@@ -185,13 +232,15 @@ export const evaluatePostgrestFilter = (
   let outcome: boolean | undefined;
   switch (filter.operator) {
     case "eq":
-      outcome = holds(field, filter.value);
+      outcome = postgrestValueEquals(field, filter.value);
       break;
     case "neq":
-      outcome = !holds(field, filter.value);
+      outcome = !postgrestValueEquals(field, filter.value);
       break;
     case "in":
-      outcome = filter.values.some((value) => holds(field, value));
+      outcome = filter.values.some((value) =>
+        postgrestValueEquals(field, value),
+      );
       break;
     case "gt":
     case "gte":

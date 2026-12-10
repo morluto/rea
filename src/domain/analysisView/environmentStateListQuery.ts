@@ -244,7 +244,6 @@ const readCall = (
           evaluatePostgrestFilter(
             parsed,
             ownMember(entity.fields, parameter.field),
-            holds,
           ),
         );
       } else {
@@ -388,41 +387,37 @@ export const answerQuery = (
       };
 };
 
-/** Fields every listed item holds the value in, those named like the parameter first. */
+/** Fields every listed item holds the value in, keeping literal equality alongside PostgREST operator candidates. */
 const filterFields = (
   items: readonly JsonObject[],
   name: string,
   value: string,
 ): { readonly field: string; readonly syntax?: "postgrest" }[] => {
   if (items.length === 0) return [];
-  const postgrest = parsePostgrestFilter(value);
-  if (postgrest !== undefined) {
-    const matched = Object.keys(items[0]!)
-      .filter((field) =>
-        items.every((item) =>
-          evaluatePostgrestFilter(postgrest, ownMember(item, field), holds),
-        ),
-      )
-      .sort(
-        (left, right) =>
-          Number(normalized(right) === normalized(name)) -
-          Number(normalized(left) === normalized(name)),
-      )
-      .slice(0, 4);
-    if (matched.length > 0)
-      return matched.map((field) => ({ field, syntax: "postgrest" as const }));
-  }
-  return Object.keys(items[0]!)
+  const byNameSimilarity = (left: string, right: string) =>
+    Number(normalized(right) === normalized(name)) -
+    Number(normalized(left) === normalized(name));
+  const literal = Object.keys(items[0]!)
     .filter((field) =>
       items.every((item) => holds(ownMember(item, field), value)),
     )
-    .sort(
-      (left, right) =>
-        Number(normalized(right) === normalized(name)) -
-        Number(normalized(left) === normalized(name)),
-    )
+    .sort(byNameSimilarity)
     .slice(0, 4)
     .map((field) => ({ field }));
+  const postgrest = parsePostgrestFilter(value);
+  const operators =
+    postgrest === undefined
+      ? []
+      : Object.keys(items[0]!)
+          .filter((field) =>
+            items.every((item) =>
+              evaluatePostgrestFilter(postgrest, ownMember(item, field)),
+            ),
+          )
+          .sort(byNameSimilarity)
+          .slice(0, 4)
+          .map((field) => ({ field, syntax: "postgrest" as const }));
+  return [...literal, ...operators];
 };
 
 const isUrl = (value: string): boolean =>
@@ -531,7 +526,6 @@ const withoutIdleFilters = (
             evaluatePostgrestFilter(
               parsed,
               ownMember(entity.fields, role.field),
-              holds,
             ),
           )
           ? [name, { role: "inert", values: [value] }]

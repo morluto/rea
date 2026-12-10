@@ -10,7 +10,11 @@ import {
   parsePostgrestOrder,
   postgrestFilterTargets,
 } from "./postgrestQuery.js";
-import { evaluateQuery } from "./environmentStateListQuery.js";
+import {
+  evaluateQuery,
+  learnQuery,
+  lineChoices,
+} from "./environmentStateListQuery.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { WebNetworkCaptureRecord } from "../webNetworkCapture.js";
 
@@ -90,18 +94,21 @@ const extractState = (exchanges: readonly ExchangeSpec[]) => {
 };
 
 describe("postgrestQuery syntax parser and evaluator", () => {
-  const holds = (field: JsonValue | undefined, value: string): boolean =>
-    typeof field === "string" ||
-    typeof field === "number" ||
-    typeof field === "boolean"
-      ? String(field) === value
-      : false;
-
   it("parses and evaluates eq, neq, in.(...), is, comparisons, like/ilike, and not. negation", () => {
     const eq = parsePostgrestFilter("eq.list-1");
     expect(eq).toEqual({ operator: "eq", value: "list-1", negated: false });
-    expect(evaluatePostgrestFilter(eq!, "list-1", holds)).toBe(true);
-    expect(evaluatePostgrestFilter(eq!, "list-2", holds)).toBe(false);
+    expect(evaluatePostgrestFilter(eq!, "list-1")).toBe(true);
+    expect(evaluatePostgrestFilter(eq!, "list-2")).toBe(false);
+
+    // Whole-value JSON equality (eq.["sea"] matches ["sea"], eq.sea does not match array membership).
+    const eqJsonArray = parsePostgrestFilter('eq.["sea"]')!;
+    const eqScalarInArray = parsePostgrestFilter("eq.sea")!;
+    expect(evaluatePostgrestFilter(eqJsonArray, ["sea"])).toBe(true);
+    expect(evaluatePostgrestFilter(eqJsonArray, ["other"])).toBe(false);
+    expect(evaluatePostgrestFilter(eqScalarInArray, ["sea"])).toBe(false);
+    expect(evaluatePostgrestFilter(eqScalarInArray, { name: "sea" })).toBe(
+      false,
+    );
 
     const inFilter = parsePostgrestFilter('in.(a,"b,c","d""e")');
     expect(inFilter).toEqual({
@@ -109,23 +116,21 @@ describe("postgrestQuery syntax parser and evaluator", () => {
       values: ["a", "b,c", 'd"e'],
       negated: false,
     });
-    expect(evaluatePostgrestFilter(inFilter!, "b,c", holds)).toBe(true);
-    expect(evaluatePostgrestFilter(inFilter!, 'd"e', holds)).toBe(true);
-    expect(evaluatePostgrestFilter(inFilter!, "other", holds)).toBe(false);
+    expect(evaluatePostgrestFilter(inFilter!, "b,c")).toBe(true);
+    expect(evaluatePostgrestFilter(inFilter!, 'd"e')).toBe(true);
+    expect(evaluatePostgrestFilter(inFilter!, "other")).toBe(false);
 
     const notIsNull = parsePostgrestFilter("not.is.null");
-    expect(evaluatePostgrestFilter(notIsNull!, "present", holds)).toBe(true);
-    expect(evaluatePostgrestFilter(notIsNull!, null, holds)).toBe(false);
+    expect(evaluatePostgrestFilter(notIsNull!, "present")).toBe(true);
+    expect(evaluatePostgrestFilter(notIsNull!, null)).toBe(false);
 
     const gte = parsePostgrestFilter("gte.10");
-    expect(evaluatePostgrestFilter(gte!, 12, holds)).toBe(true);
-    expect(evaluatePostgrestFilter(gte!, 9, holds)).toBe(false);
+    expect(evaluatePostgrestFilter(gte!, 12)).toBe(true);
+    expect(evaluatePostgrestFilter(gte!, 9)).toBe(false);
 
     const ilike = parsePostgrestFilter("ilike.*bread*");
-    expect(evaluatePostgrestFilter(ilike!, "Sourdough Bread", holds)).toBe(
-      true,
-    );
-    expect(evaluatePostgrestFilter(ilike!, "Milk", holds)).toBe(false);
+    expect(evaluatePostgrestFilter(ilike!, "Sourdough Bread")).toBe(true);
+    expect(evaluatePostgrestFilter(ilike!, "Milk")).toBe(false);
 
     expect(parsePostgrestOrder("created_at.desc.nullslast")).toEqual({
       column: "created_at",
@@ -144,18 +149,51 @@ describe("postgrestQuery syntax parser and evaluator", () => {
     const notInClosed = parsePostgrestFilter("not.in.(closed,archived)")!;
     const notGtFive = parsePostgrestFilter("not.gt.5")!;
     const notIsTrue = parsePostgrestFilter("not.is.true")!;
-    expect(evaluatePostgrestFilter(neqClosed, null, holds)).toBe(false);
-    expect(evaluatePostgrestFilter(neqClosed, undefined, holds)).toBe(false);
-    expect(evaluatePostgrestFilter(neqClosed, "open", holds)).toBe(true);
-    expect(evaluatePostgrestFilter(notEqClosed, null, holds)).toBe(false);
-    expect(evaluatePostgrestFilter(notEqClosed, "open", holds)).toBe(true);
-    expect(evaluatePostgrestFilter(notInClosed, null, holds)).toBe(false);
-    expect(evaluatePostgrestFilter(notInClosed, "open", holds)).toBe(true);
-    expect(evaluatePostgrestFilter(notGtFive, null, holds)).toBe(false);
-    expect(evaluatePostgrestFilter(notGtFive, 3, holds)).toBe(true);
-    expect(evaluatePostgrestFilter(notIsTrue, null, holds)).toBe(true);
-    expect(evaluatePostgrestFilter(notIsTrue, false, holds)).toBe(true);
-    expect(evaluatePostgrestFilter(notIsTrue, true, holds)).toBe(false);
+    expect(evaluatePostgrestFilter(neqClosed, null)).toBe(false);
+    expect(evaluatePostgrestFilter(neqClosed, undefined)).toBe(false);
+    expect(evaluatePostgrestFilter(neqClosed, "open")).toBe(true);
+    expect(evaluatePostgrestFilter(notEqClosed, null)).toBe(false);
+    expect(evaluatePostgrestFilter(notEqClosed, "open")).toBe(true);
+    expect(evaluatePostgrestFilter(notInClosed, null)).toBe(false);
+    expect(evaluatePostgrestFilter(notInClosed, "open")).toBe(true);
+    expect(evaluatePostgrestFilter(notGtFive, null)).toBe(false);
+    expect(evaluatePostgrestFilter(notGtFive, 3)).toBe(true);
+    expect(evaluatePostgrestFilter(notIsTrue, null)).toBe(true);
+    expect(evaluatePostgrestFilter(notIsTrue, false)).toBe(true);
+    expect(evaluatePostgrestFilter(notIsTrue, true)).toBe(false);
+
+    // Ordinary API literal filter values shaped like PostgREST operators keep working alongside PostgREST operator inference.
+    const ordinaryEntities = [
+      {
+        type: "tickets",
+        collection: "/api/tickets",
+        id: "1",
+        fields: { id: "1", status: "neq.closed" },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+      {
+        type: "tickets",
+        collection: "/api/tickets",
+        id: "2",
+        fields: { id: "2", status: "open" },
+        view_fields: [],
+        record_ordinals: [0],
+      },
+    ];
+    const queryValues = new Map([["status", "neq.closed"]]);
+    const learnedOrdinary = learnQuery([
+      {
+        ordinal: 1,
+        values: queryValues,
+        listed: ["1"],
+        choices: lineChoices(queryValues, [{ id: "1", status: "neq.closed" }]),
+        entities: ordinaryEntities,
+      },
+    ]);
+    expect(learnedOrdinary?.parameters).toEqual({
+      status: { role: "filter", field: "status" },
+    });
 
     // Null placement modifiers override default asc/desc null placement in evaluateQuery.
     const scoredEntities = [

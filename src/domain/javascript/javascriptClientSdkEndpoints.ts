@@ -1,5 +1,7 @@
 import { posix } from "node:path";
 
+import { compositeKey } from "../unicodeCodePointOrder.js";
+
 import type { JavaScriptBindingIndex } from "./javascriptSemanticState.js";
 import type {
   JavaScriptClientSdkEndpoint,
@@ -130,15 +132,33 @@ export const resolveBundleClientSdkFindings = <
     }
   }
   const originsByProfile = new Map<string, Set<string>>();
-  const presenceByProfile = new Set<string>();
+  const markersByUnitProfile = new Map<string, Set<string>>();
   const exportedByUnit = new Map<
     string,
     Map<string, Map<string, string | null>>
   >();
+  const reexportedByUnit = new Map<
+    string,
+    Map<
+      string,
+      Map<
+        string,
+        { readonly source_specifier: string; readonly source_name: string }
+      >
+    >
+  >();
+  const wildcardsByUnit = new Map<string, Map<string, readonly string[]>>();
 
   for (const unit of units) {
     for (const summary of unit.sdkClients) {
-      if (summary.has_sdk_marker) presenceByProfile.add(summary.profile);
+      if (summary.has_sdk_marker) {
+        let marked = markersByUnitProfile.get(unit.id);
+        if (marked === undefined) {
+          marked = new Set();
+          markersByUnitProfile.set(unit.id, marked);
+        }
+        marked.add(summary.profile);
+      }
       let origins = originsByProfile.get(summary.profile);
       if (origins === undefined) {
         origins = new Set<string>();
@@ -159,6 +179,31 @@ export const resolveBundleClientSdkFindings = <
         for (const exported of summary.exported_clients)
           exportsMap.set(exported.export_name, exported.origin);
       }
+      if ((summary.reexported_clients?.length ?? 0) > 0) {
+        let byProfile = reexportedByUnit.get(unit.id);
+        if (byProfile === undefined) {
+          byProfile = new Map();
+          reexportedByUnit.set(unit.id, byProfile);
+        }
+        let reexportMap = byProfile.get(summary.profile);
+        if (reexportMap === undefined) {
+          reexportMap = new Map();
+          byProfile.set(summary.profile, reexportMap);
+        }
+        for (const reexported of summary.reexported_clients!)
+          reexportMap.set(reexported.export_name, {
+            source_specifier: reexported.source_specifier,
+            source_name: reexported.source_name,
+          });
+      }
+      if ((summary.wildcard_reexports?.length ?? 0) > 0) {
+        let byProfile = wildcardsByUnit.get(unit.id);
+        if (byProfile === undefined) {
+          byProfile = new Map();
+          wildcardsByUnit.set(unit.id, byProfile);
+        }
+        byProfile.set(summary.profile, summary.wildcard_reexports!);
+      }
     }
   }
 
@@ -169,36 +214,109 @@ export const resolveBundleClientSdkFindings = <
       : null;
   };
 
+  const MAX_REEXPORT_HOPS = 16;
+
   const resolveImportedExport = (
     fromId: string,
     profile: string,
     specifier: string | undefined,
     importedName: string | undefined,
   ):
-    | { readonly sourceId: string; readonly origin: string | null }
+    | {
+        readonly sourceId: string;
+        readonly origin: string | null;
+        readonly matchedClient: boolean;
+      }
     | undefined => {
     if (specifier === undefined || importedName === undefined) return undefined;
-    const targetId = resolveRelativeUnitId(
+    const initialTarget = resolveRelativeUnitId(
       fromId,
       urlById.get(fromId),
       specifier,
       knownIds,
       idsByUrl,
     );
-    if (targetId === undefined) return undefined;
-    const exportsMap = exportedByUnit.get(targetId)?.get(profile);
-    if (exportsMap === undefined) return undefined;
-    if (exportsMap.has(importedName)) {
-      return {
-        sourceId: targetId,
-        origin: exportsMap.get(importedName) ?? null,
-      };
+    if (initialTarget === undefined) return undefined;
+    const queue: {
+      readonly unitId: string;
+      readonly name: string;
+      readonly depth: number;
+    }[] = [{ unitId: initialTarget, name: importedName, depth: 0 }];
+    const visited = new Set<string>();
+    let markerUnitId: string | undefined;
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      const visitKey = compositeKey([current.unitId, current.name]);
+      if (visited.has(visitKey)) continue;
+      visited.add(visitKey);
+      if (
+        markerUnitId === undefined &&
+        markersByUnitProfile.get(current.unitId)?.has(profile) === true
+      )
+        markerUnitId = current.unitId;
+      const exportsMap = exportedByUnit.get(current.unitId)?.get(profile);
+      if (exportsMap !== undefined) {
+        if (exportsMap.has(current.name)) {
+          return {
+            sourceId: current.unitId,
+            origin: exportsMap.get(current.name) ?? null,
+            matchedClient: true,
+          };
+        }
+        if (current.name === "*" && exportsMap.size === 1) {
+          return {
+            sourceId: current.unitId,
+            origin: [...exportsMap.values()][0] ?? null,
+            matchedClient: true,
+          };
+        }
+      }
+      if (current.depth >= MAX_REEXPORT_HOPS) continue;
+      const reexportsMap = reexportedByUnit.get(current.unitId)?.get(profile);
+      const forwarded = reexportsMap?.get(current.name);
+      if (forwarded !== undefined) {
+        const nextUnit = resolveRelativeUnitId(
+          current.unitId,
+          urlById.get(current.unitId),
+          forwarded.source_specifier,
+          knownIds,
+          idsByUrl,
+        );
+        if (nextUnit !== undefined) {
+          queue.push({
+            unitId: nextUnit,
+            name: forwarded.source_name,
+            depth: current.depth + 1,
+          });
+        }
+      }
+      const wildcards = wildcardsByUnit.get(current.unitId)?.get(profile) ?? [];
+      for (const wildSpec of wildcards) {
+        const nextUnit = resolveRelativeUnitId(
+          current.unitId,
+          urlById.get(current.unitId),
+          wildSpec,
+          knownIds,
+          idsByUrl,
+        );
+        if (nextUnit !== undefined) {
+          queue.push({
+            unitId: nextUnit,
+            name: current.name,
+            depth: current.depth + 1,
+          });
+        }
+      }
     }
-    if (importedName === "*" && exportsMap.size === 1) {
-      const only = [...exportsMap.values()][0] ?? null;
-      return { sourceId: targetId, origin: only };
-    }
-    return undefined;
+    return markerUnitId === undefined
+      ? undefined
+      : { sourceId: markerUnitId, origin: null, matchedClient: false };
+  };
+
+  const stripHttpOrigin = (value: string): string => {
+    const match = /^https?:\/\/[^/?#]+(.*)$/iu.exec(value);
+    if (match === null) return value;
+    return match[1]!.startsWith("/") ? match[1]! : `/${match[1]!}`;
   };
 
   const applyOrigin = (value: string, origin: string | null): string =>
@@ -221,27 +339,36 @@ export const resolveBundleClientSdkFindings = <
         endpoint.binding_evidence.imported_name,
       );
       const bundleOrigin = uniqueOriginFor(profile);
-      // Do not overwrite an explicit or dynamic client factory binding (or a
-      // resolved cross-chunk factory with a dynamic URL) using another client's literal origin.
+      const literalFactory =
+        endpoint.binding_evidence.origin_source === "literal-factory";
+      if (literalFactory) return endpoint;
+
+      const resolvedClientImport =
+        resolvedImport !== undefined && resolvedImport.matchedClient
+          ? resolvedImport
+          : undefined;
+      const basePath = /^https?:\/\//iu.test(endpoint.value)
+        ? stripHttpOrigin(endpoint.value)
+        : endpoint.value;
       const origin =
         endpoint.binding_evidence.basis === "client-factory-binding"
           ? null
-          : resolvedImport !== undefined
-            ? resolvedImport.origin
+          : resolvedClientImport !== undefined
+            ? resolvedClientImport.origin
             : bundleOrigin;
-      const alreadyHasOrigin = /^https?:\/\//iu.test(endpoint.value);
-      const nextValue = alreadyHasOrigin
-        ? endpoint.value
-        : applyOrigin(endpoint.value, origin);
+      const nextValue =
+        endpoint.binding_evidence.basis === "client-factory-binding"
+          ? endpoint.value
+          : applyOrigin(basePath, origin);
       const nextOriginSource: JavaScriptSdkBindingEvidence["origin_source"] =
-        alreadyHasOrigin
+        endpoint.binding_evidence.basis === "client-factory-binding"
           ? endpoint.binding_evidence.origin_source
           : origin !== null
-            ? resolvedImport?.origin !== null &&
-              resolvedImport?.origin !== undefined
+            ? resolvedClientImport?.origin !== null &&
+              resolvedClientImport?.origin !== undefined
               ? "literal-factory"
               : "bundle-literal"
-            : endpoint.binding_evidence.origin_source;
+            : "unknown";
       const nextResolvedSource =
         resolvedImport?.sourceId ?? endpoint.binding_evidence.resolved_source;
       if (
@@ -272,28 +399,21 @@ export const resolveBundleClientSdkFindings = <
         deferred.import_specifier,
         deferred.imported_name,
       );
-      const bundlePresent = presenceByProfile.has(deferred.profile);
-      // Table `.from(...)` chains require positive receiver evidence across chunks;
-      // never promote arbitrary `.from("x").select(...)` calls on bundle presence alone.
+      if (resolvedImport === undefined) continue;
+      // Table `.from(...)` chains require a proven exported client binding across chunks;
+      // `.rpc(...)` also accepts an imported binding from a chunk carrying Supabase runtime markers.
       const isTableChain =
         deferred.mechanism.endsWith(":from") ||
         deferred.mechanism.includes(":from.");
-      if (isTableChain) {
-        if (resolvedImport === undefined) continue;
-      } else if (resolvedImport === undefined && !bundlePresent) {
-        continue;
-      }
-      const origin =
-        resolvedImport !== undefined
-          ? resolvedImport.origin
-          : uniqueOriginFor(deferred.profile);
+      if (isTableChain && !resolvedImport.matchedClient) continue;
+      const origin = resolvedImport.matchedClient
+        ? resolvedImport.origin
+        : uniqueOriginFor(deferred.profile);
       const resolvedValue = applyOrigin(deferred.value, origin);
       const basis: JavaScriptSdkBindingEvidence["basis"] =
-        resolvedImport !== undefined
-          ? "imported-client-binding"
-          : "bundle-corroborated-receiver";
+        "imported-client-binding";
       const originSource: JavaScriptSdkBindingEvidence["origin_source"] =
-        resolvedImport?.origin !== null && resolvedImport?.origin !== undefined
+        resolvedImport.matchedClient && resolvedImport.origin !== null
           ? "literal-factory"
           : origin !== null
             ? "bundle-literal"
@@ -313,9 +433,7 @@ export const resolveBundleClientSdkFindings = <
           ...(deferred.imported_name === undefined
             ? {}
             : { imported_name: deferred.imported_name }),
-          ...(resolvedImport === undefined
-            ? {}
-            : { resolved_source: resolvedImport.sourceId }),
+          resolved_source: resolvedImport.sourceId,
           origin_source: originSource,
         },
       });
