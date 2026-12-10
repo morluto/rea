@@ -160,22 +160,26 @@ const coffNameTable = arMember("//", "long-object-name.obj\0");
 
 it.for([
   {
-    label: "after a GNU64 symbol table",
-    preceding: [arMember("/SYM64/", "gnu-index"), coffLinkerMembers[0]],
-    paths: ["next.obj"],
+    label: "after /SYM64/ and a second linker member",
+    preceding: [arMember("/SYM64/", "gnu-index"), coffLinkerMembers[1]],
+    symbolIndex: true,
+  },
+  {
+    label: "after a linker member and /SYM64/",
+    preceding: [coffLinkerMembers[0], arMember("/SYM64/", "gnu-index")],
+    symbolIndex: false,
   },
   {
     label: "after a name table and an ordinary COFF member",
     preceding: [...coffLinkerMembers, coffNameTable, arMember("/0", "prior")],
-    paths: ["long-object-name.obj", "next.obj"],
+    symbolIndex: false,
   },
   {
     label: "when the name table precedes the two linker members",
     preceding: [coffNameTable, ...coffLinkerMembers],
-    paths: ["next.obj"],
+    symbolIndex: false,
   },
-])("keeps reading past an EC index $label", async ({ preceding, paths }) => {
-  // llvm-ar t lists this member as /<ECSYMBOLS>/; llvm-ar x cannot write it.
+])("reads an EC index $label", async ({ preceding, symbolIndex }) => {
   const result = await inspect(
     arFile(
       ...preceding,
@@ -183,15 +187,18 @@ it.for([
       arMember("next.obj/", "next"),
     ),
   );
-  expect(result.entries.map(({ path }) => path)).toEqual(paths);
-  expect(result.metadata).toMatchObject({ symbol_tables: 2 });
+  expect(result.entries.at(-1)?.path).toBe("next.obj");
+  // Outside its COFF slot the index is an ordinary member whose name has no
+  // safe path.
   expect(result.coverage).toEqual([
-    {
-      status: "unknown",
-      limitations: [
-        "1 ar member name(s) could not be decoded or represented as safe paths.",
-      ],
-    },
+    symbolIndex
+      ? { status: "complete", limitations: [] }
+      : {
+          status: "unknown",
+          limitations: [
+            "1 ar member name(s) could not be decoded or represented as safe paths.",
+          ],
+        },
   ]);
 });
 

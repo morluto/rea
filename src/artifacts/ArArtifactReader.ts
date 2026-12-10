@@ -113,8 +113,9 @@ export class ArArtifactReader extends PositionalArtifactReader<
         break;
       }
       const bytes = await readPrefix(offset, AR_HEADER_BYTES);
-      // COFF places the optional EC index after the two leading linker
-      // members and, when present, the long-name table.
+      // As in LLVM's Archive.cpp, the optional EC index follows a leading
+      // "/" or "/SYM64/" table, a second "/" linker member and, when
+      // present, the long-name table.
       const allowCoffEcIndex =
         archiveKind === "regular" &&
         leadingCoffLinkerMembers === 2 &&
@@ -197,7 +198,11 @@ export class ArArtifactReader extends PositionalArtifactReader<
         nameTable = new ArNameTable(await read(dataOffset, size));
       } else if (isSymbolTable) {
         symbolTables += 1;
-        if (headers <= 2 && name.kind === "symbol-table" && name.value === "/")
+        if (
+          headers <= 2 &&
+          name.kind === "symbol-table" &&
+          (name.value === "/" || (headers === 1 && name.value === "/SYM64/"))
+        )
           leadingCoffLinkerMembers += 1;
       } else {
         const path =
