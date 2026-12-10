@@ -5,17 +5,17 @@ $reaArguments = @((Join-Path $PSScriptRoot 'runtime/launch.mjs')) + $args
 $reaQuotedArguments = @($reaArguments | ForEach-Object {
   '"' + (([string]$_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
 })
-# PowerShell's pipeline buffers native input, and .NET Framework does not
-# wire inherited pipes for an unredirected CREATE_NO_WINDOW child.
-if ($args.Count -eq 1 -and $args[0] -cin @('mcp', '--mcp')) {
-  if ($null -eq ('ReaPortableMcpRelay' -as [type])) {
+# Referencing pipeline input anywhere in this script makes PowerShell read
+# redirected stdin before dispatch. Explicit data-input routes own raw streams.
+if (($args.Count -eq 1 -and $args[0] -cin @('mcp', '--mcp')) -or ($args -contains '-')) {
+  if ($null -eq ('ReaPortableStreamRelay' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
 
-public static class ReaPortableMcpRelay {
+public static class ReaPortableStreamRelay {
   private static async Task CopyInput(Stream source, Stream destination) {
     try {
       var buffer = new byte[81920];
@@ -56,7 +56,7 @@ public static class ReaPortableMcpRelay {
   $reaStart.RedirectStandardError = $true
   $reaStart.WorkingDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.Path
   $reaStart.Arguments = $reaQuotedArguments -join ' '
-  exit ([ReaPortableMcpRelay]::Run($reaStart))
+  exit ([ReaPortableStreamRelay]::Run($reaStart))
 }
 $reaPassing = $ExecutionContext.SessionState.PSVariable.Get('PSNativeCommandArgumentPassing')
 if ($null -eq $reaPassing -or $reaPassing.Value -eq 'Legacy') {
@@ -71,16 +71,7 @@ try {
   # Native stderr is diagnostic output; the child's exit status decides failure.
   $ErrorActionPreference = 'Continue'
   $global:LASTEXITCODE = 1
-  # A '-' argument asks the CLI to read its request from stdin. Test the
-  # caller's raw arguments: the Legacy branch above already replaced
-  # $reaArguments with quoted tokens. Forwarding only that form keeps an
-  # inherited stdin untouched, because ExpectingInput is also true for a
-  # `-File` invocation whose parent merely keeps stdin open.
-  if ($MyInvocation.ExpectingInput -and $args -contains '-') {
-    $input | & $reaNode @reaArguments
-  } else {
-    & $reaNode @reaArguments
-  }
+  & $reaNode @reaArguments
   $reaExitCode = $LASTEXITCODE
 } finally {
   [Console]::OutputEncoding = $reaOriginalEncoding

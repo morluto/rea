@@ -187,8 +187,10 @@ it.skipIf(process.platform !== "win32").each([
   ["node", "mcp"],
   ["powershell.exe", "mcp"],
   ["powershell.exe", "--mcp"],
+  ["powershell.exe", "-"],
   ["pwsh.exe", "mcp"],
   ["pwsh.exe", "--mcp"],
+  ["pwsh.exe", "-"],
 ] as const)(
   "%s relays full-duplex %s bytes before stdin EOF and preserves the exit code",
   async (shell, mode) => {
