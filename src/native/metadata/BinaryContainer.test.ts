@@ -324,6 +324,23 @@ it("reads strings across discontiguous file ranges up to the NUL before a zero-f
   expect(() => mappedFileOffset(ranges, 102n, 4)).toThrow(/ambiguous/);
 });
 
+it.each([
+  ["empty", () => Buffer.alloc(0)],
+  ["too long", (size: number) => Buffer.alloc(size + 1)],
+] as const)(
+  "refuses a positional string prefix that is %s",
+  async (_name, prefix) => {
+    const index = createFileMappingIndex(mappings);
+    await expect(
+      index.readCStringFromReader(
+        async (_offset, size) => prefix(size),
+        100n,
+        4,
+      ),
+    ).rejects.toMatchObject({ failure: { kind: "truncated" } });
+  },
+);
+
 it.each([0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY])(
   "preserves zero-span and invalid-size semantics for %s",
   (size) => {
