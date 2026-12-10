@@ -184,6 +184,7 @@ it
 );
 
 it.skipIf(process.platform !== "win32").each([
+  ["node", "mcp"],
   ["powershell.exe", "mcp"],
   ["powershell.exe", "--mcp"],
   ["pwsh.exe", "mcp"],
@@ -197,6 +198,7 @@ it.skipIf(process.platform !== "win32").each([
       `
       import { createInterface } from "node:readline";
       const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+      process.stderr.write("fixture-ready\\n");
       input.on("line", (line) => {
         process.stderr.write("e".repeat(256 * 1024));
         process.stdout.write(line + "\\n");
@@ -210,26 +212,40 @@ it.skipIf(process.platform !== "win32").each([
     const child = createWindowsOwnedCommand({
       WindowsOwnedProcess: await loadWindowsOwnedProcessClass(),
       command:
-        shell === "powershell.exe"
-          ? join(
-              process.env.SystemRoot!,
-              "System32/WindowsPowerShell/v1.0/powershell.exe",
-            )
-          : shell,
-      arguments: [
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        join(root, "rea.ps1"),
-        mode,
-      ],
+        shell === "node"
+          ? join(root, "runtime/node.exe")
+          : shell === "powershell.exe"
+            ? join(
+                process.env.SystemRoot!,
+                "System32/WindowsPowerShell/v1.0/powershell.exe",
+              )
+            : shell,
+      arguments:
+        shell === "node"
+          ? [join(root, "runtime/launch.mjs"), mode]
+          : [
+              "-NoProfile",
+              "-NonInteractive",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-File",
+              join(root, "rea.ps1"),
+              mode,
+            ],
       cwd: root,
       environment: process.env,
       stdin: "pipe",
     });
     const lifecycle = superviseWindowsOwnedProcess(child);
+    let completion: unknown = "running";
+    void lifecycle.finished.then(
+      (result) => {
+        completion = result;
+      },
+      (cause: unknown) => {
+        completion = String(cause);
+      },
+    );
     const output: Buffer[] = [];
     const errors: Buffer[] = [];
     child.stdout.on("data", (bytes: Buffer) => {
@@ -240,15 +256,38 @@ it.skipIf(process.platform !== "win32").each([
     });
     const stdout = () => Buffer.concat(output).toString("utf8");
     const stderr = () => Buffer.concat(errors);
+    const diagnostic = () =>
+      JSON.stringify({
+        completion,
+        stderr: stderr().subarray(0, 8192).toString("utf8"),
+      });
     const stdin = child.stdin;
     try {
       if (stdin === null) throw new Error("Missing fixture stdin pipe");
-      stdin.write("first-中文\n");
-      await waitFor(() => expect(stdout()).toBe("first-中文\n"));
-      stdin.write("second-é\n");
-      await waitFor(() => expect(stdout()).toBe("first-中文\nsecond-é\n"));
+      await new Promise<void>((resolve, reject) => {
+        stdin.write("first-中文\n", (cause) =>
+          cause ? reject(cause) : resolve(),
+        );
+      });
+      await waitFor(() => expect(stdout(), diagnostic()).toBe("first-中文\n"));
+      await new Promise<void>((resolve, reject) => {
+        stdin.write("second-é\n", (cause) =>
+          cause ? reject(cause) : resolve(),
+        );
+      });
       await waitFor(() =>
-        expect(stderr().equals(Buffer.alloc(512 * 1024, "e"))).toBe(true),
+        expect(stdout(), diagnostic()).toBe("first-中文\nsecond-é\n"),
+      );
+      await waitFor(() =>
+        expect(
+          stderr().equals(
+            Buffer.concat([
+              Buffer.from("fixture-ready\n"),
+              Buffer.alloc(512 * 1024, "e"),
+            ]),
+          ),
+          diagnostic(),
+        ).toBe(true),
       );
       stdin.end();
       await expect(lifecycle.finished).resolves.toMatchObject({ code: 17 });
