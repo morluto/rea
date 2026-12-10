@@ -20,7 +20,7 @@ const buildParent = (
     readonly sha256?: string;
   }[],
   sealed = true,
-): AnalysisViewParent => {
+) => {
   const base = analysisViewJavaScriptAnalysis();
   const templateNode = base.graph.nodes[0]!;
   const templateObs = templateNode.observations[0]!;
@@ -101,8 +101,25 @@ const buildParent = (
     },
     limitations: [],
     ...(sealed ? { sealedResult: true } : {}),
-  };
+  } satisfies AnalysisViewParent;
 };
+
+type GraphNodes = ReturnType<typeof createJavaScriptApplicationGraph>["nodes"];
+
+const factIdentities = (nodes: GraphNodes) =>
+  nodes.flatMap(({ node_id, observations }) =>
+    observations.map(({ observation_id }) =>
+      expect.objectContaining({ node_id, observation_id }),
+    ),
+  );
+
+const moduleIdentities = (nodes: GraphNodes) =>
+  nodes.map(({ node_id }) => expect.objectContaining({ node_id }));
+
+const exactGroupRows = (tags: readonly string[]) =>
+  [...[...tags].sort().map((groupTag) => ({ groupTag })), {}].map(
+    (properties) => ({ properties, observation_count: 1, node_count: 1 }),
+  );
 
 const collectPages = (
   parent: AnalysisViewParent,
@@ -149,6 +166,15 @@ it("splits indexed, multi-bucket, and property-filtered javascript-facts pages u
     groupTag: "kept",
   }));
   const sealedParent = buildParent(specs, true);
+  const graphNodes = sealedParent.normalizedResult.graph.nodes;
+  const selectedPaths = specs.map(({ path }) => path);
+  const selectedFacts = factIdentities(
+    graphNodes.filter(({ observations }) =>
+      observations.some(
+        ({ label }) => label !== null && selectedPaths.includes(label),
+      ),
+    ),
+  );
   // 1. Unfiltered indexed scan (sealed immutable graph index)
   const indexed = collectPages(
     sealedParent,
@@ -163,15 +189,15 @@ it("splits indexed, multi-bucket, and property-filtered javascript-facts pages u
     17,
   );
   expect(indexed.offsets.length).toBeGreaterThan(1);
-  expect(indexed.rows).toHaveLength(17);
+  expect(indexed.rows).toEqual(factIdentities(graphNodes));
 
-  // 2. Multi-bucket indexed selection across two paths
+  // 2. Multi-bucket indexed selection across the requested paths
   const multiBucket = collectPages(
     sealedParent,
     (offset) => ({
       kind: "javascript-facts",
       where: {
-        paths: specs.map((spec) => spec.path),
+        paths: selectedPaths,
       },
       property_keys: ["payload"],
       include_available_property_keys: false,
@@ -181,7 +207,7 @@ it("splits indexed, multi-bucket, and property-filtered javascript-facts pages u
     16,
   );
   expect(multiBucket.offsets.length).toBeGreaterThan(1);
-  expect(multiBucket.rows).toHaveLength(16);
+  expect(multiBucket.rows).toEqual(selectedFacts);
 
   // 3. Property-filtered unindexed scan path
   const propertyFiltered = collectPages(
@@ -220,7 +246,10 @@ it("splits javascript-fact-groups, javascript module references, and module page
     17,
   );
   expect(groups.offsets.length).toBeGreaterThan(1);
-  expect(groups.rows).toHaveLength(17);
+  expect(groups.rows).toEqual(
+    exactGroupRows(specs.map(({ groupTag }) => groupTag)),
+  );
+  const expectedModules = moduleIdentities(parent.normalizedResult.graph.nodes);
 
   const refs = collectPages(
     parent,
@@ -235,7 +264,7 @@ it("splits javascript-fact-groups, javascript module references, and module page
     17,
   );
   expect(refs.offsets.length).toBeGreaterThan(1);
-  expect(refs.rows).toHaveLength(17);
+  expect(refs.rows).toEqual(expectedModules);
 
   const modules = collectPages(
     parent,
@@ -248,7 +277,7 @@ it("splits javascript-fact-groups, javascript module references, and module page
     17,
   );
   expect(modules.offsets.length).toBeGreaterThan(1);
-  expect(modules.rows).toHaveLength(17);
+  expect(modules.rows).toEqual(expectedModules);
 });
 
 it("returns an oversized first row alone across javascript-facts, javascript-fact-groups, javascript references, and module pages", () => {
@@ -277,43 +306,36 @@ it("returns an oversized first row alone across javascript-facts, javascript-fac
     )
     .map((entry) => entry.sha256);
   const oversizedPath = `src/oversized-${"p".repeat(1_200_000)}.js`;
-  const parent = buildParent(
-    [
-      {
-        path: "src/head.js",
-        payload: "head",
-        groupTag: "g-a",
-        sha256: orderedDigests[0]!,
-      },
-      {
-        path: oversizedPath,
-        payload: "b".repeat(1_200_000),
-        groupTag: `g-m-${"c".repeat(1_200_000)}`,
-        sha256: orderedDigests[1]!,
-      },
-      {
-        path: "src/tail.js",
-        payload: "tail",
-        groupTag: "g-z",
-        sha256: orderedDigests[2]!,
-      },
-    ],
-    true,
-  );
-  const graphNodes = (
-    parent.normalizedResult as {
-      graph: {
-        nodes: readonly { observations: readonly { label: string }[] }[];
-      };
-    }
-  ).graph.nodes;
+  const specs = [
+    {
+      path: "src/head.js",
+      payload: "head",
+      groupTag: "g-a",
+      sha256: orderedDigests[0]!,
+    },
+    {
+      path: oversizedPath,
+      payload: "b".repeat(1_200_000),
+      groupTag: `g-m-${"c".repeat(1_200_000)}`,
+      sha256: orderedDigests[1]!,
+    },
+    {
+      path: "src/tail.js",
+      payload: "tail",
+      groupTag: "g-z",
+      sha256: orderedDigests[2]!,
+    },
+  ];
+  const parent = buildParent(specs);
+  const graphNodes = parent.normalizedResult.graph.nodes;
   const bigIndex = graphNodes.findIndex((node) =>
     node.observations.some((obs) => obs.label === oversizedPath),
   );
   expect(bigIndex).toBeGreaterThan(0);
   expect(bigIndex).toBeLessThan(graphNodes.length - 1);
 
-  for (const [buildView, expectedBigIndex] of [
+  const expectedModules = moduleIdentities(graphNodes);
+  for (const [buildView, expectedBigIndex, expectedRows] of [
     [
       (offset: number): AnalysisViewRequest => ({
         kind: "javascript-facts",
@@ -324,6 +346,7 @@ it("returns an oversized first row alone across javascript-facts, javascript-fac
         limit: 64,
       }),
       bigIndex,
+      factIdentities(graphNodes),
     ],
     [
       (offset: number): AnalysisViewRequest => ({
@@ -334,6 +357,7 @@ it("returns an oversized first row alone across javascript-facts, javascript-fac
         limit: 64,
       }),
       1,
+      exactGroupRows(specs.map(({ groupTag }) => groupTag)),
     ],
     [
       (offset: number): AnalysisViewRequest => ({
@@ -345,6 +369,7 @@ it("returns an oversized first row alone across javascript-facts, javascript-fac
         limit: 64,
       }),
       bigIndex,
+      expectedModules,
     ],
     [
       (offset: number): AnalysisViewRequest => ({
@@ -354,6 +379,7 @@ it("returns an oversized first row alone across javascript-facts, javascript-fac
         limit: 64,
       }),
       bigIndex,
+      expectedModules,
     ],
   ] as const) {
     const result = collectPages(parent, buildView, 4, false);
@@ -362,7 +388,7 @@ it("returns an oversized first row alone across javascript-facts, javascript-fac
       expectedBigIndex + 1,
       null,
     ]);
-    expect(result.rows).toHaveLength(4);
+    expect(result.rows).toEqual(expectedRows);
     expect(result.pageSizes[1]).toBe(1);
     expect(result.pageBytes[1]).toBeGreaterThan(ANALYSIS_VIEW_PAGE_BYTES);
     expect(result.pageBytes[0]).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);

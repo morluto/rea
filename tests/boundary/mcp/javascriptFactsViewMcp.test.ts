@@ -560,8 +560,27 @@ it.each(["ordinary", "oversized-singleton"] as const)(
 
     const factsPages = await collect("javascript-facts");
     const groupPages = await collect("javascript-fact-groups");
-    expect(factsPages.collected).toHaveLength(nodes.length);
-    expect(groupPages.collected).toHaveLength(nodes.length);
+    expect(factsPages.collected).toEqual(
+      graph.nodes.flatMap(({ node_id, observations }) =>
+        observations.map(({ observation_id }) =>
+          expect.objectContaining({ node_id, observation_id }),
+        ),
+      ),
+    );
+    const groupProperties = [
+      ...specs
+        .map(({ group }) => group)
+        .sort()
+        .map((groupTag) => ({ groupTag })),
+      {},
+    ];
+    expect(groupPages.collected).toEqual(
+      groupProperties.map((properties) => ({
+        properties,
+        observation_count: 1,
+        node_count: 1,
+      })),
+    );
     if (mode === "oversized-singleton") {
       expect(factsPages.offsets).toEqual([bigIndex, bigIndex + 1, null]);
       expect(groupPages.offsets).toEqual([1, 2, null]);
