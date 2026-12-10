@@ -5,6 +5,12 @@ dependencies, the Windows native authority module, and Node.js. It does not
 include npm. Copy the complete directory to its final location; no package
 manager or download is required to start the included CLI or MCP server.
 
+Use a local drive path or a UNC path with the computer's actual SMB hostname,
+such as `\\HOST\share\rea`. Node cannot load this package through the
+`\\localhost\...` UNC alias (including `\\?\UNC\localhost\...`); the launchers
+report this limitation before starting Node. Use the actual hostname or move the
+complete directory to a local drive. Caller paths are not rewritten.
+
 Run from PowerShell:
 
 ```powershell
@@ -98,6 +104,9 @@ piped JSON output, literal arguments, and live stdio MCP. Windows PowerShell 5.1
 is the default; pass `--powershell <path-to-pwsh.exe>` to check PowerShell 7.
 The Windows CI lane moves the complete prepared directory, verifies that the old
 path is absent, then runs both against the relocated bundle.
+It also checks the complete package through a test-owned SMB share, and verifies
+that ordinary and uppercase localhost aliases produce the documented recovery
+error without writing to stdout.
 
 For a Windows path regression check, extract the same archive into a directory
 containing spaces, Unicode, `&`, and literal `%PATH%` / `!NAME!`, then run from PowerShell:

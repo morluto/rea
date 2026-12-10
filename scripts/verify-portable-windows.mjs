@@ -18,7 +18,11 @@ import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 
 const { values } = parseArgs({
-  options: { directory: { type: "string" }, powershell: { type: "string" } },
+  options: {
+    directory: { type: "string" },
+    powershell: { type: "string" },
+    "localhost-directory": { type: "string" },
+  },
 });
 if (process.platform !== "win32" || !values.directory)
   throw new Error("Use --directory <extracted portable directory> on Windows.");
@@ -146,6 +150,58 @@ try {
       },
     );
   const launcher = (args) => powershell(directory, args);
+
+  if (values["localhost-directory"] !== undefined) {
+    reportStage("localhost alias recovery");
+    const alias = resolve(values["localhost-directory"]);
+    const prefix = "\\\\localhost\\";
+    assert.ok(
+      alias.toLowerCase().startsWith(prefix),
+      "The negative-control directory must use the localhost UNC alias",
+    );
+    const rejected = (cause) => {
+      assert.equal(cause.code, 1);
+      assert.equal(cause.stdout, "");
+      assert.match(cause.stderr, /localhost UNC alias/u);
+      assert.match(cause.stderr, /actual hostname or a local drive path/u);
+      return true;
+    };
+    // Keep the launcher restriction tied to the bundled runtime's behavior.
+    await assert.rejects(
+      execute(
+        commands,
+        join(alias, "runtime/node.exe"),
+        [join(alias, "app/scripts/rea.mjs"), "--help"],
+        {
+          cwd: workspace,
+          env: environment,
+          timeout: 30_000,
+          maxBuffer: 64 * 1024,
+        },
+      ),
+      (cause) => {
+        assert.equal(cause.code, 1);
+        assert.equal(cause.stdout, "");
+        assert.match(cause.stderr, /ERR_INVALID_FILE_URL_PATH/u);
+        return true;
+      },
+    );
+    for (const root of new Set([
+      alias,
+      "\\\\LOCALHOST\\" + alias.slice(prefix.length),
+    ])) {
+      await assert.rejects(
+        executePortableBatchHelp(commands, root, {
+          cwd: workspace,
+          env: environment,
+          timeout: 30_000,
+          maxBuffer: 64 * 1024,
+        }),
+        rejected,
+      );
+      await assert.rejects(powershell(root, ["--help"]), rejected);
+    }
+  }
 
   const runMcpProbe = async (invocation, mode) =>
     JSON.parse(

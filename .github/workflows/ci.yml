@@ -1102,7 +1102,7 @@ jobs:
       matrix:
         suite: [capabilities, package]
     runs-on: windows-latest
-    # Portable preparation and the two shell checks have 25 minutes of bounded
+    # Portable preparation and shell/path checks have 35 minutes of bounded
     # step budgets, in addition to install, native/package and Inspector checks.
     timeout-minutes: 50
     steps:
@@ -1305,7 +1305,7 @@ jobs:
           New-SmbShare -Name $shareName -Path $portable -FullAccess $identity -ErrorAction Stop | Out-Null
           $verificationError = $null
           try {
-            node scripts/verify-portable-windows.mjs --directory "\\localhost\$shareName"
+            node scripts/verify-portable-windows.mjs --directory "\\$env:COMPUTERNAME\$shareName" --localhost-directory "\\localhost\$shareName"
             if ($LASTEXITCODE -ne 0) { throw "UNC portable verification failed with exit code $LASTEXITCODE" }
           } catch {
             $verificationError = $_

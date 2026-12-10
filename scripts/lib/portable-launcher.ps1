@@ -1,5 +1,13 @@
 # Use PowerShell's native boundary for CLI cwd, pipelines and interactive TTY.
 $ErrorActionPreference = 'Stop'
+# File URLs canonicalize localhost to an empty host, losing UNC identity.
+if (
+  $PSScriptRoot.StartsWith('\\localhost\', [System.StringComparison]::OrdinalIgnoreCase) -or
+  $PSScriptRoot.StartsWith('\\?\UNC\localhost\', [System.StringComparison]::OrdinalIgnoreCase)
+) {
+  [Console]::Error.WriteLine("Node cannot load this package through the localhost UNC alias. Access it through the computer's actual hostname or a local drive path.")
+  exit 1
+}
 $reaNode = Join-Path $PSScriptRoot 'runtime/node.exe'
 $reaArguments = @((Join-Path $PSScriptRoot 'runtime/launch.mjs')) + $args
 $reaQuotedArguments = @($reaArguments | ForEach-Object {

@@ -129,7 +129,20 @@ await cp(
 );
 await writeFile(
   join(output, "rea.cmd"),
-  '@echo off\r\nsetlocal DisableDelayedExpansion\r\nset "npm_command="\r\n"%~dp0runtime\\node.exe" "%~dp0app\\scripts\\rea.mjs" %*\r\nexit /b %errorlevel%\r\n',
+  String.raw`@echo off
+setlocal DisableDelayedExpansion
+rem File URLs canonicalize localhost to an empty host, losing UNC identity.
+for /f "tokens=1-3 delims=\" %%H in ("%~dp0") do (
+  if /i "%%H"=="localhost" goto localhostUnc
+  if "%%H"=="?" if /i "%%I"=="UNC" if /i "%%J"=="localhost" goto localhostUnc
+)
+set "npm_command="
+"%~dp0runtime\node.exe" "%~dp0app\scripts\rea.mjs" %*
+exit /b %errorlevel%
+:localhostUnc
+>&2 echo Node cannot load this package through the localhost UNC alias. Access it through the computer's actual hostname or a local drive path.
+exit /b 1
+`.replaceAll("\n", "\r\n"),
   "utf8",
 );
 // PowerShell sends batch paths through cmd.exe before the batch can disable
