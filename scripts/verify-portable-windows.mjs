@@ -182,20 +182,13 @@ try {
     "import { readFileSync } from 'node:fs';const args=process.argv.slice(2);const stdin=readFileSync(0,'utf8').trim();process.stdout.write(JSON.stringify({args,npm:process.env.npm_command??null,stdin}));process.exitCode=17;\n",
   );
   const pipelineScript = join(workspace, "portable-pipeline.ps1");
-  for (const input of [
-    { expression: "'from-pipeline'", expected: "from-pipeline" },
-    { expression: "@()", expected: "" },
-    {
-      expression: "@('first-中文', 'second-é')",
-      expected: "first-中文\r\nsecond-é",
-    },
-    { expression: "@(0, $false)", expected: "0\r\nFalse" },
-  ]) {
+  const runPipelineProbe = async (source) => {
     await writeFile(
       pipelineScript,
-      `\uFEFF${input.expression} | & '${pipelineCapture.replaceAll("'", "''")}\\rea.ps1' inspect -\nexit $LASTEXITCODE\n`,
+      `\uFEFF${source}\nexit $LASTEXITCODE\n`,
       "utf8",
     );
+    let observed = null;
     await assert.rejects(
       execute(
         commands,
@@ -217,15 +210,40 @@ try {
       ),
       (cause) => {
         assert.equal(cause.code, 17);
-        assert.deepEqual(JSON.parse(cause.stdout), {
-          args: ["inspect", "-"],
-          npm: null,
-          stdin: input.expected,
-        });
+        observed = JSON.parse(cause.stdout);
         return true;
       },
     );
+    assert.notEqual(observed, null);
+    return observed;
+  };
+  const quotedProbe = pipelineCapture.replaceAll("'", "''");
+  for (const input of [
+    { expression: "'from-pipeline'", expected: "from-pipeline" },
+    { expression: "@()", expected: "" },
+    {
+      expression: "@('first-中文', 'second-é')",
+      expected: "first-中文\r\nsecond-é",
+    },
+    { expression: "@(0, $false)", expected: "0\r\nFalse" },
+  ]) {
+    const observed = await runPipelineProbe(
+      `${input.expression} | & '${quotedProbe}\\rea.ps1' inspect -`,
+    );
+    assert.deepEqual(observed, {
+      args: ["inspect", "-"],
+      npm: null,
+      stdin: input.expected,
+    });
   }
+  const atomicInput = "Write-Output -NoEnumerate @('first-中文', 'second-é')";
+  const direct = await runPipelineProbe(
+    `$OutputEncoding = [Text.UTF8Encoding]::new($false)\n${atomicInput} | & '${quotedProbe}\\runtime\\node.exe' '${quotedProbe}\\runtime\\launch.mjs' inspect -`,
+  );
+  const wrapped = await runPipelineProbe(
+    `${atomicInput} | & '${quotedProbe}\\rea.ps1' inspect -`,
+  );
+  assert.deepEqual(wrapped, direct);
   reportStage("CLI help and offline setup/doctor");
   assert.match(
     (

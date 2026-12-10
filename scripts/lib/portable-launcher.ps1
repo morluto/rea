@@ -90,9 +90,9 @@ try {
   if ($reaObjectPipeline) {
     & {
       if ($reaHasPipelineItem) {
-        $reaPipelineVariable.Value.Current
+        Write-Output -NoEnumerate $reaPipelineVariable.Value.Current
         while ($reaPipelineVariable.Value.MoveNext()) {
-          $reaPipelineVariable.Value.Current
+          Write-Output -NoEnumerate $reaPipelineVariable.Value.Current
         }
       }
     } | & $reaNode @reaArguments
