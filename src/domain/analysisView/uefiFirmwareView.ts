@@ -15,7 +15,7 @@ import {
   type UefiSectionRecord,
 } from "../uefi/uefiFirmwareAnalysis.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { indexedRow, selectViewRows } from "./selectViewRows.js";
+import { indexedRow, pickFields, selectViewRows } from "./selectViewRows.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   createAnalysisViewResultReader,
@@ -102,6 +102,9 @@ const fileSectionSchema = sectionRecord.pick({
   truncated: true,
   malformed: true,
 });
+const fileSectionFields = fileSectionSchema.keyof().options;
+const sectionPreview = (section: UefiSectionRecord) =>
+  pickFields(section, fileSectionFields) as z.output<typeof fileSectionSchema>;
 const fileRow = fileRecord.omit({ sections: true }).extend({
   volume_logical_path: z.string(),
   section_count: count,
@@ -247,17 +250,10 @@ const fileRowOf = ({ volume, file }: FileEntry, index: number) => {
     ...rest,
     volume_logical_path: volume,
     section_count: sections.length,
-    // sample-cap: File rows preview sections and report the full section count.
-    sections: sections.slice(0, UEFI_FILE_ROW_SECTION_LIMIT).map((section) => ({
-      type_name: section.type_name,
-      offset: section.offset,
-      header_length: section.header_length,
-      length: section.length,
-      sha256: section.sha256,
-      source_stream: section.source_stream,
-      truncated: section.truncated,
-      malformed: section.malformed,
-    })),
+    sections: sections
+      // sample-cap: File rows preview sections and report the full section count.
+      .slice(0, UEFI_FILE_ROW_SECTION_LIMIT)
+      .map(sectionPreview),
     source_index: index,
   };
 };
