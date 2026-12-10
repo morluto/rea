@@ -22,7 +22,7 @@ import {
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
-import { filterSet, pickFields } from "./selectViewRows.js";
+import { filterSet, matchingViewFields, pickFields } from "./selectViewRows.js";
 import { ok, type Result } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -265,25 +265,18 @@ export const projectModelArtifactView = (
         ? ([report.metadata, view.keys, keys] as const)
         : ([report.totals.by_type, view.types, typeIndices] as const);
   const indices = filterSet(view.indices);
-  const types = filterSet(
-    view.collection === "tensors" ? view.types : undefined,
-  );
-  const storageStates = filterSet(
-    view.collection === "tensors" ? view.storage_validation : undefined,
-  );
   const fields = filterSet<string>(view.fields);
   const projectRow = (row: (typeof rows)[number], index: number) =>
     fields === undefined
       ? { ...row, index }
       : { ...pickFields(row as Record<string, unknown>, fields), index };
   const matchesRow =
-    types === undefined && storageStates === undefined
-      ? undefined
-      : (row: (typeof rows)[number]) =>
-          (types === undefined || types.has(row.type)) &&
-          (storageStates === undefined ||
-            ("storage_validation" in row &&
-              storageStates.has(row.storage_validation)));
+    view.collection === "tensors"
+      ? matchingViewFields<Partial<ModelArtifact["tensors"][number]>>([
+          ["type", view.types],
+          ["storage_validation", view.storage_validation],
+        ])
+      : undefined;
   let candidateIndices = indices;
   if (selectedNames !== undefined) {
     candidateIndices = new Set<number>();
