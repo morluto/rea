@@ -170,7 +170,12 @@ unfamiliar prefix. The unavailable fork reported in
 
 REA offers many tools by default (the
 [generated catalog](../reference/mcp-contracts.md#generated-catalog) has the
-count). Some apps limit how many tools a model can see at once:
+count). Even when an app has no tool-count limit, every advertised tool schema
+uses model context. With a local model or a small context window, REA's full
+tool list can take up most of the window and crowd out your instructions or
+cause requests to fail.
+
+Some apps limit or defer what the model sees at once:
 
 - **VS Code (Copilot):** a chat request can include at most 128. Above that,
   VS Code groups tools into virtual tools that the model opens when it needs them
@@ -179,14 +184,22 @@ count). Some apps limit how many tools a model can see at once:
   until the model asks for them, and `enabled_tools` or `disabled_tools` in its
   config choose which REA tools it keeps
   ([Codex MCP docs](https://developers.openai.com/codex/mcp)).
+- **OpenCode:** V2 (`@opencode/cli` 2.x) puts MCP tools behind Code Mode by
+  default, keeping a small inline catalog and finding the rest through search on
+  demand
+  ([OpenCode tools docs](https://github.com/anomalyco/opencode/blob/dev/services/site/src/docs/content/tools.mdx)).
+  OpenCode V1 (`opencode-ai` 1.x), or V2 with `codemode: false` set on the REA
+  server, sends every REA tool directly in every request.
 - **Cline:** no tool-count limit; it offers every tool of each enabled server
   ([Cline source](https://github.com/cline/cline)).
 - **Windsurf (Devin Desktop):** at most 100 in total across all servers. Turn
   individual tools on or off on each server's settings page
   ([Windsurf docs](https://docs.windsurf.com/windsurf/cascade/mcp)).
 
-If your app limits tools, or answers get worse with many tools, give REA fewer
-tools. Either rerun setup with only the tool families you need, for example
+In OpenCode, use V2 and leave Code Mode on (its default) so tools load only
+when needed. In other apps, or when an app limits tools or sends every tool
+directly to a small-context model, give REA fewer tools. Either rerun setup
+with only the tool families you need, for example
 `rea setup --client <id> --tool-families electron,javascript-runtime`
 (this sets `REA_MCP_TOOL_FAMILIES`; see
 [tool family scope](../reference/mcp-contracts.md#tool-family-advertising-scope)),
@@ -1532,6 +1545,13 @@ An `mcp.use` policy that denies `rea` in a user, system or managed file makes
 doctor report the registration stale and stops setup and `rea mcp add`. The last
 matching statement wins, with user files evaluated before system and managed
 ones. Project and OpenCode Console policies are not read.
+
+OpenCode V2 puts MCP tools behind Code Mode by default, so REA tools load
+through search instead of filling every request. OpenCode V1, or V2 with
+`codemode: false` set on the REA server, sends the full tool list directly;
+setup preserves a client-owned `codemode` option across refreshes. With a local
+or small-context model, leave Code Mode on in V2 or narrow the advertised
+catalog as described in [Clients with tool limits](#client-tool-limits).
 
 Grok Build loads `[mcp_servers.rea]` from `$GROK_HOME/config.toml`, or from
 `~/.grok/config.toml` when `GROK_HOME` is unset or empty. Setup edits that server
