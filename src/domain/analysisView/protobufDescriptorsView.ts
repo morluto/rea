@@ -3,7 +3,7 @@ import { z } from "zod";
 import { protobufDescriptorsSchema } from "../managed/protobufDescriptors.js";
 import { createSummaryReportProjector } from "./analysisViewParent.js";
 import { boundedList } from "../boundedList.js";
-import { createSummaryTextBound } from "./analysisViewText.js";
+import { createSummaryTextBound, omissionNotice } from "./analysisViewText.js";
 
 /** Files listed in the summary; the rest stay in the complete parent. */
 const SUMMARY_FILES = 32;
@@ -76,18 +76,11 @@ export const projectProtobufDescriptorsView = createSummaryReportProjector(
       text_truncated: text.truncated,
       limitation_count: report.limitations.length,
     };
+    const { evidenceId } = parent;
     const required = [
-      ...(listed.omitted > 0
-        ? [
-            `The summary omits ${String(listed.omitted)} of ${String(report.descriptors.length)} files; inspect parent Evidence ${parent.evidenceId} for the rest.`,
-          ]
-        : []),
-      ...(missing.omitted > 0
-        ? [
-            `The summary lists ${String(SUMMARY_MISSING)} of ${String(report.missing_dependencies.length)} missing imports; inspect parent Evidence ${parent.evidenceId} for the rest.`,
-          ]
-        : []),
-      ...text.truncationNotice(parent.evidenceId),
+      ...omissionNotice(listed, "files", evidenceId, "omits"),
+      ...omissionNotice(missing, "missing imports", evidenceId),
+      ...text.truncationNotice(evidenceId),
     ];
     return artifactSummaryView(parent, view, {
       operation: "recover_protobuf_descriptors",

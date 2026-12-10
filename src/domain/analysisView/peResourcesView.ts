@@ -5,11 +5,8 @@ import {
   type PeResourceIdentity,
   type PeResources,
 } from "../native/peResources.js";
-import { ok } from "../result.js";
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { artifactSummaryView } from "./analysisViewBase.js";
 import { createSummaryReportProjector } from "./analysisViewParent.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
 
 /**
  * Serialized bytes each count list may use. Named types and languages are
@@ -113,11 +110,11 @@ export const projectPeResourcesView = createSummaryReportProjector(
       languages: countBy(report.resources, "language"),
       limitation_count: report.limitations.length,
     };
-    return ok({
-      ...viewParentIdentity(parent, "inspect_pe_resources"),
-      limitations: boundedViewLimitations(parent, report.limitations),
-      unknowns: [],
-      ...artifactSummaryViewFields(view, summary, report.resources.length),
+    return artifactSummaryView(parent, view, {
+      operation: "inspect_pe_resources",
+      summary,
+      examined: report.resources.length,
+      reportLimitations: report.limitations,
     });
   },
 );

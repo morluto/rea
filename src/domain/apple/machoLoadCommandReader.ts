@@ -360,17 +360,12 @@ const readHiddenSlice = async (
   if (row.status !== "declared") throw new MachoReadError(row.failure);
   const { declaration, rangeIssue } = row;
   if (rangeIssue !== null) throw new MachoReadError(rangeIssue);
-  const slice = await readSlice(readAt, declaration.offset, declaration.size, {
-    fatCpuType: declaration.cpuType,
-    fatCpuSubtype: declaration.cpuSubtype,
-    alignmentExponent: declaration.alignmentExponent,
-  });
-  const identityIssue = validateFatSliceIdentity(declaration, {
-    cpuType: slice.cpu_type,
-    cpuSubtype: slice.cpu_subtype,
-  });
-  if (identityIssue !== null)
-    throw new MachoReadError(machoFailure.malformed(identityIssue));
+  const slice = await readSlice(
+    readAt,
+    declaration.offset,
+    declaration.size,
+    declaration,
+  );
   return { ...slice, hidden: true };
 };
 
@@ -383,14 +378,10 @@ const readFatSlices = async (
   // reported as malformed whatever the slice order.
   let unsupported: MachoReadFailure | undefined;
   for (const declaration of declarations) {
-    const { offset, size: length, cpuType, cpuSubtype } = declaration;
+    const { offset, size } = declaration;
     let slice: MachoSlice;
     try {
-      slice = await readSlice(readAt, offset, length, {
-        fatCpuType: cpuType,
-        fatCpuSubtype: cpuSubtype,
-        alignmentExponent: declaration.alignmentExponent,
-      });
+      slice = await readSlice(readAt, offset, size, declaration);
     } catch (cause: unknown) {
       if (
         !(cause instanceof MachoReadError) ||
@@ -400,12 +391,6 @@ const readFatSlices = async (
       unsupported ??= cause.failure;
       continue;
     }
-    const identityIssue = validateFatSliceIdentity(declaration, {
-      cpuType: slice.cpu_type,
-      cpuSubtype: slice.cpu_subtype,
-    });
-    if (identityIssue !== null)
-      throw new MachoReadError(machoFailure.malformed(identityIssue));
     slices.push(slice);
   }
   if (unsupported !== undefined) throw new MachoReadError(unsupported);
@@ -590,11 +575,7 @@ const readSlice = async (
   readAt: ReadAt,
   base: number,
   length: number,
-  fat: {
-    readonly fatCpuType: number;
-    readonly fatCpuSubtype: number;
-    readonly alignmentExponent: number;
-  } | null = null,
+  fat: FatSliceDeclaration | null = null,
 ): Promise<MachoSlice> => {
   const table = await readSliceCommandTable(readAt, base, length);
   if (table.status !== "read") throw new MachoReadError(table.failure);
@@ -605,8 +586,8 @@ const readSlice = async (
     slice_size: length,
     cpu_type: header.cpuType,
     cpu_subtype: header.cpuSubtype,
-    fat_cpu_type: fat?.fatCpuType ?? null,
-    fat_cpu_subtype: fat?.fatCpuSubtype ?? null,
+    fat_cpu_type: fat?.cpuType ?? null,
+    fat_cpu_subtype: fat?.cpuSubtype ?? null,
     fat_alignment_exponent: fat?.alignmentExponent ?? null,
     file_type: fileTypeName(header.fileType),
     file_type_code: header.fileType,
@@ -660,6 +641,11 @@ const readSlice = async (
   const distinctPlatforms = [...new Set(slice.platforms)];
   slice.platform =
     distinctPlatforms.length === 1 ? (distinctPlatforms[0] ?? null) : null;
+  if (fat !== null) {
+    const identityIssue = validateFatSliceIdentity(fat, header);
+    if (identityIssue !== null)
+      throw new MachoReadError(machoFailure.malformed(identityIssue));
+  }
   return slice;
 };
 

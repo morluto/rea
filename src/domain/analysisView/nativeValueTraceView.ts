@@ -1,12 +1,11 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { nativeValueTraceSchema } from "../native/nativeValueTrace.js";
-import { ok } from "../result.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { createSummaryReportProjector } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
   boundedViewMessages,
-  completeWithinViewCoverage,
 } from "./analysisViewCoverage.js";
 
 /** Counts and pagination state for a bounded native value trace page. */
@@ -31,13 +30,23 @@ export const nativeValueTraceSummarySchema = z.strictObject({
 export const projectNativeValueTraceView = createSummaryReportProjector(
   nativeValueTraceSchema,
   "Native value trace Evidence supports the summary view; retrieve parent Evidence for graph nodes and edges.",
-  (parent, view, trace) => {
-    return ok({
-      kind: "summary" as const,
+  (parent, view, trace) =>
+    completeSummaryView(
+      {
+        ...viewParentIdentity(parent, "trace_native_values"),
+        artifact: parent.artifact ?? null,
+        limitations: boundedViewLimitations(parent, trace.limitations),
+        unknowns: boundedViewMessages(
+          trace.unknowns.map(
+            ({ procedure, address, reason }) =>
+              `${procedure}${address === null ? "" : ` at ${address}`}: ${reason}`,
+          ),
+          parent.evidenceId,
+          "unknowns",
+        ),
+      },
       view,
-      ...viewParentIdentity(parent, "trace_native_values"),
-      artifact: parent.artifact ?? null,
-      summary: {
+      {
         seed: trace.seed,
         target_sha256: trace.target_sha256,
         node_count: trace.nodes.length,
@@ -53,16 +62,5 @@ export const projectNativeValueTraceView = createSummaryReportProjector(
         truncated: trace.truncated,
         limitation_count: trace.limitations.length,
       },
-      coverage: completeWithinViewCoverage(1),
-      limitations: boundedViewLimitations(parent, trace.limitations),
-      unknowns: boundedViewMessages(
-        trace.unknowns.map(
-          ({ procedure, address, reason }) =>
-            `${procedure}${address === null ? "" : ` at ${address}`}: ${reason}`,
-        ),
-        parent.evidenceId,
-        "unknowns",
-      ),
-    });
-  },
+    ),
 );

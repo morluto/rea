@@ -7,6 +7,7 @@ import type { GoBinaryPort } from "../../ports/go/GoBinaryPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
+import { artifactRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 import {
   goBinarySchema,
   inspectGoBinaryInputSchema,
@@ -45,20 +46,15 @@ export class GoBinaryService {
           detail === "summary" ? { kind: "summary" } : undefined,
         validateReport: metadataReportAnswersSelection,
         buildEvidence: (value, identity, parameters) => {
+          const offset = value.build_info?.header_offset;
           return observedFileEvidence(
             value,
             identity,
             OPERATION,
             parameters,
-            value.build_info === null
+            offset === undefined
               ? []
-              : [
-                  {
-                    kind: "file-offset-range",
-                    start: value.build_info.header_offset,
-                    end: value.build_info.header_offset + 32,
-                  },
-                ],
+              : [artifactRangeLocation({ offset, bytes: 32 })],
             metadataReportSubjectFacts(value),
           );
         },

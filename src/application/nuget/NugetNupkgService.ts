@@ -55,14 +55,8 @@ const validReport = (
   if (
     report.artifact.bytes > input.max_file_bytes ||
     report.coverage.entries > input.max_entries ||
-    report.contents.length > input.max_entries ||
-    report.coverage.examined_nuspec_bytes > input.max_nuspec_bytes
-  )
-    return false;
-  if (
-    report.nuspec?.bytes !== null &&
-    report.nuspec !== null &&
-    report.nuspec.bytes > input.max_nuspec_bytes
+    report.coverage.examined_nuspec_bytes > input.max_nuspec_bytes ||
+    (report.nuspec?.bytes ?? 0) > input.max_nuspec_bytes
   )
     return false;
   return report.coverage.entries === report.contents.length;

@@ -22,6 +22,7 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import { structuredEvidence } from "../../support/mcp/toolResult.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -101,8 +102,7 @@ const connect = async (profile: "compact", maximumResponseBytes?: number) => {
     client.callTool({ name, arguments: args });
   const call = async (name: string, args: Record<string, unknown>) => {
     const result = await reply(name, args);
-    expect(result.isError, JSON.stringify(result)).not.toBe(true);
-    return { evidence: parseEvidence(result.structuredContent), result };
+    return { evidence: structuredEvidence(result), result };
   };
   return { client, session, inputs, reply, call };
 };

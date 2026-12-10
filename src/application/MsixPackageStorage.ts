@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { isPathWithinRoot } from "../domain/localPath.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { isAbsentClientConfigPath } from "./ClientConfigPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 
 /**
  * How one MSIX-packaged client reads its AppData configuration. A package
@@ -114,7 +114,7 @@ const canonicalDestination = (
     try {
       return ok(join(canonicalPath(ancestor), ...missing));
     } catch (cause: unknown) {
-      if (isAbsentClientConfigPath(cause) && dirname(ancestor) !== ancestor) {
+      if (isMissingPathError(cause) && dirname(ancestor) !== ancestor) {
         missing.unshift(basename(ancestor));
         ancestor = dirname(ancestor);
         continue;
@@ -175,7 +175,7 @@ export const packageReadTargetChanged = async (
     await lstat(view.privateConfigPath);
     return ok(true);
   } catch (cause: unknown) {
-    if (isAbsentClientConfigPath(cause)) return ok(false);
+    if (isMissingPathError(cause)) return ok(false);
     return err({
       _tag: "MsixReadTargetInspectionFailure",
       path: view.privateConfigPath,

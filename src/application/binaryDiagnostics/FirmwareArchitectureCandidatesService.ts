@@ -11,26 +11,19 @@ import {
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
 import * as inspection from "../ArtifactInspectionExecution.js";
+import { fileOffsetRangeLocation } from "./artifactRange.js";
 
 const OPERATION = "inspect_firmware_architecture_candidates";
 
 const reportLocations = (report: FirmwareArchitectureCandidates) => {
   const seen = new Set<string>();
-  const ranges: {
-    readonly kind: "file-offset-range";
-    readonly start: number;
-    readonly end: number;
-  }[] = [];
+  const ranges: ReturnType<typeof fileOffsetRangeLocation>[] = [];
   for (const candidate of report.candidates) {
     for (const loc of candidate.locations) {
       const key = `${loc.start}:${loc.end}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      ranges.push({
-        kind: "file-offset-range",
-        start: loc.start,
-        end: loc.end,
-      });
+      ranges.push(fileOffsetRangeLocation(loc.start, loc.end));
     }
   }
   return [

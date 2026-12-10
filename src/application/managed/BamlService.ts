@@ -1,3 +1,4 @@
+import { fileOffsetRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { BamlPort } from "../../ports/managed/BamlPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -41,12 +42,8 @@ export class BamlService {
           report.elements.length === report.coverage.elements,
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(value, identity, OPERATION, parameters, [
-            { kind: "file-offset-range", start: 0, end: BAML_HEADER_BYTES },
-            {
-              kind: "file-offset-range",
-              start: BAML_HEADER_BYTES,
-              end: value.artifact.bytes,
-            },
+            fileOffsetRangeLocation(0, BAML_HEADER_BYTES),
+            fileOffsetRangeLocation(BAML_HEADER_BYTES, value.artifact.bytes),
           ]),
       },
       rawInput,

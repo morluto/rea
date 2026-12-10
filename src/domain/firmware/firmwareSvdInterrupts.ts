@@ -1,18 +1,11 @@
 import type { ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
-import {
-  xmlChildrenNamed,
-  xmlFirstChildNamed,
-  xmlFirstChildTrimmedText,
-} from "../xmlDocument.js";
+import { xmlChildrenNamed, xmlFirstChildTrimmedText } from "../xmlDocument.js";
 import {
   createSvdExpansionCharge,
-  readSvdDeviceElement,
+  readSvdPeripherals,
+  type SvdParseOptions,
 } from "./firmwareSvdXml.js";
-import {
-  DEFAULT_SVD_EXPANDED_CHARS,
-  DEFAULT_SVD_XML_NODES,
-} from "./firmwareVectorTable.js";
 
 export interface SvdInterruptCandidate {
   readonly irqNumber: number;
@@ -32,11 +25,6 @@ export interface SvdInterruptMap {
   readonly byIrq: ReadonlyMap<number, SvdIrqLookupEntry>;
   /** One message per `<interrupt>` or `<peripheral>` skipped for a missing or invalid field. */
   readonly skipped: readonly string[];
-}
-
-export interface ParseSvdInterruptOptions {
-  readonly maxXmlNodes?: number;
-  readonly maxExpandedChars?: number;
 }
 
 export type SvdInterruptParseError =
@@ -69,15 +57,11 @@ interface IrqCandidateAccumulator {
 /** Parse CMSIS-SVD `<peripheral><interrupt>` bindings without external DTDs. */
 export const parseSvdInterruptMap = (
   svdXml: string,
-  options?: ParseSvdInterruptOptions,
+  options?: SvdParseOptions,
 ): Result<SvdInterruptMap, SvdInterruptParseError> => {
-  const maxXmlNodes = options?.maxXmlNodes ?? DEFAULT_SVD_XML_NODES;
-  const maxExpandedChars =
-    options?.maxExpandedChars ?? DEFAULT_SVD_EXPANDED_CHARS;
-
-  const root = readSvdDeviceElement(svdXml, maxXmlNodes);
-  if (!root.ok) return root;
-  const peripheralsEl = xmlFirstChildNamed(root.value, "peripherals");
+  const parsed = readSvdPeripherals(svdXml, options);
+  if (!parsed.ok) return parsed;
+  const { peripheralsEl, maxExpandedChars } = parsed.value;
   const skipped: string[] = [];
   if (peripheralsEl === undefined) {
     return ok({ byIrq: new Map(), skipped });

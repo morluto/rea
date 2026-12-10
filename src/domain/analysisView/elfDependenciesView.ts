@@ -1,4 +1,5 @@
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { ok } from "../result.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import {
@@ -15,12 +16,8 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";
-import {
-  indexedRow,
-  filterSet,
-  pickFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+import { indexedRow, filterSet, pickFields } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 
 const neededRow = elfDependenciesReportSchema.shape.needed.element;
 const importRow = elfDependenciesReportSchema.shape.imports.element;
@@ -40,9 +37,16 @@ const versionRowSchema = z.strictObject({
   index: z.number().int().min(0).max(0x7fff),
 });
 
-const namedCollection = <Collection extends string, Fields extends z.ZodEnum>(
+const fieldsByCollection = {
+  needed: neededRow.keyof(),
+  versions: versionRowSchema.keyof(),
+  definitions: definitionRow.keyof(),
+  maxima: maximumRow.keyof(),
+  imports: importRow.keyof(),
+};
+
+const namedCollection = <Collection extends keyof typeof fieldsByCollection>(
   collection: Collection,
-  fields: Fields,
   namesDescription: string,
   prefixLabel: string,
 ) =>
@@ -52,7 +56,7 @@ const namedCollection = <Collection extends string, Fields extends z.ZodEnum>(
     names: z.array(z.string()).optional().describe(namesDescription),
     name_prefixes: namePrefixesSchema(prefixLabel),
     indices: z.array(z.int().nonnegative()).optional(),
-    fields: z.array(fields).optional(),
+    fields: z.array(fieldsByCollection[collection]).optional(),
   });
 
 /** Exact names preserve duplicate DT_NEEDED rows; indices are scoped to the complete parent. */
@@ -61,31 +65,26 @@ export const elfDependenciesViewRequestSchema = z.discriminatedUnion(
   [
     namedCollection(
       "needed",
-      neededRow.keyof(),
       "Exact DT_NEEDED names. Omitted includes all names; [] matches none.",
       "DT_NEEDED names",
     ),
     namedCollection(
       "versions",
-      versionRowSchema.keyof(),
       "Exact version names. Omitted includes all names; [] matches none.",
       "version names",
     ),
     namedCollection(
       "definitions",
-      definitionRow.keyof(),
       "Exact GNU version-definition names. Omitted includes all names; [] matches none.",
       "GNU version-definition names",
     ),
     namedCollection(
       "maxima",
-      maximumRow.keyof(),
       "Exact version namespaces, such as GLIBC. Omitted includes all namespaces; [] matches none.",
       "version namespaces",
     ),
     namedCollection(
       "imports",
-      importRow.keyof(),
       "Exact undefined-symbol names. Omitted includes all names; [] matches none.",
       "undefined-symbol names",
     ),
@@ -188,17 +187,35 @@ export const projectElfDependenciesView = (
   if (view.kind === "summary")
     return completeSummaryView(shared, view, summary, report.needed.length);
   const indices = filterSet(view.indices);
-  const finishPage = <Row>(selected: { rows: Row[]; total: number }) =>
-    selectedReportView(shared, view, { dependencies: summary }, selected);
+  const context = {
+    ...shared,
+    kind: "elf-dependencies" as const,
+    view,
+    dependencies: summary,
+  };
+  const boundedPage = <Row, Item>(
+    rows: readonly Row[],
+    project: (row: Row, index: number) => Item,
+    matches?: (row: Row) => boolean,
+  ) =>
+    ok({
+      ...context,
+      ...selectViewPageWithSingleRowFallback(
+        rows,
+        view,
+        { matches, project, candidateIndices: indices },
+        context,
+        "ELF dependency " + view.collection,
+      ),
+    });
   if (view.collection === "issues")
-    return finishPage(
-      selectViewRows(report.issues, view, undefined, indexedRow, indices),
-    );
+    return boundedPage(report.issues, indexedRow);
   const fieldsOf = view.fields;
+  const allowed: readonly string[] =
+    fieldsByCollection[view.collection].options;
   const name = nameFilter(view.names, view.name_prefixes);
   const pageRows = <Row extends Record<string, unknown>>(
     rows: readonly Row[],
-    allowed: readonly string[],
     label: string,
     nameOf: (row: Row) => string | null,
   ) => {
@@ -212,47 +229,32 @@ export const projectElfDependenciesView = (
       indexedRow(pickFields(row, columns), sourceIndex);
     const matchesName =
       name === undefined ? undefined : (row: Row) => name(nameOf(row));
-    return finishPage(
-      selectViewRows(rows, view, matchesName, projectRow, indices),
-    );
+    return boundedPage(rows, projectRow, matchesName);
   };
   switch (view.collection) {
     case "needed":
-      return pageRows(
-        report.needed,
-        neededRow.keyof().options,
-        "needed",
-        (row) => row.name,
-      );
+      return pageRows(report.needed, "needed", (row) => row.name);
     case "versions":
       return pageRows(
         report.version_requirements.files.flatMap(({ file, versions }) =>
           versions.map((version) => ({ file, ...version })),
         ),
-        versionRowSchema.keyof().options,
         "version",
         (row) => row.name,
       );
     case "definitions":
       return pageRows(
         report.version_definitions.names,
-        definitionRow.keyof().options,
         "version-definition",
         (row) => row.name,
       );
     case "maxima":
       return pageRows(
         report.derived_version_maxima,
-        maximumRow.keyof().options,
         "derived-maximum",
         (row) => row.namespace,
       );
     case "imports":
-      return pageRows(
-        report.imports,
-        importRow.keyof().options,
-        "import",
-        (row) => row.name,
-      );
+      return pageRows(report.imports, "import", (row) => row.name);
   }
 };

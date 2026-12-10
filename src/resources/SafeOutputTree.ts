@@ -23,6 +23,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Readable } from "node:stream";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { streamChunkToBuffer } from "./StreamBytes.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 import {
   ArtifactPathRegistry,
@@ -212,8 +213,7 @@ export class SafeOutputTree {
   static async checkDestination(outputRoot: string): Promise<void> {
     const { canonicalOutput } = await this.resolveDestination(outputRoot);
     const existing = await lstat(canonicalOutput).catch((cause: unknown) => {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        return undefined;
+      if (systemCodeFromError(cause) === "ENOENT") return undefined;
       if (
         cause instanceof Error &&
         "code" in cause &&

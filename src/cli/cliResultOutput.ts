@@ -194,6 +194,7 @@ const resolveHumanFailureProjection = (
 
 /** Optional executable-owned result surface for one CLI invocation. */
 export interface CliResultOutput {
+  readonly isTerminal: boolean;
   readonly handled: boolean;
   readonly failed: boolean;
   readonly error: AnalysisErrorProjection | undefined;
@@ -210,6 +211,7 @@ export interface CliResultOutput {
 export const createCliResultOutput = (
   initialOptions: ParsedCliOutputArguments,
   destination: Writable,
+  finishRawOutput = () => writeOutputText(destination, ""),
 ): CliResultOutput | undefined => {
   let options = initialOptions;
   if (!options.validation.ok) return undefined;
@@ -221,6 +223,13 @@ export const createCliResultOutput = (
     | "md"
     | "csv"
     | "tsv";
+  const pendingPresentations = new Set<Promise<boolean>>();
+  const track = (presentation: Promise<boolean>): Promise<boolean> => {
+    pendingPresentations.add(presentation);
+    return presentation.finally(() => {
+      pendingPresentations.delete(presentation);
+    });
+  };
   let handled = false;
   let failed = false;
   let interrupted = false;
@@ -402,6 +411,9 @@ export const createCliResultOutput = (
     }
   };
   return {
+    get isTerminal() {
+      return isTerminalOutput(destination);
+    },
     get handled() {
       return handled;
     },
@@ -420,11 +432,13 @@ export const createCliResultOutput = (
       error = undefined;
       completed = undefined;
     },
-    finish() {
-      return interrupted ? Promise.resolve() : writeOutputText(destination, "");
+    async finish() {
+      if (!interrupted && pendingPresentations.size > 0)
+        await Promise.allSettled(pendingPresentations);
+      if (!interrupted) await finishRawOutput();
     },
-    write,
-    recoverFormattingFailure,
+    write: (value, metadata) => track(write(value, metadata)),
+    recoverFormattingFailure: (cause) => track(recoverFormattingFailure(cause)),
   };
 
   async function writeResult(

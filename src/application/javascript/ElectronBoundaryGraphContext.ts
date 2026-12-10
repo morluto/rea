@@ -33,13 +33,11 @@ export interface ElectronGraphEdgeInput extends AstEdgeInput {
 export const ELECTRON_CANDIDATE_LIMITATION =
   "The Electron module loader is unknown, so this relationship is only a candidate.";
 
-type ElectronEvidenceInput = Parameters<typeof astObservationEvidence>[0] &
-  Pick<Parameters<typeof staticInferenceEvidence>[0], "confidence">;
-
-const electronRelationshipEvidence = (
-  input: ElectronEvidenceInput,
+/** Preserve syntax with uncertainty when its Electron receiver is unproven. */
+export const electronFindingEvidence = (
+  input: Parameters<typeof astObservationEvidence>[0],
   loaderAuthority: ElectronGraphEdgeInput["loaderAuthority"],
-  kind: "observation" | "inference",
+  kind: "observation" | "inference" = "observation",
 ) => {
   if (loaderAuthority === "candidate")
     return staticInferenceEvidence({
@@ -54,13 +52,6 @@ const electronRelationshipEvidence = (
     ? astObservationEvidence(input)
     : staticInferenceEvidence(input);
 };
-
-/** Preserve syntax with uncertainty when its Electron receiver is unproven. */
-export const electronFindingEvidence = (
-  input: Parameters<typeof astObservationEvidence>[0],
-  loaderAuthority: ElectronGraphEdgeInput["loaderAuthority"],
-  kind: "observation" | "inference" = "observation",
-) => electronRelationshipEvidence(input, loaderAuthority, kind);
 
 /** Resolve the file or recovered bundle module that owns one finding. */
 export const electronFindingSourceNode = (
@@ -107,7 +98,7 @@ const addElectronEdge = (
         ? { loader_authority: "candidate" }
         : {}),
     },
-    evidence: electronRelationshipEvidence(
+    evidence: electronFindingEvidence(
       {
         sha256: input.file.sha256,
         path: input.file.path,

@@ -25,7 +25,10 @@ import {
 import type { ResolvedSessionOpen } from "./binary/BinarySessionOpen.js";
 import { silentLogger } from "../logger.js";
 import type { Logger } from "pino";
-import { withEvidenceCallerInputPath } from "../domain/evidence.js";
+import {
+  indexEvidenceById,
+  withEvidenceCallerInputPath,
+} from "../domain/evidence.js";
 import { createImmutableEvidenceBundle } from "../domain/evidenceBundle.js";
 import { recognizeEvidence } from "../domain/evidenceValidation.js";
 import {
@@ -398,9 +401,7 @@ const runAnalysis = async (
     supplied: readonly Evidence[] = [],
   ): Result<null, AnalysisError> => {
     if (!options.includeEvidenceSources) return ok(null);
-    const records = new Map(
-      supplied.map((record) => [record.evidence_id, record]),
-    );
+    const records = indexEvidenceById(supplied);
     const collected = collectInvestigationEvidenceClosure(
       {
         evidenceForAnalysis: (id) =>

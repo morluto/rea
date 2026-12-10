@@ -75,24 +75,11 @@ const browserResultSchemas = {
 };
 
 /** List browser targets within the endpoint and origin scope in the request. */
-export const listBrowserTargets = async (
-  browser: BrowserObservationPort | undefined,
-  input: ListBrowserTargetsInput,
-  options: ExecutionOptions = {},
-): Promise<Result<Evidence, AnalysisError>> => {
-  const ready = requireBrowser(browser, "list_browser_targets", options);
-  if (!ready.ok) return ready;
-  const result = await ready.value.listTargets(input, options);
-  return result.ok
-    ? browserEvidence(
-        "list_browser_targets",
-        input,
-        result.value,
-        ready.value.identity(),
-        options,
-      )
-    : result;
-};
+export const listBrowserTargets =
+  completedBrowserObservation<ListBrowserTargetsInput>(
+    "list_browser_targets",
+    (provider, input, options) => provider.listTargets(input, options),
+  );
 
 /** Inspect one page within the endpoint and origin scope in the request. */
 export const inspectWebPage = async (
@@ -147,44 +134,18 @@ export const analyzeWebBundle = async (
 };
 
 /** Observe navigation caused by external user actions during one armed window. */
-export const observeWebSession = async (
-  browser: BrowserObservationPort | undefined,
-  input: ObserveWebSessionInput,
-  options: ExecutionOptions = {},
-): Promise<Result<Evidence, AnalysisError>> => {
-  const ready = requireBrowser(browser, "observe_web_session", options);
-  if (!ready.ok) return ready;
-  const observed = await ready.value.observeSession(input, options);
-  return observed.ok
-    ? browserEvidence(
-        "observe_web_session",
-        input,
-        observed.value,
-        ready.value.identity(),
-        options,
-      )
-    : observed;
-};
+export const observeWebSession =
+  completedBrowserObservation<ObserveWebSessionInput>(
+    "observe_web_session",
+    (provider, input, options) => provider.observeSession(input, options),
+  );
 
 /** Discover WebMCP declarations without exposing an invocation surface. */
-export const discoverWebMcpTools = async (
-  browser: BrowserObservationPort | undefined,
-  input: DiscoverWebMcpToolsInput,
-  options: ExecutionOptions = {},
-): Promise<Result<Evidence, AnalysisError>> => {
-  const ready = requireBrowser(browser, "discover_webmcp_tools", options);
-  if (!ready.ok) return ready;
-  const discovered = await ready.value.discoverWebMcpTools(input, options);
-  return discovered.ok
-    ? browserEvidence(
-        "discover_webmcp_tools",
-        input,
-        discovered.value,
-        ready.value.identity(),
-        options,
-      )
-    : discovered;
-};
+export const discoverWebMcpTools =
+  completedBrowserObservation<DiscoverWebMcpToolsInput>(
+    "discover_webmcp_tools",
+    (provider, input, options) => provider.discoverWebMcpTools(input, options),
+  );
 
 /**
  * Compare two already-normalized web captures without external access. Each
@@ -234,24 +195,11 @@ const compareResolvedWebCaptures = async (
 };
 
 /** Capture one visible-viewport screenshot for the requested target. */
-export const captureWebScreenshot = async (
-  browser: BrowserObservationPort | undefined,
-  input: CaptureWebScreenshotInput,
-  options: ExecutionOptions = {},
-): Promise<Result<Evidence, AnalysisError>> => {
-  const ready = requireBrowser(browser, "capture_web_screenshot", options);
-  if (!ready.ok) return ready;
-  const captured = await ready.value.captureScreenshot(input, options);
-  return captured.ok
-    ? browserEvidence(
-        "capture_web_screenshot",
-        input,
-        captured.value,
-        ready.value.identity(),
-        options,
-      )
-    : captured;
-};
+export const captureWebScreenshot =
+  completedBrowserObservation<CaptureWebScreenshotInput>(
+    "capture_web_screenshot",
+    (provider, input, options) => provider.captureScreenshot(input, options),
+  );
 
 /** Compare two self-verifying PNG artifacts without external access. */
 export const compareWebScreenshotEvidence = async (
@@ -315,10 +263,43 @@ const requireBrowser = (
   return ok(browser);
 };
 
+type BrowserEvidenceInput = Parameters<typeof createBrowserEvidence>[1];
+type BrowserObservationFacts = Parameters<
+  typeof createBrowserEvidence
+>[2]["facts"];
+
+function completedBrowserObservation<Input extends BrowserEvidenceInput>(
+  operation: keyof typeof browserResultSchemas,
+  observe: (
+    provider: BrowserObservationPort,
+    input: Input,
+    options: ExecutionOptions,
+  ) => Promise<Result<BrowserObservationFacts, AnalysisError>>,
+) {
+  return async (
+    browser: BrowserObservationPort | undefined,
+    input: Input,
+    options: ExecutionOptions = {},
+  ): Promise<Result<Evidence, AnalysisError>> => {
+    const ready = requireBrowser(browser, operation, options);
+    if (!ready.ok) return ready;
+    const observed = await observe(ready.value, input, options);
+    return observed.ok
+      ? browserEvidence(
+          operation,
+          input,
+          observed.value,
+          ready.value.identity(),
+          options,
+        )
+      : observed;
+  };
+}
+
 const browserEvidence = (
   operation: Parameters<typeof createBrowserEvidence>[0],
-  input: Parameters<typeof createBrowserEvidence>[1],
-  result: Parameters<typeof createBrowserEvidence>[2]["facts"],
+  input: BrowserEvidenceInput,
+  result: BrowserObservationFacts,
   provider: Parameters<typeof createBrowserEvidence>[3],
   options: ExecutionOptions,
   evidenceLinks?: readonly string[],

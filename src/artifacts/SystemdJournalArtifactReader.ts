@@ -11,6 +11,7 @@ import {
 } from "../domain/linux/systemdJournal.js";
 import {
   ArtifactReaderFailure,
+  readArtifactFileChunks,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactTraversalOptions,
@@ -25,7 +26,6 @@ import {
   unsupportedInput,
 } from "../domain/parseFailure.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
-import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
 /**
@@ -166,16 +166,11 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
       // Compare the complete digest before exposing any rows or parse failure.
       await this.#source.bindSha256(this.#pageSha256, signal, write);
     } else if (initial.size > 0) {
-      for await (const chunk of readFileHandleChunks(handle, {
-        end: initial.size - 1,
-        signal,
-        cancellationFailure: (reason) =>
-          new ArtifactReaderFailure(
-            "cancelled",
-            "systemd journal read cancelled",
-            { cause: reason },
-          ),
-      }) as AsyncIterable<Buffer>) {
+      for await (const chunk of readArtifactFileChunks(
+        handle,
+        { end: initial.size - 1, signal },
+        () => "systemd journal read cancelled",
+      ) as AsyncIterable<Buffer>) {
         this.#assertOpen(signal);
         write(chunk);
         if (failure !== undefined) throw await parserFailure(failure);

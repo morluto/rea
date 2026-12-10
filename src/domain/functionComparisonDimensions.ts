@@ -1,4 +1,5 @@
 import { appendToMapList } from "./appendToMapList.js";
+import { sameOrderedStrings } from "./canonicalOrdering.js";
 import { hasStableNativeSymbol } from "./native/nativeSymbol.js";
 import { canonicalJson } from "./comparisonSemantics.js";
 import {
@@ -458,10 +459,7 @@ const sameMultiset = (
 ): boolean => {
   const leftValues = [...left].sort();
   const rightValues = [...right].sort();
-  return (
-    leftValues.length === rightValues.length &&
-    leftValues.every((value, index) => value === rightValues[index])
-  );
+  return sameOrderedStrings(leftValues, rightValues);
 };
 
 const relationshipDimension = (

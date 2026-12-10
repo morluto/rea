@@ -4,6 +4,7 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { analysisTextPage } from "./analysisViewText.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import type { FunctionDossier } from "../native/functionDossier.js";
 import { jsonValueSchema } from "../jsonValue.js";
@@ -180,23 +181,6 @@ const summarizeDossier = (dossier: FunctionDossier) => {
   };
 };
 
-const summaryView = (
-  view: SummaryAnalysisView,
-  dossier: FunctionDossier,
-  common: ReturnType<typeof parentFields>,
-) => ({
-  kind: "summary" as const,
-  view,
-  summary: summarizeDossier(dossier),
-  coverage: completeWithinViewCoverage(1),
-  ...common,
-  unknowns: uniqueSorted([
-    ...common.unknowns,
-    ...unavailableFacetUnknowns(dossier),
-    ...unrecordedFacetUnknowns(dossier),
-  ]),
-});
-
 /** Project bounded native function facets from complete retained Evidence without reanalysis. */
 export const projectNativeFunctionView = (
   parent: AnalysisViewParent,
@@ -218,7 +202,15 @@ export const projectNativeFunctionView = (
       "Native function Evidence requires an artifact-bound subject.",
     );
   const common = parentFields(parent, dossier, artifact);
-  if (view.kind === "summary") return ok(summaryView(view, dossier, common));
+  if (view.kind === "summary") {
+    const summary = summarizeDossier(dossier);
+    const unknowns = uniqueSorted([
+      ...common.unknowns,
+      ...unavailableFacetUnknowns(dossier),
+      ...unrecordedFacetUnknowns(dossier),
+    ]);
+    return completeSummaryView({ ...common, unknowns }, view, summary);
+  }
   const availability = facetAvailability(dossier, view.facet);
   if (availability?.available === false)
     common.unknowns = uniqueSorted([...common.unknowns, availability.reason]);

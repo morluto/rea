@@ -23,6 +23,7 @@ import {
   evidenceFileTarget,
   evidenceSchema,
   immutableEvidence,
+  indexEvidenceById,
   parseEvidence,
   providerSchema,
   type Evidence,
@@ -201,9 +202,7 @@ export const evidenceBundleForTarget = (
   bundle: EvidenceBundle,
   sha256: string,
 ): EvidenceBundle => {
-  const recordsById = new Map(
-    bundle.records.map((record) => [record.evidence_id, record]),
-  );
+  const recordsById = indexEvidenceById(bundle.records);
   const histories = groupUnknownHistories(bundle.unknowns);
   const retained = new Set<string>();
   const dependents = new Map<string, Set<string>>();
@@ -487,9 +486,7 @@ const validateUnknownGraph = (
   unknowns: readonly ResidualUnknown[],
   records: readonly Evidence[],
 ): void => {
-  const evidenceById = new Map(
-    records.map((record) => [record.evidence_id, record]),
-  );
+  const evidenceById = indexEvidenceById(records);
   const histories = groupUnknownHistories(unknowns);
   const unknownById = new Map<string, ResidualUnknown>();
   for (const [id, unordered] of histories) {

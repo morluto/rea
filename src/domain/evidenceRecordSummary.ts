@@ -5,6 +5,7 @@ import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import {
   evidenceLocalTarget,
   evidenceSchema,
+  indexEvidenceById,
   type Evidence,
 } from "./evidence.js";
 import type { EvidenceBundle } from "./evidenceBundle.js";
@@ -462,9 +463,7 @@ export const inspectEvidenceLinks = (
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = options.offset ?? 0;
   const limit = options.limit ?? EVIDENCE_LINK_INSPECTION_LIMIT;
-  const retained = new Map(
-    bundle.records.map((record) => [record.evidence_id, record]),
-  );
+  const retained = indexEvidenceById(bundle.records);
   const examined = new Set<string>();
   const pending: Evidence[] = [];
   for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
