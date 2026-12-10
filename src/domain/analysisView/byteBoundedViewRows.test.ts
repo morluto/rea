@@ -1,7 +1,11 @@
 import { expect, it } from "vitest";
 
 import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
-import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+  selectViewPageWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
 
 const owner = {
   parentEvidenceId: `ev_${"a".repeat(64)}`,
@@ -174,4 +178,46 @@ it("pages unfiltered indexed rows without projecting skipped candidates", () => 
     value: { rows: [4, 7], total: 3, byte_limited: false },
   });
   expect(projected).toEqual([4, 7]);
+});
+
+it("accounts for a nested page envelope without adding top-level items", () => {
+  const row = { value: "x".repeat(32) };
+  const context = { parent_evidence_id: owner.parentEvidenceId };
+  const emptyEnvelope = {
+    ...context,
+    padding: "",
+    page: { collection: "imports", items: [] },
+    coverage: PLACEHOLDER_COVERAGE,
+  };
+  const emptyBytes = Buffer.byteLength(
+    JSON.stringify({
+      ...emptyEnvelope,
+      view_digest: "0".repeat(64),
+    }),
+  );
+  const rowsBytes = 2 * Buffer.byteLength(JSON.stringify(row)) + 1;
+  const envelope = {
+    ...emptyEnvelope,
+    padding: "x".repeat(ANALYSIS_VIEW_PAGE_BYTES - emptyBytes - rowsBytes),
+  };
+  const page = selectViewPageWithSingleRowFallback(
+    [row, row, row],
+    { offset: 0, limit: 3 },
+    { matches: undefined, project: (value) => value },
+    context,
+    "nested rows",
+    { envelope },
+  );
+  expect(page.items).toEqual([row, row]);
+  expect(page.coverage).toMatchObject({ total: 3, next_offset: 2 });
+  expect(
+    Buffer.byteLength(
+      JSON.stringify({
+        ...envelope,
+        page: { collection: "imports", items: page.items },
+        coverage: page.coverage,
+        view_digest: "0".repeat(64),
+      }),
+    ),
+  ).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
 });

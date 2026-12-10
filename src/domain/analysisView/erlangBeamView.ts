@@ -15,14 +15,12 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   artifactReportContext,
-  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import {
   PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
-  type ByteBoundedPageOwner,
+  selectViewPageWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 
 const atom = erlangBeamSchema.shape.atoms.unwrap().element;
@@ -109,7 +107,8 @@ type BeamView = z.infer<typeof erlangBeamViewRequestSchema>;
 const selectRows = (
   source: readonly Row[],
   view: BeamView,
-  owner: ByteBoundedPageOwner,
+  context: { readonly parent_evidence_id: string },
+  envelope: JsonValue,
 ) => {
   const names = filterSet(view.names);
   const indices = filterSet(view.indices);
@@ -132,11 +131,13 @@ const selectRows = (
                 modules.has(row.module)))
           );
         };
-  return selectByteBoundedViewRows(
+  return selectViewPageWithSingleRowFallback(
     source,
     view,
     { matches, project, candidateIndices: indices },
-    owner,
+    context,
+    `BEAM ${view.collection}`,
+    { envelope },
   );
 };
 
@@ -187,16 +188,10 @@ export const projectErlangBeamView = (
       page: emptyPage,
       coverage: unavailableViewCoverage(),
     });
-  const selected = selectRows(rows, view, {
-    parentEvidenceId: context.parent_evidence_id,
-    facet: `BEAM ${view.collection}`,
-    envelope: {
-      ...context,
-      page: emptyPage,
-      coverage: PLACEHOLDER_COVERAGE,
-    } as JsonValue,
-  });
-  if (!selected.ok) return selected;
-  const { items, coverage } = selectedViewPage(view.offset, selected.value);
+  const { items, coverage } = selectRows(rows, view, context, {
+    ...context,
+    page: emptyPage,
+    coverage: PLACEHOLDER_COVERAGE,
+  } as JsonValue);
   return ok({ ...context, page: { ...emptyPage, items }, coverage });
 };

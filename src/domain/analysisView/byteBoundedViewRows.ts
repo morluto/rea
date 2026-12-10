@@ -132,7 +132,8 @@ export const selectByteBoundedViewRows = <Source, Row>(
 
 /**
  * When the first row exceeds the view allowance, leave its delivery to the
- * transport. Preserve the original match total and source indices.
+ * transport. Preserve the original match total and source indices. Nested
+ * pages can supply their exact empty envelope without a top-level items field.
  */
 export const selectViewPageWithSingleRowFallback = <Source, Row>(
   rows: readonly Source[],
@@ -140,12 +141,19 @@ export const selectViewPageWithSingleRowFallback = <Source, Row>(
   selection: ByteBoundedRowSelection<Source, Row>,
   context: { readonly parent_evidence_id: string },
   facet: string,
+  options?: Pick<ByteBoundedPageOwner, "envelope">,
 ) => {
   const page = selectByteBoundedViewRows(
     rows,
     view,
     selection,
-    itemsPageOwner(context.parent_evidence_id, facet, context),
+    options === undefined
+      ? itemsPageOwner(context.parent_evidence_id, facet, context)
+      : {
+          parentEvidenceId: context.parent_evidence_id,
+          facet,
+          envelope: options.envelope,
+        },
   );
   const selected = page.ok
     ? page.value
