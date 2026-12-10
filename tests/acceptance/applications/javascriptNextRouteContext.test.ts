@@ -1,5 +1,5 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { createPackageWithOptions } from "@electron/asar";
 
 import { expect } from "vitest";
@@ -107,9 +107,11 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "app/widget/app/page.js": "export default function Page(){return null;}",
     });
     await mkdir(input);
-    // ASAR matches unpack globs against absolute source filenames.
+    // ASAR matches unpack globs against absolute source filenames, where a
+    // `**` segment skips dot-prefixed directories such as a sandbox's
+    // ~/.cache/tmp, so name the one file exactly.
     await createPackageWithOptions(source, archive, {
-      unpack: `**/${nestedManifest}`,
+      unpack: join(source, nestedManifest).split(sep).join("/"),
     });
     const companion = join(`${archive}.unpacked`, nestedManifest);
     await rm(companion);
