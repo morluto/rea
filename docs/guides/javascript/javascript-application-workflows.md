@@ -174,10 +174,11 @@ such groups by paging `javascript-facts` with the same `where`.
 
 Rows follow retained node/observation order. The default offset/limit is 0/64;
 follow `coverage.next_offset`. `javascript-facts`, `javascript-fact-groups`,
-`javascript`, and module `page` views fit the analysis-view page byte budget: a
-page may end before `limit` and continue via `coverage.next_offset`, while a
-single row exceeding the budget returns on its own for transport delivery. Page
-totals count matching retained observations,
+`javascript`, and module `page` views size pages using the analysis-view byte
+budget and may end before `limit`. An oversized row or required page context is
+preserved for transport delivery, with at most one row per page. Empty or
+exhausted pages remain empty. Selected filters and source coverage stay intact.
+Page totals count matching retained observations,
 while `source_coverage` preserves caller selection and application/semantic
 partial or unknown states. An empty or exhausted page does not establish absence
 outside examined coverage. Complete source Evidence remains available through

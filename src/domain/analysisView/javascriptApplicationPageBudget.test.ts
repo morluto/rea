@@ -442,3 +442,64 @@ it("keeps empty filters and past-end pages empty and exhausted", () => {
     },
   });
 });
+
+it("keeps retained source selection and cursors when fixed coverage exceeds the delivery allowance", () => {
+  const base = buildParent([{ path: "src/a.js", payload: "retained" }], false);
+  const sourceSelection = {
+    requested_paths: Array.from(
+      { length: 5_000 },
+      (_, index) => `src/${String(index)}/${"x".repeat(240)}.js`,
+    ),
+    unselected_files: 0,
+  };
+  const parent = {
+    ...base,
+    normalizedResult: freezeJsonSnapshot({
+      ...base.normalizedResult,
+      source_selection: sourceSelection,
+    }),
+  };
+  const views = [
+    {
+      kind: "javascript-facts",
+      where: {},
+      property_keys: [],
+      include_available_property_keys: false,
+      offset: 0,
+      limit: 64,
+    },
+    {
+      kind: "javascript-fact-groups",
+      where: {},
+      group_by: ["groupTag"],
+      offset: 0,
+      limit: 64,
+    },
+    {
+      kind: "javascript",
+      collection: "modules",
+      projection: "references",
+      where: {},
+      offset: 0,
+      limit: 64,
+    },
+  ] satisfies AnalysisViewRequest[];
+  for (const view of views) {
+    for (const [offset, examined, nextOffset] of [
+      [0, 1, 1],
+      [1, 1, null],
+      [2, 0, null],
+    ] as const) {
+      const projected = projectAnalysisView(parent, { ...view, offset });
+      if (!projected.ok) throw projected.error;
+      const result = projected.value;
+      expect(result).toMatchObject({
+        source_coverage: { source_selection: sourceSelection },
+        coverage: { total: 2, examined, next_offset: nextOffset },
+      });
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeGreaterThan(
+        ANALYSIS_VIEW_PAGE_BYTES,
+      );
+    }
+  }
+});
