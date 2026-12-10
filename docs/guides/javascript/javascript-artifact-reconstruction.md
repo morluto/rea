@@ -985,10 +985,12 @@ file's declaration-level imports and records that its CommonJS require calls
 were not examined. Raising `max_heap_mb`, `analysis_timeout_ms` or
 `semantic_precision` alone does not admit the same source.
 
-Byte, entry, path, and graph-shape bounds are hard limits. The parse deadline is
-checked before and between bounded parsing and traversal phases; the synchronous
-Babel and JSON parser calls cannot be preempted mid-call, so their input byte
-bounds remain the hard protection for an individual call.
+Byte, entry, path, and graph-shape bounds are hard limits. JavaScript sources
+are parsed in the owned analysis process, so the per-source deadline and
+cancellation can stop a Babel call that is still running. `package.json`, JSON,
+HTML, and source-map files are parsed in the CLI/MCP process instead. Those
+calls are only checked before and after they run, so their input byte bounds
+remain the hard protection for an individual call.
 
 Byte-identical assets share a content-digest node. Every distinct observation
 and inventoried containment edge is retained. If parsing or artifact safety
