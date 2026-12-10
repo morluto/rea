@@ -250,8 +250,8 @@ const fileRowOf = ({ volume, file }: FileEntry, index: number) => {
     ...rest,
     volume_logical_path: volume,
     section_count: sections.length,
-    // sample-cap: File rows preview sections and report the full section count.
     sections: sections
+      // sample-cap: File rows preview sections and report the full section count.
       .slice(0, UEFI_FILE_ROW_SECTION_LIMIT)
       .map(sectionPreview),
     source_index: index,
