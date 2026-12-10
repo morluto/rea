@@ -608,9 +608,10 @@ printf '%s\n' "$*" >> "$FAKE_REA_LOG"
 exit 0
 `,
     ),
-    ...["chmod", "cp", "mkdir", "tr"].map((command) =>
-      symlink(`/usr/bin/${command}`, join(bin, command)),
+    ...["chmod", "cp", "mkdir"].map((command) =>
+      symlink(`/bin/${command}`, join(bin, command)),
     ),
+    symlink("/usr/bin/tr", join(bin, "tr")),
   ]);
   return { home, bin, temporary, npmLog, reaLog, installerStderrLog };
 };
