@@ -7,6 +7,7 @@ import {
 } from "./immutableJson.js";
 import {
   artifactInventoryResultSchema,
+  artifactRootOccurrence,
   type ArtifactInventoryCoverage,
   type ArtifactInventoryResult,
   type ArtifactNode,
@@ -130,6 +131,8 @@ export const parseArtifactInventoryEvidence = (
         carrier.subject,
       );
     });
+    if (pageGroups.length === 1)
+      return { evidence, inventory: assembleInventoryResults(pageGroups[0]!) };
     for (const pages of pageGroups)
       if (pages.length > 1) assembleInventoryResults(pages);
     try {
@@ -139,7 +142,6 @@ export const parseArtifactInventoryEvidence = (
       };
     } catch (cause: unknown) {
       if (!(cause instanceof ArtifactInventoryCompositionError)) throw cause;
-      if (pageGroups.length === 1) throw cause;
       throw new ArtifactInventoryCarrierError(cause.message, undefined, {
         cause,
       });
@@ -657,10 +659,7 @@ const validateCompleteInventory = (
     throw new ArtifactInventoryValidationError(
       "Artifact root node does not match its manifest digest",
     );
-  const rootOccurrence = inventory.occurrences.find(
-    ({ logical_path }) => logical_path === ".",
-  );
-  if (rootOccurrence === undefined)
+  if (artifactRootOccurrence(inventory) === undefined)
     throw new ArtifactInventoryValidationError(
       "Artifact root occurrence does not match its manifest representation",
     );

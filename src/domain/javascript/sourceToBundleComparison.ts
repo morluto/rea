@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { absenceClaimable } from "../comparisonSemantics.js";
@@ -278,7 +279,7 @@ const markMergedMappings = (
   input: SourceToBundleComparisonInput,
   items: readonly SourceToBundleComparisonItem[],
 ): SourceToBundleComparisonItem[] => {
-  const sourcesByNode = new Map<string, SourceToBundleComparisonItem[]>();
+  const sourcesByNode = new Map<string, string[]>();
   for (const item of items) {
     if (item.status !== "unchanged" || item.current_node_ids.length !== 1)
       continue;
@@ -288,12 +289,10 @@ const markMergedMappings = (
     );
     if (candidate === undefined) continue;
     const key = sourceToBundleCandidateIdentity(candidate);
-    sourcesByNode.set(key, [...(sourcesByNode.get(key) ?? []), item]);
+    appendToMapList(sourcesByNode, key, item.source_path);
   }
   const mergedSources = new Set(
-    [...sourcesByNode.values()]
-      .filter((group) => group.length > 1)
-      .flatMap((group) => group.map(({ source_path: path }) => path)),
+    [...sourcesByNode.values()].filter((group) => group.length > 1).flat(),
   );
   return items.map((item) => {
     if (!mergedSources.has(item.source_path)) return item;

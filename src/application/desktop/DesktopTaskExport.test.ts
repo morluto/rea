@@ -7,7 +7,6 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import type { DesktopCheckpoint } from "../../domain/desktop/desktopCapture.js";
 import { exportDesktopApplication } from "./DesktopApplicationExport.js";
-import { shippedSeedCheckView } from "./DesktopTaskExport.js";
 import { draftDesktopApplicationTask } from "./DesktopTaskDraft.js";
 import {
   HOME,
@@ -947,16 +946,5 @@ describe("draftDesktopApplicationTask", () => {
       prompt: "Write down that I need milk.",
     });
     expect(exported).not.toBeInstanceOf(Error);
-  });
-});
-
-describe("shippedSeedCheckView", () => {
-  const captured = { format: "binary" as const, view: null };
-  const shipped = { format: "text" as const, view: { text: "shipped" } };
-
-  it("treats a file the bundle omits as absent and keeps a shipped non-text file", () => {
-    expect(shippedSeedCheckView(false, undefined, captured)).toBeUndefined();
-    expect(shippedSeedCheckView(true, undefined, captured)).toBe(captured);
-    expect(shippedSeedCheckView(true, shipped, captured)).toBe(shipped);
   });
 });

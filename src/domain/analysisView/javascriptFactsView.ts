@@ -573,7 +573,7 @@ export const projectJavaScriptFactGroups = (
     getFactsIndex(nodes, cacheOwner),
     selection,
     (node, observation) => {
-      const properties = projectFactProperties(observation.properties, keys);
+      const { properties } = observation;
       // Key order follows group_by, so canonical JSON identifies the combination.
       const identity = canonicalJson(
         keys.map((key) =>
@@ -601,7 +601,7 @@ export const projectJavaScriptFactGroups = (
     },
   );
   const rows = factGroupPage(groups, view).map(([, group]) => ({
-    properties: group.properties,
+    properties: projectFactProperties(group.properties, keys),
     observation_count: group.observations,
     node_count: group.nodeCount,
   }));

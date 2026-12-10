@@ -234,27 +234,31 @@ cliTest.for([
   },
 );
 
-cliTest("keeps a decimal desktop entry limit", async ({ cli }) => {
-  const root = await createTestTempDirectory("rea-desktop-limit-");
-  await writeFile(join(root, "a.txt"), "a");
-  await writeFile(join(root, "b.txt"), "b");
-  const result = await cli.run({
-    arguments: [
-      "inspect-desktop-application",
-      root,
-      "--max_entries=01",
-      "--json",
-    ],
-  });
-  expect(result.exitCode, result.stderr).toBe(0);
-  expect(parseEvidence(result.json).normalized_result).toMatchObject({
-    coverage: {
-      status: "partial",
-      entries_examined: 1,
-      limits: { max_entries: 1 },
-    },
-  });
-});
+cliTest.for(["--max-entries", "--max_entries"])(
+  "applies a decimal desktop entry limit through %s",
+  async (flag, { cli }) => {
+    const root = await createTestTempDirectory("rea-desktop-limit-");
+    await writeFile(join(root, "a.txt"), "a");
+    await writeFile(join(root, "b.txt"), "b");
+    const help = await cli.run({
+      arguments: ["inspect-desktop-application", "--help"],
+    });
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout).toContain("--max-entries");
+    expect(help.stdout).not.toContain("--max_entries");
+    const result = await cli.run({
+      arguments: ["inspect-desktop-application", root, `${flag}=01`, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseEvidence(result.json).normalized_result).toMatchObject({
+      coverage: {
+        status: "partial",
+        entries_examined: 1,
+        limits: { max_entries: 1 },
+      },
+    });
+  },
+);
 
 cliTest(
   "names an unpacked resources/app Electron folder ahead of the managed helpers it bundles",

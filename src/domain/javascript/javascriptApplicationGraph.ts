@@ -1,16 +1,13 @@
 import { z } from "zod";
 import {
+  addSortedUniqueIssue as sortedUniqueIssue,
   arrayContainerSchema,
   parseElementSteps,
 } from "../zodCollectionSteps.js";
 import { canonicalJsonDigestSteps } from "../canonicalJsonDigestSteps.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import {
-  firstNonIncreasingIndex,
-  uniqueSorted,
-  uniqueSortedBy,
-} from "../canonicalOrdering.js";
+import { uniqueSorted, uniqueSortedBy } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
   freezeJsonSnapshot,
@@ -85,21 +82,6 @@ const edgeId = (edge: EdgeSemantic): string =>
 
 /** The issue sink shared by schema refinement and stepwise checking. */
 type GraphIssueContext = Pick<z.RefinementCtx, "addIssue">;
-
-const sortedUniqueIssue = (
-  values: readonly string[],
-  path: PropertyKey[],
-  label: string,
-  context: GraphIssueContext,
-): void => {
-  const index = firstNonIncreasingIndex(values);
-  if (index !== undefined)
-    context.addIssue({
-      code: "custom",
-      message: `${label} must be sorted and unique by Unicode code point`,
-      path: [...path, index],
-    });
-};
 
 const checkEvidenceNormalization = (
   evidence: ApplicationGraphEvidence,

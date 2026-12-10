@@ -401,3 +401,12 @@ export const deliverWithService =
       ...(delivery.view === undefined ? {} : { view: delivery.view }),
     });
   };
+
+/** Request complete Evidence when the CLI owns summary and bundle delivery. */
+export const deliverCompleteWithService = (
+  ...args: Parameters<typeof deliverWithService>
+) => {
+  const deliver = deliverWithService(...args);
+  return (input: object, context: ContractCommandContext) =>
+    deliver({ ...input, detail: "complete" }, context);
+};

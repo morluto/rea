@@ -8,11 +8,11 @@ import {
   generatedRecordId,
   isLikeDefault,
   jsonCounts,
-  outermost,
   ownNamesUnreadOtherwise,
   positionalNotes,
   recordGuards,
 } from "./appTaskDraftJson.js";
+import { outermostBy } from "./appTaskDraftSteps.js";
 import {
   fileNotes,
   generatedReferenceNotes,
@@ -266,7 +266,7 @@ const valueSuggestions = (
   const leaves = (entries: readonly string[]) =>
     format === "keyfile" ? entries : innermost(entries);
   const wholes = (entries: readonly string[]) =>
-    format === "keyfile" ? entries : outermost(entries);
+    format === "keyfile" ? entries : outermostBy(entries, (pointer) => pointer);
   const edits: Suggestion[] = [];
   const ends = versions(baseline, final);
   const generatedId =

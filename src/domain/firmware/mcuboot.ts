@@ -1,3 +1,4 @@
+import { flagNames } from "../../kernel/flagNames.js";
 import { BinaryReader } from "../binaryContainer.js";
 import {
   malformedInput,
@@ -268,9 +269,6 @@ export const parseMcubootHeader = (
     );
   const imageSize = reader.u32(12);
   const flags = reader.u32(16);
-  const flagNames = FLAG_BITS.filter(([bit]) => (flags & bit) !== 0).map(
-    ([, name]) => name,
-  );
   const unknownFlags = (flags & ~KNOWN_FLAGS_MASK) >>> 0;
   return ok({
     magic,
@@ -279,7 +277,7 @@ export const parseMcubootHeader = (
     protectedTlvSize,
     imageSize,
     flags,
-    flagNames,
+    flagNames: flagNames(flags, FLAG_BITS),
     unknownFlags,
     encryptedFlag: (flags & ENCRYPTED_FLAGS_MASK) !== 0,
     compressedFlag: (flags & COMPRESSED_FLAGS_MASK) !== 0,

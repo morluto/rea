@@ -68,7 +68,8 @@ export const discoverSetupState = async (input: {
     initialDoctor.checks.some(
       ({ name, ok, detail }) =>
         !ok &&
-        (name === "hopper-demo-runtime" ||
+        (name === "hopper-shared-libraries" ||
+          name === "hopper-demo-runtime" ||
           (name === "hopper-version" && detail === "/opt/hopper/bin/Hopper")),
     );
   const linuxDistribution =

@@ -6,6 +6,7 @@ import { pythonPycSchema } from "../../src/domain/python/pythonPyc.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import {
   marshalCode,
+  marshalUnicode,
   pythonPycFixture,
   pythonPycHeader,
   pythonPycWithCode,
@@ -103,12 +104,6 @@ cliTest(
     }
   },
 );
-
-const marshalUtf8 = (bytes: Buffer): Buffer => {
-  const length = Buffer.alloc(4);
-  length.writeUInt32LE(bytes.length);
-  return Buffer.concat([Buffer.from([0x75]), length, bytes]);
-};
 
 cliTest(
   "retains distinct Python 3.13 code objects after STORE_SLICE",
@@ -606,7 +601,7 @@ cliTest(
       ...cases.map(({ input }) => Buffer.from(input, "utf8")),
       scalar,
       separate,
-    ].map(marshalUtf8);
+    ].map(marshalUnicode);
     const bytes = pythonPycWithCode(3531, "py311", { consts });
     const root = await createTestTempDirectory("rea-python-pyc-preview-");
     const path = join(root, "unicode.pyc");

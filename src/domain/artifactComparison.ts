@@ -1,10 +1,11 @@
-import { appendToMapList } from "./appendToMapList.js";
+import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { uniqueSorted } from "./canonicalOrdering.js";
 import { z } from "zod";
 
 import {
   artifactOccurrenceRelationshipCoverage,
+  artifactRootOccurrence,
   type ArtifactNode,
   type ArtifactOccurrence,
 } from "./artifactGraph.js";
@@ -340,8 +341,8 @@ const retainedComparisonInventory = (input: unknown): InventorySet => {
 const compareOccurrences = (
   left: InventorySet,
   right: InventorySet,
-  leftByPath: ReadonlyMap<string, ArtifactOccurrence[]>,
-  rightByPath: ReadonlyMap<string, ArtifactOccurrence[]>,
+  leftByPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
+  rightByPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
   evidenceLinks: readonly string[],
   coverage: { readonly root: boolean; readonly entries: boolean },
 ): {
@@ -443,15 +444,8 @@ const compareOccurrences = (
   };
 };
 
-const occurrencesByPath = (
-  occurrences: readonly ArtifactOccurrence[],
-): ReadonlyMap<string, ArtifactOccurrence[]> => {
-  const output = new Map<string, ArtifactOccurrence[]>();
-  for (const occurrence of occurrences) {
-    appendToMapList(output, occurrence.logical_path, occurrence);
-  }
-  return output;
-};
+const occurrencesByPath = (occurrences: readonly ArtifactOccurrence[]) =>
+  groupByNonNullKey(occurrences, ({ logical_path }) => logical_path);
 
 interface ClassifyPathInput {
   readonly metadata: OccurrenceMetadata;
@@ -1024,12 +1018,8 @@ const applyRootHashChange = (
     };
     return;
   }
-  const leftRoot = left.occurrences.find(
-    (occurrence) => occurrence.logical_path === ".",
-  );
-  const rightRoot = right.occurrences.find(
-    (occurrence) => occurrence.logical_path === ".",
-  );
+  const leftRoot = artifactRootOccurrence(left);
+  const rightRoot = artifactRootOccurrence(right);
   changes.push({
     classification: "changed",
     logical_path: ".",
