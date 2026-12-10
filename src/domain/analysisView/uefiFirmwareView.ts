@@ -4,6 +4,7 @@ import {
   selectByteBoundedViewRows,
   type ByteBoundedPageOwner,
 } from "./byteBoundedViewRows.js";
+import { selectViewRows } from "./selectViewRows.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
@@ -276,7 +277,17 @@ const selectedRows = (
     rows: readonly Row[],
     matches: ((row: Row) => boolean) | undefined,
     project: (row: Row, sourceIndex: number) => Item,
-  ) => selectByteBoundedViewRows(rows, view, { matches, project }, owner);
+  ) => {
+    const selected = selectByteBoundedViewRows(
+      rows,
+      view,
+      { matches, project },
+      owner,
+    );
+    return selected.ok
+      ? selected.value
+      : selectViewRows(rows, { ...view, limit: 1 }, matches, project);
+  };
   switch (view.collection) {
     case "volumes":
       return page(r.firmware_volumes, undefined, (v, i) => {
@@ -365,7 +376,5 @@ export const projectUefiFirmwareView = (
       },
     ),
   );
-  return selected.ok
-    ? selectedReportView(shared, view, details, selected.value)
-    : selected;
+  return selectedReportView(shared, view, details, selected);
 };
