@@ -9,8 +9,11 @@ import { analyzeJavaScriptApplication } from "../../support/javascriptApplicatio
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { hermesBytecodeLimitation } from "../../../src/domain/javascript/javascriptArtifactFiles.js";
 
-const analyze = async (root: string) => {
-  const analyzed = await analyzeJavaScriptApplication({ input_path: root });
+const analyze = async (root: string, sourcePaths?: readonly string[]) => {
+  const analyzed = await analyzeJavaScriptApplication({
+    input_path: root,
+    ...(sourcePaths === undefined ? {} : { source_paths: [...sourcePaths] }),
+  });
   if (!analyzed.ok) throw analyzed.error;
   return javascriptApplicationAnalysisResultSchema.parse(
     analyzed.value.normalized_result,
@@ -87,4 +90,24 @@ it("analyzes a plain-text .jsbundle as JavaScript with complete coverage", async
     properties: { file_kind: "javascript", parse_status: "complete" },
   });
   expect(result.statistics.parsed_javascript_files).toBe(1);
+});
+
+it("keeps a caller-selected Hermes bundle unanalyzed", async () => {
+  const root = await createTestTempDirectory("rea-js-hermes-selected-");
+  await writeFile(join(root, "index.js"), "export const answer = 42;");
+  await writeFile(join(root, "main.jsbundle"), hermesBytecodeFixture());
+
+  const result = await analyze(root, ["main.jsbundle"]);
+  expect(result.graph.coverage.status).toBe("partial");
+  expect(result.graph.limitations).toContain(
+    hermesBytecodeLimitation("main.jsbundle"),
+  );
+  expect(fileObservation(result, "main.jsbundle")).toMatchObject({
+    properties: {
+      file_kind: "hermes-bytecode",
+      text_status: "not-applicable",
+    },
+    evidence: { coverage: { status: "partial" } },
+  });
+  expect(result.statistics.invalid_utf8_files).toBe(0);
 });
