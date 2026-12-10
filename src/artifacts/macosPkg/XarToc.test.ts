@@ -69,6 +69,25 @@ it.each(["bad%base64", "gA==", "Zm9sZGVyL2ZpbGU="])(
   },
 );
 
+it("keeps file-name refusal precedence with mixed declarations", () => {
+  const parsed = parseXarTocXml(
+    toc(
+      '<file/><file><name>..</name><name enctype="base64">!</name></file>' +
+        "<file><name>..</name><name>valid</name></file>" +
+        "<file><name>..</name></file><file><name>ok</name><name>ok</name></file>",
+    ),
+  );
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  expect(parsed.value.files.map(({ path }) => path)).toEqual(["ok"]);
+  expect(parsed.value.refusals.map(({ error }) => error.message)).toEqual([
+    "XAR TOC <file> omits <name>",
+    "XAR TOC <name> is not valid base64-encoded UTF-8",
+    "XAR TOC <file> has conflicting <name> declarations",
+    "XAR TOC file name is not a single relative path component: ..",
+  ]);
+});
+
 it("refuses TOC XML past the node allowance before building a DOM", () => {
   const parsed = parseXarTocXml(
     toc("<x/>".repeat(MACOS_PKG_MAX_TOC_XML_NODES)),
