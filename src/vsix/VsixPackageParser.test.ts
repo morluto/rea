@@ -274,6 +274,9 @@ it.each([
             { command: "demo.run", title: "%demo.run.title%" },
             { command: "demo.missing", title: "%missing%" },
             { command: "demo.literal", title: "Run 100%" },
+            { command: "demo.label", title: "  Run Demo  " },
+            { command: "demo.padded", title: " %demo.run.title% " },
+            { command: "demo.blank", title: "\t" },
           ],
         },
       }),
@@ -295,6 +298,9 @@ it.each([
       },
       { command: "demo.missing", title: "%missing%" },
       { command: "demo.literal", title: "Run 100%" },
+      { command: "demo.label", title: "  Run Demo  " },
+      { command: "demo.padded", title: " %demo.run.title% " },
+      { command: "demo.blank", title: null },
     ]);
   },
 );
