@@ -441,6 +441,7 @@ const withRequestContext = (
   if (error instanceof HopperRemoteError)
     return new HopperRemoteError(error.code, error.safeMessage, {
       ...error,
+      selectorRecovery: error.selectorRecovery,
       cause: error.cause,
       operation: error.operation ?? entry.method,
       requestId: error.requestId ?? entry.id,

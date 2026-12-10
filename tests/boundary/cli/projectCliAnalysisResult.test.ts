@@ -237,7 +237,7 @@ it("renders related_cli_flags and related_cli_commands from the CLI command regi
   });
 
   // Operation references resolve canonical contract commands and aliased direct
-  // commands while omitting MCP-only operations such as list_procedures and open_binary.
+  // commands while omitting MCP-only operations such as open_binary.
   const operationRefs = projectAnalysisError(
     new AnalysisInputError("procedure_pseudo_code", {
       related: {
