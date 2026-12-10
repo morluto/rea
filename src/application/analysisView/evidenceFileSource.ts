@@ -4,7 +4,6 @@ import { authenticateEvidenceBundleValue } from "../EvidenceBundleFiles.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
-  AnalysisInputError,
   type AnalysisInputIssue,
   cancelledBy,
 } from "../../domain/analysisErrorCore.js";
@@ -18,7 +17,10 @@ import {
 } from "../../domain/evidenceValidation.js";
 import { isUnsupportedEvidenceFormat } from "../../domain/evidenceFormat.js";
 import { EvidenceFileError } from "../../domain/evidenceErrors.js";
-import { projectInputIssuesBounded } from "../../domain/inputIssueProjection.js";
+import {
+  invalidAnalysisInputValue,
+  projectInputIssuesBounded,
+} from "../../domain/inputIssueProjection.js";
 import { readJsonFile } from "../JsonFiles.js";
 import {
   evidenceFileEnvelopeKind,
@@ -57,17 +59,12 @@ const selectionError = (
   site: EvidenceFileSourceContext,
   message: string,
   remediationAction: string,
-): AnalysisInputError =>
-  new AnalysisInputError(
+) =>
+  invalidAnalysisInputValue(
     site.operation,
-    { conformsToInputContract: true, userMessage: message, remediationAction },
-    [
-      {
-        path: [...site.path, "evidence_id"],
-        reason: "invalid_value",
-        message,
-      },
-    ],
+    [...site.path, "evidence_id"],
+    message,
+    { conformsToInputContract: true, remediationAction },
   );
 
 /** Listed identities stay bounded so a large bundle cannot grow the error itself. */
