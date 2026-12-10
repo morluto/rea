@@ -5,6 +5,7 @@ import {
   draftFile,
   draftOf,
   jsonStateArchive,
+  passing as passingChecks,
   pointerOf,
   statePath,
 } from "./appTaskDraft.fixture.js";
@@ -52,10 +53,7 @@ const SPQR = ["84f27625d9f511f188ededd4f1920549", "SPQR"] as const;
 const drafted = (before: JsonValue, after: JsonValue) =>
   draftFile(FILE, "json", before, after);
 const passing = (view: JsonValue, checks: readonly DesktopTaskCheckInput[]) =>
-  evaluateTaskChecks(
-    checks.map((check, index) => ({ ...check, id: `c${String(index)}` })),
-    new Map([[FILE, { format: "json" as const, view }]]),
-  ).map(({ passed }) => passed);
+  passingChecks(FILE, view, checks, "json");
 
 it("guards the count of a top-level JSON array when a member is edited", () => {
   const before = [
