@@ -369,6 +369,7 @@ describe("inspect_floss_strings with a FLOSS stand-in", () => {
         expect(createRuntime).not.toHaveBeenCalled();
         expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
         expect(result.error.message).toContain(reason);
+        expect(result.error.userMessage).toContain("Ask the person");
         expect(result.error.userMessage).toContain("REA_FLOSS_COMMAND");
       } finally {
         createRuntime.mockRestore();
