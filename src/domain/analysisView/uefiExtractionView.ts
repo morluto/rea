@@ -1,4 +1,9 @@
 import { cachedImmutableJsonIndex } from "../immutableJson.js";
+import {
+  byteBoundedItemsPageOwner,
+  selectByteBoundedViewRows,
+  type ByteBoundedPageOwner,
+} from "./byteBoundedViewRows.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
@@ -24,11 +29,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  indexedRow,
-  matchingViewFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+import { indexedRow, matchingViewFields } from "./selectViewRows.js";
 
 const extraction = uefiResultSchemas.extract_uefi_firmware;
 const fileRecord = extraction.shape.files.element;
@@ -198,26 +199,52 @@ const selectedRows = (
   view: UefiExtractionView,
   r: UefiExtractResult,
   index: ExtractionIndex,
+  owner: ByteBoundedPageOwner,
 ) => {
   switch (view.collection) {
     case "files": {
       const matches = fileFilter(view);
       if (view.order !== "size-desc")
-        return selectViewRows(r.files, view, matches, indexedRow);
-      // Equal sizes keep publication order.
+        return selectByteBoundedViewRows(
+          r.files,
+          view,
+          { matches, project: indexedRow },
+          owner,
+        );
+      // Equal sizes keep publication order; the page offset counts only matches.
       const order = (index.bySize ??= r.files
         .map((_, i) => i)
         .sort((a, b) => r.files[b]!.size - r.files[a]!.size || a - b));
-      return selectViewRows(r.files, view, matches, indexedRow, order);
+      return selectByteBoundedViewRows(
+        order,
+        view,
+        {
+          matches:
+            matches === undefined
+              ? undefined
+              : (sourceIndex) => matches(r.files[sourceIndex]!),
+          project: (sourceIndex) =>
+            indexedRow(r.files[sourceIndex]!, sourceIndex),
+        },
+        owner,
+      );
     }
     case "derivations":
-      return selectViewRows(r.derivations, view, undefined, indexedRow);
+      return selectByteBoundedViewRows(
+        r.derivations,
+        view,
+        { matches: undefined, project: indexedRow },
+        owner,
+      );
     case "gaps":
-      return selectViewRows(
+      return selectByteBoundedViewRows(
         r.extraction_gaps,
         view,
-        matchingViewFields([["kind", view.gap_kinds]]),
-        indexedRow,
+        {
+          matches: matchingViewFields([["kind", view.gap_kinds]]),
+          project: indexedRow,
+        },
+        owner,
       );
   }
 };
@@ -259,10 +286,23 @@ export const projectUefiExtractionView = (
       extractionSummary(r, index),
       r.files.length,
     );
-  return selectedReportView(
-    shared,
+  const details = { uefi_extraction: index.context };
+  const selected = selectedRows(
     view,
-    { uefi_extraction: index.context },
-    selectedRows(view, r, index),
+    r,
+    index,
+    byteBoundedItemsPageOwner(
+      parent.evidenceId,
+      `UEFI extraction ${view.collection}`,
+      {
+        ...shared,
+        kind: view.kind,
+        view,
+        ...details,
+      },
+    ),
   );
+  return selected.ok
+    ? selectedReportView(shared, view, details, selected.value)
+    : selected;
 };
