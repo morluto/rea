@@ -356,70 +356,55 @@ const dependencyExtractionGaps = (
       chunk,
     ]),
   );
+  const dependencyGap = (
+    inputPath: string,
+    dependencies: readonly string[],
+    owner?: Partial<
+      Pick<
+        ExtractionGap,
+        "handler" | "provider_id" | "range" | "root_file_range"
+      >
+    >,
+  ): ExtractionGap => ({
+    kind: "missing-extractor-dependency",
+    input_path: inputPath,
+    ...emptyGap,
+    ...owner,
+    dependencies: [...dependencies],
+    continuation_id: continuation(
+      dependencies.length > 0
+        ? GAP_CONTINUATIONS["missing-extractor-dependency"]
+        : UNNAMED_DEPENDENCY_CONTINUATION,
+    ),
+  });
   return [
-    ...normalized.chunk_missing_dependencies.flatMap(
-      ({ input_path, provider_id, dependencies }): ExtractionGap[] => {
+    ...normalized.chunk_missing_dependencies.map(
+      ({ input_path, provider_id, dependencies }) => {
         const affected = chunksByKey.get(
           JSON.stringify([input_path, provider_id]),
         );
-        return [
-          {
-            kind: "missing-extractor-dependency",
-            input_path,
-            ...emptyGap,
-            ...(affected === undefined
-              ? {}
-              : {
-                  handler: affected.handler,
-                  provider_id,
-                  range: affected.range,
-                  root_file_range: affected.root_file_range,
-                }),
-            dependencies: [...dependencies],
-            continuation_id: continuation(
-              dependencies.length > 0
-                ? GAP_CONTINUATIONS["missing-extractor-dependency"]
-                : UNNAMED_DEPENDENCY_CONTINUATION,
-            ),
-          },
-        ];
+        return dependencyGap(
+          input_path,
+          dependencies,
+          affected === undefined
+            ? undefined
+            : {
+                handler: affected.handler,
+                provider_id,
+                range: affected.range,
+                root_file_range: affected.root_file_range,
+              },
+        );
       },
     ),
     ...normalized.failed_extraction_stages
       .filter(({ kind }) => kind === "missing-extractor-dependency")
-      .map(
-        ({
-          input_path,
-          provider_id,
-          handler,
-          dependencies,
-        }): ExtractionGap => ({
-          kind: "missing-extractor-dependency",
-          input_path,
-          ...emptyGap,
-          handler,
-          provider_id,
-          dependencies: [...dependencies],
-          continuation_id: continuation(
-            dependencies.length > 0
-              ? GAP_CONTINUATIONS["missing-extractor-dependency"]
-              : UNNAMED_DEPENDENCY_CONTINUATION,
-          ),
-        }),
+      .map(({ input_path, provider_id, handler, dependencies }) =>
+        dependencyGap(input_path, dependencies, { handler, provider_id }),
       ),
     // Standalone reports name only the task; do not borrow another stage's id.
-    ...normalized.missing_dependencies.map(
-      ({ input_path, dependencies }): ExtractionGap => ({
-        kind: "missing-extractor-dependency",
-        input_path,
-        ...emptyGap,
-        dependencies: [...dependencies],
-        continuation_id: continuation(
-          dependencies.length > 0
-            ? GAP_CONTINUATIONS["missing-extractor-dependency"]
-            : UNNAMED_DEPENDENCY_CONTINUATION,
-        ),
-      }),
+    ...normalized.missing_dependencies.map(({ input_path, dependencies }) =>
+      dependencyGap(input_path, dependencies),
     ),
   ];
 };

@@ -115,7 +115,9 @@ it("runs the reader on a private copy of the file in a fresh home, without the d
   expect(report.cwd).toBe(dirname(copy));
   // The reader changed only its copy, which is gone with its folder.
   expect(await readFile(join(home, NOTE), "utf8")).toBe("milk\neggs\n");
-  await expect(access(dirname(dirname(copy)))).rejects.toThrow();
+  await expect(access(dirname(dirname(copy)))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("retains a remotely owned copy until the matching lease removes it", async () => {
@@ -142,12 +144,18 @@ it("retains a remotely owned copy until the matching lease removes it", async ()
       PYTHON_READER_CLEANUP,
       JSON.stringify({ ...lease, token: "other" }),
     ]),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "RuntimeError: reader folder ownership does not match",
+    ),
+  });
   await expect(access(lease.path)).resolves.toBeUndefined();
   const refused = `import shutil\ndef fail(path): raise PermissionError("denied")\nshutil.rmtree = fail\nexec(${JSON.stringify(PYTHON_READER_CLEANUP)})`;
   await expect(
     execute(python, ["-I", "-c", refused, JSON.stringify(lease)]),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining("PermissionError: denied"),
+  });
   expect(await readFile(`${lease.path}.owner`, "utf8")).toBe(lease.token);
   await execute(python, [
     "-I",
@@ -155,8 +163,10 @@ it("retains a remotely owned copy until the matching lease removes it", async ()
     PYTHON_READER_CLEANUP,
     JSON.stringify(lease),
   ]);
-  await expect(access(lease.path)).rejects.toThrow();
-  await expect(access(`${lease.path}.owner`)).rejects.toThrow();
+  await expect(access(lease.path)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(access(`${lease.path}.owner`)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("passes maximum-length Unicode stdin through bounded arguments to the real reader", async () => {
@@ -227,7 +237,9 @@ it("answers absent for a file the home does not hold, without running the reader
     output: "lines",
   });
   expect(readerAnswerView(stdout)).toBeUndefined();
-  await expect(access(join(home, "ran"))).rejects.toThrow();
+  await expect(access(join(home, "ran"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
@@ -379,7 +391,9 @@ it("stops a reader past its timeout, with the processes it started", async () =>
   expect(view?.error).toContain("ran past its 1 s");
   expect(Date.now() - started).toBeLessThan(10_000);
   await new Promise((resolve) => setTimeout(resolve, 3500));
-  await expect(access(join(home, "late"))).rejects.toThrow();
+  await expect(access(join(home, "late"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("runs a reader whose file shares a name with the runner's own folders and files", async () => {
@@ -451,8 +465,11 @@ it("stops the reader, the processes it started and its folder when the export is
   };
   const reader = await pid();
   controller.abort(new Error("cancelled"));
-  await expect(read).rejects.toThrow();
+  await expect(read).rejects.toMatchObject({
+    _tag: "AnalysisCancelledError",
+    operation: "export_desktop_application",
+  });
   expect(await processHasStopped(reader)).toBe(true);
   const folder = (await readFile(join(out, "cwd"), "utf8")).trim();
-  await expect(access(folder)).rejects.toThrow();
+  await expect(access(folder)).rejects.toMatchObject({ code: "ENOENT" });
 });

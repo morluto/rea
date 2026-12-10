@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import {
   compareJavaScriptSourcePoints,
   javascriptSourceRangeContains,
@@ -74,9 +75,7 @@ const operatorLiteralIndex = (
     const entry = { node, range, order: order++ };
     const valueKey = literalValueKey(value);
     const id = compositeKey([valueKey, javascriptSourceRangeKey(range)]);
-    const group = byValue.get(valueKey) ?? [];
-    group.push(entry);
-    byValue.set(valueKey, group);
+    appendToMapList(byValue, valueKey, entry);
     if (!exact.has(id)) exact.set(id, entry);
     return node;
   };
@@ -156,10 +155,7 @@ export function* projectSemanticExpressionInfluence(
   );
   for (const [index, flow] of context.ir.expressionFlows.entries()) {
     if (index % 64 === 0) yield;
-    const owner =
-      flow.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(flow.ownerCallableId)?.node_id ?? null);
+    const owner = context.callableNodeId(flow.ownerCallableId);
     const node = retainSemanticGraphNode(context.state, context.file, {
       kind: "expression",
       roleKey: `operator:${index}`,

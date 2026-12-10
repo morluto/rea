@@ -221,12 +221,17 @@ A position-independent `libil2cpp.so` stores zero in most pointer slots and
 keeps the value in `R_AARCH64_RELATIVE` or `R_X86_64_RELATIVE` relocations
 (`DT_RELA`). The reader indexes loader values by virtual address while keeping
 the source bytes unchanged, so addresses are the link-time addresses and RVAs are relative to
-the first loaded segment. Word-sized AArch64 ABS64/GLOB_DAT and x86-64
-absolute/GLOB_DAT pointers can also use a defined ordinary dynamic symbol from
-the selected image. Symbol-table indices must be bounded by `DT_HASH` or
-`DT_GNU_HASH`; undefined symbols, TLS offsets and IFUNC resolver results remain
-unknown. These are static link-image derivations, not observations of runtime
-symbol binding or proof that a definition cannot be interposed. Other pointer
+the first loaded segment. Word-sized AArch64 ABS64/GLOB_DAT/JUMP_SLOT and
+x86-64 absolute/GLOB_DAT/JUMP_SLOT pointers can also use a defined ordinary
+dynamic symbol from the selected image; a JUMP_SLOT takes its bound value, not
+a lazy-binding trampoline. Symbol-table indices must be bounded by `DT_HASH` or
+`DT_GNU_HASH`. An undefined symbol with no value, bound with no addend, is
+treated as another loaded object's definition: glibc and bionic never accept
+such an entry, so the slot cannot address this image and does not count as a
+possible module, registration or type-table pointer. Its value stays unknown. Undefined symbols with a value (an executable's canonical PLT
+address), TLS offsets and IFUNC resolver results remain unknown. These are
+static link-image derivations, not observations of runtime symbol binding or
+proof that a definition cannot be interposed. Other pointer
 consumers retain their own conservative resolution policy. Android packed
 relocations (`DT_ANDROID_RELA`) are refused. No target code is executed.
 
@@ -495,8 +500,8 @@ Each category says which selected file is at fault:
 - **conflict**: both files parsed but do not agree. They may come from
   different builds, either file may be damaged, or the binary's registration
   layout may be outside coverage; nothing establishes which. The refusal has
-  code `input_conflict`, `details.failure_kind` `conflict`, `retry`
-  `after_change` and no `recovery`. `details.inputs` lists both files as
+  code `input_conflict`, `details.failure_kind` `conflict`, `retry_class`
+  `change_first` and no `recovery`. `details.inputs` lists both files as
   `{ field, path }`: `path` for the metadata and `binary_path` for the binary
   (`binary` in the CLI, after its `--binary` option). `details.path` names
   the metadata. Neither file is called malformed; select a pair from the same

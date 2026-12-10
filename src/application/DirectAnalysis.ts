@@ -1,6 +1,8 @@
+import { pathExists } from "../filesystem/pathExists.js";
 import type {
   DirectAnalysisTool,
   DirectEnhancedToolName,
+  OneShotOperation,
 } from "./oneShotOperationInput.js";
 import { admitSelectedAnalysisInput } from "./AnalysisInput.js";
 import { completedOperationEvidence } from "./binary/SessionEvidenceReuse.js";
@@ -23,7 +25,10 @@ import {
 import type { ResolvedSessionOpen } from "./binary/BinarySessionOpen.js";
 import { silentLogger } from "../logger.js";
 import type { Logger } from "pino";
-import { withEvidenceCallerInputPath } from "../domain/evidence.js";
+import {
+  indexEvidenceById,
+  withEvidenceCallerInputPath,
+} from "../domain/evidence.js";
 import { createImmutableEvidenceBundle } from "../domain/evidenceBundle.js";
 import { recognizeEvidence } from "../domain/evidenceValidation.js";
 import {
@@ -52,7 +57,7 @@ import {
 } from "../domain/evidenceErrors.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { access, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import {
   requestsStandaloneDecompile,
@@ -360,11 +365,7 @@ const runManagedProviderAnalysis = async (
 const runAnalysis = async (
   dependencies: DirectAnalysisDependencies,
   path: string,
-  tool:
-    | NativeToolName
-    | ArtifactAnalysisOperation
-    | ManagedToolName
-    | DirectAnalysisTool,
+  tool: OneShotOperation,
   arguments_: Readonly<Record<string, JsonValue>>,
   options: {
     readonly logger: Logger;
@@ -400,9 +401,7 @@ const runAnalysis = async (
     supplied: readonly Evidence[] = [],
   ): Result<null, AnalysisError> => {
     if (!options.includeEvidenceSources) return ok(null);
-    const records = new Map(
-      supplied.map((record) => [record.evidence_id, record]),
-    );
+    const records = indexEvidenceById(supplied);
     const collected = collectInvestigationEvidenceClosure(
       {
         evidenceForAnalysis: (id) =>
@@ -729,11 +728,7 @@ const workflowSnapshotNotSavedLimitation = (reason: string): string =>
 const executeAnalysisTool = async (input: {
   readonly session: BinarySession;
   readonly openedTarget: BinaryTarget;
-  readonly tool:
-    | NativeToolName
-    | ArtifactAnalysisOperation
-    | ManagedToolName
-    | DirectAnalysisTool;
+  readonly tool: OneShotOperation;
   readonly arguments: Readonly<Record<string, JsonValue>>;
   readonly evidenceParameters: Readonly<Record<string, JsonValue>>;
   readonly signal: AbortSignal;
@@ -920,7 +915,7 @@ const prepareSnapshot = async (options: {
   >
 > => {
   const { path, snapshotPath, session } = options;
-  if (snapshotPath === undefined || !(await fileExists(snapshotPath)))
+  if (snapshotPath === undefined || !(await pathExists(snapshotPath)))
     return ok({});
   const loaded = await session.readAnalysisSnapshot(
     snapshotPath,
@@ -962,11 +957,7 @@ const inspectBundleResourceInput = async (
 
 const analysisProfileForRoute = (
   route: SessionProviderRoute,
-  tool:
-    | NativeToolName
-    | ArtifactAnalysisOperation
-    | ManagedToolName
-    | DirectAnalysisTool,
+  tool: OneShotOperation,
 ): AnalysisProfileCommitment | undefined => {
   const profile = route.profile;
   const nativeDispatchProfile =
@@ -995,46 +986,23 @@ const nativeDispatchBindingProfile = (
 
 const analysisProfileForEvidence = (
   session: BinarySession,
-  tool:
-    | NativeToolName
-    | ArtifactAnalysisOperation
-    | ManagedToolName
-    | DirectAnalysisTool,
+  tool: OneShotOperation,
 ): AnalysisProfileCommitment | undefined => {
   if (!isWorkflowEvidenceTool(tool)) return session.analysisProfile(tool);
   return session.analysisProfile() ?? session.analysisProfile(tool);
 };
 
 const isWorkflowEvidenceTool = (
-  tool:
-    | NativeToolName
-    | ArtifactAnalysisOperation
-    | ManagedToolName
-    | DirectAnalysisTool,
+  tool: OneShotOperation,
 ): tool is DirectEnhancedToolName =>
   tool === "binary_overview" ||
   tool === "inspect_native_api" ||
+  tool === "inspect_procedure_hardware_instructions" ||
   tool === "inspect_native_dispatch_metadata" ||
   tool === "trace_feature" ||
   tool === "trace_native_values" ||
   tool === "trace_native_ui_action" ||
   tool === "decompile_all";
-
-const fileExists = async (path: string): Promise<boolean> => {
-  try {
-    await access(path);
-    return true;
-  } catch (cause: unknown) {
-    if (
-      typeof cause === "object" &&
-      cause !== null &&
-      "code" in cause &&
-      cause.code === "ENOENT"
-    )
-      return false;
-    throw cause;
-  }
-};
 
 const cliError = (
   error: AnalysisError,

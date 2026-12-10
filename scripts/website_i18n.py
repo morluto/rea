@@ -25,6 +25,14 @@ ATTRIBUTES = {"alt", "aria-label", "aria-description", "title", "placeholder"}
 PLACEHOLDER = re.compile(r"\{([a-zA-Z][a-zA-Z0-9_]*)\}")
 LITERALS = {"REA", "Reverse Engineer Anything", "REA · Reverse Engineer Anything", "GitHub", "Discord", "FAQ", "MCP", "CLI", "CSV", "JSON", "HTML", "CSS", "JavaScript", "Electron", "Hopper", "Ghidra", "IDA", "Windows", "Linux", "macOS", "Notion", "DX-Ball", "TH04", "TH08", "TH095", "Aegis", "SHA-1", "HMAC", "Node.js", "Windows PowerShell", "macOS · Homebrew", "npm", "npx", "DOS", "PC-98"}
 FALLBACK_NOTICE = "Translation is being updated. Read this page in English for now."
+# The browser-language suggestion speaks the offered language, so each catalog
+# names itself. These labels decorate the selector and never gate a page.
+SUGGESTION_OFFER = "View this page in English"
+SUGGESTION_DISMISS = "Dismiss"
+SUGGESTION_NOTES = {
+    SUGGESTION_OFFER: "Offer this page in your own language and name it, for example Ver esta página em português.",
+    SUGGESTION_DISMISS: "Accessible name of the button that hides the language offer.",
+}
 
 
 LANGUAGE_CODE = re.compile(r"[a-z]{2}(?:-[A-Z][a-z]{3})?(?:-[A-Z]{2})?")
@@ -75,23 +83,15 @@ def languages(root):
             raise ValueError(f"Duplicate README edition: {item['readme']}")
         codes.add(item["code"])
         filenames.add(item["readme"])
-    if editions and ({item["readme"] for item in data} != editions):
+    if editions and filenames != editions:
         raise ValueError("Website languages must match the README language editions")
     return data
 
 
 def reading_pages(site):
     """Discover authored reading pages, leaving target applications untouched."""
-    from website import NOTES_FIXTURES, PageMetadata
-    pages = []
-    for path in sorted(site.rglob("*.html")):
-        if path.relative_to(site).as_posix() in NOTES_FIXTURES:
-            continue
-        metadata = PageMetadata()
-        metadata.feed(path.read_text(encoding="utf-8"))
-        if not metadata.noindex:
-            pages.append(path)
-    return pages
+    from website import NOTES_FIXTURES, indexable_pages
+    return [path for path, _, _ in indexable_pages(site, NOTES_FIXTURES)]
 
 
 def localized_path(relative, code):
@@ -99,8 +99,12 @@ def localized_path(relative, code):
     return Path(relative) if code == "en" else Path(code) / relative
 
 
-def language_markup(root, relative, code="en", available=None):
-    """Render a keyboard-accessible same-page selector and reciprocal hreflang links."""
+def language_markup(root, relative, code="en", available=None, suggestions=None):
+    """Render a keyboard-accessible same-page selector and reciprocal hreflang links.
+
+    Suggestions map a language code to its own offer and dismiss labels; the
+    browser-language offer reads them from the selector's translated choices.
+    """
     from website import SITE_ORIGIN, page_route
     inventory = languages(root)
     available = set(available) if available is not None else {item["code"] for item in inventory}
@@ -114,7 +118,9 @@ def language_markup(root, relative, code="en", available=None):
         href = base + target
         active = ' aria-current="true"' if item["code"] == code else ""
         fallback = " · English" if item["code"] not in available else ""
-        choices.append(f'<a href="{href}" lang="{item["code"]}" dir="{item["dir"]}" data-language="{item["code"]}"{active}>{escape(item["name"])}{fallback}</a>')
+        labels = (suggestions or {}).get(item["code"]) if item["code"] in available else None
+        offer = f' data-offer="{escape(labels[0], quote=True)}" data-dismiss="{escape(labels[1], quote=True)}"' if labels else ""
+        choices.append(f'<a href="{href}" lang="{item["code"]}" dir="{item["dir"]}" data-language="{item["code"]}"{offer}{active}>{escape(item["name"])}{fallback}</a>')
         if item["code"] in available:
             alternates.append(f'<!-- prettier-ignore -->\n<link rel="alternate" hreflang="{item["code"]}" href="{SITE_ORIGIN}/{target}" />')
     alternates.append(f'<!-- prettier-ignore -->\n<link rel="alternate" hreflang="x-default" href="{SITE_ORIGIN}/{route}" />')
@@ -232,12 +238,17 @@ def prose_units(source, path):
     """Extract paragraph-sized units, or individual orphan text when structure requires it."""
     document = Document(source)
     units = []
+    shared_bounds = [
+        (
+            source.find(f"<!-- website:{name}:start -->"),
+            source.find(f"<!-- website:{name}:end -->"),
+        )
+        for name in ("sharing", "header", "footer")
+    ]
 
     def context(start):
-        for name in ("sharing", "header", "footer"):
-            begin, end = source.find(f"<!-- website:{name}:start -->"), source.find(f"<!-- website:{name}:end -->")
-            if begin >= 0 and begin < start < end:
-                return "shared"
+        if any(0 <= begin < start < end for begin, end in shared_bounds):
+            return "shared"
         return "page:" + path
 
     def visit(node):
@@ -294,6 +305,8 @@ def attribute_units(source, path):
 def runtime_units(root):
     """Extract the constrained t("literal", namedValues) authoring form directly."""
     yield "fallback", FALLBACK_NOTICE, "scripts/website_i18n.py", ""
+    for text in SUGGESTION_NOTES:
+        yield "suggestion", text, "scripts/website_i18n.py", ""
     site = root / "website/public"
     for path in sorted((site / "assets").glob("*.js")):
         if path.name == "i18n.js":  # Owns t itself, rather than reader-facing calls.
@@ -320,6 +333,16 @@ def read_runtime(root, page=None):
             if reference is not None:
                 scripts.add((page.parent / unquote(reference.path)).resolve().relative_to(site.resolve()).as_posix())
     return list(dict.fromkeys(text for script, text, _, _ in units if script in scripts))
+
+
+def figure_units(source, name):
+    """Yield gettext keys and source nodes for translatable SVG labels."""
+    context = "figure:" + name
+    for node in Document(source).nodes:
+        if node.tag in {"text", "title", "desc"} and not any(isinstance(child, Node) for child in node.children):
+            text = unescape(source[node.open_end:node.end_start]).strip()
+            if translatable(text):
+                yield (context, text), node
 
 
 def source_catalog(root):
@@ -349,13 +372,12 @@ def source_catalog(root):
             add(context, text, slots, "website/public/" + relative, node.line)
     for _, text, reference, line in runtime_units(root):
         add("runtime", text, {}, reference, line)
+    for text, note in SUGGESTION_NOTES.items():
+        entries[("runtime", text)].comment = note
     for path in sorted((site / "assets/figures").glob("*.svg")):
         source = path.read_text(encoding="utf-8")
-        for node in Document(source).nodes:
-            if node.tag in {"text", "title", "desc"} and not any(isinstance(child, Node) for child in node.children):
-                text = unescape(source[node.open_end:node.end_start]).strip()
-                if translatable(text):
-                    add("figure:" + path.name, text, {}, "website/public/assets/figures/" + path.name, node.line)
+        for (context, text), node in figure_units(source, path.name):
+            add(context, text, {}, "website/public/assets/figures/" + path.name, node.line)
     return catalog
 
 
@@ -499,9 +521,9 @@ def relative_reference(reference, source_path, output_path, site, available, cod
     return urlunsplit(("", "", quote(destination, safe="/"), parsed.query, parsed.fragment))
 
 
-def replace_language_markup(source, root, relative, code, available):
+def replace_language_markup(source, root, relative, code, available, suggestions=None):
     """Derive selectors and alternates from the same page-level completeness decision."""
-    selector, alternates = language_markup(root, relative, code, available)
+    selector, alternates = language_markup(root, relative, code, available, suggestions)
     document = Document(source)
     picker = next(node for node in document.nodes if node.tag == "details" and node.attrs.get("class") == "language-picker")
     source = apply_edits(source, [(picker.start, picker.end, selector)])
@@ -509,13 +531,56 @@ def replace_language_markup(source, root, relative, code, available):
     return re.sub(pattern, lambda match: match[1] + "\n" + alternates + "\n" + match[2], source, flags=re.DOTALL)
 
 
-def render_page(root, source_path, language, messages, available, figures, page_languages):
-    """Create one complete translation, preserving routes, code, IDs and reference data."""
-    from website import SITE_ORIGIN, PageMetadata, page_url
+def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, available=(), figures=()):
+    """Rewrite start tags against the output route without changing adjacent markup."""
+    from website import page_url
     site = root / "website/public"
     relative = source_path.relative_to(site).as_posix()
     code = language["code"]
     output_path = site / localized_path(relative, code)
+    canonical = page_url(site, output_path)
+    replacements = []
+    for node in Document(source).nodes:
+        if "data-language" in node.attrs:
+            continue  # The shared language markup is rebuilt for the output route.
+        raw = source[node.start:node.open_end]
+        if metadata is not None:
+            if node.tag == "html":
+                raw = replace_attribute(raw, "lang", code)
+                raw = raw[:-1] + f' dir="{language["dir"]}">'
+            if node.tag == "meta":
+                key = node.attrs.get("property") or node.attrs.get("name")
+                if key in {"og:title", "twitter:title"}:
+                    raw = replace_attribute(raw, "content", metadata.titles[0])
+                elif key in {"og:description", "twitter:description"}:
+                    raw = replace_attribute(raw, "content", metadata.descriptions[0])
+                elif key == "og:url":
+                    raw = replace_attribute(raw, "content", canonical)
+        for attribute in ("href", "src"):
+            if attribute not in node.attrs:
+                continue
+            reference = node.attrs[attribute]
+            if node.tag == "link" and node.attrs.get("rel") == "canonical":
+                value = canonical
+            else:
+                value = relative_reference(reference, source_path, output_path, site, available, code, figures)
+            raw = replace_attribute(raw, attribute, value)
+        if metadata is None:
+            if node.tag == "meta" and node.attrs.get("property") == "og:url":
+                raw = replace_attribute(raw, "content", canonical)
+            if node.tag == "html":
+                raw = raw[:-1] + ' data-translation-fallback="true">'
+        if raw != source[node.start:node.open_end]:
+            replacements.append((node.start, node.open_end, raw))
+    return apply_edits(source, replacements)
+
+
+def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None):
+    """Create one complete translation, preserving routes, code, IDs and reference data."""
+    from website import PageMetadata
+    site = root / "website/public"
+    relative = source_path.relative_to(site).as_posix()
+    code = language["code"]
     source = source_path.read_text(encoding="utf-8")
     source = render_prose(source, relative, messages)
     metadata = PageMetadata()
@@ -526,36 +591,8 @@ def render_page(root, source_path, language, messages, available, figures, page_
         replacements[node.start] = replace_attribute(raw, attribute, messages[(context, text)])
     source = apply_edits(source, [(node.start, node.open_end, replacements[node.start]) for node in Document(source).nodes if node.start in replacements])
     metadata.feed(source)
-    canonical = page_url(site, output_path)
-    replacements = []
-    for node in Document(source).nodes:
-        if "data-language" in node.attrs:
-            continue  # The shared language markup is rebuilt for the output route.
-        raw = source[node.start:node.open_end]
-        if node.tag == "html":
-            raw = replace_attribute(raw, "lang", code)
-            raw = raw[:-1] + f' dir="{language["dir"]}">'
-        if node.tag == "meta":
-            key = node.attrs.get("property") or node.attrs.get("name")
-            if key in {"og:title", "twitter:title"}:
-                raw = replace_attribute(raw, "content", metadata.titles[0])
-            elif key in {"og:description", "twitter:description"}:
-                raw = replace_attribute(raw, "content", metadata.descriptions[0])
-            elif key == "og:url":
-                raw = replace_attribute(raw, "content", canonical)
-        for attribute in ("href", "src"):
-            if attribute not in node.attrs:
-                continue
-            reference = node.attrs[attribute]
-            if node.tag == "link" and node.attrs.get("rel") == "canonical":
-                value = canonical
-            else:
-                value = relative_reference(reference, source_path, output_path, site, available, code, figures)
-            raw = replace_attribute(raw, attribute, value)
-        if raw != source[node.start:node.open_end]:
-            replacements.append((node.start, node.open_end, raw))
-    source = apply_edits(source, replacements)
-    source = replace_language_markup(source, root, relative, code, page_languages)
+    source = rewrite_edition_tags(root, source_path, source, language, metadata=metadata, available=available, figures=figures)
+    source = replace_language_markup(source, root, relative, code, page_languages, suggestions)
     runtime = {text: messages[("runtime", text)] for text in read_runtime(root, source_path)}
     payload = json.dumps(runtime, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026")
     # Only Korean editions request the font stylesheet; English fallbacks keep
@@ -588,33 +625,14 @@ def required_messages(root, path, template):
     return required
 
 
-def render_fallback(root, path, language, page_languages, messages):
+def render_fallback(root, path, language, page_languages, messages, suggestions=None):
     """Expose a clear English fallback instead of a stale or partially translated article."""
-    from website import page_url
-    site = root / "website/public"
-    relative = path.relative_to(site).as_posix()
+    relative = path.relative_to(root / "website/public").as_posix()
     code = language["code"]
-    output_path = site / localized_path(relative, code)
     source = path.read_text(encoding="utf-8")
-    edits = []
-    canonical = page_url(site, output_path)
-    for node in Document(source).nodes:
-        if "data-language" in node.attrs:
-            continue  # The shared language markup is rebuilt for the output route.
-        raw = source[node.start:node.open_end]
-        for attribute in ("href", "src"):
-            if attribute in node.attrs:
-                value = canonical if node.tag == "link" and node.attrs.get("rel") == "canonical" else relative_reference(node.attrs[attribute], path, output_path, site, set(), code, set())
-                raw = replace_attribute(raw, attribute, value)
-        if node.tag == "meta" and node.attrs.get("property") == "og:url":
-            raw = replace_attribute(raw, "content", canonical)
-        if node.tag == "html":
-            raw = raw[:-1] + ' data-translation-fallback="true">'
-        if raw != source[node.start:node.open_end]:
-            edits.append((node.start, node.open_end, raw))
-    source = apply_edits(source, edits)
+    source = rewrite_edition_tags(root, path, source, language)
     source = source.replace("</head>", '<meta name="robots" content="noindex, follow" />\n  </head>')
-    source = replace_language_markup(source, root, relative, code, page_languages)
+    source = replace_language_markup(source, root, relative, code, page_languages, suggestions)
     notice = messages.get(("runtime", FALLBACK_NOTICE), FALLBACK_NOTICE)
     translated = ("runtime", FALLBACK_NOTICE) in messages
     # An untranslated notice is English text and keeps English direction.
@@ -635,6 +653,11 @@ def build_translations(root, destination, finalize=None):
     catalogs = {language["code"]: checked_catalog(root, language, template)[0] for language in inventory[1:]}
     required = {path.relative_to(site).as_posix(): required_messages(root, path, template) for path in pages}
     page_languages = {relative: {"en"} | {code for code, messages in catalogs.items() if keys <= messages.keys()} for relative, keys in required.items()}
+    suggestions = {"en": (SUGGESTION_OFFER, SUGGESTION_DISMISS)}
+    for code, messages in catalogs.items():
+        offer, dismiss = (messages.get(("runtime", text)) for text in (SUGGESTION_OFFER, SUGGESTION_DISMISS))
+        if offer and dismiss:
+            suggestions[code] = offer, dismiss
     # Finish rendering before replacing the previous preview/publish artifact.
     with TemporaryDirectory(prefix=".i18n-", dir=root / "website") as directory:
         staging = Path(directory) / "site"
@@ -642,20 +665,18 @@ def build_translations(root, destination, finalize=None):
         for path in pages:
             relative = path.relative_to(site).as_posix()
             output = staging / relative
-            output.write_text(replace_language_markup(path.read_text(encoding="utf-8"), root, relative, "en", page_languages[relative]), encoding="utf-8")
+            output.write_text(replace_language_markup(path.read_text(encoding="utf-8"), root, relative, "en", page_languages[relative], suggestions), encoding="utf-8")
         for language in inventory[1:]:
             messages = catalogs[language["code"]]
             available = {relative for relative, codes in page_languages.items() if language["code"] in codes}
             figures = set()
             for path in sorted((site / "assets/figures").glob("*.svg")):
                 source = path.read_text(encoding="utf-8")
-                edits = []
-                for node in Document(source).nodes:
-                    if node.tag in {"text", "title", "desc"} and not any(isinstance(child, Node) for child in node.children):
-                        text = unescape(source[node.open_end:node.end_start]).strip()
-                        if translatable(text) and ("figure:" + path.name, text) in messages:
-                            translated = messages[("figure:" + path.name, text)]
-                            edits.append((node.open_end, node.end_start, escape(translated, quote=False)))
+                edits = [
+                    (node.open_end, node.end_start, escape(messages[key], quote=False))
+                    for key, node in figure_units(source, path.name)
+                    if key in messages
+                ]
                 translated = apply_edits(source, edits)
                 output = staging / "assets/localized" / language["code"] / path.relative_to(site / "assets")
                 output.parent.mkdir(parents=True, exist_ok=True)
@@ -665,7 +686,7 @@ def build_translations(root, destination, finalize=None):
                 relative = path.relative_to(site).as_posix()
                 output = staging / localized_path(relative, language["code"])
                 output.parent.mkdir(parents=True, exist_ok=True)
-                rendered = render_page(root, path, language, messages, available, figures, page_languages[relative]) if relative in available else render_fallback(root, path, language, page_languages[relative], messages)
+                rendered = render_page(root, path, language, messages, available, figures, page_languages[relative], suggestions) if relative in available else render_fallback(root, path, language, page_languages[relative], messages, suggestions)
                 output.write_text(rendered, encoding="utf-8")
             fallback_count = len(pages) - len(available)
             if fallback_count:

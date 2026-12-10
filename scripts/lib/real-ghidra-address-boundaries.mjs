@@ -95,8 +95,10 @@ export async function verifyGhidraAddressBoundaries(
     try {
       await cli(command, representations[0], flags);
     } catch (error) {
+      // The command owner reports a nonzero exit with its retained output.
+      assert.equal(error.name, "VerifierCommandExitError", String(error));
       assert.equal(error.code, 1);
-      failure = JSON.parse(error.stdout);
+      failure = JSON.parse(error.snapshot.stdout.text);
     }
     if (!mutable && operation === "annotate_native_function") {
       assert.equal(failure?.code, "capability_unavailable");

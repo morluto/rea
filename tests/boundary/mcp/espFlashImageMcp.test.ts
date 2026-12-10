@@ -16,6 +16,7 @@ import {
   otaRecord,
 } from "../../../src/domain/firmware/espFlash.fixture.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { espFlashSelectionError } from "../../../src/domain/firmware/espFlashSelection.js";
 import {
   artifactExtractionResultSchema,
@@ -152,10 +153,7 @@ it.each(["compact"] as const)(
       });
       expect(JSON.stringify(summaryRoot)).not.toContain('"segments"');
       const extracted = await call("extract_artifact", {});
-      expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-      const result = artifactExtractionResultSchema.parse(
-        parseEvidence(extracted.structuredContent).normalized_result,
-      );
+      const result = evidenceResult(extracted, artifactExtractionResultSchema);
       outputRoot = result.output_root;
       // nvs at flash 0x9000 is file offset 0x8000 in a dump read from 0x1000.
       expect(
@@ -260,10 +258,8 @@ it("summarizes a populated app slot and an erased one, and retains their full fa
   ).toEqual(new Set(["mapped", "loaded"]));
   // The summary points at the inventory Evidence, which keeps full facts.
   const complete = await call("inspect_artifact", {});
-  expect(complete.isError, JSON.stringify(complete)).not.toBe(true);
-  const inventory = artifactInspectionResultSchema.parse(
-    parseEvidence(complete.structuredContent).normalized_result,
-  ).substeps[0]?.evidence;
+  const inventory = evidenceResult(complete, artifactInspectionResultSchema)
+    .substeps[0]?.evidence;
   expect(summary.inventory_evidence_ids).toContain(inventory?.evidence_id);
   const full = completeAppsSchema.parse(
     artifactInventoryResultSchema

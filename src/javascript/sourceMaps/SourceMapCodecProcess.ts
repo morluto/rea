@@ -1,3 +1,4 @@
+import { createInterface } from "node:readline";
 import { readStableArtifact } from "../../resources/index.js";
 import {
   selectedSourceMapLimits,
@@ -20,14 +21,14 @@ import { z } from "zod";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 
 /** Dedicated process entrypoint invoked only for an explicitly selected map. */
-const execute = async (): Promise<string> => {
+const execute = async (
+  path: string | undefined,
+  selection: unknown,
+): Promise<string> => {
   try {
-    const path = process.argv[2];
     if (path === undefined)
       throw malformedInput(SOURCE_MAP_FORMAT, "Codec request path is missing.");
-    const selected = sourceMapLimitsSchema.parse(
-      JSON.parse(process.argv[3] ?? "{}"),
-    );
+    const selected = sourceMapLimitsSchema.parse(selection);
     const limits = selectedSourceMapLimits(selected);
     const data = await readStableArtifact(path, limits.outputBytes);
     // Source maps on disk may carry a BOM signature (RFC 8259 8.1).
@@ -89,4 +90,23 @@ const execute = async (): Promise<string> => {
   }
 };
 
-process.stdout.write(await execute());
+if (process.argv[2] === "--session") {
+  const requests = createInterface({
+    input: process.stdin,
+    crlfDelay: Infinity,
+  });
+  for await (const line of requests) {
+    const request = JSON.parse(line);
+    const reply = await execute(request.path, request.limits);
+    await new Promise<void>((resolve, reject) => {
+      process.stdout.write(reply + "\n", (error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+  }
+} else {
+  process.stdout.write(
+    await execute(process.argv[2], JSON.parse(process.argv[3] ?? "{}")),
+  );
+}

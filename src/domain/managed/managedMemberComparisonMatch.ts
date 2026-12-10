@@ -1,3 +1,4 @@
+import { groupByNonNullKey } from "../appendToMapList.js";
 import type { ManagedComparisonScope } from "./managedMemberComparisonCoverage.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import {
@@ -131,74 +132,47 @@ const keyField = (item: Field, declared: DeclaredName): Keyed<Field> => ({
   structuralKey: null,
 });
 
-const matchMethods = (
-  left: readonly Keyed<Method>[],
-  right: readonly Keyed<Method>[],
+const matchMembers = <Item extends Declared>(
+  left: readonly Keyed<Item>[],
+  right: readonly Keyed<Item>[],
+  exactBasis: "exact-il-signature" | "field-signature",
   allowRemap: boolean,
-) =>
-  matchByKeys({
-    left,
-    right,
-    rounds: [
-      {
-        basis: "exact-il-signature",
-        key: declaredAs(({ exactKey }) => exactKey),
-      },
-      {
-        basis: "exact-signature",
-        key: ({ signatureKey }) => signatureKey,
-        competitionKey: ({ signatureId }) => signatureId,
-      },
-      {
-        basis: "structural-method-shape",
-        // An unresolved owner has no declared shape match to prove.
-        key: declaredAs((keyed) =>
-          keyed.identityUnavailable ? null : keyed.structuralKey,
-        ),
-        competitionKey: ({ structuralKey }) => structuralKey,
-      },
-      {
-        basis: "exact-il-signature",
-        key: ({ exactKey }) => (allowRemap ? exactKey : null),
-        remap: true,
-      },
-      {
-        basis: "structural-method-shape",
-        key: ({ structuralKey }) => (allowRemap ? structuralKey : null),
-        competitionKey: ({ structuralKey }) => structuralKey,
-        remap: true,
-      },
-    ],
+) => {
+  const structural = exactBasis === "exact-il-signature";
+  const rounds: MatchRound<Item>[] = [
+    { basis: exactBasis, key: declaredAs(({ exactKey }) => exactKey) },
+    {
+      basis: "exact-signature",
+      key: ({ signatureKey }) => signatureKey,
+      competitionKey: ({ signatureId }) => signatureId,
+    },
+  ];
+  if (structural)
+    rounds.push({
+      basis: "structural-method-shape",
+      // An unresolved owner has no declared shape match to prove.
+      key: declaredAs((keyed) =>
+        keyed.identityUnavailable ? null : keyed.structuralKey,
+      ),
+      competitionKey: ({ structuralKey }) => structuralKey,
+    });
+  rounds.push({
+    basis: exactBasis,
+    key: ({ exactKey }) => (allowRemap ? exactKey : null),
+    remap: true,
   });
+  if (structural)
+    rounds.push({
+      basis: "structural-method-shape",
+      key: ({ structuralKey }) => (allowRemap ? structuralKey : null),
+      competitionKey: ({ structuralKey }) => structuralKey,
+      remap: true,
+    });
+  return matchByKeys<Item>({ left, right, rounds });
+};
 
-const matchFields = (
-  left: readonly Keyed<Field>[],
-  right: readonly Keyed<Field>[],
-  allowRemap: boolean,
-) =>
-  matchByKeys({
-    left,
-    right,
-    rounds: [
-      {
-        basis: "field-signature",
-        key: declaredAs(({ exactKey }) => exactKey),
-      },
-      {
-        basis: "exact-signature",
-        key: ({ signatureKey }) => signatureKey,
-        competitionKey: ({ signatureId }) => signatureId,
-      },
-      {
-        basis: "field-signature",
-        key: ({ exactKey }) => (allowRemap ? exactKey : null),
-        remap: true,
-      },
-    ],
-  });
-
-export type ManagedMethodMatches = ReturnType<typeof matchMethods>;
-export type ManagedFieldMatches = ReturnType<typeof matchFields>;
+export type ManagedMethodMatches = ReturnType<typeof matchMembers<Method>>;
+export type ManagedFieldMatches = ReturnType<typeof matchMembers<Field>>;
 
 interface MatchRound<Item> {
   readonly basis: ConcreteMatchBasis;
@@ -265,13 +239,13 @@ const matchByKeys = <Item extends Declared>({
       round.remap === true
         ? ownerlessContested([openLeft, openRight], competitionKey)
         : new Set<string>();
-    const leftGroups = groupBy(
+    const leftGroups = groupByNonNullKey(
       round.remap === true
         ? remappable(openLeft, unpairedRight, competitionKey, remapContested)
         : openLeft.filter(declarable),
       round.key,
     );
-    const rightGroups = groupBy(
+    const rightGroups = groupByNonNullKey(
       round.remap === true
         ? remappable(openRight, unpairedLeft, competitionKey, remapContested)
         : openRight.filter(declarable),
@@ -349,8 +323,8 @@ const unresolvedSignatureAmbiguities = <Item extends Declared>(
 ): Ambiguous<Item>[] => {
   const key = (member: Keyed<Item>): string =>
     competitionIdentityKey(member, member.signatureId) ?? "";
-  const leftGroups = groupBy(left, key);
-  const rightGroups = groupBy(right, key);
+  const leftGroups = groupByNonNullKey(left, key);
+  const rightGroups = groupByNonNullKey(right, key);
   const groups: Ambiguous<Item>[] = [];
   for (const [signature, leftItems] of leftGroups) {
     const rightItems = rightGroups.get(signature);
@@ -446,21 +420,6 @@ const declaredCandidates = <Item extends Declared>(
   };
 };
 
-const groupBy = <Item>(
-  items: readonly Item[],
-  keyOf: (item: Item) => string | null,
-): Map<string, readonly Item[]> => {
-  const grouped = new Map<string, Item[]>();
-  for (const item of items) {
-    const key = keyOf(item);
-    if (key === null) continue;
-    const bucket = grouped.get(key) ?? [];
-    bucket.push(item);
-    grouped.set(key, bucket);
-  }
-  return grouped;
-};
-
 /**
  * Pair only members whose declaring type both sides observed. A member outside
  * the other side's selection stays one-sided, so a type selection never yields
@@ -502,8 +461,8 @@ export const keyMembers = (
   right: ManagedMemberComparisonSide,
   scope: ManagedComparisonScope,
 ): {
-  readonly methodMatches: ReturnType<typeof matchMethods>;
-  readonly fieldMatches: ReturnType<typeof matchFields>;
+  readonly methodMatches: ManagedMethodMatches;
+  readonly fieldMatches: ManagedFieldMatches;
 } => {
   const declared = (
     inspection: ManagedMemberInspection,
@@ -530,9 +489,10 @@ export const keyMembers = (
       right.result.methods,
       matchable,
       (a, b) =>
-        matchMethods(
+        matchMembers(
           a,
           b,
+          "exact-il-signature",
           scope.left.inventoryComplete.method &&
             scope.right.inventoryComplete.method,
         ),
@@ -544,9 +504,10 @@ export const keyMembers = (
       right.result.fields,
       matchable,
       (a, b) =>
-        matchFields(
+        matchMembers(
           a,
           b,
+          "field-signature",
           scope.left.inventoryComplete.field &&
             scope.right.inventoryComplete.field,
         ),

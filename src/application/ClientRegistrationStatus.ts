@@ -15,6 +15,7 @@ import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
 import {
+  throwCleanupFailure,
   contributingRegistrationSource,
   hasProjectRegistrationContribution,
   inlineRegistrationOrigins,
@@ -26,19 +27,21 @@ import {
 } from "./ClientConfigurationFiles.js";
 
 export type { ClientRegistrationScope };
-import { effectiveClientServer } from "./ClientConfigurationDocument.js";
+import {
+  effectiveClientServer,
+  type ClientConfigurationDocument,
+} from "./ClientConfigurationDocument.js";
 import { lstat, stat } from "node:fs/promises";
 import { err, ok, type Result } from "../domain/result.js";
 
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
+import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
 import {
-  MCP_STARTUP_POLICY,
-  mcpProviderDeadlineAllowanceMs,
-  recommendedMcpToolTimeoutMs,
-  recommendedMcpToolTimeoutSeconds,
-  type McpToolTimeoutInputs,
-} from "../config/mcpStartupPolicy.js";
+  clientDeadlineAdvisories,
+  planClientDeadlines,
+  type ClientDeadlinePlan,
+} from "./ClientDeadlines.js";
 import {
   inspectClientRegistrationCommand,
   managedClientLauncher,
@@ -47,6 +50,7 @@ import {
   type ClientRegistrationCommandIdentity,
 } from "./ClientRegistrationIdentity.js";
 import {
+  clientDeadlines,
   clientEvidencePaths,
   clientOwnershipEvidencePaths,
   manualRegistrationRemediation,
@@ -71,7 +75,6 @@ import type { ArtifactResourceScope } from "../resources/index.js";
 import {
   clientRegistrationActivation,
   clientRegistrationOwnership,
-  hasPositiveCodexStartupTimeout,
   parseClientRegistrationPolicy,
   parseClientRegistrationLauncher,
   clientRegistrationOwnershipRemediation,
@@ -81,7 +84,8 @@ import {
 import { admitClientStdioConnection } from "./ClientRegistrationConnection.js";
 import type { ConfigurationError } from "../domain/configurationErrors.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 
 interface ClientRegistrationStatusBase {
   readonly client: string;
@@ -94,7 +98,7 @@ interface ClientRegistrationStatusBase {
   readonly command_identity: ClientRegistrationCommandIdentity;
   /** Exact package reference requested by npx/bunx, when registration uses one. */
   readonly package_reference?: string;
-  /** Non-blocking timeout guidance; caller-selected values remain aligned. */
+  /** Timeout guidance: a client deadline below REA's requirement and what setup changes, or the scope of a derived deadline. */
   readonly advisory?: string;
   /** Migration guidance for a former REA write target outside the live registration. */
   readonly migration_advisory?: string;
@@ -272,17 +276,33 @@ export const readClientRegistrationInspections = async (
         ...(readOnlyRegistration ? { readOnlyRegistration: true } : {}),
       });
     };
+    const recordUnavailable = (
+      state: "missing" | "invalid" | "manual" | "unknown",
+      {
+        path = client.configPath,
+        scope,
+        message = remediation(client, path, scope),
+      }: {
+        readonly path?: string;
+        readonly scope?: ClientRegistrationScope | undefined;
+        readonly message?: string;
+      } = {},
+    ): void =>
+      record({
+        client: client.name,
+        config_path: path,
+        ...(scope === undefined ? {} : { scope }),
+        command: [],
+        command_identity: "unknown",
+        state,
+        remediation: message,
+      });
     const selected = options.selectedClientIds?.includes(client.name) === true;
     // An unresolved location leaves this client's registration unknown, never
     // absent; diagnostics and maintenance still cover every other client.
     if (client.configPathError !== undefined) {
-      record({
-        client: client.name,
-        config_path: client.configPath,
-        command: [],
-        command_identity: "unknown",
-        state: "unknown",
-        remediation: client.configPathError,
+      recordUnavailable("unknown", {
+        message: client.configPathError,
       });
       continue;
     }
@@ -313,13 +333,9 @@ export const readClientRegistrationInspections = async (
     const manualRemediation = manualRegistrationRemediation(client.name);
     if (client.format === "unsupported") {
       if (manualRemediation !== undefined)
-        record({
-          client: client.name,
-          config_path: client.markerPath ?? client.configPath,
-          command: [],
-          command_identity: "unknown",
-          state: "manual",
-          remediation: manualRemediation,
+        recordUnavailable("manual", {
+          path: client.markerPath ?? client.configPath,
+          message: manualRemediation,
         });
       continue;
     }
@@ -338,30 +354,18 @@ export const readClientRegistrationInspections = async (
         options.resources,
       );
       if (!managed.ok) {
-        if (
-          options.resources === undefined &&
-          managed.error.cleanupFailure !== undefined
-        )
-          throw managed.error.cleanupFailure;
-        record({
-          client: client.name,
-          config_path: managed.error.path,
-          command: [],
-          command_identity: "unknown",
-          state: "invalid",
-          remediation: managed.error.detail,
+        throwCleanupFailure(managed.error, options.resources);
+        recordUnavailable("invalid", {
+          path: managed.error.path,
+          message: managed.error.detail,
         });
         continue;
       }
       const controlled = claudeCodeMcpBlock(managed.value, undefined);
       if (controlled !== undefined) {
-        record({
-          client: client.name,
-          config_path: controlled.path,
-          command: [],
-          command_identity: "unknown",
-          state: "manual",
-          remediation: controlled.reason,
+        recordUnavailable("manual", {
+          path: controlled.path,
+          message: controlled.reason,
         });
         continue;
       }
@@ -372,30 +376,21 @@ export const readClientRegistrationInspections = async (
         project,
       );
       if (!configuration.ok) {
-        if (
-          options.resources === undefined &&
-          configuration.error.cleanupFailure !== undefined
-        )
-          throw configuration.error.cleanupFailure;
-        record({
-          client: client.name,
-          config_path: configuration.error.path,
-          ...(configuration.error.scope === "project"
-            ? { scope: "project" }
-            : {}),
-          command: [],
-          command_identity: "unknown",
-          state:
-            configuration.error.kind === "unresolved" ||
-            configuration.error.kind === "unknown_project_root"
-              ? "unknown"
-              : "invalid",
-          remediation:
-            configuration.error.scope === "project" &&
-            configuration.error.kind !== "unknown_project_root"
-              ? `${configuration.error.detail} REA setup writes only user-level configuration and does not modify project-scoped configuration at ${configuration.error.path}. Repair or remove ${configuration.error.path}, then rerun rea doctor.`
-              : configuration.error.detail,
-        });
+        const { error } = configuration;
+        throwCleanupFailure(error, options.resources);
+        recordUnavailable(
+          error.kind === "unresolved" || error.kind === "unknown_project_root"
+            ? "unknown"
+            : "invalid",
+          {
+            path: error.path,
+            scope: error.scope === "project" ? "project" : undefined,
+            message:
+              error.scope === "project" && error.kind !== "unknown_project_root"
+                ? `${error.detail} REA setup writes only user-level configuration and does not modify project-scoped configuration at ${error.path}. Repair or remove ${error.path}, then rerun rea doctor.`
+                : error.detail,
+          },
+        );
         continue;
       }
       caution = configuration.value.upperLayerCaution;
@@ -411,30 +406,18 @@ export const readClientRegistrationInspections = async (
           options.resources,
         );
         if (!qwen.ok) {
-          if (
-            options.resources === undefined &&
-            qwen.error.cleanupFailure !== undefined
-          )
-            throw qwen.error.cleanupFailure;
-          record({
-            client: client.name,
-            config_path: qwen.error.path,
-            command: [],
-            command_identity: "unknown",
-            state: "invalid",
-            remediation: qwen.error.detail,
+          throwCleanupFailure(qwen.error, options.resources);
+          recordUnavailable("invalid", {
+            path: qwen.error.path,
+            message: qwen.error.detail,
           });
           continue;
         }
         qwenBlock = qwenMcpRegistrationBlock(qwen.value);
         if (qwen.value.exclusion !== undefined && qwenBlock !== undefined) {
-          record({
-            client: client.name,
-            config_path: qwen.value.exclusion.path,
-            command: [],
-            command_identity: "unknown",
-            state: "manual",
-            remediation: qwenBlock,
+          recordUnavailable("manual", {
+            path: qwen.value.exclusion.path,
+            message: qwenBlock,
           });
           continue;
         }
@@ -468,10 +451,32 @@ export const readClientRegistrationInspections = async (
       const reportsAbsence =
         selected || client.registrationApplicability !== true;
       if (parsed === undefined) {
-        if (reportsAbsence)
-          record(
-            unavailableStatus(client, "missing", configPath, selectedScope),
+        if (client.name === "vibe") {
+          const envPolicy = await readClientPolicyBlock(
+            client,
+            undefined,
+            undefined,
+            options.resources,
+            options.environment ?? process.env,
           );
+          if (envPolicy.ok && envPolicy.value !== undefined) {
+            record({
+              client: client.name,
+              config_path: configPath,
+              ...(selectedScope === undefined ? {} : { scope: selectedScope }),
+              command: [],
+              command_identity: "unknown",
+              state: "manual",
+              remediation: envPolicy.value,
+            });
+            continue;
+          }
+        }
+        if (reportsAbsence)
+          recordUnavailable("missing", {
+            path: configPath,
+            scope: selectedScope,
+          });
         continue;
       }
       const raw = effectiveClientServer(parsed, PRODUCT_IDENTITY.mcpServerKey);
@@ -489,46 +494,48 @@ export const readClientRegistrationInspections = async (
                 options.platform,
               );
       if (!policy.ok) {
-        if (
-          options.resources === undefined &&
-          policy.error.cleanupFailure !== undefined
-        )
-          throw policy.error.cleanupFailure;
-        record({
-          client: client.name,
-          config_path: configPath,
-          ...(selectedScope === undefined ? {} : { scope: selectedScope }),
-          command: [],
-          command_identity: "unknown",
-          state: "invalid",
-          remediation: policy.error.detail,
+        throwCleanupFailure(policy.error, options.resources);
+        recordUnavailable("invalid", {
+          path: configPath,
+          scope: selectedScope,
+          message: policy.error.detail,
         });
         continue;
       }
       const policyBlock = policy.value;
-      const mastraDisabled =
-        client.name === "mastracode" && policyBlock !== undefined;
+      const clientMcpDisabled =
+        (client.name === "mastracode" || client.name === "vibe") &&
+        policyBlock !== undefined;
       if (raw === undefined) {
-        const editabilityError =
-          parsed.dialect === "dsh"
-            ? dshDocument(parsed.document).editabilityError
-            : undefined;
-        if (editabilityError !== undefined) {
+        if (client.name === "vibe" && policyBlock !== undefined) {
           record({
             client: client.name,
             config_path: configPath,
             ...(selectedScope === undefined ? {} : { scope: selectedScope }),
             command: [],
             command_identity: "unknown",
-            state: "invalid",
-            remediation: editabilityError.message,
+            state: "manual",
+            remediation: policyBlock,
+          });
+          continue;
+        }
+        const editabilityError =
+          parsed.dialect === "dsh"
+            ? dshDocument(parsed.document).editabilityError
+            : undefined;
+        if (editabilityError !== undefined) {
+          recordUnavailable("invalid", {
+            path: configPath,
+            scope: selectedScope,
+            message: editabilityError.message,
           });
           continue;
         }
         if (reportsAbsence)
-          record(
-            unavailableStatus(client, "missing", configPath, selectedScope),
-          );
+          recordUnavailable("missing", {
+            path: configPath,
+            scope: selectedScope,
+          });
         continue;
       }
       const effectiveClient: SetupClient =
@@ -628,19 +635,17 @@ export const readClientRegistrationInspections = async (
           continue;
         }
       }
+      const deadlines = clientDeadlines(client);
       const registrationEnvironment =
-        client.name === "kimi" ||
-        client.name === "codex" ||
-        client.name === "lm_studio" ||
-        client.name === "dsh"
+        deadlines.length > 0 || client.name === "lm_studio"
           ? await clientRegistrationEnvironmentDetailsWithBudget(
               parsed,
               client,
               {},
               "effective",
-              client.name === "lm_studio"
-                ? undefined
-                : options.resolveProviderRequestBudget,
+              deadlines.length > 0
+                ? options.resolveProviderRequestBudget
+                : undefined,
               options.platform,
             )
           : undefined;
@@ -678,6 +683,14 @@ export const readClientRegistrationInspections = async (
           effectiveClient,
           effectiveClient.format,
         );
+      const timeoutInputs =
+        registrationEnvironment?.ok === true
+          ? registrationEnvironment.value.timeoutInputs
+          : undefined;
+      const deadlinePlans =
+        timeoutInputs === undefined
+          ? []
+          : planClientDeadlines(deadlines, registration, timeoutInputs);
       const alignment = !nativeApplicability.ok
         ? "unknown"
         : registrationAligned({
@@ -685,6 +698,7 @@ export const readClientRegistrationInspections = async (
             client: effectiveClient,
             commandFacts,
             preferManaged,
+            deadlinePlans,
           });
       const observeProbeSetting =
         qwenReadOnly ||
@@ -697,16 +711,31 @@ export const readClientRegistrationInspections = async (
         client.name === "amp" &&
         scope === "project" &&
         activation === "enabled";
+      const duplicates = duplicateServerOwnership(
+        parsed,
+        effectiveClient,
+        currentCommandPath,
+        options.environment ?? process.env,
+      );
+      const effectiveIdentity: ClientRegistrationCommandIdentity =
+        commandFacts.identity !== "owned"
+          ? commandFacts.identity
+          : (duplicates.nonOwned ?? "owned");
       const status = configuredStatus({
         client: effectiveClient,
         command,
-        commandIdentity: commandFacts.identity,
+        commandIdentity: effectiveIdentity,
         state:
-          alignment === "unknown" || qwenApprovalUnknown || ampApprovalUnknown
+          alignment === "unknown" ||
+          effectiveIdentity === "unknown" ||
+          qwenApprovalUnknown ||
+          ampApprovalUnknown
             ? "unknown"
             : activation === "enabled" &&
                 !packageVersionDrift &&
                 alignment === "aligned" &&
+                effectiveIdentity === "owned" &&
+                duplicates.count === 0 &&
                 transientPaths.length === 0 &&
                 (parsed.dialect !== "dsh" ||
                   dshDocument(parsed.document).ready) &&
@@ -714,7 +743,7 @@ export const readClientRegistrationInspections = async (
               ? "aligned"
               : "stale",
         policyRemediation:
-          (mastraDisabled ? policyBlock : undefined) ??
+          (clientMcpDisabled ? policyBlock : undefined) ??
           qwenBlock ??
           (qwenApprovalUnknown
             ? "Run qwen mcp list in the workspace to check its server approval."
@@ -726,8 +755,8 @@ export const readClientRegistrationInspections = async (
                 effectiveClient,
               )
             : undefined) ??
-          (parsed.dialect !== "dsh" && commandFacts.identity !== "owned"
-            ? clientRegistrationOwnershipRemediation(commandFacts.identity, [
+          (parsed.dialect !== "dsh" && effectiveIdentity !== "owned"
+            ? clientRegistrationOwnershipRemediation(effectiveIdentity, [
                 ...new Set([
                   launcherPath,
                   ...inlineRegistrationOrigins(client),
@@ -756,7 +785,7 @@ export const readClientRegistrationInspections = async (
           (sharedDisabledConflict
             ? sharedDisabledActivationRemediation()
             : undefined) ??
-          (transientPaths.length > 0 && commandFacts.identity === "owned"
+          (transientPaths.length > 0 && effectiveIdentity === "owned"
             ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
             : undefined) ??
           (commandFacts.removedNpxCache === true
@@ -764,23 +793,22 @@ export const readClientRegistrationInspections = async (
             : undefined) ??
           (commandFacts.installation === "other"
             ? `The saved launcher starts another installed ${PRODUCT_IDENTITY.packageName} package or runtime, not the installation running this check. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
+            : undefined) ??
+          (duplicates.count > 0
+            ? `Multiple "${PRODUCT_IDENTITY.mcpServerKey}" registrations exist in ${configPath}. ${remediation(effectiveClient, configPath, selectedScope)}`
             : undefined),
         approvalRemediation: ampApprovalUnknown
           ? "Amp requires approval for workspace MCP servers. Run amp mcp doctor rea in the project to check its approval and connection."
           : undefined,
         packageReference,
         advisory:
-          registrationEnvironment?.ok === true
-            ? timeoutAdvisory(
-                client,
-                registration,
-                registrationEnvironment.value.timeoutInputs,
-              )
-            : undefined,
+          timeoutInputs === undefined
+            ? undefined
+            : timeoutAdvisory(client, deadlinePlans, timeoutInputs),
         configuration: effective,
         alignmentStale: alignment === "stale",
         providerSettings:
-          options.providerSettings === undefined || mastraDisabled
+          options.providerSettings === undefined || clientMcpDisabled
             ? undefined
             : recordedProviderSettings(
                 parsed,
@@ -799,7 +827,7 @@ export const readClientRegistrationInspections = async (
         sharedDisabledConflict && status.state !== "aligned"
           ? { ...status, manual_conflict: "shared_disabled_activation" }
           : status,
-        mastraDisabled
+        clientMcpDisabled
           ? "disabled"
           : qwenApprovalUnknown || ampApprovalUnknown
             ? "unknown"
@@ -812,19 +840,54 @@ export const readClientRegistrationInspections = async (
         cause instanceof RegularFileCleanupFailure
       )
         throw cause;
-      record(
-        unavailableStatus(
-          client,
-          isEnoentError(cause) ? "missing" : "invalid",
-          selectedConfigPath,
-          selectedScope,
-        ),
-      );
+      recordUnavailable(isEnoentError(cause) ? "missing" : "invalid", {
+        path: selectedConfigPath,
+        scope: selectedScope,
+      });
     }
   }
   return inspections.sort((left, right) =>
     compareUnicodeCodePoints(left.status.client, right.status.client),
   );
+};
+
+/** Inspect earlier shadowed rows with the same name in array-backed dialects. */
+const duplicateServerOwnership = (
+  parsed: ClientConfigurationDocument,
+  client: SetupClient,
+  currentCommandPath: string | undefined,
+  environment: NodeJS.ProcessEnv,
+): {
+  readonly count: number;
+  readonly nonOwned:
+    | Exclude<ClientRegistrationCommandIdentity, "owned">
+    | undefined;
+} => {
+  const duplicates =
+    parsed.duplicateServers?.[PRODUCT_IDENTITY.mcpServerKey] ?? [];
+  let nonOwned: Exclude<ClientRegistrationCommandIdentity, "owned"> | undefined;
+  for (const duplicate of duplicates) {
+    const launcher = parseClientRegistrationLauncher(duplicate, {
+      dialect: parsed.dialect,
+      profile: client.registrationProfile,
+    });
+    const identity = launcher.ok
+      ? inspectClientRegistrationCommand(
+          [launcher.value.command, ...launcher.value.args],
+          currentCommandPath,
+          clientRegistrationCommandLookup(
+            duplicate,
+            client,
+            environment,
+            parsed.environmentKey,
+          ),
+        ).identity
+      : "unknown";
+    if (identity === "foreign")
+      return { count: duplicates.length, nonOwned: "foreign" };
+    if (identity === "unknown") nonOwned ??= "unknown";
+  }
+  return { count: duplicates.length, nonOwned };
 };
 
 /** Former write targets can still serve older clients or explicit editor discovery. */
@@ -838,8 +901,7 @@ const retiredRegistrationAdvisory = async (
   for (const path of paths) {
     const source = await readConfigurationFile(path, client.format, resources);
     if (!source.ok) {
-      if (resources === undefined && source.error.cleanupFailure !== undefined)
-        throw source.error.cleanupFailure;
+      throwCleanupFailure(source.error, resources);
       messages.push(
         `${source.error.detail} Review that former setup file for an older REA launcher.`,
       );
@@ -868,38 +930,21 @@ const registrationAligned = ({
   client,
   commandFacts,
   preferManaged,
+  deadlinePlans,
 }: {
   readonly registration: ClientRegistration;
   readonly client: SetupClient;
   readonly commandFacts: ClientRegistrationCommandFacts;
   readonly preferManaged: boolean;
+  readonly deadlinePlans: readonly ClientDeadlinePlan[];
 }): "aligned" | "stale" | "unknown" => {
   const { identity } = commandFacts;
   if (identity === "unknown") return "unknown";
   if (identity === "foreign") return "stale";
-  if (
-    client.name === "grok_build" &&
-    registration.startup_timeout_sec === undefined
-  )
-    return "stale";
-  if (
-    client.name === "codex" &&
-    (!hasPositiveCodexStartupTimeout(registration) ||
-      registration.tool_timeout_sec === undefined)
-  )
-    return "stale";
-  if (
-    client.name === "kimi" &&
-    (registration.startupTimeoutMs === undefined ||
-      registration.toolTimeoutMs === undefined)
-  )
-    return "stale";
+  // Setup raises a client deadline below REA's requirement.
+  if (deadlinePlans.some(({ write }) => write !== undefined)) return "stale";
   // Native transport is admitted separately; the Harness route must name REA.
   if (client.format === "dsh" && registration.serverName !== "rea")
-    return "stale";
-  // Setup repairs missing or malformed literals. Doctor reports the unknown
-  // value of a caller-owned expression as an advisory.
-  if (client.format === "dsh" && registration.toolCallTimeoutMs === undefined)
     return "stale";
   // Legacy package runners and launchers of another installed REA package
   // remain owned, but setup migrates them to the selected installation.
@@ -1089,55 +1134,34 @@ const configuredStatus = (input: {
       repairs.length > 0
         ? repairs.join(" ")
         : remediation(client, configPath, scope),
+    ...(advisory === undefined ? {} : { advisory }),
   };
 };
 
 const timeoutAdvisory = (
   client: SetupClient,
-  registration: ClientRegistration,
+  plans: readonly ClientDeadlinePlan[],
   timeoutInputs: McpToolTimeoutInputs,
 ): string | undefined => {
-  const toolTimeout =
-    client.name === "kimi"
-      ? registration.toolTimeoutMs
-      : client.name === "codex"
-        ? registration.tool_timeout_sec
-        : client.name === "dsh"
-          ? registration.toolCallTimeoutMs
-          : undefined;
-  if (toolTimeout === undefined) return undefined;
-  if (client.name === "dsh" && toolTimeout === null)
-    return "The effective timeout is unknown because toolCallTimeoutMs is a caller-owned Cordis expression.";
-  const providerAllowance = mcpProviderDeadlineAllowanceMs(timeoutInputs);
-  const inMilliseconds = client.name === "kimi" || client.name === "dsh";
-  // Values too large for exact Number conversion already exceed the allowance.
-  const toolTimeoutMs = Number(toolTimeout) * (inMilliseconds ? 1 : 1000);
   const batchScope =
     timeoutInputs.ghidraDecompileTimeoutMs !== undefined &&
     (timeoutInputs.analysisProvider === "ghidra" ||
-      timeoutInputs.analysisProvider === "auto")
+      timeoutInputs.analysisProvider === "auto") &&
+    plans.some(
+      ({ deadline }) =>
+        deadline.covers !== "startup" && deadline.progressResets !== true,
+    )
       ? "The derived Ghidra deadline is a single-decompile estimate. For multi-function workflows such as batch_decompile, decompile_all or trace_native_values, allow startup plus every attempted function's limit and other work; split calls, reduce trace_native_values max_functions, or select a larger client deadline when needed. Explicit caller deadlines remain unchanged."
       : undefined;
-  if (toolTimeoutMs >= providerAllowance) return batchScope;
-  const setting =
-    client.name === "kimi"
-      ? "toolTimeoutMs"
-      : client.name === "dsh"
-        ? "toolCallTimeoutMs"
-        : "tool_timeout_sec";
-  const currentValue = inMilliseconds
-    ? `${String(toolTimeout)} ms`
-    : `${String(toolTimeout)} seconds`;
-  const recommendedValue = inMilliseconds
-    ? `${String(recommendedMcpToolTimeoutMs(timeoutInputs))} ms`
-    : `${String(recommendedMcpToolTimeoutSeconds(timeoutInputs))} seconds`;
-  const headroom = inMilliseconds
-    ? `${String(MCP_STARTUP_POLICY.toolOperationHeadroomMs)} ms`
-    : `${String(MCP_STARTUP_POLICY.toolOperationHeadroomMs / 1000)} seconds`;
-  const recommendation = `The configured ${setting} (${currentValue}) is shorter than REA's known provider allowance (${String(providerAllowance)} ms), so provider startup or an upstream request may exceed this client deadline. REA recommends ${setting} = ${recommendedValue} to cover that allowance plus ${headroom} of operation headroom; this additional headroom is a recommendation, not a guarantee for every analysis.`;
-  return batchScope === undefined
-    ? recommendation
-    : `${recommendation} ${batchScope}`;
+  const advisories = [
+    ...clientDeadlineAdvisories(
+      client.displayName ?? client.name,
+      plans,
+      timeoutInputs,
+    ),
+    ...(batchScope === undefined ? [] : [batchScope]),
+  ];
+  return advisories.length === 0 ? undefined : advisories.join(" ");
 };
 
 const packageLauncherRemediation = (
@@ -1161,21 +1185,6 @@ const packageLauncherRemediation = (
     : `Replace the launcher in ${launcher.path} with the installed JavaScript runtime and REA entry script, or remove the project override and run ${setupCommand} to configure REA at user scope.`;
   return `This project-scoped registration in ${launcher.path} ${packageDetail}. ${repair} Restart the client after making the change.`;
 };
-
-const unavailableStatus = (
-  client: SetupClient,
-  state: "missing" | "invalid",
-  configPath: string = client.configPath,
-  scope?: ClientRegistrationScope,
-): ClientRegistrationStatus => ({
-  client: client.name,
-  config_path: configPath,
-  ...(scope === undefined ? {} : { scope }),
-  command: [],
-  command_identity: "unknown",
-  state,
-  remediation: remediation(client, configPath, scope),
-});
 
 /** Product discovery follows targets; configuration evidence retains entry presence. */
 const clientEvidencePresent = async (
@@ -1235,7 +1244,7 @@ const clientEvidencePresent = async (
       await (discoveryPaths.has(path) ? stat(path) : lstat(path));
       return ok(true);
     } catch (cause: unknown) {
-      if (!isAbsentClientConfigPath(cause))
+      if (!isMissingPathError(cause))
         unavailable ??= {
           path,
           detail: `Client configuration evidence at ${path} could not be inspected: ${errorMessage(cause)}. Check file permissions and rerun rea doctor.`,

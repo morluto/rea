@@ -9,8 +9,9 @@ export const CLIENT_JAVASCRIPT_FIXTURE_SOURCE =
 export const assertClientJavaScriptFixtureEvidence = async (
   value,
   inputPath,
+  readContract = toolContract,
 ) => {
-  const evidence = toolContract(
+  const evidence = readContract(
     "analyze_javascript_application",
   ).outputSchema.parse(value);
   assert(
@@ -33,24 +34,20 @@ export const assertClientJavaScriptFixtureEvidence = async (
   );
   for (const shape of shapes) {
     const fields = shape.static_return_shapes.flatMap((item) => item.fields);
-    assert(
-      fields.some(
-        (field) =>
-          field.path === "/clientCompatibility" &&
-          field.state === "literal" &&
-          field.value === "REA_CLIENT_FIXTURE",
-      ),
-      "Client must return the fixture's compatibility literal",
-    );
-    assert(
-      fields.some(
-        (field) =>
-          field.path === "/count" &&
-          field.state === "literal" &&
-          field.value === 7,
-      ),
-      "Client must return the fixture's count literal",
-    );
+    for (const [path, expected, label] of [
+      ["/clientCompatibility", "REA_CLIENT_FIXTURE", "compatibility"],
+      ["/count", 7, "count"],
+    ]) {
+      assert(
+        fields.some(
+          (field) =>
+            field.path === path &&
+            field.state === "literal" &&
+            field.value === expected,
+        ),
+        "Client must return the fixture's " + label + " literal",
+      );
+    }
   }
   return { evidence, shapes };
 };

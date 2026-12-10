@@ -404,8 +404,25 @@ describe("immutable serialization bundles", () => {
       ...bundle,
       records: [{ ...evidence, normalized_result: false }],
     };
-    expect(() => parseEvidenceBundle(Object.freeze(tampered))).toThrow();
-    expect(() => createImmutableEvidenceBundle(tampered.records)).toThrow();
-    expect(() => createImmutableEvidenceBundle([evidence, evidence])).toThrow();
+    expect(() => parseEvidenceBundle(Object.freeze(tampered))).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["records", 0, "evidence_id"],
+            code: "custom",
+          }),
+        ],
+      }),
+    );
+    expect(() => createImmutableEvidenceBundle(tampered.records)).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({ path: ["evidence_id"], code: "custom" }),
+        ],
+      }),
+    );
+    expect(() => createImmutableEvidenceBundle([evidence, evidence])).toThrow(
+      "Evidence bundle contains duplicate record IDs",
+    );
   });
 });

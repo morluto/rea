@@ -92,14 +92,8 @@ export const requireDeterministicProjection = <Schema extends z.ZodType>(
 export const createNonApplicationZipInventory = async (
   prefix: string,
 ): Promise<Evidence> => {
-  const root = await createTestTempDirectory(prefix);
-  const path = join(root, "fixture.zip");
-  const writer = new ZipWriter(new Uint8ArrayWriter());
-  await writer.add("one.js", new TextReader("one"));
-  await writeFile(path, await writer.close());
-  return parseEvidence(
-    await runProviderAnalysis(path, "inventory_artifact", {}).then(
-      projectCliAnalysisResult,
-    ),
-  );
+  const path = await writeApplicationZip(prefix, "fixture.zip", [
+    { path: "one.js", content: "one" },
+  ]);
+  return inventoryApplicationPackage(path);
 };

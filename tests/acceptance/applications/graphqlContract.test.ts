@@ -122,7 +122,13 @@ const checkRetainedPages = async (call: McpCall, parent: Evidence) => {
   expect(paged).toEqual(report.fields);
 };
 
-const checkAdvertisedSchema = async (
+/**
+ * The served schema accepts the input, and the handler refuses each invalid
+ * variant. The served schema does not state these rules yet (#15311): the
+ * format const and the view structure are known gaps in
+ * servedSchemaParity.test.ts.
+ */
+const checkServedInput = async (
   client: Awaited<ReturnType<typeof connectLocalToolsMcp>>["client"],
   input: { path: string; format: string; operations_path: string },
 ) => {
@@ -130,7 +136,7 @@ const checkAdvertisedSchema = async (
     client,
     "inspect_api_contract",
   );
-  expect(schemas.ajv.validate(schemas.canonicalInputSchema, input)).toBe(true);
+  expect(schemas.ajv.validate(schemas.inputSchema, input)).toBe(true);
   for (const invalid of [
     { ...input, format: "openapi-json" },
     { ...input, view: { kind: "api-contract", collection: "operations" } },
@@ -143,9 +149,14 @@ const checkAdvertisedSchema = async (
       },
     },
   ])
-    expect(schemas.ajv.validate(schemas.canonicalInputSchema, invalid)).toBe(
-      false,
-    );
+    expect(
+      parseMcpToolError(
+        await client.callTool({
+          name: "inspect_api_contract",
+          arguments: invalid,
+        }),
+      ).error,
+    ).toMatchObject({ code: "invalid_request" });
 };
 
 /** One stdio MCP session for the file; each test passes its own schema path. */
@@ -232,7 +243,7 @@ cliTest(
       format: "graphql-sdl",
       operations_path: operationsPath,
     };
-    await checkAdvertisedSchema(client, input);
+    await checkServedInput(client, input);
     const summaryResponse = await call("inspect_api_contract", input);
     expect(summaryResponse.isError).not.toBe(true);
     const summary = asView(summaryResponse.structuredContent);
@@ -487,26 +498,16 @@ cliTest(
     const bytes = Buffer.byteLength(text);
     await writeFile(path, text);
 
-    const cliRefused = await cli.run({
-      arguments: [
-        "inspect-api-contract",
-        path,
-        "--contract-format",
-        "graphql-sdl",
-        "--max-file-bytes",
-        "8",
-        "--json",
-      ],
-    });
-    expect(cliRefused.exitCode, cliRefused.stderr).toBe(1);
-    expect(cliRefused.json).toMatchObject({
+    const expectedFileSizeRefusal = (
+      adapterFields: { cli_flag?: string } = {},
+    ) => ({
       code: "resource_constraint",
       retryable: false,
       details: {
         limit: {
           control_kind: "parameter",
           parameter: "max_file_bytes",
-          cli_flag: "--max-file-bytes",
+          ...adapterFields,
           effective_value: 8,
           unit: "bytes",
           minimum: 1,
@@ -527,6 +528,22 @@ cliTest(
         },
       },
     });
+
+    const cliRefused = await cli.run({
+      arguments: [
+        "inspect-api-contract",
+        path,
+        "--contract-format",
+        "graphql-sdl",
+        "--max-file-bytes",
+        "8",
+        "--json",
+      ],
+    });
+    expect(cliRefused.exitCode, cliRefused.stderr).toBe(1);
+    expect(cliRefused.json).toMatchObject(
+      expectedFileSizeRefusal({ cli_flag: "--max-file-bytes" }),
+    );
     const cliRemediation = (
       cliRefused.json as { remediation?: { action?: string } }
     ).remediation?.action;
@@ -554,33 +571,7 @@ cliTest(
     });
     expect(mcpRefused.isError).toBe(true);
     const mcpError = parseMcpToolError(mcpRefused).error;
-    expect(mcpError).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_file_bytes",
-          effective_value: 8,
-          unit: "bytes",
-          minimum: 1,
-          maximum: 33_554_432,
-          default_value: 33_554_432,
-          applies_at: "next_call",
-          required_value: bytes,
-        },
-        refusal: {
-          kind: "adjustable_budget",
-          operation: "inspect_api_contract",
-          control: "max_file_bytes",
-          effective_value: 8,
-          unit: "bytes",
-          range: { minimum: 1, maximum: 33_554_432 },
-          default_value: 33_554_432,
-          required_value: bytes,
-        },
-      },
-    });
+    expect(mcpError).toMatchObject(expectedFileSizeRefusal());
     expect(mcpError.details?.limit).not.toHaveProperty("cli_flag");
     expect(mcpError.remediation?.action).toContain("max_file_bytes");
     expect(mcpError.remediation?.action).toContain(

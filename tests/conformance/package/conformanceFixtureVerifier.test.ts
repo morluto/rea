@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,12 +11,11 @@ import {
 import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { runningTestDeadline } from "../../support/runningTestDeadline.js";
+import { sha256 } from "../../support/sha256.js";
 import { waitFor } from "../../support/testWait.js";
 import { removeTestWorkspace } from "../../support/workspace/workspaceFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const digest = (bytes: string | Buffer) =>
-  createHash("sha256").update(bytes).digest("hex");
 const verifier = fileURLToPath(
   new URL("../../../scripts/verify-conformance-fixtures.mjs", import.meta.url),
 );
@@ -34,85 +32,60 @@ for (const [prefix, count] of [
   ["symbolPrefix", "symbolCount"],
   ["stringPrefix", "stringCount"],
 ] as const) {
-  it.each([
-    { name: "omitted", expectation: {}, valid: true },
+  const unpaired = `must carry ${prefix} and ${count} together`;
+  const invalid = `Invalid conformance fixture ${prefix}/${count} expectation`;
+  const invalidPair = (
+    name: string,
+    prefixValue: unknown,
+    countValue: unknown,
+  ) => ({
+    name,
+    expectation: { [prefix]: prefixValue, [count]: countValue },
+    failure: invalid,
+  });
+  it.each<{
+    name: string;
+    expectation: Record<string, unknown>;
+    failure?: string;
+  }>([
+    { name: "omitted", expectation: {} },
     {
       name: "zero",
       expectation: { [prefix]: "fixture_", [count]: 0 },
-      valid: true,
     },
     {
       name: "positive",
       expectation: { [prefix]: "fixture_", [count]: 3 },
-      valid: true,
     },
     {
       name: "empty prefix",
       expectation: { [prefix]: "", [count]: 0 },
-      valid: true,
     },
     {
       name: "prefix only",
       expectation: { [prefix]: "fixture_" },
-      valid: false,
+      failure: unpaired,
     },
-    { name: "count only", expectation: { [count]: 0 }, valid: false },
-    {
-      name: "null prefix",
-      expectation: { [prefix]: null, [count]: 0 },
-      valid: false,
-    },
-    {
-      name: "numeric prefix",
-      expectation: { [prefix]: 1, [count]: 0 },
-      valid: false,
-    },
-    {
-      name: "array prefix",
-      expectation: { [prefix]: [], [count]: 0 },
-      valid: false,
-    },
-    {
-      name: "null count",
-      expectation: { [prefix]: "fixture_", [count]: null },
-      valid: false,
-    },
-    {
-      name: "negative count",
-      expectation: { [prefix]: "fixture_", [count]: -1 },
-      valid: false,
-    },
-    {
-      name: "fractional count",
-      expectation: { [prefix]: "fixture_", [count]: 0.5 },
-      valid: false,
-    },
-    {
-      name: "string count",
-      expectation: { [prefix]: "fixture_", [count]: "0" },
-      valid: false,
-    },
-    {
-      name: "nonfinite count",
-      expectation: { [prefix]: "fixture_", [count]: Infinity },
-      valid: false,
-    },
-    {
-      name: "unsafe count",
-      expectation: {
-        [prefix]: "fixture_",
-        [count]: Number.MAX_SAFE_INTEGER + 1,
-      },
-      valid: false,
-    },
-  ])(`validates ${prefix}/${count}: $name`, ({ expectation, valid }) => {
+    { name: "count only", expectation: { [count]: 0 }, failure: unpaired },
+    invalidPair("null prefix", null, 0),
+    invalidPair("numeric prefix", 1, 0),
+    invalidPair("array prefix", [], 0),
+    invalidPair("null count", "fixture_", null),
+    invalidPair("negative count", "fixture_", -1),
+    invalidPair("fractional count", "fixture_", 0.5),
+    invalidPair("string count", "fixture_", "0"),
+    invalidPair("nonfinite count", "fixture_", Infinity),
+    invalidPair("unsafe count", "fixture_", Number.MAX_SAFE_INTEGER + 1),
+  ])(`validates ${prefix}/${count}: $name`, ({ expectation, failure }) => {
     const manifest = {
       schemaVersion: 2,
       platform: "linux",
       fixtures: [{ expectations: expectation }],
     };
-    if (valid) expect(parseConformanceFixtureManifest(manifest)).toBe(manifest);
-    else expect(() => parseConformanceFixtureManifest(manifest)).toThrow();
+    if (failure === undefined)
+      expect(parseConformanceFixtureManifest(manifest)).toBe(manifest);
+    else
+      expect(() => parseConformanceFixtureManifest(manifest)).toThrow(failure);
   });
 }
 
@@ -159,9 +132,9 @@ it.skipIf(process.platform !== "darwin" && process.platform !== "linux").each([
       fixtures.push({
         name,
         artifact,
-        artifactSha256: digest(bytes),
-        sources: [{ path, sha256: digest(content) }],
-        sourceSha256: digest(`${path}\0${digest(content)}\n`),
+        artifactSha256: sha256(bytes),
+        sources: [{ path, sha256: sha256(content) }],
+        sourceSha256: sha256(`${path}\0${sha256(content)}\n`),
         expectations: {
           symbols: [`${prefix}rea_version_entry`],
           ...(mode === "fragment"

@@ -174,7 +174,7 @@ cliTest.for(["compact"] as const)(
       left: { kind: "evidence-file", path: summaryOnly },
     });
     expect(parseMcpToolError(missingParent).error).toMatchObject({
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       details: { evidence_id: parentId, reason: "missing", actual: null },
     });
     const fresh = await freshCall("compare_artifacts", fileSummary);
@@ -202,7 +202,7 @@ cliTest(
       right: retained(right.evidence_id),
     });
     expect(parseMcpToolError(missing).error).toMatchObject({
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       details: {
         evidence_id: foreign.evidence_id,
         reason: "missing",
@@ -246,7 +246,7 @@ cliTest(
     });
     expect(refused.exitCode).not.toBe(0);
     expect(refused.json).toMatchObject({
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       details: {
         evidence_id: foreign.evidence_id,
         reason: "missing",

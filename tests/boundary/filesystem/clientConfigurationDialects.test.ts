@@ -694,7 +694,7 @@ describe("platform-aware client config paths", () => {
       "win32",
       "C:/Users/a",
       {},
-      "C:/Users/a/AppData/Roaming/Code/User/mcp.json",
+      "C:\\Users\\a\\AppData\\Roaming\\Code\\User\\mcp.json",
     ],
     [
       "linux",
@@ -758,7 +758,7 @@ describe("platform-aware client config paths", () => {
       supportedClients("C:/Users/a", "win32", {
         APPDATA: "D:/Profile/Roaming",
       }).find(({ name }) => name === "devin")?.configPath,
-    ).toBe("D:/Profile/Roaming/devin/mcp_config.json");
+    ).toBe("D:\\Profile\\Roaming\\devin\\mcp_config.json");
   });
 
   it("prefers an existing OpenCode JSONC file and honors explicit harness roots", async () => {
@@ -920,6 +920,30 @@ describe("client launcher traversal semantics", () => {
       await symlink(process.execPath, nodeAlias);
       expect(
         classifyClientRegistrationCommand([nodeAlias, current, "mcp"], current),
+      ).toBe("owned");
+      const missingNode = join(root, "removed-runtime", "node");
+      expect(
+        classifyClientRegistrationCommand(
+          [missingNode, current, "mcp"],
+          current,
+        ),
+      ).toBe("unknown");
+      const packageRoot = join(root, "node_modules", "rea-agents");
+      const packageScript = join(packageRoot, "scripts", "rea.mjs");
+      await mkdir(join(packageRoot, "scripts"), { recursive: true });
+      await writeFile(
+        join(packageRoot, "package.json"),
+        JSON.stringify({
+          name: "rea-agents",
+          bin: { rea: "scripts/rea.mjs" },
+        }),
+      );
+      await writeFile(packageScript, "// package dispatcher\n");
+      expect(
+        classifyClientRegistrationCommand(
+          [missingNode, packageScript, "mcp"],
+          current,
+        ),
       ).toBe("owned");
     },
   );

@@ -28,6 +28,8 @@ if (args[0] === 'version') {
   process.exit(0);
 }
 if (args[0] !== '-s' || args[1] !== 'device') process.exit(91);
+// The pull scenarios' device paths are files; the push scenario stays offline.
+if (args[2] === 'shell' && args[3] === 'test' && args[5] !== '/sdcard/offline.bin') process.exit(1);
 if (args[2] === 'shell') console.error('adb: error: connect failed: device offline');
 else if (args[2] === 'pull' && args[3] === '/sdcard/host.bin')
   console.error("adb: error: cannot write '" + args[4] + "': Permission denied");

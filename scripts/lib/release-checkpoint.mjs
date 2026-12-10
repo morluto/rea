@@ -243,26 +243,15 @@ async function validateCandidate(
   history,
   repository,
 ) {
+  const read = (path, schema) => readJson(git, sha, path, schema);
   const versions = [
-    [
-      "package.json",
-      (await readJson(git, sha, "package.json", versionSchema)).version,
-    ],
+    ["package.json", (await read("package.json", versionSchema)).version],
     [
       ".release-please-manifest.json",
-      (
-        await readJson(
-          git,
-          sha,
-          ".release-please-manifest.json",
-          manifestSchema,
-        )
-      )["."],
+      (await read(".release-please-manifest.json", manifestSchema))["."],
     ],
   ];
-  const lock = await readJson(
-    git,
-    sha,
+  const lock = await read(
     "package-lock.json",
     versionSchema.extend({
       packages: z.object({ "": versionSchema }),
@@ -272,9 +261,7 @@ async function validateCandidate(
     ["package-lock.json", lock.version],
     ["package-lock.json packages.root", lock.packages[""].version],
   );
-  const server = await readJson(
-    git,
-    sha,
+  const server = await read(
     "server.json",
     versionSchema.extend({
       packages: z.tuple([
@@ -295,35 +282,20 @@ async function validateCandidate(
   // previous server, so both are version authority like server.json.
   const launches = [];
   for (const path of PLUGIN_MANIFEST_PATHS) {
-    const manifest =
-      path === ".codex-plugin/plugin.json"
-        ? await readJson(git, sha, path, codexPluginManifestSchema)
-        : await readJson(git, sha, path, inlinePluginManifestSchema);
+    const codex = path === ".codex-plugin/plugin.json";
+    const manifest = await read(
+      path,
+      codex ? codexPluginManifestSchema : inlinePluginManifestSchema,
+    );
     versions.push([path, manifest.version]);
-    const server =
-      path === ".codex-plugin/plugin.json"
-        ? await readJson(
-            git,
-            sha,
-            ".codex-plugin/mcp.json",
-            codexServerConfigSchema,
-          )
-        : manifest;
+    const server = codex
+      ? await read(".codex-plugin/mcp.json", codexServerConfigSchema)
+      : manifest;
     launches.push([path, server.mcpServers.rea.args[1]]);
   }
-  const cursorManifest = await readJson(
-    git,
-    sha,
-    cursorPluginManifest,
-    versionSchema,
-  );
+  const cursorManifest = await read(cursorPluginManifest, versionSchema);
   versions.push([cursorPluginManifest, cursorManifest.version]);
-  const cursorServer = await readJson(
-    git,
-    sha,
-    cursorPluginServer,
-    cursorServerConfigSchema,
-  );
+  const cursorServer = await read(cursorPluginServer, cursorServerConfigSchema);
   const cursorPin = cursorServer.mcpServers.rea.args[1];
   // Catalogs are generated and checked from this candidate by the release job;
   // they are not version authority stored in the immutable source tree.

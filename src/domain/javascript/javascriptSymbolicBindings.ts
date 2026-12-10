@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
 import { Budget } from "../budget.js";
 import {
@@ -2646,12 +2647,16 @@ export class JavaScriptSymbolicBindings {
       );
       if (!source) continue;
       if (!this.#sharesInitialAliases(source, initializer.node)) continue;
-      const aliases = this.#aliasesByBinding.get(source.bindingId) ?? [];
-      aliases.push(binding.bindingId);
-      this.#aliasesByBinding.set(source.bindingId, aliases);
-      const sources = this.#aliasSourcesByBinding.get(binding.bindingId) ?? [];
-      sources.push(source.bindingId);
-      this.#aliasSourcesByBinding.set(binding.bindingId, sources);
+      appendToMapList(
+        this.#aliasesByBinding,
+        source.bindingId,
+        binding.bindingId,
+      );
+      appendToMapList(
+        this.#aliasSourcesByBinding,
+        binding.bindingId,
+        source.bindingId,
+      );
     }
   }
 
@@ -2907,14 +2912,10 @@ export class JavaScriptSymbolicBindings {
       this.#sharesInitialAliases(binding, root)
     ) {
       const group = this.#bindingAliasGroup(binding.bindingId);
-      const writes = this.#aliasMemberWrites.get(group) ?? [];
-      writes.push(write);
-      this.#aliasMemberWrites.set(group, writes);
+      appendToMapList(this.#aliasMemberWrites, group, write);
       return;
     }
     const key = alias ?? binding.bindingId;
-    const writes = this.#writes.get(key) ?? [];
-    writes.push(write);
-    this.#writes.set(key, writes);
+    appendToMapList(this.#writes, key, write);
   }
 }

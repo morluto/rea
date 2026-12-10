@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  summaryViewResultBase,
+  producerSummarySchema,
   viewResultBaseFields,
 } from "../analysisViewBase.js";
 import { nullableCollectionViewCoverageSchema } from "../analysisViewCoverage.js";
@@ -10,11 +10,10 @@ import {
   erlangBeamViewRequestSchema,
 } from "../erlangBeamView.js";
 
-export const erlangBeamSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("inspect_erlang_beam"),
-  summary: erlangBeamSummarySchema,
-});
+export const erlangBeamSummaryViewResultSchema = producerSummarySchema(
+  "inspect_erlang_beam",
+  erlangBeamSummarySchema,
+);
 
 export const erlangBeamTableViewResultSchema = z.strictObject({
   ...viewResultBaseFields,

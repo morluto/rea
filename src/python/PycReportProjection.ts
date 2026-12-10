@@ -122,16 +122,14 @@ export const flattenCode = (
   work: PythonPycWork,
 ): PythonPycCodeObject[] => {
   const indexes = new Map<CodeNode, number>();
-  const order: CodeNode[] = [];
   const visit = (node: CodeNode): void => {
     work.codeVisits += 1;
     if (indexes.has(node)) return;
-    indexes.set(node, order.length);
-    order.push(node);
+    indexes.set(node, indexes.size);
     for (const child of node.nested) visit(child);
   };
   visit(root);
-  return order.map(({ nested, ...code }) => ({
+  return Array.from(indexes.keys(), ({ nested, ...code }) => ({
     ...code,
     nested_code: nested.map(
       (child) =>
@@ -143,12 +141,6 @@ export const flattenCode = (
 export const asBytes = (value: MarshalValue, field: string): Buffer => {
   if (value.kind !== "bytes")
     return malformed(`${field} is not marshal bytes.`);
-  return value.value;
-};
-
-export const asString = (value: MarshalValue, field: string): string => {
-  if (value.kind !== "str")
-    return malformed(`${field} is not a marshal string.`);
   return value.value;
 };
 
@@ -191,7 +183,9 @@ const buildConstSummary = (
 ): PythonPycConst => {
   switch (value.kind) {
     case "none":
-      return { kind: "none" };
+    case "ellipsis":
+    case "slice":
+      return { kind: value.kind };
     case "bool":
       return { kind: "bool", value: value.value };
     case "int":
@@ -227,19 +221,11 @@ const buildConstSummary = (
         firstlineno: value.value.firstlineno,
       };
     case "tuple":
-      return { kind: "tuple", length: value.items.length };
     case "list":
-      return { kind: "list", length: value.items.length };
     case "set":
-      return { kind: "set", length: value.items.length };
     case "frozenset":
-      return { kind: "frozenset", length: value.items.length };
     case "dict":
-      return { kind: "dict", length: value.items.length };
-    case "ellipsis":
-      return { kind: "ellipsis" };
-    case "slice":
-      return { kind: "slice" };
+      return { kind: value.kind, length: value.items.length };
     case "complex":
       return {
         kind: "complex",

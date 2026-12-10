@@ -22,6 +22,12 @@ import {
 } from "./DshCordisYaml.js";
 import { mergeRegistrationEnvironment } from "./UserConfigurationLocation.js";
 import { isRecord } from "../kernel/isRecord.js";
+import {
+  CLIENT_DEADLINE_EXPRESSION,
+  planClientDeadlines,
+  type ClientDeadline,
+} from "./ClientDeadlines.js";
+import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
 
 export const DSH_ENTRY_ID = "rea-mcp";
 export const DSH_CLIENT_PACKAGE = "@deepseek-ai/dsh-mcp-client";
@@ -340,7 +346,10 @@ export class DshCordisDocument {
     command: readonly string[],
     overrides: Readonly<Record<string, string>>,
     platform: NodeJS.Platform,
-    toolCallTimeoutMs?: number,
+    deadlines?: {
+      readonly declared: readonly ClientDeadline[];
+      readonly inputs: McpToolTimeoutInputs;
+    },
   ): Result<Record<string, unknown>, ConfigurationError> {
     if (this.#editabilityError !== undefined)
       return err(this.#editabilityError);
@@ -350,11 +359,18 @@ export class DshCordisDocument {
     const desired = { ...this.config, ...dshClientRegistrationEntry(command) };
     delete desired.env;
     if (Object.keys(env).length > 0) desired.env = env;
-    if (
-      toolCallTimeoutMs !== undefined &&
-      dshToolCallTimeout(this.config?.toolCallTimeoutMs) === undefined
-    )
-      desired.toolCallTimeoutMs = toolCallTimeoutMs;
+    if (deadlines !== undefined)
+      for (const { write } of planClientDeadlines(
+        deadlines.declared,
+        Object.fromEntries(
+          Object.entries(this.config ?? {}).map(([key, value]) => [
+            key,
+            dshDeadlineValue(value),
+          ]),
+        ),
+        deadlines.inputs,
+      ))
+        if (write !== undefined) desired[write.setting.key] = write.value;
     return ok(desired);
   }
 
@@ -585,15 +601,9 @@ export const serializeDshDocument = (
     throw new CordisDocumentError("Missing Cordis edit plan");
   return document.cordis.source.serialize(document.cordis.registration);
 };
-/** Read a positive literal deadline or null for a caller-owned expression of unknown value. */
-export const dshToolCallTimeout = (
-  value: unknown,
-): number | null | undefined => {
-  if (value instanceof CordisExpression) return null;
-  return typeof value === "number" && Number.isFinite(value) && value > 0
-    ? value
-    : undefined;
-};
+/** A caller-owned Cordis expression is a deadline of unknown value; literals pass through. */
+export const dshDeadlineValue = (value: unknown): unknown =>
+  value instanceof CordisExpression ? CLIENT_DEADLINE_EXPRESSION : value;
 
 export const dshClientRegistrationEntry = (
   command: readonly string[],

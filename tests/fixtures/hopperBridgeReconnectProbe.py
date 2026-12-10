@@ -44,6 +44,7 @@ def probe(path, socket_path, mode):
 
     listening = threading.Event()
     first_client_prepared = threading.Event()
+    accepted = threading.Semaphore(0)
 
     class ProbeListener(socket.socket):
         def listen(self, backlog):
@@ -51,6 +52,11 @@ def probe(path, socket_path, mode):
             listening.set()
             if mode != "initial-expiry":
                 assert first_client_prepared.wait(2), f"{mode}: probe did not prepare the first client"
+
+        def accept(self):
+            pair = super().accept()
+            accepted.release()
+            return pair
 
     bridge["socket"] = SimpleNamespace(
         socket=ProbeListener, AF_UNIX=socket.AF_UNIX,
@@ -87,6 +93,10 @@ def probe(path, socket_path, mode):
         # connection ends, as for the first client. The bridge's reconnect and
         # unauthenticated-idle budgets then start with the request waiting,
         # so a stalled probe cannot let them expire before it reconnects.
+        # The bridge listens with a backlog of one. macOS refuses a Unix
+        # connect beyond the backlog instead of waiting as Linux does, so wait
+        # until the bridge has accepted the current connection.
+        assert accepted.acquire(timeout=2), f"{mode}: bridge did not accept the current client"
         successor, successor_file = connect()
         send(successor_file, method)
         return successor, successor_file

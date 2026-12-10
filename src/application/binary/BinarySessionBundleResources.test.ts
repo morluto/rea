@@ -8,6 +8,7 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import {
   createAnalysisExecution,
   type AnalysisClient,
+  type AnalysisOperation,
   type ProviderIdentity,
 } from "../../ports/AnalysisProvider.js";
 import { parseBinaryTarget } from "../BinaryTargetResolver.js";
@@ -17,7 +18,6 @@ import { BinarySession } from "./BinarySession.js";
 import { SessionProviderRouter } from "./SessionProviderRouter.js";
 import { bundleResourceRootSchema } from "../../domain/apple/bundleResourceRoot.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { analysisErrorRemediationAction } from "../../domain/analysisErrorPresentation.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { ResourceSnapshotMismatchError } from "../../domain/evidenceErrors.js";
 import type { AnalysisSnapshot } from "../../domain/analysisSnapshot.js";
@@ -27,7 +27,10 @@ import { err, ok } from "../../domain/result.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { createEvidence } from "../../domain/evidence.js";
 import { createAnalysisProfile } from "../../domain/analysisProfile.js";
-import { createTestProviderRouter } from "../../../tests/fixtures/binarySession.js";
+import {
+  createDeferred,
+  createTestProviderRouter,
+} from "../../../tests/fixtures/binarySession.js";
 import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
 const identity: ProviderIdentity = {
@@ -36,6 +39,19 @@ const identity: ProviderIdentity = {
   version: "1",
 };
 const binaryIdentity: ProviderIdentity = createFixtureProviderIdentity();
+
+const resourceExecution = (operation: AnalysisOperation) =>
+  createAnalysisExecution(
+    operation === "health" ? null : { operation, target_sha256: null },
+    identity,
+    { subject: null },
+  );
+
+const binaryFixtureProfile = () =>
+  createAnalysisProfile(
+    { ...binaryIdentity, version: binaryIdentity.version ?? "1" },
+    { fixture: true },
+  );
 
 const expectResourceSnapshotRefusal = (
   error: AnalysisError,
@@ -46,12 +62,17 @@ const expectResourceSnapshotRefusal = (
     _tag: "EvidenceIntegrityError",
     operation,
   });
+  // A snapshot does not apply to a resource-only session: the caller's
+  // selection, not a changed or forged snapshot.
   const projected = projectAnalysisError(error);
-  expect(projected.code).toBe("evidence_integrity_mismatch");
-  expect(projected.category).toBe("integrity_mismatch");
+  expect(projected.code).toBe("invalid_request");
+  expect(projected.category).toBe("invalid_input");
   expect(projected.retryable).toBe(false);
   expect(projected.remediation).toEqual({
-    action: analysisErrorRemediationAction(error),
+    action:
+      operation === "export"
+        ? "Call close_binary without snapshot_path to close this resource-only session."
+        : "Open an executable analysis target before importing a binary analysis snapshot.",
   });
 };
 
@@ -237,14 +258,8 @@ it("cancels a resource switch during prior-client retirement and closes its cand
   const rootPath = await createTestTempDirectory("rea-resource-cancel-switch-");
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
 
-  let closeStarted!: () => void;
-  const closing = new Promise<void>((resolve) => {
-    closeStarted = resolve;
-  });
-  let releaseClose!: () => void;
-  const closeGate = new Promise<void>((resolve) => {
-    releaseClose = resolve;
-  });
+  const { promise: closing, resolve: closeStarted } = createDeferred<void>();
+  const { promise: closeGate, resolve: releaseClose } = createDeferred<void>();
   let created = 0;
   let candidateCloseCalls = 0;
   const session = new BinarySession(
@@ -312,14 +327,9 @@ it.each([false, true])(
       "rea-resource-cancel-close-failure-",
     );
     await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-    let closeStarted!: () => void;
-    const closing = new Promise<void>((resolve) => {
-      closeStarted = resolve;
-    });
-    let releaseClose!: () => void;
-    const closeGate = new Promise<void>((resolve) => {
-      releaseClose = resolve;
-    });
+    const { promise: closing, resolve: closeStarted } = createDeferred<void>();
+    const { promise: closeGate, resolve: releaseClose } =
+      createDeferred<void>();
     let created = 0;
     let oldCloseAttempts = 0;
     const cleanupFailure = liveCleanup
@@ -404,14 +414,10 @@ it("keeps an earlier resource close failure primary when a later cleanup is canc
     "rea-resource-close-before-cancel-",
   );
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-  let candidateCloseStarted!: () => void;
-  const candidateClosing = new Promise<void>((resolve) => {
-    candidateCloseStarted = resolve;
-  });
-  let releaseCandidateClose!: () => void;
-  const candidateCloseGate = new Promise<void>((resolve) => {
-    releaseCandidateClose = resolve;
-  });
+  const { promise: candidateClosing, resolve: candidateCloseStarted } =
+    createDeferred<void>();
+  const { promise: candidateCloseGate, resolve: releaseCandidateClose } =
+    createDeferred<void>();
   let created = 0;
   let oldCloseAttempts = 0;
   const originalFailure = new ProviderAdapterError(identity.id, "close_binary");
@@ -477,14 +483,8 @@ it("keeps cancellation primary when binary retirement fails before opening resou
     "rea-binary-close-cancel-resource-",
   );
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-  let closeStarted!: () => void;
-  const closing = new Promise<void>((resolve) => {
-    closeStarted = resolve;
-  });
-  let releaseClose!: () => void;
-  const closeGate = new Promise<void>((resolve) => {
-    releaseClose = resolve;
-  });
+  const { promise: closing, resolve: closeStarted } = createDeferred<void>();
+  const { promise: closeGate, resolve: releaseClose } = createDeferred<void>();
   let binaryCloseAttempts = 0;
   let resourceCloseAttempts = 0;
   const binaryClient: AnalysisClient = {
@@ -506,14 +506,7 @@ it("keeps cancellation primary when binary retirement fails before opening resou
     },
   };
   const resourceClient: AnalysisClient = {
-    execute: async (operation) => ({
-      ok: true,
-      value: createAnalysisExecution(
-        operation === "health" ? null : { operation, target_sha256: null },
-        identity,
-        { subject: null },
-      ),
-    }),
+    execute: async (operation) => ok(resourceExecution(operation)),
     close: async () => {
       resourceCloseAttempts += 1;
       return { ok: true, value: null };
@@ -522,12 +515,7 @@ it("keeps cancellation primary when binary retirement fails before opening resou
   const session = new BinarySession(
     createTestProviderRouter(() => binaryClient, {
       resolveAnalysisProfile: async () =>
-        ok({
-          profile: createAnalysisProfile(
-            { ...binaryIdentity, version: binaryIdentity.version ?? "1" },
-            { fixture: true },
-          ),
-        }),
+        ok({ profile: binaryFixtureProfile() }),
     }),
     new InvestigationRecords(),
     {
@@ -570,26 +558,15 @@ it("keeps an earlier resource close failure primary when binary candidate cleanu
     "rea-resource-close-before-binary-cancel-",
   );
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-  let candidateCloseStarted!: () => void;
-  const candidateClosing = new Promise<void>((resolve) => {
-    candidateCloseStarted = resolve;
-  });
-  let releaseCandidateClose!: () => void;
-  const candidateCloseGate = new Promise<void>((resolve) => {
-    releaseCandidateClose = resolve;
-  });
+  const { promise: candidateClosing, resolve: candidateCloseStarted } =
+    createDeferred<void>();
+  const { promise: candidateCloseGate, resolve: releaseCandidateClose } =
+    createDeferred<void>();
   let resourceCloseAttempts = 0;
   let binaryCloseAttempts = 0;
   const originalFailure = new ProviderAdapterError(identity.id, "close_binary");
   const resourceClient: AnalysisClient = {
-    execute: async (operation) => ({
-      ok: true,
-      value: createAnalysisExecution(
-        operation === "health" ? null : { operation, target_sha256: null },
-        identity,
-        { subject: null },
-      ),
-    }),
+    execute: async (operation) => ok(resourceExecution(operation)),
     close: async () => {
       resourceCloseAttempts += 1;
       return resourceCloseAttempts === 1
@@ -661,14 +638,10 @@ it("keeps an earlier binary close failure primary when candidate cleanup is canc
     "rea-binary-close-before-cancel-",
   );
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-  let candidateCloseStarted!: () => void;
-  const candidateClosing = new Promise<void>((resolve) => {
-    candidateCloseStarted = resolve;
-  });
-  let releaseCandidateClose!: () => void;
-  const candidateCloseGate = new Promise<void>((resolve) => {
-    releaseCandidateClose = resolve;
-  });
+  const { promise: candidateClosing, resolve: candidateCloseStarted } =
+    createDeferred<void>();
+  const { promise: candidateCloseGate, resolve: releaseCandidateClose } =
+    createDeferred<void>();
   let binaryCloseAttempts = 0;
   let resourceCloseAttempts = 0;
   const originalFailure = new ProviderAdapterError(
@@ -691,14 +664,7 @@ it("keeps an earlier binary close failure primary when candidate cleanup is canc
     },
   };
   const resourceClient: AnalysisClient = {
-    execute: async (operation) => ({
-      ok: true,
-      value: createAnalysisExecution(
-        operation === "health" ? null : { operation, target_sha256: null },
-        identity,
-        { subject: null },
-      ),
-    }),
+    execute: async (operation) => ok(resourceExecution(operation)),
     close: async () => {
       resourceCloseAttempts += 1;
       if (resourceCloseAttempts === 1) {
@@ -711,12 +677,7 @@ it("keeps an earlier binary close failure primary when candidate cleanup is canc
   const session = new BinarySession(
     createTestProviderRouter(() => binaryClient, {
       resolveAnalysisProfile: async () =>
-        ok({
-          profile: createAnalysisProfile(
-            { ...binaryIdentity, version: binaryIdentity.version ?? "1" },
-            { fixture: true },
-          ),
-        }),
+        ok({ profile: binaryFixtureProfile() }),
     }),
     new InvestigationRecords(),
     {
@@ -756,14 +717,10 @@ it("keeps an earlier binary close failure primary when candidate cleanup is canc
 it("cancels a binary switch during resource retirement and retains null-subject Evidence", async () => {
   const rootPath = await createTestTempDirectory("rea-resource-cancel-binary-");
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-  let resourceCloseStarted!: () => void;
-  const closing = new Promise<void>((resolve) => {
-    resourceCloseStarted = resolve;
-  });
-  let releaseResourceClose!: () => void;
-  const closeGate = new Promise<void>((resolve) => {
-    releaseResourceClose = resolve;
-  });
+  const { promise: closing, resolve: resourceCloseStarted } =
+    createDeferred<void>();
+  const { promise: closeGate, resolve: releaseResourceClose } =
+    createDeferred<void>();
   let resourceCloseAttempts = 0;
   const binaryClient: AnalysisClient = {
     execute: async (operation) => ({
@@ -778,14 +735,7 @@ it("cancels a binary switch during resource retirement and retains null-subject 
     close: async () => ({ ok: true, value: null }),
   };
   const resourceClient: AnalysisClient = {
-    execute: async (operation) => ({
-      ok: true,
-      value: createAnalysisExecution(
-        operation === "health" ? null : { operation, target_sha256: null },
-        identity,
-        { subject: null },
-      ),
-    }),
+    execute: async (operation) => ok(resourceExecution(operation)),
     close: async () => {
       resourceCloseAttempts += 1;
       resourceCloseStarted();
@@ -799,12 +749,7 @@ it("cancels a binary switch during resource retirement and retains null-subject 
   const session = new BinarySession(
     createTestProviderRouter(() => binaryClient, {
       resolveAnalysisProfile: async () =>
-        ok({
-          profile: createAnalysisProfile(
-            { ...binaryIdentity, version: binaryIdentity.version ?? "1" },
-            { fixture: true },
-          ),
-        }),
+        ok({ profile: binaryFixtureProfile() }),
     }),
     new InvestigationRecords(),
     {
@@ -867,6 +812,7 @@ it("tracks independent pending resource owners after a failed session replacemen
     new ProviderCleanupError(identity.id, ["candidate-reader"], {}),
   ];
   const released = [false, false];
+  const closes = [0, 0];
   let created = 0;
   const session = new BinarySession(
     SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
@@ -882,6 +828,7 @@ it("tracks independent pending resource owners after a failed session replacemen
           client: {
             execute: async () => ok(createAnalysisExecution(null, identity)),
             close: async () => {
+              closes[index] = (closes[index] ?? 0) + 1;
               if (!released[index]) return err(failure);
               releaseOwnedCleanup(failure);
               return ok(null);
@@ -907,7 +854,12 @@ it("tracks independent pending resource owners after a failed session replacemen
   );
 
   released[0] = true;
-  expect(await session.close()).toMatchObject({ ok: false });
+  const second = await session.close();
+  if (second.ok)
+    throw new Error("Expected the candidate owner to stay pending");
+  expect(second.error.cleanupIncomplete).toBe(true);
+  expect(second.error.cleanupResources).toEqual(["candidate-reader"]);
+  const closesAfterPreviousReleased = [...closes];
   expect(first.error.cleanupIncomplete).toBe(true);
   expect(first.error.cleanupResources).toEqual(["candidate-reader"]);
   expect(replacement.error.cleanupIncomplete).toBe(true);
@@ -915,6 +867,9 @@ it("tracks independent pending resource owners after a failed session replacemen
 
   released[1] = true;
   expect(await session.close()).toMatchObject({ ok: true });
+  // The retry closes only the failed owner; the released peer is not closed again.
+  expect(closes[0]).toBe(closesAfterPreviousReleased[0]);
+  expect(closes[1]).toBe((closesAfterPreviousReleased[1] ?? 0) + 1);
   expect(first.error.cleanupIncomplete).toBe(false);
   expect(first.error.cleanupResources).toEqual([]);
   expect(replacement.error.cleanupIncomplete).toBe(false);

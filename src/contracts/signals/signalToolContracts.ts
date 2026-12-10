@@ -23,7 +23,6 @@ export const SIGNAL_TOOL_CONTRACTS = [
       }),
     ),
     kind: "artifact-provider",
-    requiresActiveTarget: true,
     description:
       "List installed sigrok decoder IDs/names, or supply an exact decoder ID to inspect its channel/option help. Use returned IDs/options with decode_signal_recording. query matches a case-insensitive literal substring; offset/limit pages matches (default 50; null means all remaining). Returns original help lines, coverage and current tool identity. Requires Linux, REA_SIGROK_COMMAND and prlimit. Each call probes again; decoder modules are trusted but not fully fingerprinted. No recording, target, hardware scan or acquisition.",
     inputSchema: inspectSignalDecodersInputSchema,
@@ -49,7 +48,6 @@ export const SIGNAL_TOOL_CONTRACTS = [
       }),
     ),
     kind: "artifact-provider",
-    requiresActiveTarget: true,
     description:
       "Decode a saved logic/signal recording with an explicitly selected sigrok decoder stack, channels and options. Returns literal text, sample ranges, diagnostics, source/tool identity and coverage. line_offset/line_limit page display lines (default 50; null means all remaining), not annotations or samples; paging does not shorten decoding. Requires Linux, sigrok-cli 0.7.2 through absolute REA_SIGROK_COMMAND, and prlimit. No acquisition or device communication. Empty output does not prove absent traffic.",
     inputSchema: decodeSignalRecordingInputSchema,

@@ -19,6 +19,7 @@ import { err, ok, type Result } from "../../domain/result.js";
 import { ENVIRONMENT_SERVE_OPERATION } from "./environmentSource.js";
 import type { EnvironmentState } from "./environmentState.js";
 import {
+  entityKey,
   parseStateDocument,
   STATE_INTAKE_LIMIT_BYTES,
   type HeldDocument,
@@ -265,7 +266,7 @@ export class EnvironmentStateStore {
     entity: StateEntity,
     index: number,
   ): Result<void, AnalysisResourceConstraintError> {
-    const key = environmentEntityKey(entity.type, entity.collection, entity.id);
+    const key = entityKey(entity);
     const replaced = this.#storedDeleted.get(key);
     const entities =
       replaced === undefined
@@ -367,9 +368,7 @@ export class EnvironmentStateStore {
   ): Result<void, AnalysisResourceConstraintError> {
     const replaced = new Map<StateEntity, StateEntity>();
     for (const entity of entities) {
-      const held = this.#entities.get(
-        environmentEntityKey(entity.type, entity.collection, entity.id),
-      );
+      const held = this.#entities.get(entityKey(entity));
       if (held !== undefined) replaced.set(held, entity);
     }
     if (replaced.size === 0) return ok(undefined);
@@ -380,15 +379,13 @@ export class EnvironmentStateStore {
     const bytes = this.#grown(delta);
     if (!bytes.ok) return bytes;
     if (order.length > 0) {
-      const key = (entity: StateEntity) =>
-        environmentEntityKey(entity.type, entity.collection, entity.id);
-      const placed = new Set(order.map(key));
+      const placed = new Set(order.map(entityKey));
       let next = 0;
       this.#install(
         {
           ...this.#content,
           entities: this.#content.entities.map((candidate) =>
-            placed.has(key(candidate))
+            placed.has(entityKey(candidate))
               ? order[next++]!
               : (replaced.get(candidate) ?? candidate),
           ),
@@ -399,11 +396,7 @@ export class EnvironmentStateStore {
     }
     const touchedCollections = new Set<string>();
     for (const [held, entity] of replaced) {
-      const key = environmentEntityKey(
-        entity.type,
-        entity.collection,
-        entity.id,
-      );
+      const key = entityKey(entity);
       const collKey = environmentCollectionKey(entity.type, entity.collection);
       touchedCollections.add(collKey);
       if (markedDeleted(entity.fields)) {
@@ -443,9 +436,7 @@ export class EnvironmentStateStore {
   removeAll(entities: readonly StateEntity[], keep = false): void {
     const held = new Set(
       entities.flatMap((entity) => {
-        const found = this.#entities.get(
-          environmentEntityKey(entity.type, entity.collection, entity.id),
-        );
+        const found = this.#entities.get(entityKey(entity));
         return found === undefined ? [] : [found];
       }),
     );
@@ -460,9 +451,7 @@ export class EnvironmentStateStore {
     >();
     for (const entity of held) {
       bytes -= jsonByteLength(entity);
-      this.#entities.delete(
-        environmentEntityKey(entity.type, entity.collection, entity.id),
-      );
+      this.#entities.delete(entityKey(entity));
       const collKey = environmentCollectionKey(entity.type, entity.collection);
       const entry = touchedCollections.get(collKey);
       if (entry !== undefined) entry.count += 1;
@@ -531,7 +520,7 @@ export class EnvironmentStateStore {
   }
 
   #keepDeleted(entity: StateEntity): void {
-    const key = environmentEntityKey(entity.type, entity.collection, entity.id);
+    const key = entityKey(entity);
     const earlier = this.#deleted.get(key);
     if (earlier !== undefined) {
       this.#deleted.delete(key);
@@ -688,17 +677,11 @@ export class EnvironmentStateStore {
         (collectionEntityCounts.get(collKey) ?? 0) + 1,
       );
       if (markedDeleted(entity.fields)) {
-        storedDeleted.set(
-          environmentEntityKey(entity.type, entity.collection, entity.id),
-          entity,
-        );
+        storedDeleted.set(entityKey(entity), entity);
         recordTypeCollection(entity.type, entity.collection);
         continue;
       }
-      entities.set(
-        environmentEntityKey(entity.type, entity.collection, entity.id),
-        entity,
-      );
+      entities.set(entityKey(entity), entity);
       const members = collections.get(collKey);
       if (members !== undefined) {
         members.push(entity);

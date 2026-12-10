@@ -14,6 +14,7 @@ import { z } from "zod";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
+import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import type {
   ProviderAvailability,
@@ -73,6 +74,13 @@ export interface SessionMcpHarness {
   readonly second: string;
   readonly closed: string[];
 }
+
+export const readInventory = async (mcp: Client) => {
+  const result = await mcp.callTool({ name: "binary_session", arguments: {} });
+  return toolContract("binary_session").outputSchema.parse(
+    result.structuredContent,
+  );
+};
 
 export const createSessionMcpHarness = async (
   root: string,

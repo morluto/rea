@@ -16,15 +16,13 @@ export const verifyManagedNativeVerificationSource = (
 ): ManagedNativeVerificationResult => {
   const { managedEvidence, managed, nativeObservations } = source;
   const native = collectNativeSymbols(nativeObservations);
-  const pinvokeImports = managed.pinvoke_imports
-    .map((item) =>
-      verifyPinvoke({
-        item,
-        managedEvidenceId: managedEvidence.evidence_id,
-        native,
-      }),
-    )
-    .map(({ verification }) => verification);
+  const pinvokeImports = managed.pinvoke_imports.map((item) =>
+    verifyPinvoke({
+      item,
+      managedEvidenceId: managedEvidence.evidence_id,
+      native,
+    }),
+  );
   const withoutId = buildVerificationResult({
     managedEvidence,
     managed,

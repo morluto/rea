@@ -414,6 +414,7 @@ it("preserves each prerequisite cleanup retry outcome until the same owner relea
   }
   await retained[0]!.close();
   expect(attempt).toBe(4);
+  expect(failures.length).toBeGreaterThan(0);
   expect(failures.every((failure) => !failure.cleanupIncomplete)).toBe(true);
   expect(result.error.cleanupIncomplete).toBe(false);
 });

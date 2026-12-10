@@ -48,14 +48,22 @@ it
           partialPath: partial,
           workspace,
         }),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({
+        _tag: "AnalysisOutputError",
+        reason: processRetained
+          ? "command timed out; cleanup is incomplete: still running"
+          : "Setup command failed and its partial output could not be removed",
+      });
       if (processRetained) {
         expect(resources.cleanupResources).toEqual([
           partial,
           workspace,
           "setup process pack",
         ]);
-        await expect(resources.retryCleanup()).rejects.toThrow();
+        await expect(resources.retryCleanup()).rejects.toMatchObject({
+          reason: "unavailable",
+          cleanup: expect.objectContaining({ resources: [workspace] }),
+        });
       }
       expect(resources.cleanupResources).toEqual([workspace]);
       await expect(stat(partial)).rejects.toMatchObject({ code: "ENOENT" });
@@ -115,7 +123,12 @@ it("retains a failed cleanup and its partial archive until the same owner succee
     });
     expect(await readFile(partial, "utf8")).toBe("partial");
     expect(await readFile(join(workspace, "npm-state"), "utf8")).toBe("in use");
-    await expect(resources.retryCleanup()).rejects.toThrow();
+    await expect(resources.retryCleanup()).rejects.toMatchObject({
+      reason: "unavailable",
+      cleanup: expect.objectContaining({
+        resources: [partial, workspace, "setup process pack"],
+      }),
+    });
     expect(await readFile(partial, "utf8")).toBe("partial");
     await resources.retryCleanup();
     await expect(stat(partial)).rejects.toMatchObject({ code: "ENOENT" });

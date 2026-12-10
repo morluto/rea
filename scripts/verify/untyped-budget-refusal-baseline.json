@@ -25,5 +25,5 @@
   "src/model/ModelFormat.ts": 1,
   "src/server/ErrorEvidenceTransport.ts": 2,
   "src/server/ProgressiveToolCatalog.ts": 1,
-  "src/server/ToolResultDelivery.ts": 2
+  "src/server/ToolResultDelivery.ts": 1
 }

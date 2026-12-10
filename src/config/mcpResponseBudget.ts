@@ -1,10 +1,9 @@
 import { optionalSettingParser } from "./optionalSetting.js";
 import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { MINIMUM_RESPONSE_BYTES } from "../domain/analysisResourceLimits.js";
 
-// This override supports clients with larger frames. Keep the configuration
-// parser independent of the SDK's eager server imports; conformance verifies
-// this floor against the pinned SDK's actual default receive-buffer size.
-export const MINIMUM_RESPONSE_BYTES = 10 * 1024 * 1024;
+// This override supports clients with larger frames. The floor is the SDK's
+// default receive-buffer size, owned beside the other delivery limits.
 
 /** `z.int().safe()` refuses a receive buffer that is not an exact integer. */
 export const MAXIMUM_RESPONSE_BYTES = Number.MAX_SAFE_INTEGER;
