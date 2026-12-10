@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { analyzeJavaScriptApplicationInputSchema } from "./javascriptApplicationAnalysis.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
@@ -33,11 +34,7 @@ export const javascriptRecoveryInputSchema = z.strictObject({
     ),
 });
 
-const fileSchema = z.strictObject({
-  path: z.string().min(1),
-  sha256: digestSchema,
-  bytes: z.int().nonnegative(),
-});
+const fileSchema = artifactReportSourceSchema(z.int().nonnegative());
 
 const rangeSchema = z.strictObject({
   start: z.int().nonnegative(),

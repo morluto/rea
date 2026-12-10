@@ -1,3 +1,4 @@
+import { groupByNonNullKey } from "../domain/appendToMapList.js";
 import type {
   JavaScriptRuntimeObservation,
   JavaScriptRuntimeTargetLocation,
@@ -80,14 +81,10 @@ export const finalizeInspectorCapture = async ({
     string,
     JavaScriptRuntimeObservation["scripts"]["items"][number]
   >();
-  const draftsByUrl = new Map<string, ScriptDraft[]>();
-  if (locationMode === "verify")
-    for (const draft of state.scripts) {
-      const drafts = draftsByUrl.get(draft.rawUrl) ?? [];
-      drafts.push(draft);
-      draftsByUrl.set(draft.rawUrl, drafts);
-    }
-  const groups = [...draftsByUrl];
+  const groups =
+    locationMode === "verify"
+      ? [...groupByNonNullKey(state.scripts, (draft) => draft.rawUrl)]
+      : [];
   const authorizedGroups: AuthorizedLocationGroup[] = new Array(groups.length);
   let nextGroup = 0;
   let stopScheduling = false;

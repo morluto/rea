@@ -1,13 +1,11 @@
-#include "authority.hpp"
+#include "process_identity.hpp"
 
-#include <winternl.h>
 #include <objbase.h>
 #include <oleauto.h>
 #include <initguid.h>
 #include <uiautomation.h>
 #include <wincodec.h>
 
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -19,62 +17,13 @@ namespace rea {
 
 namespace {
 
-constexpr uint64_t MAX_EXECUTABLE_IDENTITY_BYTES = 256ULL * 1024 * 1024;
+using namespace process_identity;
+
 constexpr size_t MAX_TREE_DEPTH = 32;
 // Half of the documented fixed 64 MiB scenario output budget (NATIVE_UI_OUTPUT_WEIGHT = 2).
 constexpr size_t MAX_SNAPSHOT_BYTES = 32ULL * 1024 * 1024;
 constexpr size_t MAX_SCREENSHOT_PNG_BYTES = 24ULL * 1024 * 1024;
 constexpr uint32_t MAX_SCREENSHOT_DIMENSION = 2048;
-constexpr uint64_t WINDOWS_TO_UNIX_EPOCH_TICKS = 116444736000000000ULL;
-
-constexpr ULONG PROCESS_IMAGE_INFORMATION_CLASS = 37;
-constexpr ULONG MEMORY_BASIC_INFORMATION_CLASS = 0;
-constexpr ULONG MEMORY_MAPPED_FILENAME_INFORMATION_CLASS = 2;
-constexpr ULONG OBJECT_NAME_INFORMATION_CLASS = 1;
-constexpr NTSTATUS STATUS_ACCESS_DENIED_NT = static_cast<NTSTATUS>(0xC0000022L);
-
-using SteadyClock = std::chrono::steady_clock;
-using TimePoint = SteadyClock::time_point;
-
-bool isTimedOut(TimePoint deadline) noexcept {
-  return SteadyClock::now() >= deadline;
-}
-
-DWORD remainingTimeoutMs(TimePoint deadline, DWORD maxCapMs) noexcept {
-  const auto now = SteadyClock::now();
-  if (now >= deadline) return 0;
-  const auto remaining =
-      std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
-  if (remaining <= 0) return 0;
-  return static_cast<DWORD>(
-      std::min<int64_t>(remaining, static_cast<int64_t>(maxCapMs)));
-}
-
-typedef NTSTATUS(NTAPI* PFN_NtQueryInformationProcess)(HANDLE, ULONG, PVOID,
-                                                       ULONG, PULONG);
-typedef NTSTATUS(NTAPI* PFN_NtQueryVirtualMemory)(HANDLE, PVOID, ULONG, PVOID,
-                                                  SIZE_T, PSIZE_T);
-typedef NTSTATUS(NTAPI* PFN_NtQueryObject)(HANDLE, ULONG, PVOID, ULONG, PULONG);
-
-struct SectionImageInformation {
-  PVOID TransferAddress;
-  ULONG ZeroBits;
-  SIZE_T MaximumStackSize;
-  SIZE_T CommittedStackSize;
-  ULONG SubSystemType;
-  USHORT SubSystemMinorVersion;
-  USHORT SubSystemMajorVersion;
-  USHORT MajorOperatingSystemVersion;
-  USHORT MinorOperatingSystemVersion;
-  USHORT ImageCharacteristics;
-  USHORT DllCharacteristics;
-  USHORT Machine;
-  BOOLEAN ImageContainsCode;
-  UCHAR ImageFlags;
-  ULONG LoaderFlags;
-  ULONG ImageFileSize;
-  ULONG CheckSum;
-};
 
 template <typename T>
 class ComPtr {
@@ -145,11 +94,6 @@ struct ComScope {
   }
   ComScope(const ComScope&) = delete;
   ComScope& operator=(const ComScope&) = delete;
-};
-
-struct BoundaryFailure {
-  std::string code;
-  std::string message;
 };
 
 struct UiActionRequest {
@@ -224,28 +168,6 @@ struct UiOutcome {
   std::optional<BoundaryFailure> boundary;
 };
 
-std::string toUtf8(const std::wstring& text) {
-  if (text.empty()) return {};
-  const int needed = WideCharToMultiByte(
-      CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
-  if (needed <= 0) return {};
-  std::string out(static_cast<size_t>(needed), '\0');
-  WideCharToMultiByte(
-      CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), needed, nullptr, nullptr);
-  return out;
-}
-
-std::string hexDigest(const std::array<unsigned char, 32>& digest) {
-  static constexpr char HEX[] = "0123456789abcdef";
-  std::string out;
-  out.reserve(64);
-  for (unsigned char byte : digest) {
-    out.push_back(HEX[byte >> 4]);
-    out.push_back(HEX[byte & 0x0f]);
-  }
-  return out;
-}
-
 std::string sha256Buffer(const unsigned char* data, size_t size) {
   BCRYPT_ALG_HANDLE algorithm = nullptr;
   require(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0,
@@ -274,216 +196,6 @@ std::string sha256Buffer(const unsigned char* data, size_t size) {
   require(BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0) == 0,
           "Finish SHA-256 hash failed", L"", ERROR_GEN_FAILURE);
   return hexDigest(digest);
-}
-
-struct PeHeaderIdentity {
-  USHORT machine = 0;
-  USHORT characteristics = 0;
-  USHORT subsystem = 0;
-  USHORT dllCharacteristics = 0;
-  ULONG checkSum = 0;
-};
-
-struct HashedFileFacts {
-  std::string sha256;
-  bool exceededLimit = false;
-  bool timedOut = false;
-  std::optional<PeHeaderIdentity> pe;
-};
-
-std::optional<PeHeaderIdentity> parsePeHeaderIdentity(const std::vector<unsigned char>& prefix) {
-  if (prefix.size() < 64 || prefix[0] != 'M' || prefix[1] != 'Z') return std::nullopt;
-  uint32_t peOffset = 0;
-  std::memcpy(&peOffset, prefix.data() + 0x3c, sizeof(peOffset));
-  if (peOffset > prefix.size() || prefix.size() - peOffset < 24) return std::nullopt;
-  if (std::memcmp(prefix.data() + peOffset, "PE\0\0", 4) != 0) return std::nullopt;
-  PeHeaderIdentity id{};
-  std::memcpy(&id.machine, prefix.data() + peOffset + 4, sizeof(id.machine));
-  uint16_t optSize = 0;
-  std::memcpy(&optSize, prefix.data() + peOffset + 20, sizeof(optSize));
-  std::memcpy(&id.characteristics, prefix.data() + peOffset + 22, sizeof(id.characteristics));
-  const size_t optOffset = static_cast<size_t>(peOffset) + 24;
-  if (optSize < 72 || optOffset > prefix.size() || prefix.size() - optOffset < 72)
-    return std::nullopt;
-  uint16_t magic = 0;
-  std::memcpy(&magic, prefix.data() + optOffset, sizeof(magic));
-  if (magic != 0x10b && magic != 0x20b) return std::nullopt;
-  std::memcpy(&id.checkSum, prefix.data() + optOffset + 64, sizeof(id.checkSum));
-  std::memcpy(&id.subsystem, prefix.data() + optOffset + 68, sizeof(id.subsystem));
-  std::memcpy(&id.dllCharacteristics, prefix.data() + optOffset + 70,
-              sizeof(id.dllCharacteristics));
-  return id;
-}
-
-HashedFileFacts hashPinnedExecutable(HANDLE file, const std::wstring& path,
-                                     TimePoint deadline) {
-  BCRYPT_ALG_HANDLE algorithm = nullptr;
-  require(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0,
-          "Initialize executable SHA-256 failed", path, ERROR_GEN_FAILURE);
-  struct Algorithm {
-    BCRYPT_ALG_HANDLE handle;
-    ~Algorithm() { BCryptCloseAlgorithmProvider(handle, 0); }
-  } algorithmOwner{algorithm};
-  BCRYPT_HASH_HANDLE hash = nullptr;
-  require(BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) == 0,
-          "Create executable SHA-256 state failed", path, ERROR_GEN_FAILURE);
-  struct Hash {
-    BCRYPT_HASH_HANDLE handle;
-    ~Hash() { BCryptDestroyHash(handle); }
-  } hashOwner{hash};
-  std::array<unsigned char, 65536> buffer;
-  std::vector<unsigned char> headerPrefix;
-  headerPrefix.reserve(65536);
-  uint64_t total = 0;
-  while (true) {
-    if (isTimedOut(deadline)) {
-      return HashedFileFacts{{}, false, true, std::nullopt};
-    }
-    DWORD count = 0;
-    require(ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr),
-            "Read executable bytes failed", path);
-    if (count == 0) break;
-    total += count;
-    if (total > MAX_EXECUTABLE_IDENTITY_BYTES) {
-      return HashedFileFacts{{}, true, false, std::nullopt};
-    }
-    if (headerPrefix.size() < 65536) {
-      const size_t keep = std::min<size_t>(count, 65536 - headerPrefix.size());
-      headerPrefix.insert(headerPrefix.end(), buffer.data(), buffer.data() + keep);
-    }
-    require(BCryptHashData(hash, buffer.data(), count, 0) == 0,
-            "Hash executable bytes failed", path, ERROR_GEN_FAILURE);
-  }
-  std::array<unsigned char, 32> digest{};
-  require(BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0) == 0,
-          "Finish executable SHA-256 failed", path, ERROR_GEN_FAILURE);
-  return HashedFileFacts{hexDigest(digest), false, false,
-                         parsePeHeaderIdentity(headerPrefix)};
-}
-
-template <typename T>
-struct NtQueryResult {
-  std::optional<T> value;
-  bool accessDenied = false;
-};
-
-std::optional<std::wstring> queryObjectNtPath(HANDLE handle) {
-  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-  if (ntdll == nullptr) return std::nullopt;
-  auto fn = reinterpret_cast<PFN_NtQueryObject>(
-      reinterpret_cast<void*>(GetProcAddress(ntdll, "NtQueryObject")));
-  if (fn == nullptr) return std::nullopt;
-  std::vector<unsigned char> buffer(4096);
-  ULONG returned = 0;
-  NTSTATUS status = fn(handle, OBJECT_NAME_INFORMATION_CLASS, buffer.data(),
-                       static_cast<ULONG>(buffer.size()), &returned);
-  if ((status == static_cast<NTSTATUS>(0xC0000004L) ||
-       status == static_cast<NTSTATUS>(0x80000005L)) &&
-      returned > buffer.size() && returned <= 131072) {
-    buffer.resize(returned);
-    status = fn(handle, OBJECT_NAME_INFORMATION_CLASS, buffer.data(),
-                static_cast<ULONG>(buffer.size()), &returned);
-  }
-  if (status != 0) return std::nullopt;
-  const auto* name = reinterpret_cast<const UNICODE_STRING*>(buffer.data());
-  if (name->Buffer == nullptr || name->Length == 0) return std::nullopt;
-  return std::wstring(name->Buffer, name->Length / sizeof(wchar_t));
-}
-
-NtQueryResult<SectionImageInformation> queryProcessImageInfo(HANDLE process) {
-  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-  if (ntdll == nullptr) return {};
-  auto fn = reinterpret_cast<PFN_NtQueryInformationProcess>(
-      reinterpret_cast<void*>(GetProcAddress(ntdll, "NtQueryInformationProcess")));
-  if (fn == nullptr) return {};
-  SectionImageInformation info{};
-  ULONG returned = 0;
-  const NTSTATUS status =
-      fn(process, PROCESS_IMAGE_INFORMATION_CLASS, &info, sizeof(info), &returned);
-  if (status == STATUS_ACCESS_DENIED_NT) return {std::nullopt, true};
-  if (status != 0) return {};
-  return {info, false};
-}
-
-NtQueryResult<PVOID> queryMappedImageBase(HANDLE process, PVOID address) {
-  if (address == nullptr) return {};
-  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-  if (ntdll == nullptr) return {};
-  auto fn = reinterpret_cast<PFN_NtQueryVirtualMemory>(
-      reinterpret_cast<void*>(GetProcAddress(ntdll, "NtQueryVirtualMemory")));
-  if (fn == nullptr) return {};
-  MEMORY_BASIC_INFORMATION mbi{};
-  SIZE_T returned = 0;
-  const NTSTATUS status = fn(process, address, MEMORY_BASIC_INFORMATION_CLASS,
-                             &mbi, sizeof(mbi), &returned);
-  if (status == STATUS_ACCESS_DENIED_NT) return {std::nullopt, true};
-  if (status != 0 || mbi.State != MEM_COMMIT || mbi.Type != MEM_IMAGE ||
-      mbi.AllocationBase == nullptr) {
-    return {};
-  }
-  return {mbi.AllocationBase, false};
-}
-
-NtQueryResult<std::wstring> queryMappedImageNtPath(HANDLE process, PVOID address) {
-  if (address == nullptr) return {};
-  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-  if (ntdll == nullptr) return {};
-  auto fn = reinterpret_cast<PFN_NtQueryVirtualMemory>(
-      reinterpret_cast<void*>(GetProcAddress(ntdll, "NtQueryVirtualMemory")));
-  if (fn == nullptr) return {};
-  std::vector<unsigned char> buffer(4096);
-  SIZE_T returned = 0;
-  NTSTATUS status = fn(process, address, MEMORY_MAPPED_FILENAME_INFORMATION_CLASS,
-                       buffer.data(), buffer.size(), &returned);
-  if ((status == static_cast<NTSTATUS>(0xC0000004L) ||
-       status == static_cast<NTSTATUS>(0x80000005L)) &&
-      returned > buffer.size() && returned <= 131072) {
-    buffer.resize(returned);
-    status = fn(process, address, MEMORY_MAPPED_FILENAME_INFORMATION_CLASS,
-                buffer.data(), buffer.size(), &returned);
-  }
-  if (status == STATUS_ACCESS_DENIED_NT) return {std::nullopt, true};
-  if (status != 0) return {};
-  const auto* name = reinterpret_cast<const UNICODE_STRING*>(buffer.data());
-  if (name->Buffer == nullptr || name->Length == 0) return {};
-  return {std::wstring(name->Buffer, name->Length / sizeof(wchar_t)), false};
-}
-
-bool verifyFileIdentityMatch(HANDLE first, HANDLE second) {
-  BY_HANDLE_FILE_INFORMATION firstInfo{};
-  BY_HANDLE_FILE_INFORMATION secondInfo{};
-  if (!GetFileInformationByHandle(first, &firstInfo) ||
-      !GetFileInformationByHandle(second, &secondInfo)) {
-    return false;
-  }
-  if (firstInfo.dwVolumeSerialNumber != secondInfo.dwVolumeSerialNumber ||
-      firstInfo.nFileIndexHigh != secondInfo.nFileIndexHigh ||
-      firstInfo.nFileIndexLow != secondInfo.nFileIndexLow) {
-    return false;
-  }
-  struct FileId128Info {
-    ULONGLONG volumeSerialNumber;
-    unsigned char fileId[16];
-  };
-  constexpr FILE_INFO_BY_HANDLE_CLASS FILE_ID_INFO_CLASS =
-      static_cast<FILE_INFO_BY_HANDLE_CLASS>(0x12);
-  FileId128Info firstId{};
-  FileId128Info secondId{};
-  const BOOL hasFirstId = GetFileInformationByHandleEx(
-      first, FILE_ID_INFO_CLASS, &firstId, sizeof(firstId));
-  const BOOL hasSecondId = GetFileInformationByHandleEx(
-      second, FILE_ID_INFO_CLASS, &secondId, sizeof(secondId));
-  if (hasFirstId && hasSecondId) {
-    return firstId.volumeSerialNumber == secondId.volumeSerialNumber &&
-           std::memcmp(firstId.fileId, secondId.fileId, sizeof(firstId.fileId)) == 0;
-  }
-  return !hasFirstId && !hasSecondId;
-}
-
-bool sameNtPath(const std::wstring& a, const std::wstring& b) {
-  if (a.size() != b.size()) return false;
-  return CompareStringOrdinal(a.data(), static_cast<int>(a.size()),
-                              b.data(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
 }
 
 std::string encodeBase64(const unsigned char* data, size_t size) {
@@ -652,14 +364,10 @@ bool verifyWindowOwner(HWND hwnd, DWORD expectedPid) {
 
 UiOutcome verifyProcessAlive(HANDLE process, const char* exitedCode,
                              const char* exitedMessage) {
-  const DWORD wait = WaitForSingleObject(process, 0);
-  if (wait == WAIT_TIMEOUT) return UiOutcome{true, std::nullopt, std::nullopt};
-  if (wait == WAIT_OBJECT_0) return boundaryError(exitedCode, exitedMessage);
-  const DWORD err = GetLastError();
-  return boundaryError(
-      "process-identity-unavailable",
-      "Cannot verify whether the selected process is still running (WaitForSingleObject returned " +
-          std::to_string(wait) + ", Win32 " + std::to_string(err) + ")");
+  if (auto dead = checkProcessStillAlive(process, exitedCode, exitedMessage)) {
+    return boundaryError(std::move(dead->code), std::move(dead->message));
+  }
+  return UiOutcome{true, std::nullopt, std::nullopt};
 }
 
 UiOutcome captureScreenshot(HWND hwnd, UiSnapshot& snapshot,
@@ -1512,7 +1220,8 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req) {
   const TimePoint deadline =
       SteadyClock::now() + std::chrono::milliseconds(req.timeoutMs);
 
-  // 1. Verify target process identity (PID, liveness, launch time).
+  // 1-2. Verify target process identity (PID, liveness, launch time, and live
+  // MEM_IMAGE backing file matching pinned active target + SHA-256).
   Handle process(
       OpenProcess(PROCESS_QUERY_INFORMATION | SYNCHRONIZE, FALSE, req.pid));
   if (!process.valid()) {
@@ -1525,153 +1234,13 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req) {
     return boundaryError("pid-not-application",
                          "No accessible running process matches the selected PID");
   }
-  {
-    UiOutcome alive = verifyProcessAlive(
-        process.get(), "pid-not-application", "Selected process has already exited");
-    if (!alive.ok) return alive;
+  VerifiedProcessImage verified;
+  if (auto idErr = verifyTargetExecutableIdentity(
+          process.get(), req.executable, req.sha256, req.launchTime,
+          std::nullopt, deadline, verified)) {
+    return boundaryError(std::move(idErr->code), std::move(idErr->message));
   }
-
-  FILETIME creation{}, exitTime{}, kernel{}, user{};
-  if (!GetProcessTimes(process.get(), &creation, &exitTime, &kernel, &user)) {
-    return boundaryError(
-        "process-identity-unavailable",
-        "Selected process does not expose a creation time; stable PID reuse checks are unavailable");
-  }
-  const uint64_t ticks =
-      (static_cast<uint64_t>(creation.dwHighDateTime) << 32) |
-      static_cast<uint64_t>(creation.dwLowDateTime);
-  if (ticks < WINDOWS_TO_UNIX_EPOCH_TICKS) {
-    return boundaryError("process-identity-unavailable",
-                         "Selected process creation time is outside the Unix epoch");
-  }
-  const double launchTime =
-      static_cast<double>(ticks - WINDOWS_TO_UNIX_EPOCH_TICKS) / 10000000.0;
-  if (req.launchTime.has_value() && *req.launchTime != launchTime) {
-    return boundaryError("process-replaced", "Selected process was replaced");
-  }
-
-  // 2. Pin the caller-selected target file with FILE_SHARE_READ only (denying
-  // concurrent writes and renames/deletes while verifying), then prove that
-  // the running process's live MEM_IMAGE section (via ProcessImageInformation,
-  // MemoryBasicInformation, and MemoryMappedFilenameInformation) is backed by
-  // that exact pinned file (matching canonical NT path, volume/file ID, PE
-  // section image metadata, and SHA-256 digest).
-  const std::wstring normalizedTarget = ordinaryDriveSeparators(req.executable);
-  Handle targetFile(CreateFileW(
-      normalizedTarget.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
-      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-  if (!targetFile.valid()) {
-    return boundaryError(
-        "executable-path-unavailable",
-        "Active target executable path cannot be pinned read-only for identity verification");
-  }
-  const auto targetNtPath = queryObjectNtPath(targetFile.get());
-  if (!targetNtPath.has_value()) {
-    return boundaryError(
-        "executable-path-unavailable",
-        "Cannot resolve canonical NT object name for active target executable");
-  }
-
-  const auto imageInfo = queryProcessImageInfo(process.get());
-  if (imageInfo.accessDenied) {
-    return boundaryError(
-        "process-access-denied",
-        "Access denied while querying running process image section metadata");
-  }
-  if (!imageInfo.value.has_value() || imageInfo.value->TransferAddress == nullptr) {
-    return boundaryError(
-        "process-identity-unavailable",
-        "Cannot query running process image section metadata");
-  }
-  const auto imageBase =
-      queryMappedImageBase(process.get(), imageInfo.value->TransferAddress);
-  if (imageBase.accessDenied) {
-    return boundaryError(
-        "process-access-denied",
-        "Access denied while querying running process mapped image section");
-  }
-  if (!imageBase.value.has_value()) {
-    return boundaryError(
-        "application-executable-unavailable",
-        "Cannot confirm live MEM_IMAGE backing section of the selected process");
-  }
-  const auto mappedNtPathBefore =
-      queryMappedImageNtPath(process.get(), *imageBase.value);
-  if (mappedNtPathBefore.accessDenied) {
-    return boundaryError(
-        "process-access-denied",
-        "Access denied while querying live mapped backing file of the selected process");
-  }
-  if (!mappedNtPathBefore.value.has_value()) {
-    return boundaryError(
-        "application-executable-unavailable",
-        "Cannot query live mapped backing file of the selected process image");
-  }
-  if (!sameNtPath(*mappedNtPathBefore.value, *targetNtPath)) {
-    return boundaryError(
-        "target-mismatch",
-        "Selected PID mapped executable image " + toUtf8(*mappedNtPathBefore.value) +
-            " differs from active target " + toUtf8(*targetNtPath));
-  }
-  const std::wstring globalRootMappedPath =
-      L"\\\\?\\GLOBALROOT" + *mappedNtPathBefore.value;
-  Handle mappedFile(CreateFileW(
-      globalRootMappedPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
-      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-  if (!mappedFile.valid() ||
-      !verifyFileIdentityMatch(targetFile.get(), mappedFile.get())) {
-    return boundaryError(
-        "target-mismatch",
-        "Running process mapped backing file identity does not match the pinned active target");
-  }
-
-  LARGE_INTEGER fileSize{};
-  if (!GetFileSizeEx(targetFile.get(), &fileSize) || fileSize.QuadPart < 0 ||
-      static_cast<uint64_t>(fileSize.QuadPart) > MAX_EXECUTABLE_IDENTITY_BYTES) {
-    return boundaryError(
-        "target-limit",
-        "Running executable exceeds the 256 MiB identity-check budget");
-  }
-
-  const HashedFileFacts hashed =
-      hashPinnedExecutable(targetFile.get(), normalizedTarget, deadline);
-  if (hashed.timedOut) {
-    return boundaryError(
-        "timeout",
-        "Native UI observation reached native_ui_deadline_ms during executable identity verification");
-  }
-  if (hashed.exceededLimit) {
-    return boundaryError(
-        "target-limit",
-        "Running executable exceeds the 256 MiB identity-check budget");
-  }
-  if (!hashed.pe.has_value() ||
-      hashed.pe->machine != imageInfo.value->Machine ||
-      hashed.pe->characteristics != imageInfo.value->ImageCharacteristics ||
-      hashed.pe->subsystem != imageInfo.value->SubSystemType ||
-      hashed.pe->dllCharacteristics != imageInfo.value->DllCharacteristics ||
-      hashed.pe->checkSum != imageInfo.value->CheckSum) {
-    return boundaryError(
-        "target-mismatch",
-        "Running process image header metadata differs from active target executable");
-  }
-  if (hashed.sha256 != req.sha256) {
-    return boundaryError("target-mismatch",
-                         "Running executable bytes differ from the active target digest");
-  }
-  const auto mappedNtPathAfter =
-      queryMappedImageNtPath(process.get(), *imageBase.value);
-  if (mappedNtPathAfter.accessDenied) {
-    return boundaryError(
-        "process-access-denied",
-        "Access denied while re-verifying mapped backing file of the selected process");
-  }
-  if (!mappedNtPathAfter.value.has_value() ||
-      !sameNtPath(*mappedNtPathAfter.value, *targetNtPath)) {
-    return boundaryError(
-        "target-mismatch",
-        "Running process mapped executable changed during identity verification");
-  }
+  const double launchTime = verified.launchTime;
 
   // 3. Verify window handle belongs to this exact PID as a top-level window.
   HWND hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(req.windowId));

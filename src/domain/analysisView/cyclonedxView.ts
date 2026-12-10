@@ -6,7 +6,6 @@ import {
   unsupportedTarget,
 } from "../analysisErrorCore.js";
 import type { GoModule } from "../go/goBinary.js";
-import { goBinarySchema } from "../go/goBinary.js";
 import {
   cargoPackageUrl,
   golangPackageUrl,
@@ -14,7 +13,6 @@ import {
 } from "../packageUrl.js";
 import { err, ok, type Result } from "../result.js";
 import type { RustPackage } from "../rust/rustBinary.js";
-import { rustBinarySchema } from "../rust/rustBinary.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import {
   boundedViewMessages,
@@ -25,14 +23,15 @@ import {
   analysisViewInputError,
 } from "./analysisViewErrors.js";
 import {
-  createAnalysisViewResultReader,
   parentArtifactPath,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import { goBinaryUnknowns } from "./goBinaryView.js";
+import { goBinaryUnknowns, readGoMetadataReport } from "./goBinaryView.js";
 import type { MachoTargetSelection } from "../apple/machoTargetSelection.js";
-import { requireMetadataReportSubject } from "./metadataReportSubject.js";
-import { rustBinaryUnknowns } from "./rustBinaryView.js";
+import {
+  rustBinaryUnknowns,
+  readRustMetadataReport,
+} from "./rustBinaryView.js";
 
 /** Serialized CycloneDX JSON allowance. This view does not page. */
 export const CYCLONEDX_DOCUMENT_BYTE_LIMIT = 1_048_576;
@@ -148,9 +147,6 @@ type PublishedGoModule = {
 
 const CRATES_IO_SOURCE = "crates.io";
 
-const parseGoReport = createAnalysisViewResultReader(goBinarySchema);
-const parseRustReport = createAnalysisViewResultReader(rustBinarySchema);
-
 /** UUID version 8 derived from the first 16 bytes of the parent Evidence digest. */
 const cycloneDxSerialNumber = (evidenceDigest: string): string => {
   const bytes = Buffer.alloc(16);
@@ -178,13 +174,6 @@ const bomRefsFor = (
     seen.set(key, count + 1);
     return count === 0 ? key : `${key}#${String(count)}`;
   });
-};
-
-/** First-seen bom-refs, including a recorded self-edge. */
-const uniqueRefs = (refs: readonly (string | undefined)[]): string[] => {
-  const selected = new Set<string>();
-  for (const ref of refs) if (ref !== undefined) selected.add(ref);
-  return [...selected];
 };
 
 /** An empty, `.` or `..` segment: empty, rooted, relative or trailing-slash paths. */
@@ -413,9 +402,7 @@ const projectSizedDocument = (
   AnalysisError
 > => {
   const unknowns = boundedViewMessages(
-    report.artifact.file_name === undefined
-      ? [...unknownValues, FILE_NAME_UNKNOWN]
-      : unknownValues,
+    unknownValues,
     parent.evidenceId,
     "unknowns",
     report.artifact.file_name === undefined
@@ -541,15 +528,9 @@ const projectGoCycloneDx = (
   parent: AnalysisViewParent,
   view: z.output<typeof cycloneDxViewRequestSchema>,
 ): ReturnType<typeof projectSizedDocument> => {
-  const parsed = parseGoReport(parent);
+  const parsed = readGoMetadataReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const subject = requireMetadataReportSubject(
-    parent,
-    report,
-    "Go parent subject must identify the report's exact artifact.",
-  );
-  if (!subject.ok) return subject;
   const recorded = report.build_info?.module;
   const main = recorded?.main;
   const dependencyModules = recorded?.dependencies ?? [];
@@ -584,7 +565,7 @@ const projectGoCycloneDx = (
       : [
           {
             ref: mainRef,
-            dependsOn: uniqueRefs(refs.slice(1)),
+            dependsOn: refs.slice(1),
           },
         ];
   const sourceCoverage: SourceCoverage =
@@ -624,6 +605,11 @@ const rustPackageBytes = (pkg: RustPackage): number =>
     ? PACKAGE_URL_OCCURRENCES * packageUrlBytes("cargo", pkg.name, pkg.version)
     : 0);
 
+/** First-seen validated dependency indices, including a recorded self-edge. */
+const rustDependencyTargets = (pkg: RustPackage): number[] => [
+  ...new Set(pkg.dependencies),
+];
+
 const rustScope = (
   kind: RustPackage["kind"],
 ): "required" | "excluded" | undefined =>
@@ -648,15 +634,9 @@ const projectRustCycloneDx = (
   parent: AnalysisViewParent,
   view: z.output<typeof cycloneDxViewRequestSchema>,
 ): ReturnType<typeof projectSizedDocument> => {
-  const parsed = parseRustReport(parent);
+  const parsed = readRustMetadataReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const subject = requireMetadataReportSubject(
-    parent,
-    report,
-    "Rust parent subject must identify the report's exact artifact.",
-  );
-  if (!subject.ok) return subject;
   const packages = report.auditable_metadata?.packages ?? [];
   const minimumBytes = documentBytesAtLeast(0, packages, rustPackageBytes);
   if (minimumBytes > CYCLONEDX_DOCUMENT_BYTE_LIMIT)
@@ -666,8 +646,8 @@ const projectRustCycloneDx = (
   // Edges expand small indices into full refs, so a report inside its own limit
   // can describe a document far past V8's string limit. Count before expanding.
   const expandedBytes = documentBytesAtLeast(minimumBytes, packages, (pkg) =>
-    [...new Set(pkg.dependencies)].reduce(
-      (sum, target) => sum + (refs[target]?.length ?? 0),
+    rustDependencyTargets(pkg).reduce(
+      (sum, target) => sum + refs[target]!.length,
       0,
     ),
   );
@@ -694,7 +674,7 @@ const projectRustCycloneDx = (
       ? undefined
       : packages.map((pkg, index) => ({
           ref: refs[index]!,
-          dependsOn: uniqueRefs(pkg.dependencies.map((target) => refs[target])),
+          dependsOn: rustDependencyTargets(pkg).map((target) => refs[target]!),
         }));
   const metadata = report.auditable_metadata;
   const rootIndex = metadata?.root_package_index ?? null;

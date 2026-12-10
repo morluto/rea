@@ -62,6 +62,10 @@ and 12,000 edges. They accept positive Java integer counts and use the respectiv
 control. Completed Evidence remains accessible, but a new function dossier is
 observed with the accepted controls instead of replaying an earlier projection.
 
+`ghidra.instruction_search_max_instructions` bounds the instructions one
+`search_instructions` page examines and truncates instead of refusing; see
+[Ghidra instruction search](../providers/ghidra-provider.md#instruction-search).
+
 The native decompiler payload control is separate from those projections and
 from decompile time. Its launch seed is
 `REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB`. Accepted explicit values are 1..2047 MiB:
@@ -455,8 +459,8 @@ and settings inspection reports it. The stdio frame limit,
 `REA_MCP_MAX_RESPONSE_BYTES`, stays a separate transport safety net.
 
 When complete Evidence fits, it is delivered inline as before. When it does
-not, the work is never truncated, and it is refused only when even its summary
-does not fit:
+not, the complete result remains intact. Delivery can be withheld when its
+summary exceeds the budget or cannot be retained:
 
 - MCP retains the complete Evidence in the session and returns
   `{"summary": …, "delivery": …}`, the shape the CLI prints. `summary` is the
@@ -469,8 +473,9 @@ does not fit:
   is its serialization, so the facts reach the model whether its client
   forwards only `structuredContent` (Codex, VS Code) or only text (Gemini
   CLI, LangChain). Each budgeted tool's output schema admits this result.
-- When the summary itself is over the budget, MCP returns a
-  `resource_constraint` error instead. The complete Evidence is still retained,
+- When the summary exceeds the budget or cannot be retained, MCP returns a
+  `resource_constraint` error instead. For a retention failure, the
+  delivery note says the summary could not be retained. The complete Evidence is still retained,
   and `details.reported_limits.agent_budget` carries the same delivery facts,
   including `next`, so the next call pages the record within the budget.
   The CLI prints the delivery facts without the summary, and `--evidence_output`
@@ -480,7 +485,11 @@ does not fit:
   `{kind: "evidence-json", offset, limit}` pages the exact JSON text of the
   retained record in UTF-16 code units. It is the recovery every client can
   follow. Joining every page in offset order
-  reproduces it exactly, and no page splits a surrogate pair. With `limit`
+  reproduces it exactly, and no page splits a surrogate pair. With a retained
+  source, add top-level `retain_page: false` to every paging request to avoid
+  using investigation storage for page records. The response still carries the
+  same page Evidence, parent ID, and next offset. Omit the option when you want
+  to reference the page itself as a retained record. With `limit`
   omitted, each page is the largest whose view Evidence (the page text with
   its identity, subject, source and coverage, measured as delivered) fits
   the effective agent result budget, up to 1,048,576 code units, so `next`
@@ -501,7 +510,10 @@ does not fit:
   `-32602`. A record whose escaped read is too large for one response on
   the connection (`REA_MCP_MAX_RESPONSE_BYTES`, or REA's single-string
   limit) gets no link, and a read of it is refused with `-32600` and
-  `data.next`, the cursor. The link and the read use the same check. Claude Code 2.1 shows the link
+  `data.next`, the cursor. `data.constraint` names the limit it crossed:
+  `receive-buffer` for the response budget, or `string-length` for REA's
+  single-string limit, which no response budget raises. The link and the
+  read use the same check. Claude Code 2.1 shows the link
   to the model as one line, about 70 tokens, and never reads it by itself;
   when the model reads it, Claude Code saves a large read to a file and
   shows a preview.
@@ -908,6 +920,15 @@ at most 512 blocks of 16 KiB plus the 512-byte copier header (`The Mega Drive
 SMD block ceiling`). Both are fixed format ceilings. This release has no
 runtime override. See
 [Sega Mega Drive ROMs](../guides/firmware/mega-drive-roms.md).
+
+Lua precompiled chunk inventory admits a file of at most 32 MiB
+(`The Lua bytecode chunk byte ceiling`) and refuses a prototype tree beyond
+65,536 prototypes (`The Lua chunk prototype allowance`), 64 levels of nesting
+(`The Lua chunk prototype nesting allowance`) or 8 MiB of generated prototype
+paths (`The Lua chunk prototype path allowance`). All four are fixed format or
+representation ceilings with no runtime override. The aggregate instruction
+bytes also count toward `artifact_limits.expanded_bytes`. See
+[Lua precompiled chunks](../guides/artifacts/lua-bytecode.md).
 
 `artifact.member_count` (launch seed `REA_ARTIFACT_MEMBER_COUNT`, default
 100,000, range 1 to 2,147,483,647) is the session default for the per-call

@@ -74,6 +74,18 @@ export class BinaryFormatFailure extends ParseFailureError<FormatTargetFailureKi
   }
 }
 
+/** Reject a malformed native structure without more specific source facts. */
+export function rejectMalformedBinary(message: string): never {
+  throw new BinaryFormatFailure("malformed", message);
+}
+
+/** Convert a native field only when the host can represent it exactly. */
+export const exactBinaryNumber = (value: bigint, label: string): number => {
+  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
+    rejectMalformedBinary(`${label} exceeds exact host precision`);
+  return Number(value);
+};
+
 /** A missing file span is a candidate miss; conflicting owners are malformed. */
 export class BinaryMappingFailure extends BinaryFormatFailure {
   constructor(
@@ -193,6 +205,12 @@ export const isBinaryFormatOrStringLimitFailure = (
   cause: unknown,
 ): cause is BinaryFormatFailure | BinaryStringReadLimit =>
   cause instanceof BinaryFormatFailure || isBinaryStringReadLimit(cause);
+
+/** Report recognized format and string-read failures, rethrowing all other causes. */
+export const binaryReadFailureMessage = (cause: unknown): string => {
+  if (isBinaryFormatOrStringLimitFailure(cause)) return cause.message;
+  throw cause;
+};
 
 /** Native loader region facts; language-specific fallback selection belongs to consumers. */
 export interface LoadRegion {
@@ -404,8 +422,27 @@ export const readInt64At = (
   little: boolean,
 ): bigint => BigInt.asIntN(64, readUint64At(bytes, offset, little));
 
+/** Keep an existing Buffer or share exactly the selected byte span without copying. */
+export const bufferView = (bytes: Uint8Array): Buffer =>
+  Buffer.isBuffer(bytes)
+    ? bytes
+    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
 /** Reader that checks every structural range before decoding numeric fields. */
 export class BinaryReader {
+  /** Wrap exactly this byte span without copying. */
+  static fromView(
+    bytes: Uint8Array,
+    little: boolean,
+    format: string,
+  ): BinaryReader {
+    return new BinaryReader(
+      Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      little,
+      format,
+    );
+  }
+
   constructor(
     readonly bytes: Buffer,
     readonly little: boolean,
@@ -556,10 +593,7 @@ export const createBinaryReaderCache = (little: boolean, format: string) => {
   return (bytes: Uint8Array): BinaryReader => {
     let reader = readers.get(bytes);
     if (reader === undefined) {
-      const buffer = Buffer.isBuffer(bytes)
-        ? bytes
-        : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      reader = new BinaryReader(buffer, little, format);
+      reader = new BinaryReader(bufferView(bytes), little, format);
       readers.set(bytes, reader);
     }
     return reader;
@@ -818,10 +852,34 @@ export const createFileMappingIndex = (
     offset,
     tryOffset,
     prefix,
-    readCString: (bytes, address, maximumBytes) =>
-      readMappedString(bytes, access, address, maximumBytes),
-    readCStringFromReader: (readPrefix, address, maximumBytes) =>
-      readMappedStringFromReader(readPrefix, access, address, maximumBytes),
+    readCString(bytes, address, maximumBytes) {
+      const reads = mappedStringReads(
+        access,
+        address,
+        maximumBytes,
+        "buffered",
+      );
+      let step = reads.next();
+      while (!step.done) {
+        const { offset, size } = step.value;
+        step = reads.next(bytes.subarray(offset, offset + size));
+      }
+      return step.value;
+    },
+    async readCStringFromReader(readPrefix, address, maximumBytes) {
+      const reads = mappedStringReads(
+        access,
+        address,
+        maximumBytes,
+        "positional",
+      );
+      let step = reads.next();
+      while (!step.done) {
+        const { offset, size } = step.value;
+        step = reads.next(await readPrefix(offset, size));
+      }
+      return step.value;
+    },
   };
 };
 
@@ -856,53 +914,29 @@ interface MappedStringAccess {
   readonly offset: (address: bigint, size: number) => number;
 }
 
-const readMappedString = (
-  bytes: Buffer,
+function* mappedStringReads(
   access: MappedStringAccess,
   address: bigint,
   maximumBytes: number,
-): Buffer => {
+  mode: "buffered" | "positional",
+): Generator<Pick<FileMapping, "offset" | "size">, Buffer, Buffer> {
   const chunks: Buffer[] = [];
   let length = 0;
   while (length <= maximumBytes) {
     const cursor = address + BigInt(length);
-    const { offset, size } = access.rangeAt(cursor, maximumBytes + 1 - length);
-    const chunk = bytes.subarray(offset, offset + size);
-    const terminator = chunk.indexOf(0);
-    const consumed = terminator < 0 ? size : terminator + 1;
-    access.offset(cursor, consumed);
-    if (terminator >= 0) {
-      const tail = chunk.subarray(0, terminator);
-      if (chunks.length === 0) return tail;
-      chunks.push(tail);
-      return Buffer.concat(chunks, length + terminator);
-    }
-    chunks.push(chunk);
-    length += size;
-  }
-  throw binaryStringReadLimit(maximumBytes);
-};
-
-const readMappedStringFromReader = async (
-  readPrefix: (offset: number, maximum: number) => Promise<Buffer>,
-  access: MappedStringAccess,
-  address: bigint,
-  maximumBytes: number,
-): Promise<Buffer> => {
-  const chunks: Buffer[] = [];
-  let length = 0;
-  while (length <= maximumBytes) {
-    const cursor = address + BigInt(length);
-    const { offset, size } = access.rangeAt(cursor, maximumBytes + 1 - length);
-    const chunk = await readPrefix(offset, size);
-    if (chunk.length === 0 || chunk.length > size)
+    const range = access.rangeAt(cursor, maximumBytes + 1 - length);
+    const chunk = yield range;
+    if (
+      mode === "positional" &&
+      (chunk.length === 0 || chunk.length > range.size)
+    )
       throw new BinaryFormatFailure(
         "truncated",
         "Mapped string reader did not supply an admitted byte prefix",
       );
+    const advance = mode === "positional" ? chunk.length : range.size;
     const terminator = chunk.indexOf(0);
-    const consumed = terminator < 0 ? chunk.length : terminator + 1;
-    access.offset(cursor, consumed);
+    access.offset(cursor, terminator < 0 ? advance : terminator + 1);
     if (terminator >= 0) {
       const tail = chunk.subarray(0, terminator);
       if (chunks.length === 0) return tail;
@@ -910,10 +944,10 @@ const readMappedStringFromReader = async (
       return Buffer.concat(chunks, length + terminator);
     }
     chunks.push(chunk);
-    length += chunk.length;
+    length += advance;
   }
   throw binaryStringReadLimit(maximumBytes);
-};
+}
 
 /** Recognize a wholly zero-filled span while refusing even partial file aliases. */
 export const isZeroFilledSpan = (

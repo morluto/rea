@@ -1,4 +1,5 @@
 import { unescapeJsonPointerToken } from "../domain/jsonPointer.js";
+import { isRecord } from "../kernel/isRecord.js";
 import {
   schemaArrays,
   schemaChildren,
@@ -34,9 +35,6 @@ type LocalReference =
         | "resource-boundary"
         | "dynamic";
     };
-
-const isObject = (value: unknown): value is SchemaObject =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
 
 const dialectOf = (
   schema: SchemaObject,
@@ -79,7 +77,7 @@ const pushObjectChildren = (
 ): void => {
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    if (isObject(item)) pending.push({ value: item, scope });
+    if (isRecord(item)) pending.push({ value: item, scope });
   }
 };
 
@@ -92,17 +90,17 @@ const enqueueSchemaChildren = (
     if (!Object.hasOwn(value, key)) continue;
     const child = value[key];
     if (schemaMaps.has(key)) {
-      if (!isObject(child)) continue;
+      if (!isRecord(child)) continue;
       for (const name in child) {
         if (!Object.hasOwn(child, name)) continue;
         const item = child[name];
-        if (isObject(item)) pending.push({ value: item, scope });
+        if (isRecord(item)) pending.push({ value: item, scope });
       }
     } else if (schemaArrays.has(key)) {
       if (Array.isArray(child)) pushObjectChildren(child, scope, pending);
     } else if (schemaChildren.has(key)) {
       if (Array.isArray(child)) pushObjectChildren(child, scope, pending);
-      else if (isObject(child)) pending.push({ value: child, scope });
+      else if (isRecord(child)) pending.push({ value: child, scope });
     }
   }
 };
@@ -151,7 +149,7 @@ export class JsonSchemaReferences {
     const visited = new WeakMap<JsonSchemaScope, WeakSet<object>>();
     while (pending.length > 0) {
       const { value, scope: parent } = pending.pop()!;
-      if (!isObject(value)) continue;
+      if (!isRecord(value)) continue;
       const scope = this.#scope(value, parent);
       if (scope === undefined) continue;
       let seen = visited.get(scope);
@@ -178,7 +176,7 @@ export class JsonSchemaReferences {
       this.#referenceSites.push({ scope, reference, keyword });
       if (keyword !== "$ref") continue;
       const target = this.resolve(scope, reference);
-      if (target.kind === "target" && isObject(target.value))
+      if (target.kind === "target" && isRecord(target.value))
         pending.push({ value: target.value, scope });
     }
   }
@@ -316,7 +314,7 @@ const resolveLocalReference = (
       (Array.isArray(value) && !/^(?:0|[1-9][0-9]*)$/u.test(key))
     )
       return { kind: "unresolved", reason: "pointer" };
-    if (value !== scope.root && isObject(value) && "$id" in value)
+    if (value !== scope.root && isRecord(value) && "$id" in value)
       return { kind: "unresolved", reason: "resource-boundary" };
     path.push(key);
     value = Reflect.get(value, key);

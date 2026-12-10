@@ -30,11 +30,13 @@ import {
 } from "../../domain/parseFailure.js";
 import { InternalInvariantError } from "../../domain/internalInvariant.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import { asRecord } from "../../kernel/isRecord.js";
 
 import {
   incompletePlistNumberLimitation,
   createPlistNumberProjection,
   resolvePlistNumberSource,
+  withoutDecodedPlistIntegers,
   type PlistNumberLiterals,
 } from "../../domain/apple/plistNumbers.js";
 import { UnsupportedBinaryPlistUidError } from "../../domain/apple/plistScalars.js";
@@ -369,13 +371,24 @@ export const parsePlistBinary = (
         maximumDepth: MAX_NATIVE_PLIST_NESTING_DEPTH,
       },
     );
-    const decoded = decodeBinaryPropertyList(bytes, expansion);
+    const decoded = decodeBinaryPropertyList(bytes, expansion, undefined, {
+      exactIntegers: true,
+    });
+    const decodedIntegers: string[] = [];
     const projected = projectPlistValue(
       decoded.value,
-      undefined,
+      (wrapped) => {
+        if (
+          wrapped.$plist_type === "integer" &&
+          typeof wrapped.decimal === "string"
+        )
+          decodedIntegers.push(wrapped.decimal);
+      },
       MAX_NATIVE_PLIST_NESTING_DEPTH,
     );
-    const numbers = createPlistNumberProjection(decoded.numberLiterals);
+    const numbers = createPlistNumberProjection(
+      withoutDecodedPlistIntegers(decoded.numberLiterals, decodedIntegers),
+    );
     const value = numbers.project(projected.value);
     return ok({
       value,
@@ -389,7 +402,7 @@ export const parsePlistBinary = (
                 expansion.datePrecisionOverlapCount,
               ),
             ]),
-        ...numbers.limitations(),
+        ...numbers.limitations(decodedIntegers.length),
         ...plistDuplicateKeyLimitations(decoded.duplicateKeys),
       ],
     });
@@ -451,10 +464,7 @@ const mapJsonNumbers = (
 };
 
 const projectPlistBundle = (value: unknown): PlistBundleMetadata => {
-  const object =
-    value !== null && typeof value === "object" && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : undefined;
+  const object = asRecord(value);
   const field = (name: string): string | null => {
     if (object === undefined || !Object.hasOwn(object, name)) return null;
     const candidate = object[name];

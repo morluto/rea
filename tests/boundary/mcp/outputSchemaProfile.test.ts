@@ -1,4 +1,4 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { z } from "zod";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -21,7 +21,7 @@ import {
   COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES,
   type McpOutputSchemaProfile,
 } from "../../../src/contracts/mcpSchemaPresentation.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { createSchemaClient } from "../../support/mcp/mcpFixture.js";
 
 const createServer = (outputSchemaProfile: McpOutputSchemaProfile) =>
   new EvidenceMcpServer(
@@ -31,12 +31,6 @@ const createServer = (outputSchemaProfile: McpOutputSchemaProfile) =>
     createToolResultDelivery(10 * 1024 * 1024),
     undefined,
     outputSchemaProfile,
-  );
-
-const createSchemaClient = (name: string) =>
-  new Client(
-    { name, version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
   );
 
 it("rejects canonical-invalid output when output schema advertisements are off", async () => {

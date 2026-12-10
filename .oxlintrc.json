@@ -72,7 +72,8 @@
       "files": [
         "scripts/lib/browser-scenario-service-workers-e2e.mjs",
         "scripts/lib/browser-screenshot-e2e.mjs",
-        "scripts/verify-browser-dom-destinations.mjs"
+        "scripts/verify-browser-dom-destinations.mjs",
+        "scripts/verify-screenshot-regions.mjs"
       ],
       "globals": {
         "document": "readonly",
@@ -95,7 +96,8 @@
       "files": [
         "src/**/*.ts",
         "scripts/lib/browser-*-e2e.mjs",
-        "scripts/verify-browser-dom-destinations.mjs"
+        "scripts/verify-browser-dom-destinations.mjs",
+        "scripts/verify-screenshot-regions.mjs"
       ],
       "rules": { "rea/no-raw-cdp-session": "error" }
     },

@@ -323,10 +323,80 @@ it("links the complete record only when one read can fit the frame, and refuses 
               evidence_id: evidence.evidence_id,
             },
             view: { kind: "evidence-json", offset: 0 },
+            retain_page: false,
           },
         },
       }),
     }),
+  );
+});
+
+it("names the bound a refused retained read crossed: REA's string limit before the byte budget", async () => {
+  const evidence = await largeEntropyEvidence();
+  const ledger = new EvidenceLedger();
+  expect(ledger.record(evidence).ok).toBe(true);
+  const lookup = (id: string) => ledger.forAnalysis(id);
+  const uri = new URL(retainedEvidenceUri(evidence.evidence_id));
+  const completeBytes = Buffer.byteLength(JSON.stringify(evidence));
+  const refusal = (budgetBytes: number, stringLimit?: number) => {
+    try {
+      readRetainedEvidenceResource(
+        uri,
+        evidence.evidence_id,
+        lookup,
+        budgetBytes,
+        stringLimit,
+      );
+    } catch (error: unknown) {
+      return error as { message: string; data: Record<string, unknown> };
+    }
+    throw new Error("The read was not refused");
+  };
+  const next = {
+    operation: "inspect_analysis_view",
+    arguments: {
+      source: { kind: "retained-evidence", evidence_id: evidence.evidence_id },
+      view: { kind: "evidence-json", offset: 0 },
+    },
+  };
+  const paging =
+    "Page its exact JSON with next, an inspect_analysis_view evidence-json cursor, following coverage.next_offset.";
+
+  // A budget the record exceeds is named, worded as before.
+  const narrow = refusal(completeBytes);
+  expect(narrow.data).toMatchObject({
+    constraint: "receive-buffer",
+    result_budget_bytes: completeBytes,
+    next,
+  });
+  expect(narrow.message).toBe(
+    `Evidence ${evidence.evidence_id} is larger than one MCP response on this connection (${String(completeBytes)} bytes). ${paging}`,
+  );
+
+  // The byte budget holds the record, but REA's string limit does not: the
+  // refusal names that limit, which no response budget raises, and pages the
+  // record with the same cursor.
+  const roomy = 64 * 1024 * 1024;
+  const long = refusal(roomy, completeBytes);
+  expect(long.data).toEqual({
+    uri: uri.href,
+    reason: "response-budget",
+    constraint: "string-length",
+    result_budget_bytes: roomy,
+    next: narrow.data.next,
+  });
+  expect(long.message).toContain(
+    `REA's reserved single-string limit is ${String(completeBytes)} UTF-16 code units`,
+  );
+  expect(long.message).toContain("REA_MCP_MAX_RESPONSE_BYTES does not raise");
+  expect(long.message).not.toContain(`${String(roomy)} bytes`);
+  expect(long.message).toContain(paging);
+
+  // One part that crosses both bounds names the string limit.
+  const both = refusal(2048, 2048);
+  expect(both.data).toMatchObject({ constraint: "string-length" });
+  expect(both.message).toContain(
+    "REA's reserved single-string limit is 2048 UTF-16 code units",
   );
 });
 
@@ -380,7 +450,51 @@ it("summarizes a failure with an oversized observation and still links its parti
   ).toBe(true);
 });
 
-it("keeps complete delivery when the summary cannot be retained or its contract rejects it", async () => {
+it("bounds delivery when the complete record fits the ledger but its summary does not", async () => {
+  const evidence = await largeEntropyEvidence();
+  const measuring = new EvidenceLedger();
+  expect(measuring.record(evidence).ok).toBe(true);
+  const ledger = new EvidenceLedger({
+    maximumRepresentationBytes:
+      measuring.statistics().retainedRepresentationBytes,
+  });
+  const result = deliver(
+    new ToolResultDelivery(64 * 1024 * 1024),
+    evidence,
+    ledger,
+  );
+  expect(result.isError).toBe(true);
+  expect(frameBytes(result)).toBeLessThanOrEqual(
+    DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+  );
+  expect(result.structuredContent).toMatchObject({
+    error: {
+      code: "resource_constraint",
+      details: {
+        reported_limits: {
+          agent_budget: {
+            retained: "session",
+            note: expect.stringContaining("its summary could not be retained"),
+            evidence_id: evidence.evidence_id,
+            next: {
+              operation: "inspect_analysis_view",
+              arguments: {
+                source: {
+                  kind: "retained-evidence",
+                  evidence_id: evidence.evidence_id,
+                },
+                view: { kind: "evidence-json", offset: 0 },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  expect(ledger.statistics().evidenceRecords).toBe(1);
+});
+
+it("keeps complete delivery when the contract rejects the summary", async () => {
   const evidence = await largeEntropyEvidence();
   const deliverWith = (
     budgeted: typeof contract,
@@ -409,19 +523,6 @@ it("keeps complete delivery when the summary cannot be retained or its contract 
       evidence_id: evidence.evidence_id,
     });
   };
-  // A summary that cannot be retained would name an ID nothing resolves.
-  expectComplete(
-    deliverWith(contract, () =>
-      err(
-        new AnalysisResourceConstraintError(
-          contract.name,
-          "capacity",
-          "full",
-          null,
-        ),
-      ),
-    ),
-  );
   // Only the complete record satisfies this output schema.
   const completeOnly = {
     ...contract,

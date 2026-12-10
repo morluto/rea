@@ -90,17 +90,16 @@ const sliceFailure = (
     : targetFailure(machoFailure.malformed(mismatch, { offset: slice.offset }));
 };
 
-/**
- * Admit a complete in-memory universal image whose slices do not overlap;
- * FAT-shaped JVM data remains unselected.
- */
-export const readUniversalMachoImage = (
+const admitUniversalMachoImage = (
+  fat: UniversalMachoHeader,
   bytes: Uint8Array,
+  sliceHeadersByOffset?: ReadonlyMap<number, MachoHeaderPrefixFacts>,
 ): Result<UniversalMachoHeader | null, MachoImageSelectionFailure> => {
-  const fat = readFatContainerHeader(bytes, bytes.byteLength);
-  if (fat.state === "not-fat") return ok(null);
-  if (fat.state !== "parsed") return err(unparsedHeaderFailure(fat));
-  const identity = classifyFatContainerEvidence(fat, bytes);
+  const identity = classifyFatContainerEvidence(
+    fat,
+    bytes,
+    sliceHeadersByOffset,
+  );
   if (identity.state === "failed") return err(targetFailure(identity.failure));
   if (identity.state !== "mach-o") return ok(null);
   // Every range is valid here; aliased declarations are a malformed container,
@@ -111,6 +110,19 @@ export const readUniversalMachoImage = (
     : err(
         targetFailure(machoFailure.malformed(fatSliceOverlapReason(overlap))),
       );
+};
+
+/**
+ * Admit a complete in-memory universal image whose slices do not overlap;
+ * FAT-shaped JVM data remains unselected.
+ */
+export const readUniversalMachoImage = (
+  bytes: Uint8Array,
+): Result<UniversalMachoHeader | null, MachoImageSelectionFailure> => {
+  const fat = readFatContainerHeader(bytes, bytes.byteLength);
+  if (fat.state === "not-fat") return ok(null);
+  if (fat.state !== "parsed") return err(unparsedHeaderFailure(fat));
+  return admitUniversalMachoImage(fat, bytes);
 };
 
 /** Validate the selected declaration against the complete embedded CPU identity. */
@@ -150,7 +162,6 @@ export const readUniversalMachoImageFromReader = async (
     Math.min(4096, source.size),
   );
   let fat = readFatContainerHeader(initial, source.size);
-  if (fat.state === "not-fat") return ok(null);
   let tableBytes = initial;
   if (fat.state === "needs-data" && initial.length < source.size) {
     // A large FAT table can exceed 4 KiB (up to 8 + nfat_arch * 32 bytes).
@@ -171,8 +182,6 @@ export const readUniversalMachoImageFromReader = async (
   }
   if (fat.state === "not-fat") return ok(null);
   if (fat.state !== "parsed") return err(unparsedHeaderFailure(fat));
-  if (tableBytes.length < fat.tableEnd)
-    tableBytes = await readByteSourceSlice(source, 0, fat.tableEnd);
   const sliceHeadersByOffset = new Map<number, MachoHeaderPrefixFacts>();
   for (const [index, slice] of fat.slices.entries()) {
     if (fat.rangeIssues[index] !== null || slice.size < 4) continue;
@@ -187,19 +196,18 @@ export const readUniversalMachoImageFromReader = async (
       readMachoHeaderPrefixFacts(slicePrefix),
     );
   }
-  const identity = classifyFatContainerEvidence(
+  const admitted = admitUniversalMachoImage(
     fat,
     tableBytes,
     sliceHeadersByOffset,
   );
-  if (identity.state === "failed") return err(targetFailure(identity.failure));
-  if (identity.state !== "mach-o") return ok(null);
-  const overlap = findOverlappingFatSlices(fat.slices);
-  return overlap === null
-    ? ok({ header: fat, tableBytes: tableBytes.subarray(0, fat.tableEnd) })
-    : err(
-        targetFailure(machoFailure.malformed(fatSliceOverlapReason(overlap))),
-      );
+  if (!admitted.ok) return admitted;
+  const header = admitted.value;
+  return ok(
+    header === null
+      ? null
+      : { header, tableBytes: tableBytes.subarray(0, header.tableEnd) },
+  );
 };
 
 /** Validate one FAT slice by reading only its 16-byte Mach-O header prefix. */

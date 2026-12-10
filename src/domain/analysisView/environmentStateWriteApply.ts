@@ -296,13 +296,13 @@ const templated = (
     : undefined;
 };
 
-/** Apply the rules that derive from fields already written or the call: slugs, templates, stamps and composed strings; why a composed string cannot be rebuilt, if one cannot. */
+/** Apply derived rules or report why a composed string cannot be rebuilt. */
 const derive = (
   rules: readonly FieldRule[],
   observed: JsonObject,
   written: JsonObject,
   sent: JsonObject,
-): string | undefined => {
+): Applied<JsonObject> => {
   for (const rule of rules) {
     if (rule.rule === "slug") {
       const from = ownMember(sent, rule.from);
@@ -324,11 +324,13 @@ const derive = (
         const sources = new Set(
           rule.parts.flatMap((part) => ("from" in part ? [part.from] : [])),
         );
-        return `The write composes ${JSON.stringify(rule.field)} from ${listed([...sources])}, and the entity holds no value one of them can spell.`;
+        return err(
+          `The write composes ${JSON.stringify(rule.field)} from ${listed([...sources])}, and the entity holds no value one of them can spell.`,
+        );
       }
       setOwnMember(written, rule.field, value);
     }
-  return undefined;
+  return ok(written);
 };
 
 /** Members stored only under another name, with the value of the field each is copied whole into, for type checks. */
@@ -426,8 +428,7 @@ export const createdFields = (
       delete written[rule.field];
   }
   ownMadeMembers(plan.rules, written, idField);
-  const unspelled = derive(plan.rules, observed, written, call.body ?? {});
-  return unspelled === undefined ? ok(written) : err(unspelled);
+  return derive(plan.rules, observed, written, call.body ?? {});
 };
 
 /** Set each made object's members that hold the entity's identity to the identity it was written with, generated or sent. */
@@ -552,15 +553,7 @@ export const updatedFields = (
       )
     )
       setOwnMember(written, member, value);
-  const unspelled = derive(
-    plan.rules.filter(
-      (rule) => rule.rule !== "slug" || Object.hasOwn(sent, rule.from),
-    ),
-    observed,
-    written,
-    sent,
-  );
-  return unspelled === undefined ? ok(written) : err(unspelled);
+  return derive(plan.rules, observed, written, sent);
 };
 
 /** Why a document write's body does not fit what the capture showed: members its plan accepts, as the JSON types the document holds, a member a replacing write dropped keeping the type the initial document showed. */
@@ -711,10 +704,10 @@ export const writtenResponse = (
     (rendered, path) => {
       const tokens = jsonPointerTokens(path);
       const kept = memberAt(shown, tokens);
-      if (kept !== undefined) return withMemberAt(rendered, tokens, kept);
+      if (kept !== undefined) return updateMemberAt(rendered, tokens, kept);
       // A member the answer left out of an object it showed stays out.
       return isObject(memberAt(shown, tokens.slice(0, -1)))
-        ? withoutMemberAt(rendered, tokens)
+        ? updateMemberAt(rendered, tokens, undefined)
         : rendered;
     },
     entity,
@@ -732,35 +725,22 @@ const memberAt = (
     value,
   );
 
-/** A copy with the value under these member names replaced, when the object holds every one of them. */
-const withMemberAt = (
+/** Update an existing object member, removing it when the value is undefined. */
+const updateMemberAt = (
   object: JsonObject,
   tokens: readonly string[],
-  value: JsonValue,
-): JsonObject => {
-  const [first, ...rest] = tokens;
-  if (first === undefined || !Object.hasOwn(object, first)) return object;
-  if (rest.length === 0) return { ...object, [first]: value };
-  const inner = object[first];
-  return isObject(inner)
-    ? { ...object, [first]: withMemberAt(inner, rest, value) }
-    : object;
-};
-
-/** A copy without the value under these member names, when the object holds every one of them. */
-const withoutMemberAt = (
-  object: JsonObject,
-  tokens: readonly string[],
+  value: JsonValue | undefined,
 ): JsonObject => {
   const [first, ...rest] = tokens;
   if (first === undefined || !Object.hasOwn(object, first)) return object;
   if (rest.length === 0) {
+    if (value !== undefined) return { ...object, [first]: value };
     const { [first]: _dropped, ...kept } = object;
     return kept;
   }
   const inner = object[first];
   return isObject(inner)
-    ? { ...object, [first]: withoutMemberAt(inner, rest) }
+    ? { ...object, [first]: updateMemberAt(inner, rest, value) }
     : object;
 };
 

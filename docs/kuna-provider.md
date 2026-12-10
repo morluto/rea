@@ -1,6 +1,6 @@
 # Kuna provider
 
-[Kuna](https://github.com/Noelo-Lab/kuna) is an Apache-2.0 decompiler distributed as one `kuna` executable. For a new installation, use Kuna 1.1000, REA's recommended verified release. REA uses a `kuna` you supply; it does not download, install, update or bundle Kuna. REA accepts other releases; `rea doctor` and analysis Evidence report them as unverified. Verification compares the reported version; it does not authenticate the executable. Analysis profiles retain the observed version and executable digest, independently of REA's current verified-release policy. The 1.1000 real-provider checks ran on macOS arm64; Linux and other hosts have not been verified with that release.
+[Kuna](https://github.com/Noelo-Lab/kuna) is an Apache-2.0 decompiler distributed as one `kuna` executable. For a new installation, use Kuna 1.1000, REA's recommended verified release. REA uses a `kuna` you supply; it does not download, install, update or bundle Kuna. REA accepts other releases; `rea doctor` and analysis Evidence report them as unverified. Verification compares the reported version; it does not authenticate the executable. Analysis profiles retain the observed version and executable digest, independently of REA's current verified-release policy. The 1.1000 real-provider checks ran on macOS arm64 and on Ubuntu 24.04.1 LTS under WSL2 (x86_64). Native Windows and native Linux hosts outside WSL2 have not been verified with that release.
 
 Kuna is static: it reads the selected image and never executes it. A source-built kuna needs its compiled specifications, which it finds through `KUNA_SPECS` or `SLEIGHHOME`. REA forwards each variable from the provider's selected environment when that environment sets it, and does not read the ambient process environment. The selected path and a content digest of that tree are part of the analysis profile and the export cache key. A relative path is resolved to an absolute path from REA's working directory when the configuration is read; the identity scan and the child both use that absolute path. A path that cannot be resolved is a configuration error. An unidentifiable tree gets one `reuse_fence` minted with the resolved profile and reused for later inspection and launch, so the export key matches the committed profile. Installation reads each selected tree under the function timeout (`REA_KUNA_TIMEOUT_MS`), or under the version-probe deadline when that timeout cannot be read. Each child spawn re-reads the tree under its own deadline, cancellation and cleanup owner, and is refused when the tree differs; a timed-out installation read is retried under the next accepted `kuna.function_timeout_ms`. A request that does not spawn a child does not read the tree. A release kuna carries its specifications and needs neither variable.
 
@@ -47,6 +47,19 @@ lists Kuna as a ready provider only when every Kuna check passes. Setup copies a
 
 Select it explicitly with `--provider kuna`, MCP's `open_binary.provider_id: "kuna"`, or `REA_ANALYSIS_PROVIDER=kuna`. With Kuna and another provider configured for the same target, `auto` reports `ambiguous` instead of choosing one.
 
+## Windows with WSL2
+
+Kuna is a Linux or macOS executable, and REA refuses a native Windows host before opening a target. Windows users can run REA and Kuna inside WSL2 instead:
+
+1. Install WSL2 with a Linux distribution and a Node.js release supported by REA inside that distribution.
+2. Download the Kuna 1.1000 Linux x86_64 release inside WSL2. Do not use the Windows Kuna archive.
+3. Set `REA_KUNA_COMMAND` to the Linux absolute path of that executable, for example `/home/<user>/.local/bin/kuna`.
+4. Run `rea doctor --provider kuna` and the MCP client inside WSL2, not from a native Windows shell.
+
+Do not point `REA_KUNA_COMMAND` at a `C:\` path from WSL2; that is a Windows executable path, not a Linux host path. Native Windows remains unsupported even when the file is reachable through `/mnt/c`.
+
+The WSL2 checks used Ubuntu 24.04.1 LTS (WSL2 kernel 5.15.167.4), Linux Node.js 24.22.1, and Kuna 1.1000 for x86_64. Doctor reported the installation, version, and cache checks healthy; `list-procedures` read a PE inventory; `decompile` returned pseudocode; and a forced function timeout left no Kuna process behind.
+
 Ordinary readiness cancellation returns `cancelled` (CLI SIGINT/SIGTERM exits
 130/143); an earlier recorded timeout or physical failure keeps its diagnostic.
 Completed version, hash and script observations remain in `kuna_installation`
@@ -70,7 +83,7 @@ workflows. Early single-function results have their own source limitation.
 
 A single-function decompile, inventory, string, graph or xref run that exceeds its deadline fails as `provider_timeout`, naming the setting that owns the deadline. Change the reported budget for newly accepted operations with `update_analysis_settings` using `kuna.function_timeout_ms` or `kuna.project_timeout_ms`. A project export that exceeds `REA_KUNA_PROJECT_TIMEOUT_MS` is an export failure instead: requests that need the export report `capability_unavailable` with the export's own retry guidance.
 
-PE/COFF (x86-64) is admitted beside ELF and thin Mach-O executables for x86-64, AArch64 and ARM; universal Mach-O is still rejected with a typed reason. A PE opens at its own header image base and `.pdata` bounds are kuna's, not REA's. Kuna still runs only on Linux and macOS: a Windows host is refused before any target is opened.
+PE/COFF (x86-64) is admitted beside ELF and thin Mach-O executables for x86-64, AArch64 and ARM; universal Mach-O is still rejected with a typed reason. A PE opens at its own header image base and `.pdata` bounds are kuna's, not REA's. Kuna still runs only on Linux and macOS: a native Windows host is refused before any target is opened. See [Windows with WSL2](#windows-with-wsl2) for running REA and Kuna inside WSL2.
 
 ## What Kuna answers
 

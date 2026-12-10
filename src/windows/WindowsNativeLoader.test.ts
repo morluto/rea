@@ -17,6 +17,7 @@ const fixture = (
     protocolStdin?: boolean;
     jobMemoryLimit?: unknown;
     runtimeWriteTransient?: unknown;
+    processSample?: unknown;
     nativeUi?: unknown;
     privateBridgeDescriptorAccess?: unknown;
   } = {},
@@ -172,6 +173,27 @@ describe("packaged Windows native compatibility", () => {
         available: false,
         failureStage: "inspection",
         reason: expect.stringContaining("nativeUi"),
+      });
+    }
+  });
+  it("admits processSample when reported as true and refuses nonaffirmative values", () => {
+    const supported = loadWindowsNativeAuthority(
+      fixture({ processSample: true }).host,
+    );
+    expect(supported).toMatchObject({
+      available: true,
+      authority: { inspection: { processSample: true } },
+    });
+    const earlier = loadWindowsNativeAuthority(fixture().host);
+    if (!earlier.available) throw new Error(earlier.reason);
+    expect(earlier.authority.inspection.processSample).toBeUndefined();
+    for (const processSample of [false, "true", 1, null]) {
+      expect(
+        loadWindowsNativeAuthority(fixture({ processSample }).host),
+      ).toMatchObject({
+        available: false,
+        failureStage: "inspection",
+        reason: expect.stringContaining("processSample"),
       });
     }
   });

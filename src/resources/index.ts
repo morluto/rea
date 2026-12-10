@@ -56,6 +56,7 @@ export {
   artifactFixedLimitFailure,
   artifactFormatFailure,
   malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
   unsupportedArtifact,
   readFailureError,
@@ -101,7 +102,6 @@ export {
   selectedFileRequirement,
   closeArtifactResources,
   artifactFileCleanupError,
-  projectArtifactCloseFailure,
   withArtifactCleanupFailure,
   artifactFileCancellationError,
   projectOwnedArtifactIdentityFailure,
@@ -187,4 +187,5 @@ export {
   zipListingCoverage,
   zipLocalRecord,
   throwZipPackageFailure,
+  ZIP_ZSTANDARD_WINDOW_CEILING,
 } from "./ZipArtifactReader.js";
