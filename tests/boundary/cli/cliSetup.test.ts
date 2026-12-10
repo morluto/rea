@@ -12,7 +12,15 @@ import {
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { spawn } from "@lydell/node-pty";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { z } from "zod";
 import { parse as parseToml } from "smol-toml";
 
@@ -21,6 +29,7 @@ import type {
   SetupClientState,
   SetupResult,
 } from "../../../src/application/SetupTypes.js";
+import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
@@ -40,6 +49,10 @@ const execute = async (
     [() => commands.close()],
   );
 };
+// Children that inherit this process's environment must not resolve the
+// developer's own client configuration, such as Claude Code's CLAUDE_CONFIG_DIR.
+beforeEach(clearClientLocationEnvironment);
+afterEach(() => vi.unstubAllEnvs());
 const decisionMarker = "REA_SETUP_DECISION:";
 const isolatedSetupEnvironment = (home: string) => ({
   HOME: home,
