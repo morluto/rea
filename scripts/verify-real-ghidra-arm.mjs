@@ -78,6 +78,7 @@ const workspace = workspaceFixture.path;
 const reports = [];
 let completed;
 let commandInterruption;
+let verificationFailed = false;
 try {
   await withVerifierFixture(workspaceFixture, async () => {
     const connections = createVerifierMcpOwner();
@@ -110,7 +111,10 @@ try {
     });
     commandInterruption.retainWorkspaceIfInterrupted(workspaceFixture);
     const fixture = await buildArmFixture(workspace, { exec: execute });
-    const independent = await inspectArmReadelf(commands, fixture.path);
+    const independent = await inspectArmReadelf(
+      { exec: execute },
+      fixture.path,
+    );
     const resolved = await parseBinaryTarget(fixture.path);
     if (!resolved.ok) throw resolved.error;
     assert.equal(resolved.value.architecture, "arm");
@@ -536,12 +540,13 @@ try {
     });
   });
 } catch (cause) {
+  verificationFailed = true;
   throw workspaceFixture.retainedError(
     "ARM verification failed; workspace: " + workspace,
     { cause },
   );
 } finally {
   const interrupted = commandInterruption?.finish();
-  if (interrupted !== undefined) throw interrupted;
+  if (!verificationFailed && interrupted !== undefined) throw interrupted;
 }
 console.log(JSON.stringify({ ...completed, fixtures: reports }, null, 2));
