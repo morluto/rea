@@ -23,7 +23,9 @@ import {
   javascriptStaticSourceCoverageSummary,
   type JavaScriptApplicationSourceCoverage,
 } from "./javascriptApplicationCoverage.js";
+import { PLACEHOLDER_COVERAGE } from "./byteBoundedViewRows.js";
 import {
+  createRowByteBudget,
   projectJavaScriptFactGroups,
   projectJavaScriptFacts,
   javascriptFactGroupsViewRequestSchema,
@@ -409,6 +411,21 @@ const selectModule = (
   );
 };
 
+const selectBoundedRows = <Source, Row>(
+  entries: readonly Source[],
+  project: (entry: Source) => Row,
+  envelope: JsonValue,
+): Row[] => {
+  const budget = createRowByteBudget(envelope);
+  const rows: Row[] = [];
+  for (const entry of entries) {
+    if (!budget.canAdmitMore()) break;
+    const row = project(entry);
+    if (budget.admit(row as unknown as JsonValue)) rows.push(row);
+  }
+  return rows;
+};
+
 /** Project one JavaScript application view without re-running reconstruction. */
 export const projectJavaScriptApplicationView = (
   parent: AnalysisViewParent,
@@ -461,19 +478,48 @@ export const projectJavaScriptApplicationView = (
     view.kind === "javascript-facts"
   ) {
     const cacheKey = isImmutableJsonSnapshot(analysis) ? analysis : undefined;
+    const envelope = {
+      ...shared,
+      kind: view.kind,
+      view,
+      rows: [],
+      source_coverage: sourceCoverage,
+      coverage: PLACEHOLDER_COVERAGE,
+    } as unknown as JsonValue;
     return view.kind === "javascript-fact-groups"
       ? page(
           view,
-          projectJavaScriptFactGroups(analysis.graph.nodes, view, cacheKey),
+          projectJavaScriptFactGroups(
+            analysis.graph.nodes,
+            view,
+            cacheKey,
+            envelope,
+          ),
         )
       : page(
           view,
-          projectJavaScriptFacts(analysis.graph.nodes, view, cacheKey),
+          projectJavaScriptFacts(
+            analysis.graph.nodes,
+            view,
+            cacheKey,
+            envelope,
+          ),
         );
   }
   if (view.kind === "javascript") {
     const { entries, total } = modulePage(analysis, view);
-    return page(view, { rows: entries.map(moduleReference), total });
+    const envelope = {
+      ...shared,
+      kind: view.kind,
+      view,
+      rows: [],
+      source_coverage: sourceCoverage,
+      coverage: PLACEHOLDER_COVERAGE,
+    } as unknown as JsonValue;
+    return page(view, {
+      rows: selectBoundedRows(entries, moduleReference, envelope),
+      total,
+    });
   }
   if (view.kind === "summary") {
     // Summary coverage counts modules. Graph nodes that are not modules stay
@@ -543,11 +589,22 @@ export const projectJavaScriptApplicationView = (
       "Section and symbol collections apply to inspect_binary_layout Evidence.",
     );
   const { entries, total } = modulePage(analysis, view);
-  const items = entries.map(({ node, path }) => ({
-    node_id: node.node_id,
-    kind: node.kind,
-    path,
-  }));
+  const envelope = {
+    kind: "page" as const,
+    view,
+    items: [],
+    coverage: PLACEHOLDER_COVERAGE,
+    ...shared,
+  } as unknown as JsonValue;
+  const items = selectBoundedRows(
+    entries,
+    ({ node, path }) => ({
+      node_id: node.node_id,
+      kind: node.kind,
+      path,
+    }),
+    envelope,
+  );
   return ok({
     kind: "page" as const,
     view,
