@@ -12,9 +12,14 @@ it.each([
     '<a href="/rea/migration-6.2#missing">missing</a>',
     /missing rendered anchor/u,
   ],
+  [
+    "missing image",
+    '<a href="/rea/chart.svg">published page</a><img src="/rea/chart.svg">',
+    /chart\.svg/u,
+  ],
 ] as const)(
   "verifies dotted document routes and exact published assets: %s",
-  async (_case, extraLink, error) => {
+  async (scenario, extraLink, error) => {
     const root = await createTestTempDirectory("rea-verify-doc-routes-");
     const published = join(root, ".vitepress", "dist");
     await mkdir(published, { recursive: true });
@@ -30,10 +35,15 @@ it.each([
         edit("migration-6.2") + '<div id="current"></div>',
       ),
       writeFile(join(published, "chart.svg.html"), edit("chart.svg")),
-      writeFile(join(published, "chart.svg"), '<svg id="plot"></svg>'),
+      ...(scenario === "missing image"
+        ? []
+        : [writeFile(join(published, "chart.svg"), '<svg id="plot"></svg>')]),
       writeFile(
         join(published, "index.html"),
-        '<a href="/rea/migration-6.2#current">guide</a><a href="/rea/chart.svg#plot">chart</a>' +
+        '<a href="/rea/migration-6.2#current">guide</a>' +
+          (scenario === "missing image"
+            ? ""
+            : '<a href="/rea/chart.svg#plot">chart</a>') +
           extraLink,
       ),
     ]);

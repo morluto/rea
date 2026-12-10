@@ -91,21 +91,24 @@ export const verifyDocumentationRoutes = async (
       sourceLinks++;
     }
     for (const match of html.matchAll(
-      /<(?:a|img)\b[^>]*\b(?:href|src)="([^"]+)"/gu,
+      /<(a|img)\b[^>]*\b(?:href|src)="([^"]+)"/gu,
     )) {
-      const destination = match[1].replaceAll("&amp;", "&");
+      const tag = match[1];
+      const destination = match[2].replaceAll("&amp;", "&");
       const url = new URL(destination, origin + "/rea/" + route);
       if (url.origin !== origin) continue;
       assert.ok(
         url.pathname.startsWith("/rea/"),
         route + ": local link escaped site base " + destination,
       );
-      const key = url.pathname + url.hash;
+      const key = tag + ":" + url.pathname + url.hash;
       if (checked.has(key)) continue;
       checked.add(key);
       let target = decodeURIComponent(url.pathname.slice("/rea/".length));
-      if (!target || target.endsWith("/")) target += "index.html";
+      if (tag === "a" && (!target || target.endsWith("/")))
+        target += "index.html";
       else if (
+        tag === "a" &&
         !publishedFiles.has(resolve(output, target)) &&
         htmlByPath.has(resolve(output, target + ".html"))
       )
