@@ -23,7 +23,7 @@ it("reports an unrecognized file's leading bytes and the tools that accept any f
       },
       remediation: {
         action:
-          'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.',
+          'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. Call inspect_artifact for a format inventory, or inspect_byte_entropy / inspect_yara_matches for any-file probes. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.',
       },
     });
   }
