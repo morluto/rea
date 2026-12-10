@@ -14,6 +14,7 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
+  indexedValueRowSchema,
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
@@ -60,20 +61,18 @@ export const nativeFeatureTraceViewRequestSchema = z.discriminatedUnion(
   ],
 );
 
-const row = <T extends z.ZodType>(value: T) =>
-  z.strictObject({ source_index: z.int().nonnegative(), value });
 export const nativeFeatureTraceViewItems = {
   matches: z.strictObject({
     collection: z.literal("matches"),
-    rows: z.array(row(literalFeatureMatchSchema)),
+    rows: z.array(indexedValueRowSchema(literalFeatureMatchSchema)),
   }),
   references: z.strictObject({
     collection: z.literal("references"),
-    rows: z.array(row(literalFeatureReferenceSchema)),
+    rows: z.array(indexedValueRowSchema(literalFeatureReferenceSchema)),
   }),
   unknowns: z.strictObject({
     collection: z.literal("unknowns"),
-    rows: z.array(row(z.string())),
+    rows: z.array(indexedValueRowSchema(z.string())),
   }),
 } as const;
 export const nativeFeatureTraceSummarySchema = z.strictObject({

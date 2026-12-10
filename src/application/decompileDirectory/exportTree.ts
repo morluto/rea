@@ -29,6 +29,7 @@ import {
   decompileJournalLineSchema,
   isDecompileFunctionRelativePath,
   type DecompileDirectoryFunctionRecord,
+  type DecompileDirectoryIndex,
   type DecompileJournalHeader,
 } from "../../contracts/decompileDirectory.js";
 import {
@@ -300,11 +301,7 @@ export class DecompileExport {
           "decompile index could not be built",
         ),
       );
-    return writeOwnedIndex(
-      this.root,
-      `${JSON.stringify(index.data, null, 2)}\n`,
-      this.resources,
-    );
+    return writeOwnedIndex(this.root, formatIndex(index.data), this.resources);
   }
 
   /**
@@ -1211,9 +1208,34 @@ const hasFileIdentity = (
   typeof value.dev === "bigint" &&
   typeof value.ino === "bigint";
 
+export const INDEX_CHUNK_CHARACTERS = 1 << 20;
+
+/**
+ * The text of `JSON.stringify(index, null, 2)` plus a newline, in chunks. A
+ * large export's index exceeds the engine's maximum string length, so the
+ * whole index is never built as one string.
+ */
+function* formatIndex(index: DecompileDirectoryIndex): Generator<string> {
+  const { functions, ...rest } = index;
+  const head = JSON.stringify({ ...rest, functions: [] }, null, 2);
+  if (functions.length === 0) {
+    yield `${head}\n`;
+    return;
+  }
+  let chunk = `${head.slice(0, -"[]\n}".length)}[\n`;
+  for (const [position, record] of functions.entries()) {
+    const text = JSON.stringify(record, null, 2).replaceAll("\n", "\n    ");
+    chunk += `${position === 0 ? "" : ",\n"}    ${text}`;
+    if (chunk.length < INDEX_CHUNK_CHARACTERS) continue;
+    yield chunk;
+    chunk = "";
+  }
+  yield `${chunk}\n  ]\n}\n`;
+}
+
 const writeOwnedIndex = async (
   root: string,
-  text: string,
+  text: Iterable<string>,
   resources: ExportResources,
 ): Promise<Result<void, AnalysisError>> => {
   try {

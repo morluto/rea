@@ -38,12 +38,11 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { err, ok, type Result } from "../result.js";
-import type { JsonValue } from "../jsonValue.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import { evidenceFileTarget } from "../evidence.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  itemsPageOwner,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 export const gpuCodeObjectsViewRequestSchema = z.discriminatedUnion(
@@ -337,10 +336,8 @@ export const projectGpuCodeObjectsView = (
     view,
     ...shared,
     source_coverage: report.coverage,
-    items: [],
-    ptx: null,
-    coverage: PLACEHOLDER_COVERAGE,
   };
+  const ptx = null;
   const project = (row: (typeof rows)[number]) =>
     pickSourceOrderedFields(row, fields);
   const page = selectByteBoundedViewRows(
@@ -350,17 +347,17 @@ export const projectGpuCodeObjectsView = (
       matches,
       project,
     },
-    {
-      parentEvidenceId: parent.evidenceId,
-      envelope: envelope as unknown as JsonValue,
-      facet: `GPU ${view.collection}`,
-    },
+    itemsPageOwner(parent.evidenceId, `GPU ${view.collection}`, {
+      ...envelope,
+      ptx,
+    }),
   );
   if (!page.ok) return page;
   const { rows: items, total } = page.value;
   return ok({
     ...envelope,
     items: gpuCodeObjectsItemsSchema.parse(items),
+    ptx,
     coverage: pageViewCoverage(view.offset, items.length, total),
   });
 };

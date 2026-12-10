@@ -319,54 +319,62 @@ const candidateSignals = (
   current: CurrentProjection,
 ): SourceToBundleSignal[] => {
   const signals: SourceToBundleSignal[] = [];
+  const addPathSignal = (
+    kind: SourceToBundleSignal["kind"],
+    sourceValue: string,
+    matches: (path: CurrentPath) => boolean,
+  ): void => {
+    const values: string[] = [];
+    for (const path of current.paths)
+      if (matches(path)) values.push(path.value);
+    if (values.length > 0) signals.push(signal(kind, sourceValue, values));
+  };
+
   if (source.sha256 !== null && current.digests.has(source.sha256))
     signals.push(signal("exact-source-digest", source.sha256, [source.sha256]));
-  const sourceMapPaths = matchingPaths(
+  addPathSignal(
+    "source-map-original-path",
     source.path,
-    current.paths.filter(({ kind }) => kind === "source-map-original"),
+    ({ kind, value, allowSuffix }) =>
+      kind === "source-map-original" &&
+      matchesPath(value, source.path, allowSuffix),
   );
-  if (sourceMapPaths.length > 0)
-    signals.push(
-      signal("source-map-original-path", source.path, sourceMapPaths),
-    );
-  const unicodeEquivalentPaths = matchingUnicodePaths(
+  const canonicalSource = source.path.normalize("NFC");
+  addPathSignal(
+    "unicode-equivalent-path",
     source.path,
-    current.paths,
+    ({ value, allowSuffix }) =>
+      !matchesPath(value, source.path, allowSuffix) &&
+      matchesPath(value.normalize("NFC"), canonicalSource, allowSuffix),
   );
-  if (unicodeEquivalentPaths.length > 0)
-    signals.push(
-      signal("unicode-equivalent-path", source.path, unicodeEquivalentPaths),
-    );
-  const otherPaths = current.paths.filter(
-    ({ kind }) => kind !== "source-map-original",
+  addPathSignal(
+    "current-path-exact",
+    source.path,
+    ({ kind, value }) =>
+      kind !== "source-map-original" && value === source.path,
   );
-  const exactPaths = otherPaths
-    .filter(({ value }) => value === source.path)
-    .map(({ value }) => value);
-  if (exactPaths.length > 0)
-    signals.push(signal("current-path-exact", source.path, exactPaths));
-  const suffixPaths = otherPaths
-    .filter(
-      ({ value, allowSuffix }) =>
-        allowSuffix &&
-        value !== source.path &&
-        value.endsWith(`/${source.path}`),
-    )
-    .map(({ value }) => value);
-  if (suffixPaths.length > 0)
-    signals.push(signal("current-path-suffix", source.path, suffixPaths));
+  addPathSignal(
+    "current-path-suffix",
+    source.path,
+    ({ kind, value, allowSuffix }) =>
+      kind !== "source-map-original" &&
+      allowSuffix &&
+      value !== source.path &&
+      value.endsWith(`/${source.path}`),
+  );
   const basename = posix.basename(source.path);
-  const basenamePaths = current.paths
-    .filter(({ value }) => posix.basename(value) === basename)
-    .map(({ value }) => value);
-  if (basenamePaths.length > 0)
-    signals.push(signal("basename-match", basename, basenamePaths));
+  addPathSignal(
+    "basename-match",
+    basename,
+    ({ value }) => posix.basename(value) === basename,
+  );
   const extension = posix.extname(source.path).toLowerCase();
-  const extensionPaths = current.paths
-    .filter(({ value }) => posix.extname(value).toLowerCase() === extension)
-    .map(({ value }) => value);
-  if (extension !== "" && extensionPaths.length > 0)
-    signals.push(signal("language-extension", extension, extensionPaths));
+  if (extension !== "")
+    addPathSignal(
+      "language-extension",
+      extension,
+      ({ value }) => posix.extname(value).toLowerCase() === extension,
+    );
   return signals;
 };
 
@@ -396,30 +404,6 @@ const matchesPath = (
   source: string,
   allowSuffix: boolean,
 ): boolean => value === source || (allowSuffix && value.endsWith(`/${source}`));
-
-const matchingPaths = (
-  sourcePath: string,
-  currentPaths: readonly CurrentPath[],
-): string[] =>
-  currentPaths
-    .filter(({ value, allowSuffix }) =>
-      matchesPath(value, sourcePath, allowSuffix),
-    )
-    .map(({ value }) => value);
-
-const matchingUnicodePaths = (
-  sourcePath: string,
-  currentPaths: readonly CurrentPath[],
-): string[] => {
-  const canonicalSource = sourcePath.normalize("NFC");
-  return currentPaths
-    .filter(
-      ({ value, allowSuffix }) =>
-        !matchesPath(value, sourcePath, allowSuffix) &&
-        matchesPath(value.normalize("NFC"), canonicalSource, allowSuffix),
-    )
-    .map(({ value }) => value);
-};
 
 const addPath = (
   paths: CurrentPath[],

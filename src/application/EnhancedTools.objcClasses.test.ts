@@ -63,6 +63,7 @@ const createPort = (
     nameLimitations: string[];
     metadataFailure: AnalysisError;
     bindings: MachoImportBinding[];
+    provider: { id: string; name: string; version: string | null };
     targetSelection: MachoTargetSelection | null;
     nameProfile: boolean;
     classes: Array<{ name: string; address: string; meta?: boolean }>;
@@ -74,6 +75,7 @@ const createPort = (
       examined: number;
       decoded: number;
     } | null;
+    nameProfileProvider: { id: string; name: string; version: string };
   }> = {},
 ): AnalysisOperationPort => ({
   execute: async (operation: AnalysisOperation) => {
@@ -90,7 +92,17 @@ const createPort = (
             limitations: nativeOverrides.nameLimitations ?? [],
             ...(nativeOverrides.nameProfile === false
               ? {}
-              : { analysisProfile: profile }),
+              : {
+                  analysisProfile:
+                    nativeOverrides.nameProfileProvider === undefined
+                      ? profile
+                      : createAnalysisProfile(
+                          nativeOverrides.nameProfileProvider,
+                          {
+                            target_selection: selection,
+                          },
+                        ),
+                }),
             ...(nativeOverrides.imageDeclaredAddresses === false
               ? {}
               : { imageDeclaredAddresses: true as const }),
@@ -163,7 +175,7 @@ const createPort = (
           analysis_profile_digest: null,
           result,
         },
-        provider,
+        nativeOverrides.provider ?? provider,
         {
           subject: {
             ...subject,
@@ -742,6 +754,69 @@ describe("Objective-C class import identity composition", () => {
 });
 
 describe("Objective-C class import coverage and failures", () => {
+  const unprovenImage = {
+    status: "unknown",
+    reason:
+      "Native class-list facts did not prove the artifact, architecture and selected image of the name inventory.",
+  };
+  const readImage = {
+    status: "complete",
+    reason: null,
+    examined: 0,
+    decoded: 0,
+  };
+  it.each([
+    {
+      label: "native name",
+      overrides: { provider: { ...provider, name: "Other native producer" } },
+      classListCoverage: unprovenImage,
+    },
+    {
+      label: "native version",
+      overrides: { provider: { ...provider, version: "2" } },
+      classListCoverage: unprovenImage,
+    },
+    {
+      label: "unknown native version",
+      overrides: { provider: { ...provider, version: null } },
+      classListCoverage: unprovenImage,
+    },
+    {
+      label: "names profile name",
+      overrides: {
+        nameProfileProvider: { ...namesProvider, name: "Other names producer" },
+      },
+      classListCoverage: readImage,
+    },
+    {
+      label: "names profile version",
+      overrides: { nameProfileProvider: { ...namesProvider, version: "3" } },
+      classListCoverage: readImage,
+    },
+  ])(
+    "preserves candidates without bindings when $label differs",
+    async ({ overrides, classListCoverage }) => {
+      const tools = new EnhancedTools(createPort(overrides));
+      await expect(
+        tools.executeValidated(objcClassesRequest("")),
+      ).resolves.toEqual({
+        ok: true,
+        value: {
+          count: 2,
+          classes: [
+            { address: "0x1000", name: "OBJC_CLASS_$_Document$GOT" },
+            { address: "0x1000", name: "OBJC_CLASS_$_Document" },
+          ],
+          identity_coverage: {
+            status: "unknown",
+            reason: expect.stringContaining("producer identity"),
+          },
+          class_list_coverage: classListCoverage,
+        },
+      });
+    },
+  );
+
   it("marks identity coverage partial when the selected names inventory is limited", async () => {
     const tools = new EnhancedTools(
       createPort({ nameLimitations: ["provider capped the name inventory"] }),

@@ -21,7 +21,8 @@ import {
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { cachedImmutableJsonIndex } from "../immutableJson.js";
-import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { filterSet, matchingViewFields, pickFields } from "./selectViewRows.js";
 import { ok, type Result } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -32,7 +33,6 @@ import {
 import {
   artifactReportContext,
   boundedViewMessages,
-  pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { evidenceFileTarget } from "../evidence.js";
 import { boundedList } from "../boundedList.js";
@@ -265,25 +265,18 @@ export const projectModelArtifactView = (
         ? ([report.metadata, view.keys, keys] as const)
         : ([report.totals.by_type, view.types, typeIndices] as const);
   const indices = filterSet(view.indices);
-  const types = filterSet(
-    view.collection === "tensors" ? view.types : undefined,
-  );
-  const storageStates = filterSet(
-    view.collection === "tensors" ? view.storage_validation : undefined,
-  );
   const fields = filterSet<string>(view.fields);
   const projectRow = (row: (typeof rows)[number], index: number) =>
     fields === undefined
       ? { ...row, index }
       : { ...pickFields(row as Record<string, unknown>, fields), index };
-  const matchesRow =
-    types === undefined && storageStates === undefined
-      ? undefined
-      : (row: (typeof rows)[number]) =>
-          (types === undefined || types.has(row.type)) &&
-          (storageStates === undefined ||
-            ("storage_validation" in row &&
-              storageStates.has(row.storage_validation)));
+  const matchesRow: ((row: (typeof rows)[number]) => boolean) | undefined =
+    view.collection === "tensors"
+      ? matchingViewFields<{ type: string; storage_validation?: string }>([
+          ["type", view.types],
+          ["storage_validation", view.storage_validation],
+        ])
+      : undefined;
   let candidateIndices = indices;
   if (selectedNames !== undefined) {
     candidateIndices = new Set<number>();
@@ -293,21 +286,28 @@ export const projectModelArtifactView = (
         candidateIndices.add(index);
     }
   }
-  const paged = selectViewRows(
-    rows,
-    view,
-    matchesRow,
-    projectRow,
-    candidateIndices,
-  );
-  return ok({
+  const base = {
     kind: "model-artifact" as const,
     view,
     ...shared,
     source: report.artifact,
     model,
     source_coverage: report.coverage,
-    items: modelArtifactViewItemsSchema.parse(paged.rows),
-    coverage: pageViewCoverage(view.offset, paged.rows.length, paged.total),
+  };
+  const page = selectViewPageWithSingleRowFallback(
+    rows,
+    view,
+    {
+      matches: matchesRow,
+      project: projectRow,
+      candidateIndices,
+    },
+    base,
+    `model artifact ${view.collection}`,
+  );
+  return ok({
+    ...base,
+    items: modelArtifactViewItemsSchema.parse(page.items),
+    coverage: page.coverage,
   });
 };

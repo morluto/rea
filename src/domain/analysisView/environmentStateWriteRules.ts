@@ -402,8 +402,10 @@ export interface WriteCall {
 }
 
 /** Parameter lookup keys preserve repeated placeholder occurrences by segment position. */
-export const pathParameterKeys = (template: string): Map<number, string> => {
-  const parameters = segmentsOf(template).flatMap((segment, index) =>
+export const pathParameterKeys = (
+  segments: readonly string[],
+): Map<number, string> => {
+  const parameters = segments.flatMap((segment, index) =>
     isParam(segment) ? [[index, segment.slice(1, -1)] as const] : [],
   );
   const repeated =
@@ -427,14 +429,12 @@ export const pathValuesOf = (
   const concrete = segmentsOf(path);
   if (pattern.length !== concrete.length) return undefined;
   const values = new Map<string, string>();
-  const keys = pathParameterKeys(template);
+  const keys = pathParameterKeys(pattern);
   for (const [index, segment] of pattern.entries()) {
     const value = concrete[index]!;
-    if (!isParam(segment)) {
-      if (segment !== value) return undefined;
-      continue;
-    }
-    values.set(keys.get(index)!, decodedSegment(value));
+    const key = keys.get(index);
+    if (key !== undefined) values.set(key, decodedSegment(value));
+    else if (segment !== value) return undefined;
   }
   return values;
 };

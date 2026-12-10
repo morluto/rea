@@ -1,6 +1,7 @@
 import type { z } from "zod";
 
 import { boundedList } from "../../domain/boundedList.js";
+import { committedProvidersEqual } from "../../domain/analysisProfile.js";
 import { permitsCapabilityFallback } from "../CapabilityFallback.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
@@ -182,7 +183,10 @@ export const discoverObjcClasses = async (
     nameSubject.format === bindingSubject.format &&
     native.data.target_sha256 === nameSubject.sha256 &&
     native.data.target_architecture === nameSubject.architecture &&
-    native.data.provider.id === bindingsExecution.value.provider.id &&
+    committedProvidersEqual(
+      native.data.provider,
+      bindingsExecution.value.provider,
+    ) &&
     nativeSelection !== undefined &&
     machoTargetSelectionMatchesArchitecture(
       nativeSelection,
@@ -192,8 +196,11 @@ export const discoverObjcClasses = async (
   // Joining import identities, or a universal slice's addresses, also needs
   // the names provider's own selection proof.
   const namesSelectionProven =
-    namesExecution.analysisProfile?.provider.id ===
-      namesExecution.provider.id &&
+    namesExecution.analysisProfile !== undefined &&
+    committedProvidersEqual(
+      namesExecution.analysisProfile.provider,
+      namesExecution.provider,
+    ) &&
     sameMachoTargetSelection(
       profileMachoTargetSelection(namesExecution.analysisProfile),
       nativeSelection,
