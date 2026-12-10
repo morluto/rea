@@ -4,6 +4,7 @@
  * keeps this list equal to the contracts that declare that delivery.
  */
 export const AGENT_BUDGET_OPERATIONS = [
+  "cluster_artifacts",
   "analyze_javascript_application",
   "analyze_web_bundle",
   "batch_decompile",
@@ -45,6 +46,10 @@ export const AGENT_BUDGET_OPERATIONS = [
   "inspect_python_pyc",
   "inspect_rust_binary",
   "inspect_vsix_package",
+  "inspect_baml",
+  "inspect_uniffi_library",
+  "recover_protobuf_descriptors",
+  "inventory_managed_features",
   "inspect_wasm_artifact",
   "inspect_web_network_capture",
   "inspect_web_page",

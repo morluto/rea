@@ -11,14 +11,12 @@ import {
   denoPe,
 } from "../../src/artifacts/deno/DenoStandalone.fixture.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
+import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { peResourceFixture } from "../../src/domain/pe/peResources.fixture.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { expectCarrierProbes } from "../fixtures/nativeCarrierProbes.js";
+import { readArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 const contents = "throw new Error('must not execute');\n";
@@ -74,10 +72,7 @@ cliTest.for(carriers)(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: root, TMP: root, TEMP: root },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
+    const result = readArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
     expect(await readFile(join(result.output_root, "main.ts"), "utf8")).toBe(
       contents,

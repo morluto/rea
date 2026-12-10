@@ -1,6 +1,7 @@
 import { ANDROID_SUPER_RECOGNITION_BYTES } from "../domain/firmware/androidSuperImage.js";
 import { probeUefiFlashImage } from "../uefi/UefiFormatProbe.js";
 import { BINARY_TARGET_FORMAT_KINDS } from "../domain/targetFormats.js";
+import type { TargetFormatsOfKind } from "../domain/targetFormats.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   artifactNameForClassification,
@@ -85,6 +86,7 @@ import {
 import { hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
+import { parseGitLfsPointer } from "../domain/gitLfsPointer.js";
 import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
   ISO9660_DESCRIPTOR_OFFSET,
@@ -783,21 +785,7 @@ const detectArtifactFormat = async (
   source: StableRegularFileDescriptor,
   signal: AbortSignal | undefined,
   sourcePath: string,
-): Promise<
-  | Exclude<
-      BinaryTarget["format"],
-      | "analysis-database"
-      | "mach-o"
-      | "mach-o-universal"
-      | "elf"
-      | "pe"
-      | "dos-mz"
-      | "dos-com"
-      | "raw-binary"
-      | "gamecube-dol"
-    >
-  | undefined
-> => {
+): Promise<TargetFormatsOfKind<"archive" | "artifact"> | undefined> => {
   const { handle, initial } = source;
   throwIfTargetResolutionCancelled(signal);
   const lower = path.toLowerCase();
@@ -830,6 +818,20 @@ const detectArtifactFormat = async (
       path,
       "WebAssembly v1 artifacts are not supported by the native opening route",
       { constraint: "wasm_requires_static_inspection" },
+    );
+  const pointer = parseGitLfsPointer(magic, initial.size);
+  if (pointer !== undefined)
+    throw new BinaryTargetError(
+      path,
+      `The file is a Git LFS pointer for ${pointer.oid} (${pointer.sizeBytes} bytes)`,
+      {
+        constraint: "file_format_rejected",
+        diagnostics: {
+          git_lfs: { oid: pointer.oid, size_bytes: pointer.sizeBytes },
+        },
+        remediationAction:
+          "Select the materialized file containing the Git LFS object, then retry.",
+      },
     );
   const readCachedRange = createCachedPrefixReader(
     handle,
@@ -971,19 +973,8 @@ const detectArtifactFormat = async (
 };
 
 const isArchiveFormat = (
-  format: Exclude<
-    BinaryTarget["format"],
-    | "analysis-database"
-    | "mach-o"
-    | "mach-o-universal"
-    | "elf"
-    | "pe"
-    | "dos-mz"
-    | "dos-com"
-    | "raw-binary"
-    | "gamecube-dol"
-  >,
-): format is Extract<BinaryTarget, { kind: "archive" }>["format"] =>
+  format: TargetFormatsOfKind<"archive" | "artifact">,
+): format is TargetFormatsOfKind<"archive"> =>
   BINARY_TARGET_FORMAT_KINDS[format] === "archive";
 
 /** Whether the leading bytes begin any executable header family, valid or not. */

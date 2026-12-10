@@ -1,0 +1,130 @@
+# Lua precompiled chunks
+
+`inspect-artifact` and `extract-artifact` read a Lua precompiled chunk
+(`.luac`, or any file name) written by the reference `luac` for Lua 5.1, 5.2,
+5.3 or 5.4. The chunk is inventoried as a container. Each function prototype
+in it is a member holding that prototype's instruction array, so the code of
+one function can be hashed and extracted on its own. Nothing is executed and
+no Lua installation is needed.
+
+The chunk is recognized when it starts with the five-byte signature `\x1bLua`.
+A version byte outside `0x51`-`0x54` is refused as unsupported, and a format
+byte other than `0x00` is refused as malformed. A LuaJIT chunk (`\x1bLJ`) is
+not this format and is left to another reader.
+
+## Header
+
+`format_metadata` on the root (`kind: "lua-bytecode"`) reports what the
+header declares:
+
+- `version` and `version_byte`.
+- `format_byte`, normally `0x00`.
+- `endianness`. Lua 5.1 and 5.2 declare it in a header byte. Lua 5.3 and 5.4
+  do not: the reader takes the byte order from the `LUAC_INT` conversion
+  check, so a chunk whose check does not match either order is refused.
+- `header_bytes`: 12 for 5.1, 18 for 5.2, 33 for 5.3 and 31 for 5.4.
+- `sizes`: the `int`, `size_t`, `instruction`, `integer` and `number` widths
+  the chunk declares. A version that writes none of a field reports `null`
+  there. `instruction` is always 4.
+- `checks`: whether `LUAC_DATA`, `LUAC_INT` and `LUAC_NUM` matched. The three
+  are `null` for a version that writes no such check.
+- `integral_numbers`: the `is lua_Number integral?` flag, 5.1 and 5.2 only.
+- `main_upvalues`: the main chunk's declared upvalue count, 5.3 and 5.4 only.
+- `prototype_count`, `max_depth` and `source`, the last from the main
+  prototype's source name.
+- `trailing_bytes`: bytes after the main prototype the reader did not
+  consume.
+
+A declared size the reader cannot honour is a refusal that names the field and
+its header byte, not a silent guess: `instruction` other than 4, `int` other
+than 4, `integer` other than 8, `number` other than 8, and `size_t` other than
+4 or 8. The declared sizes are settled before `LUAC_INT` and `LUAC_NUM` are
+read, because a 32-bit build writes four-byte checks and reading eight bytes
+of them would call a valid chunk malformed.
+
+## Prototypes
+
+Every prototype is one member at `prototypes/<index>/code.bin`, numbered in
+the order the chunk writes them: the main chunk is `0`, then its children in
+file order, depth first. `source_location` is the file range of that
+prototype's instruction array, so extraction writes those bytes unchanged.
+
+`kind: "lua-bytecode-entry"` on a member reports:
+
+- `prototype`, `parent` and `depth`. The main chunk has `parent: null`.
+- `source`, `linedefined`, `lastlinedefined`, `parameters`, `is_vararg` and
+  `max_stack`. A prototype that declares no source name inherits the name of
+  the prototype that encloses it; one that declares a name the reader cannot
+  retain reports `null` rather than borrowing the enclosing name.
+- `instructions`, the declared code length in instructions, and `code`, the
+  byte range those instructions occupy. Every instruction is 4 bytes.
+- `constants`, `upvalues` and `children`: the counts the prototype declares.
+- `line_info`: whether the chunk kept a line table for this prototype. Debug
+  names, local names and upvalue names are counted but not decoded.
+
+Constant values are not decoded into the report. A constant's tag decides how
+many bytes it occupies, and the reader uses that to find the next one. String
+constants are skipped without being decoded, so an undecodable string constant
+is not a limitation. A tag outside the set the version writes is refused as
+malformed.
+
+## Layout differences
+
+The four versions differ in the ways the reference `lundump.c` differs, and
+the reader follows each one:
+
+- 5.1 and 5.2 store a string's trailing NUL; 5.3 and 5.4 declare the text
+  length plus one and write only the text.
+- 5.1 and 5.2 write child prototypes inside the constant block, after the
+  constants and before the upvalue descriptors. 5.3 and 5.4 write the
+  upvalue descriptors first and the children last.
+- 5.2 and 5.3 write a two-byte upvalue descriptor; 5.4 writes three bytes.
+- Line entries are 4-byte integers before 5.4 and one byte from 5.4 on.
+- 5.1, 5.2 and 5.3 write counts and string lengths as fixed-width integers;
+  5.4 writes them as unsigned varints.
+
+## Coverage
+
+Coverage is `complete` when the chunk is read to its end with no limitation.
+Otherwise coverage is `unknown` and a limitation names the problem:
+
+- Bytes after the main prototype that the parser did not consume. The chunk
+  is still read up to that point, and `trailing_bytes` reports the remainder.
+- A source name longer than 512 bytes, or one that is not valid UTF-8. The
+  length is reported and the text is `null`.
+- A constant tag the version does not write, or a declared size the reader
+  cannot honour.
+
+The reader retains the first 16 limitations of one chunk. A chunk that would
+produce more reports that the rest are not listed, so a crafted chunk cannot
+fill the report with repeated lines.
+
+A truncated chunk is refused with the field and offset that ran out. A
+`linedefined` or `lastlinedefined` that is negative, or above 4,294,967,295,
+is refused as malformed. So is a
+prototype tree that exceeds the prototype, nesting or path ceilings below.
+
+## Limits
+
+The chunk byte ceiling is 32 MiB (`The Lua bytecode chunk byte ceiling`). A
+chunk is one unit: its prototype tree cannot be addressed without walking it
+from the first byte, so the whole chunk is read in one pass. The prototype
+allowance is 65,536 records (`The Lua chunk prototype allowance`), nesting is
+bounded at 64 levels (`The Lua chunk prototype nesting allowance`), and the
+generated prototype paths are bounded at 8 MiB in total (`The Lua chunk
+prototype path allowance`). All four are fixed ceilings with no runtime override. The aggregate
+instruction bytes also count toward `artifact_limits.expanded_bytes`.
+
+## Using the extracted code
+
+Extraction writes `prototypes/<index>/code.bin` for each prototype: that
+prototype's instruction array, starting at its first instruction. Disassembly
+happens outside REA. The instruction encoding is the version's own: 5.1 and
+5.2 use the 32-bit ABC layout, 5.3 adds the `Bx`/`Ax` split, and 5.4 changes
+operand widths and adds `k` flags. The report names the version, so choose the
+disassembler written for that version.
+
+That byte range is not a headerless machine-code image, so
+[raw-binary analysis](../../providers/raw-binary.md) does not take it: raw
+binary needs one of the CPU families it admits and a caller-supplied entry
+point, and a Lua chunk has neither.

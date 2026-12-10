@@ -94,6 +94,22 @@ it("retains a PE record whose optional header crosses the retained prefix", () =
   ).toBe("pe");
 });
 
+it("keeps PE format when target admission cannot identify the architecture", () => {
+  const bytes = pe(0xffff);
+  const probe = createArtifactClassificationProbe();
+  probe.write(bytes);
+  expect(
+    classifyArtifactContent(
+      "native.exe",
+      probe.finish(bytes.length),
+      bytes.length,
+    ),
+  ).toMatchObject({
+    contentFormat: "pe",
+    contentArchitecture: null,
+  });
+});
+
 it("classifies original DOS header padding as an executable", () => {
   const bytes = dosMzWithHeaderPadding();
   expect(classifyArtifactBytesAtPath("legacy.exe", bytes)).toEqual(

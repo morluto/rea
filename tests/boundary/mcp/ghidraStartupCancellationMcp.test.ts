@@ -2,7 +2,11 @@ import { access } from "node:fs/promises";
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
+import {
+  observeOutcome,
+  phaseArrival,
+  phaseGate,
+} from "../../support/lifecycleHarness.js";
 
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
@@ -101,17 +105,11 @@ it.each([0, 1])(
       });
       expect(opened.isError).not.toBe(true);
       for (const [index, controller] of controllers.entries()) {
-        calls.push(
-          mcp
-            .callTool(
-              { name: "list_strings", arguments: {} },
-              { signal: controller.signal },
-            )
-            .then(
-              (value) => ({ ok: true as const, value }),
-              (cause: unknown) => ({ ok: false as const, cause }),
-            ),
+        const call = mcp.callTool(
+          { name: "list_strings", arguments: {} },
+          { signal: controller.signal },
         );
+        calls.push(observeOutcome(call));
         await admitted[index]!.reached(calls[index]!, "MCP caller admission");
       }
       await ghidraStartup.reached(Promise.race(calls), "Ghidra startup");

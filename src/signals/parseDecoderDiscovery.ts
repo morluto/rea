@@ -1,9 +1,7 @@
 import type { InspectSignalDecodersInput } from "../domain/signals/signalDecoders.js";
 import { literalSubstringPredicate } from "../domain/analysisSearch.js";
 import { SIGNAL_DECODER_PAGE_RECORDS } from "../domain/signals/signalDecoders.js";
-
-const copyText = (value: string): string =>
-  Buffer.from(value, "utf16le").toString("utf16le");
+import { detachText } from "../kernel/detachText.js";
 
 function* discoveryLines(text: string): Generator<string, void> {
   let start = 0;
@@ -59,7 +57,7 @@ export const parseDecoderDiscovery = (
       seen.add(id);
       examined += 1;
       if ((matches(id) || matches(name)) && select())
-        decoders.push({ id: copyText(id), name: copyText(name) });
+        decoders.push({ id: detachText(id), name: detachText(name) });
     }
     if (examined === 0)
       throw new Error("sigrok returned an empty decoder catalog");
@@ -74,7 +72,7 @@ export const parseDecoderDiscovery = (
     ) {
       examined += 1;
       if (matches(next.value) && select())
-        help.push({ line_number: examined, text: copyText(next.value) });
+        help.push({ line_number: examined, text: detachText(next.value) });
     }
   }
   const returned = decoders.length + help.length;

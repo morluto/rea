@@ -13,6 +13,7 @@ import {
   hasElfMagic,
   BinaryFormatFailure,
   BinaryReader,
+  exactBinaryNumber,
   BinaryResourceFailure,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
   nativeStructureFailure,
@@ -353,14 +354,8 @@ const fits = (offset: bigint, size: bigint, fileBytes: number): boolean =>
   offset <= BigInt(fileBytes) &&
   size <= BigInt(fileBytes) - offset;
 
-const asNumber = (value: bigint): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    throw new BinaryFormatFailure(
-      "malformed",
-      "Section offset exceeds exact host precision",
-    );
-  return Number(value);
-};
+const asNumber = (value: bigint): number =>
+  exactBinaryNumber(value, "Section offset");
 
 interface ImageIdentity extends DwarfImageMetadata {
   readonly candidates: readonly Candidate[];

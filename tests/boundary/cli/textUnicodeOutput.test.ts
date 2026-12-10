@@ -1,5 +1,5 @@
 import { Writable } from "node:stream";
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { expect, it } from "vitest";
 import { decode } from "@toon-format/toon";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
@@ -17,11 +17,11 @@ const writeCaptured = async (
   value: unknown,
   ...flags: string[]
 ) => {
-  const { destination, text: capturedText } = captureOutput();
-  const output = createCliResultOutput(
-    parseCliOutputArguments(["--format", format, ...flags]),
-    destination,
-  );
+  const { output, text: capturedText } = captureResultOutput([
+    "--format",
+    format,
+    ...flags,
+  ]);
   if (output === undefined) throw new Error("invalid output settings");
   expect(
     await output.write(value, { command: "fixture", duration: "1ms" }),

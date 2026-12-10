@@ -1,3 +1,4 @@
+import { setupNextStep } from "./SetupNextStep.js";
 import type {
   ClientConfigurationResult,
   SetupAction,
@@ -169,7 +170,15 @@ export const runSetup = async (
       throw analysisErrorWithCleanupDependencies(cancelled, cleanup, "setup");
     throw cancelled;
   }
-  if (cleanup === undefined) return result;
+  // The next step follows the final status, after skill settlement and
+  // cleanup can still turn a ready setup into one that needs attention.
+  if (cleanup === undefined)
+    return result.status === "ready"
+      ? {
+          ...result,
+          nextStep: setupNextStep(result.clients, result.doctor, host.platform),
+        }
+      : result;
   const cleanupReason = setupCleanupReason(cleanup);
   const cleanupReport: AnalysisCleanupObservation = {
     reason: cleanupReason,
@@ -293,7 +302,7 @@ const runSetupWorkflow = async (
     const decision = await confirm(selectionActions.plannedActions, {
       stage: "select",
       clientStates,
-      selectedClientIds: discovery.defaultClientIds,
+      selectedClientIds: discovery.pickerClientIds,
       clientSelectionAllowed,
     });
     assertSetupActive(options.signal);

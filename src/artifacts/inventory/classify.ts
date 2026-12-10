@@ -10,6 +10,7 @@ import {
   releaseRootArtifact,
   abortIfNeeded,
   assertArtifactSelectedSource,
+  malformedArtifact,
 } from "../../resources/index.js";
 import { nesContainerFormat } from "../../domain/inesContainer.js";
 import {
@@ -324,6 +325,21 @@ export const classifyEmbeddedExecutablePackage = async (
   return { status: "absent" };
 };
 
+/**
+ * Whether a PE's CLI header declares a Resources directory. A directory that
+ * cannot be located is refused with its reason, so extraction explains it.
+ */
+export const hasEmbeddedManagedResources = async (
+  probes: ArtifactEmbeddedFormatProbes,
+): Promise<boolean> => {
+  const managed = await probes.managedImage();
+  if (managed.state === "malformed")
+    throw malformedArtifact("dotnet-assembly", managed.reason, {
+      field: "cli-header",
+    });
+  return managed.state === "located" && managed.location.resources !== null;
+};
+
 const classifyRootFormat = async (
   path: string,
   source: RootInventorySource,
@@ -541,6 +557,15 @@ const classifyRootFormat = async (
       (await locatesQualcommMbnHashSegment(read, archiveBytes))
     )
       return "qualcomm-mbn";
+    // An assembly that embeds manifest resources lists them; a carried
+    // package or an unresolved recognition keeps its own classification.
+    if (format === "pe" && embeddedProbe.status === "absent") {
+      // A damaged CLI directory leaves the PE root; managed inspection, which
+      // leads its probes, reports the CLI header.
+      const managed = await embeddedProbes.managedImage();
+      if (managed.state === "located" && managed.location.resources !== null)
+        return { kind: "dotnet-assembly", source, location: managed.location };
+    }
   }
   if (
     format === "asar" &&

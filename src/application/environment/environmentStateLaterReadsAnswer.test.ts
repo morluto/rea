@@ -22,6 +22,18 @@ const names = (body: JsonValue | undefined): JsonValue[] => {
   return list.map((item) => (isRecord(item) ? (item["name"] ?? null) : null));
 };
 
+const expectAdaAnswer = (
+  contacts: ReturnType<typeof servedFrom>,
+  tool: "get_contacts_by_id" | "delete_contacts_by_id",
+  { deleted }: { readonly deleted: boolean },
+): void => {
+  expect(contacts.answer(tool, { id: "1" }).body).toEqual({
+    id: 1,
+    name: "Ada Finch",
+    deleted,
+  });
+};
+
 describe("served writes modelled on later reads", () => {
   it("keeps an initially deleted item readable without treating it as live", () => {
     const deleted = { id: 4, name: "Gone", deleted: true };
@@ -80,18 +92,10 @@ describe("served writes modelled on later reads", () => {
       "Mina Okafor",
       "Rui Castellanos",
     ]);
-    expect(contacts.answer("get_contacts_by_id", { id: "1" }).body).toEqual({
-      id: 1,
-      name: "Ada Finch",
-      deleted: true,
-    });
+    expectAdaAnswer(contacts, "get_contacts_by_id", { deleted: true });
     // The read finds only what a served delete kept: a reset starts again without it.
     contacts.store.reset();
-    expect(contacts.answer("get_contacts_by_id", { id: "1" }).body).toEqual({
-      id: 1,
-      name: "Ada Finch",
-      deleted: false,
-    });
+    expectAdaAnswer(contacts, "get_contacts_by_id", { deleted: false });
     // A removal that keeps nothing, as a delete of a type that hard-deletes is, leaves no read.
     contacts.store.removeAll(contacts.store.startedWith("/api/contacts"));
     expect(contacts.refusal("get_contacts_by_id", { id: "1" })).toMatchObject({
@@ -103,11 +107,7 @@ describe("served writes modelled on later reads", () => {
   it("reads a served-deleted contact back marked deleted when only reads with a query showed one", () => {
     const contacts = servedFrom(SOFT_DELETED_QUERY_ROWS);
     contacts.answer("delete_contacts_by_id", { id: "1" });
-    expect(contacts.answer("get_contacts_by_id", { id: "1" }).body).toEqual({
-      id: 1,
-      name: "Ada Finch",
-      deleted: true,
-    });
+    expectAdaAnswer(contacts, "get_contacts_by_id", { deleted: true });
   });
 
   it("answers an update of an initial entity without the field only created entities show", () => {
@@ -129,25 +129,13 @@ describe("served writes modelled on later reads", () => {
 
   it("answers a soft delete with the record marked deleted, as the application does", () => {
     const contacts = servedFrom(SOFT_DELETED_ANSWER_ROWS);
-    expect(contacts.answer("delete_contacts_by_id", { id: "1" }).body).toEqual({
-      id: 1,
-      name: "Ada Finch",
-      deleted: true,
-    });
+    expectAdaAnswer(contacts, "delete_contacts_by_id", { deleted: true });
   });
 
   it("answers a soft delete with the flag its recorded answer showed, and reads the record back marked deleted", () => {
     const contacts = servedFrom(STALE_DELETE_ANSWER_ROWS);
-    expect(contacts.answer("delete_contacts_by_id", { id: "1" }).body).toEqual({
-      id: 1,
-      name: "Ada Finch",
-      deleted: false,
-    });
-    expect(contacts.answer("get_contacts_by_id", { id: "1" }).body).toEqual({
-      id: 1,
-      name: "Ada Finch",
-      deleted: true,
-    });
+    expectAdaAnswer(contacts, "delete_contacts_by_id", { deleted: false });
+    expectAdaAnswer(contacts, "get_contacts_by_id", { deleted: true });
   });
 
   it("answers a soft bulk delete with the flag its recorded answer showed", () => {
@@ -160,11 +148,7 @@ describe("served writes modelled on later reads", () => {
   it("reads a soft-deleted record back marked deleted when live records omit the flag", () => {
     const contacts = servedFrom(OMITTED_FLAG_ROWS);
     contacts.answer("delete_contacts_by_id", { id: "1" });
-    expect(contacts.answer("get_contacts_by_id", { id: "1" }).body).toEqual({
-      id: 1,
-      name: "Ada Finch",
-      deleted: true,
-    });
+    expectAdaAnswer(contacts, "get_contacts_by_id", { deleted: true });
   });
 });
 

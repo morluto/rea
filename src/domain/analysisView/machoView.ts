@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   invalidAnalysisViewSubject,
@@ -17,10 +18,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
+import { pageViewCoverage } from "./analysisViewCoverage.js";
 import { evidenceFileTarget, evidenceSubjectTarget } from "../evidence.js";
 
 const MACHO_COLLECTIONS = [
@@ -195,14 +193,12 @@ export const projectMachoView = (
       report,
       parent.limitations,
     );
-    return ok({
-      kind: "summary" as const,
+    return completeSummaryView(
+      { ...shared, limitations },
       view,
-      ...shared,
-      limitations,
       summary,
-      coverage: completeWithinViewCoverage(returned),
-    });
+      returned,
+    );
   }
   const source =
     view.facet === "provenance"

@@ -54,14 +54,7 @@ export class SourceMapDecoder implements WebSourceMapPort {
     input: Parameters<WebSourceMapPort["trace"]>[0],
     options?: ExecutionOptions,
   ): Promise<Result<WebSourceMapReport, AnalysisError>> {
-    if (this.#closeState.requested)
-      return err(
-        new AnalysisCapabilityUnavailableError(
-          "source-map-decoder",
-          OPERATION,
-          "Provider is closing",
-        ),
-      );
+    if (this.#closeState.requested) return err(this.#closedError());
     const predecessor = this.#tail;
     let releaseTurn!: () => void;
     this.#tail = new Promise<void>((resolve) => {
@@ -76,17 +69,19 @@ export class SourceMapDecoder implements WebSourceMapPort {
     }
     try {
       return this.#closeState.requested
-        ? err(
-            new AnalysisCapabilityUnavailableError(
-              "source-map-decoder",
-              OPERATION,
-              "Provider is closing",
-            ),
-          )
+        ? err(this.#closedError())
         : await this.#trace(input, options);
     } finally {
       releaseTurn();
     }
+  }
+
+  #closedError(): AnalysisCapabilityUnavailableError {
+    return new AnalysisCapabilityUnavailableError(
+      "source-map-decoder",
+      OPERATION,
+      "Provider is closing",
+    );
   }
 
   async #trace(

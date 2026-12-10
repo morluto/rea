@@ -336,17 +336,29 @@ const decodeRiscvStream = (
       if (funct3 === 0x0) {
         // C.ADDI4SPN overwrites rd'
         states.delete(rdPrime);
-      } else if (funct3 === 0x2 || funct3 === 0x6) {
-        // C.LW / C.SW
-        const uimm =
-          (((half >>> 5) & 0x1) << 6) |
-          (((half >>> 10) & 0x7) << 3) |
-          (((half >>> 6) & 0x1) << 2);
+      } else if (
+        funct3 === 0x2 ||
+        funct3 === 0x6 ||
+        (is64 && (funct3 === 0x3 || funct3 === 0x7))
+      ) {
+        // C.LW / C.SW and RV64 C.LD / C.SD use different immediate layouts.
+        const isDoubleword = (funct3 & 1) !== 0;
+        const uimm = isDoubleword
+          ? (((half >>> 5) & 0x3) << 6) | (((half >>> 10) & 0x7) << 3)
+          : (((half >>> 5) & 0x1) << 6) |
+            (((half >>> 10) & 0x7) << 3) |
+            (((half >>> 6) & 0x1) << 2);
         const tracked = states.get(rs1Prime);
-        const isLoad = funct3 === 0x2;
+        const isLoad = funct3 < 0x4;
         if (tracked !== undefined) {
           const addr = wrapArch(tracked.baseValue + BigInt(uimm), is64);
-          const mnem = isLoad ? "c.lw" : "c.sw";
+          const mnem = isDoubleword
+            ? isLoad
+              ? "c.ld"
+              : "c.sd"
+            : isLoad
+              ? "c.lw"
+              : "c.sw";
           emit({
             highFileOffset: tracked.highFileOffset,
             highAddress: tracked.highAddress,
@@ -357,30 +369,7 @@ const decodeRiscvStream = (
             baseRegister: riscvReg(rs1Prime),
             pattern: `${tracked.highOpLabel}+${mnem}`,
             accessKind: isLoad ? "load" : "store",
-            accessWidthBytes: 4,
-            synthesizedAddress: addr,
-          });
-        }
-        if (isLoad) states.delete(rdPrime);
-      } else if (is64 && (funct3 === 0x3 || funct3 === 0x7)) {
-        // RV64 C.LD / C.SD
-        const uimm = (((half >>> 5) & 0x3) << 6) | (((half >>> 10) & 0x7) << 3);
-        const tracked = states.get(rs1Prime);
-        const isLoad = funct3 === 0x3;
-        if (tracked !== undefined) {
-          const addr = wrapArch(tracked.baseValue + BigInt(uimm), is64);
-          const mnem = isLoad ? "c.ld" : "c.sd";
-          emit({
-            highFileOffset: tracked.highFileOffset,
-            highAddress: tracked.highAddress,
-            highMnemonic: tracked.highMnemonic,
-            lowFileOffset: scanOffset + pos,
-            lowAddress: pc,
-            lowMnemonic: `${mnem} ${riscvReg(rdPrime)}, ${String(uimm)}(${riscvReg(rs1Prime)})`,
-            baseRegister: riscvReg(rs1Prime),
-            pattern: `${tracked.highOpLabel}+${mnem}`,
-            accessKind: isLoad ? "load" : "store",
-            accessWidthBytes: 8,
+            accessWidthBytes: isDoubleword ? 8 : 4,
             synthesizedAddress: addr,
           });
         }

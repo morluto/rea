@@ -142,25 +142,30 @@ const malformedField = (
   site: Parameters<typeof malformedInput>[2],
 ) => err(malformedInput(ANDROID_DTBO_FORMAT, detail, site));
 
+const truncatedField = (
+  detail: string,
+  site: { readonly offset: number; readonly field: string },
+  availableBytes: number,
+  requiredBytes: number,
+) =>
+  err(
+    truncatedInput(ANDROID_DTBO_FORMAT, detail, {
+      ...site,
+      extent: { availableBytes, requiredBytes },
+    }),
+  );
+
 export function parseAndroidDtboHeader(
   prefix: Buffer,
   fileSize: number,
   limits: AndroidDtboReaderLimits = DEFAULT_ANDROID_DTBO_READER_LIMITS,
 ): Result<AndroidDtboHeader, AndroidDtboParseError> {
   if (prefix.byteLength < 4 || fileSize < 4) {
-    return err(
-      truncatedInput(
-        ANDROID_DTBO_FORMAT,
-        "Android DTBO image is smaller than the 4-byte magic.",
-        {
-          offset: 0,
-          field: "magic",
-          extent: {
-            availableBytes: Math.min(prefix.byteLength, fileSize),
-            requiredBytes: ANDROID_DTBO_HEADER_MIN_SIZE,
-          },
-        },
-      ),
+    return truncatedField(
+      "Android DTBO image is smaller than the 4-byte magic.",
+      { offset: 0, field: "magic" },
+      Math.min(prefix.byteLength, fileSize),
+      ANDROID_DTBO_HEADER_MIN_SIZE,
     );
   }
 
@@ -175,19 +180,11 @@ export function parseAndroidDtboHeader(
     prefix.byteLength < ANDROID_DTBO_HEADER_MIN_SIZE ||
     fileSize < ANDROID_DTBO_HEADER_MIN_SIZE
   ) {
-    return err(
-      truncatedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO image (${fileSize} bytes) is smaller than the 32-byte dt_table_header.`,
-        {
-          offset: 0,
-          field: "dt_table_header",
-          extent: {
-            availableBytes: Math.min(prefix.byteLength, fileSize),
-            requiredBytes: ANDROID_DTBO_HEADER_MIN_SIZE,
-          },
-        },
-      ),
+    return truncatedField(
+      `Android DTBO image (${fileSize} bytes) is smaller than the 32-byte dt_table_header.`,
+      { offset: 0, field: "dt_table_header" },
+      Math.min(prefix.byteLength, fileSize),
+      ANDROID_DTBO_HEADER_MIN_SIZE,
     );
   }
 
@@ -230,12 +227,11 @@ export function parseAndroidDtboHeader(
       fileSize < headerSize
         ? (["header_size", 8, headerSize] as const)
         : (["total_size", 4, totalSize] as const);
-    return err(
-      truncatedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO image (${fileSize} bytes) is shorter than declared ${field} (${requiredBytes}).`,
-        { offset, field, extent: { availableBytes: fileSize, requiredBytes } },
-      ),
+    return truncatedField(
+      `Android DTBO image (${fileSize} bytes) is shorter than declared ${field} (${requiredBytes}).`,
+      { offset, field },
+      fileSize,
+      requiredBytes,
     );
   }
 
@@ -355,19 +351,11 @@ export function parseAndroidDtboEntries(
   }
 
   if (tableBuffer.byteLength < header.tableSize) {
-    return err(
-      truncatedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO entry table (${tableBuffer.byteLength} bytes) is shorter than declared ${header.tableSize} bytes.`,
-        {
-          offset: header.dtEntriesOffset,
-          field: "dt_entries_offset",
-          extent: {
-            availableBytes: tableBuffer.byteLength,
-            requiredBytes: header.tableSize,
-          },
-        },
-      ),
+    return truncatedField(
+      `Android DTBO entry table (${tableBuffer.byteLength} bytes) is shorter than declared ${header.tableSize} bytes.`,
+      { offset: header.dtEntriesOffset, field: "dt_entries_offset" },
+      tableBuffer.byteLength,
+      header.tableSize,
     );
   }
 

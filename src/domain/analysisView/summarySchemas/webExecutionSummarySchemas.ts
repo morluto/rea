@@ -4,6 +4,7 @@ import {
   artifactSchema,
   summaryViewResultBase,
   viewResultBaseFields,
+  viewPageVariants,
 } from "../analysisViewBase.js";
 import {
   webExecutionCollections,
@@ -39,14 +40,10 @@ const page = z.strictObject({
 });
 
 /** Keep outer kind dispatch while validating each collection with its own rows. */
-export const webExecutionPageViewResultSchema = z
-  .object({ kind: page.shape.kind })
-  .passthrough()
-  .pipe(
-    z.union([
-      page.extend(webExecutionCollections.functions),
-      page.extend(webExecutionCollections.requests),
-      page.extend(webExecutionCollections.sources),
-      page.extend(webExecutionCollections["source-text"]),
-    ]),
-  );
+export const webExecutionPageViewResultSchema = viewPageVariants(
+  page.shape.kind,
+  page.extend(webExecutionCollections.functions),
+  page.extend(webExecutionCollections.requests),
+  page.extend(webExecutionCollections.sources),
+  page.extend(webExecutionCollections["source-text"]),
+);

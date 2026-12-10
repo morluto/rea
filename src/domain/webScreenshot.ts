@@ -1,4 +1,11 @@
 import { z } from "zod";
+import {
+  webScreenshotRegionSchema,
+  webScreenshotRegionsSchema,
+  screenshotRegionPixelVisitBudgetSchema,
+  webScreenshotRegionDiffSchema,
+  validateScreenshotSpatialMetrics,
+} from "./screenshotRegion.js";
 import { utcDateTimeSchema } from "./offsetDateTime.js";
 
 import {
@@ -72,6 +79,14 @@ export const compareWebScreenshotsInputSchema = z.strictObject({
   before: webScreenshotArtifactSchema,
   after: webScreenshotArtifactSchema,
   channel_threshold: z.int().min(0).max(255).default(0),
+  max_region_pixel_visits: screenshotRegionPixelVisitBudgetSchema.describe(
+    "Maximum additional pixel comparisons across selected regions. Overlaps count independently. Defaults to 67108864; raise this per-call budget or select fewer/smaller regions after a work refusal.",
+  ),
+  regions: webScreenshotRegionsSchema
+    .optional()
+    .describe(
+      "Rectangles in PNG pixels (not CSS pixels), fully inside both images. Results preserve request order; overlaps are compared independently.",
+    ),
 });
 export type CompareWebScreenshotsInput = z.infer<
   typeof compareWebScreenshotsInputSchema
@@ -91,11 +106,16 @@ const webScreenshotDiffContextShape = {
   limitations: z.array(z.string()),
 };
 
+// Historical results omit spatial fields. Preserve that omission rather than
+// inventing null bounds (whose meaning depends on the comparison status).
+// Current producers always emit bounds; per-region results have no legacy form.
 export const webScreenshotDiffSchema = z
   .discriminatedUnion("status", [
     z.object({
       ...webScreenshotDiffContextShape,
       status: z.literal("identical"),
+      changed_bounds: z.null().optional(),
+      region_diffs: z.array(webScreenshotRegionDiffSchema).optional(),
       compared_pixels: z.int().positive(),
       changed_pixels: z.literal(0),
       changed_ratio: z.literal(0),
@@ -105,6 +125,8 @@ export const webScreenshotDiffSchema = z
     z.object({
       ...webScreenshotDiffContextShape,
       status: z.literal("different"),
+      changed_bounds: webScreenshotRegionSchema.optional(),
+      region_diffs: z.array(webScreenshotRegionDiffSchema).optional(),
       compared_pixels: z.int().positive(),
       changed_pixels: z.int().positive(),
       changed_ratio: z.number().positive().max(1),
@@ -114,6 +136,8 @@ export const webScreenshotDiffSchema = z
     z.object({
       ...webScreenshotDiffContextShape,
       status: z.literal("dimension_mismatch"),
+      changed_bounds: z.null().optional(),
+      region_diffs: z.null().optional(),
       compared_pixels: z.literal(0),
       changed_pixels: z.null(),
       changed_ratio: z.null(),
@@ -140,6 +164,7 @@ export const webScreenshotDiffSchema = z
         path: ["compared_pixels"],
         message: "Compared pixel count must match the shared dimensions",
       });
+    validateScreenshotSpatialMetrics(diff, context);
   });
 export type WebScreenshotDiff = z.infer<typeof webScreenshotDiffSchema>;
 
