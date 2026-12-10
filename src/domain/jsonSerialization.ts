@@ -213,9 +213,7 @@ const scalarText = (value: unknown): string | undefined => {
   if (typeof value === "string")
     return value.length <= 8192 ? JSON.stringify(value) : undefined;
   if (value === null) return "null";
-  if (typeof value === "boolean") return String(value);
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return undefined;
+  return isValidJsonScalar(value) ? String(value) : undefined;
 };
 
 const openContainer = (

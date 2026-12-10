@@ -367,23 +367,15 @@ export const projectPlaywrightTraceView = (
   };
   if (view.kind === "summary")
     return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
-  if (view.collection === "event-text") {
-    const text = selectEventText(parsed.value, view);
-    return text.ok
-      ? ok({
-          ...shared,
-          ...context,
-          kind: "playwright-trace" as const,
-          view,
-          ...text.value,
-        })
-      : text;
-  }
   const page = {
     ...shared,
     ...context,
     kind: "playwright-trace" as const,
     view,
   };
+  if (view.collection === "event-text") {
+    const text = selectEventText(parsed.value, view);
+    return text.ok ? ok({ ...page, ...text.value }) : text;
+  }
   return ok({ ...page, ...selectRows(parsed.value, view, page) });
 };

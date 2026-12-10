@@ -2,6 +2,7 @@ import { AnalysisError } from "./analysisErrorBase.js";
 import { groupByNonNullKey } from "./appendToMapList.js";
 import { z } from "zod";
 
+import { uniqueSorted } from "./canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import type {
   ArtifactInventoryCoverage,
@@ -133,9 +134,6 @@ interface ComparableScope {
   readonly scopes: readonly ArtifactInventoryCoverage["scope"][];
   readonly majorityScope: ArtifactInventoryCoverage["scope"] | null;
 }
-
-const orderedUnique = (values: readonly string[]): string[] =>
-  [...new Set(values)].sort(compareUnicodeCodePoints);
 
 const fixedLimitations = [
   "Content identity is measured; authorship, provenance and licensing are not.",
@@ -338,7 +336,7 @@ const clusteringLimitations = (input: {
   readonly nodesWithoutByteIdentity: number;
   readonly uniquenessComplete: boolean;
 }): string[] =>
-  orderedUnique([
+  uniqueSorted([
     ...fixedLimitations,
     ...(input.uniquenessComplete
       ? []
