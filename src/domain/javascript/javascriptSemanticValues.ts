@@ -951,14 +951,10 @@ const evaluateArray = (
   context: EvaluationContext,
 ): JavaScriptSemanticValue => {
   const items: JavaScriptSemanticProperty[] = [];
-  let unknownItems = false;
-  let omittedItems: number | null = 0;
   for (const part of semanticArrayLiteralLayout(node, context.state)) {
     if (part.kind === "opaque-spread") {
-      unknownItems = true;
-      omittedItems = null;
       // Subsequent elements have no fixed index after an unknown-length spread.
-      break;
+      return { status: "array", items, unknownItems: true, omittedItems: null };
     }
     const { element, depth } = part;
     if (element === null) {
@@ -975,14 +971,7 @@ const evaluateArray = (
       value: evaluateCapturedExpression(element, nestedContext(context, depth)),
     });
   }
-  return unknownItems
-    ? { status: "array", items, unknownItems: true, omittedItems }
-    : {
-        status: "array",
-        items,
-        unknownItems: false,
-        omittedItems: 0,
-      };
+  return { status: "array", items, unknownItems: false, omittedItems: 0 };
 };
 
 const evaluateMember = (

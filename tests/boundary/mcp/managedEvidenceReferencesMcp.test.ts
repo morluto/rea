@@ -86,6 +86,65 @@ it.each([
   },
 );
 
+it.each(cases)(
+  "resolves retained summary IDs for $name without opening an engine",
+  async (scenario) => {
+    const { client } = await createApplicationMcpHarness({
+      session: createTestBinarySession(() => {
+        throw new Error("Summary resolution must not open a provider");
+      }),
+    });
+    const initial = await client.callTool({
+      name: scenario.name,
+      arguments: scenario.inline,
+    });
+    expect(initial.isError, JSON.stringify(initial)).not.toBe(true);
+    const original = parseEvidence(initial.structuredContent);
+    const summarize = async (value: unknown): Promise<unknown> => {
+      if (Array.isArray(value)) return Promise.all(value.map(summarize));
+      if (
+        typeof value !== "object" ||
+        value === null ||
+        !("kind" in value) ||
+        value.kind !== "retained-evidence"
+      )
+        return value;
+      const source = value as {
+        kind: "retained-evidence";
+        evidence_id: string;
+      };
+      // Boundary inspection has no summary view; summarize its native observation.
+      if (
+        source.evidence_id ===
+        MANAGED_NATIVE_VERIFICATION_EXAMPLE.managed_boundaries.evidence_id
+      )
+        return source;
+      const response = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: { source, view: { kind: "summary" } },
+      });
+      expect(response.isError, JSON.stringify(response)).not.toBe(true);
+      const summary = parseEvidence(response.structuredContent);
+      expect(summary.normalized_result).toMatchObject({
+        kind: "summary",
+        parent_evidence_id: source.evidence_id,
+      });
+      return retainedReference(summary);
+    };
+    const entries = await Promise.all(
+      Object.entries(scenario.retained).map(
+        async ([key, value]) => [key, await summarize(value)] as const,
+      ),
+    );
+    const compared = await client.callTool({
+      name: scenario.name,
+      arguments: Object.fromEntries(entries),
+    });
+    expect(compared.isError, JSON.stringify(compared)).not.toBe(true);
+    expect(parseEvidence(compared.structuredContent)).toEqual(original);
+  },
+);
+
 it("composes managed workflows from retained sources without opening an engine", async () => {
   const { client, session } = await createApplicationMcpHarness({
     session: createTestBinarySession(() => {

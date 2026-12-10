@@ -237,10 +237,22 @@ export const recordUnknownInputSchema = residualUnknownObjectSchema
     contradicting_evidence_ids: true,
     resolution: true,
     mutation_evidence_ids: true,
+    required_authority: true,
+    required_confidence: true,
+    required_environment: true,
+    recommended_probes: true,
+    relationships: true,
   })
   .extend({
     supporting_evidence_ids: z.array(evidenceIdSchema).default([]),
     contradicting_evidence_ids: z.array(evidenceIdSchema).default([]),
+    required_authority:
+      residualUnknownObjectSchema.shape.required_authority.default(null),
+    required_confidence:
+      residualUnknownObjectSchema.shape.required_confidence.default("inferred"),
+    required_environment: environmentRequirementSchema.nullable().default(null),
+    recommended_probes: z.array(probeSchema).default([]),
+    relationships: z.array(relationshipSchema).default([]),
   })
   .strict();
 

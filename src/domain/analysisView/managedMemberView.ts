@@ -256,40 +256,28 @@ const selectRows = <
   let unresolved = 0;
   const matches = filtering
     ? (row: T) => {
-        const matched = matchRow(row, source, { names, declaringTypes });
-        if (matched === null) unresolved++;
-        return matched === true;
+        const name = matchesField(row, source.name, names);
+        const declaringType = matchesField(
+          row,
+          source.declaringType,
+          declaringTypes,
+        );
+        if (name === false || declaringType === false) return false;
+        if (name !== null && declaringType !== null) return true;
+        unresolved++;
+        return false;
       }
     : undefined;
   return page(selectViewRows(rows, view, matches, project), unresolved);
 };
 
-const matchRow = <T extends Row>(
+const matchesField = <T extends Row>(
   row: T,
-  source: { readonly name?: keyof T; readonly declaringType?: keyof T },
-  filters: {
-    readonly names: ReadonlySet<string> | undefined;
-    readonly declaringTypes: ReadonlySet<string> | undefined;
-  },
-): boolean | null => {
-  const name = matches(
-    filters.names,
-    source.name === undefined ? undefined : row[source.name],
-  );
-  const declaringType = matches(
-    filters.declaringTypes,
-    source.declaringType === undefined ? undefined : row[source.declaringType],
-  );
-  if (name === false || declaringType === false) return false;
-  return name === null || declaringType === null ? null : true;
-};
-
-const matches = (
+  key: keyof T | undefined,
   selection: ReadonlySet<string> | undefined,
-  value: unknown,
 ): boolean | null => {
   if (selection === undefined) return true;
-  if (selection.size === 0) return false;
+  const value = key === undefined ? undefined : row[key];
   return typeof value === "string" ? selection.has(value) : null;
 };
 

@@ -750,7 +750,7 @@ it("projects Rust edges, build scope and duplicate Package URLs", () => {
         version: "0.1.0",
         source: "local",
         kind: null,
-        dependencies: [0, 1],
+        dependencies: [1, 0, 1],
         features: null,
         root: true,
       },
@@ -766,6 +766,7 @@ it("projects Rust edges, build scope and duplicate Package URLs", () => {
     ],
     [
       { from_index: 1, to_index: 1 },
+      { from_index: 2, to_index: 1 },
       { from_index: 2, to_index: 0 },
       { from_index: 2, to_index: 1 },
     ],
@@ -802,7 +803,7 @@ it("projects Rust edges, build scope and duplicate Package URLs", () => {
     },
     {
       ref: "rust-package:2",
-      dependsOn: [serde, "rust-package:1"],
+      dependsOn: ["rust-package:1", serde],
     },
     { ref: `${serde}#1`, dependsOn: [] },
   ]);

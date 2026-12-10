@@ -18,6 +18,7 @@ import type {
   GhidraLauncher,
 } from "../../../../src/ghidra/GhidraLauncher.js";
 import { GhidraProvider } from "../../../../src/ghidra/GhidraProvider.js";
+import { ghidraStartupTimeoutGuidance } from "../../../../src/ghidra/GhidraSessionErrorProjection.js";
 import { silentLogger } from "../../../../src/logger.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { GhidraFixtureLauncher } from "./ghidraClient.fixture.js";
@@ -39,7 +40,10 @@ const failedOperation = async (
     launch: async (session: GhidraLaunchSession) => {
       const launched = await fixture.launch(session);
       if (!launched.ok) return launched;
-      return ok({ ...launched.value, configuredMaxHeap: "4G" });
+      return ok({
+        ...launched.value,
+        configuredMaxHeap: { value: "4G", source: "GHIDRA_HEADLESS_MAXMEM" },
+      });
     },
   };
   const directory = await createTestTempDirectory("rea-ghidra-oome-");
@@ -199,8 +203,13 @@ describe.skipIf(process.platform === "win32")(
       });
       expect(projected.code).toBe("provider_timeout");
       expect(projected.message).toContain("a memory cause cannot be ruled out");
-      expect(projected.remediation.action).not.toContain(
-        "GHIDRA_HEADLESS_MAXMEM",
+      // Incomplete output adds no heap advice beyond the ordinary timeout
+      // guidance, which states the launch's heap without diagnosing it.
+      expect(projected.remediation.action).toBe(
+        ghidraStartupTimeoutGuidance(4_000, "fresh-import", {
+          value: "4G",
+          source: "GHIDRA_HEADLESS_MAXMEM",
+        }).continuingCallerGuidance.remediationAction,
       );
     });
   },
