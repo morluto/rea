@@ -13,6 +13,7 @@ import {
 } from "../../scripts/lib/windows-owned-command.mjs";
 import { requireWindowsNativeAuthority } from "../../src/windows/WindowsNativeLoader.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { createVerifierCommands } from "../../scripts/lib/verify-commands.mjs";
 import { waitFor } from "../support/testWait.js";
 
 const require = createRequire(import.meta.url);
@@ -112,6 +113,7 @@ it("passes cross-spawn's resolved executable to the native owner", () => {
 
   expect(received?.[0]).toBe("C:\\runtime\\node.exe");
   expect(received?.[1]).toEqual(["-e", "code"]);
+  expect(received?.[5]).toMatchObject({ protocolStdin: false });
 });
 
 it("supervises protocol stdin errors until the owned job and stream close", async () => {
@@ -123,6 +125,7 @@ it("supervises protocol stdin errors until the owned job and stream close", asyn
     WindowsOwnedProcess,
     command: "ignored.exe",
     arguments: [],
+    stdin: "pipe",
     cwd: undefined,
     environment: {},
     authority: {
@@ -419,3 +422,31 @@ it("retries thrown and false cleanup results, then preserves the first error", a
     vi.useRealTimers();
   }
 });
+
+it
+  .skipIf(process.platform !== "win32")
+  .each([undefined, "closed-pipe"] as const)(
+  "finishes a command reading stdin to EOF for %s",
+  async (stdin) => {
+    const directory = await createTestTempDirectory("rea-command-eof-");
+    const commands = await createVerifierCommands();
+    try {
+      await expect(
+        commands.exec(
+          process.execPath,
+          [
+            "-e",
+            'const input = require("node:fs").readFileSync(0); process.stdout.write(String(input.length));',
+          ],
+          {
+            cwd: directory,
+            timeout: 10_000,
+            ...(stdin === undefined ? {} : { stdin }),
+          },
+        ),
+      ).resolves.toEqual({ stdout: "0", stderr: "" });
+    } finally {
+      await commands.close();
+    }
+  },
+);

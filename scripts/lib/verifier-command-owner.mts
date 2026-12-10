@@ -103,6 +103,7 @@ const launchVerifierCommand = async (
       REA_PROCESS_RUN_ID: input.runId,
     },
     verbatimArguments: input.windowsVerbatimArguments === true,
+    ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
   });
   // These labels describe the launch; cleanup authority is the exact native job.
   return {
