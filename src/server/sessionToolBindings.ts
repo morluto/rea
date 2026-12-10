@@ -1,3 +1,7 @@
+import {
+  artifactFamilyClusteringExecution,
+  resolveArtifactFamilyClusteringSources,
+} from "../application/artifacts/ArtifactFamilyClusteringEvidence.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import type { AnalysisViewRetention } from "../application/analysisView/AnalysisViewRetention.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
@@ -232,6 +236,23 @@ export const bindSessionDerivedTools = ({
   },
   // Comparisons of caller-named files read them under the server's
   // artifact resource scope before deriving.
+  cluster_artifacts: {
+    admission: "application",
+    view: (input) =>
+      isRecord(input) && input.detail === "summary"
+        ? { kind: "summary" }
+        : undefined,
+    workflow: async (input, { signal }) => {
+      const sources = await resolveArtifactFamilyClusteringSources(
+        input,
+        session.evidenceForAnalysis.bind(session),
+        signal,
+      );
+      return sources.ok
+        ? artifactFamilyClusteringExecution(sources.value)
+        : sources;
+    },
+  },
   compare_artifacts: {
     admission: "application",
     session,

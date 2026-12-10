@@ -40,6 +40,7 @@ import {
   completeEvidenceClient,
   completeEvidenceCliArguments,
 } from "./lib/complete-evidence.mjs";
+import { linkedSessionLimitationReader } from "./lib/linked-session-limitations.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
@@ -457,6 +458,9 @@ async function verifyDecoding(fixture, address, digest) {
   // Ghidra's flow for the low-overhead-loop branches, recorded as evidence for
   // the limitation that armv8.1-m.main results carry.
   const loopBranches = [];
+  const delivered = linkedSessionLimitationReader((name, args) =>
+    client.callTool({ name, arguments: args }, { timeout: 240000 }),
+  );
   for (const offset of fixture.loopBranches ?? []) {
     const evidence = await call(
       "inspect_native_instruction",
@@ -464,7 +468,9 @@ async function verifyDecoding(fixture, address, digest) {
       digest,
     );
     assert.ok(
-      evidence.limitations.some((text) => text.includes("low-overhead-loop")),
+      (await delivered(evidence)).some((text) =>
+        text.includes("low-overhead-loop"),
+      ),
       `${fixture.name}: results omit the low-overhead-loop limitation`,
     );
     const { raw_disassembly: disassembly, flow } = evidence.normalized_result;
@@ -581,13 +587,19 @@ async function verifyIdentityAndSnapshots() {
     JSON.parse(await readFile(snapshotPath, "utf8")),
   );
   assert.equal(snapshot.target.identity.selection?.raw_load?.version, 1);
-  // A base spelling is not identity; the snapshot replays.
+  // A base spelling is not identity; the snapshot replays. A replay is its own
+  // observation and links the one it replays.
   await call("open_binary", {
     ...mProfile,
     base_address: "0x8000000",
     snapshot_path: snapshotPath,
   });
-  assert.deepEqual(await call("list_procedures", {}, digest), procedures);
+  const replayed = await call("list_procedures", {}, digest);
+  assert.deepEqual(replayed.normalized_result, procedures.normalized_result);
+  assert.ok(
+    replayed.evidence_links.includes(procedures.evidence_id),
+    JSON.stringify(replayed.evidence_links),
+  );
   await call("close_binary");
   // Another variant is another load; the snapshot is refused.
   const refused = await client.callTool({

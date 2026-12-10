@@ -72,6 +72,9 @@ missing command, target, and lane in any failure message. A lane must not imply
 that a host or target is covered when it was skipped.
 
 Ghidra lanes use the [supported Ghidra and JDK installation](getting-started/installation.md#ghidra).
+A lane that runs `analyzeHeadless` itself gives it a private home and Ghidra
+settings folder inside the lane's workspace, so the run leaves the analysis
+user's Ghidra settings unchanged.
 
 | Ghidra lane                                | Supported runner/target                                                                                                                                     | Additional local tools                                                |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |

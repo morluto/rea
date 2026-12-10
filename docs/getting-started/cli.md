@@ -19,8 +19,9 @@ without a global installation:
 npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
 ```
 
-Use an extracted application directory or an ASAR as the target. Static
-JavaScript analysis returns the application graph and Evidence directly.
+Use an extracted application directory or an ASAR as the target. The CLI applies the
+agent result budget by default. A large graph can produce a summary with a
+reference to the complete Evidence.
 Generic `rea analyze PATH` selects this workflow for directories and `.asar`
 files when neither `--provider` nor `--snapshot` is supplied. See
 [JavaScript artifact reconstruction](../guides/javascript/javascript-artifact-reconstruction.md)
@@ -31,17 +32,13 @@ application. When an agent or a person reads the result, save it to a file and
 project a summary, a module page or one module from the saved Evidence:
 
 ```bash
-rea analyze-javascript-application /absolute/path/to/app --json > app-evidence.json
-jq -c '{source: {kind: "inline", evidence: .}, view: {kind: "summary"}}' app-evidence.json > app-view.json
-rea inspect-analysis-view app-view.json
+rea analyze-javascript-application /absolute/path/to/app --detail complete --json > app-evidence.json
+rea inspect-analysis-view '{"source":{"kind":"evidence-file","path":"app-evidence.json"},"view":{"kind":"summary"}}'
 ```
 
-The request can also name the saved file instead of embedding it:
-`{"source": {"kind": "evidence-file", "path": "app-evidence.json"}, "view": {"kind": "summary"}}`.
-The CLI resolves a relative path against the working directory; MCP clients
-pass an absolute path. REA reads and authenticates the file, then projects it
-like retained Evidence, so a large file is bounded by the file reader rather
-than charged as inline input.
+The CLI resolves the Evidence file path against the working directory. MCP
+clients pass an absolute path. REA reads and validates the saved record, then
+projects the requested view. The request stays small even for a large graph.
 
 An argument that accepts inline JSON or a JSON file path also accepts `-`, which
 reads the request from standard input, so a generated request needs no
@@ -1416,6 +1413,29 @@ from a saved bundle instead.
 For an artifact summary selected from a bundle, include its complete parent
 inventory in the same bundle. The command resolves that parent from the
 authenticated file records; a summary-only file cannot supply missing facts.
+
+`rea cluster-artifacts` reads two or more complete inventory or inspection
+Evidence files and partitions them by exact root content digest. It indexes
+byte-identified content as shared, partially shared, unique or unresolved.
+`--shared-member-minimum` sets how many members establish sharing;
+`--offset` and `--limit` page family rows only.
+
+The JSON output is Evidence: `parameters.members` preserves each caller path
+and its source Evidence ID, and `normalized_result` carries the clustering.
+Use `--max-members`, `--max-index-nodes` and `--max-working-bytes` to adjust
+processing budgets. A refusal reports the exhausted limit and recovery.
+Incomplete inventories cannot establish uniqueness; unresolved singleton
+groups remain distinct from proven unique content.
+
+```bash
+rea cluster-artifacts --member old.json --member new.json \
+  --detail summary --evidence_output clusters.json --json
+```
+
+`clusters.json` contains the complete result and source Evidence bundle.
+CLI inputs are complete Evidence files; live retained references belong to MCP.
+See [MCP tool results](../reference/mcp-contracts.md#tool-results) for shared
+Evidence and delivery fields.
 
 ## Import historical source
 

@@ -13,6 +13,7 @@
     "scripts/fixtures/managed/pe.mjs",
     "scripts/lib/canonical-temporary-directory.mjs",
     "scripts/lib/catalog-cli.mjs",
+    "scripts/lib/ghidra-fixture-home.mjs",
     "scripts/lib/mcp-verifier-results.mjs",
     "scripts/lib/real-ghidra-snapshot-lifecycle.mjs",
     "scripts/lib/verifier-artifact-scope.mjs",

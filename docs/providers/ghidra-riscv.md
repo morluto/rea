@@ -579,9 +579,10 @@ For the ESP layout build the lane checks:
   flash function that ends by calling a `noreturn` function stops at that call.
   A flash function's pseudocode names its DWARF parameters, and an IRAM
   function's call reaches flash code.
-- The outcome states the four moved functions, the entry points the load image
-  reports in the code's range and the one overlay label. Retained Evidence
-  keeps it, and the reopened snapshot lists the same procedures.
+- The MCP results link the session record that states the outcome: the four
+  moved functions, the entry points the load image reports in the code's range
+  and the one overlay label. Retained Evidence keeps it, and the reopened
+  snapshot lists the same procedures.
 - A copy whose reservation is smaller than the code is refused over CLI and
   MCP, with the reservation named. `analyzeHeadless` with a code file offset one
   byte off makes the pre-analysis script refuse, and Ghidra then runs no

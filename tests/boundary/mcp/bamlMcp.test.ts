@@ -148,3 +148,69 @@ mcpTest(
     }
   },
 );
+
+mcpTest(
+  "reports partial coverage and trailing-byte limitation across complete and summary views",
+  async ({ mcp }) => {
+    const { client, session } = await connect(mcp, "budgeted");
+    try {
+      const cleanBytes = gridDocument(1);
+      const cleanPath = await write("clean.baml", cleanBytes);
+      const trailingPath = await write(
+        "trailing.baml",
+        Buffer.concat([cleanBytes, Buffer.alloc(16, 0xaa)]),
+      );
+
+      const cleanComplete = await client.callTool({
+        name: "inspect_baml",
+        arguments: { path: cleanPath, detail: "complete" },
+      });
+      expect(cleanComplete.isError).not.toBe(true);
+      const cleanDoc = completeEvidenceSchema.parse(
+        cleanComplete.structuredContent,
+      ).normalized_result;
+      expect(cleanDoc.coverage.status).toBe("complete");
+      expect(cleanDoc.limitations).toEqual([]);
+
+      const trailingComplete = await client.callTool({
+        name: "inspect_baml",
+        arguments: { path: trailingPath, detail: "complete" },
+      });
+      expect(trailingComplete.isError).not.toBe(true);
+      const trailingDoc = completeEvidenceSchema.parse(
+        trailingComplete.structuredContent,
+      ).normalized_result;
+      expect(trailingDoc.coverage.status).toBe("partial");
+      expect(trailingDoc.limitations).toEqual([
+        "16 byte(s) follow DocumentEnd and were not read.",
+      ]);
+
+      const trailingSummary = await client.callTool({
+        name: "inspect_baml",
+        arguments: { path: trailingPath, detail: "summary" },
+      });
+      expect(trailingSummary.isError).not.toBe(true);
+      const summary = contract.outputSchema.parse(
+        trailingSummary.structuredContent,
+      );
+      if (
+        !("kind" in summary.normalized_result) ||
+        summary.normalized_result.kind !== "summary"
+      )
+        throw new Error("Expected retained BAML summary");
+      expect(summary.normalized_result.summary.coverage.status).toBe("partial");
+      const retained = session.evidenceById(
+        summary.normalized_result.parent_evidence_id,
+      );
+      expect(retained).toBeDefined();
+      expect(bamlDocumentSchema.parse(retained?.normalized_result)).toEqual(
+        trailingDoc,
+      );
+      expect(summary.normalized_result.limitations).toEqual([
+        "16 byte(s) follow DocumentEnd and were not read.",
+      ]);
+    } finally {
+      await session.close();
+    }
+  },
+);
