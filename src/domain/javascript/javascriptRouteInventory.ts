@@ -499,19 +499,8 @@ export function* buildJavaScriptRouteInventorySteps(
       gap(source, "interpretation", unknown.reason, unknown.location);
     }
   }
-  const prefixPath = (
-    path: string,
-    source: JavaScriptRouteInventorySource,
-    applicationRelative: boolean,
-  ): string => {
-    const base = source.base_path?.value;
-    return base === undefined ||
-      (!applicationRelative && (path === base || path.startsWith(`${base}/`)))
-      ? path
-      : path === "/"
-        ? base
-        : `${base}${path}`;
-  };
+  const pathIncludesBase = (path: string, base: string): boolean =>
+    path === base || path.startsWith(`${base}/`);
   // Anchors and constants share application segments even when one source
   // already includes its inferred deployment base. Output paths stay exact.
   const applicationRoot = (
@@ -521,9 +510,7 @@ export function* buildJavaScriptRouteInventorySteps(
   ): string => {
     const base = source.base_path?.value;
     const start =
-      !applicationRelative &&
-      base !== undefined &&
-      (path === base || path.startsWith(`${base}/`))
+      !applicationRelative && base !== undefined && pathIncludesBase(path, base)
         ? base.length + 1
         : 1;
     const end = path.indexOf("/", start);
@@ -557,7 +544,14 @@ export function* buildJavaScriptRouteInventorySteps(
     // Next module paths are already application-relative. Other source
     // destinations may include the deployment base themselves.
     const applicationRelative = candidate.mechanism === "next-app-chunk";
-    const path = prefixPath(candidate.path, source, applicationRelative);
+    const base = source.base_path?.value;
+    const path =
+      base === undefined ||
+      (!applicationRelative && pathIncludesBase(candidate.path, base))
+        ? candidate.path
+        : candidate.path === "/"
+          ? base
+          : `${base}${candidate.path}`;
     if (
       candidate.mechanism === "route-string-constant" &&
       !roots.has(applicationRoot(candidate.path, source, applicationRelative))
