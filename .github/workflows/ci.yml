@@ -1190,6 +1190,7 @@ jobs:
           tests/boundary/filesystem/typescriptCompiler.test.ts
           tests/boundary/filesystem/releaseProposal.test.ts
           tests/acceptance/byteEntropyWindowsIdentity.test.ts
+          tests/acceptance/windowsProcessModulePathsCli.test.ts
           tests/boundary/filesystem/binaryTarget.test.ts
           src/contracts/sessionPathInputs.test.ts
           tests/boundary/filesystem/directAnalysisSnapshotReplay.test.ts

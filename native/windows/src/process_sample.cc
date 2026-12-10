@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cwchar>
 #include <iomanip>
 #include <limits>
 #include <sstream>
@@ -115,6 +116,25 @@ std::string formatHexAddress(uintptr_t address) {
   std::ostringstream out;
   out << "0x" << std::hex << std::nouppercase << address;
   return out.str();
+}
+
+std::optional<std::wstring> mappedModulePath(HANDLE process, HMODULE module) {
+  const auto mapped = queryMappedImageNtPath(process, module);
+  if (!mapped.value.has_value()) return std::nullopt;
+  // Resolve the section's device coordinate without opening or redirecting the file.
+  std::wstring device(32768, L'\0');
+  for (wchar_t letter = L'A'; letter <= L'Z'; ++letter) {
+    const wchar_t drive[] = {letter, L':', L'\0'};
+    if (QueryDosDeviceW(drive, device.data(),
+                        static_cast<DWORD>(device.size())) == 0) continue;
+    const size_t length = std::wcslen(device.c_str());
+    if (mapped.value->size() > length && (*mapped.value)[length] == L'\\' &&
+        CompareStringOrdinal(mapped.value->data(), static_cast<int>(length),
+                             device.data(), static_cast<int>(length), TRUE) == CSTR_EQUAL) {
+      return std::wstring(drive) + mapped.value->substr(length);
+    }
+  }
+  return std::nullopt;
 }
 
 std::wstring queryWindowsDirectory() {
@@ -387,7 +407,7 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
     }
   }
 
-  // 7. Loaded module inventory (K32EnumProcessModulesEx + K32GetModuleFileNameExW).
+  // 7. Loaded module inventory, using the mapped section's backing-file path.
   if (req.includeModules && hasVmRead) {
     if (isTimedOut(deadline)) {
       return sampleBoundaryError(
@@ -423,30 +443,41 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
       uint32_t missingPathModules = 0;
       uint32_t truncatedPathModules = 0;
       uint32_t missingInfoModules = 0;
+      BOOL wow64 = FALSE;
+      const bool loaderPathReliable = IsWow64Process(process.get(), &wow64) && !wow64;
       std::wstring pathBuf(4096, L'\0');
       snap.modules.reserve(retainedCount);
       for (size_t i = 0; i < retainedCount; ++i) {
         HMODULE mod = handles[i];
-        DWORD pathLen = K32GetModuleFileNameExW(
-            process.get(), mod, pathBuf.data(),
-            static_cast<DWORD>(pathBuf.size()));
-        while (pathLen >= pathBuf.size() - 1 && pathBuf.size() < 32768) {
-          pathBuf.resize(std::min<size_t>(pathBuf.size() * 2, 32768), L'\0');
+        const auto mappedPath = mappedModulePath(process.get(), mod);
+        DWORD pathLen = 0;
+        // Loader paths are usable for native targets, but WOW64 may record System32
+        // for a SysWOW64 image. Do not turn an unavailable mapped path into a guess.
+        if (!mappedPath.has_value() && loaderPathReliable) {
           pathLen = K32GetModuleFileNameExW(
               process.get(), mod, pathBuf.data(),
               static_cast<DWORD>(pathBuf.size()));
+          while (pathLen >= pathBuf.size() - 1 && pathBuf.size() < 32768) {
+            pathBuf.resize(std::min<size_t>(pathBuf.size() * 2, 32768), L'\0');
+            pathLen = K32GetModuleFileNameExW(
+                process.get(), mod, pathBuf.data(),
+                static_cast<DWORD>(pathBuf.size()));
+          }
         }
         const bool pathTruncated =
-            pathLen > 0 && pathLen >= pathBuf.size() - 1;
+            mappedPath.has_value() ? mappedPath->size() >= 32767
+                                  : pathLen > 0 && pathLen >= pathBuf.size() - 1;
         MODULEINFO modInfo{};
         const BOOL hasInfo = K32GetModuleInformation(
             process.get(), mod, &modInfo, sizeof(modInfo));
-        if (pathLen == 0 && !hasInfo) {
+        if (!mappedPath.has_value() && pathLen == 0 && !hasInfo) {
           ++unreadableModules;
           continue;
         }
         ModuleSample item;
-        if (pathLen > 0 && !pathTruncated) {
+        if (mappedPath.has_value() && !pathTruncated) {
+          item.path = *mappedPath;
+        } else if (pathLen > 0 && !pathTruncated) {
           item.path = std::wstring(pathBuf.data(), static_cast<size_t>(pathLen));
         } else if (pathTruncated) {
           ++truncatedPathModules;

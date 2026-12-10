@@ -68,7 +68,7 @@ export const windowsProcessSamplingInputSchema = z.strictObject({
     .boolean()
     .default(true)
     .describe(
-      "Enumerate loaded modules (EnumProcessModulesEx + GetModuleFileNameExW) at start and end to classify system vs third-party DLLs and load/unload deltas.",
+      "Enumerate loaded modules and their backing-file paths at start and end to classify system vs third-party DLLs and load/unload deltas.",
     ),
 });
 
