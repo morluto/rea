@@ -194,6 +194,7 @@ const resolveHumanFailureProjection = (
 
 /** Optional executable-owned result surface for one CLI invocation. */
 export interface CliResultOutput {
+  readonly isTerminal: boolean;
   readonly handled: boolean;
   readonly failed: boolean;
   readonly error: AnalysisErrorProjection | undefined;
@@ -410,6 +411,9 @@ export const createCliResultOutput = (
     }
   };
   return {
+    get isTerminal() {
+      return isTerminalOutput(destination);
+    },
     get handled() {
       return handled;
     },

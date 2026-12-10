@@ -14,7 +14,7 @@ import { isRecord } from "../../kernel/isRecord.js";
 import { ok } from "../result.js";
 import {
   byteBoundedItemsPageOwner,
-  selectByteBoundedViewRows,
+  selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 import { filterSet } from "./selectViewRows.js";
 import { nameFilter } from "./namePrefixFilter.js";
@@ -159,14 +159,14 @@ const stringsPage = <Shared extends object>(
     ),
     decode_coverage: report.coverage,
   };
-  const page = selectByteBoundedViewRows(
+  const project = (row: StringRow) => row;
+  const selected = selectByteBoundedViewRowsWithSingleRowFallback(
     rows,
     view,
-    { matches, project: (row) => row },
+    { matches, project },
     byteBoundedItemsPageOwner(parent.evidenceId, "strings", context),
   );
-  if (!page.ok) return page;
-  return ok(byteBoundedItemsPage(context, page.value));
+  return ok(byteBoundedItemsPage(context, selected));
 };
 
 /** Project a retained decode's summary, one strings page or one manifest page. */
