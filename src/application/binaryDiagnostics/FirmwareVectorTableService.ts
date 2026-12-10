@@ -1,4 +1,5 @@
-import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { fileOffsetRangeLocation } from "./artifactRange.js";
+import { firmwareSvdEvidenceFields } from "./firmwareSvdEvidence.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { FirmwareVectorTablePort } from "../../ports/binaryDiagnostics/FirmwareVectorTablePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -28,6 +29,14 @@ const validVectorReport = (
   if (report.table_file_range.end > report.artifact.bytes) return false;
   if ((input.architecture === "riscv") !== (report.riscv_table_shape !== null))
     return false;
+  if (input.architecture !== "avr" && report.avr_slot_bytes !== null)
+    return false;
+  if (
+    input.architecture === "avr" &&
+    input.avr_slot_bytes !== undefined &&
+    report.avr_slot_bytes !== input.avr_slot_bytes
+  )
+    return false;
   if (input.architecture === "riscv" && report.reset_code_address !== null)
     return false;
   if (input.architecture !== "riscv" && report.trap_entry_address !== null)
@@ -56,25 +65,13 @@ export class FirmwareVectorTableService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Firmware vector table provider returned malformed output or mismatched artifact identity.",
-        toParameters: (input) => input,
         validateReport: validVectorReport,
         buildEvidence: (value, identity, parameters) => {
-          const selected = callerAnalysisParameters(rawInput)(parameters);
-          const { svd_xml, ...restParams } = selected;
-          const evidenceParams =
-            svd_xml === undefined
-              ? restParams
-              : {
-                  ...restParams,
-                  svd_xml_sha256: sha256Hex(svd_xml),
-                };
-          const limitations =
-            svd_xml === undefined
-              ? value.limitations
-              : [
-                  ...value.limitations,
-                  "Inline svd_xml UTF-8 text is not retained in Evidence and is unavailable from this record; parameters.svd_xml_sha256 records the SHA-256 digest of the caller-supplied svd_xml.",
-                ];
+          const { parameters: evidenceParams, limitations } =
+            firmwareSvdEvidenceFields(
+              callerAnalysisParameters(rawInput)(parameters),
+              value.limitations,
+            );
           return createEvidence(
             {
               path: value.artifact.path,
@@ -90,11 +87,10 @@ export class FirmwareVectorTableService {
               limitations,
               locations: [
                 { kind: "artifact-path", path: value.artifact.path },
-                {
-                  kind: "file-offset-range",
-                  start: value.table_file_range.start,
-                  end: value.table_file_range.end,
-                },
+                fileOffsetRangeLocation(
+                  value.table_file_range.start,
+                  value.table_file_range.end,
+                ),
               ],
             },
           );

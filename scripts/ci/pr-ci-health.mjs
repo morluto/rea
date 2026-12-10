@@ -178,11 +178,11 @@ async function resolveMergeability({ candidates, requestGet, identity }) {
       continue;
     }
     const identityChanged =
-      detail.headSha !== pull.head.sha ||
-      detail.headRef !== pull.head.ref ||
-      detail.headRepositoryId !== pull.head.repositoryId ||
-      detail.baseRef !== pull.base.ref ||
-      detail.baseRepositoryId !== pull.base.repositoryId;
+      detail.head.sha !== pull.head.sha ||
+      detail.head.ref !== pull.head.ref ||
+      detail.head.repositoryId !== pull.head.repositoryId ||
+      detail.base.ref !== pull.base.ref ||
+      detail.base.repositoryId !== pull.base.repositoryId;
     if (identityChanged) {
       pull.identityValid = false;
       pull.identityChangedDuringScan = true;
@@ -399,10 +399,7 @@ function normalizeHead(raw) {
     repository:
       typeof raw?.repo?.full_name === "string" ? raw.repo.full_name : null,
     ref: typeof raw?.ref === "string" ? raw.ref : null,
-    sha:
-      typeof raw?.sha === "string" && isSha(raw.sha)
-        ? raw.sha.toLowerCase()
-        : null,
+    sha: isSha(raw?.sha) ? raw.sha.toLowerCase() : null,
   };
 }
 
@@ -573,15 +570,8 @@ async function getPullRequestDetails({ requestGet, identity, pull }) {
           typeof response.mergeable === "boolean"
             ? response.mergeable
             : undefined,
-        headSha: isSha(response.head?.sha)
-          ? response.head.sha.toLowerCase()
-          : null,
-        headRef:
-          typeof response.head?.ref === "string" ? response.head.ref : null,
-        headRepositoryId: positiveInteger(response.head?.repo?.id),
-        baseRef:
-          typeof response.base?.ref === "string" ? response.base.ref : null,
-        baseRepositoryId: positiveInteger(response.base?.repo?.id),
+        head: normalizeHead(response.head),
+        base: normalizeBase(response.base),
       },
       error: null,
     };
@@ -605,35 +595,26 @@ function validateInputs({
     /[\r\n]/u.test(defaultBranch)
   )
     throw new Error("CI_DEFAULT_BRANCH must be a nonempty branch name");
-  const parsedRepositoryId =
-    repositoryId === undefined || repositoryId === null || repositoryId === ""
-      ? null
-      : positiveInteger(repositoryId);
+  let parsedRepositoryId = null;
   if (
     repositoryId !== undefined &&
     repositoryId !== null &&
-    repositoryId !== "" &&
-    parsedRepositoryId === null
-  )
-    throw new Error("CI_REPOSITORY_ID must be a positive safe integer");
-  if (
-    lookbackDays !== undefined &&
-    (!Number.isInteger(lookbackDays) ||
-      lookbackDays < 1 ||
-      lookbackDays > MAX_LOOKBACK_DAYS)
-  )
-    throw new Error(
-      `lookbackDays must be an integer from 1 to ${String(MAX_LOOKBACK_DAYS)}`,
-    );
-  if (
-    lookbackHours !== undefined &&
-    (!Number.isInteger(lookbackHours) ||
-      lookbackHours < 1 ||
-      lookbackHours > MAX_LOOKBACK_HOURS)
-  )
-    throw new Error(
-      `lookbackHours must be an integer from 1 to ${String(MAX_LOOKBACK_HOURS)}`,
-    );
+    repositoryId !== ""
+  ) {
+    parsedRepositoryId = positiveInteger(repositoryId);
+    if (parsedRepositoryId === null)
+      throw new Error("CI_REPOSITORY_ID must be a positive safe integer");
+  }
+  for (const [name, value, max] of [
+    ["lookbackDays", lookbackDays, MAX_LOOKBACK_DAYS],
+    ["lookbackHours", lookbackHours, MAX_LOOKBACK_HOURS],
+  ]) {
+    if (
+      value !== undefined &&
+      (!Number.isInteger(value) || value < 1 || value > max)
+    )
+      throw new Error(`${name} must be an integer from 1 to ${String(max)}`);
+  }
   const resolvedHours =
     lookbackHours ??
     (lookbackDays !== undefined ? lookbackDays * 24 : LOOKBACK_HOURS);

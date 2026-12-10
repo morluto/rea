@@ -6,6 +6,7 @@ import {
 } from "../domain/propertyListXmlText.js";
 import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { trimEdges } from "../kernel/trimEdges.js";
 import { malformedInput, unsupportedInput } from "../domain/parseFailure.js";
 import type { Element, Node } from "@xmldom/xmldom";
 
@@ -33,6 +34,15 @@ import {
   metadataReportLimit,
 } from "./MavenGradleMetadata.errors.js";
 
+const malformedMetadata = malformedInput.bind(
+  undefined,
+  MAVEN_GRADLE_METADATA_FORMAT,
+);
+const unsupportedMetadata = unsupportedInput.bind(
+  undefined,
+  MAVEN_GRADLE_METADATA_FORMAT,
+);
+
 const BASE_LIMITATIONS = [
   "This workflow reads a Maven POM or Gradle module-metadata document without running Maven or Gradle, resolving a dependency tree, or contacting a repository.",
   "Requested versions, ranges, and property spellings are recorded as written; interpolation and parent/BOM inheritance are not performed.",
@@ -47,8 +57,7 @@ const soleNamed = (element: Element, local: string): Element | undefined => {
     element.namespaceURI ?? "",
   );
   if (duplicate !== undefined)
-    throw malformedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
+    throw malformedMetadata(
       `Maven POM declares <${local}> more than once in one <${element.localName}>.`,
     );
   return match;
@@ -94,22 +103,17 @@ const mavenText = (element: Element): string | null => {
     child = child.nextSibling
   ) {
     if (isXmlElement(child))
-      throw malformedInput(
-        MAVEN_GRADLE_METADATA_FORMAT,
+      throw malformedMetadata(
         `Maven POM <${element.tagName}> must contain text without nested elements.`,
       );
     // Text (3) and CDATA section (4) nodes both carry character data.
     if (child.nodeType === 3 || child.nodeType === 4)
       parts.push(child.nodeValue ?? "");
   }
-  const text = parts.join("");
   // Maven's model reader applies Java String.trim() to scalar declarations,
   // including property values. Non-ASCII edge characters remain part of them.
-  let start = 0;
-  let end = text.length;
-  while (start < end && text.charCodeAt(start) <= 0x20) start += 1;
-  while (end > start && text.charCodeAt(end - 1) <= 0x20) end -= 1;
-  return start === end ? null : text.slice(start, end);
+  const text = trimEdges(parts.join(""), (character) => character <= " ");
+  return text === "" ? null : text;
 };
 
 const childText = (element: Element, local: string): string | null => {
@@ -129,14 +133,12 @@ const mavenModelVersion = (root: Element): string | null => {
     return childText(root, "modelVersion");
   const namespaceVersion = namespace.slice(MAVEN_POM_NAMESPACE_PREFIX.length);
   if (!MAVEN_POM_MODEL_VERSIONS.includes(namespaceVersion))
-    throw unsupportedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
+    throw unsupportedMetadata(
       "Maven POM uses a model namespace this reader does not support; it reads the 4.0.0 and 4.1.0 POM models.",
     );
   const declared = childText(root, "modelVersion");
   if (declared !== null && !MAVEN_POM_MODEL_VERSIONS.includes(declared))
-    throw unsupportedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
+    throw unsupportedMetadata(
       "Maven POM declares a modelVersion this reader does not support; it reads the 4.0.0 and 4.1.0 POM models.",
     );
   return declared ?? namespaceVersion;
@@ -145,6 +147,11 @@ const mavenModelVersion = (root: Element): string | null => {
 /** Keep Gradle JSON spelling for Evidence and exact comparisons. */
 const gradleText = (value: unknown): string | null =>
   typeof value === "string" && value.trim() !== "" ? value : null;
+
+const gradleModule = (record: Record<string, unknown> | null) => ({
+  group_id: gradleText(record?.group),
+  artifact_id: gradleText(record?.module),
+});
 
 const emptyGradleVersion = {
   requires: null,
@@ -157,8 +164,7 @@ const emptyGradleVersion = {
 const gradleArray = (value: unknown, field: string): readonly unknown[] => {
   if (value === undefined) return [];
   if (Array.isArray(value)) return value;
-  throw malformedInput(
-    MAVEN_GRADLE_METADATA_FORMAT,
+  throw malformedMetadata(
     `Gradle module metadata ${field} is present but is not a JSON array.`,
   );
 };
@@ -169,8 +175,7 @@ const gradleObject = (
 ): Record<string, unknown> | null => {
   if (value === undefined) return null;
   if (isRecord(value)) return value;
-  throw malformedInput(
-    MAVEN_GRADLE_METADATA_FORMAT,
+  throw malformedMetadata(
     `Gradle module metadata ${field} is present but is not a JSON object.`,
   );
 };
@@ -181,30 +186,25 @@ const gradleObjects = (
 ): readonly Record<string, unknown>[] =>
   gradleArray(value, field).map((entry, index) => {
     if (isRecord(entry)) return entry;
-    throw malformedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
+    throw malformedMetadata(
       `Gradle module metadata ${field}[${String(index)}] is not a JSON object.`,
     );
   });
 
 const gradleVersionOf = (
   value: unknown,
-): MavenGradleDependency["gradle_version"] => {
-  if (typeof value === "string") {
+): NonNullable<MavenGradleDependency["gradle_version"]> => {
+  if (value === undefined || typeof value === "string")
     return { ...emptyGradleVersion, requires: gradleText(value) };
-  }
-  if (value === undefined) return { ...emptyGradleVersion };
   if (!isRecord(value))
-    throw malformedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
+    throw malformedMetadata(
       "Gradle module metadata version is present but is neither a string nor a JSON object.",
     );
   const versionText = (field: "requires" | "prefers" | "strictly") => {
     const entry = value[field];
     if (entry === undefined || typeof entry === "string")
       return gradleText(entry);
-    throw malformedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
+    throw malformedMetadata(
       `Gradle module metadata version.${field} is present but is not a string.`,
     );
   };
@@ -212,8 +212,7 @@ const gradleVersionOf = (
     (entry, index) => {
       const text = gradleText(entry);
       if (text !== null) return text;
-      throw malformedInput(
-        MAVEN_GRADLE_METADATA_FORMAT,
+      throw malformedMetadata(
         `Gradle module metadata version.rejects[${String(index)}] is not a non-empty string.`,
       );
     },
@@ -224,13 +223,6 @@ const gradleVersionOf = (
     strictly: versionText("strictly"),
     rejects,
   };
-};
-
-const requestedFromGradle = (
-  version: MavenGradleDependency["gradle_version"],
-): string | null => {
-  if (version === null) return null;
-  return version.requires ?? version.strictly ?? version.prefers;
 };
 
 /** Read immediate rows from a single POM list container in source order. */
@@ -246,6 +238,12 @@ const mavenRows = (
     : xmlChildrenNamed(container, rowName, container.namespaceURI ?? "");
 };
 
+const mavenCoordinates = (element: Element) => ({
+  group_id: childText(element, "groupId"),
+  artifact_id: childText(element, "artifactId"),
+  version: childText(element, "version"),
+});
+
 const parseMavenDependencies = <
   Origin extends "dependencies" | "dependencyManagement",
 >(
@@ -255,9 +253,7 @@ const parseMavenDependencies = <
   maven4Model: boolean,
 ): MavenGradleDependency<Origin>[] =>
   elements.map((element, index) => {
-    const group_id = childText(element, "groupId");
-    const artifact_id = childText(element, "artifactId");
-    const version = childText(element, "version");
+    const coordinates = mavenCoordinates(element);
     const type = childText(element, "type");
     const scope = childText(element, "scope");
     // Maven 4 also imports a managed `bom` type, whatever its scope. Only a
@@ -274,12 +270,7 @@ const parseMavenDependencies = <
     );
     const owner =
       origin === "dependencies" ? "dependency" : "dependency_management";
-    unresolved.coordinates(
-      { group_id, artifact_id, version },
-      owner,
-      index,
-      false,
-    );
+    unresolved.coordinates(coordinates, owner, index, false);
     const optional_spelling = childText(element, "optional");
     const classifier = childText(element, "classifier");
     unresolved.properties(
@@ -293,10 +284,8 @@ const parseMavenDependencies = <
       index,
     );
     return {
-      group_id,
-      artifact_id,
-      version,
-      version_kind: requestedVersionKind(version, "maven-pom"),
+      ...coordinates,
+      version_kind: requestedVersionKind(coordinates.version, "maven-pom"),
       gradle_version: null,
       scope,
       type,
@@ -311,11 +300,7 @@ const parseMavenDependencies = <
     };
   });
 
-const parsePom = (
-  xml: string,
-  artifact: { path: string; sha256: string; bytes: number },
-  limits: MavenGradleReportLimits,
-): MavenGradleMetadata => {
+const parsePom = (xml: string, limits: MavenGradleReportLimits) => {
   const limitations: string[] = [...BASE_LIMITATIONS];
   // Maven applies XML 1.0 end-of-line handling to property and coordinate text.
   const parsed = parseXmlDocumentWithinNodeLimit(xml, {
@@ -331,18 +316,13 @@ const parsePom = (
   if (!parsed.ok && parsed.error.kind === "limit") throw parsed.error;
   if (!parsed.ok)
     throw parsed.error.kind === "unsupported"
-      ? unsupportedInput(
-          MAVEN_GRADLE_METADATA_FORMAT,
+      ? unsupportedMetadata(
           "Maven POM declares a document type, which is unsupported.",
         )
-      : malformedInput(
-          MAVEN_GRADLE_METADATA_FORMAT,
-          "Maven POM is not well-formed XML.",
-        );
+      : malformedMetadata("Maven POM is not well-formed XML.");
   const root = parsed.value.documentElement;
   if (!isMavenProjectRoot(root))
-    throw unsupportedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
+    throw unsupportedMetadata(
       "Selected XML document is not a Maven project POM.",
     );
   const maven4Model = mavenModelVersion(root) === MAVEN_4_MODEL_VERSION;
@@ -354,9 +334,7 @@ const parsePom = (
     parentElement === undefined
       ? null
       : {
-          group_id: childText(parentElement, "groupId"),
-          artifact_id: childText(parentElement, "artifactId"),
-          version: childText(parentElement, "version"),
+          ...mavenCoordinates(parentElement),
           packaging: null,
           relative_path: childText(parentElement, "relativePath"),
           relative_path_declared:
@@ -364,9 +342,7 @@ const parsePom = (
         };
   if (parent !== null) unresolved.coordinates(parent, "parent", null, false);
   const coordinates = {
-    group_id: childText(root, "groupId"),
-    artifact_id: childText(root, "artifactId"),
-    version: childText(root, "version"),
+    ...mavenCoordinates(root),
     packaging: childText(root, "packaging"),
   };
   unresolved.coordinates(coordinates, "project", null, parent !== null);
@@ -442,12 +418,7 @@ const parsePom = (
       "Packaging was not declared; Maven would default to jar, but that default was not applied.",
     );
   return {
-    artifact: {
-      path: artifact.path,
-      sha256: artifact.sha256,
-      bytes: artifact.bytes,
-    },
-    format: "maven-pom",
+    format: "maven-pom" as const,
     coordinates,
     parent,
     properties,
@@ -455,7 +426,6 @@ const parsePom = (
     dependency_management,
     gradle: null,
     unresolved: unresolved.finish(),
-    coverage: { status: "complete", examined_bytes: artifact.bytes },
     limitations,
   };
 };
@@ -471,37 +441,30 @@ const parseGradleDependency = <
   unresolved: MavenGradleUnresolvedCollector,
 ): MavenGradleDependency<Origin> => {
   if (!isRecord(value))
-    throw malformedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
+    throw malformedMetadata(
       `Gradle ${origin === "variant-dependencies" ? "dependency" : "dependency constraint"} ${String(index)} is not a JSON object.`,
     );
-  const record = value;
-  const group_id = gradleText(record.group);
-  const artifact_id = gradleText(record.module);
-  const gradle_version = gradleVersionOf(record.version);
-  const version = requestedFromGradle(gradle_version);
-  unresolved.coordinates(
-    { group_id, artifact_id, version },
-    "variant",
-    index,
-    false,
-  );
-  const excludes = gradleObjects(record.excludes, "excludes");
+  const module = gradleModule(value);
+  const gradle_version = gradleVersionOf(value.version);
+  const coordinates = {
+    ...module,
+    version:
+      gradle_version.requires ??
+      gradle_version.strictly ??
+      gradle_version.prefers,
+  };
+  unresolved.coordinates(coordinates, "variant", index, false);
+  const excludes = gradleObjects(value.excludes, "excludes");
   return {
-    group_id,
-    artifact_id,
-    version,
-    version_kind: requestedVersionKind(version, "gradle-module"),
+    ...coordinates,
+    version_kind: requestedVersionKind(coordinates.version, "gradle-module"),
     gradle_version,
     scope: null,
     type: null,
     optional: null,
     optional_spelling: null,
     classifier: null,
-    exclusions: excludes.map((entry) => ({
-      group_id: gradleText(entry.group),
-      artifact_id: gradleText(entry.module),
-    })),
+    exclusions: excludes.map(gradleModule),
     origin,
     variant,
     bom_import: false,
@@ -509,48 +472,37 @@ const parseGradleDependency = <
   };
 };
 
-const parseGradle = (
-  source: string,
-  artifact: { path: string; sha256: string; bytes: number },
-  limits: MavenGradleReportLimits,
-): MavenGradleMetadata => {
+const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
   const json = parseJsonWithDuplicatePolicy(source, "reject");
   if (!json.ok) {
     if (json.duplicate !== undefined)
-      throw malformedInput(
-        MAVEN_GRADLE_METADATA_FORMAT,
+      throw malformedMetadata(
         `Gradle module metadata declares a field more than once in one object (offset ${String(json.duplicate.offset)}).`,
       );
     // Engine diagnostics can quote credential-bearing source; keep the public reason generic.
-    throw malformedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
-      "Gradle module metadata is not well-formed JSON.",
-      { cause: json.cause },
-    );
+    throw malformedMetadata("Gradle module metadata is not well-formed JSON.", {
+      cause: json.cause,
+    });
   }
   const parsed = json.value;
   if (!isRecord(parsed))
-    throw unsupportedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
+    throw unsupportedMetadata(
       "Gradle module metadata root must be a JSON object.",
     );
   const format_version = gradleText(parsed.formatVersion);
   if (format_version === null)
-    throw unsupportedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
+    throw unsupportedMetadata(
       "Selected JSON document is not Gradle module metadata (missing a string formatVersion).",
     );
   if (json.firstObjectMember !== "formatVersion")
-    throw malformedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
+    throw malformedMetadata(
       "Gradle module metadata formatVersion must be the first object member.",
     );
   const component = gradleObject(parsed.component, "component");
   const variantsValue = parsed.variants;
   const knownVersion = format_version === GRADLE_MODULE_METADATA_VERSION;
   if (!knownVersion && component === null && !Array.isArray(variantsValue))
-    throw unsupportedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
+    throw unsupportedMetadata(
       "Unrecognized Gradle module metadata formatVersion without component or variants.",
     );
   const limitations: string[] = [
@@ -566,9 +518,8 @@ const parseGradle = (
     limits.unresolved_records,
   );
   const coordinates = {
-    group_id: component === null ? null : gradleText(component.group),
-    artifact_id: component === null ? null : gradleText(component.module),
-    version: component === null ? null : gradleText(component.version),
+    ...gradleModule(component),
+    version: gradleText(component?.version),
     packaging: null,
   };
   unresolved.coordinates(coordinates, "project", null, false);
@@ -580,21 +531,23 @@ const parseGradle = (
     limits.variants,
     gradleArray(variantsValue, "variants").length,
   );
-  const variants = gradleObjects(variantsValue, "variants");
-  const rowLists = variants.flatMap((variant) => [
-    gradleArray(variant.dependencies, "dependencies"),
-    gradleArray(variant.dependencyConstraints, "dependencyConstraints"),
-  ]);
-  admit(
-    "dependency_rows",
-    limits.dependency_rows,
-    rowLists.reduce((count, rows) => count + rows.length, 0),
-  );
+  let rowCount = 0;
+  const variants = [];
+  for (const variant of gradleObjects(variantsValue, "variants")) {
+    const rows = [
+      gradleArray(variant.dependencies, "dependencies"),
+      gradleArray(variant.dependencyConstraints, "dependencyConstraints"),
+    ] as const;
+    rowCount += rows[0].length + rows[1].length;
+    variants.push({ variant, rows });
+  }
+  admit("dependency_rows", limits.dependency_rows, rowCount);
   let exclusions = 0;
-  for (const rows of rowLists)
-    for (const row of rows)
-      if (isRecord(row))
-        exclusions += gradleArray(row.excludes, "excludes").length;
+  for (const { rows } of variants)
+    for (const collection of rows)
+      for (const row of collection)
+        if (isRecord(row))
+          exclusions += gradleArray(row.excludes, "excludes").length;
   admit("exclusions", limits.exclusions, exclusions);
   const dependencies: MavenGradleDependency<"variant-dependencies">[] = [];
   const dependency_management: MavenGradleDependency<"variant-constraints">[] =
@@ -604,11 +557,10 @@ const parseGradle = (
   let nextIndex = 0;
   const repeatedVariantNames = new Budget(limits.repeated_variant_name_chars);
   const variantNameIndices = new Map<string, number>();
-  for (const [index, variant] of variants.entries()) {
+  for (const [index, { variant, rows }] of variants.entries()) {
     const declaredName = variant.name;
     if (declaredName !== undefined && typeof declaredName !== "string")
-      throw malformedInput(
-        MAVEN_GRADLE_METADATA_FORMAT,
+      throw malformedMetadata(
         `Gradle module metadata variant.name at index ${String(index)} is not a string.`,
       );
     const name =
@@ -616,8 +568,7 @@ const parseGradle = (
     if (name !== null) {
       const previous = variantNameIndices.get(name);
       if (previous !== undefined)
-        throw malformedInput(
-          MAVEN_GRADLE_METADATA_FORMAT,
+        throw malformedMetadata(
           `Gradle module metadata declares a duplicate variant name at indices ${String(previous)} and ${String(index)}.`,
         );
       variantNameIndices.set(name, index);
@@ -628,14 +579,7 @@ const parseGradle = (
     const platform =
       category === "platform" || category === "enforced-platform";
     const available = gradleObject(variant["available-at"], "available-at");
-    const variantDependencies = gradleArray(
-      variant.dependencies,
-      "dependencies",
-    );
-    const constraints = gradleArray(
-      variant.dependencyConstraints,
-      "dependencyConstraints",
-    );
+    const [variantDependencies, constraints] = rows;
     // Every row repeats its variant's name; admit that expansion before
     // building rows, so a long name times many rows cannot outgrow the input.
     const repeated =
@@ -647,28 +591,24 @@ const parseGradle = (
         repeatedVariantNames.used + repeated,
       ),
     );
+    const projectRow = <
+      Origin extends Parameters<typeof parseGradleDependency>[1],
+    >(
+      value: unknown,
+      origin: Origin,
+    ) =>
+      parseGradleDependency(
+        value,
+        origin,
+        name,
+        platform,
+        nextIndex++,
+        unresolved,
+      );
     for (const dependency of variantDependencies)
-      dependencies.push(
-        parseGradleDependency(
-          dependency,
-          "variant-dependencies",
-          name,
-          platform,
-          nextIndex++,
-          unresolved,
-        ),
-      );
+      dependencies.push(projectRow(dependency, "variant-dependencies"));
     for (const constraint of constraints)
-      dependency_management.push(
-        parseGradleDependency(
-          constraint,
-          "variant-constraints",
-          name,
-          platform,
-          nextIndex++,
-          unresolved,
-        ),
-      );
+      dependency_management.push(projectRow(constraint, "variant-constraints"));
     gradleVariants.push({
       name,
       category,
@@ -677,8 +617,7 @@ const parseGradle = (
         available === null
           ? null
           : {
-              group_id: gradleText(available.group),
-              artifact_id: gradleText(available.module),
+              ...gradleModule(available),
               version: gradleText(available.version),
               ...redactRecordedTransportUrl(gradleText(available.url)),
             },
@@ -687,12 +626,7 @@ const parseGradle = (
     });
   }
   return {
-    artifact: {
-      path: artifact.path,
-      sha256: artifact.sha256,
-      bytes: artifact.bytes,
-    },
-    format: "gradle-module",
+    format: "gradle-module" as const,
     coordinates,
     parent: null,
     properties: [],
@@ -705,7 +639,6 @@ const parseGradle = (
       variants: gradleVariants,
     },
     unresolved: unresolved.finish(),
-    coverage: { status: "complete", examined_bytes: artifact.bytes },
     limitations,
   };
 };
@@ -720,12 +653,11 @@ const decodeMetadataText = (bytes: Uint8Array): string => {
   } catch (cause: unknown) {
     if (!(cause instanceof XmlPlistTextDecodeError)) throw cause;
     if (cause.reason === "unsupported-encoding")
-      throw unsupportedInput(MAVEN_GRADLE_METADATA_FORMAT, cause.message, {
+      throw unsupportedMetadata(cause.message, {
         cause,
         undecodedContent: true,
       });
-    throw malformedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
+    throw malformedMetadata(
       cause.reason === "encoding-mismatch"
         ? "Selected file's XML encoding declaration disagrees with its bytes."
         : "Selected file is not valid text in its detected encoding.",
@@ -737,27 +669,31 @@ const decodeMetadataText = (bytes: Uint8Array): string => {
 /** Decode one bounded Maven POM or Gradle module-metadata document without resolution. */
 export const parseMavenGradleMetadata = (
   bytes: Uint8Array,
-  artifact: { path: string; sha256: string; bytes: number },
+  artifact: MavenGradleMetadata["artifact"],
   limits: MavenGradleReportLimits = mavenGradleReportLimits(),
 ): MavenGradleMetadata => {
   if (bytes.length !== artifact.bytes)
-    throw malformedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
+    throw malformedMetadata(
       "Selected artifact length disagrees with the retained bytes.",
     );
-  if (bytes.length === 0)
-    throw malformedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
-      "Selected file is empty.",
-    );
+  if (bytes.length === 0) throw malformedMetadata("Selected file is empty.");
   const source = decodeMetadataText(bytes);
   const trimmed = source.trimStart();
+  let report: ReturnType<typeof parsePom> | ReturnType<typeof parseGradle>;
   if (trimmed.startsWith("{") || trimmed.startsWith("["))
-    return parseGradle(source, artifact, limits);
-  if (opensLikeXml(trimmed) || trimmed.startsWith("<"))
-    return parsePom(source, artifact, limits);
-  throw unsupportedInput(
-    MAVEN_GRADLE_METADATA_FORMAT,
-    "Selected file is not a Maven POM or Gradle module-metadata document.",
-  );
+    report = parseGradle(source, limits);
+  else if (opensLikeXml(trimmed) || trimmed.startsWith("<"))
+    report = parsePom(source, limits);
+  else
+    throw unsupportedMetadata(
+      "Selected file is not a Maven POM or Gradle module-metadata document.",
+    );
+  const { limitations, ...metadata } = report;
+  const { path, sha256, bytes: examined_bytes } = artifact;
+  return {
+    artifact: { path, sha256, bytes: examined_bytes },
+    ...metadata,
+    coverage: { status: "complete", examined_bytes },
+    limitations,
+  };
 };

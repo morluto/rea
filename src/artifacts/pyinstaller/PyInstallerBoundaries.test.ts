@@ -5,6 +5,7 @@ import { getEventListeners, once } from "node:events";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
+import { observeOutcome } from "../../../tests/support/lifecycleHarness.js";
 import { randomBytes } from "node:crypto";
 import { sha256 as hash } from "../../../tests/support/sha256.js";
 import { rename, unlink, writeFile, type FileHandle } from "node:fs/promises";
@@ -682,41 +683,48 @@ it.each([false, true])(
   },
 );
 
-it("preserves BOM characters in length-delimited UTF-8 fields", async () => {
-  const bytes = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    pythonLibrary: "\ufefflibpython.so",
-    members: [
-      {
-        name: "\ufeffasset",
-        typeCode: "x",
-        payload: Buffer.from("data"),
-        compress: false,
-      },
-      storedPyzMember({
-        magic: PYTHON_39_MAGIC,
-        modules: [
-          { name: "\ufeffmodule", typeCode: 0, body: Buffer.from("module") },
-        ],
-      }),
-    ],
-  });
-  await withPyInstallerReader(bytes, async (reader) => {
-    const entries = await members(reader);
-    expect(reader.formatMetadata()).toMatchObject({
-      python_library: "\ufefflibpython.so",
+it.each([
+  ["padded", "\ufefflibpython.so"],
+  ["full", "\ufeff" + "a".repeat(61)],
+  ["empty", undefined],
+] as const)(
+  "preserves BOM characters in UTF-8 names with a %s library field",
+  async (_kind, pythonLibrary) => {
+    const bytes = cArchiveExecutable({
+      layout: "2.1",
+      pythonVersion: 309,
+      ...(pythonLibrary === undefined ? {} : { pythonLibrary }),
+      members: [
+        {
+          name: "\ufeffasset",
+          typeCode: "x",
+          payload: Buffer.from("data"),
+          compress: false,
+        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            { name: "\ufeffmodule", typeCode: 0, body: Buffer.from("module") },
+          ],
+        }),
+      ],
     });
-    expect(entries.map((entry) => entry.path)).toContain("\ufeffasset");
-    expect(
-      entries.find((entry) => entry.path === "\ufeffasset")?.formatMetadata,
-    ).toMatchObject({ source_name: "\ufeffasset" });
-    expect(
-      entries.find((entry) => entry.path === "PYZ.pyz/\ufeffmodule.pyc")
-        ?.formatMetadata,
-    ).toMatchObject({ source_name: "\ufeffmodule" });
-  });
-});
+    await withPyInstallerReader(bytes, async (reader) => {
+      const entries = await members(reader);
+      expect(reader.formatMetadata()).toMatchObject({
+        python_library: pythonLibrary ?? null,
+      });
+      expect(entries.map((entry) => entry.path)).toContain("\ufeffasset");
+      expect(
+        entries.find((entry) => entry.path === "\ufeffasset")?.formatMetadata,
+      ).toMatchObject({ source_name: "\ufeffasset" });
+      expect(
+        entries.find((entry) => entry.path === "PYZ.pyz/\ufeffmodule.pyc")
+          ?.formatMetadata,
+      ).toMatchObject({ source_name: "\ufeffmodule" });
+    });
+  },
+);
 
 it("keeps runtime options as declarations with literal names and distinct source indices", async () => {
   const option = "pyi-runtime-tmpdir /tmp/../chosen";
@@ -933,10 +941,7 @@ for (const cancel of [false, true]) {
             await nativeClose.call(this);
           });
         const output = await reader.open(entry, signal.signal);
-        const reading = buffer(output).then(
-          (value) => ({ ok: true as const, value }),
-          (cause: unknown) => ({ ok: false as const, cause }),
-        );
+        const reading = observeOutcome(buffer(output));
         try {
           await awaitAcknowledgement(
             entered.promise,

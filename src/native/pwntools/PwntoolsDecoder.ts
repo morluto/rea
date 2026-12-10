@@ -1,4 +1,5 @@
 import { finalizedResult, runOwned } from "../../providers/runOwned.js";
+import { toolSetupRemediation } from "../../domain/toolSetupRemediation.js";
 import {
   capturedProviderOutput,
   providerResultDiagnostics,

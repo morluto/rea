@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "../../../tests/support/sha256.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -6,9 +6,6 @@ import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { withRetainedContent } from "./DesktopRetainedContent.js";
-
-const digest = (text: string) =>
-  createHash("sha256").update(text).digest("hex");
 
 describe("RetainedContent", () => {
   it("says whether retained content is too large, missing or altered", async () => {

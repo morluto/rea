@@ -1,11 +1,4 @@
-import {
-  access,
-  mkdir,
-  readdir,
-  readFile,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -32,6 +25,7 @@ import {
   readers,
   retained,
   writeCaptureFolder,
+  exists,
 } from "./desktopCapture.fixture.js";
 
 const SETTINGS = ".config/notes/settings.ini";
@@ -47,12 +41,6 @@ const CONSENT = {
     },
   ],
 };
-
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false,
-  );
 
 /** Export the notes capture, or `recorded` with its extra content, with `options`, into a fresh folder beside a folder for the withheld copies. */
 const exportWithheld = async (

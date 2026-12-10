@@ -65,6 +65,7 @@ const artifactKindSchema = z.enum([
 /** Recognized storage or application formats; unknown bytes remain explicit. */
 export const ARTIFACT_FORMAT_IDS = [
   "dotnet-bundle",
+  "dotnet-assembly",
   "bun-standalone",
   "deno-standalone",
   "dmg",
@@ -72,14 +73,19 @@ export const ARTIFACT_FORMAT_IDS = [
   "pkg",
   "asar",
   "ines",
+  "game-boy-rom",
+  "gba-rom",
   "nds",
+  "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
+  "psx-exe",
   "godot-pck",
   "unityfs",
   "wxapkg",
   "tar",
   "ar",
+  "dotnet-resources",
   "dds",
   "glb",
   "ktx",
@@ -128,8 +134,11 @@ export const ARTIFACT_FORMAT_IDS = [
   "esp-flash-image",
   "fit",
   "swf",
+  "mcuboot",
   "qualcomm-mbn",
   "apple-img4",
+  "mql-program",
+  "esp8266-image",
   "ntfs-mft",
   "systemd-journal",
   "auditd-log",
@@ -138,6 +147,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "baml",
   "devicetree",
   "esp-nvs",
   "deb",
@@ -152,15 +162,20 @@ const artifactFormatSchema = z.enum(ARTIFACT_FORMAT_IDS);
 /** Formats established from bytes or a virtual directory tree, independent of path roles. */
 const artifactContentFormatSchema = artifactFormatSchema.extract([
   "ines",
+  "game-boy-rom",
+  "gba-rom",
   "nds",
+  "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
+  "psx-exe",
   "zip",
   "godot-pck",
   "unityfs",
   "wxapkg",
   "tar",
   "ar",
+  "dotnet-resources",
   "dds",
   "glb",
   "ktx",
@@ -189,8 +204,11 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "bflt",
   "fit",
   "swf",
+  "mcuboot",
   "qualcomm-mbn",
   "apple-img4",
+  "mql-program",
+  "esp8266-image",
   "ntfs-mft",
   "systemd-journal",
   "auditd-log",
@@ -205,6 +223,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "baml",
   "devicetree",
   "esp-nvs",
   "deb",
@@ -422,6 +441,12 @@ export type ArtifactEdge = z.infer<typeof artifactEdgeSchema>;
 
 /** Parsed artifact occurrence. */
 export type ArtifactOccurrence = z.infer<typeof artifactOccurrenceSchema>;
+
+/** Find the root occurrence in the retained order. */
+export const artifactRootOccurrence = (inventory: {
+  readonly occurrences: readonly ArtifactOccurrence[];
+}): ArtifactOccurrence | undefined =>
+  inventory.occurrences.find(({ logical_path }) => logical_path === ".");
 
 /** Read relationship coverage without changing authenticated historical rows. */
 export const artifactOccurrenceRelationshipCoverage = (

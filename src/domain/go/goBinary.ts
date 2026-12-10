@@ -248,18 +248,19 @@ export const goBinarySchema = z
     limitations: z.array(z.string()),
   })
   .superRefine((report, context) => {
+    const reportIssue = (path: (string | number)[], message: string): void => {
+      context.addIssue({ code: "custom", path, message });
+    };
     const info = report.build_info;
     if (
       info?.module.complete === true &&
       (info.module.unparsed_lines.length !== 0 ||
         info.module.unparsed_line_bytes_base64.length !== 0)
     )
-      context.addIssue({
-        code: "custom",
-        path: ["build_info", "module", "complete"],
-        message:
-          "Go module parsing is incomplete when unparsed records remain.",
-      });
+      reportIssue(
+        ["build_info", "module", "complete"],
+        "Go module parsing is incomplete when unparsed records remain.",
+      );
     const slice = report.selected_slice;
     const stringLiterals = report.string_literals;
     const headerBytes = (report.bits / 8) * 2;
@@ -307,104 +308,85 @@ export const goBinarySchema = z
               ),
           )))
     )
-      context.addIssue({
-        code: "custom",
-        path: ["selected_slice"],
-        message:
-          "Selected universal slice must be a FAT slice of the artifact whose CPU matches the report's Mach-O architecture and that contains the reported source ranges.",
-      });
+      reportIssue(
+        ["selected_slice"],
+        "Selected universal slice must be a FAT slice of the artifact whose CPU matches the report's Mach-O architecture and that contains the reported source ranges.",
+      );
     if (stringLiterals !== undefined) {
       if (stringLiterals.items.length > stringLiterals.max_items)
-        context.addIssue({
-          code: "custom",
-          path: ["string_literals", "items"],
-          message: "Recovered Go string literals exceed max_items.",
-        });
+        reportIssue(
+          ["string_literals", "items"],
+          "Recovered Go string literals exceed max_items.",
+        );
       if (stringLiterals.discovered_count < stringLiterals.items.length)
-        context.addIssue({
-          code: "custom",
-          path: ["string_literals", "discovered_count"],
-          message:
-            "discovered_count must be at least the number of retained string_literals items.",
-        });
+        reportIssue(
+          ["string_literals", "discovered_count"],
+          "discovered_count must be at least the number of retained string_literals items.",
+        );
       if (
         stringLiterals.discovered_count > stringLiterals.items.length &&
         !stringLiterals.truncated
       )
-        context.addIssue({
-          code: "custom",
-          path: ["string_literals", "truncated"],
-          message:
-            "truncated must be true when discovered_count exceeds retained items.",
-        });
+        reportIssue(
+          ["string_literals", "truncated"],
+          "truncated must be true when discovered_count exceeds retained items.",
+        );
       let sumBytes = 0;
       let previous: GoStringLiteral | undefined;
       for (const [index, item] of stringLiterals.items.entries()) {
         sumBytes += item.location.bytes;
         if (Buffer.byteLength(item.value, "utf8") !== item.location.bytes)
-          context.addIssue({
-            code: "custom",
-            path: ["string_literals", "items", index, "value"],
-            message:
-              "Decoded Go string literal UTF-8 length does not match its source byte length.",
-          });
+          reportIssue(
+            ["string_literals", "items", index, "value"],
+            "Decoded Go string literal UTF-8 length does not match its source byte length.",
+          );
         if (
           item.location.offset > report.artifact.bytes ||
           item.location.bytes > report.artifact.bytes - item.location.offset
         )
-          context.addIssue({
-            code: "custom",
-            path: ["string_literals", "items", index, "location"],
-            message:
-              "Go string literal source range is outside the selected artifact.",
-          });
+          reportIssue(
+            ["string_literals", "items", index, "location"],
+            "Go string literal source range is outside the selected artifact.",
+          );
         if (item.first_header_offset > report.artifact.bytes - headerBytes)
-          context.addIssue({
-            code: "custom",
-            path: ["string_literals", "items", index, "first_header_offset"],
-            message:
-              "Go string literal header offset is outside the selected artifact.",
-          });
+          reportIssue(
+            ["string_literals", "items", index, "first_header_offset"],
+            "Go string literal header offset is outside the selected artifact.",
+          );
         if (
           previous !== undefined &&
           (item.location.offset < previous.location.offset ||
             (item.location.offset === previous.location.offset &&
               item.location.bytes <= previous.location.bytes))
         )
-          context.addIssue({
-            code: "custom",
-            path: ["string_literals", "items", index, "location"],
-            message:
-              "Go string literals must be strictly ordered by (location.offset, location.bytes).",
-          });
+          reportIssue(
+            ["string_literals", "items", index, "location"],
+            "Go string literals must be strictly ordered by (location.offset, location.bytes).",
+          );
         previous = item;
       }
       if (sumBytes !== stringLiterals.aggregate_bytes)
-        context.addIssue({
-          code: "custom",
-          path: ["string_literals", "aggregate_bytes"],
-          message:
-            "aggregate_bytes does not match the sum of retained Go string literal byte lengths.",
-        });
+        reportIssue(
+          ["string_literals", "aggregate_bytes"],
+          "aggregate_bytes does not match the sum of retained Go string literal byte lengths.",
+        );
     }
     if (info === null) return;
     if (info.header_offset > report.artifact.bytes - 32)
-      context.addIssue({
-        code: "custom",
-        path: ["build_info", "header_offset"],
-        message: "Build-info header is outside the selected artifact.",
-      });
+      reportIssue(
+        ["build_info", "header_offset"],
+        "Build-info header is outside the selected artifact.",
+      );
     for (const field of ["version_location", "module_location"] as const) {
       const range = info[field];
       if (
         range.offset > report.artifact.bytes ||
         range.bytes > report.artifact.bytes - range.offset
       )
-        context.addIssue({
-          code: "custom",
-          path: ["build_info", field],
-          message: "Build-info source range is outside the selected artifact.",
-        });
+        reportIssue(
+          ["build_info", field],
+          "Build-info source range is outside the selected artifact.",
+        );
     }
     for (const [field, range, description] of [
       ["go_version_bytes_base64", info.version_location, "compiler"],
@@ -412,11 +394,10 @@ export const goBinarySchema = z
     ] as const) {
       const encoded = info[field];
       if (Buffer.byteLength(encoded, "base64") !== range.bytes)
-        context.addIssue({
-          code: "custom",
-          path: ["build_info", field],
-          message: `Encoded ${description} bytes do not match their reported source length.`,
-        });
+        reportIssue(
+          ["build_info", field],
+          `Encoded ${description} bytes do not match their reported source length.`,
+        );
     }
   });
 

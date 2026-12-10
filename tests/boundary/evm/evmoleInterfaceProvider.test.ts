@@ -1,4 +1,5 @@
 import { EVMOLE_VERSION } from "../../../src/evm/EvmoleProviderIdentity.js";
+import { emptyEvmoleReplyJson } from "../../fixtures/evm/interface.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { createHash } from "node:crypto";
 import { access, readFile, symlink, writeFile } from "node:fs/promises";
@@ -234,20 +235,7 @@ it.runIf(!unsupportedHost).each(["completed", "malformed-reply"] as const)(
         if (scenario === "malformed-reply")
           await writeFile(request.reply_path, "malformed worker reply");
         else {
-          const bytes = Buffer.from("60006000f3", "hex");
-          await writeFile(
-            request.reply_path,
-            JSON.stringify({
-              ok: true,
-              version: EVMOLE_VERSION,
-              bytecode: {
-                sha256: createHash("sha256").update(bytes).digest("hex"),
-                bytes: bytes.length,
-                hex: bytes.toString("hex"),
-              },
-              raw: { functions: [] },
-            }),
-          );
+          await writeFile(request.reply_path, emptyEvmoleReplyJson());
         }
         const launched = await spawnOwnedProviderProcess({
           ...spawn,
@@ -345,20 +333,7 @@ it.runIf(!unsupportedHost).each([1048576, 1048577])(
       const request = requestSchema.parse(
         JSON.parse(await readFile(requestPath, "utf8")),
       );
-      const bytes = Buffer.from("60006000f3", "hex");
-      await writeFile(
-        request.reply_path,
-        JSON.stringify({
-          ok: true,
-          version: EVMOLE_VERSION,
-          bytecode: {
-            sha256: createHash("sha256").update(bytes).digest("hex"),
-            bytes: bytes.length,
-            hex: bytes.toString("hex"),
-          },
-          raw: { functions: [] },
-        }),
-      );
+      await writeFile(request.reply_path, emptyEvmoleReplyJson());
       return spawnOwnedProviderProcess({
         ...spawn,
         command: process.execPath,
@@ -858,20 +833,7 @@ it
         const request = requestSchema.parse(
           JSON.parse(await readFile(requestPath, "utf8")),
         );
-        const bytes = Buffer.from("60006000f3", "hex");
-        await writeFile(
-          request.reply_path,
-          JSON.stringify({
-            ok: true,
-            version: EVMOLE_VERSION,
-            bytecode: {
-              sha256: createHash("sha256").update(bytes).digest("hex"),
-              bytes: bytes.length,
-              hex: bytes.toString("hex"),
-            },
-            raw: { functions: [] },
-          }),
-        );
+        await writeFile(request.reply_path, emptyEvmoleReplyJson());
         return spawnOwnedProviderProcess({
           ...spawn,
           command: process.execPath,

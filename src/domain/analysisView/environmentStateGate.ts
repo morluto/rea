@@ -116,11 +116,7 @@ class FieldUnion {
   #required: Set<string> | undefined;
 
   add(object: JsonObject): void {
-    for (const key of Object.keys(object))
-      if (!this.#seen.has(key)) {
-        this.#seen.add(key);
-        this.fields.push(key);
-      }
+    for (const key of Object.keys(object)) this.note(key);
     const keys = new Set(Object.keys(object));
     this.#required =
       this.#required === undefined

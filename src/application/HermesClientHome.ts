@@ -60,6 +60,7 @@ const expandedDirectory = (
   )
     return absoluteCallerPath(
       appendCallerPath(home, expanded.slice(2), platform),
+      { platform },
     );
   if (expanded.startsWith("~")) {
     // Named POSIX homes come from the account database, not HOME/USERPROFILE.

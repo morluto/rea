@@ -1,8 +1,6 @@
+import { firmwareSvdXmlInputError } from "../firmwareSvdXmlInputError.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
-import {
-  decodeLimit,
-  type ParseFailureError,
-} from "../../domain/parseFailure.js";
+import { decodeLimit } from "../../domain/parseFailure.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -24,6 +22,7 @@ import {
   type FirmwareVectorTable,
   type InspectFirmwareVectorTableInput,
 } from "../../domain/firmware/firmwareVectorTable.js";
+import { ARM_AR_MAX_SLICE_BYTES } from "../../domain/firmware/firmwareArmArVector.js";
 import { parseSvdInterruptMap } from "../../domain/firmware/firmwareSvdInterrupts.js";
 import { xmlElementDepthConstraint } from "../../domain/xmlDocument.js";
 import {
@@ -38,33 +37,13 @@ import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFa
 const OPERATION = "inspect_firmware_vector_table";
 const FORMAT = "firmware-vector-table";
 
-const svdXmlInputError = (
-  cause: ParseFailureError<"malformed"> | ParseFailureError<"unsupported">,
-): AnalysisInputError =>
-  new AnalysisInputError(
-    OPERATION,
-    {
-      cause,
-      conformsToInputContract: true,
-      userMessage: `Invalid svd_xml for ${OPERATION}: ${cause.failure.detail}`,
-      remediationAction:
-        "Pass well-formed CMSIS-SVD XML whose root element is <device> without DOCTYPE declarations in svd_xml, or omit svd_xml to decode vector slots without profile names, then retry.",
-      related: { parameters: ["svd_xml"] },
-    },
-    [
-      {
-        path: ["svd_xml"],
-        reason: "invalid_format",
-        message: cause.failure.detail,
-      },
-    ],
-  );
-
 const addressOverflowInputError = (
   input: InspectFirmwareVectorTableInput,
   baseAddress: number,
 ): AnalysisInputError => {
-  const maxOffset = Math.floor((0xffff_ffff - baseAddress) / 4) * 4;
+  const offsetAlignment = input.architecture === "avr" ? 2 : 4;
+  const maxOffset =
+    Math.floor((0xffff_ffff - baseAddress) / offsetAlignment) * offsetAlignment;
   const message = `base_address (${input.base_address}) + vector_table_offset (${String(input.vector_table_offset)}) overflows the 32-bit address space.`;
   return new AnalysisInputError(
     OPERATION,
@@ -95,9 +74,11 @@ const vectorOffsetRangeError = (
   fileBytes: number,
   minimumBytes: number,
 ): AnalysisInputError => {
+  const offsetAlignment = input.architecture === "avr" ? 2 : 4;
   const maxOffset =
     fileBytes >= minimumBytes
-      ? Math.floor((fileBytes - minimumBytes) / 4) * 4
+      ? Math.floor((fileBytes - minimumBytes) / offsetAlignment) *
+        offsetAlignment
       : null;
   const message =
     input.vector_table_offset >= fileBytes
@@ -110,7 +91,7 @@ const vectorOffsetRangeError = (
       userMessage: `Invalid vector_table_offset for ${OPERATION}: ${message}`,
       remediationAction:
         maxOffset !== null
-          ? `Pass a 4-byte aligned vector_table_offset between 0 and ${String(maxOffset)} for this ${String(fileBytes)}-byte file, then retry.`
+          ? `Pass a ${String(offsetAlignment)}-byte aligned vector_table_offset between 0 and ${String(maxOffset)} for this ${String(fileBytes)}-byte file, then retry.`
           : `The ${String(fileBytes)}-byte file at ${input.path} is smaller than the ${String(minimumBytes)}-byte minimum ${input.architecture} vector table; select the complete firmware image or verify architecture.`,
       related: { parameters: ["vector_table_offset"] },
     },
@@ -156,12 +137,68 @@ export class FirmwareVectorTableProvider implements FirmwareVectorTablePort {
     let observed:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
-    const maxSliceBytes = input.max_entries * 4 + 4;
+    const maxSliceBytes =
+      input.architecture === "arm-a-r"
+        ? ARM_AR_MAX_SLICE_BYTES
+        : input.max_entries * 4 + 4;
     const minimumBytes = minimumVectorTableBytes(input.architecture);
     const baseAddress = Number.parseInt(input.base_address.slice(2), 16) >>> 0;
     try {
       return await this.#resources.run(async () => {
         assertArtifactReadActive(options?.signal);
+        if (
+          input.architecture !== "avr" &&
+          input.avr_slot_bytes !== undefined
+        ) {
+          throw new AnalysisInputError(
+            OPERATION,
+            {
+              conformsToInputContract: true,
+              userMessage: `Invalid avr_slot_bytes for ${OPERATION}: avr_slot_bytes applies only when architecture is avr (received architecture ${input.architecture}).`,
+              remediationAction:
+                "Omit avr_slot_bytes for non-AVR architectures, or set architecture to avr.",
+              related: { parameters: ["avr_slot_bytes", "architecture"] },
+            },
+            [
+              {
+                path: ["avr_slot_bytes"],
+                reason: "invalid_format",
+                message:
+                  "avr_slot_bytes applies only when architecture is avr.",
+                observed: {
+                  architecture: input.architecture,
+                  avr_slot_bytes: input.avr_slot_bytes,
+                },
+              },
+            ],
+          );
+        }
+        if (
+          input.architecture !== "avr" &&
+          input.vector_table_offset % 4 !== 0
+        ) {
+          throw new AnalysisInputError(
+            OPERATION,
+            {
+              conformsToInputContract: true,
+              userMessage: `Invalid vector_table_offset for ${OPERATION}: ${input.architecture} vector slots are 32-bit words and require a 4-byte aligned vector_table_offset (received ${String(input.vector_table_offset)}).`,
+              remediationAction:
+                "Pass a 4-byte aligned vector_table_offset for 32-bit vector tables, or select architecture avr for 2-byte aligned AVR vector tables.",
+              related: { parameters: ["vector_table_offset", "architecture"] },
+            },
+            [
+              {
+                path: ["vector_table_offset"],
+                reason: "invalid_format",
+                message: `${input.architecture} requires a 4-byte aligned vector_table_offset.`,
+                observed: {
+                  architecture: input.architecture,
+                  vector_table_offset: input.vector_table_offset,
+                },
+              },
+            ],
+          );
+        }
         const svdResult =
           input.svd_xml === undefined
             ? ok({ byIrq: new Map(), skipped: [] })
@@ -171,7 +208,11 @@ export class FirmwareVectorTableProvider implements FirmwareVectorTablePort {
               });
         if (!svdResult.ok) {
           if (svdResult.error.kind === "limit") throw svdResult.error;
-          throw svdXmlInputError(svdResult.error);
+          throw firmwareSvdXmlInputError(
+            OPERATION,
+            svdResult.error,
+            "decode vector slots",
+          );
         }
         if (baseAddress + input.vector_table_offset > 0xffff_ffff) {
           throw addressOverflowInputError(input, baseAddress);
@@ -230,6 +271,9 @@ export class FirmwareVectorTableProvider implements FirmwareVectorTablePort {
               architecture: input.architecture,
               baseAddressHex: input.base_address,
               vectorTableOffset: input.vector_table_offset,
+              ...(input.avr_slot_bytes === 2 || input.avr_slot_bytes === 4
+                ? { avrSlotBytes: input.avr_slot_bytes }
+                : {}),
               maxEntries: input.max_entries,
               tableBytes: tableSlice,
               svdSupplied: input.svd_xml !== undefined,

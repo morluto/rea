@@ -23,7 +23,6 @@ import {
   compareWebScreenshotEvidence,
   discoverWebMcpTools,
 } from "../application/BrowserObservationService.js";
-import { CdpBrowserProvider } from "../browser/CdpBrowserProvider.js";
 import { BROWSER_TOOL_CONTRACTS } from "../contracts/browserToolContracts.js";
 import {
   isScenarioCaptureDocument,
@@ -157,10 +156,7 @@ const compareCaptures = async (
 ): Promise<unknown> => {
   if (parsed === undefined)
     throw new Error(`${operation} admits its decoded captures`);
-  const result = await compareParsedWebCaptureEvidence(
-    new CdpBrowserProvider(),
-    parsed,
-  );
+  const result = await compareParsedWebCaptureEvidence(parsed);
   return result.ok ? result.value : browserCliError(result.error);
 };
 
@@ -181,6 +177,7 @@ const registerScreenshotDiff = (cli: CliInstance, logger: Logger): void => {
       jsonInputs: {
         before: "beforeJson must be inline JSON or a JSON file path",
         after: "afterJson must be inline JSON or a JSON file path",
+        regions: "regions must be an inline JSON array or a JSON file path",
       },
       fields: {
         before: {
@@ -194,15 +191,20 @@ const registerScreenshotDiff = (cli: CliInstance, logger: Logger): void => {
         channel_threshold: {
           description: "Per-channel difference threshold for changed pixels",
         },
+        max_region_pixel_visits: {
+          description:
+            "Maximum additional pixel visits across selected regions",
+        },
+        regions: {
+          description:
+            "Rectangles in PNG pixels as a JSON array or JSON file path",
+        },
       },
     },
     async (_input, context) => {
       const admitted = admittedContractInput(context);
       if (!admitted.ok) return browserCliError(admitted.error);
-      const result = await compareWebScreenshotEvidence(
-        new CdpBrowserProvider(),
-        admitted.value,
-      );
+      const result = await compareWebScreenshotEvidence(admitted.value);
       return result.ok ? result.value : browserCliError(result.error);
     },
   );

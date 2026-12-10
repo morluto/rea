@@ -1,4 +1,5 @@
 import { projectArtifactIntegrityDetails } from "./artifactIntegrity.js";
+import type { AnalysisErrorProjectionTags } from "./analysisErrorProjectionSchema.js";
 import {
   cleanupRetryRecovery,
   cleanupRetryRemediation,
@@ -910,22 +911,13 @@ const lifecycleErrorDetails = (
             resources: [...error.cleanup.resources],
           }),
     };
-  if (error._tag === "ProcessCaptureError" && error.cleanupIncomplete)
-    return {
-      cleanup: "incomplete",
-      resources: [...error.cleanupResources],
-      ...(error.cleanupReport === undefined
-        ? {}
-        : { cleanup_report: jsonValueSchema.parse(error.cleanupReport) }),
-      ...(error.executionFailure === undefined
-        ? {}
-        : { execution_failure: error.executionFailure }),
-    };
   if (error._tag === "ProcessCaptureError") {
     const details = {
-      ...(error.userCategory === "cancelled"
-        ? { operation: "process_capture", cleanup: "complete" }
-        : {}),
+      ...(error.cleanupIncomplete
+        ? { cleanup: "incomplete", resources: [...error.cleanupResources] }
+        : error.userCategory === "cancelled"
+          ? { operation: "process_capture", cleanup: "complete" }
+          : {}),
       ...(error.cleanupReport === undefined
         ? {}
         : { cleanup_report: jsonValueSchema.parse(error.cleanupReport) }),
@@ -960,6 +952,14 @@ const lifecycleErrorDetails = (
       ...(error.probedPaths === undefined
         ? {}
         : { probed_paths: [...error.probedPaths] }),
+      ...(error.observedContent === undefined
+        ? {}
+        : {
+            file_bytes: error.observedContent.fileBytes,
+            leading_bytes: Buffer.from(
+              error.observedContent.leadingBytes,
+            ).toString("hex"),
+          }),
       ...(error.systemCode === undefined
         ? {}
         : { system_code: error.systemCode, boundary: "filesystem-read" }),
@@ -970,41 +970,8 @@ const lifecycleErrorDetails = (
 export interface AnalysisErrorProjection extends Readonly<
   Record<string, JsonValue>
 > {
-  readonly code:
-    | "invalid_request"
-    | "access_denied"
-    | "artifact_changed"
-    | "unreadable_output"
-    | "capability_unavailable"
-    | "unsupported_target"
-    | "provider_unavailable"
-    | "provider_timeout"
-    | "resource_constraint"
-    | "cancelled"
-    | "artifact_integrity_mismatch"
-    | "artifact_operation_failed"
-    | "evidence_integrity_mismatch"
-    | "partial"
-    | "target_integrity_mismatch"
-    | "input_conflict"
-    | "host_io_failed"
-    | "process_capture_failed"
-    | "cleanup_incomplete"
-    | "revision_conflict"
-    | "configuration_invalid"
-    | "target_unavailable"
-    | "execution_failure";
-  readonly category:
-    | "invalid_input"
-    | "unsupported_provider"
-    | "unsupported_target"
-    | "integrity_mismatch"
-    | "partial"
-    | "cancelled"
-    | "timeout"
-    | "resource_constraint"
-    | "unavailable"
-    | "execution_failure";
+  readonly code: AnalysisErrorProjectionTags["code"];
+  readonly category: AnalysisErrorProjectionTags["category"];
   readonly message: string;
   /** True exactly when `retry_class` is `same_call`. */
   readonly retryable: boolean;

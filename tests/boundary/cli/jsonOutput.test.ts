@@ -1,4 +1,8 @@
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import {
+  captureOutput,
+  captureResultOutput,
+  failingDestination,
+} from "../../support/cli/capturedOutput.js";
 import {
   cliCommandForOperation,
   cliCommands,
@@ -7,7 +11,7 @@ import {
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { constants } from "node:buffer";
 import { createHash } from "node:crypto";
-import { Writable } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 
 import { estimateTokenCount } from "tokenx";
 import { parse as parseYaml } from "yaml";
@@ -27,11 +31,7 @@ const unusedManagedEvidence = (): never => {
 };
 
 const capturedResultOutput = (argv: readonly string[], missing: string) => {
-  const { destination, text: readText } = captureOutput();
-  const output = createCliResultOutput(
-    parseCliOutputArguments(argv),
-    destination,
-  );
+  const { output, text: readText } = captureResultOutput(argv);
   if (output === undefined) throw new Error(missing);
   return { output, readText };
 };
@@ -87,6 +87,57 @@ it("waits for pending raw output before exit", async () => {
   expect(complete).toBe(true);
   expect(destination.writableEnded).toBe(false);
 });
+
+it("waits for a formatted write even when the host has finished its raw output", async () => {
+  const destination = new PassThrough();
+  destination.cork();
+  const output = createCliResultOutput(
+    parseCliOutputArguments(["--format", "json"]),
+    destination,
+    () => Promise.resolve(),
+  );
+  if (output === undefined) throw new Error("Expected valid output controls");
+  const write = output.write(
+    { result: "value" },
+    { command: "fixture", duration: "0ms" },
+  );
+  await new Promise<void>((done) => setImmediate(done));
+  expect(destination.writableLength).toBeGreaterThan(0);
+  let finished = false;
+  const finish = output.finish().then(() => {
+    finished = true;
+  });
+  await new Promise<void>((done) => setImmediate(done));
+  const finishedBeforeRelease = finished;
+  destination.uncork();
+  await Promise.all([write, finish]);
+  expect(finishedBeforeRelease).toBe(false);
+});
+
+const serveLoggedFixture = async <Value>(
+  argv: string[],
+  value: Value,
+  expectedExitCode?: number,
+  isFailure?: (value: Value) => boolean,
+) => {
+  const { output, readText } = capturedResultOutput(
+    argv,
+    "Missing JSON output surface",
+  );
+  const cli = createCommandCli(output);
+  registerCliCommand(cli, "fixture", {
+    run: () =>
+      logCliCommand(silentLogger, "fixture", async () => value, isFailure),
+  });
+  const previousExitCode = process.exitCode;
+  try {
+    await cli.serve(argv, { stdout: () => undefined });
+    expect(process.exitCode).toBe(expectedExitCode ?? previousExitCode);
+  } finally {
+    process.exitCode = previousExitCode;
+  }
+  return readText();
+};
 
 describe("incremental CLI JSON", () => {
   it.each([
@@ -333,29 +384,13 @@ describe("CLI result output surface", () => {
       isFailure: undefined,
     },
   ])("preserves $name as a full-output error payload", async (scenario) => {
-    const argv = ["fixture", "--json", "--full-output"];
-    const { output, readText } = capturedResultOutput(
-      argv,
-      "Missing JSON output surface",
+    const text = await serveLoggedFixture(
+      ["fixture", "--json", "--full-output"],
+      scenario.value,
+      1,
+      scenario.isFailure,
     );
-    const cli = createCommandCli(output);
-    registerCliCommand(cli, "fixture", {
-      run: () =>
-        logCliCommand(
-          silentLogger,
-          "fixture",
-          async () => scenario.value,
-          scenario.isFailure,
-        ),
-    });
-    const previousExitCode = process.exitCode;
-    try {
-      await cli.serve(argv, { stdout: () => undefined });
-      expect(process.exitCode).toBe(1);
-    } finally {
-      process.exitCode = previousExitCode;
-    }
-    expect(JSON.parse(readText())).toMatchObject({
+    expect(JSON.parse(text)).toMatchObject({
       ok: false,
       error: scenario.value,
     });
@@ -402,27 +437,16 @@ it.each([
 ])(
   "applies $flags to an unhealthy doctor report and keeps exit 1",
   async ({ flags, expected, selectsDetail }) => {
-    const argv = ["fixture", ...flags];
-    const { output, readText } = capturedResultOutput(
-      argv,
-      "Missing JSON output surface",
-    );
-    const cli = createCommandCli(output);
-    registerCliCommand(cli, "fixture", {
-      run: () =>
-        logCliCommand(silentLogger, "fixture", async () => ({
+    const text = (
+      await serveLoggedFixture(
+        ["fixture", ...flags],
+        {
           healthy: false,
           checks: [{ name: "provider", ok: false, detail: "x".repeat(400) }],
-        })),
-    });
-    const previousExitCode = process.exitCode;
-    try {
-      await cli.serve(argv, { stdout: () => undefined });
-      expect(process.exitCode).toBe(1);
-    } finally {
-      process.exitCode = previousExitCode;
-    }
-    const text = readText().trim();
+        },
+        1,
+      )
+    ).trim();
     // The selection replaces the report; its detail reaches output only when
     // the selection includes it.
     if (selectsDetail !== true) expect(text).not.toContain("x".repeat(400));
@@ -489,29 +513,13 @@ describe("logger classification handoff", () => {
       },
       source: "captured-metadata",
     };
-    const argv = ["fixture", "--json", "--full-output"];
-    const { output, readText } = capturedResultOutput(
-      argv,
-      "Missing JSON output surface",
+    const text = await serveLoggedFixture(
+      ["fixture", "--json", "--full-output"],
+      result,
+      undefined,
+      () => false,
     );
-    const cli = createCommandCli(output);
-    registerCliCommand(cli, "fixture", {
-      run: () =>
-        logCliCommand(
-          silentLogger,
-          "fixture",
-          async () => result,
-          () => false,
-        ),
-    });
-    const previousExitCode = process.exitCode;
-    try {
-      await cli.serve(argv, { stdout: () => undefined });
-      expect(process.exitCode).toBe(previousExitCode);
-    } finally {
-      process.exitCode = previousExitCode;
-    }
-    expect(JSON.parse(readText())).toMatchObject({
+    expect(JSON.parse(text)).toMatchObject({
       ok: true,
       data: result,
     });
@@ -628,11 +636,7 @@ describe("full-output token counts", () => {
 describe("CLI result output surface", () => {
   it("keeps ownership after a failed write so no second document is emitted", async () => {
     const cause = new Error("Fixture destination failed");
-    const destination = new Writable({
-      write(_chunk, _encoding, callback) {
-        callback(cause);
-      },
-    });
+    const destination = failingDestination(cause);
     const output = createCliResultOutput(
       parseCliOutputArguments(["--json"]),
       destination,
@@ -711,19 +715,9 @@ describe("CLI result output surface", () => {
     expect(bytes).toBe(expectedCharacters);
     expect(actual.digest("hex")).toBe(expected.digest("hex"));
 
-    const chunks: Buffer[] = [];
     const tokenArgv = [...argv, "--token-count", "--full-output"];
-    const tokenOutput = createCliResultOutput(
-      parseCliOutputArguments(tokenArgv),
-      new Writable({
-        write(chunk: Buffer, _encoding, callback) {
-          chunks.push(chunk);
-          callback();
-        },
-      }),
-    );
-    if (tokenOutput === undefined)
-      throw new Error("Missing token-count output surface");
+    const { output: tokenOutput, readText: readTokenText } =
+      capturedResultOutput(tokenArgv, "Missing token-count output surface");
     const tokenCli = createCommandCli(tokenOutput);
     registerManagedCommands(tokenCli, silentLogger, {
       runProviderAnalysis: async () => ({ ok: false, error: value }),
@@ -739,7 +733,7 @@ describe("CLI result output surface", () => {
     });
     expect(exitCode).toBe(1);
     expect(fallbackBytes).toBe(0);
-    const report = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const report = JSON.parse(readTokenText());
     expect(report).toMatchObject({
       ok: false,
       error: {

@@ -2,7 +2,7 @@ import { coverageStatusSchema } from "../coverage.js";
 import { z } from "zod";
 import { bundleResourceBoundResultSchema } from "./bundleResourceRoot.js";
 
-import { jsonObjectSchema, jsonValueSchema } from "../jsonValue.js";
+import { jsonObjectSchema } from "../jsonValue.js";
 import { AnalysisOutputError } from "../analysisErrorCore.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import {
@@ -147,9 +147,7 @@ type AssetRenditionMatch = z.infer<
 /** Parse assetutil JSON records without discarding format-specific metadata. */
 export const parseAppleAssetCatalogRecords = (
   value: unknown,
-): readonly Readonly<
-  Record<string, ReturnType<typeof jsonValueSchema.parse>>
->[] => {
+): readonly Readonly<z.output<typeof jsonObjectSchema>>[] => {
   if (!Array.isArray(value))
     throw new AnalysisOutputError(
       "inspect_asset_catalog",
@@ -167,6 +165,9 @@ export const parseAppleAssetCatalogRecords = (
   });
 };
 
+const readRenditionName = (metadata: Readonly<Record<string, unknown>>) =>
+  typeof metadata.RenditionName === "string" ? metadata.RenditionName : null;
+
 /** Project catalog records and apply stable global pagination. */
 export const projectAppleAssetCatalogPage = (input: {
   readonly inventoryCoverage?: ArtifactInventoryCoverage;
@@ -177,9 +178,7 @@ export const projectAppleAssetCatalogPage = (input: {
   readonly catalogs: readonly {
     readonly path: string;
     readonly sha256: string;
-    readonly records: readonly Readonly<
-      Record<string, ReturnType<typeof jsonValueSchema.parse>>
-    >[];
+    readonly records: ReturnType<typeof parseAppleAssetCatalogRecords>;
   }[];
   readonly offset: number;
   readonly limit: number;
@@ -206,10 +205,7 @@ export const projectAppleAssetCatalogPage = (input: {
       const metadata = catalog.records[index]!;
       const assetName =
         typeof metadata.Name === "string" ? metadata.Name : null;
-      const renditionName =
-        typeof metadata.RenditionName === "string"
-          ? metadata.RenditionName
-          : null;
+      const renditionName = readRenditionName(metadata);
       records.push({
         catalog_path: catalog.path,
         catalog_sha256: catalog.sha256,
@@ -233,10 +229,7 @@ export const projectAppleAssetCatalogPage = (input: {
         catalog_path: catalog.path,
         catalog_sha256: catalog.sha256,
         record_index: index,
-        rendition_name:
-          typeof metadata.RenditionName === "string"
-            ? metadata.RenditionName
-            : null,
+        rendition_name: readRenditionName(metadata),
       });
     }
   }

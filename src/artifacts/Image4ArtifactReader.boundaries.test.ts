@@ -1,3 +1,4 @@
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { expect, it } from "vitest";
 
 import {
@@ -15,10 +16,6 @@ import {
   property,
   sequence,
 } from "../domain/apple/image4.fixture.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../resources/index.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
 
@@ -26,13 +23,8 @@ const read = async (bytes: Buffer) => {
   const reader = new Image4ArtifactReader(
     await createTestTempFile("rea-img4-boundary-", "image.img4", bytes),
   );
-  const coverage: ArtifactReaderTraversal[] = [];
-  const entries: ArtifactEntry[] = [];
   try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      entries.push(entry);
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
     return {
       entries,
       coverage: coverage[0],

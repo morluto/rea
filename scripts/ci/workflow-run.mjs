@@ -1,3 +1,8 @@
+export const isGitHubId = (value) =>
+  (typeof value === "string" || typeof value === "number") &&
+  /^[1-9]\d*$/.test(String(value)) &&
+  Number.isSafeInteger(Number(value));
+
 /** Keep the API path as evidence and parse its optional ref at the boundary. */
 export function normalizeWorkflowRun(value) {
   if (typeof value !== "object" || value === null || Array.isArray(value))

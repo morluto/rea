@@ -1,3 +1,4 @@
+import { admittedTarget } from "../../../fixtures/binaryTargetAdmission.js";
 import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -5,7 +6,6 @@ import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
-import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import {
   CPU,
   machoImage,
@@ -153,8 +153,7 @@ const target = async (path: string): Promise<BinaryTarget> => {
     '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Main</string></dict></plist>',
   );
   await writeFile(join(path, "Main"), machoImage({ cpu: CPU.arm64 }));
-  const parsed = await parseBinaryTarget(path);
-  if (!parsed.ok) throw parsed.error;
-  expect(parsed.value.bundleInfoPlist).toBe(join(path, "Info.plist"));
-  return parsed.value;
+  const admitted = await admittedTarget(path);
+  expect(admitted.bundleInfoPlist).toBe(join(path, "Info.plist"));
+  return admitted;
 };

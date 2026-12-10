@@ -2,6 +2,7 @@ import { getManyValues, isMany, none, type Many } from "stream-chain/defs.js";
 import { jsonParser, type Token } from "stream-json/core/parser.js";
 import { MAX_KUBERNETES_AUDIT_LINE_BYTES } from "../artifactReaderLimits.js";
 import { isHostLimitFailure } from "../parseFailure.js";
+import { detachText } from "../../kernel/detachText.js";
 
 /**
  * Containers kept for the summary are at most three deep (the record, `user`,
@@ -37,7 +38,7 @@ const LIST_TEXT_BUDGET = 128 * 1024;
 
 type StringList = {
   readonly kind: "strings";
-  readonly target: "sourceIPs" | "groups";
+  readonly key: "list:sourceIPs" | "list:groups";
   readonly values: string[];
   bytes: number;
   invalid: boolean;
@@ -65,9 +66,6 @@ export type KubernetesAuditLineParse =
     }
   | { readonly kind: "syntax" }
   | { readonly kind: "nesting" };
-
-const detachedText = (value: string): string =>
-  Buffer.from(value, "utf16le").toString("utf16le");
 
 export const isTokenizerDepth = (cause: unknown): boolean =>
   cause instanceof Error &&
@@ -125,14 +123,27 @@ export const parseKubernetesAuditLine = (
   ]);
   const budgetOmitted = (): boolean =>
     [...budgetOmittedFields].some((key) => REQUEST_OMISSION_KEYS.has(key));
-  const fieldKey = (): string | undefined => {
-    const frame = top();
-    if (frame?.kind === "strings")
-      return frame.target === "sourceIPs" ? "list:sourceIPs" : "list:groups";
+  const listKeyOf = (
+    frame: Frame | undefined,
+  ): StringList["key"] | undefined => {
     if (frame?.kind === "root" && pendingKey === "sourceIPs")
       return "list:sourceIPs";
-    if (frame?.kind === "root") return `root:${pendingKey}`;
     if (frame?.kind === "user" && pendingKey === "groups") return "list:groups";
+    return undefined;
+  };
+  const setList = (key: StringList["key"], list: string[] | null): void => {
+    if (key === "list:sourceIPs") value.sourceIPs = list;
+    else {
+      sawUser = true;
+      user.groups = list;
+    }
+  };
+  const fieldKey = (): string | undefined => {
+    const frame = top();
+    if (frame?.kind === "strings") return frame.key;
+    const listKey = listKeyOf(frame);
+    if (listKey !== undefined) return listKey;
+    if (frame?.kind === "root") return `root:${pendingKey}`;
     if (frame?.kind === "user" && pendingKey === "username")
       return "user:username";
     if (frame?.kind === "objectRef" && pendingKey !== undefined)
@@ -172,10 +183,10 @@ export const parseKubernetesAuditLine = (
         return;
       }
       frame.bytes += cost;
-      frame.values.push(detachedText(entry));
+      frame.values.push(detachText(entry));
       return;
     }
-    const kept = detachedText(entry);
+    const kept = detachText(entry);
     if (frame?.kind === "root" && pendingKey !== undefined)
       value[pendingKey] = kept;
     else if (frame?.kind === "user" && pendingKey === "username") {
@@ -215,10 +226,14 @@ export const parseKubernetesAuditLine = (
     }
   };
 
-  const rejectScalar = (): void => {
+  const rejectValue = (kind: "scalar" | "container"): void => {
     const frame = top();
     if (frame?.kind === "strings") {
       frame.invalid = true;
+      if (kind === "container") {
+        frame.values.length = 0;
+        frame.bytes = 0;
+      }
       return;
     }
     if (
@@ -226,19 +241,15 @@ export const parseKubernetesAuditLine = (
       resetRootObject(pendingKey, false) !== undefined
     )
       return;
-    if (frame?.kind === "root" && pendingKey === "sourceIPs") {
-      value.sourceIPs = null;
-      budgetOmittedFields.delete("list:sourceIPs");
+    const listKey = listKeyOf(frame);
+    if (listKey !== undefined) {
+      setList(listKey, null);
+      budgetOmittedFields.delete(listKey);
       return;
     }
     if (frame?.kind === "root" && pendingKey !== undefined) {
-      if (pendingKey === "auditID" || pendingKey === "stage")
-        value[pendingKey] = null;
-      else if (ROOT_STRINGS.has(pendingKey)) value[pendingKey] = null;
-      else delete value[pendingKey];
-    } else if (frame?.kind === "user" && pendingKey === "groups") {
-      sawUser = true;
-      user.groups = null;
+      if (ROOT_STRINGS.has(pendingKey)) value[pendingKey] = null;
+      else if (kind === "scalar") delete value[pendingKey];
     } else if (frame?.kind === "user" && pendingKey === "username") {
       sawUser = true;
       user.username = null;
@@ -256,63 +267,6 @@ export const parseKubernetesAuditLine = (
     forgetOmission();
   };
 
-  /** A container where a scalar or string list was required leaves that field null. */
-  const invalidatePending = (): void => {
-    const frame = top();
-    if (frame?.kind === "strings") {
-      frame.invalid = true;
-      frame.values.length = 0;
-      frame.bytes = 0;
-      return;
-    }
-    if (
-      frame?.kind === "root" &&
-      resetRootObject(pendingKey, false) !== undefined
-    )
-      return;
-    if (frame?.kind === "root" && pendingKey === "sourceIPs") {
-      value.sourceIPs = null;
-      budgetOmittedFields.delete("list:sourceIPs");
-      return;
-    }
-    if (
-      frame?.kind === "root" &&
-      pendingKey !== undefined &&
-      ROOT_STRINGS.has(pendingKey)
-    ) {
-      value[pendingKey] = null;
-      forgetOmission();
-      return;
-    }
-    if (frame?.kind === "user" && pendingKey === "groups") {
-      sawUser = true;
-      user.groups = null;
-      forgetOmission();
-      return;
-    }
-    if (frame?.kind === "user" && pendingKey === "username") {
-      sawUser = true;
-      user.username = null;
-      forgetOmission();
-      return;
-    }
-    if (
-      frame?.kind === "objectRef" &&
-      pendingKey !== undefined &&
-      OBJECT_REF_STRINGS.has(pendingKey)
-    ) {
-      sawObject = true;
-      objectRef[pendingKey] = null;
-      forgetOmission();
-      return;
-    }
-    if (frame?.kind === "responseStatus" && pendingKey === "code") {
-      sawStatus = true;
-      responseStatus.code = null;
-    }
-    forgetOmission();
-  };
-
   const pushValue = (token: "object" | "array"): void => {
     const frame = top();
     if (frame === undefined) {
@@ -320,46 +274,27 @@ export const parseKubernetesAuditLine = (
       pendingKey = undefined;
       return;
     }
+    const listKey = token === "array" ? listKeyOf(frame) : undefined;
     if (token === "object" && frame.kind === "root") {
       const kind = resetRootObject(pendingKey, true);
       if (kind !== undefined) stack.push({ kind });
       else {
-        invalidatePending();
+        rejectValue("container");
         stack.push({ kind: "skip" });
       }
-    } else if (
-      token === "array" &&
-      frame.kind === "root" &&
-      pendingKey === "sourceIPs"
-    ) {
-      value.sourceIPs = null;
-      budgetOmittedFields.delete("list:sourceIPs");
+    } else if (listKey !== undefined) {
+      setList(listKey, null);
+      budgetOmittedFields.delete(listKey);
       stack.push({
         kind: "strings",
-        target: "sourceIPs",
-        values: [],
-        bytes: 0,
-        invalid: false,
-        overBudget: false,
-      });
-    } else if (
-      token === "array" &&
-      frame.kind === "user" &&
-      pendingKey === "groups"
-    ) {
-      sawUser = true;
-      user.groups = null;
-      budgetOmittedFields.delete("list:groups");
-      stack.push({
-        kind: "strings",
-        target: "groups",
+        key: listKey,
         values: [],
         bytes: 0,
         invalid: false,
         overBudget: false,
       });
     } else {
-      invalidatePending();
+      rejectValue("container");
       stack.push({ kind: "skip" });
     }
     pendingKey = undefined;
@@ -367,16 +302,9 @@ export const parseKubernetesAuditLine = (
   };
 
   const finishList = (frame: StringList): void => {
-    const listKey =
-      frame.target === "sourceIPs" ? "list:sourceIPs" : "list:groups";
-    if (frame.overBudget) budgetOmittedFields.add(listKey);
-    else budgetOmittedFields.delete(listKey);
-    const list = frame.invalid ? null : frame.values;
-    if (frame.target === "sourceIPs") value.sourceIPs = list;
-    else {
-      sawUser = true;
-      user.groups = list;
-    }
+    if (frame.overBudget) budgetOmittedFields.add(frame.key);
+    else budgetOmittedFields.delete(frame.key);
+    setList(frame.key, frame.invalid ? null : frame.values);
   };
 
   const statusCode = (): number | null => {
@@ -436,7 +364,7 @@ export const parseKubernetesAuditLine = (
         if (ownedString()) {
           capture = "string";
           text = "";
-        } else rejectScalar();
+        } else rejectValue("scalar");
         break;
       case "stringChunk":
         if (capture === "key" && text.length <= MAX_OWNED_KEY_CHARS) {
@@ -451,7 +379,7 @@ export const parseKubernetesAuditLine = (
         break;
       case "endString":
         if (capture === "string" && stringOverflow) {
-          rejectScalar();
+          rejectValue("scalar");
           const key = fieldKey();
           if (key !== undefined) budgetOmittedFields.add(key);
           const list = top();
@@ -484,7 +412,7 @@ export const parseKubernetesAuditLine = (
           numberDroppedZeros = 0;
           numberInexact = false;
           numberDigits = "";
-        } else rejectScalar();
+        } else rejectValue("scalar");
         break;
       case "numberChunk":
         if (capture !== "number" || numberInexact) break;
@@ -559,7 +487,7 @@ export const parseKubernetesAuditLine = (
       case "nullValue":
       case "trueValue":
       case "falseValue":
-        rejectScalar();
+        rejectValue("scalar");
         pendingKey = undefined;
         break;
       case "keyValue":

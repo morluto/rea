@@ -36,21 +36,19 @@ const COMPLETION_PROVIDER = {
 };
 
 /**
+ * @param {string} scenarioId
+ * @param {readonly (BinaryTarget | EvidenceSubjectTarget)[]} targets
  * @param {{
- *   readonly claimId: string;
- *   readonly scenarioId: string;
- *   readonly targets?: readonly (BinaryTarget | EvidenceSubjectTarget)[];
+ *   readonly claimId?: string;
  *   readonly status?: "pass" | "unsupported";
  *   readonly limitations?: readonly string[];
- * }} claim
+ * }} options
  */
-const completionClaim = ({
-  claimId,
+const completionClaim = (
   scenarioId,
-  targets = [],
-  status = "pass",
-  limitations = [],
-}) => {
+  targets,
+  { claimId = `managed.${scenarioId}`, status = "pass", limitations = [] } = {},
+) => {
   const artifactSha256s = [
     ...new Set(targets.map(({ sha256: digest }) => digest)),
   ].sort();
@@ -107,89 +105,52 @@ const sourceOwnedClaims = ({
   malformed,
   manifestSelfTest,
 }) => [
-  completionClaim({
-    claimId: "managed.modern-dotnet-anycpu",
-    scenarioId: "modern-dotnet-anycpu",
-    targets: [modern.target],
-  }),
-  completionClaim({
-    claimId: "managed.dotnet-framework-x86-pinvoke",
-    scenarioId: "dotnet-framework-x86-pinvoke",
-    targets: [framework.target],
-  }),
-  completionClaim({
-    claimId: "managed.x64-ready-to-run-native-body",
-    scenarioId: "x64-ready-to-run-native-body",
-    targets: [readyToRun.target],
-  }),
-  completionClaim({
-    claimId: "managed.managed-native-verification",
-    scenarioId: "managed-native-verification",
-    targets: [framework.target, nativeFunctionTarget],
-  }),
-  completionClaim({
+  completionClaim("modern-dotnet-anycpu", [modern.target]),
+  completionClaim("dotnet-framework-x86-pinvoke", [framework.target]),
+  completionClaim("x64-ready-to-run-native-body", [readyToRun.target]),
+  completionClaim("managed-native-verification", [
+    framework.target,
+    nativeFunctionTarget,
+  ]),
+  completionClaim("managed-application-graph-projection", [framework.target], {
     claimId: "managed.application-graph-projection",
-    scenarioId: "managed-application-graph-projection",
-    targets: [framework.target],
   }),
-  completionClaim({
-    claimId: "managed.unicode-obfuscated-identifiers",
-    scenarioId: "unicode-obfuscated-identifiers",
-    targets: [obfuscated.target],
-  }),
-  completionClaim({
-    claimId: "managed.decompiler-reconstruction-import",
-    scenarioId: "decompiler-reconstruction-import",
-    targets: [obfuscated.target],
-  }),
-  completionClaim({
-    claimId: "managed.mvid-and-token-drift",
-    scenarioId: "mvid-and-token-drift",
-    targets: [left.target, right.target],
-  }),
-  completionClaim({
-    claimId: "managed.not-managed",
-    scenarioId: "not-managed",
-    targets: [nativeOnly.target],
-  }),
-  completionClaim({
-    claimId: "managed.malformed-metadata",
-    scenarioId: "malformed-metadata",
-    targets: [malformed.target],
-  }),
-  completionClaim({
-    claimId: "managed.operator-manifest-self-test",
-    scenarioId: "operator-manifest-self-test",
-    targets: [
-      {
-        path: manifestSelfTest.target.file_name,
-        sha256: manifestSelfTest.target.sha256,
-        format: "pe",
-      },
-    ],
-  }),
+  completionClaim("unicode-obfuscated-identifiers", [obfuscated.target]),
+  completionClaim("decompiler-reconstruction-import", [obfuscated.target]),
+  completionClaim("mvid-and-token-drift", [left.target, right.target]),
+  completionClaim("not-managed", [nativeOnly.target]),
+  completionClaim("malformed-metadata", [malformed.target]),
+  completionClaim("operator-manifest-self-test", [
+    {
+      path: manifestSelfTest.target.file_name,
+      sha256: manifestSelfTest.target.sha256,
+      format: "pe",
+    },
+  ]),
 ];
 
 /** @param {ManagedCompletionReportInput} input */
 const optionalClaims = ({ operatorManifest, ilspyOracle }) => [
-  completionClaim({
-    claimId: "managed.operator-local-manifest",
-    scenarioId: "operator-local-manifest",
-    targets: optionalTarget(operatorManifest?.target),
-    status: operatorManifest === null ? "unsupported" : "pass",
-    limitations:
-      operatorManifest === null
-        ? ["REA_MANAGED_APP_MANIFEST_PATH is not configured."]
-        : [],
-  }),
-  completionClaim({
-    claimId: "managed.ilspy-reconstruction-oracle",
-    scenarioId: "ilspy-reconstruction-oracle",
-    targets: optionalTarget(ilspyOracle?.fixture),
-    status: ilspyOracle === null ? "unsupported" : "pass",
-    limitations:
-      ilspyOracle === null ? ["REA_ILSPY_CMD_PATH is not configured."] : [],
-  }),
+  completionClaim(
+    "operator-local-manifest",
+    optionalTarget(operatorManifest?.target),
+    {
+      status: operatorManifest === null ? "unsupported" : "pass",
+      limitations:
+        operatorManifest === null
+          ? ["REA_MANAGED_APP_MANIFEST_PATH is not configured."]
+          : [],
+    },
+  ),
+  completionClaim(
+    "ilspy-reconstruction-oracle",
+    optionalTarget(ilspyOracle?.fixture),
+    {
+      status: ilspyOracle === null ? "unsupported" : "pass",
+      limitations:
+        ilspyOracle === null ? ["REA_ILSPY_CMD_PATH is not configured."] : [],
+    },
+  ),
 ];
 
 /**

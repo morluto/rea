@@ -2,7 +2,7 @@ import type { Logger } from "pino";
 
 import { createNugetNupkgService } from "../composition/nugetNupkg.js";
 import { NUGET_NUPKG_TOOL_CONTRACTS } from "../contracts/nuget/nupkgToolContracts.js";
-import { contractNamed } from "./contractCliDescription.js";
+import { contractNamed, pathWithEvidence } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
@@ -19,9 +19,7 @@ export const registerNugetNupkgCommands = (
     {
       description:
         "Inspect NuGet .nupkg identity, dependency groups and ZIP contents without restore or network",
-      positionals: ["path"],
-      callerPaths: ["path"],
-      evidenceDelivery: true,
+      ...pathWithEvidence,
       fields: { path: { description: "Local NuGet .nupkg package" } },
     },
     deliverWithService(createNugetNupkgService, "rea-nuget-nupkg"),

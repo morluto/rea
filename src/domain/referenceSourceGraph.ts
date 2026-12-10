@@ -3,13 +3,13 @@ import { posix } from "node:path";
 
 import { z } from "zod";
 
-import { canonicalJson } from "./comparisonSemantics.js";
+import { sameOrderedStrings } from "./canonicalOrdering.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
   createReferenceSourcePathLookup,
   isPortableAbsoluteReferenceTarget,
 } from "./referenceSourcePathIdentity.js";
-import { firstNonIncreasingIndex } from "./canonicalOrdering.js";
+import { addSortedUniqueIssue } from "./zodCollectionSteps.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import { nonEmptyTextSchema } from "./textSchemas.js";
@@ -286,41 +286,24 @@ const checkSortedUnique = (
   values: readonly string[],
   field: string,
   context: z.RefinementCtx,
-): void => {
-  const index = firstNonIncreasingIndex(values);
-  if (index !== undefined)
-    context.addIssue({
-      code: "custom",
-      message: `${field} must be sorted and unique by Unicode code point`,
-      path: [field, index],
-    });
+): void => addSortedUniqueIssue(values, [field], field, context);
+
+/** Derive the canonical language and manifest indexes from inventoried files. */
+export const historicalSourceIndexes = (
+  entries: readonly z.infer<typeof sourceEntrySchema>[],
+): Pick<HistoricalSourceGraphInput, "languages" | "manifests"> => {
+  const languages = new Set<string>();
+  const manifests: string[] = [];
+  for (const entry of entries) {
+    if (entry.kind !== "file") continue;
+    if (entry.language !== null) languages.add(entry.language);
+    if (entry.classifications.includes("manifest")) manifests.push(entry.path);
+  }
+  return {
+    languages: [...languages].sort(compareUnicodeCodePoints),
+    manifests: manifests.sort(compareUnicodeCodePoints),
+  };
 };
-
-/** Derive the canonical language index from inventoried source files. */
-export const historicalSourceLanguages = (
-  entries: readonly z.infer<typeof sourceEntrySchema>[],
-): string[] =>
-  [
-    ...new Set(
-      entries.flatMap((entry) =>
-        entry.kind === "file" && entry.language !== null
-          ? [entry.language]
-          : [],
-      ),
-    ),
-  ].sort(compareUnicodeCodePoints);
-
-/** Derive the canonical manifest path index from inventoried source files. */
-export const historicalSourceManifests = (
-  entries: readonly z.infer<typeof sourceEntrySchema>[],
-): string[] =>
-  entries
-    .flatMap((entry) =>
-      entry.kind === "file" && entry.classifications.includes("manifest")
-        ? [entry.path]
-        : [],
-    )
-    .sort(compareUnicodeCodePoints);
 
 type GraphStructure = z.infer<typeof historicalSourceGraphStructureSchema>;
 
@@ -476,22 +459,12 @@ function checkGraphInvariants(
     context,
   );
 
-  for (const [field, derive, message] of [
-    [
-      "languages",
-      historicalSourceLanguages,
-      "languages must be derived from file entries",
-    ],
-    [
-      "manifests",
-      historicalSourceManifests,
-      "manifests must be derived from classified file entries",
-    ],
+  const indexes = historicalSourceIndexes(graph.entries);
+  for (const [field, message] of [
+    ["languages", "languages must be derived from file entries"],
+    ["manifests", "manifests must be derived from classified file entries"],
   ] as const)
-    if (
-      canonicalJson(graph[field], "Reference source graph") !==
-      canonicalJson(derive(graph.entries), "Reference source graph")
-    )
+    if (!sameOrderedStrings(graph[field], indexes[field]))
       context.addIssue({ code: "custom", message, path: [field] });
 
   const paths = new Set(graph.entries.map(({ path }) => path));

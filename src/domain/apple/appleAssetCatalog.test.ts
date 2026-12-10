@@ -19,6 +19,15 @@ const catalogPage = (
     limit,
   });
 
+const resourceReferences = (...keys: string[]) =>
+  keys.map((key, index) => ({
+    sourceNodeId: `ib:Main.nib:object:${index + 1}`,
+    sourcePath: "Main.nib",
+    sourceArchiveSha256: "d".repeat(64),
+    field: "imageName",
+    key,
+  }));
+
 it("requires resource-root provenance when asset results have no executable identity", () => {
   const base = {
     target_sha256: null,
@@ -85,22 +94,7 @@ describe("compiled Apple asset catalog projection", () => {
       catalogs,
       offset: 0,
       limit: 2,
-      resourceReferences: [
-        {
-          sourceNodeId: "ib:Main.nib:object:1",
-          sourcePath: "Main.nib",
-          sourceArchiveSha256: "d".repeat(64),
-          field: "imageName",
-          key: "Toolbar",
-        },
-        {
-          sourceNodeId: "ib:Main.nib:object:2",
-          sourcePath: "Main.nib",
-          sourceArchiveSha256: "d".repeat(64),
-          field: "imageName",
-          key: "Missing",
-        },
-      ],
+      resourceReferences: resourceReferences("Toolbar", "Missing"),
     });
     expect(first.records.map(({ kind }) => kind)).toEqual([
       "catalog",
@@ -165,13 +159,7 @@ it("keeps exact matches from outside a cross-catalog page", () => {
   const input = {
     targetSha256: "c".repeat(64),
     catalogs,
-    resourceReferences: ["Toolbar", "Toolbar", "Missing"].map((key, index) => ({
-      sourceNodeId: `ib:Main.nib:object:${index + 1}`,
-      sourcePath: "Main.nib",
-      sourceArchiveSha256: "d".repeat(64),
-      field: "imageName",
-      key,
-    })),
+    resourceReferences: resourceReferences("Toolbar", "Toolbar", "Missing"),
   };
   const page = projectAppleAssetCatalogPage({
     ...input,

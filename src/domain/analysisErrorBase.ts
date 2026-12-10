@@ -7,8 +7,10 @@ import type { ElfUnwindRanges } from "./native/elfUnwindRanges.js";
 import type { MachoFunctionStarts } from "./native/machoFunctionStarts.js";
 import type { PeUnwindRanges } from "./native/peUnwindRanges.js";
 import type { KernelBuildConfig } from "./native/kernelBuildConfig.js";
+import type { FirmwareArchitectureCandidates } from "./firmware/firmwareArchitectureCandidates.js";
 import type { KernelModule } from "./native/kernelModule.js";
 import type { EspNvsReport } from "./firmware/espNvs.js";
+import type { FirmwareMmioReport } from "./firmware/firmwareMmio.js";
 import type { FirmwareVectorTable } from "./firmware/firmwareVectorTable.js";
 import type { V8CodeCache } from "./v8/v8CodeCache.js";
 import type { InterfaceBuilderAnalysis } from "./apple/interfaceBuilderGraph.js";
@@ -24,6 +26,10 @@ import type { JsonValue } from "./jsonValue.js";
 import type { AnalysisCleanupRetry } from "./analysisErrorRecovery.js";
 import type { EnvironmentBundlePublication } from "./environmentBundleExport.js";
 import type { HistoricalSourceGraph } from "./referenceSourceGraph.js";
+import {
+  freezeSelectorRecovery,
+  type SelectorRecovery,
+} from "./selectorRecovery.js";
 
 /** Stable tags exposed by safe analysis-error projections. */
 const ANALYSIS_ERROR_TAGS = [
@@ -143,6 +149,7 @@ export interface AnalysisContinuingCallerGuidance {
   readonly userMessage?: string;
   /** Replaces the remediation, such as a same-session runtime setting update. */
   readonly remediationAction?: string;
+  readonly selectorRecovery?: SelectorRecovery;
 }
 
 /**
@@ -161,6 +168,7 @@ export interface AnalysisRelatedInputs {
 
 /** Optional provider-neutral context that must survive typed error projection. */
 export interface AnalysisErrorOptions extends ErrorOptions {
+  readonly selectorRecovery?: SelectorRecovery | undefined;
   /** Typed primary retained when a later lifecycle failure composes this error. */
   readonly cleanupPrimary?: AnalysisError | undefined;
   /** Producer-owned, caller-safe facts retained through every typed projection. */
@@ -275,6 +283,7 @@ export interface ProviderRequestFailure {
 
 /** Base class for expected analysis, provider, and session failures. */
 export abstract class AnalysisError extends Error {
+  readonly selectorRecovery: SelectorRecovery | undefined;
   limit: Readonly<AnalysisLimit> | undefined;
   /** Bind the accepted setting at its producing boundary. */
   bindLimit(limit: AnalysisLimit): this {
@@ -316,6 +325,10 @@ export abstract class AnalysisError extends Error {
   #secondaryFailures: AnalysisError[] = [];
   constructor(message: string, options?: AnalysisErrorOptions) {
     super(message, options);
+    this.selectorRecovery =
+      options?.selectorRecovery === undefined
+        ? undefined
+        : freezeSelectorRecovery(options.selectorRecovery);
     this.#cleanupPrimary = options?.cleanupPrimary;
     if (options?.limit !== undefined) this.bindLimit(options.limit);
     this.related =
@@ -339,7 +352,16 @@ export abstract class AnalysisError extends Error {
     this.continuingCallerGuidance =
       options?.continuingCallerGuidance === undefined
         ? undefined
-        : Object.freeze({ ...options.continuingCallerGuidance });
+        : Object.freeze({
+            ...options.continuingCallerGuidance,
+            ...(options.continuingCallerGuidance.selectorRecovery === undefined
+              ? {}
+              : {
+                  selectorRecovery: freezeSelectorRecovery(
+                    options.continuingCallerGuidance.selectorRecovery,
+                  ),
+                }),
+          });
     this.invocationDiagnostics =
       options?.invocationDiagnostics === undefined
         ? undefined
@@ -357,6 +379,13 @@ export abstract class AnalysisError extends Error {
   abstract readonly _tag: AnalysisErrorTag | ProviderErrorTag;
   /** What this error's own module says it means; undefined uses the shared tables. */
   ownPresentation(): AnalysisErrorOwnPresentation | undefined {
+    return undefined;
+  }
+  /** Provider-owned fields must be copied by their owner during explicit redaction. */
+  redactOwnPresentation(
+    _text: (value: string) => string,
+    _options: AnalysisErrorOptions,
+  ): AnalysisError | undefined {
     return undefined;
   }
   /**
@@ -704,6 +733,7 @@ import type {
   InspectSignature,
 } from "./native/nativeInspection.js";
 import type { NativeUiObservationResult } from "./native/nativeUiObservation.js";
+import type { WindowsProcessSamplingResult } from "./native/windowsProcessSampling.js";
 import type { BinaryLayout } from "./native/binaryLayout.js";
 import type {
   RecordedCrash,
@@ -800,6 +830,7 @@ export type AnalysisPartialObservation =
   | FirmwarePartialObservation
   | UefiPartialObservation
   | NativeUiObservationResult
+  | WindowsProcessSamplingResult
   | InspectSignature
   | InspectMacho
   | InspectPlist
@@ -810,5 +841,7 @@ export type AnalysisPartialObservation =
   | AdbPackagePullPartialObservation
   | AdbDisplayPartialObservation
   | EspNvsReport
+  | FirmwareArchitectureCandidates
+  | FirmwareMmioReport
   | FirmwareVectorTable
   | YaraMatches;
