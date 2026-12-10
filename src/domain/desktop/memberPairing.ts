@@ -207,7 +207,7 @@ const placesOf = (members: readonly JsonValue[]) => {
     if (typeof name !== "string") return undefined;
     const before = seen.get(name) ?? 0;
     seen.set(name, before + 1);
-    return `${String(before)}\u0000${name}`;
+    return `${String(before)}^@${name}`;
   });
 };
 
@@ -216,27 +216,27 @@ const placesOf = (members: readonly JsonValue[]) => {
  * keys, one identifier's value changed and every other attribute and the
  * children alike, as MyPaint renames a layer.
  */
-const renamed = (newer: JsonValue, older: JsonValue) => {
-  if (!isRecord(newer) || !isRecord(older)) return false;
+const renamedAttribute = (newer: JsonValue, older: JsonValue) => {
+  if (!isRecord(newer) || !isRecord(older)) return undefined;
   const [after, before] = [own(newer, "attributes"), own(older, "attributes")];
   if (
     own(newer, "name") !== own(older, "name") ||
     !isRecord(after) ||
     !isRecord(before)
   )
-    return false;
+    return undefined;
   const keys = Object.keys(after);
   const changed = keys.filter((key) => own(before, key) !== after[key]);
   const [key] = changed;
-  return (
-    keys.length === Object.keys(before).length &&
+  return keys.length === Object.keys(before).length &&
     changed.length === 1 &&
     key !== undefined &&
     Object.hasOwn(before, key) &&
     isIdentifyingAttribute(key) &&
     JSON.stringify(own(newer, "children")) ===
       JSON.stringify(own(older, "children"))
-  );
+    ? { key, before: before[key], after: after[key] }
+    : undefined;
 };
 
 /** One version's members as a pairing reads and fills them. */
@@ -249,7 +249,7 @@ interface Pairing {
 }
 
 /**
- * The keys of a member `renamed` where the attribute it pairs by numbers the
+ * The keys of a member validated by `renamedAttribute` where the attribute it pairs by numbers the
  * members in order, as MyPaint's `src`, which a move renumbers: each
  * version's own value of the renamed identifier, as `[@name=Crescent Moon]`
  * and `[@name=Sketch]`, where each names its member alone; undefined
@@ -257,23 +257,15 @@ interface Pairing {
  */
 const renameKeys = (
   sides: { readonly newer: Pairing; readonly older: Pairing },
-  at: { readonly index: number; readonly match: number; readonly id: string },
+  candidates: Candidates,
+  id: string,
+  { key, after, before }: NonNullable<ReturnType<typeof renamedAttribute>>,
 ) => {
   const { newer, older } = sides;
-  const candidates = newer.candidates[at.index];
-  const [after, before] = [
-    attributesOf(newer.members[at.index] ?? null),
-    attributesOf(older.members[at.match] ?? null),
-  ];
-  const paired =
-    candidates === undefined
-      ? undefined
-      : selectorOf(at.id.slice(String(candidates.number).length))?.[0]?.key;
-  const key = Object.keys(after).find((name) => after[name] !== before[name]);
+  const paired = selectorOf(id.slice(String(candidates.number).length))?.[0]
+    ?.key;
   if (
-    candidates === undefined ||
     paired === undefined ||
-    key === undefined ||
     !numberedInOrder(newer.members, candidates.name, paired) ||
     !numberedInOrder(older.members, candidates.name, paired)
   )
@@ -285,17 +277,14 @@ const renameKeys = (
       ? `[name=${candidates.name}]${suffix}`
       : undefined;
   };
-  const [mine, theirs] = [
-    spelled(newer, after[key]),
-    spelled(older, before[key]),
-  ];
+  const [mine, theirs] = [spelled(newer, after), spelled(older, before)];
   return mine === undefined || theirs === undefined
     ? undefined
     : { newer: mine, older: theirs };
 };
 
 /**
- * Pair, as one element `renamed`, a member of each version left unpaired at
+ * Pair, as one element renamed, a member of each version left unpaired at
  * the same place among the members of its tag, by its first selector past
  * its identifiers that names it alone in both versions with the same value,
  * as a layer by its `src`; left unpaired when none does. Where that selector
@@ -316,10 +305,14 @@ const pairRenamed = (newer: Pairing, older: Pairing) => {
       match === undefined ||
       candidates === undefined ||
       theirs === undefined ||
-      newer.partners[index] !== undefined ||
-      !renamed(newer.members[index] ?? null, older.members[match] ?? null)
+      newer.partners[index] !== undefined
     )
       return;
+    const attribute = renamedAttribute(
+      newer.members[index] ?? null,
+      older.members[match] ?? null,
+    );
+    if (attribute === undefined) return;
     const at = candidates.ids.findIndex(
       (id, position) =>
         position >= candidates.choosable &&
@@ -330,7 +323,9 @@ const pairRenamed = (newer: Pairing, older: Pairing) => {
     if (at < 0) return;
     const keys = renameKeys(
       { newer, older },
-      { index, match, id: candidates.ids[at] ?? "" },
+      candidates,
+      candidates.ids[at] ?? "",
+      attribute,
     );
     newer.keys[index] = keys?.newer ?? selectorAt(candidates, at);
     older.keys[match] = keys?.older ?? selectorAt(candidates, at);
