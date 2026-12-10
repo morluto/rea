@@ -34,6 +34,16 @@ const reportStage = (stage) =>
 reportStage("inventory and SHA-256");
 const manifest = await readPortableManifest(join(directory, "portable.json"));
 await verifyPortableContents(directory, manifest.files);
+for (const [packaged, template] of [
+  ["rea.ps1", "portable-launcher.ps1"],
+  ["runtime/launch.mjs", "portable-node-bootstrap.mjs"],
+]) {
+  assert.deepEqual(
+    await readFile(join(directory, packaged)),
+    await readFile(new URL("./lib/" + template, import.meta.url)),
+    "Portable launcher must match the checked-out template: " + packaged,
+  );
+}
 
 // This root is the child's TEMP/TMP, not a private runtime. A private root
 // keeps a DELETE handle open and would block the analysis worker from creating
@@ -137,6 +147,46 @@ try {
       },
     );
   const launcher = (args) => powershell(directory, args);
+
+  const withMcpClient = async (invocation, verify) => {
+    const client = new Client({
+      name: "rea-portable-verifier",
+      version: "1.0.0",
+    });
+    const errors = [];
+    let closed = false;
+    client.onerror = (cause) => {
+      if (errors.length < 4) errors.push(String(cause).slice(0, 2048));
+    };
+    client.onclose = () => {
+      closed = true;
+    };
+    const transport = new StdioClientTransport({
+      ...invocation,
+      env: environment,
+      // Drain diagnostics exactly as real clients do; protocol uses stdout.
+      stderr: "inherit",
+    });
+    try {
+      await client.connect(transport);
+      await verify(client);
+    } catch (cause) {
+      console.error(
+        JSON.stringify({
+          portable_mcp: {
+            command: invocation.command,
+            mode: invocation.args.at(-1),
+            pid: transport.pid,
+            closed,
+            errors,
+          },
+        }),
+      );
+      throw cause;
+    } finally {
+      await client.close();
+    }
+  };
   // Use the shipped launcher unchanged with a controlled child to prove argv,
   // cleared npm context and exit-code forwarding independently of REA.
   const createLauncherProbe = async (name, source) => {
@@ -152,6 +202,68 @@ try {
     await writeFile(join(probe, "app/scripts/rea.mjs"), source, "utf8");
     return probe;
   };
+
+  reportStage("PowerShell SDK pipe probe");
+  const sdkProbe = await createLauncherProbe(
+    "sdk %REA_PORTABLE_PROBE% & !NAME! 中文",
+    `
+      import { createInterface } from "node:readline";
+      const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+      input.on("line", (line) => {
+        const request = JSON.parse(line);
+        if (request.id === undefined) return;
+        const result = request.method === "initialize"
+          ? {
+              protocolVersion: request.params.protocolVersion,
+              capabilities: { tools: {} },
+              serverInfo: { name: "portable-pipe-probe", version: "1.0.0" },
+            }
+          : request.method === "tools/list"
+            ? { tools: [{ name: "pipe_probe", inputSchema: { type: "object" } }] }
+          : request.method === "tools/call"
+            ? {
+                content: [{ type: "text", text: "pipe probe" }],
+                structuredContent: {
+                  argv: process.argv.slice(2),
+                  stdinIsTTY: process.stdin.isTTY === true,
+                  stdoutIsTTY: process.stdout.isTTY === true,
+                  npmContext: process.env.npm_command !== undefined,
+                  preload: process.env.NODE_OPTIONS !== undefined,
+                },
+              }
+            : {};
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\\n");
+      });
+    `,
+  );
+  await withMcpClient(
+    {
+      command: powershellExecutable,
+      args: [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        join(sdkProbe, "rea.ps1"),
+        "mcp",
+      ],
+    },
+    async (client) => {
+      const result = await client.callTool({
+        name: "pipe_probe",
+        arguments: {},
+      });
+      assert.deepEqual(result.structuredContent, {
+        argv: ["mcp"],
+        stdinIsTTY: false,
+        stdoutIsTTY: false,
+        npmContext: false,
+        preload: true,
+      });
+    },
+  );
+
   const capture = await createLauncherProbe(
     "argv %REA_PORTABLE_PROBE% & !NAME! 中文",
     "process.stdout.write(JSON.stringify({args:process.argv.slice(2),npm:process.env.npm_command??null}));process.exitCode=17;\n",
@@ -460,20 +572,8 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
       ],
     })),
   ]) {
-    const client = new Client({
-      name: "rea-portable-verifier",
-      version: "1.0.0",
-    });
     reportStage(`MCP ${invocation.command} ${invocation.args.at(-1)}`);
-    const transport = new StdioClientTransport({
-      ...invocation,
-      env: environment,
-      // Inherit rather than pipe: an unread stderr pipe can fill and block the
-      // MCP child while the verifier waits for a protocol reply.
-      stderr: "inherit",
-    });
-    try {
-      await client.connect(transport);
+    await withMcpClient(invocation, async (client) => {
       const tools = await client.listTools();
       assert.ok(
         tools.tools.some(
@@ -504,9 +604,7 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
         cli.summary.normalized_result,
       );
       await client.ping();
-    } finally {
-      await client.close();
-    }
+    });
   }
   assert.equal(await readFile(join(sample, "app.js"), "utf8"), source);
   reportStage("offline uninstall and cleanup");
