@@ -1,5 +1,6 @@
 /** Synthetic little-endian Mach-O images for function-start tests. No vendor bytes. */
 
+import { name16 } from "./MachoName.fixture.js";
 import { encodeUleb } from "../BinaryInteger.fixture.js";
 
 export const MACHO_TEXT_BASE = 0x100000000n;
@@ -113,12 +114,6 @@ const encodeData = (data: MachoDataInCodeBlob): Buffer => {
     bytes.writeUInt16LE(entry.length, at + 4);
     bytes.writeUInt16LE(entry.kind, at + 6);
   }
-  return bytes;
-};
-
-const name16 = (text: string): Buffer => {
-  const bytes = Buffer.alloc(16);
-  bytes.write(text, 0, "utf8");
   return bytes;
 };
 

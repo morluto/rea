@@ -111,10 +111,6 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     this.#expandedBytes = expandedBytes;
   }
 
-  formatMetadata(): SwitchExecutableMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
   protected override contentRefusal(
     entry: SwitchEntry,
   ): ArtifactReaderFailure | undefined {

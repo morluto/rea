@@ -51,6 +51,7 @@ import {
   JADX_PROVIDER_IDENTITY,
   JADX_LIMITATIONS,
   JADX_HEAP_REMEDIATION,
+  JADX_JAR_CONFIGURATION_REMEDIATION,
 } from "./JadxRelease.js";
 
 const JADX_REPORTED_FAILURE_REMEDIATION =
@@ -193,6 +194,11 @@ export class JadxSession {
           "jadx",
           request.operation,
           `Expected engine ${JADX_RELEASE.version}; JAR reported ${runtime.engine_reported_version}.`,
+          // The partial observation already carries the JAR hash and engine version.
+          {
+            remediationAction: JADX_JAR_CONFIGURATION_REMEDIATION,
+            retry: "change_first",
+          },
         );
       this.#runtime = runtime;
       const loaded =

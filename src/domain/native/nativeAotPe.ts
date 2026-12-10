@@ -427,16 +427,12 @@ class MethodTableIndex {
       : -1;
   }
 
-  forEach(callback: (table: MethodTable, index: number) => void): void {
+  forEach(
+    selection: "all" | "included",
+    callback: (table: MethodTable, index: number) => void,
+  ): void {
     for (let index = 0; index < this.#count; index++) {
-      const table = this.at(index);
-      if (table !== undefined) callback(table, index);
-    }
-  }
-
-  forEachIncluded(callback: (table: MethodTable, index: number) => void): void {
-    for (let index = 0; index < this.#count; index++) {
-      if (!this.isIncluded(index)) continue;
+      if (selection === "included" && !this.isIncluded(index)) continue;
       const table = this.at(index);
       if (table !== undefined) callback(table, index);
     }
@@ -525,11 +521,7 @@ type NativeAotLocatedHeader = {
 };
 
 type NativeAotAbsentHeader = {
-  readonly header_address: null;
-  readonly discovery: null;
-  readonly format_major: null;
-  readonly format_minor: null;
-  readonly derived_overlay: null;
+  [Field in keyof NativeAotLocatedHeader]: null;
 };
 
 type NativeAotTruncated = {
@@ -562,18 +554,13 @@ export type NativeAotReport =
         readonly types_omitted?: 0;
         readonly frozen_strings_omitted?: 0;
       })
-  | (NativeAotReportBase &
-      NativeAotLocatedHeader &
-      (NativeAotTruncated | NativeAotUntruncated) & {
-        readonly status: "partial";
-        readonly reason: NativeAotReason;
-      })
-  | (NativeAotReportBase &
-      NativeAotAbsentHeader &
-      NativeAotTruncated & {
-        readonly status: "partial";
-        readonly reason: NativeAotReason;
-      })
+  | (NativeAotReportBase & {
+      readonly status: "partial";
+      readonly reason: NativeAotReason;
+    } & (
+        | (NativeAotLocatedHeader & (NativeAotTruncated | NativeAotUntruncated))
+        | (NativeAotAbsentHeader & NativeAotTruncated)
+      ))
   | NativeAotNotApplicableReport;
 export type NativeAotPeResult = {
   readonly summary: NativeAotReport;
@@ -1247,7 +1234,7 @@ const discoverTables = (
   }
   let objectRoot = -1;
   let objectCount = 0;
-  candidates.forEach((candidate, index) => {
+  candidates.forEach("all", (candidate, index) => {
     if (
       candidate.flags !== 0x50000000 ||
       candidate.baseSize !== 0x18 ||
@@ -1602,7 +1589,7 @@ export const parseNativeAotPe = (
   if (remainingSummaryBytes < 0)
     throw reportBudgetRefusal("summary_exceeds_budget", maximumSummaryBytes);
   let typesOmitted = 0;
-  discovered.tables.forEachIncluded((table) => {
+  discovered.tables.forEach("included", (table) => {
     const addr = hex(table.address);
     const rowBytes =
       TYPE_ROW_FIXED_BYTES + addr.length + (types.length > 0 ? 1 : 0);

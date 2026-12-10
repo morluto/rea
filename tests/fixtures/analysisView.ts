@@ -13,6 +13,7 @@ import {
 } from "./binaryDiagnostics/layout.js";
 import { JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE } from "../../src/contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import { createEvidence, type Evidence } from "../../src/domain/evidence.js";
+import { JAVASCRIPT_APPLICATION_PROVIDER } from "../../src/domain/investigationProviders.js";
 import type { JavaScriptApplicationAnalysisResult } from "../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import {
@@ -202,11 +203,7 @@ export const analysisViewJavaScriptEvidence = (
       format: analysis.format,
       sha256: analysis.root_artifact_sha256,
     },
-    {
-      id: "rea-javascript-application",
-      name: "REA JavaScript application analyzer",
-      version: "1",
-    },
+    { ...JAVASCRIPT_APPLICATION_PROVIDER },
     {
       predicateType: "rea.javascript-application-analysis",
       operation: "analyze_javascript_application",

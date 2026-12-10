@@ -13,9 +13,11 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
   marshalCode,
+  marshalInt32,
   pythonPycFixture,
   pythonPycHeader,
   pythonPycWithCode,
+  signedInt64Constants,
 } from "../../../src/python/PythonPyc.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -23,18 +25,6 @@ import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarnes
 const completePycEvidenceSchema = toolContract(
   "inspect_python_pyc",
 ).outputSchema.safeExtend({ normalized_result: pythonPycSchema });
-
-const marshalInt64 = (value: bigint): Buffer => {
-  const payload = Buffer.alloc(8);
-  payload.writeBigInt64LE(value);
-  return Buffer.concat([Buffer.from([0x49]), payload]);
-};
-
-const marshalInt32 = (value: number): Buffer => {
-  const payload = Buffer.alloc(4);
-  payload.writeInt32LE(value);
-  return Buffer.concat([Buffer.from([0x69]), payload]);
-};
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -61,10 +51,7 @@ it("reads signed TYPE_INT64 constants and rejects a truncated payload", async ()
     await writeFile(
       path,
       pythonPycWithCode(3531, "py311", {
-        consts: [
-          ...[42n, -1n, -(1n << 63n), (1n << 63n) - 1n].map(marshalInt64),
-          marshalInt32(-42),
-        ],
+        consts: [...signedInt64Constants(), marshalInt32(-42)],
       }),
     );
     const response = await client.callTool({

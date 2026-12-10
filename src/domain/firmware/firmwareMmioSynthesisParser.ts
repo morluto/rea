@@ -108,10 +108,17 @@ const classifyAddressRegion = (
     }
     return "other";
   }
-  // arm64 bare-metal SoC MMIO windows (0x0800_0000..0x3fff_ffff GIC/UART/peripherals, high peripheral apertures)
+  // arm64 bare-metal SoC MMIO windows (0x0800_0000..0x3fff_ffff GIC/UART/peripherals, high peripheral apertures).
+  // An image based in the high window usually runs from on-chip SRAM there, so
+  // addresses from its base upward are its own data (.bss past the file end
+  // included), not known peripherals; SVD matches still bind above.
+  const imageInHighWindow =
+    options.imageStart < 0x1_0000_0000n && options.imageEnd > 0xf000_0000n;
   if (
     (synthesizedAddress >= 0x0800_0000n && synthesizedAddress < 0x4000_0000n) ||
-    (synthesizedAddress >= 0xf000_0000n && synthesizedAddress < 0x1_0000_0000n)
+    (synthesizedAddress >= 0xf000_0000n &&
+      synthesizedAddress < 0x1_0000_0000n &&
+      !(imageInHighWindow && synthesizedAddress >= options.imageStart))
   ) {
     return "architectural_mmio";
   }

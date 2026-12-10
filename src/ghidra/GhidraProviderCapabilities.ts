@@ -230,6 +230,12 @@ export const ghidraOperationLimitations = (
       return [
         "Searches contiguous eligible initialized loader-adjusted memory in provider address order, including across adjacent blocks. Bounds and page coverage ends are inclusive. Unbounded searches separately list skipped unloaded blocks and loaded overlays; use an overlay address-space bound to search it. Uninitialized blocks are listed separately and break search runs. Overlapping matches are included. A cursor resumes the same target, profile and query; it does not pin match metadata. Procedure names and other match metadata are read live on each page, so a rename in this session between pages appears on later pages. Cancellation discards the active search and returns no successful partial page.",
       ];
+    case "search_instructions":
+      return [
+        "Searches instructions in Ghidra's Listing in address order; bytes that auto-analysis did not disassemble are not searched, so an empty result does not establish that a constant or instruction is absent. Scalars come from decoded immediate operand objects; constants built across several instructions (for example movz/movk or lui/addi pairs) or loaded from data are not reconstructed. The decompiler is not used.",
+        "Each page examines at most ghidra.instruction_search_max_instructions instructions (REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS, default 1000000). A page that reaches it returns its matches with truncated true and a next_cursor; continue with that cursor or raise the setting with update_analysis_settings. A cursor resumes the same target, profile, query and scope; procedure names are read live on each page.",
+        "An unbounded search covers loaded, initialized, non-overlay memory and lists skipped blocks; start/end select any address space, including an overlay. Regex mode uses Java Pattern semantics.",
+      ];
     case "address_to_file_offset":
       return [
         "Offsets come from Ghidra source-byte mappings, not virtual-address arithmetic. Uninitialized memory, missing mappings and ambiguous mappings fail explicitly.",
@@ -317,9 +323,10 @@ export const CAPABILITIES: readonly CapabilityDescriptor[] = Object.freeze(
         : {}),
       available: true,
       reason: null,
-      // Dossier projections and type reference searches consume runtime
-      // decompiler budgets (timeout, payload). Reobserve even an imported
-      // snapshot so a raised or lowered budget cannot replay stale coverage.
+      // Dossier projections, type reference searches and instruction-search
+      // pages consume runtime budgets (decompiler timeout, payload). Reobserve
+      // even an imported snapshot so a raised or lowered budget cannot replay
+      // stale coverage.
       // The Java bridge keeps completed decompilations of the current Program
       // state, so reobserving does not run the native decompiler again.
       ...(GHIDRA_MUTATING_OPERATIONS.has(operation) ||
@@ -328,7 +335,8 @@ export const CAPABILITIES: readonly CapabilityDescriptor[] = Object.freeze(
         : {
             cachePolicy:
               operation === "analyze_function" ||
-              operation === "find_native_type_references"
+              operation === "find_native_type_references" ||
+              operation === "search_instructions"
                 ? ("live" as const)
                 : ("snapshot" as const),
           }),

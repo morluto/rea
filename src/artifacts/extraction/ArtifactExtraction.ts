@@ -1,6 +1,9 @@
 import { selectArtifactExtractionOccurrences } from "./ArtifactExtractionSelection.js";
 import type { ArtifactReaderLimits } from "../../domain/artifactReaderLimits.js";
-import { assertAdmittedRootDigest } from "../inventory/classify.js";
+import {
+  assertAdmittedRootDigest,
+  hasEmbeddedManagedResources,
+} from "../inventory/classify.js";
 import { InesArtifactReader } from "../InesArtifactReader.js";
 import { locatesQualcommMbnHashSegment } from "../QualcommMbnLocation.js";
 import {
@@ -30,6 +33,7 @@ import { readFileHandleRange } from "../../filesystem/readFileHandleRange.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
 import type { EspFlashSelection } from "../../domain/firmware/espFlashLocation.js";
 import { artifactFormatDescriptor } from "../artifactFormats.js";
+import { callerSelectedRootFormat } from "../../domain/targetFormats.js";
 import { createArtifactReader } from "../createArtifactReader.js";
 import {
   ArtifactEmbeddedFormatProbes,
@@ -114,6 +118,7 @@ const extractArtifactInScope = async (
           input.asarHeaderAdmission ??
           resolveAsarHeaderAdmission(input.environment),
         espFlashSelection: input.espFlashSelection,
+        selectedRootFormat: callerSelectedRootFormat(input.inputFormat),
         integrity: input.integrityPolicy,
         readerLimits: input.readerLimits,
       },
@@ -719,6 +724,7 @@ const requireExtractableFormat = async (
           (await probes.godotPck()) !== undefined ||
           ((format === "elf" || format === "pe" || format === "mach-o") &&
             (await hasExecutablePack(probes))) ||
+          (format === "pe" && (await hasEmbeddedManagedResources(probes))) ||
           (format === "elf" &&
             (await locatesQualcommMbnHashSegment(
               (offset, length) =>

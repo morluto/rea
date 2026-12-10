@@ -264,10 +264,7 @@ const parseCookie = (
   const tocOffset = reader.u32(12);
   const tocLength = reader.u32(16);
   const pythonVersion = reader.u32(20);
-  if (
-    !safeSum(tocOffset, tocLength, cookieBytes) ||
-    packageLength !== tocOffset + tocLength + cookieBytes
-  )
+  if (packageLength !== tocOffset + tocLength + cookieBytes)
     return err(
       pyInstallerFailure(
         "malformed",
@@ -323,15 +320,6 @@ const decodeCArchiveName = (
       )
     : ok(decoded);
 };
-
-const safeSum = (left: number, middle: number, right: number): boolean =>
-  Number.isSafeInteger(left) &&
-  Number.isSafeInteger(middle) &&
-  Number.isSafeInteger(right) &&
-  left >= 0 &&
-  middle >= 0 &&
-  right >= 0 &&
-  left + middle + right <= Number.MAX_SAFE_INTEGER;
 
 /** Source directory semantics are validated once before any consumer projects paths. */
 const validateCArchiveMembers = (

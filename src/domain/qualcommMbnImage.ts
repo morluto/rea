@@ -103,12 +103,15 @@ export interface QualcommMbnFacet {
   readonly segmentHashes: readonly QualcommMbnSegmentHash[];
 }
 
-export interface QualcommMbnLegacyInspection {
-  readonly kind: "legacy";
+interface MbnHeaderFacts {
   readonly header: QualcommMbnHeader;
   readonly ranges: QualcommMbnRanges;
   readonly readableEnd: number;
   readonly limitations: readonly string[];
+}
+
+export interface QualcommMbnLegacyInspection extends MbnHeaderFacts {
+  readonly kind: "legacy";
 }
 
 export interface QualcommMbnElfInspection {
@@ -150,13 +153,7 @@ interface ProgramRow {
 }
 
 type ParsedHeader =
-  | {
-      readonly kind: "header";
-      readonly header: QualcommMbnHeader;
-      readonly ranges: QualcommMbnRanges;
-      readonly readableEnd: number;
-      readonly limitations: readonly string[];
-    }
+  | (MbnHeaderFacts & { readonly kind: "header" })
   | { readonly kind: "truncated-version"; readonly version: MbnVersion }
   | { readonly kind: "rejected" };
 
@@ -349,13 +346,7 @@ const inspectLegacy = (
     exceedsEnd(parsed.ranges.code.offset, parsed.ranges.code.length, fileSize)
   )
     return unrecognized("bytes are not a Qualcomm MBN header");
-  return {
-    kind: "legacy",
-    header: parsed.header,
-    ranges: parsed.ranges,
-    readableEnd: parsed.readableEnd,
-    limitations: parsed.limitations,
-  };
+  return { ...parsed, kind: "legacy" };
 };
 
 /** True only for a legacy header. ELF images, including ELF MBNs, are false. */
@@ -421,6 +412,9 @@ const elfInspection = (
   limitations: findings.limitations,
 });
 
+const unreadElfTable = (preface: ElfPreface, limitation: string) =>
+  elfInspection(preface, null, null, elfFindings([limitation]));
+
 const tablePastFile = (fileSize: number): string =>
   `program header table extends past the ${String(fileSize)}-byte file`;
 
@@ -432,33 +426,21 @@ export const qualcommMbnElfTableSpan = (
   const preface = readElfPreface(prefix, fileSize);
   if (preface.kind !== "preface") return preface;
   if (preface.programCount === EXTENDED_PROGRAM_COUNT)
-    return elfInspection(
+    return unreadElfTable(
       preface,
-      null,
-      null,
-      elfFindings([
-        "program header count 65535 is the ELF extended numbering sentinel; the hash segment is unknown",
-      ]),
+      "program header count 65535 is the ELF extended numbering sentinel; the hash segment is unknown",
     );
   const offset = safeUint(preface.programOffset);
   const expected = elfProgramHeaderWidth(preface.header.elfClass);
   if (offset === null)
-    return elfInspection(
+    return unreadElfTable(
       preface,
-      null,
-      null,
-      elfFindings([
-        "program header offset does not fit in a safe integer; the hash segment is unknown",
-      ]),
+      "program header offset does not fit in a safe integer; the hash segment is unknown",
     );
   if (preface.programCount > 0 && preface.programWidth !== expected)
-    return elfInspection(
+    return unreadElfTable(
       preface,
-      null,
-      null,
-      elfFindings([
-        `program header entry size ${String(preface.programWidth)} is not the ELF${String(preface.header.elfClass)} size; the hash segment is unknown`,
-      ]),
+      `program header entry size ${String(preface.programWidth)} is not the ELF${String(preface.header.elfClass)} size; the hash segment is unknown`,
     );
   const bytes = preface.programCount * preface.programWidth;
   if (
@@ -466,12 +448,7 @@ export const qualcommMbnElfTableSpan = (
     offset > fileSize ||
     bytes > fileSize - offset
   )
-    return elfInspection(
-      preface,
-      null,
-      null,
-      elfFindings([tablePastFile(fileSize)]),
-    );
+    return unreadElfTable(preface, tablePastFile(fileSize));
   if (preface.programCount === 0)
     return elfInspection(preface, null, null, elfFindings([], []));
   return { kind: "span", offset, length: bytes };
@@ -535,13 +512,9 @@ const selectElfHashSegment = (
   if (preface.kind !== "preface") return preface;
   const rows = walkPrograms(table, preface);
   if (rows === null)
-    return elfInspection(
+    return unreadElfTable(
       preface,
-      null,
-      null,
-      elfFindings([
-        "program header table could not be read; the hash segment is unknown",
-      ]),
+      "program header table could not be read; the hash segment is unknown",
     );
   const [first, ...rest] = rows.filter(
     (row) => row.segmentType === HASH_SEGMENT_TYPE,

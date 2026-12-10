@@ -606,33 +606,25 @@ export const ghidraRiscvLoadPreparationFailure = (
     return report === undefined
       ? undefined
       : "The Ghidra session reported a RISC-V load preparation that the profile did not commit.";
-  if (report === undefined)
-    return `The Ghidra session did not report the committed RISC-V load preparation ${expected.policy}.`;
-  if ("refused" in report)
+  if (report !== undefined && "refused" in report)
     return `REA could not prepare Ghidra's memory map for ${sectionLabel(expected.code)}: ${report.refused}`;
-  if (report.policy !== expected.policy)
+  if (report === undefined || report.policy !== expected.policy)
     return `The Ghidra session did not report the committed RISC-V load preparation ${expected.policy}.`;
   // A moved code block and its reservation trade spaces; canonical code stays put.
-  const mismatch =
-    report.outcome === "moved"
-      ? (preparedMismatch(
-          expected.code,
-          report.code,
-          ["overlay", "default"],
-          defaultSpace,
-        ) ??
-        preparedMismatch(
-          expected.reservation,
-          report.reservation,
-          ["default", "overlay"],
-          defaultSpace,
-        ))
-      : preparedMismatch(
-          expected.code,
-          report.code,
-          ["default", "default"],
-          defaultSpace,
-        );
+  const moved = report.outcome === "moved";
+  let mismatch = preparedMismatch(
+    expected.code,
+    report.code,
+    [moved ? "overlay" : "default", "default"],
+    defaultSpace,
+  );
+  if (mismatch === undefined && moved)
+    mismatch = preparedMismatch(
+      expected.reservation,
+      report.reservation,
+      ["default", "overlay"],
+      defaultSpace,
+    );
   return mismatch === undefined
     ? undefined
     : `The RISC-V load preparation did not act on the committed sections. ${mismatch}.`;

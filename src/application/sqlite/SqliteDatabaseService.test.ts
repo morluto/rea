@@ -92,6 +92,12 @@ it.each([
 );
 
 it("accepts sqlite_schema rows without requiring a fabricated declaration", async () => {
+  const selectedTable = (table: string) => ({
+    path: "/selected.db",
+    table,
+    columns: ["name", "type"],
+    schema_scope: "selected_table" as const,
+  });
   const report = {
     ...fixture(),
     schema: {
@@ -129,12 +135,7 @@ it("accepts sqlite_schema rows without requiring a fabricated declaration", asyn
   const service = new SqliteDatabaseService({
     inspect: async () => ok(execution(report)),
   });
-  const result = await service.inspect({
-    path: "/selected.db",
-    table: "sqlite_schema",
-    columns: ["name", "type"],
-    schema_scope: "selected_table",
-  });
+  const result = await service.inspect(selectedTable("sqlite_schema"));
   expect(result.ok).toBe(true);
 
   const foreign = {
@@ -159,12 +160,7 @@ it("accepts sqlite_schema rows without requiring a fabricated declaration", asyn
     inspect: async () => ok(execution(foreign)),
   });
   expect(
-    await foreignService.inspect({
-      path: "/selected.db",
-      table: "sqlite_schema",
-      columns: ["name", "type"],
-      schema_scope: "selected_table",
-    }),
+    await foreignService.inspect(selectedTable("sqlite_schema")),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
 
   // The documented `sqlite_master` alias reaches the same admission decision, so a caller that
@@ -177,32 +173,18 @@ it("accepts sqlite_schema rows without requiring a fabricated declaration", asyn
     inspect: async () => ok(execution(aliasRows)),
   });
   expect(
-    await aliasService.inspect({
-      path: "/selected.db",
-      table: "sqlite_master",
-      columns: ["name", "type"],
-      schema_scope: "selected_table",
-    }),
+    await aliasService.inspect(selectedTable("sqlite_master")),
   ).toMatchObject({ ok: true });
   expect(
     await new SqliteDatabaseService({
       inspect: async () => ok(execution({ ...foreign, rows: aliasRows.rows })),
-    }).inspect({
-      path: "/selected.db",
-      table: "sqlite_master",
-      columns: ["name", "type"],
-      schema_scope: "selected_table",
-    }),
+    }).inspect(selectedTable("sqlite_master")),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
 
-  expect(
-    await service.inspect({
-      path: "/selected.db",
-      table: "missing",
-      columns: ["name", "type"],
-      schema_scope: "selected_table",
-    }),
-  ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+  expect(await service.inspect(selectedTable("missing"))).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisOutputError" },
+  });
 });
 
 // Evidence format 1 requires the reported worker deadline; a report from an

@@ -275,6 +275,14 @@ export const skillDestinations = (
   return selection.destinations;
 };
 
+const throwSkillReadCleanupFailure = (cause: unknown): void => {
+  if (
+    cause instanceof RegularFileCleanupFailure ||
+    cause instanceof ArtifactReaderFailure
+  )
+    throw cause;
+};
+
 /** Resolve existing REA-owned skill roots using setup's canonical destinations. */
 export const existingSkillDestinations = async (
   home: string,
@@ -306,11 +314,7 @@ export const existingSkillDestinations = async (
       if (isManagedSkillManifest(content)) existing.push(destination);
     } catch (cause: unknown) {
       if (isEnoentError(cause)) continue;
-      if (
-        cause instanceof RegularFileCleanupFailure ||
-        cause instanceof ArtifactReaderFailure
-      )
-        throw cause;
+      throwSkillReadCleanupFailure(cause);
       if (cause instanceof NonRegularFileReadError) continue;
       issues.push({
         client: destination.client,
@@ -515,11 +519,7 @@ const inspectCanonicalSkill = async (
       try {
         original = await readOptionalSkillState(destination, resources);
       } catch (cause: unknown) {
-        if (
-          cause instanceof RegularFileCleanupFailure ||
-          cause instanceof ArtifactReaderFailure
-        )
-          throw cause;
+        throwSkillReadCleanupFailure(cause);
         rootIssues.push({
           path: destination,
           kind: "unreadable",
@@ -581,11 +581,7 @@ export const canonicalSkillNeedsInstall = async (
     );
     return !inspection.ok || !inspection.value.canonical;
   } catch (cause: unknown) {
-    if (
-      cause instanceof RegularFileCleanupFailure ||
-      cause instanceof ArtifactReaderFailure
-    )
-      throw cause;
+    throwSkillReadCleanupFailure(cause);
     // A copy needs attention; selected-root admission decides whether it may be installed.
     void cause;
     return true;

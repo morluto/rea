@@ -18,7 +18,6 @@ import {
 } from "../playwrightTrace/playwrightTrace.js";
 import { playwrightTraceViewRequestSchema } from "../playwrightTrace/playwrightTraceQuery.js";
 import { ok } from "../result.js";
-import type { JsonValue } from "../jsonValue.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
@@ -31,15 +30,11 @@ import {
 import {
   analysisViewCoverageSchema,
   boundedViewLimitations,
-  pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
-import { pickFields, selectViewRows, filterSet } from "./selectViewRows.js";
+import { pickFields, filterSet } from "./selectViewRows.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import {
-  PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 
 export const playwrightTraceViewContextSchema = playwrightTraceSchema
   .omit({
@@ -196,42 +191,47 @@ const candidateIndices = <Row extends object>(
   return indices.sort((left, right) => left - right);
 };
 
-const selectIndexedRows = <
-  Key extends string,
-  Source extends Record<Key, string | null>,
-  Row,
->(
-  report: PlaywrightTrace,
-  rows: readonly Source[],
-  filterPairs: readonly (readonly [Key, readonly string[] | undefined])[],
-  view: { readonly offset: number; readonly limit: number },
-  project: (row: Source) => Row,
-) => {
-  const filters: [Key, ReadonlySet<string>][] = [];
-  for (const [key, values] of filterPairs) {
-    const filter = filterSet(values);
-    if (filter !== undefined) filters.push([key, filter]);
-  }
-  const first = filters[0];
-  if (first === undefined)
-    return selectViewRows(rows, view, undefined, project);
-  const [key, filter] = first;
-  const matches = (row: Source) =>
-    filters.every(([field, allowed]) => {
-      const value = row[field];
-      return value !== null && allowed.has(value);
-    });
-  const candidates = candidateIndices(report, rows, key, filter);
-  if (candidates === undefined)
-    return selectViewRows(rows, view, matches, project);
-  // Exact index hits already supply the total unless another filter applies.
-  return selectViewRows(
-    candidates,
-    view,
-    filters.length > 1 ? (index) => matches(rows[index]!) : undefined,
-    (index) => project(rows[index]!),
-  );
-};
+const createIndexedRowSelector =
+  (
+    report: PlaywrightTrace,
+    view: Exclude<View, { collection: "event-text" }>,
+    page: { readonly parent_evidence_id: string },
+  ) =>
+  <Key extends string, Source extends Record<Key, string | null>, Row>(
+    rows: readonly Source[],
+    filterPairs: readonly (readonly [Key, readonly string[] | undefined])[],
+    project: (row: Source) => Row,
+  ) => {
+    const filters: [Key, ReadonlySet<string>][] = [];
+    for (const [key, values] of filterPairs) {
+      const filter = filterSet(values);
+      if (filter !== undefined) filters.push([key, filter]);
+    }
+    const first = filters[0];
+    const candidates =
+      first === undefined
+        ? undefined
+        : candidateIndices(report, rows, ...first);
+    const matches = (row: Source) =>
+      filters.every(([field, allowed]) => {
+        const value = row[field];
+        return value !== null && allowed.has(value);
+      });
+    // Exact index hits already supply the total unless another filter applies.
+    const needsFilter =
+      first !== undefined && (candidates === undefined || filters.length > 1);
+    return selectViewPageWithSingleRowFallback(
+      rows,
+      view,
+      {
+        matches: needsFilter ? matches : undefined,
+        project,
+        candidateIndices: candidates,
+      },
+      page,
+      `Playwright trace ${view.collection}`,
+    );
+  };
 
 const createRowProjector = <Collection extends keyof typeof requiredFields>(
   collection: Collection,
@@ -253,10 +253,11 @@ const createRowProjector = <Collection extends keyof typeof requiredFields>(
 const selectRows = (
   report: PlaywrightTrace,
   view: Exclude<View, { collection: "event-text" }>,
+  page: { readonly parent_evidence_id: string },
 ) => {
+  const select = createIndexedRowSelector(report, view, page);
   if (view.collection === "events")
-    return selectIndexedRows(
-      report,
+    return select(
       report.events,
       [
         ["event_id", view.event_ids],
@@ -264,35 +265,28 @@ const selectRows = (
         ["stream_id", view.stream_ids],
         ["kind", view.kinds],
       ],
-      view,
       createEventProjector(view),
     );
   if (view.collection === "members") {
-    return selectIndexedRows(
-      report,
+    return select(
       report.members,
       [
         ["member_id", view.member_ids],
         ["path", view.paths],
       ],
-      view,
       createRowProjector(view.collection, view.fields),
     );
   }
   if (view.collection === "streams") {
-    return selectIndexedRows(
-      report,
+    return select(
       report.streams,
       [["stream_id", view.stream_ids]],
-      view,
       createRowProjector(view.collection, view.fields),
     );
   }
-  return selectIndexedRows(
-    report,
+  return select(
     report.diagnostics,
     [["code", view.codes]],
-    view,
     createRowProjector(view.collection, view.fields),
   );
 };
@@ -373,48 +367,15 @@ export const projectPlaywrightTraceView = (
   };
   if (view.kind === "summary")
     return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
-  if (view.collection === "event-text") {
-    const text = selectEventText(parsed.value, view);
-    return text.ok
-      ? ok({
-          ...shared,
-          ...context,
-          kind: "playwright-trace" as const,
-          view,
-          ...text.value,
-        })
-      : text;
-  }
-  const selected = selectRows(parsed.value, view);
   const page = {
     ...shared,
     ...context,
     kind: "playwright-trace" as const,
     view,
   };
-  type Row = (typeof selected.rows)[number];
-  const fitted = selectByteBoundedViewRows<Row, Row>(
-    selected.rows,
-    { offset: 0, limit: selected.rows.length },
-    { matches: undefined, project: (row) => row },
-    {
-      parentEvidenceId: parent.evidenceId,
-      envelope: {
-        ...page,
-        coverage: PLACEHOLDER_COVERAGE,
-        items: [],
-      } as JsonValue,
-      facet: `Playwright trace ${view.collection}`,
-    },
-  );
-  if (!fitted.ok) return fitted;
-  return ok({
-    ...page,
-    items: selected.rows.slice(0, fitted.value.rows.length),
-    coverage: pageViewCoverage(
-      view.offset,
-      fitted.value.rows.length,
-      selected.total,
-    ),
-  });
+  if (view.collection === "event-text") {
+    const text = selectEventText(parsed.value, view);
+    return text.ok ? ok({ ...page, ...text.value }) : text;
+  }
+  return ok({ ...page, ...selectRows(parsed.value, view, page) });
 };

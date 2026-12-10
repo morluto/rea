@@ -198,3 +198,13 @@ it("advertises type reference search with the same evidence effects as type insp
   expect(search?.effects).toMatchObject({ mutatesTarget: false });
   expect(search?.annotations).toMatchObject({ destructiveHint: false });
 });
+
+it("advertises search_instructions with search_bytes' evidence-only effects", () => {
+  const contract = contractNamed("search_instructions");
+  expect(contract?.effects).toEqual(contractNamed("search_bytes")?.effects);
+  expect(contract?.effects).toMatchObject({
+    mutatesTarget: false,
+    mayDiscardData: false,
+  });
+  expect(contract?.annotations.destructiveHint).toBe(false);
+});

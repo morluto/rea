@@ -1,9 +1,12 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { erlangBeamSchema, type ErlangBeam } from "../erlang/beam.js";
+import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
+  completeDelivery,
+  summaryDelivery,
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
@@ -11,16 +14,14 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  selectedViewPage,
+  artifactReportContext,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import {
-  filterSet,
-  pickSourceOrderedFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+  PLACEHOLDER_COVERAGE,
+  selectViewPageWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
 
 const atom = erlangBeamSchema.shape.atoms.unwrap().element;
 const exported = erlangBeamSchema.shape.exports.unwrap().element;
@@ -93,21 +94,67 @@ export const erlangBeamSummarySchema = erlangBeamSchema
     }),
     limitation_count: count,
   });
-export const erlangBeamCompleteDeliveryShape = {
-  detail: z.literal("complete").optional().default("complete"),
-  view: z.never().exactOptional(),
-};
-export const erlangBeamSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  view: erlangBeamViewRequestSchema.exactOptional(),
-};
+export const erlangBeamCompleteDeliveryShape = completeDelivery();
+export const erlangBeamSummaryDeliveryShape = summaryDelivery(
+  erlangBeamViewRequestSchema,
+);
 const readReport = createAnalysisViewResultReader(erlangBeamSchema);
 type Table = "atoms" | "exports" | "imports" | "lambdas" | "chunks";
 type Row = NonNullable<ErlangBeam[Table]>[number];
 type BeamView = z.infer<typeof erlangBeamViewRequestSchema>;
 
-/** Select already parsed rows; original atom/lambda indexes are never repurposed. */
-const selectRows = (source: readonly Row[], view: BeamView) => {
+/** Project retained BEAM facts without reopening files or reinterpreting chunks. */
+export const projectErlangBeamView = (
+  parent: AnalysisViewParent,
+  admitted: AdmittedView,
+) => {
+  const view = ownedView<SummaryAnalysisView | BeamView>(
+    admitted,
+    "summary",
+    "beam",
+  );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "BEAM Evidence supports summary and beam views.",
+    );
+  const parsed = readReport(parent);
+  if (!parsed.ok) return parsed;
+  const { atoms, exports, imports, lambdas, chunks, limitations, ...identity } =
+    parsed.value;
+  const summary = {
+    ...identity,
+    counts: {
+      atoms: atoms?.length ?? null,
+      exports: exports?.length ?? null,
+      imports: imports?.length ?? null,
+      lambdas: lambdas?.length ?? null,
+      chunks: chunks.length,
+    },
+    limitation_count: limitations.length,
+  };
+  const shared = {
+    ...artifactReportContext(parent, "inspect_erlang_beam", parsed.value),
+    unknowns: Object.entries(summary.counts)
+      .filter(([, count]) => count === null)
+      .map(
+        ([key]) =>
+          `No ${key} table was decoded; runtime absence is not established.`,
+      ),
+  };
+  if (view.kind === "summary")
+    return completeSummaryView(shared, view, summary, summary.counts.chunks);
+  const page = { collection: view.collection, items: [] };
+  const envelope = {
+    ...shared,
+    kind: "beam" as const,
+    view,
+    beam: summary,
+    page,
+  };
+  const rows: readonly Row[] | null = parsed.value[view.collection];
+  if (rows === null)
+    return ok({ ...envelope, coverage: unavailableViewCoverage() });
+  // Select already parsed rows; original atom/lambda indexes are never repurposed.
   const names = filterSet(view.names);
   const indices = filterSet(view.indices);
   const modules = filterSet(
@@ -129,69 +176,13 @@ const selectRows = (source: readonly Row[], view: BeamView) => {
                 modules.has(row.module)))
           );
         };
-  return selectViewRows(source, view, matches, project, indices);
-};
-
-/** Project retained BEAM facts without reopening files or reinterpreting chunks. */
-export const projectErlangBeamView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof erlangBeamViewRequestSchema>
-  >(admitted, "summary", "beam");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "BEAM Evidence supports summary and beam views.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const { atoms, exports, imports, lambdas, chunks, limitations, ...identity } =
-    parsed.value;
-  const summary = {
-    ...identity,
-    counts: {
-      atoms: atoms?.length ?? null,
-      exports: exports?.length ?? null,
-      imports: imports?.length ?? null,
-      lambdas: lambdas?.length ?? null,
-      chunks: chunks.length,
-    },
-    limitation_count: limitations.length,
-  };
-  const shared = {
-    ...viewParentIdentity(parent, "inspect_erlang_beam"),
-    artifact: {
-      path: identity.artifact.path,
-      sha256: identity.artifact.sha256,
-    },
-    limitations: boundedViewLimitations(parent, limitations),
-    unknowns: (["atoms", "exports", "imports", "lambdas"] as const)
-      .filter((key) => summary.counts[key] === null)
-      .map(
-        (key) =>
-          `No ${key} table was decoded; runtime absence is not established.`,
-      ),
-  };
-  if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary,
-      coverage: completeWithinViewCoverage(chunks.length),
-    });
-  const rows = parsed.value[view.collection];
-  const { items, coverage } =
-    rows === null
-      ? { items: [], coverage: unavailableViewCoverage() }
-      : selectedViewPage(view.offset, selectRows(rows, view));
-  return ok({
-    ...shared,
-    kind: "beam" as const,
+  const { items, coverage } = selectViewPageWithSingleRowFallback(
+    rows,
     view,
-    beam: summary,
-    page: { collection: view.collection, items },
-    coverage,
-  });
+    { matches, project, candidateIndices: indices },
+    envelope,
+    `BEAM ${view.collection}`,
+    { envelope: { ...envelope, coverage: PLACEHOLDER_COVERAGE } as JsonValue },
+  );
+  return ok({ ...envelope, page: { ...page, items }, coverage });
 };

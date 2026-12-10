@@ -1,3 +1,4 @@
+import { observedFileInventoryEvidence } from "../../tests/fixtures/artifactComparisonInventory.js";
 import { unknownTarget } from "./targetIdentity.js";
 import { expect, it } from "vitest";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
@@ -26,22 +27,24 @@ import {
 import { resolveArtifactReaderLimits } from "./artifactReaderLimits.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
+const changedDimensions = (...dimensions: string[]) => ({
+  status: "changed",
+  changes: [{ classification: "changed", dimensions }],
+});
+
+const expectedPathChange = (
+  logicalPath: string,
+  classification: string,
+  dimension: string,
+) =>
+  expect.objectContaining({
+    logical_path: logicalPath,
+    classification,
+    dimensions: [dimension],
+  });
+
 const inventoryCarrier = (inventory: ArtifactInventoryResult) =>
-  createEvidence(
-    {
-      path: "packing-observation",
-      sha256: inventory.manifest.root_sha256,
-      format: inventory.manifest.root_format,
-    },
-    ARTIFACT_COMPARISON_EXAMPLE.left.provider,
-    {
-      operation: "inventory_artifact",
-      parameters: {},
-      result: inventory,
-      confidence: "observed",
-      authority: "shipped-artifact",
-    },
-  );
+  observedFileInventoryEvidence(inventory, "packing-observation");
 
 /** Recommit observation variants so comparisons exercise valid Evidence carriers. */
 const commit = (inventory: ArtifactInventoryResult) => {
@@ -181,11 +184,7 @@ it.each(["left", "right"] as const)(
       status: "truncated",
       summary: { changed: 0 },
       changes: expect.arrayContaining([
-        expect.objectContaining({
-          logical_path: "one.js",
-          classification: "unknown",
-          dimensions: ["availability"],
-        }),
+        expectedPathChange("one.js", "unknown", "availability"),
       ]),
     });
     expect(compareArtifacts(evidence, evidence)).toMatchObject({
@@ -227,11 +226,7 @@ it("does not infer a relation change when a retained edge's logical parent is om
     status: "truncated",
     summary: { changed: 0 },
     changes: expect.arrayContaining([
-      expect.objectContaining({
-        logical_path: "one.js",
-        classification: "unknown",
-        dimensions: ["availability"],
-      }),
+      expectedPathChange("one.js", "unknown", "availability"),
     ]),
   });
 });
@@ -254,11 +249,7 @@ it("compares complete relations when an unrelated node is omitted", () => {
   expect(result).toMatchObject({
     status: "truncated",
     changes: expect.arrayContaining([
-      expect.objectContaining({
-        logical_path: "one.js",
-        classification: "changed",
-        dimensions: ["relations"],
-      }),
+      expectedPathChange("one.js", "changed", "relations"),
     ]),
   });
 });
@@ -383,10 +374,7 @@ it("retains definite kind and format changes between known occurrence values", (
       artifact_format: "file",
     }),
   );
-  expect(result).toMatchObject({
-    status: "changed",
-    changes: [{ classification: "changed", dimensions: ["kind", "format"] }],
-  });
+  expect(result).toMatchObject(changedDimensions("kind", "format"));
 });
 
 it.each(["media_type", "architecture"] as const)(
@@ -423,10 +411,7 @@ it.each([
 ] as const)("compares known packing declarations %s to %s", (left, right) => {
   expect(
     compareArtifacts(packingObservation(left), packingObservation(right)),
-  ).toMatchObject({
-    status: "changed",
-    changes: [{ classification: "changed", dimensions: ["metadata"] }],
-  });
+  ).toMatchObject(changedDimensions("metadata"));
 });
 
 it.each([
@@ -454,12 +439,7 @@ it("retains proven content changes alongside unknown packing metadata", () => {
       packingObservation(undefined),
       packingObservation(true, "verified", true),
     ),
-  ).toMatchObject({
-    status: "changed",
-    changes: [
-      { classification: "changed", dimensions: ["content", "availability"] },
-    ],
-  });
+  ).toMatchObject(changedDimensions("content", "availability"));
 });
 
 it("retains known packing changes when content is unavailable", () => {
@@ -468,12 +448,7 @@ it("retains known packing changes when content is unavailable", () => {
       packingObservation(false),
       packingObservation(true, "unavailable"),
     ),
-  ).toMatchObject({
-    status: "changed",
-    changes: [
-      { classification: "changed", dimensions: ["metadata", "availability"] },
-    ],
-  });
+  ).toMatchObject(changedDimensions("metadata", "availability"));
 });
 
 it("compares declared digests without using limitation prose", () => {
@@ -654,10 +629,7 @@ it("compares MetaTrader resource declarations with identical payload bytes", () 
         recordObservation({ ...resource, ...changed }, content),
       ),
       JSON.stringify(changed),
-    ).toMatchObject({
-      status: "changed",
-      changes: [{ classification: "changed", dimensions: ["metadata"] }],
-    });
+    ).toMatchObject(changedDimensions("metadata"));
   // The table position is layout, not a declaration.
   expect(
     compareArtifacts(
@@ -712,10 +684,7 @@ it("compares NDS CPU entry addresses with identical member content", () => {
       recordObservation(arm9, content),
       recordObservation({ ...arm9, entry_address: 0x0200_0004 }, content),
     ),
-  ).toMatchObject({
-    status: "changed",
-    changes: [{ classification: "changed", dimensions: ["metadata"] }],
-  });
+  ).toMatchObject(changedDimensions("metadata"));
 });
 
 it("compares NDS overlay RAM addresses with identical member content and ignores FAT IDs", () => {
@@ -749,10 +718,7 @@ it("compares NDS overlay RAM addresses with identical member content and ignores
         content,
       ),
     ),
-  ).toMatchObject({
-    status: "changed",
-    changes: [{ classification: "changed", dimensions: ["metadata"] }],
-  });
+  ).toMatchObject(changedDimensions("metadata"));
   expect(
     compareArtifacts(
       left,
@@ -889,10 +855,7 @@ it("compares an ESP segment declaration without its layout or derived class", ()
   ).toMatchObject({ status: "unchanged", changes: [] });
   expect(
     compareArtifacts(declared(espImageSegment), declared(movedSegment)),
-  ).toMatchObject({
-    status: "changed",
-    changes: [{ classification: "changed", dimensions: ["metadata"] }],
-  });
+  ).toMatchObject(changedDimensions("metadata"));
 });
 
 const ubiVolume: FormatMetadata = {
@@ -931,10 +894,7 @@ it("compares a UBI volume declaration without its PEB placement", () => {
   // A renumbered volume keeps its path and bytes but not its lookup identity.
   expect(
     compareArtifacts(declared(ubiVolume), declared({ ...ubiVolume, id: 1 })),
-  ).toMatchObject({
-    status: "changed",
-    changes: [{ classification: "changed", dimensions: ["metadata"] }],
-  });
+  ).toMatchObject(changedDimensions("metadata"));
 });
 
 it("retains a changed declaration when content is unavailable", () => {
@@ -946,12 +906,7 @@ it("retains a changed declaration when content is unavailable", () => {
         format_metadata: movedSegment,
       }),
     ),
-  ).toMatchObject({
-    status: "changed",
-    changes: [
-      { classification: "changed", dimensions: ["metadata", "availability"] },
-    ],
-  });
+  ).toMatchObject(changedDimensions("metadata", "availability"));
   // Declared dimensions keep the schema order, ahead of availability.
   expect(
     compareArtifacts(
@@ -1049,13 +1004,7 @@ it("compares a node-less record of any compared kind by its declaration", () => 
       recordObservation(espImageSegment),
       recordObservation(movedSegment),
     ).changes,
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: "record",
-      classification: "changed",
-      dimensions: ["metadata"],
-    }),
-  ]);
+  ).toEqual([expectedPathChange("record", "changed", "metadata")]);
 });
 
 it("compares node-less records by declaration and keeps content changes", () => {
@@ -1070,26 +1019,14 @@ it("compares node-less records by declaration and keeps content changes", () => 
       recordObservation(runtimeOption),
       recordObservation({ ...runtimeOption, source_name: "pyi-python-flag O" }),
     ).changes,
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: "record",
-      classification: "changed",
-      dimensions: ["metadata"],
-    }),
-  ]);
+  ).toEqual([expectedPathChange("record", "changed", "metadata")]);
   // Equal declarations do not hide a change in content that a record names.
   expect(
     compareArtifacts(
       recordObservation(runtimeOption, { content: "a" }),
       recordObservation(runtimeOption, { content: "b" }),
     ).changes,
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: "record",
-      classification: "changed",
-      dimensions: ["content"],
-    }),
-  ]);
+  ).toEqual([expectedPathChange("record", "changed", "content")]);
 });
 
 it("compares a node-less record's occurrence fields but not its limitations", () => {
@@ -1127,13 +1064,7 @@ it("compares a node-less record's occurrence fields but not its limitations", ()
       plain,
       recordObservation(namespace, { executable: true, limitations: [caveat] }),
     ).changes,
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: "record",
-      classification: "changed",
-      dimensions: ["executable"],
-    }),
-  ]);
+  ).toEqual([expectedPathChange("record", "changed", "executable")]);
   // Limitations describe the observation, so a caveat alone is no change.
   expect(compareArtifacts(plain, recordObservation(namespace))).toMatchObject({
     status: "unchanged",
@@ -1149,13 +1080,7 @@ it("compares a node-less record's recorded ASAR storage", () => {
       recordObservation(runtimeOption, { unpacked: false }),
       recordObservation(runtimeOption, { unpacked: true }),
     ).changes,
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: "record",
-      classification: "changed",
-      dimensions: ["metadata"],
-    }),
-  ]);
+  ).toEqual([expectedPathChange("record", "changed", "metadata")]);
   expect(
     compareArtifacts(
       recordObservation(runtimeOption, { unpacked: true }),
@@ -1263,13 +1188,7 @@ it("reports stored directory filename spelling changes on symlinks and unavailab
     ),
   ).toMatchObject({
     status: "changed",
-    changes: [
-      expect.objectContaining({
-        logical_path: nfc,
-        classification: "changed",
-        dimensions: ["metadata"],
-      }),
-    ],
+    changes: [expectedPathChange(nfc, "changed", "metadata")],
   });
 
   expect(
