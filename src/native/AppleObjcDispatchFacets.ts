@@ -253,6 +253,7 @@ export const decodeObjcDispatchFacets = (input: {
       u32: read.u32,
       pointer: read.pointer,
       resolvePointer: read.resolvePointer,
+      bound: read.bound,
       string: read.string,
       location: read.location,
       evidence: read.evidence,

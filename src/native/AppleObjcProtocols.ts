@@ -15,7 +15,10 @@ import type { SwiftNominalReaders } from "./AppleSwiftNominalTypes.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** A failed list still owns the names read before its unreadable suffix. */
+/**
+ * A partial list still owns every name it read: those before an unreadable
+ * list, and those around an unreadable or bound entry.
+ */
 export type ObjcProtocolListResult = Result<
   string[],
   {
@@ -55,6 +58,10 @@ export const createObjcProtocolReader = (input: {
     pointer(address: bigint): bigint;
     /** Pointer fixup outcome so `_classProperties` distinguishes null from bind/unknown. */
     resolvePointer(address: bigint): PointerResolution;
+    /** The symbol a pointer at `address` is bound to, when it is a bind fixup. */
+    bound(
+      address: bigint,
+    ): { readonly symbol: string; readonly library: string | null } | undefined;
     /** Plain 64-bit data, never a fixup. */
     u64(address: bigint): bigint;
     i32(address: bigint): number;
@@ -81,16 +88,42 @@ export const createObjcProtocolReader = (input: {
           name: "objc_protocol_list_entries",
           maximum: 20_000,
         });
+      // Each entry is its own pointer slot: an unreadable or bound entry
+      // leaves the list partial, and the entries after it are still read.
+      const entryFailures: string[] = [];
       for (let index = 0n; index < count; index++) {
         if (!read.admit()) {
           onTruncated?.();
           break;
         }
-        const protocol = read.pointer(address + 8n + index * 8n);
-        names.push(name(protocol));
+        const slot = address + 8n + index * 8n;
+        const entry = `entry at 0x${slot.toString(16)}`;
+        // A bind names a protocol in another image, not an address here.
+        const external = read.bound(slot);
+        if (external !== undefined) {
+          entryFailures.push(
+            `${entry} is bound to ${external.symbol}${external.library === null ? "" : ` in ${external.library}`} and is not read as a protocol declaration`,
+          );
+          continue;
+        }
+        let protocol: bigint;
+        try {
+          protocol = read.pointer(slot);
+          names.push(name(protocol));
+        } catch (cause: unknown) {
+          if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
+          entryFailures.push(`${entry}: ${errorMessage(cause)}`);
+          continue;
+        }
         yield protocol;
       }
-      return ok(names);
+      return entryFailures.length === 0
+        ? ok(names)
+        : err({
+            _tag: "ProtocolListUnreadable",
+            names,
+            reason: entryFailures.join("; "),
+          });
     } catch (cause: unknown) {
       if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
       return err({
