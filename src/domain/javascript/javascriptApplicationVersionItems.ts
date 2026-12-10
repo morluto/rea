@@ -1,4 +1,4 @@
-import { countValues } from "../valueCounts.js";
+import { consumeCount, countValues, incrementCount } from "../valueCounts.js";
 import { sameOrderedStrings, uniqueSorted } from "../canonicalOrdering.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { absenceClaimable, canonicalJson } from "../comparisonSemantics.js";
@@ -528,25 +528,22 @@ interface RelationshipBucket {
   readonly possible: string[];
 }
 
+const exceedsPossibleCounterparts = (
+  { comparable }: RelationshipBucket,
+  other: RelationshipBucket,
+): boolean => {
+  const available = countValues(other.comparable);
+  for (const key of other.possible) incrementCount(available, key);
+  return comparable.some((key) => !consumeCount(available, key));
+};
+
 /** A candidate can explain a missing counterpart but cannot prove a change. */
 const unexplainedRelationshipDifference = (
   left: RelationshipBucket,
   right: RelationshipBucket,
-): boolean => {
-  const leftCounts = countValues(left.comparable);
-  const rightCounts = countValues(right.comparable);
-  const leftCandidateCounts = countValues(left.possible);
-  const rightCandidateCounts = countValues(right.possible);
-  for (const key of new Set([...leftCounts.keys(), ...rightCounts.keys()])) {
-    const difference = (leftCounts.get(key) ?? 0) - (rightCounts.get(key) ?? 0);
-    if (
-      difference > (rightCandidateCounts.get(key) ?? 0) ||
-      -difference > (leftCandidateCounts.get(key) ?? 0)
-    )
-      return true;
-  }
-  return false;
-};
+): boolean =>
+  exceedsPossibleCounterparts(left, right) ||
+  exceedsPossibleCounterparts(right, left);
 
 const relationshipFacts = (
   node: ApplicationNode,
