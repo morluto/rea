@@ -16,7 +16,7 @@ import {
   byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
-import { filterSet } from "./selectViewRows.js";
+import { filterSet, selectViewRows } from "./selectViewRows.js";
 import { nameFilter } from "./namePrefixFilter.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
@@ -159,14 +159,21 @@ const stringsPage = <Shared extends object>(
     ),
     decode_coverage: report.coverage,
   };
+  const project = (row: StringRow) => row;
   const page = selectByteBoundedViewRows(
     rows,
     view,
-    { matches, project: (row) => row },
+    { matches, project },
     byteBoundedItemsPageOwner(parent.evidenceId, "strings", context),
   );
-  if (!page.ok) return page;
-  return ok(byteBoundedItemsPage(context, page.value));
+  // Deliver the first retained string through the transport when it exceeds the view allowance.
+  const selected = page.ok
+    ? page.value
+    : {
+        ...selectViewRows(rows, { ...view, limit: 1 }, matches, project),
+        byte_limited: true,
+      };
+  return ok(byteBoundedItemsPage(context, selected));
 };
 
 /** Project a retained decode's summary, one strings page or one manifest page. */
