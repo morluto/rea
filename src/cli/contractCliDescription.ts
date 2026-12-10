@@ -77,14 +77,16 @@ export const pathWithEvidence = {
   evidenceDelivery: true,
 } as const;
 
-export const pathEvidenceHelp = (
-  description: string,
-  pathDescription: string,
-) => ({
-  description,
-  ...pathWithEvidence,
-  fields: { path: { description: pathDescription } },
-});
+const describePath =
+  <Projection extends typeof singleCallerPath>(projection: Projection) =>
+  (description: string, pathDescription: string) => ({
+    description,
+    ...projection,
+    fields: { path: { description: pathDescription } },
+  });
+
+export const callerPathHelp = describePath(singleCallerPath);
+export const pathEvidenceHelp = describePath(pathWithEvidence);
 
 /** One contract from a contract group, keeping its exact schema types. */
 export const contractNamed = <
