@@ -1,7 +1,15 @@
+import {
+  webScreenshotRegionsSchema,
+  screenshotRegionPixelVisitBudgetSchema,
+} from "./screenshotRegion.js";
 import { appendToMapList } from "./appendToMapList.js";
 import { isDeepStrictEqual } from "node:util";
 
-import { evidenceFileTarget, evidenceLocalTarget } from "./evidence.js";
+import {
+  evidenceFileTarget,
+  evidenceLocalTarget,
+  indexEvidenceById,
+} from "./evidence.js";
 import { z } from "zod";
 import {
   ArtifactInventoryCarrierError,
@@ -107,9 +115,7 @@ export const verifyReconstruction = (
   });
   if (!bundleResult.ok) throw bundleResult.error;
   const bundle = bundleResult.value;
-  const records = new Map(
-    bundle.records.map((item) => [item.evidence_id, item]),
-  );
+  const records = indexEvidenceById(bundle.records);
   const heads = reconstructionUnknownHeads(bundle.unknowns);
   const artifactReplays = new Map<string, ArtifactReplay>();
   const screenshots: ScreenshotAssessment = {
@@ -292,6 +298,8 @@ const screenshotComparisonParametersSchema = z.strictObject({
   before_artifact_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
   after_artifact_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
   channel_threshold: z.int().min(0).max(255),
+  regions: webScreenshotRegionsSchema.optional(),
+  max_region_pixel_visits: screenshotRegionPixelVisitBudgetSchema,
   comparison_input_sha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/u)
@@ -394,8 +402,27 @@ const assessScreenshotComparison = (
         before: before.screenshot.artifact,
         after: after.screenshot.artifact,
         channel_threshold: parsed.value.channel_threshold,
+        ...(parsed.value.regions === undefined
+          ? {}
+          : { regions: parsed.value.regions }),
+        ...(parsed.value.max_region_pixel_visits === undefined
+          ? {}
+          : { max_region_pixel_visits: parsed.value.max_region_pixel_visits }),
       });
-      replayBlocker = isDeepStrictEqual(recorded, replayed)
+      const historical =
+        parsed.value.regions === undefined &&
+        parsed.value.max_region_pixel_visits === undefined &&
+        !Object.hasOwn(recorded, "changed_bounds") &&
+        !Object.hasOwn(recorded, "region_diffs");
+      const {
+        changed_bounds: _bounds,
+        region_diffs: _regions,
+        ...historicalReplay
+      } = replayed;
+      replayBlocker = isDeepStrictEqual(
+        recorded,
+        historical ? historicalReplay : replayed,
+      )
         ? null
         : "Retained screenshot pixels do not corroborate the recorded comparison.";
     } catch (cause) {

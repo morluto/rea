@@ -1,4 +1,4 @@
-import { appendToMapList } from "./appendToMapList.js";
+import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { consumeCount, countValues, incrementCount } from "./valueCounts.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
@@ -133,7 +133,7 @@ const accessibilityDimension = (
   return compareDimension(
     accessibilityMap(before.accessibility, after.accessibility, textComparable),
     accessibilityMap(after.accessibility, before.accessibility, textComparable),
-    beforeAccess.complete && afterAccess.complete && rolesComplete,
+    textComparable && rolesComplete,
     reason,
   );
 };
@@ -457,13 +457,8 @@ const networkDimension = (
       "websocket_frames",
     ]),
   );
-  const webSocketInventoryComplete = [before, after].every(
-    (inspection) =>
-      networkInventoryComplete(inspection, [
-        "websocket_connections",
-        "websocket_frames",
-      ]) && webSocketOpcodesKnown(inspection),
-  );
+  const webSocketInventoryComplete =
+    webSocketFramesComplete && [before, after].every(webSocketOpcodesKnown);
   const requestIdentities = networkIdentityCoverage(before, after);
   const metadata = sharedNetworkMetadata(before, after);
   const selected = bodyShapesSelected(before) && bodyShapesSelected(after);
@@ -805,19 +800,13 @@ const webMcpDimension = (
   before: WebMcpDiscovery | null,
   after: WebMcpDiscovery | null,
 ): Dimension => {
-  const groups = (discovery: WebMcpDiscovery | null) => {
-    const result = new Map<string, Tool[]>();
-    // optional-fact-default: null discovery fails webMcpComplete, so its values are unknown.
-    for (const tool of discovery?.tools.items ?? []) {
-      const identity = `webmcp_${digestCanonicalValue({
-        name: tool.name,
-        frame_url: tool.frame_url,
-        owner_origin: tool.owner_origin,
-      })}`;
-      appendToMapList(result, identity, tool);
-    }
-    return result;
-  };
+  const groups = (discovery: WebMcpDiscovery | null) =>
+    groupByNonNullKey(
+      // optional-fact-default: null discovery fails webMcpComplete, so its values are unknown.
+      discovery?.tools.items ?? [],
+      ({ name, frame_url, owner_origin }) =>
+        `webmcp_${digestCanonicalValue({ name, frame_url, owner_origin })}`,
+    );
   const previous = groups(before);
   const next = groups(after);
   const beforeComplete = webMcpComplete(before);
@@ -1261,16 +1250,13 @@ const scriptsDimension = (
   after: WebPageInspection,
 ): Dimension => {
   type Script = WebPageInspection["scripts"]["items"][number];
-  const groups = (inspection: WebPageInspection) => {
-    const result = new Map<string, Script[]>();
-    for (const script of inspection.scripts.items) {
-      // Inventory keys include optional metadata. Their spelling cannot prove
-      // semantic identity when that metadata is missing in another capture.
-      const identity = `scrg_${digestCanonicalValue(script.url)}`;
-      appendToMapList(result, identity, script);
-    }
-    return result;
-  };
+  // Inventory keys include optional metadata. Their spelling cannot prove
+  // semantic identity when that metadata is missing in another capture.
+  const groups = (inspection: WebPageInspection) =>
+    groupByNonNullKey(
+      inspection.scripts.items,
+      ({ url }) => `scrg_${digestCanonicalValue(url)}`,
+    );
   const previous = groups(before);
   const next = groups(after);
   const beforeComplete =
@@ -1469,7 +1455,6 @@ const accessibilityComparable = (
 ): {
   readonly text: boolean;
   readonly nodes: boolean;
-  readonly complete: boolean;
 } => {
   const text =
     inspection.accessibility.text_capture.status === "included" &&
@@ -1492,8 +1477,7 @@ const accessibilityComparable = (
       textOnlyPolicyFilter) &&
     inspection.accessibility.total_nodes ===
       inspection.accessibility.nodes.length;
-  const complete = text && nodes;
-  return { text, nodes, complete };
+  return { text, nodes };
 };
 
 const accessibilityMap = (

@@ -852,10 +852,34 @@ export const createFileMappingIndex = (
     offset,
     tryOffset,
     prefix,
-    readCString: (bytes, address, maximumBytes) =>
-      readMappedString(bytes, access, address, maximumBytes),
-    readCStringFromReader: (readPrefix, address, maximumBytes) =>
-      readMappedStringFromReader(readPrefix, access, address, maximumBytes),
+    readCString(bytes, address, maximumBytes) {
+      const reads = mappedStringReads(
+        access,
+        address,
+        maximumBytes,
+        "buffered",
+      );
+      let step = reads.next();
+      while (!step.done) {
+        const { offset, size } = step.value;
+        step = reads.next(bytes.subarray(offset, offset + size));
+      }
+      return step.value;
+    },
+    async readCStringFromReader(readPrefix, address, maximumBytes) {
+      const reads = mappedStringReads(
+        access,
+        address,
+        maximumBytes,
+        "positional",
+      );
+      let step = reads.next();
+      while (!step.done) {
+        const { offset, size } = step.value;
+        step = reads.next(await readPrefix(offset, size));
+      }
+      return step.value;
+    },
   };
 };
 
@@ -890,53 +914,29 @@ interface MappedStringAccess {
   readonly offset: (address: bigint, size: number) => number;
 }
 
-const readMappedString = (
-  bytes: Buffer,
+function* mappedStringReads(
   access: MappedStringAccess,
   address: bigint,
   maximumBytes: number,
-): Buffer => {
+  mode: "buffered" | "positional",
+): Generator<Pick<FileMapping, "offset" | "size">, Buffer, Buffer> {
   const chunks: Buffer[] = [];
   let length = 0;
   while (length <= maximumBytes) {
     const cursor = address + BigInt(length);
-    const { offset, size } = access.rangeAt(cursor, maximumBytes + 1 - length);
-    const chunk = bytes.subarray(offset, offset + size);
-    const terminator = chunk.indexOf(0);
-    const consumed = terminator < 0 ? size : terminator + 1;
-    access.offset(cursor, consumed);
-    if (terminator >= 0) {
-      const tail = chunk.subarray(0, terminator);
-      if (chunks.length === 0) return tail;
-      chunks.push(tail);
-      return Buffer.concat(chunks, length + terminator);
-    }
-    chunks.push(chunk);
-    length += size;
-  }
-  throw binaryStringReadLimit(maximumBytes);
-};
-
-const readMappedStringFromReader = async (
-  readPrefix: (offset: number, maximum: number) => Promise<Buffer>,
-  access: MappedStringAccess,
-  address: bigint,
-  maximumBytes: number,
-): Promise<Buffer> => {
-  const chunks: Buffer[] = [];
-  let length = 0;
-  while (length <= maximumBytes) {
-    const cursor = address + BigInt(length);
-    const { offset, size } = access.rangeAt(cursor, maximumBytes + 1 - length);
-    const chunk = await readPrefix(offset, size);
-    if (chunk.length === 0 || chunk.length > size)
+    const range = access.rangeAt(cursor, maximumBytes + 1 - length);
+    const chunk = yield range;
+    if (
+      mode === "positional" &&
+      (chunk.length === 0 || chunk.length > range.size)
+    )
       throw new BinaryFormatFailure(
         "truncated",
         "Mapped string reader did not supply an admitted byte prefix",
       );
+    const advance = mode === "positional" ? chunk.length : range.size;
     const terminator = chunk.indexOf(0);
-    const consumed = terminator < 0 ? chunk.length : terminator + 1;
-    access.offset(cursor, consumed);
+    access.offset(cursor, terminator < 0 ? advance : terminator + 1);
     if (terminator >= 0) {
       const tail = chunk.subarray(0, terminator);
       if (chunks.length === 0) return tail;
@@ -944,10 +944,10 @@ const readMappedStringFromReader = async (
       return Buffer.concat(chunks, length + terminator);
     }
     chunks.push(chunk);
-    length += chunk.length;
+    length += advance;
   }
   throw binaryStringReadLimit(maximumBytes);
-};
+}
 
 /** Recognize a wholly zero-filled span while refusing even partial file aliases. */
 export const isZeroFilledSpan = (

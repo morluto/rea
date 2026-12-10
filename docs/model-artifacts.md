@@ -241,7 +241,10 @@ parameter totals and accepts exact `types`. Tensor pages also accept `types`.
 Filters intersect; omitted filters mean all recorded rows and empty arrays mean
 none. Every row retains its source-scoped index. Names, keys and type labels
 follow field selection; `fields: []` returns only indices. Omitted fields return
-all recorded columns. Compact warnings use the shared bounded view budget and
+all recorded columns. Pages fit the analysis-view page byte budget: a page may
+end before `limit` and continue via `coverage.next_offset`, while a single row
+larger than the budget is returned on its own for transport delivery. Compact
+warnings use the shared bounded view budget and
 link to complete parent Evidence when messages are omitted. Page offsets count filtered
 matches, while row indices retain their original scope. Each page carries source
 identity, header coverage, array omissions, unknowns and parent Evidence links.
@@ -328,7 +331,11 @@ and `EXT1`/`EXT2`/`EXT4` in stream order, with its offset (a file offset, or an
 offset inside the stream's archive record) and `module.name`. A call or
 `BUILD` names its callable when the stream states it as a global, including
 through the memo; otherwise `name` is `null`. `BUILD` names the callable that
-produced the object it updates. `pickle.callables` groups references by name,
+produced the object it updates. An `EXT1`, `EXT2` or `EXT4` opcode states its
+callable by copyreg extension code instead of by name; that reference, and
+the calls and `BUILD` that use its result, carry the code as
+`extension_code`. Older Evidence omits it. `pickle.callables` groups
+references by name, or by extension code for a callable stated only by code,
 with counts and the first offset.
 
 `allow_listed` marks the callables PyTorch's own writer emits to rebuild
@@ -337,6 +344,12 @@ tensors and state dicts: `collections.OrderedDict`, `torch.Size`,
 `torch._utils._rebuild_parameter`, `torch._utils._rebuild_parameter_with_state`
 and the `torch.<Type>Storage` classes. For every other name, a limitation states
 that loading the file with an unrestricted unpickler would import or call it.
+A separate limitation lists the extension codes the stream uses. An unpickler
+looks each code up in its own process's copyreg extension registry and imports
+and calls the callable registered there, or refuses the file when the code is
+unregistered, so the file does not say which callable it is. Unpicklers refuse
+an extension code of 0, and read an `EXT4` code of 2^31 or more as negative and
+refuse it too; REA reports both as malformed.
 This is an observation of what the stream states, not a malware verdict: an
 allow-listed name is not proof of safety, and a foreign name is not proof of
 intent.

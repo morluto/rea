@@ -1,3 +1,4 @@
+import { createManagedStaticTestSession } from "../../fixtures/managedStaticSession.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -12,12 +13,9 @@ import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
-import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import type { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { MANAGED_NATIVE_VERIFICATION_EXAMPLE } from "../../../src/contracts/managed/managedWorkflowExamples.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { ManagedStaticProvider } from "../../../src/dotnet/ManagedStaticProvider.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
@@ -78,9 +76,7 @@ it("runs every managed static inspection independently of an active native targe
     }),
   );
   await writeFile(fieldTokenPath, fieldTokenFixture());
-  const session = composeBinarySession(new AnalysisProviderRegistry([]), [
-    new ManagedStaticProvider(),
-  ]);
+  const session = createManagedStaticTestSession();
   const { client } = await createApplicationMcpHarness({
     session,
     clientIdentity: { name: "managed-independent-mcp", version: "1.0.0" },
@@ -212,9 +208,7 @@ it("compares observed call-target names through the managed MCP contract", async
     writeFile(rightPath, fixture("WriteLine")),
     writeFile(samePath, fixture("Clear")),
   ]);
-  const session = composeBinarySession(new AnalysisProviderRegistry([]), [
-    new ManagedStaticProvider(),
-  ]);
+  const session = createManagedStaticTestSession();
   const { client } = await createApplicationMcpHarness({
     session,
     clientIdentity: { name: "managed-call-target-test", version: "1" },
@@ -276,9 +270,7 @@ it("opens a managed PE and executes the managed static provider through MCP", as
   const rightPath = join(directory, "fixture-renamed.exe");
   await writeFile(path, buildManagedPeFixture());
   await writeFile(rightPath, buildManagedPeFixture({ methodName: "Renamed" }));
-  const session = composeBinarySession(new AnalysisProviderRegistry([]), [
-    new ManagedStaticProvider(),
-  ]);
+  const session = createManagedStaticTestSession();
   const { client } = await createApplicationMcpHarness({
     session,
     clientIdentity: { name: "managed-mcp-test", version: "1.0.0" },

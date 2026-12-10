@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
@@ -74,5 +74,48 @@ cliTest(
     expect(result.json).toMatchObject({
       details: { limit: { parameter: "max_elements", effective_value: 1 } },
     });
+  },
+);
+
+cliTest(
+  "inspect-baml marks coverage partial when trailing bytes follow DocumentEnd",
+  async ({ cli }) => {
+    const cleanPath = await write();
+    const trailingPath = `${cleanPath}.trailing.baml`;
+    const cleanBytes = await readFile(cleanPath);
+    await writeFile(
+      trailingPath,
+      Buffer.concat([cleanBytes, Buffer.alloc(16, 0xaa)]),
+    );
+    const cleanResult = await cli.run({
+      arguments: ["inspect-baml", cleanPath, "--json"],
+    });
+    expect(cleanResult.exitCode, cleanResult.stderr).toBe(0);
+    const cleanReport = completeEvidenceSchema.parse(
+      cleanResult.json,
+    ).normalized_result;
+    expect(cleanReport.coverage.status).toBe("complete");
+    expect(cleanReport.limitations).toEqual([]);
+
+    const trailingResult = await cli.run({
+      arguments: ["inspect-baml", trailingPath, "--json"],
+    });
+    expect(trailingResult.exitCode, trailingResult.stderr).toBe(0);
+    const trailingReport = completeEvidenceSchema.parse(
+      trailingResult.json,
+    ).normalized_result;
+    expect(trailingReport.elements).toEqual(cleanReport.elements);
+    expect(cleanReport.resource_references).not.toHaveLength(0);
+    expect(trailingReport.bindings).toEqual(cleanReport.bindings);
+    expect(trailingReport.resource_references).toEqual(
+      cleanReport.resource_references,
+    );
+    expect(trailingReport.coverage).toEqual({
+      ...cleanReport.coverage,
+      status: "partial",
+    });
+    expect(trailingReport.limitations).toEqual([
+      "16 byte(s) follow DocumentEnd and were not read.",
+    ]);
   },
 );

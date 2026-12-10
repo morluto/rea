@@ -1,4 +1,5 @@
-import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { fileOffsetRangeLocation } from "./artifactRange.js";
+import { firmwareSvdEvidenceFields } from "./firmwareSvdEvidence.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { FirmwareMmioPort } from "../../ports/binaryDiagnostics/FirmwareMmioPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -19,18 +20,14 @@ import {
 import { validateLiteralPoolAddressAlignment } from "../../domain/firmware/firmwareLiteralPoolScanner.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_firmware_mmio";
-
-const SVD_TEXT_LIMITATION =
-  "Inline svd_xml UTF-8 text is not retained in Evidence and is unavailable from this record; parameters.svd_xml_sha256 records the SHA-256 digest of the caller-supplied svd_xml.";
 
 const validMmioReport = (
   report: FirmwareMmioReport,
   input: InspectFirmwareMmioInput,
 ): boolean =>
-  report.artifact.path === input.path &&
   report.artifact.bytes <= input.max_file_bytes &&
   report.architecture === input.architecture &&
   report.mmio_only === input.mmio_only &&
@@ -45,29 +42,21 @@ const validMmioReport = (
 
 const buildEvidenceObservation = (
   value: FirmwareMmioReport,
-  selected: Readonly<Record<string, unknown>>,
+  selected: Partial<InspectFirmwareMmioInput>,
 ) => {
-  const { svd_xml, ...restSelected } = selected;
-  const supplied = typeof svd_xml === "string";
+  const { parameters, limitations } = firmwareSvdEvidenceFields(
+    selected,
+    value.limitations,
+  );
   return {
     operation: OPERATION,
-    parameters: (supplied
-      ? { ...restSelected, svd_xml_sha256: sha256Hex(svd_xml) }
-      : restSelected) as Readonly<
-      Record<string, string | number | boolean | null>
-    >,
+    parameters,
     result: value,
     confidence: "derived" as const,
-    limitations: supplied
-      ? [...value.limitations, SVD_TEXT_LIMITATION]
-      : value.limitations,
+    limitations,
     locations: [
       { kind: "artifact-path" as const, path: value.artifact.path },
-      {
-        kind: "file-offset-range" as const,
-        start: value.scan_range.start,
-        end: value.scan_range.end,
-      },
+      fileOffsetRangeLocation(value.scan_range.start, value.scan_range.end),
     ],
   };
 };
@@ -85,7 +74,7 @@ export class FirmwareMmioService {
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const selectCallerParameters = callerAnalysisParameters(rawInput);
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectFirmwareMmioInputSchema,
@@ -113,7 +102,7 @@ export class FirmwareMmioService {
               )
             : ok(undefined);
         },
-        validateReport: validMmioReport,
+        validateReport: inspection.reportAtPath(validMmioReport),
         buildEvidence: {
           partialObservation: (report) => report,
           steps: function* (value, identity, parameters) {

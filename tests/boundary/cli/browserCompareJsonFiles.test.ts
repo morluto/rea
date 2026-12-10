@@ -8,29 +8,72 @@ import { describe, expect } from "vitest";
 import { createWebScreenshotArtifact } from "../../../src/domain/webScreenshot.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { pngChunk } from "../../fixtures/pngChunk.js";
+import { pngChunk, pngFromIdat } from "../../fixtures/pngChunk.js";
 
 // Linux limits one argument to 128 KiB and macOS all arguments to 1 MiB.
 const COMMAND_LINE_LIMIT_BYTES = 1024 * 1024;
 
 /** An incompressible RGB PNG whose artifact JSON exceeds command-line limits. */
 const noisePng = (width: number, height: number): Buffer => {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header.set([8, 2, 0, 0, 0], 8);
   const rows = Array.from({ length: height }, () =>
     Buffer.concat([Buffer.of(0), randomBytes(width * 3)]),
   );
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    pngChunk("IHDR", header),
-    pngChunk("IDAT", deflateSync(Buffer.concat(rows))),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
+  return pngFromIdat(width, height, 2, deflateSync(Buffer.concat(rows)));
 };
 
 describe("browser comparison JSON file inputs", () => {
+  cliTest(
+    "preserves empty and omitted regions and identifies invalid region JSON",
+    async ({ cli }) => {
+      const artifact = JSON.stringify(
+        createWebScreenshotArtifact(noisePng(2, 2)),
+      );
+      const omitted = await cli.run({
+        arguments: ["compare-web-screenshots", artifact, artifact, "--json"],
+      });
+      expect(omitted.exitCode, omitted.stderr).toBe(0);
+      expect(omitted.json).not.toHaveProperty("parameters.regions");
+      expect(omitted.json).not.toHaveProperty("normalized_result.region_diffs");
+      const empty = await cli.run({
+        arguments: [
+          "compare-web-screenshots",
+          artifact,
+          artifact,
+          "--regions",
+          "[]",
+          "--json",
+        ],
+      });
+      expect(empty.exitCode, empty.stderr).toBe(0);
+      expect(empty.json).toMatchObject({
+        parameters: { regions: [] },
+        normalized_result: { region_diffs: [] },
+      });
+      const malformed = await cli.run({
+        arguments: [
+          "compare-web-screenshots",
+          artifact,
+          artifact,
+          "--regions",
+          "{",
+          "--json",
+        ],
+      });
+      expect(malformed.exitCode, malformed.stderr).toBe(1);
+      expect(malformed.json).toMatchObject({
+        code: "invalid_request",
+        details: {
+          issues: [
+            expect.objectContaining({
+              path: ["regions"],
+              reason: "invalid_format",
+            }),
+          ],
+        },
+      });
+    },
+  );
+
   cliTest(
     "compares screenshot artifacts too large for a command-line argument",
     async ({ cli }) => {
@@ -216,18 +259,9 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
     },
   });
 
-  const grayscaleHeader = Buffer.alloc(13);
-  grayscaleHeader.writeUInt32BE(1, 0);
-  grayscaleHeader.writeUInt32BE(1, 4);
-  grayscaleHeader.set([8, 0, 0, 0, 0], 8);
   const grayscale = JSON.stringify(
     createWebScreenshotArtifact(
-      Buffer.concat([
-        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-        pngChunk("IHDR", grayscaleHeader),
-        pngChunk("IDAT", deflateSync(Buffer.from([0, 30]))),
-        pngChunk("IEND", Buffer.alloc(0)),
-      ]),
+      pngFromIdat(1, 1, 0, deflateSync(Buffer.from([0, 30]))),
     ),
   );
   const unsupportedPng = await cli.run({

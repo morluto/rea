@@ -1,3 +1,4 @@
+import { fileOffsetRangeLocation } from "./binaryDiagnostics/artifactRange.js";
 import {
   createEvidence,
   type Evidence,
@@ -48,3 +49,17 @@ export const observedFileEvidenceFor =
   (operation: string, selectParameters = (input: object) => input) =>
   (report: FileInspectionReport, provider: EvidenceProvider, input: object) =>
     observedFileEvidence(report, provider, operation, selectParameters(input));
+
+/** Build observed Evidence for an inspection that covers the full file. */
+export const observedWholeFileEvidenceFor =
+  (operation: string, selectParameters: (input: object) => object) =>
+  (
+    report: FileInspectionReport & {
+      readonly artifact: { readonly bytes: number };
+    },
+    provider: EvidenceProvider,
+    input: object,
+  ): Evidence =>
+    observedFileEvidence(report, provider, operation, selectParameters(input), [
+      fileOffsetRangeLocation(0, report.artifact.bytes),
+    ]);

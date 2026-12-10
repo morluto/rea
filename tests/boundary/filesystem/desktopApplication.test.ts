@@ -366,6 +366,31 @@ it("does not promote filenames, arbitrary pak files or symlink targets into byte
   ).toBe("not-selected");
 });
 
+it("probes extensionless executables in conventional bin directories", async () => {
+  const root = await createTestTempDirectory("rea-desktop-bin-probes-");
+  const elf = Buffer.alloc(64);
+  elf.set([0x7f, 0x45, 0x4c, 0x46]);
+  await put(root, "bin/tool", elf);
+  await put(root, "usr/bin/hello", elf);
+  await put(root, "share/hello", elf);
+
+  const { report } = await inspect(root);
+  const byPath = new Map(report.files.map((file) => [file.path, file]));
+  for (const path of ["bin/tool", "usr/bin/hello"]) {
+    expect(byPath.get(path)?.read_status).toBe("examined");
+    expect(byPath.get(path)?.facts).toContainEqual({
+      kind: "native-image-header",
+      offset: 0,
+      value: { format: "elf", signature: "7f454c46" },
+    });
+  }
+  expect(byPath.get("share/hello")?.read_status).toBe("not-selected");
+  expect(report.coverage.files_probed).toBe(2);
+  expect(report.candidates.map((candidate) => candidate.family)).toContain(
+    "native",
+  );
+});
+
 it("retains bounded coverage and stable pages without claiming absence after a traversal limit", async () => {
   const root = await createTestTempDirectory("rea-desktop-limit-");
   for (let i = 0; i < 4; i++) await put(root, `${i}.txt`, "ordinary data");

@@ -1,16 +1,14 @@
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 
-/** A caller-selected ELF reader budget: its schema bounds and omitted value. */
-export interface ElfReadBudgetBounds {
-  readonly minimum: number;
-  readonly maximum: number;
-  readonly default_value: number;
-}
+import {
+  parameterBudgetLimit,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 
-/** The per-call read budgets an ELF note reader accepts. */
+/** The per-call read budgets an ELF reader accepts. */
 export interface ElfReadBudgets {
-  readonly max_file_bytes: ElfReadBudgetBounds;
-  readonly max_entries: ElfReadBudgetBounds;
+  readonly max_file_bytes: ParameterBudget & { readonly unit: "bytes" };
+  readonly max_entries: ParameterBudget & { readonly unit: "count" };
 }
 
 /** Smallest `max_file_bytes`: an ELF64 file header. */
@@ -30,14 +28,10 @@ export const elfReadBudgetLimit = (
   parameter: keyof ElfReadBudgets,
   effectiveValue: number,
   requiredValue?: bigint,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter,
-  effective_value: effectiveValue,
-  unit: parameter === "max_file_bytes" ? "bytes" : "count",
-  ...budgets[parameter],
-  applies_at: "next_call",
-  ...(requiredValue === undefined
-    ? {}
-    : { required_value: Number(requiredValue) }),
-});
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    parameter,
+    budgets[parameter],
+    effectiveValue,
+    requiredValue === undefined ? undefined : Number(requiredValue),
+  );

@@ -14,6 +14,7 @@
     "scripts/fixtures/managed/pe.mjs",
     "scripts/lib/canonical-temporary-directory.mjs",
     "scripts/lib/catalog-cli.mjs",
+    "scripts/lib/ghidra-fixture-home.mjs",
     "scripts/lib/ghidra-windows-fixture-options.mjs",
     "scripts/lib/mcp-verification-environment.mjs",
     "scripts/lib/mcp-verifier-results.mjs",

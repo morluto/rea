@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import { cleanupOwnedProcessGroup } from "../dist/process/ProcessOwnership.js";
 import {
@@ -417,7 +418,10 @@ async function runDecoderProbe(scripts, report) {
       ],
       runId: run.run_id,
       expectedCommand: null,
-      env: { JAVA_HOME: installation.javaHome },
+      env: {
+        JAVA_HOME: installation.javaHome,
+        ...(await ghidraFixtureHome(join(root, "ghidra-home"))),
+      },
       signal: controller.signal,
     });
     decoderCleaned = false;

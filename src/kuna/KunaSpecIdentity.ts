@@ -18,6 +18,7 @@ import {
   compositeKey,
 } from "../domain/unicodeCodePointOrder.js";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { decodeDirectoryEntryName } from "../filesystem/decodeDirectoryEntryName.js";
 import type { DirectoryEntryName } from "../filesystem/decodeDirectoryEntryName.js";
 import { OwnedDirectoryHandle } from "../filesystem/OwnedDirectoryHandle.js";
@@ -231,15 +232,8 @@ const fatalIdentityFailure = (cause: unknown): boolean =>
   cause instanceof RegularFileOperationCancelled ||
   regularFileCancellation(cause) !== undefined;
 
-const errorCode = (cause: unknown): string | undefined => {
-  const inner = stableFileHashCause(cause);
-  return typeof inner === "object" &&
-    inner !== null &&
-    "code" in inner &&
-    typeof inner.code === "string"
-    ? inner.code
-    : undefined;
-};
+const errorCode = (cause: unknown): string | undefined =>
+  reportedSystemCode(stableFileHashCause(cause));
 
 const hashFailureReason = (cause: unknown): "unstable" | "unreadable" => {
   const inner = stableFileHashCause(cause);
