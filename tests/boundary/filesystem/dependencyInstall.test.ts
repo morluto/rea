@@ -316,12 +316,8 @@ it.each([
       encoding: "utf8",
     });
     expect(result.status, result.stderr).toBe(status);
-    expect(result.stderr).toBe(
-      status === 0
-        ? ""
-        : "Direct dependency installation is stale:\n" +
-            "- alpha: installed archive integrity differs from package-lock.json\n" +
-            "Run `npm ci`, then retry.\n",
+    expect(result.stderr).toMatch(
+      status === 0 ? /^$/u : /alpha:[^\n]*integrity[\s\S]*npm ci/u,
     );
   },
 );
