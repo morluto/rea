@@ -2,6 +2,8 @@ import {
   ArtifactReaderFailure,
   selectedFileRequirement,
   projectOwnedArtifactInputFailure,
+  artifactFilePrimaryFacts,
+  projectStableArtifactFailure,
   type ArtifactFilePrimaryFacts,
   type RequestField,
   artifactOperationReason,
@@ -19,7 +21,11 @@ import {
 } from "../domain/parseFailureAnalysisError.js";
 import { decodeLimit } from "../domain/parseFailure.js";
 import type { AnalysisParameterLimit } from "../domain/analysisSettings.js";
-import type { ProviderFailureDialect } from "./classifyProviderFailure.js";
+import {
+  classifyProviderFailure,
+  type ProviderFailureDialect,
+} from "./classifyProviderFailure.js";
+import type { CompletedStableArtifact } from "../resources/StableArtifactObservation.js";
 
 type ArtifactOperation = ConstructorParameters<
   typeof ArtifactOperationError
@@ -102,6 +108,26 @@ export const offlineArtifactFailureDialect = (
       });
     },
   };
+};
+
+/** Preserve the offline provider's classified cause, completed identity and cleanup lease. */
+export const projectOfflineArtifactFailure = (
+  cause: unknown,
+  options: OfflineArtifactDialectOptions,
+  snapshot?: CompletedStableArtifact,
+): AnalysisError => {
+  const facts = artifactFilePrimaryFacts(cause);
+  return projectStableArtifactFailure(
+    cause,
+    classifyProviderFailure(
+      facts.cause,
+      offlineArtifactFailureDialect(facts, options),
+    ),
+    options.path,
+    options.providerId,
+    options.operation,
+    snapshot,
+  );
 };
 
 /** Report a selected file exceeding its caller-configured size allowance. */
