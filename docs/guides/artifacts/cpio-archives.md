@@ -93,7 +93,8 @@ offset.
 Reader admission uses `artifact_limits.cpio`: `path_bytes` (4,096 by default,
 Linux `PATH_MAX`) bounds one member name or symlink target before it is read,
 and `metadata_bytes` (64 MiB) bounds retained names, link targets and
-per-member metadata, including omitted members. Every regular-file
+per-member metadata, including omitted members and the stored hard-link
+bodies of members whose names are left out. Every regular-file
 occurrence is also charged against `artifact_limits.expanded_bytes`, including
 each hard-link name that serves a shared range, because each one is hashed and
 can be extracted. A limit failure retains

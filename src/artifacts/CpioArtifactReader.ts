@@ -44,6 +44,12 @@ import {
 
 /** Retained bytes charged for each record beyond its name and link target. */
 const RECORD_OVERHEAD_BYTES = 512;
+/**
+ * Retained bytes charged for each stored hard-link body: its group key, map
+ * slot and range. Charged for every such record, including one whose name is
+ * left out, because the group keeps the body either way.
+ */
+const LINK_BODY_OVERHEAD_BYTES = 256;
 /** Bytes read at a time while skipping the zero padding after a trailer. */
 const PADDING_SCAN_BYTES = 64 * 1024;
 
@@ -420,6 +426,14 @@ export class CpioArtifactReader extends PositionalArtifactReader<
           ? `${String(header.devmajor)}:${String(header.devminor)}:${String(header.ino)}`
           : undefined;
       if (linkKey !== undefined && header.filesize > 0) {
+        if (!retained.tryCharge(LINK_BODY_OVERHEAD_BYTES)) {
+          limit(
+            "metadata_bytes",
+            retained.used + LINK_BODY_OVERHEAD_BYTES,
+            headerOffset,
+          );
+          break;
+        }
         const group = hardLinks.get(linkKey) ?? { aliases: [], bodies: [] };
         group.bodies.push({ offset: dataOffset, size: header.filesize });
         hardLinks.set(linkKey, group);
