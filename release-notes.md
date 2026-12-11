@@ -2041,6 +2041,7 @@
 * share JavaScript fact property projection ([#17649](https://github.com/morluto/rea/issues/17649)) ([fd5e907](https://github.com/morluto/rea/commit/fd5e907f5b703812954e71db786e7afa92a250d2))
 * share JavaScript feature trace fact counts ([#17764](https://github.com/morluto/rea/issues/17764)) ([ef67892](https://github.com/morluto/rea/commit/ef67892c93ad039b19196ede114ba336d83126c3))
 * share JavaScript import link projection ([#18434](https://github.com/morluto/rea/issues/18434)) ([0243ddc](https://github.com/morluto/rea/commit/0243ddc689e23f1ad611912ead7e1ecd08165a4c))
+* share JavaScript worker projection state ([#19147](https://github.com/morluto/rea/issues/19147)) ([68cd9b0](https://github.com/morluto/rea/commit/68cd9b0c923b276696cf401447a7d92a4a222897))
 * share JSON character byte sizing ([#18221](https://github.com/morluto/rea/issues/18221)) ([6119600](https://github.com/morluto/rea/commit/61196001f24e0cbc01ab108a35694ca2b331f59a))
 * share JSON control escape lengths ([#17920](https://github.com/morluto/rea/issues/17920)) ([2e417a1](https://github.com/morluto/rea/commit/2e417a14d783d7a11e8dae972bc59fae3a1950aa))
 * share JSON record name selection ([#17707](https://github.com/morluto/rea/issues/17707)) ([e8f279b](https://github.com/morluto/rea/commit/e8f279b21500abcccc83cdc51731fcdc228a5733))
