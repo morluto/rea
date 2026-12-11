@@ -17,6 +17,7 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
+import { isJsonOmittedValue } from "../domain/jsonSerialization.js";
 import { hostRangeErrorKind } from "../domain/parseFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { appendToMapList } from "../domain/appendToMapList.js";
@@ -695,7 +696,7 @@ export const createCliResultOutput = (
         : filtered === undefined
           ? { ok: true, meta }
           : { ok: true, data: filtered, meta }
-      : hasNoJsonValue(filtered)
+      : isJsonOmittedValue(filtered)
         ? {}
         : filtered;
     if (options.tokenCount) {
@@ -1106,11 +1107,6 @@ const normalizeSliceIndex = (index: number, length: number): number => {
     : Math.min(integer, length);
 };
 
-const hasNoJsonValue = (value: unknown): boolean =>
-  value === undefined ||
-  typeof value === "function" ||
-  typeof value === "symbol";
-
 /**
  * The streaming JSON writer requires JSON values in arrays. Copy only array
  * branches that need normalization so a parent selection never mutates its
@@ -1120,7 +1116,7 @@ const normalizeJsonArrayValues = (source: unknown[]): unknown[] => {
   let result: unknown[] | undefined;
   for (let index = 0; index < source.length; index += 1) {
     const value: unknown = source[index];
-    const normalized = hasNoJsonValue(value)
+    const normalized = isJsonOmittedValue(value)
       ? null
       : Array.isArray(value)
         ? normalizeJsonArrayValues(value)
