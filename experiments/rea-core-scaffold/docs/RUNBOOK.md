@@ -85,3 +85,21 @@ Reason: there is no upstream `package-lock.json` or `scripts/rea.mjs` here, and 
 - The PDFs are byte-identical to each other, and the Markdown prompts are byte-identical to each other, but the PDFs could not be independently extracted in this network-restricted environment.
 
 The Sprint 0 local-scaffold demo command was run in this Windows session. Sprint 1 and later work still depends on the upstream checkout for full target coverage; this runbook records the local demo output and the explicit upstream blocker.
+
+## Sprint 1: REA Workbench
+
+**Local Workbench demo: passed. Standalone Playwright package test: unavailable in this environment.** The app is a zero-runtime-dependency Node HTTP server and vanilla JavaScript interface. It binds to loopback, uses a random per-launch URL token, sends CLI arguments as an array without a shell, requires a lawful basis, caps request/response sizes, enforces a run deadline, supports cancellation, limits concurrent runs, and stores reopenable history under `.workbench/`.
+
+Start it in PowerShell:
+
+```powershell
+npm run workbench
+```
+
+The server printed a loopback URL and random token on port 50945 during the final UI run. The in-app browser then opened the URL, selected `education-sample`, analyzed `samples/electron`, and displayed Evidence `ev_b4064378f191736a`. The browser automation passed via the available `tab.playwright` bridge; the system `playwright` npm package is not installed (`require.resolve('playwright')` reported unavailable), so no standalone Playwright test file was run.
+
+A full-page screenshot of the completed Electron analysis is saved at `docs/screens/rea-workbench-sprint1.jpg`.
+
+Checks after Workbench implementation: `npm test` reported 18 total, 17 passed, 1 skipped, 0 failed. The one skip is the Windows symlink permission case. `npm run check` passed. The Workbench integration tests cover target validation, loopback binding, session-token routing, required lawful basis, streamed analysis, Evidence generation, history, and re-opening a record.
+
+Known gaps: the UI invokes the local REA Core scaffold, not the missing upstream checkout. Target auto-detection is intentionally limited to static web inspection, JavaScript/Electron directory or ASAR analysis, and binary artifact inspection; there is no Playwright capture, native-engine discovery, or arbitrary archive/game provider integration yet.
