@@ -2080,6 +2080,7 @@
 * share offline artifact file-size constraint binding ([#18140](https://github.com/morluto/rea/issues/18140)) ([d087e06](https://github.com/morluto/rea/commit/d087e06c1972eee9b891da05e3248641aae599d4))
 * share one-sided managed comparison rows ([#18111](https://github.com/morluto/rea/issues/18111)) ([bd5fbec](https://github.com/morluto/rea/commit/bd5fbec08bfbbfda9fb9dca140c7a501d4ea91cd))
 * share optional provider reporting calls ([#17686](https://github.com/morluto/rea/issues/17686)) ([7682e65](https://github.com/morluto/rea/commit/7682e6562072fc72e08934652f62379a59e60dd8))
+* share owned worker close attempts ([#19146](https://github.com/morluto/rea/issues/19146)) ([32c8954](https://github.com/morluto/rea/commit/32c89549e66a8cde39103b652bc664c915726d3a))
 * share parameter budget default resolution ([#18142](https://github.com/morluto/rea/issues/18142)) ([ab2846c](https://github.com/morluto/rea/commit/ab2846cd0515469f45dfde5e5a8685a925eeb474))
 * share PE import coverage counters ([#18071](https://github.com/morluto/rea/issues/18071)) ([639bc4c](https://github.com/morluto/rea/commit/639bc4cfde45e0269f5d4ef5b28aa04fb98b73be))
 * share physical TOML line layout across client editors ([#18266](https://github.com/morluto/rea/issues/18266)) ([3b71de8](https://github.com/morluto/rea/commit/3b71de8093beb11e2b8633cd0bca01dc10978cb4))
