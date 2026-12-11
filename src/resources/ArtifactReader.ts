@@ -314,6 +314,8 @@ export interface ArtifactReader {
     | "fit"
     | "swf"
     | "mcuboot"
+    | "zigbee-ota"
+    | "matter-ota"
     | "qualcomm-mbn"
     | "apple-img4"
     | "mql-program"

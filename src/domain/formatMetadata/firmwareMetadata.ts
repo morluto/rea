@@ -12,6 +12,11 @@ import {
   MCUBOOT_INLINE_TLV_LIMIT,
   MCUBOOT_MAGIC,
 } from "../firmware/mcuboot.js";
+import { MATTER_OTA_FILE_IDENTIFIER } from "../firmware/matterOta.js";
+import {
+  ZIGBEE_OTA_FILE_IDENTIFIER,
+  ZIGBEE_OTA_INLINE_SUB_ELEMENT_LIMIT,
+} from "../firmware/zigbeeOta.js";
 import { QUALCOMM_MBN_INLINE_SEGMENT_HASH_LIMIT } from "../qualcommMbnImage.js";
 import {
   byteRange,
@@ -982,3 +987,102 @@ export const mcubootEntryMetadataSchema = z.strictObject({
   role: z.enum(["payload", "protected-tlv", "tlv"]),
 });
 export type McubootEntryMetadata = z.infer<typeof mcubootEntryMetadataSchema>;
+
+/**
+ * Zigbee OTA Upgrade file header and sub-element framing. Signatures and
+ * certificates are located, not verified; the upgrade image is not decoded.
+ */
+export const zigbeeOtaMetadataSchema = z.strictObject({
+  kind: z.literal("zigbee-ota"),
+  file_identifier: z.literal(ZIGBEE_OTA_FILE_IDENTIFIER),
+  header_version: uint16,
+  header_length: uint16,
+  field_control: uint16,
+  unknown_field_control: uint16,
+  manufacturer_code: uint16,
+  image_type: uint16,
+  /** REA's label for a reserved image type; null for manufacturer-specific types. */
+  image_type_name: z.string().nullable(),
+  file_version: uint32,
+  stack_version: uint16,
+  stack_version_name: z.string().nullable(),
+  /** The 32-byte header string up to its first NUL, decoded as Latin-1. */
+  header_string: z.string(),
+  total_image_size: uint32,
+  security_credential_version: uint8.nullable(),
+  security_credential_version_name: z.string().nullable(),
+  /** IEEE address of the only device the file is for, as 16 hex digits. */
+  upgrade_file_destination: z
+    .string()
+    .regex(/^[0-9a-f]{16}$/u)
+    .nullable(),
+  minimum_hardware_version: uint16.nullable(),
+  maximum_hardware_version: uint16.nullable(),
+  unparsed_header_bytes: uint16,
+  trailing_bytes: offset,
+  sub_element_count: offset,
+  sub_elements: z
+    .array(
+      z.strictObject({
+        index: offset,
+        tag: uint16,
+        tag_name: z.string().nullable(),
+        offset,
+        length: uint32,
+      }),
+    )
+    .max(ZIGBEE_OTA_INLINE_SUB_ELEMENT_LIMIT),
+  omitted_sub_elements: offset,
+});
+export type ZigbeeOtaMetadata = z.infer<typeof zigbeeOtaMetadataSchema>;
+
+/** One Zigbee OTA sub-element value, stored without its 6-byte tag/length header. */
+export const zigbeeOtaEntryMetadataSchema = z.strictObject({
+  kind: z.literal("zigbee-ota-entry"),
+  index: offset,
+  tag: uint16,
+  tag_name: z.string().nullable(),
+});
+export type ZigbeeOtaEntryMetadata = z.infer<
+  typeof zigbeeOtaEntryMetadataSchema
+>;
+
+/**
+ * Matter OTA image prefix and TLV header. The image digest is checked against
+ * the payload when REA knows its algorithm; the payload is not decoded.
+ */
+export const matterOtaMetadataSchema = z.strictObject({
+  kind: z.literal("matter-ota"),
+  file_identifier: z.literal(MATTER_OTA_FILE_IDENTIFIER),
+  total_size: offset,
+  header_size: uint32,
+  vendor_id: uint16,
+  product_id: uint16,
+  software_version: uint32,
+  software_version_string: z.string(),
+  payload_size: offset,
+  min_applicable_software_version: uint32.nullable(),
+  max_applicable_software_version: uint32.nullable(),
+  release_notes_url: z.string().nullable(),
+  image_digest_type: uint8,
+  /** IANA Named Information name of the digest type; null when REA does not know it. */
+  image_digest_algorithm: z.string().nullable(),
+  image_digest: z.string().regex(/^(?:[0-9a-f]{2})*$/u),
+  computed_digest: z
+    .string()
+    .regex(/^(?:[0-9a-f]{2})*$/u)
+    .nullable(),
+  digest_status: z.enum(["valid", "invalid", "unsupported-algorithm"]),
+  unknown_header_tags: z.array(uint8),
+  trailing_bytes: offset,
+});
+export type MatterOtaMetadata = z.infer<typeof matterOtaMetadataSchema>;
+
+/** The Matter OTA payload, `payload.bin`. */
+export const matterOtaEntryMetadataSchema = z.strictObject({
+  kind: z.literal("matter-ota-entry"),
+  role: z.literal("payload"),
+});
+export type MatterOtaEntryMetadata = z.infer<
+  typeof matterOtaEntryMetadataSchema
+>;
