@@ -164,7 +164,11 @@ export const assertVerifierCleanupComplete = (processLineage) => {
  *   readonly run: VerifierRunStart;
  *   readonly workspaceFixture: import("./verifier-fixture.mjs").VerifierFixture;
  *   readonly closeCommands: () => Promise<void>;
- *   readonly commandInterruption: ReturnType<typeof import("./verifier-command-interruption.mjs").bindVerifierCommandInterruption>;
+ *   readonly commandInterruption: {
+ *     readonly reason: () => unknown;
+ *     readonly retainWorkspaceIfInterrupted: (fixture: import("./verifier-fixture.mjs").VerifierFixture) => void;
+ *     readonly finish: () => unknown;
+ *   };
  *   readonly primaryFailure: unknown;
  *   readonly label: string;
  *   readonly commandLabel?: string;
