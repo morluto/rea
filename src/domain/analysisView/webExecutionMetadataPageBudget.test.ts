@@ -1,8 +1,9 @@
 import { expect, it } from "vitest";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectAnalysisView } from "./analysisView.js";
+import { webTextFacts } from "../webContentArtifact.js";
 
-it("continues filtered web execution requests with retained initiator stacks", () => {
+it("continues filtered requests and source metadata at the serialized byte budget", () => {
   const timestamp = "2026-01-01T00:00:00.000Z";
   const expected = Array.from({ length: 40 }, (_, i) => `request-${i}`);
   const url = "https://example.test/resource";
@@ -107,4 +108,68 @@ it("continues filtered web execution requests with retained initiator stacks", (
       "request_id" in row ? row.request_id : undefined,
     ),
   ).toEqual(expected);
+
+  const text = "/* retained source text */";
+  const facts = webTextFacts(text);
+  const scriptIds = Array.from({ length: 40 }, (_, index) => `script-${index}`);
+  const sources = ["skip", ...scriptIds].map((script_id) => ({
+    script_id,
+    url,
+    execution_context_id: 1,
+    reported_execution_context: { name: "x".repeat(31_000) },
+    reported_script_context_aux_data: null,
+    frame_id: "1",
+    producer_hash: null,
+    source_map_url: null,
+    has_source_url: false,
+    language: "JavaScript",
+    resource_start: null,
+    source: {
+      state: "captured",
+      text,
+      sha256: facts.sha256,
+      utf8_bytes: facts.utf8Bytes,
+      utf16_units: facts.utf16Units,
+    },
+  }));
+  const readSources = (offset: number) => {
+    const result = projectAnalysisView(
+      { ...source, normalizedResult: { ...report, sources } },
+      {
+        kind: "web-execution",
+        collection: "sources",
+        script_ids: scriptIds,
+        offset,
+        limit: scriptIds.length,
+      },
+    );
+    if (!result.ok) throw result.error;
+    if (result.value.kind !== "web-execution")
+      throw new Error("Unexpected view");
+    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    for (const item of result.value.items) {
+      expect(item).toMatchObject({
+        source: { state: "captured", utf16_units: text.length },
+      });
+      expect(item).not.toHaveProperty("source.text");
+    }
+    return result.value;
+  };
+  const sourceFirst = readSources(0);
+  const nextSource = sourceFirst.coverage.next_offset;
+  if (nextSource === null) throw new Error("Expected source continuation");
+  expect(nextSource).toBe(sourceFirst.items.length);
+  expect(sourceFirst.coverage.total).toBe(scriptIds.length);
+  const sourceLast = readSources(nextSource);
+  expect(sourceLast.coverage).toMatchObject({
+    total: scriptIds.length,
+    next_offset: null,
+  });
+  expect(
+    [...sourceFirst.items, ...sourceLast.items].map((item) =>
+      "script_id" in item ? item.script_id : undefined,
+    ),
+  ).toEqual(scriptIds);
 });
