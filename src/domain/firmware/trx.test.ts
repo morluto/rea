@@ -9,23 +9,7 @@ import {
   TRX_MAGIC,
   trxStoredCrc32,
 } from "./trx.js";
-import { buildTrxImage } from "./trx.fixture.js";
-
-/**
- * Oracle: `crc32buf` in OpenWrt's `firmware-utils/src/trx.c`, transcribed
- * bit by bit. It starts from 0xffffffff, shifts right through the reflected
- * polynomial 0xedb88320 and returns the register without the final XOR.
- */
-const openWrtCrc32buf = (bytes: Uint8Array): number => {
-  let register = 0xffff_ffff;
-  for (const byte of bytes) {
-    register ^= byte;
-    for (let bit = 0; bit < 8; bit += 1)
-      register =
-        (register & 1) === 1 ? (register >>> 1) ^ 0xedb8_8320 : register >>> 1;
-  }
-  return register >>> 0;
-};
+import { buildTrxImage, openWrtCrc32buf } from "./trx.fixture.js";
 
 const layoutOf = (bytes: Uint8Array) => {
   const parsed = parseTrxLayout(bytes.subarray(0, 32), bytes.length);

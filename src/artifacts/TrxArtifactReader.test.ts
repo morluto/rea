@@ -8,7 +8,10 @@ import { TrxArtifactReader } from "./TrxArtifactReader.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { TRX_MAGIC } from "../domain/firmware/trx.js";
-import { buildTrxImage } from "../domain/firmware/trx.fixture.js";
+import {
+  buildTrxImage,
+  openWrtCrc32buf,
+} from "../domain/firmware/trx.fixture.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
@@ -192,6 +195,61 @@ it("fails closed on a CRC mismatch and records it under record-and-continue", as
   ).toMatchObject({ kind: "trx", crc_verified: false });
   expect(continued.integrity_contradictions).toEqual([
     expect.objectContaining({ logical_path: ".", algorithm: "dfu-crc32" }),
+  ]);
+});
+
+it("checks the CRC across read chunks and catches a byte changed after the first", async () => {
+  // The reader streams the CRC in 64 KiB reads; these partitions span four.
+  const pattern = (length: number, seed: number): Buffer =>
+    Buffer.from(
+      Array.from({ length }, (_, index) => (index * 31 + seed) & 0xff),
+    );
+  const kernel = pattern(150_000, 7);
+  const rootfs = pattern(70_001, 101);
+  const image = buildTrxImage({ partitions: [loader, kernel, rootfs] });
+  const crc = (bytes: Uint8Array): string =>
+    openWrtCrc32buf(bytes.subarray(12)).toString(16).padStart(8, "0");
+  expect(image.readUInt32LE(8)).toBe(openWrtCrc32buf(image.subarray(12)));
+
+  const intact = await writeTrx("router-large.trx", image);
+  const snapshot = await scanCanonicalArtifactInventory(intact);
+  expect(snapshot.coverage.status).toBe("complete");
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({ crc_verified: true });
+  const reader = new TrxArtifactReader(intact);
+  try {
+    const entries = await collectEntries(reader);
+    expect((await buffer(await reader.open(entries[1]!))).equals(kernel)).toBe(
+      true,
+    );
+  } finally {
+    await reader.close();
+  }
+
+  // Change one byte in the third read; the stored CRC still describes the
+  // original bytes.
+  const changed = Buffer.from(image);
+  const at = 12 + 2 * 64 * 1024 + 99;
+  changed[at] = changed[at]! ^ 0xff;
+  const corrupted = await writeTrx("router-large-changed.trx", changed);
+  await expect(scanCanonicalArtifactInventory(corrupted)).rejects.toMatchObject(
+    {
+      reason: "integrity",
+      details: { logicalPath: ".", algorithm: "dfu-crc32" },
+    },
+  );
+  const continued = await scanCanonicalArtifactInventory(corrupted, {
+    integrity: "record-and-continue",
+  });
+  expect(continued.integrity_contradictions).toEqual([
+    expect.objectContaining({
+      logical_path: ".",
+      algorithm: "dfu-crc32",
+      declared_crc32: crc(image),
+      observed_crc32: crc(changed),
+    }),
   ]);
 });
 
