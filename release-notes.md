@@ -1750,6 +1750,7 @@
 * reuse the CFG block index for duplicate detection ([#17834](https://github.com/morluto/rea/issues/17834)) ([909d44f](https://github.com/morluto/rea/commit/909d44fc8719e40999e1bc6cbb8cd70dbdf28ed0))
 * reuse the complete LabVIEW summary builder ([#18080](https://github.com/morluto/rea/issues/18080)) ([798c132](https://github.com/morluto/rea/commit/798c132e9d47096b2344eecf9b5448c8cb23cf64))
 * reuse the desktop diagnostic text bound ([#17654](https://github.com/morluto/rea/issues/17654)) ([0d07ab0](https://github.com/morluto/rea/commit/0d07ab06a896d68d6a66cfb53b338d7d3b03b423))
+* reuse the desktop sibling guard context ([#19004](https://github.com/morluto/rea/issues/19004)) ([72a39c9](https://github.com/morluto/rea/commit/72a39c9da4a21a7575a80ab67f75817a4b5e72bb))
 * reuse the ELF layout Evidence builder ([#18258](https://github.com/morluto/rea/issues/18258)) ([54f8d34](https://github.com/morluto/rea/commit/54f8d3497b295ce51fc0ae0ee4165238a345fff8))
 * reuse the environment state view projection ([#17767](https://github.com/morluto/rea/issues/17767)) ([c270f9c](https://github.com/morluto/rea/commit/c270f9c326c0cabd2cb0bac8878050f03c38fb13))
 * reuse the feature trace page builder ([#18212](https://github.com/morluto/rea/issues/18212)) ([4edffa0](https://github.com/morluto/rea/commit/4edffa01b9813a647e06711f0ec66e36a39f2395))
