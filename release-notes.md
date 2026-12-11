@@ -1740,6 +1740,7 @@
 * reuse Node close promises in browser fixtures ([#18129](https://github.com/morluto/rea/issues/18129)) ([8be7534](https://github.com/morluto/rea/commit/8be7534ca4c60f8fae3f26fa74cf2d7d14b6cdb7))
 * reuse observation grouping helpers ([#18309](https://github.com/morluto/rea/issues/18309)) ([9c048ff](https://github.com/morluto/rea/commit/9c048ffa5459c139a97c0b840e2af8893f3fb3a6))
 * reuse observed file Evidence factory ([#17940](https://github.com/morluto/rea/issues/17940)) ([a336cc7](https://github.com/morluto/rea/commit/a336cc76e2234c21acdd37466b8507fbe3ccea0e))
+* reuse offline artifact failure projection ([#19169](https://github.com/morluto/rea/issues/19169)) ([2ffe755](https://github.com/morluto/rea/commit/2ffe7550d3f86b174ccff31d19d8ecb78c328009))
 * reuse offset-and-size Evidence locations ([#18206](https://github.com/morluto/rea/issues/18206)) ([c24f755](https://github.com/morluto/rea/commit/c24f7554b37be67d567b266a1b1fba3bdce64e26))
 * reuse OpenAPI view field masks ([#17728](https://github.com/morluto/rea/issues/17728)) ([c34e3b9](https://github.com/morluto/rea/commit/c34e3b9ade7e4cba4e9d0cb955c94ae5c091b98b))
 * reuse optional chain unwrapping in the cancellation lint rule ([#18092](https://github.com/morluto/rea/issues/18092)) ([3579fa9](https://github.com/morluto/rea/commit/3579fa96f94bebe8aee9a45b65a9914d751aad4b))
