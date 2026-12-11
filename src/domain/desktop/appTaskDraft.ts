@@ -444,13 +444,9 @@ export const changedStateFiles = (
     .flatMap(([home, path]) => {
       const baseline = versionAt(path, ends.seed);
       const final = versionAt(path, ends.end);
-      const change =
-        baseline === undefined || final === undefined
-          ? undefined
-          : netChange(baseline, final);
-      return change === undefined ||
-        baseline === undefined ||
-        final === undefined
+      if (baseline === undefined || final === undefined) return [];
+      const change = netChange(baseline, final);
+      return change === undefined
         ? []
         : [{ home, path, baseline, final, change }];
     })
