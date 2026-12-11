@@ -1928,6 +1928,7 @@
 * share environment field ordering checks ([#19003](https://github.com/morluto/rea/issues/19003)) ([c950b56](https://github.com/morluto/rea/commit/c950b566741a7b8ca8e0d7d4ed2f324176882aae))
 * share environment identifier character classes ([#18357](https://github.com/morluto/rea/issues/18357)) ([0834f25](https://github.com/morluto/rea/commit/0834f25fbaed5ec55f2106d7f3322016afa1738c))
 * share environment origin tallies ([#18356](https://github.com/morluto/rea/issues/18356)) ([2cf101c](https://github.com/morluto/rea/commit/2cf101c41413587a59a1e3bf45fa17fac293bae8))
+* share escaped pointers in desktop attribute checks ([#19019](https://github.com/morluto/rea/issues/19019)) ([c9bdc2a](https://github.com/morluto/rea/commit/c9bdc2ac6847c862aa597723275a95ada3f3b78d))
 * share ESP flash summary slot projection ([#18419](https://github.com/morluto/rea/issues/18419)) ([fdf6e52](https://github.com/morluto/rea/commit/fdf6e525ecc692ae14394039ef638bb795579f97))
 * share evidence export result projection ([#18482](https://github.com/morluto/rea/issues/18482)) ([bf07cbb](https://github.com/morluto/rea/commit/bf07cbb6ae9c6670216bdb35927abf6a67a4652c))
 * share Evidence file-offset location construction ([#18205](https://github.com/morluto/rea/issues/18205)) ([16fad54](https://github.com/morluto/rea/commit/16fad54525c565e24032c6e61ce1bc9c785eb872))
