@@ -22,9 +22,8 @@ import { requireMcpOperationResult } from "./lib/mcp-verifier-results.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
 import {
-  assertVerifierCleanupComplete,
   createVerifierRun,
-  completeVerifierRun,
+  finalizeInterruptibleVerifierRun,
 } from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
@@ -73,7 +72,6 @@ const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const execOwned = commandInterruption.exec;
 const { untilInterrupted, throwIfInterrupted } = commandInterruption;
-const finishCommandInterruption = () => commandInterruption.finish();
 
 /** Read every word the oracle checks through the public read_bytes operation. */
 async function loadedWords(call, independent, delta, byteOrder) {
@@ -340,60 +338,13 @@ try {
 } catch (cause) {
   primaryFailure = cause;
 }
-// Close the command owner before the parent-tree check. A failed close stays
-// registered for retry and the diagnostic workspace is retained.
-let cleanupFailure;
-try {
-  await workspaceFixture.closeEarly([() => commands.close()]);
-} catch (cause) {
-  cleanupFailure = cause;
-}
-if (cleanupFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `MIPS32 shared command cleanup failed; retained diagnostic workspace: ${workspace}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? cleanupFailure
-          : new AggregateError(
-              [primaryFailure, cleanupFailure],
-              "MIPS32 shared verification and command cleanup both failed",
-            ),
-    },
-  );
-const completed = await completeVerifierRun(run);
-let lineageFailure;
-try {
-  assertVerifierCleanupComplete(completed.process_lineage);
-} catch (cause) {
-  lineageFailure = cause;
-}
-if (lineageFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `Cleanup unverified; retained diagnostic workspace: ${workspace}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? lineageFailure
-          : new AggregateError(
-              [primaryFailure, lineageFailure],
-              "MIPS32 shared verification failed and cleanup was unverified",
-            ),
-    },
-  );
-if (primaryFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `MIPS32 shared-library verification failed; retained workspace: ${workspace}`,
-    { cause: primaryFailure },
-  );
-const interrupted = commandInterruption.reason();
-if (interrupted !== undefined)
-  throw workspaceFixture.retainedError(
-    `MIPS32 shared-library verification interrupted; retained diagnostic workspace: ${workspace}`,
-    { cause: interrupted },
-  );
-commandInterruption.retainWorkspaceIfInterrupted(workspaceFixture);
-await workspaceFixture.release();
-const releaseInterrupted = finishCommandInterruption();
-if (releaseInterrupted !== undefined) throw releaseInterrupted;
+const completed = await finalizeInterruptibleVerifierRun({
+  run,
+  workspaceFixture,
+  closeCommands: () => commands.close(),
+  commandInterruption,
+  primaryFailure,
+  label: "MIPS32 shared-library",
+  commandLabel: "MIPS32 shared",
+});
 console.log(JSON.stringify({ ...completed, fixtures: reports }, null, 2));
