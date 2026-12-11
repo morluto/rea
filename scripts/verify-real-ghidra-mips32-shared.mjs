@@ -3,8 +3,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
@@ -17,7 +15,10 @@ import {
   inspectMipsSharedReadelf,
   mipsSharedPlacementDelta,
 } from "../tests/conformance/ghidra/mips-shared-checks.mjs";
-import { createGhidraVerifierMcpOperations } from "./lib/ghidra-verifier-mcp.mjs";
+import {
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
 import { requireMcpOperationResult } from "./lib/mcp-verifier-results.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
@@ -27,10 +28,7 @@ import {
 } from "./lib/verifier-run.mjs";
 import { openGhidraVerifierWorkspace } from "./lib/ghidra-verifier-workspace.mjs";
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "./lib/complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "./lib/complete-evidence.mjs";
 
 // Optional cross-target lane for plain MIPS32 PIC shared libraries (ET_DYN).
 // No tool acquisition, no dynamic loading and no target execution.
@@ -129,22 +127,11 @@ async function verifyFixture(byteOrder, softFloat) {
   assert.equal(resolved.value.sha256, fixture.sha256);
   const label = `${byteOrder}${softFloat ? "-soft-float" : ""}`;
   const snapshotPath = join(workspace, `${label}.snapshot.json`);
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
+  const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+    entrypoint,
     env,
-    stderr: "pipe",
-  });
-  const client = completeEvidenceClient(
-    new Client({
-      name: "rea-real-mips32-shared-proof",
-      version: "1",
-    }),
+    "rea-real-mips32-shared-proof",
   );
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr = (stderr + chunk.toString()).slice(-65536);
-  });
   const call = createGhidraVerifierMcpOperations(client, {
     timeout: 180000,
     signal: commandInterruption.signal,
@@ -298,7 +285,7 @@ async function verifyFixture(byteOrder, softFloat) {
     };
   } catch (cause) {
     throw new Error(
-      `MIPS ${label} shared-library verification failed; MCP stderr: ${stderr}`,
+      `MIPS ${label} shared-library verification failed; MCP stderr: ${readStderr()}`,
       { cause },
     );
   } finally {

@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-import { createGhidraVerifierMcpOperations } from "./lib/ghidra-verifier-mcp.mjs";
+import {
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import {
@@ -29,10 +30,7 @@ import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { openGhidraVerifierWorkspace } from "./lib/ghidra-verifier-workspace.mjs";
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "./lib/complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "./lib/complete-evidence.mjs";
 
 // Optional cross-target lane. No tool acquisition and no target execution.
 if (process.argv.length !== 2)
@@ -67,19 +65,11 @@ try {
     );
     assert.equal(resolved.value.sha256, fixture.sha256);
     const snapshotPath = join(workspace, "ppc.snapshot.json");
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [entrypoint, "mcp"],
+    const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+      entrypoint,
       env,
-      stderr: "pipe",
-    });
-    const client = completeEvidenceClient(
-      new Client({ name: "rea-real-ppc-proof", version: "1" }),
+      "rea-real-ppc-proof",
     );
-    let stderr = "";
-    transport.stderr?.on("data", (chunk) => {
-      stderr = (stderr + chunk.toString()).slice(-65536);
-    });
     const call = createGhidraVerifierMcpOperations(client, {
       timeout: 180000,
     }).decodedCall(requireMcpOperationResult);
@@ -275,9 +265,12 @@ try {
         status: "passed",
       });
     } catch (cause) {
-      throw new Error(`PowerPC verification failed; MCP stderr: ${stderr}`, {
-        cause,
-      });
+      throw new Error(
+        `PowerPC verification failed; MCP stderr: ${readStderr()}`,
+        {
+          cause,
+        },
+      );
     } finally {
       try {
         await client.close();

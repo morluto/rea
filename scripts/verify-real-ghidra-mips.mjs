@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-import { createGhidraVerifierMcpOperations } from "./lib/ghidra-verifier-mcp.mjs";
+import {
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
@@ -269,22 +272,11 @@ try {
         workspace,
         `${byteOrder}-${recordlessAbi}.snapshot.json`,
       );
-      const transport = new StdioClientTransport({
-        command: process.execPath,
-        args: [entrypoint, "mcp"],
+      const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+        entrypoint,
         env,
-        stderr: "pipe",
-      });
-      const client = completeEvidenceClient(
-        new Client({
-          name: "rea-real-mips-legacy-proof",
-          version: "1",
-        }),
+        "rea-real-mips-legacy-proof",
       );
-      let stderr = "";
-      transport.stderr?.on("data", (chunk) => {
-        stderr = (stderr + chunk.toString()).slice(-65536);
-      });
       const call = createGhidraVerifierMcpOperations(client, {
         timeout: 180000,
       }).decodedCall(requireMcpOperationResult);
@@ -393,7 +385,7 @@ try {
         await call("close_binary");
       } catch (cause) {
         throw new Error(
-          `MIPS32 recordless ${recordlessAbi} ${byteOrder} verification failed; MCP stderr: ${stderr}`,
+          `MIPS32 recordless ${recordlessAbi} ${byteOrder} verification failed; MCP stderr: ${readStderr()}`,
           { cause },
         );
       } finally {
@@ -464,19 +456,11 @@ try {
       workspace,
       `${byteOrder}-${floatAbi}.snapshot.json`,
     );
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [entrypoint, "mcp"],
+    const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+      entrypoint,
       env,
-      stderr: "pipe",
-    });
-    const client = completeEvidenceClient(
-      new Client({ name: "rea-real-mips-proof", version: "1" }),
+      "rea-real-mips-proof",
     );
-    let stderr = "";
-    transport.stderr?.on("data", (chunk) => {
-      stderr = (stderr + chunk.toString()).slice(-65536);
-    });
     const call = createGhidraVerifierMcpOperations(client, {
       timeout: 180000,
     }).decodedCall(requireMcpOperationResult);
@@ -905,7 +889,7 @@ try {
       });
     } catch (cause) {
       throw new Error(
-        `MIPS ${byteOrder} ${floatAbi}-float verification failed; MCP stderr: ${stderr}`,
+        `MIPS ${byteOrder} ${floatAbi}-float verification failed; MCP stderr: ${readStderr()}`,
         { cause },
       );
     } finally {
