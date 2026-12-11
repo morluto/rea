@@ -467,17 +467,12 @@ export const readArmElfCpuArch = async (
   };
   const section = await locateAttributesSection();
   if (!section.ok) return section;
-  if (section.value === undefined)
-    return ok({
-      cpuArch: null,
-      cpuArchProfile: null,
-      extensions: [],
-      limitations,
-    });
   // Preserve the declarations verbatim, including unknown enum values.
   // Provider admission, not parsing, decides which ISAs have been verified.
   return ok({
-    ...armAttributesDeclarations(section.value),
+    ...(section.value === undefined
+      ? { cpuArch: null, cpuArchProfile: null, extensions: [] }
+      : armAttributesDeclarations(section.value)),
     limitations,
   });
 };
