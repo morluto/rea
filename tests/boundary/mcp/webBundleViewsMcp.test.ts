@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import * as byteBoundedRows from "../../../src/domain/analysisView/byteBoundedViewRows.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import {
@@ -53,6 +54,63 @@ const connect = async () => {
     );
   return { session, callView };
 };
+
+it.each(["endpoints", "inferences"] as const)(
+  "delivers the complete oversized %s row and its continuation over MCP",
+  async (collection) => {
+    const original = sampleWebBundleAnalysis();
+    const values = [
+      "/oversized/" + "x".repeat(ANALYSIS_VIEW_PAGE_BYTES),
+      "/next",
+    ];
+    const result =
+      collection === "endpoints"
+        ? {
+            ...original,
+            observations: {
+              ...original.observations,
+              endpoints: values.map((value) => ({
+                ...original.observations.endpoints[0]!,
+                value,
+              })),
+            },
+          }
+        : {
+            ...original,
+            inferences: values.map((value) => ({
+              ...original.inferences[0]!,
+              value,
+            })),
+          };
+    const parent = makeParent(result);
+    const { session, callView } = await connect();
+    expect(session.recordEvidence(parent).ok).toBe(true);
+    const read = async (offset: number) => {
+      const reply = await callView({
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view: {
+          kind: "web-bundle",
+          collection,
+          fields: ["value"],
+          offset,
+          limit: 2,
+        },
+      });
+      expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
+      return webBundlePageViewResultSchema.parse(
+        parseEvidence(reply.structuredContent).normalized_result,
+      );
+    };
+    const first = await read(0);
+    expect(first.items).toEqual([{ source_index: 0, value: values[0] }]);
+    expect(first.byte_limited).toBe(true);
+    expect(first.coverage).toMatchObject({ total: 2, next_offset: 1 });
+    const second = await read(first.coverage.next_offset!);
+    expect(second.items).toEqual([{ source_index: 1, value: values[1] }]);
+    expect(second.byte_limited).toBe(false);
+    expect(second.coverage).toMatchObject({ total: 2, next_offset: null });
+  },
+);
 
 it("projects web bundle summary views over MCP using retained and inline sources", async () => {
   const { session, callView } = await connect();
