@@ -1,17 +1,16 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { parseEvidence } from "../../dist/domain/evidence.js";
 import { assertFormDestinations } from "./browser-verifier-assertions.mjs";
 import { mcpTextValue } from "./mcp-verifier-results.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "./complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
 
 /** Verify the real fixture's form destinations through CLI and stdio MCP. */
 export async function verifyBrowserDomDestinations(
@@ -39,15 +38,8 @@ export async function verifyBrowserDomDestinations(
     parseEvidence(JSON.parse(stdout)).normalized_result,
     documentUrl,
   );
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
-    env,
-    stderr: "pipe",
-  });
-  const client = completeEvidenceClient(
-    new Client({ name: "browser-dom-destinations", version: "1" }),
-  );
+  const transport = browserVerifierMcpTransport(entrypoint, env);
+  const client = browserVerifierMcpClient("browser-dom-destinations");
   try {
     await client.connect(transport);
     const result = await client.callTool({
