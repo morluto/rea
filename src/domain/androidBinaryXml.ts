@@ -13,10 +13,13 @@
 import { BinaryFormatFailure, BinaryReader } from "./binaryContainer.js";
 import { Budget } from "./budget.js";
 import type { RegionDecodeFailure } from "./firmware/regionDecoder.js";
+import { decodeLimit, ParseFailureError } from "./parseFailure.js";
 import { err, ok, type Result } from "./result.js";
 import { decodeStrictUtf8 } from "./strictUtf8.js";
 
 const FORMAT = "android-binary-xml";
+/** The shared decoded-output allowance this decoder charges. */
+const EXPANDED_BYTES_LIMIT = "artifact_limits.expanded_bytes";
 
 const CHUNK_HEADER_BYTES = 8;
 const RES_STRING_POOL_TYPE = 0x0001;
@@ -438,8 +441,12 @@ const parseDocument = (
   let tagOpen = false;
 
   const emit = (text: string): void => {
-    if (!output.tryCharge(Buffer.byteLength(text, "utf8")))
-      throw new OutputBudgetExhausted();
+    output.charge(Buffer.byteLength(text, "utf8"), () =>
+      decodeLimit(FORMAT, "decoded XML exceeds the expanded-bytes budget", {
+        name: EXPANDED_BYTES_LIMIT,
+        maximum: output.maximum,
+      }),
+    );
     parts.push(text);
   };
   const closePendingTag = (): void => {
@@ -665,8 +672,6 @@ const parseDocument = (
   };
 };
 
-class OutputBudgetExhausted extends Error {}
-
 /**
  * Decode one AXML document to XML text. Decoded text is charged against
  * `expandedBytes` before it is retained, so a small file cannot expand
@@ -680,7 +685,8 @@ export const parseAndroidBinaryXml = (
   try {
     return ok(parseDocument(bytes, output));
   } catch (cause) {
-    if (cause instanceof OutputBudgetExhausted)
+    // A limit is checked first: BinaryFormatFailure is also a ParseFailureError.
+    if (cause instanceof ParseFailureError && cause.failure.kind === "limit")
       return err({
         kind: "limit",
         message: "Android binary XML reached its artifact admission.",
