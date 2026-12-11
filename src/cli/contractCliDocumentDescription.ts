@@ -309,20 +309,16 @@ export const describeContractDocumentCommand = <
   ];
   if (new Set(keys).size !== keys.length)
     throw new Error(`${contract.name} projects two fields to one CLI key`);
-  const documentRefusals: Readonly<Record<string, string>> = {
-    ...Object.fromEntries(
-      Object.entries(omitted).map(([field, reason]) => [
-        field,
-        `${field} is not accepted by this command: ${reason}`,
-      ]),
-    ),
-    ...Object.fromEntries(
-      Object.entries(flagged).map(([field, key]) => [
-        field,
-        `${field} is not accepted in the document: pass --${key} beside it`,
-      ]),
-    ),
-  };
+  const documentRefusals = Object.fromEntries([
+    ...Object.entries(omitted).map(([field, reason]) => [
+      field,
+      `${field} is not accepted by this command: ${reason}`,
+    ]),
+    ...Object.entries(flagged).map(([field, key]) => [
+      field,
+      `${field} is not accepted in the document: pass --${key} beside it`,
+    ]),
+  ]);
   return {
     command: projectedCommand(contract, projection.command),
     description: projection.description,

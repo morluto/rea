@@ -16,7 +16,7 @@ import type {
   ProjectedPropertyCoverage,
   ProjectedReturnField,
 } from "./javascriptExportShapeComparisonSchemas.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { sortByStringKey } from "../canonicalOrdering.js";
 import { semanticCallableIdForNode } from "./javascriptSemanticProjection.js";
 import { unwrapPureSemanticSequenceExpression } from "./javascriptSemanticCallResolution.js";
 import {
@@ -221,10 +221,8 @@ export const flattenSemanticReturnValue = (
   const fields: ProjectedReturnField[] = [];
   const propertyCoverage: ProjectedPropertyCoverage[] = [];
   flattenValue(value, "", fields, propertyCoverage);
-  fields.sort((left, right) => compareUnicodeCodePoints(left.path, right.path));
-  propertyCoverage.sort((left, right) =>
-    compareUnicodeCodePoints(left.path, right.path),
-  );
+  sortByStringKey(fields, "path");
+  sortByStringKey(propertyCoverage, "path");
   return { fields, propertyCoverage };
 };
 

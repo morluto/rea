@@ -479,6 +479,15 @@ not by itself count as a semantic property change. The graph retains the origina
 occurrence; its path and source digest still participate in comparison.
 Unrecognized occurrence metadata remains part of property comparison.
 
+An IPC handler with a literal channel pairs by side, operation, receiver kind and
+channel, so an edit elsewhere in its file does not report it as removed and added.
+The comparison covers the source of a function written inline in the registration,
+not the functions it calls or the values it captures. When that source was not
+recorded, as for `ipcMain.handle("save", save)`, a pair in an edited file is never
+`unchanged`. The same holds for registrations on a window's `webContents.ipc`,
+because the window is known only by its position in the source. Handlers with
+dynamic channels do not pair by this key.
+
 One-sided absence is `added` or `removed` only when the opposite input graph has
 complete coverage. With partial, unavailable, or truncated input, the same
 condition is `unknown`. The comparison retains every classified item and

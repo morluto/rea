@@ -136,24 +136,23 @@ export const projectSourceToBundleView = (
     ["mapping_id", view.mapping_ids],
     ["status", view.statuses],
   ]);
-  const fields =
-    view.fields ??
-    (view.collection === "mappings"
-      ? [
-          "status",
-          "confidence",
-          "source_sha256",
-          "source_language",
-          "candidate_count",
-          "mapped_node_count",
-        ]
-      : ["current_node_kind", "score", "confidence"]);
+  type Items = z.output<typeof sourceToBundleViewItemsSchema>;
+  const deliver = (page: { rows: Items; total: number }) =>
+    selectedReportView(shared, view, context, page);
   const owner = itemsPageOwner(
     shared.parent_evidence_id,
     `source-to-bundle ${view.collection}`,
     { ...shared, kind: view.kind, view, ...context },
   );
   if (view.collection === "mappings") {
+    const fields = view.fields ?? [
+      "status",
+      "confidence",
+      "source_sha256",
+      "source_language",
+      "candidate_count",
+      "mapped_node_count",
+    ];
     const page = selectByteBoundedViewRowsWithSingleRowFallback(
       report.items,
       view,
@@ -176,13 +175,11 @@ export const projectSourceToBundleView = (
       },
       owner,
     );
-    return selectedReportView(shared, view, context, page);
+    return deliver(page);
   }
   const budget = createRowByteBudget(owner.envelope, "retain");
-  const rows: Extract<
-    z.output<typeof sourceToBundleViewItemsSchema>[number],
-    { candidate_index: number }
-  >[] = [];
+  const fields = view.fields ?? ["current_node_kind", "score", "confidence"];
+  const rows: Items = [];
   let total = 0;
   for (const [source_index, row] of report.items.entries()) {
     if (matches !== undefined && !matches(row)) continue;
@@ -213,5 +210,5 @@ export const projectSourceToBundleView = (
       rows.push(item);
     }
   }
-  return selectedReportView(shared, view, context, { rows, total });
+  return deliver({ rows, total });
 };
