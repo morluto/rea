@@ -929,48 +929,72 @@ it.each([
     "header-bytes",
     { maximum_header_bytes: MODEL_HEADER_BYTES },
     `header allowance is ${MODEL_HEADER_BYTES.toLocaleString("en-US")} bytes`,
+    "parser",
+    "bytes",
   ],
   [
     "report-bytes",
     { maximum_report_bytes: MODEL_REPORT_BYTES },
     `report allowance is ${String(MODEL_REPORT_BYTES)} bytes`,
+    "report",
+    "bytes",
   ],
   [
     "representation-bytes",
     { maximum_representation_bytes: MODEL_REPORT_BYTES },
     `representation allowance is ${String(MODEL_REPORT_BYTES)} bytes`,
+    "report",
+    "bytes",
   ],
   [
     "exact-offset",
     { maximum_exact_offset: Number.MAX_SAFE_INTEGER },
     `offset precision stops at ${String(Number.MAX_SAFE_INTEGER)}`,
+    "parser",
+    undefined,
   ],
   [
     "metadata-nesting",
     { maximum_array_frames: MODEL_METADATA_NESTING },
     `GGUF metadata nesting is limited to ${String(MODEL_METADATA_NESTING)} array frames`,
+    "parser",
+    "array frames",
   ],
   [
     "json-nesting",
     { maximum_json_depth: MODEL_JSON_NESTING },
     `Safetensors JSON nesting is limited to ${String(MODEL_JSON_NESTING)} levels`,
+    "parser",
+    "levels",
   ],
 ] as const)(
   "projects legacy fields and a typed fixed allowance for %s",
-  (limit, reportedLimits, remediation) => {
+  (limit, reportedLimits, remediation, kind, unit) => {
     const cause = modelCapacityFailure(limit, "Model allowance exhausted");
     const error = modelCapacityConstraint("inspect_model_artifact", cause);
+    if (error === undefined)
+      throw new Error(`No capacity constraint projected for ${limit}`);
     expect(error).toMatchObject({
       reason: "Model allowance exhausted",
       retryable: false,
       fixedAllowance: {
         name: expect.stringContaining(remediation),
+        kind,
         limit: Object.values(reportedLimits)[0],
       },
       cause,
     });
-    expect(error?.remediationAction).toBeUndefined();
-    expect(error?.reportedLimits).toEqual(reportedLimits);
+    expect(error.fixedAllowance?.unit).toBe(unit);
+    expect(error.remediationAction).toBeUndefined();
+    expect(error.reportedLimits).toEqual(reportedLimits);
+    expect(projectAnalysisError(error).details?.refusal).toEqual({
+      kind: "fixed_ceiling",
+      operation: "inspect_model_artifact",
+      allowance: expect.stringContaining(remediation),
+      allowance_kind: kind,
+      limit: Object.values(reportedLimits)[0],
+      ...(unit === undefined ? {} : { unit }),
+    });
   },
 );
 
