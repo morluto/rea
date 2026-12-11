@@ -828,6 +828,7 @@
 * **cli:** simplify JSON Lines shape diagnostics ([#18969](https://github.com/morluto/rea/issues/18969)) ([d4b8186](https://github.com/morluto/rea/commit/d4b81864a55cf36558a7f4608d298b75ffe1e734))
 * **cli:** use a Markdown table entity lookup ([#18924](https://github.com/morluto/rea/issues/18924)) ([fb24cf3](https://github.com/morluto/rea/commit/fb24cf3121f34708f754b385ca39c515ebccb893))
 * clone optional artifact metadata directly ([#17963](https://github.com/morluto/rea/issues/17963)) ([e9458fa](https://github.com/morluto/rea/commit/e9458fa94441738f6cec650803ba45f97d0dd448))
+* close artifact scopes directly ([#19173](https://github.com/morluto/rea/issues/19173)) ([19817bb](https://github.com/morluto/rea/commit/19817bb1a42ab8a378e8527248262bce6ec6bdce))
 * collect CI job timing facts in one pass ([#17842](https://github.com/morluto/rea/issues/17842)) ([eef0b58](https://github.com/morluto/rea/commit/eef0b5805e18c802645fe003eef6e87c8fe3597c))
 * collect ELF dependency ranges directly ([#18133](https://github.com/morluto/rea/issues/18133)) ([4435e56](https://github.com/morluto/rea/commit/4435e566a4398b0aaa1aea06da9c31595b92ef7f))
 * compare canonical ELF version components directly ([#18110](https://github.com/morluto/rea/issues/18110)) ([ed1bc5d](https://github.com/morluto/rea/commit/ed1bc5d1f060f686a43a5f6da0041820658c7e99))
