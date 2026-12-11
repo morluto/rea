@@ -10,7 +10,6 @@ import { objcRecordBudgetMacho } from "../../tests/fixtures/objcRecordBudgetMach
 import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.fixture.js";
 import { decodeObjcDispatchFacets } from "./AppleObjcDispatchFacets.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 
 /** The slice-selection refusal an admitted decode reports as REA's inconsistency. */
 const refusalOf = (decode: () => unknown) => {
@@ -1637,45 +1636,83 @@ const longClassNameFixture = (maxRecords: number) => {
   return decodeAppleDispatchMetadata(bytes, maxRecords, provenance);
 };
 
-const refusal = (decode: () => unknown) => {
-  try {
-    decode();
-  } catch (cause) {
-    if (cause instanceof AnalysisResourceConstraintError) return cause;
-    throw cause;
-  }
-  throw new Error("expected the decode to be refused");
+/** A class name and a selector shorter than 4,096 bytes, which the earlier reader accepted. */
+const pageSizedClassName = `Class${"A".repeat(2195)}`;
+const pageSizedSelector = `method${"b".repeat(3394)}`;
+
+/**
+ * Fixture whose class and metaclass are named `pageSizedClassName` and whose
+ * method is `pageSizedSelector`. The class, its ivar and the method's
+ * implementation take three records.
+ */
+const pageSizedNamesFixture = (maxRecords: number) => {
+  const page = fixture();
+  const names = `${pageSizedClassName}\0${pageSizedSelector}\0`;
+  const bytes = Buffer.alloc(page.length + names.length);
+  page.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x318);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x398);
+  bytes.writeBigUInt64LE(
+    base + BigInt(page.length + pageSizedClassName.length + 1),
+    0x488,
+  );
+  bytes.write(names, page.length);
+  return decodeAppleDispatchMetadata(bytes, maxRecords, provenance);
 };
 
 describe("Metadata text that rows repeat", () => {
-  it("refuses a result whose rows repeat one string past 4,096 characters per requested record", () => {
-    const error = refusal(() => sharedStringFixture(100));
-    expect(error.reason).toBe(
-      "Apple static metadata would represent more than 409600 characters of text, 4096 per max_records of 100.",
-    );
-    expect(error.reportedLimits).toEqual({
-      boundary: "metadata_text_characters",
-      maximum: 409_600,
-      text_characters_per_record: 4096,
-      max_records: 100,
+  it("keeps a low max_records result whose strings the earlier reader accepted", () => {
+    // Its rows repeat the names past 3 × 4,096 characters, but strings
+    // shorter than 4,096 bytes are not charged.
+    const result = pageSizedNamesFixture(3);
+    expect(result.objc_classes.map(({ name }) => name)).toEqual([
+      pageSizedClassName,
+    ]);
+    expect(
+      result.objc_dispatch_implementations.map(({ class_name, selector }) => ({
+        class_name,
+        selector,
+      })),
+    ).toEqual([
+      { class_name: pageSizedClassName, selector: pageSizedSelector },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason: expect.stringMatching(/; max_records_reached$/u),
     });
-    expect(error.limit).toMatchObject({
-      parameter: "max_records",
-      effective_value: 100,
-      maximum: 20_000,
+  });
+
+  it("fails the records that need a long string when rows would repeat long strings past the allowance", () => {
+    const result = sharedStringFixture(100);
+    expect(result.objc_classes).toEqual([]);
+    expect(result.objc_ivars).toEqual([]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "0x100000180: Metadata string 0x100001000 is 4096 bytes or longer; rows that copy strings that long would pass 409600 characters (4096 per max_records); retry with a larger max_records, at most 20000",
     });
-    expect(error.remediationAction).toBe(
-      "Retry with a larger max_records, at most 20000; each record allows 4096 more characters.",
-    );
   });
 
   it("counts a class name once for each row that copies it", () => {
-    expect(refusal(() => longClassNameFixture(100)).reportedLimits).toEqual({
-      boundary: "metadata_text_characters",
-      maximum: 409_600,
-      text_characters_per_record: 4096,
-      max_records: 100,
-    });
+    const withheld = longClassNameFixture(100);
+    expect(withheld.objc_classes).toEqual([]);
+    expect(
+      withheld.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      )?.reason,
+    ).toMatch(/rows that copy strings that long would pass 409600/u);
     expect(
       longClassNameFixture(1000).objc_classes.map(
         ({ name }) => name === longClassName,
@@ -1717,7 +1754,7 @@ describe("Metadata text that rows repeat", () => {
     ).toMatchObject({
       status: "partial",
       reason:
-        "0x100000180: Distinct metadata strings exceed 409600 characters (4096 per max_records); retry with a larger max_records, at most 20000",
+        "0x100000180: Metadata string 0x100001002 is 4096 bytes or longer; distinct strings that long would pass 409600 characters (4096 per max_records); retry with a larger max_records, at most 20000",
     });
   });
 });

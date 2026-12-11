@@ -16,7 +16,6 @@ import {
   malformedInput,
   parseFailureFromCause,
 } from "../domain/parseFailure.js";
-import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { setImmediate as immediate } from "node:timers/promises";
 import { isSelectedRegularFileError } from "../filesystem/RegularFile.js";
 import {
@@ -55,6 +54,7 @@ import { parsePointerFixupsSteps } from "../domain/apple/appleMachoFixups.js";
 import {
   BinaryFormatFailure,
   BinaryReader,
+  isBinaryStringReadLimit,
 } from "../domain/binaryContainer.js";
 import { parseMachoLayout } from "../domain/apple/appleMachoSelection.js";
 import {
@@ -81,72 +81,62 @@ import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
 /**
- * Text characters one decode may hold or represent per requested record: the
- * most text an average record could carry under the earlier 4 KiB cap on each
- * metadata string.
+ * The earlier reader refused metadata strings of this many bytes or more, so
+ * every result it returned held only shorter ones. Shorter strings are read
+ * without an allowance.
  */
-const METADATA_TEXT_CHARACTERS_PER_RECORD = 4096;
+const LONG_METADATA_STRING_BYTES = 4096;
 
-const metadataTextAllowance = (maxRecords: number) =>
-  maxRecords * METADATA_TEXT_CHARACTERS_PER_RECORD;
+/** Characters of long metadata strings a decode may hold or repeat per requested record. */
+const LONG_STRING_CHARACTERS_PER_RECORD = 4096;
+
+const longStringAllowance = (maxRecords: number) =>
+  maxRecords * LONG_STRING_CHARACTERS_PER_RECORD;
+
+/** Whether `text` takes at least `LONG_METADATA_STRING_BYTES` bytes of UTF-8. */
+const isLongText = (text: string) =>
+  // A UTF-16 code unit takes at most three UTF-8 bytes.
+  text.length * 3 >= LONG_METADATA_STRING_BYTES &&
+  Buffer.byteLength(text, "utf8") >= LONG_METADATA_STRING_BYTES;
 
 /**
- * Characters of every string in `value`, counted until they pass `maximum`.
- * Rows that copy one name or encoding share it in memory, but serialization
- * writes each copy.
+ * Characters of the long strings in `value`, counted until they pass
+ * `maximum`. Rows that copy one name or encoding share it in memory, but
+ * serialization writes each copy.
  */
-const representedCharacters = (value: unknown, maximum: number): number => {
+const representedLongCharacters = (value: unknown, maximum: number): number => {
   let total = 0;
   const pending: unknown[] = [value];
   while (pending.length > 0 && total <= maximum) {
     const next = pending.pop();
-    if (typeof next === "string") total += next.length;
-    else if (typeof next === "object" && next !== null)
+    if (typeof next === "string") {
+      if (isLongText(next)) total += next.length;
+    } else if (typeof next === "object" && next !== null)
       for (const child of Array.isArray(next) ? next : Object.values(next))
         pending.push(child);
   }
   return total;
 };
 
-/** Refuse a result whose text exceeds the allowance of the selected max_records. */
-const representedTextExceeded = (
+/** The failure of a record that needs a long string the allowance cannot take. */
+const longStringRefused = (
+  address: bigint,
   maxRecords: number,
-): AnalysisResourceConstraintError => {
-  const allowance = metadataTextAllowance(maxRecords);
-  return parseLimitConstraint(
-    OPERATION,
-    "memory",
-    decodeLimit(
-      "macho",
-      `Apple static metadata would represent more than ${String(allowance)} characters of text, ${String(METADATA_TEXT_CHARACTERS_PER_RECORD)} per max_records of ${String(maxRecords)}.`,
-      { name: "metadata_text_characters", maximum: allowance },
-    ),
-    {
-      reportedLimitContext: {
-        text_characters_per_record: METADATA_TEXT_CHARACTERS_PER_RECORD,
-        max_records: maxRecords,
-      },
-      retryable: false,
-      remediationAction:
-        maxRecords < MAX_DISPATCH_METADATA_RECORDS
-          ? `Retry with a larger max_records, at most ${String(MAX_DISPATCH_METADATA_RECORDS)}; each record allows ${String(METADATA_TEXT_CHARACTERS_PER_RECORD)} more characters.`
-          : "The metadata text exceeds the largest selectable max_records; use a deep analysis provider for its Objective-C and Swift metadata.",
-      // Only a larger max_records raises the allowance.
-      ...(maxRecords < MAX_DISPATCH_METADATA_RECORDS
-        ? {
-            limit: {
-              control_kind: "parameter",
-              parameter: "max_records",
-              effective_value: maxRecords,
-              unit: "count",
-              minimum: 1,
-              maximum: MAX_DISPATCH_METADATA_RECORDS,
-              default_value: DEFAULT_DISPATCH_METADATA_RECORDS,
-              applies_at: "next_call",
-            } as const,
-          }
-        : {}),
-    },
+  use: "decoded" | "repeated",
+) => {
+  const allowance = longStringAllowance(maxRecords);
+  return decodeLimit(
+    "macho",
+    `Metadata string 0x${address.toString(16)} is ${String(LONG_METADATA_STRING_BYTES)} bytes or longer; ${
+      use === "decoded"
+        ? "distinct strings that long"
+        : "rows that copy strings that long"
+    } would pass ${String(allowance)} characters (${String(LONG_STRING_CHARACTERS_PER_RECORD)} per max_records)${
+      maxRecords < MAX_DISPATCH_METADATA_RECORDS
+        ? `; retry with a larger max_records, at most ${String(MAX_DISPATCH_METADATA_RECORDS)}`
+        : ""
+    }`,
+    { name: "metadata_string_characters", maximum: allowance },
   );
 };
 
@@ -239,185 +229,209 @@ export function* decodeAppleDispatchMetadataSteps(
       artifact_sha256: provenance.sha256,
     },
   ];
-  // Records that reference one string share its decoded value. Distinct
-  // decoded text is charged here; the text the result represents, including
-  // every row and reason that copies a name, is charged before it returns.
-  const textAllowance = metadataTextAllowance(maxRecords);
-  const strings = new Map<bigint, string>();
-  let decodedCharacters = 0;
-  const string = (address: bigint) => {
-    const cached = strings.get(address);
-    if (cached !== undefined) return cached;
-    if (decodedCharacters <= textAllowance) {
+  const textAllowance = longStringAllowance(maxRecords);
+  /**
+   * Decode every metadata facet. Strings shorter than
+   * `LONG_METADATA_STRING_BYTES` are read as the earlier reader read them.
+   * Longer ones are charged against the allowance, or with
+   * `withholdLongStrings` fail their record as the earlier reader's did.
+   */
+  const decodeFacets = (withholdLongStrings: boolean): ObjcSwiftMetadata => {
+    // Records that reference one string share its decoded value.
+    const strings = new Map<bigint, string>();
+    let longCharacters = 0;
+    const string = (address: bigint) => {
+      const cached = strings.get(address);
+      if (cached !== undefined) return cached;
+      const admitsLong =
+        !withholdLongStrings && longCharacters <= textAllowance;
+      let raw: Buffer;
+      try {
+        // Without room for a long string, a short read settles whether this
+        // one is short, without scanning a long one to its end.
+        raw = layout.readCString(
+          address,
+          admitsLong ? undefined : LONG_METADATA_STRING_BYTES - 1,
+        );
+      } catch (cause) {
+        if (!isBinaryStringReadLimit(cause)) throw cause;
+        throw longStringRefused(
+          address,
+          maxRecords,
+          withholdLongStrings ? "repeated" : "decoded",
+        );
+      }
       // A metadata C string owns every code point, including an initial U+FEFF.
-      const value = decodeStrictUtf8(layout.readCString(address), "preserve");
-      decodedCharacters += value.length;
-      if (decodedCharacters <= textAllowance) {
-        strings.set(address, value);
-        return value;
+      const value = decodeStrictUtf8(raw, "preserve");
+      if (raw.length >= LONG_METADATA_STRING_BYTES) {
+        longCharacters += value.length;
+        if (longCharacters > textAllowance)
+          throw longStringRefused(address, maxRecords, "decoded");
       }
-    }
-    throw decodeLimit(
-      "macho",
-      `Distinct metadata strings exceed ${String(textAllowance)} characters (${String(METADATA_TEXT_CHARACTERS_PER_RECORD)} per max_records)${
-        maxRecords < MAX_DISPATCH_METADATA_RECORDS
-          ? `; retry with a larger max_records, at most ${String(MAX_DISPATCH_METADATA_RECORDS)}`
-          : ""
-      }`,
-      { name: "metadata_string_characters", maximum: textAllowance },
-    );
-  };
-  const result = objcSwiftMetadataSchema.parse({
-    db_save_result: null,
-    target_selection: {
-      kind: "macho-selected-image-v1",
-      container: layout.selectedImage.container,
-      offset: layout.selectedImage.offset,
-      byte_length: layout.selectedImage.byteLength,
-      cpu_type: layout.selectedImage.cpuType,
-      cpu_subtype: layout.selectedImage.cpuSubtype,
-      container_table_sha256: layout.selectedImage.containerTableSha256,
-    },
-    ...(objcClassImportAddresses === undefined
-      ? {}
-      : {
-          objc_class_import_bindings: objcClassImports.bindings,
-          objc_class_import_binding_coverage: {
-            facet: "objc_class_import_bindings",
-            ...objcClassImports.coverage,
-          },
-        }),
-  });
-  let records = 0;
-  const budget: DispatchRecordBudget = {
-    truncated: false,
-    isFull: () => records >= maxRecords,
-    markTruncated: () => {
-      budget.truncated = true;
-    },
-    admit: () => {
-      if (records >= maxRecords) {
+      strings.set(address, value);
+      return value;
+    };
+    const result = objcSwiftMetadataSchema.parse({
+      db_save_result: null,
+      target_selection: {
+        kind: "macho-selected-image-v1",
+        container: layout.selectedImage.container,
+        offset: layout.selectedImage.offset,
+        byte_length: layout.selectedImage.byteLength,
+        cpu_type: layout.selectedImage.cpuType,
+        cpu_subtype: layout.selectedImage.cpuSubtype,
+        container_table_sha256: layout.selectedImage.containerTableSha256,
+      },
+      ...(objcClassImportAddresses === undefined
+        ? {}
+        : {
+            objc_class_import_bindings: objcClassImports.bindings,
+            objc_class_import_binding_coverage: {
+              facet: "objc_class_import_bindings",
+              ...objcClassImports.coverage,
+            },
+          }),
+    });
+    let records = 0;
+    const budget: DispatchRecordBudget = {
+      truncated: false,
+      isFull: () => records >= maxRecords,
+      markTruncated: () => {
         budget.truncated = true;
-        return false;
-      }
-      records++;
-      return true;
-    },
-  };
-  const readers = {
-    u32,
-    i32: (address: bigint) => metadata.i32(offset(address, 4)),
-    u64,
-    pointer,
-    resolvePointer: decodePointer,
-    bound,
-    string,
-    location,
-    targetLocation,
-    evidence,
-    offset,
-  };
-  const {
-    failures,
-    categoryIssues,
-    examined,
-    categoriesExamined,
-    objcListScanTruncated,
-    objcClassListScanTruncated,
-  } = decodeObjcDispatchFacets({
-    sections,
-    segments,
-    readers,
-    budget,
-    maxListSlots: maxRecords,
-    result,
-  });
-  const swiftRelative = createSwiftRelativeReader({
-    readers,
-    budget,
-    result,
-  });
-  const contextReader = createSwiftContextReader({
-    u32,
-    string,
-    relative: swiftRelative,
-  });
-  const swift = decodeSwiftDispatchFacets({
-    contextReader,
-    sections,
-    segments,
-    readers,
-    relative: swiftRelative,
-    budget,
-    result,
-  });
-  const typeEntries: SwiftTypeRecord[] = [];
-  for (const section of sections.filter(({ name }) =>
-    SWIFT_TYPE_RECORD_SECTIONS.has(name),
-  )) {
-    if (section.size % 4 !== 0)
-      throw new BinaryFormatFailure(
-        "malformed",
-        "Misaligned Swift type section",
-      );
-    for (let index = 0; index < section.size / 4 && index < maxRecords; index++)
-      typeEntries.push({
-        address: section.address + BigInt(index * 4),
-        section: section.name,
-      });
-    if (section.size / 4 > maxRecords) budget.truncated = true;
-  }
-  const admit = () => budget.admit();
-  const executable = (address: bigint) =>
-    segments.some(
-      (segment) =>
-        segment.executable &&
-        address >= segment.address &&
-        address < segment.address + segment.size,
-    );
-  const vtables = createSwiftClassVtableDecoder({
-    result,
-    readers: {
+      },
+      admit: () => {
+        if (records >= maxRecords) {
+          budget.truncated = true;
+          return false;
+        }
+        records++;
+        return true;
+      },
+    };
+    const readers = {
       u32,
-      relative: swiftRelative,
-      location,
-      evidence,
-      admit,
-      executable,
-    },
-  });
-  const declarations = decodeSwiftNominalTypes({
-    contextReader,
-    entries: typeEntries,
-    result,
-    visitor: vtables.visitor,
-    readers: {
-      u32,
-      relative: swiftRelative,
+      i32: (address: bigint) => metadata.i32(offset(address, 4)),
+      u64,
+      pointer,
+      resolvePointer: decodePointer,
+      bound,
       string,
       location,
+      targetLocation,
       evidence,
-      executable,
-      admit,
-    },
-  });
-  pushDispatchCoverage({
-    result,
-    failures,
-    categoryIssues,
-    examined,
-    categoriesExamined,
-    objcListScanTruncated,
-    objcClassListScanTruncated,
-    truncated: budget.truncated,
-    fixups,
-    declarations,
-    vtables: vtables.facts(),
-    swift,
-  });
-  if (representedCharacters(result, textAllowance) > textAllowance)
-    throw representedTextExceeded(maxRecords);
-  return result;
+      offset,
+    };
+    const {
+      failures,
+      categoryIssues,
+      examined,
+      categoriesExamined,
+      objcListScanTruncated,
+      objcClassListScanTruncated,
+    } = decodeObjcDispatchFacets({
+      sections,
+      segments,
+      readers,
+      budget,
+      maxListSlots: maxRecords,
+      result,
+    });
+    const swiftRelative = createSwiftRelativeReader({
+      readers,
+      budget,
+      result,
+    });
+    const contextReader = createSwiftContextReader({
+      u32,
+      string,
+      relative: swiftRelative,
+    });
+    const swift = decodeSwiftDispatchFacets({
+      contextReader,
+      sections,
+      segments,
+      readers,
+      relative: swiftRelative,
+      budget,
+      result,
+    });
+    const typeEntries: SwiftTypeRecord[] = [];
+    for (const section of sections.filter(({ name }) =>
+      SWIFT_TYPE_RECORD_SECTIONS.has(name),
+    )) {
+      if (section.size % 4 !== 0)
+        throw new BinaryFormatFailure(
+          "malformed",
+          "Misaligned Swift type section",
+        );
+      for (
+        let index = 0;
+        index < section.size / 4 && index < maxRecords;
+        index++
+      )
+        typeEntries.push({
+          address: section.address + BigInt(index * 4),
+          section: section.name,
+        });
+      if (section.size / 4 > maxRecords) budget.truncated = true;
+    }
+    const admit = () => budget.admit();
+    const executable = (address: bigint) =>
+      segments.some(
+        (segment) =>
+          segment.executable &&
+          address >= segment.address &&
+          address < segment.address + segment.size,
+      );
+    const vtables = createSwiftClassVtableDecoder({
+      result,
+      readers: {
+        u32,
+        relative: swiftRelative,
+        location,
+        evidence,
+        admit,
+        executable,
+      },
+    });
+    const declarations = decodeSwiftNominalTypes({
+      contextReader,
+      entries: typeEntries,
+      result,
+      visitor: vtables.visitor,
+      readers: {
+        u32,
+        relative: swiftRelative,
+        string,
+        location,
+        evidence,
+        executable,
+        admit,
+      },
+    });
+    pushDispatchCoverage({
+      result,
+      failures,
+      categoryIssues,
+      examined,
+      categoriesExamined,
+      objcListScanTruncated,
+      objcClassListScanTruncated,
+      truncated: budget.truncated,
+      fixups,
+      declarations,
+      vtables: vtables.facts(),
+      swift,
+    });
+    return result;
+  };
+  const result = decodeFacets(false);
+  // Rows and coverage reasons that copy a long string repeat it in the
+  // serialized result. Past the allowance, decode again without long strings,
+  // so each record that needs one fails while the others remain.
+  return representedLongCharacters(result, textAllowance) > textAllowance
+    ? decodeFacets(true)
+    : result;
 }
 
 const OPERATION = "inspect_native_dispatch_metadata";
