@@ -7,6 +7,7 @@ import { MAVEN_GRADLE_METADATA_TOOL_CONTRACTS } from "../../src/contracts/java/m
 import { parseMcpEvidenceBundle } from "../fixtures/mcpEvidenceBundle.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import {
+  gradleArtifactSelectorFixtures,
   gradleModuleFixture,
   mavenPomFixture,
   mavenPropertyValuesFixture,
@@ -514,6 +515,45 @@ cliTest(
       version_kind: "range",
       variant: "demoPlatform",
     });
+  },
+);
+
+cliTest(
+  "reports the artifact a Gradle dependency selects, as its POM does",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-gradle-selector-cli-");
+    const rows = async (name: string, source: string) => {
+      const path = join(root, name);
+      await writeFile(path, source);
+      const result = await inspectMetadataJson(cli, path);
+      expect(result.exitCode, result.stderr).toBe(0);
+      const report = outputSchema.parse(result.json).normalized_result;
+      return new Map(report.dependencies.map((row) => [row.artifact_id, row]));
+    };
+    const module = await rows(
+      "demo-1.0.module",
+      gradleArtifactSelectorFixtures.module,
+    );
+    const pom = await rows("demo-1.0.pom", gradleArtifactSelectorFixtures.pom);
+    expect(
+      [...module].map(([artifact, row]) => [
+        artifact,
+        row.classifier,
+        row.type,
+      ]),
+    ).toEqual([
+      ["netty-transport-native-epoll", "linux-x86_64", "jar"],
+      ["ext-only", null, "aar"],
+      ["plain", null, null],
+      ["natives", "natives-linux", "zip"],
+    ]);
+    expect(pom.size).toBe(module.size);
+    for (const [artifact, row] of module) {
+      const published = pom.get(artifact);
+      expect(row.classifier).toBe(published?.classifier);
+      // Gradle's POM omits the default jar type.
+      expect(row.type === "jar" ? null : row.type).toBe(published?.type);
+    }
   },
 );
 

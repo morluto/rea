@@ -794,7 +794,7 @@ it("keeps malformed Gradle JSON source out of the failure message", () => {
   expect(message).not.toContain('"url"');
 });
 
-it("refuses unreadable Gradle version and available-at values", () => {
+it("refuses unreadable Gradle version, available-at and artifact selector values", () => {
   const module = (variant: Record<string, unknown>) =>
     JSON.stringify({
       formatVersion: "1.1",
@@ -811,6 +811,24 @@ it("refuses unreadable Gradle version and available-at values", () => {
   expectFailure(dependency({ strictly: ["1.0"] }), "malformed");
   expectFailure(module({ "available-at": "demo-jvm" }), "malformed");
   expectFailure(module({ "available-at": [] }), "malformed");
+  const selected = (thirdPartyCompatibility: unknown) =>
+    module({
+      dependencies: [
+        { group: "com.example", module: "lib", thirdPartyCompatibility },
+      ],
+    });
+  expectFailure(selected("linux-x86_64"), "malformed");
+  expectFailure(selected({ artifactSelector: [] }), "malformed");
+  expectFailure(selected({ artifactSelector: "lib" }), "malformed");
+  // A classifier REA cannot read is not the absence of one.
+  expectFailure(
+    selected({ artifactSelector: { name: "lib", type: "jar", classifier: 1 } }),
+    "malformed",
+  );
+  expectFailure(
+    selected({ artifactSelector: { name: "lib", type: [] } }),
+    "malformed",
+  );
 });
 
 it("refuses Gradle metadata with a repeated field instead of keeping the last", () => {

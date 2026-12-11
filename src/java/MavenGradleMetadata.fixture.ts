@@ -162,3 +162,124 @@ export const gradleModuleFixture = `{
   ]
 }
 `;
+
+/**
+ * The runtime variant Gradle 9.8.1 publishes for dependencies declared as
+ * `g:m:v:classifier`, `g:m:v@aar` and `g:m:v:classifier@zip`, with the POM it
+ * publishes alongside. Only the selected artifacts and their exclusions differ
+ * from plain dependencies.
+ */
+export const gradleArtifactSelectorFixtures = {
+  module: `{
+  "formatVersion": "1.1",
+  "component": { "group": "com.example", "module": "demo", "version": "1.0" },
+  "createdBy": { "gradle": { "version": "9.8.1" } },
+  "variants": [
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "io.netty",
+          "module": "netty-transport-native-epoll",
+          "version": { "requires": "4.1.101.Final" },
+          "thirdPartyCompatibility": {
+            "artifactSelector": {
+              "name": "netty-transport-native-epoll",
+              "type": "jar",
+              "extension": "jar",
+              "classifier": "linux-x86_64"
+            }
+          }
+        },
+        {
+          "group": "org.example",
+          "module": "ext-only",
+          "version": { "requires": "1.0" },
+          "excludes": [{ "group": "*", "module": "*" }],
+          "thirdPartyCompatibility": {
+            "artifactSelector": {
+              "name": "ext-only",
+              "type": "aar",
+              "extension": "aar"
+            }
+          }
+        },
+        {
+          "group": "org.example",
+          "module": "plain",
+          "version": { "requires": "1.0" }
+        },
+        {
+          "group": "com.example",
+          "module": "natives",
+          "version": { "requires": "2.0" },
+          "excludes": [{ "group": "*", "module": "*" }],
+          "thirdPartyCompatibility": {
+            "artifactSelector": {
+              "name": "natives",
+              "type": "zip",
+              "extension": "zip",
+              "classifier": "natives-linux"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
+`,
+  pom: `<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.example</groupId>
+  <artifactId>demo</artifactId>
+  <version>1.0</version>
+  <dependencies>
+    <dependency>
+      <groupId>org.example</groupId>
+      <artifactId>plain</artifactId>
+      <version>1.0</version>
+      <scope>compile</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.netty</groupId>
+      <artifactId>netty-transport-native-epoll</artifactId>
+      <version>4.1.101.Final</version>
+      <classifier>linux-x86_64</classifier>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.example</groupId>
+      <artifactId>ext-only</artifactId>
+      <version>1.0</version>
+      <type>aar</type>
+      <scope>runtime</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>com.example</groupId>
+      <artifactId>natives</artifactId>
+      <version>2.0</version>
+      <type>zip</type>
+      <classifier>natives-linux</classifier>
+      <scope>runtime</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+  </dependencies>
+</project>
+`,
+} as const;
