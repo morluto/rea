@@ -1,4 +1,4 @@
-import { constants as zlibConstants, gunzipSync } from "node:zlib";
+import { constants as zlibConstants, inflateRawSync } from "node:zlib";
 
 import { isStrictUtf8 } from "./strictUtf8.js";
 
@@ -202,12 +202,8 @@ export const hasTarHeader = (prefix: Uint8Array): boolean =>
 const GZIP_TAR_PROBE_INPUT_BYTES = 2048;
 const GZIP_TAR_PROBE_OUTPUT_BYTES = 4 * 1024 * 1024;
 
-const GZIP_MEMBER_TRAILER_BYTES = 8;
-const GZIP_TAR_PROBE_AFTER_HEADER_BYTES =
-  GZIP_TAR_PROBE_INPUT_BYTES + GZIP_MEMBER_TRAILER_BYTES;
 // Keep the same ceiling as a member with a maximal RFC 1952 XLEN.
-const MAX_GZIP_TAR_PROBE_BYTES =
-  12 + 0xffff + GZIP_TAR_PROBE_AFTER_HEADER_BYTES;
+const MAX_GZIP_TAR_PROBE_BYTES = 12 + 0xffff + GZIP_TAR_PROBE_INPUT_BYTES;
 
 /**
  * Bytes of an RFC 1952 member header, including FEXTRA, FNAME, FCOMMENT and
@@ -239,15 +235,10 @@ export const gzipTarProbePrefixBytes = (prefix: Uint8Array): number => {
     const header = gzipHeaderBytes(prefix);
     return header === undefined
       ? MAX_GZIP_TAR_PROBE_BYTES
-      : Math.min(
-          header + GZIP_TAR_PROBE_AFTER_HEADER_BYTES,
-          MAX_GZIP_TAR_PROBE_BYTES,
-        );
+      : Math.min(header + GZIP_TAR_PROBE_INPUT_BYTES, MAX_GZIP_TAR_PROBE_BYTES);
   }
   if ((flags & 0x4) === 0) return 0;
-  return (
-    12 + (prefix[10]! | (prefix[11]! << 8)) + GZIP_TAR_PROBE_AFTER_HEADER_BYTES
-  );
+  return 12 + (prefix[10]! | (prefix[11]! << 8)) + GZIP_TAR_PROBE_INPUT_BYTES;
 };
 
 /**
@@ -258,24 +249,20 @@ export const gzipTarProbePrefixBytes = (prefix: Uint8Array): number => {
 export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
   if (!hasGzipMagic(prefix)) return false;
   try {
-    // Leave out the last 8 bytes: when the prefix is the whole file they are
-    // the CRC32 and ISIZE trailer, which a probe must not verify. A damaged
-    // trailer is the reader's fact to report, not a reason to forget the tar.
-    // The bound applies to compressed data after the header's optional
-    // fields, so a long name or comment does not hide the first block.
+    // Inflate the raw deflate data after the header's optional fields, so a
+    // long name or comment does not hide the first block. Raw inflation never
+    // reads the CRC32 and ISIZE trailer or bytes after the member: a damaged
+    // trailer or appended data is the reader's fact to report, not a reason to
+    // forget the tar.
     const header = gzipHeaderBytes(prefix);
     if (header === undefined) return false;
-    const input = prefix.subarray(
-      0,
-      Math.min(
-        header + GZIP_TAR_PROBE_INPUT_BYTES,
-        prefix.length - GZIP_MEMBER_TRAILER_BYTES,
-      ),
+    const inflated = inflateRawSync(
+      prefix.subarray(header, header + GZIP_TAR_PROBE_INPUT_BYTES),
+      {
+        finishFlush: zlibConstants.Z_SYNC_FLUSH,
+        maxOutputLength: GZIP_TAR_PROBE_OUTPUT_BYTES,
+      },
     );
-    const inflated = gunzipSync(input, {
-      finishFlush: zlibConstants.Z_SYNC_FLUSH,
-      maxOutputLength: GZIP_TAR_PROBE_OUTPUT_BYTES,
-    });
     return hasTarHeader(inflated);
   } catch {
     // A corrupt or oversized prefix is not a claim; the bytes stay unrecognized.

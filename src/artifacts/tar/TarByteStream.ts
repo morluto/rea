@@ -1,11 +1,13 @@
 import type { FileHandle } from "node:fs/promises";
-import { pipeline, Readable } from "node:stream";
+import { pipeline } from "node:stream";
 import { setImmediate } from "node:timers/promises";
-import { createGunzip, type Gunzip } from "node:zlib";
+import { crc32, createInflateRaw, type InflateRaw } from "node:zlib";
 
 import { readFileHandleChunks } from "../../filesystem/readFileHandleChunks.js";
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
+import { hasGzipMagic } from "../../domain/tarFormat.js";
+import { readUint16At, readUint32At } from "../../domain/binaryContainer.js";
 import {
   ParseFailureError,
   type ParseFailure,
@@ -98,23 +100,26 @@ export class PlainTarStream implements TarByteStream {
   }
 }
 
+/** RFC 1952 header flags (FLG). */
+const GZIP_FHCRC = 0x02;
+const GZIP_FEXTRA = 0x04;
+const GZIP_FNAME = 0x08;
+const GZIP_FCOMMENT = 0x10;
+const GZIP_RESERVED_FLAGS = 0xe0;
 /** RFC 1952 member trailer: CRC32 and ISIZE. */
 const GZIP_TRAILER_BYTES = 8;
 
-/**
- * The carrier's bytes, with the final 8 in a write of their own. zlib emits
- * no output for a write that ends in a failed trailer check, so separating
- * the last member's trailer keeps its decompressed data observable.
- */
-async function* compressedInput(
-  handle: Pick<FileHandle, "read">,
-  size: number,
-): AsyncGenerator<Buffer> {
-  const split = Math.max(0, size - GZIP_TRAILER_BYTES);
-  if (split > 0)
-    yield* readFileHandleChunks(handle, { start: 0, end: split - 1 });
-  if (size > split)
-    yield* readFileHandleChunks(handle, { start: split, end: size - 1 });
+/** A carrier failure worded and coded as zlib reports the same fact. */
+const zlibFailure = (
+  code: "Z_BUF_ERROR" | "Z_DATA_ERROR",
+  message: string,
+): Error => Object.assign(new Error(message), { code });
+
+/** The decompressed size and CRC32 of one inflated member. */
+interface InflatedMember {
+  readonly consumed: number;
+  readonly crc: number;
+  readonly bytes: number;
 }
 
 /** Decompressed bytes queued before the inflater is paused. */
@@ -125,9 +130,15 @@ const QUEUE_HIGH_WATER_BYTES = 1024 * 1024;
  * decompressed byte is charged before it is used, so expansion stays within
  * the caller's plaintext-work allowance.
  *
+ * Members are framed here and inflated as raw deflate, so the trailer of each
+ * member is checked only after all of its data was delivered, and the stream
+ * ends where the last member ends. Bytes after a member that do not start
+ * another member are left for `trailingCarrierNonZero`; zlib's gunzip would
+ * instead read any non-zero byte as a new header and fail, dropping the
+ * output of that write.
+ *
  * Output is queued from `data` events rather than read through the stream's
- * iterator: zlib can report a damaged trailer in the same input chunk that
- * produced the data, and destroying a paused stream would drop that data.
+ * iterator: destroying a paused stream would drop data zlib already produced.
  * Bytes that arrived before a failure are therefore served first, and the
  * failure follows them. The queue is bounded by pausing the inflater, and
  * every chunk is charged when zlib produces it, before it is queued.
@@ -137,8 +148,7 @@ export class GzipTarStream implements TarByteStream {
   #pending: Buffer = Buffer.alloc(0);
   readonly #handle: Pick<FileHandle, "read">;
   readonly #size: number;
-  readonly #gunzip: Gunzip;
-  readonly #output: Readable;
+  #inflater: InflateRaw | undefined;
   readonly #queue: Buffer[] = [];
   #queuedBytes = 0;
   #consumedCarrierBytes = 0;
@@ -153,41 +163,146 @@ export class GzipTarStream implements TarByteStream {
   ) {
     this.#handle = handle;
     this.#size = size;
-    const gunzip = createGunzip();
-    this.#gunzip = gunzip;
-    this.#output = pipeline(
-      Readable.from(compressedInput(handle, size)),
-      gunzip,
+    void this.#decompress().then(
+      (end) => {
+        if (this.#state === "open" && end !== undefined) {
+          this.#consumedCarrierBytes = end;
+          this.#state = "ended";
+        }
+        this.#notify();
+      },
+      (failure: unknown) => {
+        if (this.#state === "open") this.#state = { failure };
+        this.#notify();
+      },
+    );
+  }
+
+  /** Inflate members until the carrier's bytes stop starting one; returns where the last ended. */
+  async #decompress(): Promise<number | undefined> {
+    let offset = 0;
+    do {
+      const body = await this.#memberBody(offset);
+      if (this.#closed) return undefined;
+      const member = await this.#inflateMember(body);
+      if (member === undefined) return undefined;
+      offset = body + member.consumed;
+      const trailer = await this.#carrierBytes(offset, GZIP_TRAILER_BYTES);
+      if (trailer.length < GZIP_TRAILER_BYTES)
+        throw zlibFailure("Z_BUF_ERROR", "unexpected end of file");
+      if (readUint32At(trailer, 0, true) !== member.crc)
+        throw zlibFailure("Z_DATA_ERROR", "incorrect data check");
+      if (readUint32At(trailer, 4, true) !== member.bytes % 0x1_0000_0000)
+        throw zlibFailure("Z_DATA_ERROR", "incorrect length check");
+      offset += GZIP_TRAILER_BYTES;
+    } while (
+      this.#state === "open" &&
+      !this.#closed &&
+      hasGzipMagic(await this.#carrierBytes(offset, 3))
+    );
+    return offset;
+  }
+
+  /** Carrier bytes from `offset`, fewer only at the carrier's end. */
+  #carrierBytes(offset: number, length: number): Promise<Buffer> {
+    return readArtifactFileBytes(
+      "tar",
+      this.#handle,
+      offset,
+      Math.max(0, Math.min(length, this.#size - offset)),
+      this.#size,
+    );
+  }
+
+  /** Where the member at `offset` starts its deflate data, past its RFC 1952 header. */
+  async #memberBody(offset: number): Promise<number> {
+    let position = offset;
+    let headerCrc = 0;
+    const take = async (length: number): Promise<Buffer> => {
+      const bytes = await this.#carrierBytes(position, length);
+      if (bytes.length < length)
+        throw zlibFailure("Z_BUF_ERROR", "unexpected end of file");
+      headerCrc = crc32(bytes, headerCrc);
+      position += length;
+      return bytes;
+    };
+    const fixed = await take(10);
+    if (fixed[0] !== 0x1f || fixed[1] !== 0x8b)
+      throw zlibFailure("Z_DATA_ERROR", "incorrect header check");
+    if (fixed[2] !== 0x08)
+      throw zlibFailure("Z_DATA_ERROR", "unknown compression method");
+    const flags = fixed[3]!;
+    if ((flags & GZIP_RESERVED_FLAGS) !== 0)
+      throw zlibFailure("Z_DATA_ERROR", "unknown header flags set");
+    if ((flags & GZIP_FEXTRA) !== 0)
+      await take(readUint16At(await take(2), 0, true));
+    for (const flag of [GZIP_FNAME, GZIP_FCOMMENT]) {
+      if ((flags & flag) === 0) continue;
+      // Names and comments end at a zero byte and are not otherwise bounded.
+      for (;;) {
+        const chunk = await this.#carrierBytes(position, SCAN_CHUNK_BYTES);
+        if (chunk.length === 0)
+          throw zlibFailure("Z_BUF_ERROR", "unexpected end of file");
+        const zero = chunk.indexOf(0);
+        await take(zero < 0 ? chunk.length : zero + 1);
+        if (zero >= 0) break;
+      }
+    }
+    if ((flags & GZIP_FHCRC) !== 0) {
+      const expected = headerCrc & 0xffff;
+      if (readUint16At(await take(2), 0, true) !== expected)
+        throw zlibFailure("Z_DATA_ERROR", "header crc mismatch");
+    }
+    return position;
+  }
+
+  /** Inflate one member's deflate data; `undefined` when the stream stopped first. */
+  #inflateMember(start: number): Promise<InflatedMember | undefined> {
+    if (start >= this.#size)
+      return Promise.reject(
+        zlibFailure("Z_BUF_ERROR", "unexpected end of file"),
+      );
+    const inflater = createInflateRaw();
+    this.#inflater = inflater;
+    const input = readFileHandleChunks(this.#handle, {
+      start,
+      end: this.#size - 1,
+    });
+    let crc = 0;
+    let bytes = 0;
+    pipeline(
+      input,
+      inflater,
       // The error event below records the failure for the reader.
       () => undefined,
     );
-    this.#output.on("data", (chunk: Buffer) => {
-      if (this.#state !== "open") return;
-      // Charge expansion as zlib produces it, so bytes queued for an idle
-      // reader can never exceed the allowance.
-      try {
-        this.charge(chunk.length);
-      } catch (failure: unknown) {
-        this.#state = { failure };
-        this.#output.destroy();
+    return new Promise((resolve, reject) => {
+      inflater.on("data", (chunk: Buffer) => {
+        if (this.#state !== "open") return;
+        // Charge expansion as zlib produces it, so bytes queued for an idle
+        // reader can never exceed the allowance.
+        try {
+          this.charge(chunk.length);
+        } catch (failure: unknown) {
+          this.#state = { failure };
+          inflater.destroy();
+          this.#notify();
+          return;
+        }
+        crc = crc32(chunk, crc);
+        bytes += chunk.length;
+        this.#queue.push(chunk);
+        this.#queuedBytes += chunk.length;
+        if (this.#queuedBytes > QUEUE_HIGH_WATER_BYTES) inflater.pause();
         this.#notify();
-        return;
-      }
-      this.#queue.push(chunk);
-      this.#queuedBytes += chunk.length;
-      if (this.#queuedBytes > QUEUE_HIGH_WATER_BYTES) this.#output.pause();
-      this.#notify();
-    });
-    this.#output.once("end", () => {
-      if (this.#state === "open") {
-        this.#consumedCarrierBytes = this.#gunzip.bytesWritten;
-        this.#state = "ended";
-      }
-      this.#notify();
-    });
-    this.#output.once("error", (failure: unknown) => {
-      if (this.#state === "open") this.#state = { failure };
-      this.#notify();
+      });
+      inflater.once("end", () => {
+        resolve({ consumed: inflater.bytesWritten, crc, bytes });
+        // The deflate data ended; stop reading the carrier past it.
+        input.destroy();
+      });
+      inflater.once("error", reject);
+      inflater.once("close", () => resolve(undefined));
     });
   }
 
@@ -246,7 +361,7 @@ export class GzipTarStream implements TarByteStream {
     this.#pending = Buffer.alloc(0);
     this.#queue.length = 0;
     this.#queuedBytes = 0;
-    this.#output.destroy();
+    this.#inflater?.destroy();
     this.#notify();
   }
 
@@ -263,7 +378,7 @@ export class GzipTarStream implements TarByteStream {
       if (chunk !== undefined) {
         this.#queuedBytes -= chunk.length;
         if (this.#queuedBytes <= QUEUE_HIGH_WATER_BYTES / 2)
-          this.#output.resume();
+          this.#inflater?.resume();
         return chunk;
       }
       if (this.#closed) return undefined;
@@ -274,7 +389,7 @@ export class GzipTarStream implements TarByteStream {
         this.#state = "ended";
         throw gzipStreamFailure(state.failure, this.#position);
       }
-      this.#output.resume();
+      this.#inflater?.resume();
       // Cancellation wakes the wait too; the loop then raises it.
       await new Promise<void>((resolve) => {
         const onAbort = (): void => resolve();

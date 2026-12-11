@@ -1153,6 +1153,48 @@ describe("tar header edge cases", () => {
     },
   );
 
+  it.each(["one member", "two members"] as const)(
+    "keeps every member when non-zero bytes directly follow a gzip tar of %s",
+    async (carrier) => {
+      const archive = tarFixture([
+        { name: "a.txt", data: "a" },
+        {
+          name: "noise.bin",
+          data: createHash("sha512").update("seed").digest("hex").repeat(400),
+        },
+        { name: "z.txt", data: "z" },
+      ]);
+      const gzip =
+        carrier === "one member"
+          ? gzipSync(archive)
+          : Buffer.concat([
+              gzipSync(archive.subarray(0, 1024)),
+              gzipSync(archive.subarray(1024)),
+            ]);
+      const bytes = Buffer.concat([gzip, Buffer.from("TRAILING-GARBAGE")]);
+      expect(recognizeTarPrefix(bytes)).toBe("gzip");
+      const result = await read(bytes);
+      expect(result.entries.map((entry) => entry.path)).toEqual([
+        "a.txt",
+        "noise.bin",
+        "z.txt",
+      ]);
+      expect(result.contents.get("z.txt")).toBe("z");
+      expect(result.metadata).toMatchObject({
+        end_state: "end-marker",
+        trailing_nonzero_bytes: 16,
+      });
+      expect(result.coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            `16 non-zero byte(s) follow the gzip stream at file offset ${String(gzip.length)}; they were not inventoried.`,
+          ],
+        },
+      ]);
+    },
+  );
+
   it("keeps complete coverage when only zero padding follows a gzip tar", async () => {
     const gzip = gzipTarFixture([{ name: "a.txt", data: "a" }]);
     const result = await read(Buffer.concat([gzip, Buffer.alloc(512)]));
