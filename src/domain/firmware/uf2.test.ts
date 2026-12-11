@@ -12,6 +12,7 @@ import {
   RP2XXX_ABSOLUTE_FAMILY,
   UF2_FLAGS,
   patternBytes,
+  rp2350WorkaroundBlock,
   uf2Block,
   uf2File,
   uf2Image,
@@ -194,13 +195,7 @@ it("counts identical rewrites and refuses a conflicting rewrite of one address",
 
 it("keeps families apart even when they target the same addresses", () => {
   // A Pico SDK universal image: an RP2350 absolute block, then RP2040 and RP2350 images.
-  const absolute = uf2Block({
-    address: 0x10ff_ff00,
-    payload: new Uint8Array(256).fill(0xef),
-    blockNo: 0,
-    numBlocks: 2,
-    familyId: RP2XXX_ABSOLUTE_FAMILY,
-  });
+  const absolute = rp2350WorkaroundBlock(false);
   const decoded = image(
     uf2File([
       absolute,
@@ -218,15 +213,113 @@ it("keeps families apart even when they target the same addresses", () => {
   expect(decoded.metadata).toMatchObject({
     family_count: 3,
     numbering_group_count: 3,
-    missing_block_count: 1,
+    missing_block_count: 0,
     duplicate_bytes: 0,
   });
+  expect(decoded.complete).toBe(true);
+  expect(decoded.limitations).toEqual([expect.stringContaining("RP2350-E10")]);
+});
+
+it.each([false, true])(
+  "keeps the RP2350-E10 prefix bytes with extension tags %s",
+  (tagged) => {
+    const block = rp2350WorkaroundBlock(tagged);
+    const decoded = image(uf2File([block]), 17);
+    expect(decoded.complete).toBe(true);
+    expect(decoded.metadata).toMatchObject({
+      block_count: 1,
+      flash_block_count: 1,
+      numbering_group_count: 1,
+      missing_block_count: 0,
+      extension_tag_block_count: tagged ? 1 : 0,
+      data_bytes: 256,
+    });
+    expect(decoded.regions[0]).toMatchObject({
+      familyId: RP2XXX_ABSOLUTE_FAMILY,
+      start: 0x10ff_ff00,
+      end: 0x10ff_ffff,
+    });
+    expect(
+      Buffer.compare(
+        Buffer.from(decoded.regions[0]!.bytes),
+        block.subarray(32, 288),
+      ),
+    ).toBe(0);
+    expect(
+      new DataView(block.buffer, block.byteOffset).getUint32(24, true),
+    ).toBe(2);
+    expect(decoded.limitations).toContainEqual(
+      expect.stringContaining("RP2350-E10"),
+    );
+  },
+);
+
+it.each([
+  ["missing family flag", 8, 0],
+  ["nonflash flag", 8, UF2_FLAGS.familyId | UF2_FLAGS.notMainFlash],
+  ["file-container flag", 8, UF2_FLAGS.familyId | UF2_FLAGS.fileContainer],
+  ["MD5 flag", 8, UF2_FLAGS.familyId | UF2_FLAGS.md5],
+  ["unknown flag", 8, UF2_FLAGS.familyId | 0x1000_0000],
+  ["different payload length", 16, 255],
+  ["different block number", 20, 1],
+  ["different block count", 24, 3],
+  ["different family", 28, RP2040_FAMILY],
+  ["different first payload word", 32, 0xefef_efee],
+  ["different middle payload word", 160, 0xefef_efee],
+  ["different last payload byte", 284, 0xeeef_efef],
+  ["different extension tag", 288, 0x1234_5604],
+] as const)(
+  "does not exempt an absolute block with %s",
+  (_name, offset, value) => {
+    const block = Buffer.from(rp2350WorkaroundBlock(true));
+    block.writeUInt32LE(value, offset);
+    const decoded = image(uf2File([block]));
+    expect(decoded.metadata.missing_block_count).toBeGreaterThan(0);
+    expect(decoded.complete).toBe(false);
+    expect(decoded.limitations).not.toContainEqual(
+      expect.stringContaining("RP2350-E10"),
+    );
+  },
+);
+
+it.each([false, true])(
+  "counts ordinary absolute sequences beside the prefix in reverse order %s",
+  (reverse) => {
+    const marker = rp2350WorkaroundBlock(false);
+    const ordinary = (blockNo: number) =>
+      uf2Block({
+        address: 0x10ff_fe00,
+        payload: patternBytes(256),
+        familyId: RP2XXX_ABSOLUTE_FAMILY,
+        blockNo,
+        numBlocks: 2,
+      });
+    const ordered = (blocks: Uint8Array[]) =>
+      uf2File(reverse ? blocks.toReversed() : blocks);
+    const complete = image(ordered([marker, ordinary(1)]));
+    expect(complete.metadata.missing_block_count).toBe(0);
+    expect(complete.complete).toBe(true);
+    expect(complete.limitations).not.toContainEqual(
+      expect.stringContaining("RP2350-E10"),
+    );
+    const missing = image(ordered([marker, ordinary(0)]));
+    expect(missing.metadata.missing_block_count).toBe(1);
+    expect(missing.complete).toBe(false);
+  },
+);
+
+it("still reports a missing firmware block after an RP2350-E10 prefix", () => {
+  const firmware = uf2Image(
+    RP2350_ARM_S_FAMILY,
+    0x1000_0000,
+    patternBytes(512),
+  );
+  const decoded = image(uf2File([rp2350WorkaroundBlock(true), firmware[0]!]));
+  expect(decoded.metadata).toMatchObject({
+    numbering_group_count: 2,
+    missing_block_count: 1,
+  });
   expect(decoded.complete).toBe(false);
-  expect(decoded.limitations).toEqual([
-    expect.stringMatching(
-      /1 block.*absent.*0xe48bff57.*2 numbered blocks.*1/iu,
-    ),
-  ]);
 });
 
 it("names the LibreTiny families that the cited registry lists", () => {
