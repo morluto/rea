@@ -1,6 +1,7 @@
 import { objcClassSymbol } from "../objcClassSymbol.js";
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
+import { analysisErrorProjectionSchema } from "../analysisErrorProjectionSchema.js";
 import {
   BINARY_ARCHITECTURES,
   type BinaryTarget,
@@ -82,6 +83,16 @@ export const objcProtocolSchema = z.strictObject({
   properties: z.array(objcPropertySchema).default([]),
 });
 
+/**
+ * Whether a record read from an image's own class or protocol list is an
+ * established member: a slot resolves to it in this image. A record read
+ * only from the stored words of slots whose fixups are unknown is
+ * `unresolved`. Records reached otherwise, such as metaclasses and adopted
+ * protocols, carry no membership.
+ */
+export const objcListMembershipSchema = z.enum(["established", "unresolved"]);
+export type ObjcListMembership = z.infer<typeof objcListMembershipSchema>;
+
 /** Objective-C class metadata. */
 export const objcClassSchema = z.strictObject({
   name: z.string().min(1),
@@ -101,6 +112,7 @@ export const objcClassSchema = z.strictObject({
     .optional(),
   superclass_address: z.string().nullable().optional(),
   metaclass_address: z.string().nullable().optional(),
+  list_membership: objcListMembershipSchema.optional(),
   decode: z
     .object({
       status: z.enum(["decoded", "partial", "unsupported", "invalid"]),
@@ -122,7 +134,7 @@ export const objcClassSchema = z.strictObject({
     )
     .optional(),
 });
-type ObjcClass = z.infer<typeof objcClassSchema>;
+export type ObjcClass = z.infer<typeof objcClassSchema>;
 
 /** Exact location of a decoded native metadata value when the provider knows it. */
 export const nativeMetadataLocationSchema = z.strictObject({
@@ -185,6 +197,7 @@ export const objcProtocolRecordSchema = z.strictObject({
   methods: z.array(objcMethodSchema),
   optional_methods: z.array(objcMethodSchema),
   location: nativeMetadataLocationSchema,
+  list_membership: objcListMembershipSchema.optional(),
   decode: nativeMetadataDecodeSchema,
   evidence: z.array(nativeMetadataEvidenceSchema).min(1),
 });
@@ -377,6 +390,21 @@ export const objcClassDiscoveryCoverageSchema = nativeMetadataCoverageSchema
 export type ObjcClassDiscoveryCoverage = z.infer<
   typeof objcClassDiscoveryCoverageSchema
 >;
+
+/**
+ * How much of the selected image's own Objective-C class list its reader
+ * examined, as that reader reported it. Counts are the producer's, present
+ * only when it read the list; `failure` is the refusal that left the list
+ * unread, with its recovery.
+ */
+export const objcClassListCoverageSchema = objcClassDiscoveryCoverageSchema
+  .extend({
+    examined: z.int().nonnegative().exactOptional(),
+    decoded: z.int().nonnegative().exactOptional(),
+    failure: analysisErrorProjectionSchema.exactOptional(),
+  })
+  .strict();
+export type ObjcClassListCoverage = z.infer<typeof objcClassListCoverageSchema>;
 
 /** Nominal Swift type kinds recorded by `__swift5_types` and `__swift5_types2` descriptors. */
 export const swiftDeclKindSchema = z.enum(["class", "struct", "enum", "actor"]);

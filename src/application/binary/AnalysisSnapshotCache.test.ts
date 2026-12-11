@@ -1252,6 +1252,11 @@ it.each([
       limitations: [],
     },
   },
+  {
+    operation: "inspect_native_dispatch_metadata",
+    parameters: {},
+    result: { coverage: [] },
+  },
 ] as const)(
   "does not replay old $operation results under the revised workflow profile",
   ({ operation, parameters, result: oldResult }) => {

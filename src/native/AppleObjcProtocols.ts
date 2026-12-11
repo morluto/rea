@@ -10,10 +10,14 @@ import {
   readObjcPropertyList,
 } from "./AppleObjcProperties.js";
 import type { PointerResolution } from "../domain/apple/appleMachoFixups.js";
-import type { ObjcSwiftMetadata } from "../domain/native/objcSwiftMetadata.js";
+import type {
+  ObjcListMembership,
+  ObjcSwiftMetadata,
+} from "../domain/native/objcSwiftMetadata.js";
 import type { SwiftNominalReaders } from "./AppleSwiftNominalTypes.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { ObjcListMemberships } from "./ObjcListMemberships.js";
 
 /** A failed list still owns the names read before its unreadable suffix. */
 export type ObjcProtocolListResult = Result<
@@ -64,6 +68,9 @@ export const createObjcProtocolReader = (input: {
 }) => {
   const { readers: read, result, failures } = input;
   const visited = new Set<bigint>();
+  const memberships = new ObjcListMemberships<
+    ObjcSwiftMetadata["objc_protocol_records"][number]
+  >();
   const name = (address: bigint) => read.string(read.pointer(address + 8n));
   /** Own the list pointer field as well as the list's count and entries. */
   function* protocolEntries(
@@ -271,21 +278,24 @@ export const createObjcProtocolReader = (input: {
         optional_methods: optional,
         properties,
       });
-      result.objc_protocol_records.push({
-        name: protocolName,
-        adopted_protocols: adopted.ok ? adopted.value : adopted.error.names,
-        methods: required,
-        optional_methods: optional,
-        location: read.location(address),
-        decode:
-          decodeReasons.length === 0
-            ? { status: "decoded", reason: null }
-            : { status: "partial", reason: decodeReasons.join("; ") },
-        evidence: read.evidence(
-          address,
-          "Objective-C protocol declaration and encoded method lists; IMP fields are not handler targets",
-        ),
-      });
+      const protocolRecord: ObjcSwiftMetadata["objc_protocol_records"][number] =
+        {
+          name: protocolName,
+          adopted_protocols: adopted.ok ? adopted.value : adopted.error.names,
+          methods: required,
+          optional_methods: optional,
+          location: read.location(address),
+          decode:
+            decodeReasons.length === 0
+              ? { status: "decoded", reason: null }
+              : { status: "partial", reason: decodeReasons.join("; ") },
+          evidence: read.evidence(
+            address,
+            "Objective-C protocol declaration and encoded method lists; IMP fields are not handler targets",
+          ),
+        };
+      result.objc_protocol_records.push(protocolRecord);
+      memberships.decoded(address, protocolRecord);
     } catch (cause) {
       if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
       failures.push(
@@ -294,8 +304,13 @@ export const createObjcProtocolReader = (input: {
     }
   }
 
-  /** Resume each declaration after its adopted declarations finish. */
-  const record = (address: bigint): void => {
+  /**
+   * Resume each declaration after its adopted declarations finish.
+   * `membership` is the listing slot's for a protocol read from the protocol
+   * list; an adopted protocol carries none.
+   */
+  const record = (address: bigint, membership?: ObjcListMembership): void => {
+    if (membership !== undefined) memberships.listed(address, membership);
     const pending = [readProtocol(address)];
     for (
       let current = pending.at(-1);

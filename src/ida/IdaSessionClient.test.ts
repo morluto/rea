@@ -1,4 +1,5 @@
 import { createIdaMcpConnection } from "./IdaMcpConnection.js";
+import { createHash } from "node:crypto";
 import {
   mkdir,
   readFile,
@@ -34,6 +35,9 @@ import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { WindowsPrivateRuntime } from "../windows/WindowsPrivateRuntime.js";
 import { idaConnectionDependencies } from "../../tests/support/idaConnectionDependencies.js";
+import { encryptedMacho } from "../domain/apple/machoEncryption.fixture.js";
+import { cancelReadWithFailingClose } from "../../tests/support/cancelReadWithFailingClose.js";
+import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 
 const roots: string[] = [];
 const windowsRuntimes = new Set<WindowsPrivateRuntime>();
@@ -2322,5 +2326,143 @@ describe("headless IDA open rejection", () => {
     );
     expect(result.error.message).not.toContain("malformed or unsupported");
     expect((await client.close()).ok).toBe(true);
+  });
+});
+
+describe("IDA results on an encrypted Mach-O slice", () => {
+  const openEncrypted = async (mode: "attached" | "headless") => {
+    const { root } = await createIdaTarget();
+    roots.push(root);
+    const image = encryptedMacho(1);
+    const path = join(root, "App");
+    await writeFile(path, image);
+    const target: BinaryTarget = {
+      path,
+      sha256: createHash("sha256").update(image).digest("hex"),
+      kind: "executable",
+      format: "mach-o",
+      architecture: "arm64",
+      availableArchitectures: ["arm64"],
+    };
+    const client = new IdaSessionClient(
+      {
+        command: "fixture",
+        args: [],
+        env: {},
+        mode,
+        protocol: mode === "attached" ? "native" : "modern",
+        timeoutMs: 1000,
+        workspaceRoot: root,
+      },
+      target,
+      new RecordingIdaMcp(target, mode),
+    );
+    return { client, path };
+  };
+
+  const encryptionNotes = async (mode: "attached" | "headless") => {
+    const { client } = await openEncrypted(mode);
+    try {
+      const result = await client.execute("health", {});
+      if (!result.ok) throw result.error;
+      return result.value.limitations.join("\n");
+    } finally {
+      expect(await client.close()).toMatchObject({ ok: true });
+    }
+  };
+
+  it("leaves a headless database's ciphertext addresses unknown, since IDA's load base is unverified", async () => {
+    const notes = await encryptionNotes("headless");
+    expect(notes).toContain(
+      "Bytes 16384-32768 (input file offsets, end exclusive) of the slice at offset 0 are ciphertext (cryptid 1);",
+    );
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "IDA loaded REA's thin image of this slice, but REA has not verified that IDA maps it at the slice's declared addresses; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
+    );
+  });
+
+  it("leaves an attached database's ciphertext addresses unknown", async () => {
+    const notes = await encryptionNotes("attached");
+    expect(notes).toContain(
+      "Bytes 16384-32768 (input file offsets, end exclusive) of the slice at offset 0 are ciphertext (cryptid 1);",
+    );
+    expect(notes).not.toContain("0x100004000");
+    expect(notes).toContain(
+      "The attached IDA database may rebase, patch or decrypt this image; whether its program memory still holds this ciphertext, and at which addresses, is unknown.",
+    );
+  });
+
+  it("reports a cancelled encryption read with the descriptor cleanup it left, then releases it at close", async () => {
+    const { client, path } = await openEncrypted("attached");
+    const controller = new AbortController();
+    const reason = new Error("caller cancelled");
+    const fault = await cancelReadWithFailingClose(path, controller, reason);
+    const result = await client.execute(
+      "health",
+      {},
+      { signal: controller.signal },
+    );
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cleanupPrimary?.cause).toBe(reason);
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(result.error.cleanupResources).toContain(path);
+    fault.release();
+    expect(await client.close()).toMatchObject({ ok: true });
+    expect(fault.state.closeAttempts).toBe(2);
+    expect(result.error.cleanupIncomplete).toBe(false);
+  });
+
+  it("answers no ready-only request until an encryption read completes", async () => {
+    const { client, path } = await openEncrypted("attached");
+    const controller = new AbortController();
+    const fault = await cancelReadWithFailingClose(
+      path,
+      controller,
+      new Error("caller cancelled"),
+    );
+    fault.release();
+    expect(
+      (await client.execute("health", {}, { signal: controller.signal })).ok,
+    ).toBe(false);
+    expect(await client.executeIfReady("health", {})).toBeUndefined();
+    const admitted = await client.execute("health", {});
+    if (!admitted.ok) throw admitted.error;
+    const ready = await client.executeIfReady("health", {});
+    if (ready === undefined || !ready.ok)
+      throw new Error("Expected a ready-only answer after the read");
+    expect(ready.value.limitations.join("\n")).toContain(
+      "are ciphertext (cryptid 1);",
+    );
+    expect(await client.close()).toMatchObject({ ok: true });
+  });
+
+  it("retries a retained descriptor before the next read and refuses the read while it stays open", async () => {
+    const { client, path } = await openEncrypted("attached");
+    const controller = new AbortController();
+    const fault = await cancelReadWithFailingClose(
+      path,
+      controller,
+      new Error("caller cancelled"),
+    );
+    expect(
+      (await client.execute("health", {}, { signal: controller.signal })).ok,
+    ).toBe(false);
+    expect(fault.state.closeAttempts).toBe(1);
+    const blocked = await client.execute("health", {});
+    if (blocked.ok)
+      throw new Error("Expected the retained descriptor to block");
+    expect(blocked.error.cleanupIncomplete).toBe(true);
+    expect(blocked.error.cleanupResources).toContain(path);
+    expect(fault.state.closeAttempts).toBe(2);
+    fault.release();
+    const admitted = await client.execute("health", {});
+    if (!admitted.ok) throw admitted.error;
+    expect(fault.state.closeAttempts).toBe(3);
+    expect(admitted.value.limitations.join("\n")).toContain(
+      "are ciphertext (cryptid 1);",
+    );
+    expect(await client.close()).toMatchObject({ ok: true });
   });
 });

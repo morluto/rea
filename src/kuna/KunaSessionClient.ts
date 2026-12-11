@@ -27,6 +27,7 @@ import {
   type ArtifactResourceOwner,
   ArtifactResourceScope,
   ArtifactReaderFailure,
+  readMachoTargetEncryptionLimitations,
 } from "../resources/index.js";
 import { basename } from "node:path";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
@@ -70,6 +71,8 @@ import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { SharedStartupAttempt } from "../process/SharedStartupAttempt.js";
+import { AbortedWait } from "../process/AbortablePromise.js";
+import { MachoEncryptionObservation } from "../providers/MachoEncryptionObservation.js";
 import {
   KUNA_INVENTORY_OUTPUT_BYTES,
   kunaInstallationDialect,
@@ -197,6 +200,29 @@ export class KunaSessionClient implements AnalysisClient {
     | undefined;
   /** The target's section table, read once from the verified private input. */
   #layout: Promise<Result<KunaInventoryLayout, AnalysisError>> | undefined;
+  /**
+   * Encryption-state reads of the admitted target. An owner whose close failed
+   * is retried before the next read is admitted, which fails while it stays
+   * unresolved, and at close.
+   */
+  readonly #sourceReads = new ArtifactResourceScope();
+  /**
+   * Read once from the admitted target; every later result carries it. Kuna
+   * analyzes a private copy of a thin image; a PE target has no Mach-O slice
+   * and reads no encryption state. Kuna reports addresses itself; REA
+   * classifies Mach-O ones against the declared sections but has not verified
+   * the base Kuna maps the copy at.
+   */
+  readonly #encryption = new MachoEncryptionObservation((signal) =>
+    this.#sourceReads.run(() =>
+      readMachoTargetEncryptionLimitations(
+        this.#target,
+        { kind: "rea-thin-image-unverified-base", engine: "Kuna" },
+        this.#sourceReads,
+        signal,
+      ),
+    ),
+  );
   #project: Promise<Result<KunaProject, AnalysisError>> | undefined;
   /** The cache lookup that decides #project, shared by concurrent first requests. */
   #starting: Promise<void> | undefined;
@@ -356,6 +382,9 @@ export class KunaSessionClient implements AnalysisClient {
     if (!installed.ok) return installed;
     const installation = installed.value;
     try {
+      const observed = await this.#encryption.observe(options.signal);
+      if (observed instanceof AbortedWait)
+        return err(cancelledBy(operation, observed));
       if (operation === "health")
         return ok(
           this.#execution([], installation, {
@@ -407,7 +436,12 @@ export class KunaSessionClient implements AnalysisClient {
         ),
       );
     } catch (cause: unknown) {
-      if (isAborted(options.signal)) {
+      // An admitted-source read reports its own cancellation reason, and a
+      // descriptor whose close failed keeps that cleanup.
+      if (
+        isAborted(options.signal) &&
+        !(cause instanceof ArtifactReaderFailure)
+      ) {
         const cancellation = regularFileCancellation(cause);
         return err(
           cancelledBy(
@@ -450,12 +484,13 @@ export class KunaSessionClient implements AnalysisClient {
     }
     const commands = await this.#commands.close();
     if (!commands.ok) failures.push(commands.error);
-    try {
-      await this.#resourceScope.close();
-    } catch (cause: unknown) {
-      if (!(cause instanceof ArtifactReaderFailure)) throw cause;
-      failures.push(descriptorCleanupError(cause, "close_binary"));
-    }
+    for (const scope of [this.#resourceScope, this.#sourceReads])
+      try {
+        await scope.close();
+      } catch (cause: unknown) {
+        if (!(cause instanceof ArtifactReaderFailure)) throw cause;
+        failures.push(descriptorCleanupError(cause, "close_binary"));
+      }
     if (failures.length > 0)
       return err(
         providerCleanupErrorFromFailures(
@@ -484,7 +519,7 @@ export class KunaSessionClient implements AnalysisClient {
     answer: Answer,
   ): AnalysisExecution {
     return buildKunaExecution(
-      operationLimitations,
+      [...(this.#encryption.limitations ?? []), ...operationLimitations],
       installation,
       answer,
       this.#exportState(),

@@ -9,6 +9,8 @@ import { machoWithPropertyAttributes } from "../../tests/fixtures/objcPropertyMa
 import { objcRecordBudgetMacho } from "../../tests/fixtures/objcRecordBudgetMacho.js";
 import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.fixture.js";
 import { decodeObjcDispatchFacets } from "./AppleObjcDispatchFacets.js";
+import { pushDispatchCoverage } from "./AppleDispatchCoverage.js";
+import type { DispatchFacet } from "../domain/apple/appleDispatchDecodeFacts.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 
 /** The slice-selection refusal an admitted decode reports as REA's inconsistency. */
@@ -1520,7 +1522,11 @@ describe("Apple dispatch coverage ownership", () => {
       reason: expect.stringContaining("method Fixture instance performAction:"),
     });
     const truncated = decodeAppleDispatchMetadata(fixture(), 1, provenance);
-    expect(truncated.coverage[0]?.reason).toContain("max_records_reached");
+    expect(
+      truncated.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      )?.reason,
+    ).toContain("max_records_reached");
     expect(
       truncated.coverage.find(
         ({ facet }) => facet === "objc_properties_categories",
@@ -3440,6 +3446,14 @@ const protocolClassPropertiesImage = (
 
 type ObjcDispatchFixture = Parameters<typeof decodeObjcDispatchFacets>[0];
 
+const noSwiftFacet = (facet: DispatchFacet) => ({
+  facet,
+  examined: 0,
+  decoded: 0,
+  exhaustive: true,
+  issues: [],
+});
+
 const emptyObjcDispatchResult = (): ObjcDispatchFixture["result"] => ({
   objc_classes: [],
   objc_protocols: [],
@@ -3734,6 +3748,328 @@ describe("Objective-C protocol class properties", () => {
   });
 });
 
+describe("Objective-C class-list slots", () => {
+  const scan = (slot: ObjcDispatchFixture["readers"]["resolvePointer"]) => {
+    const readers: ObjcDispatchFixture["readers"] = {
+      pointer: () => 0n,
+      u32: () => 0,
+      u64: () => 0n,
+      i32: () => 0,
+      resolvePointer: slot,
+      bound: () => undefined,
+      string: () => "",
+      ...objcDispatchSourceReaders,
+    };
+    return decodeObjcDispatchFacets({
+      sections: [{ name: "__objc_classlist", address: 0x1000n, size: 8 }],
+      segments: [],
+      readers,
+      budget: {
+        truncated: false,
+        admit: () => true,
+        isFull: () => false,
+        markTruncated: () => {},
+      },
+      maxListSlots: 10,
+      result: emptyObjcDispatchResult(),
+    });
+  };
+
+  it("keeps a bound slot unresolved rather than empty", () => {
+    const decoded = scan(() => ({
+      kind: "bind",
+      symbol: "_OBJC_CLASS_$_Document",
+      binding_source: "bind",
+      library_ordinal: 1,
+      library: "/System/Library/Frameworks/AppKit.framework/AppKit",
+      weak: false,
+      addend: 0n,
+    }));
+    expect(decoded.classList).toMatchObject({
+      examined: 1,
+      unread: 0,
+      unresolved: 1,
+    });
+    expect(decoded.failures).toEqual([
+      "0x1000: list slot is bound to _OBJC_CLASS_$_Document, not an object in this image",
+    ]);
+  });
+
+  it("keeps a zero slot whose fixups are unknown unresolved", () => {
+    const decoded = scan(() => ({
+      kind: "unknown",
+      raw: 0n,
+      reason: "fixups were not decoded",
+    }));
+    expect(decoded.classList).toMatchObject({ examined: 1, unresolved: 1 });
+  });
+
+  it("counts a nonzero slot whose fixups are unknown as unresolved, keeping its stored word", () => {
+    const decoded = scan(() => ({
+      kind: "unknown",
+      raw: 0x2000n,
+      reason: "fixups were not decoded",
+    }));
+    expect(decoded.classList).toMatchObject({ examined: 1, unresolved: 1 });
+    expect(decoded.failures).toContain(
+      "0x1000: fixups were not decoded; read from its stored word 0x2000",
+    );
+  });
+
+  /**
+   * One class at 0x2000 and one protocol at 0x5000, each listed by slots that
+   * resolve (`raw`) or whose fixups are unknown, in the given order.
+   */
+  const listedTwice = (
+    list: "__objc_classlist" | "__objc_protolist",
+    slots: readonly ("raw" | "unknown")[],
+  ) => {
+    const target = list === "__objc_classlist" ? 0x2000n : 0x5000n;
+    const pointers = new Map<bigint, bigint>([
+      [0x2020n, 0x3000n],
+      [0x3018n, 0x4000n],
+      [0x5008n, 0x6000n],
+    ]);
+    const readers: ObjcDispatchFixture["readers"] = {
+      pointer: (addr) => pointers.get(addr) ?? 0n,
+      u32: (addr) => (addr === 0x3000n ? 2 : addr === 0x5040n ? 72 : 0),
+      u64: () => 0n,
+      i32: () => 0,
+      resolvePointer: (addr) => {
+        const slot = Number((addr - 0x1000n) / 8n);
+        if (addr >= 0x1000n && slot < slots.length)
+          return slots[slot] === "unknown"
+            ? {
+                kind: "unknown",
+                raw: target,
+                reason: "fixups were not decoded",
+              }
+            : { kind: "raw", target };
+        return { kind: "raw", target: pointers.get(addr) ?? 0n };
+      },
+      bound: () => undefined,
+      string: (addr) =>
+        addr === 0x4000n ? "Listed" : addr === 0x6000n ? "ListedProtocol" : "",
+      ...objcDispatchSourceReaders,
+    };
+    const result = emptyObjcDispatchResult();
+    const decoded = decodeObjcDispatchFacets({
+      sections: [{ name: list, address: 0x1000n, size: slots.length * 8 }],
+      segments: [],
+      readers,
+      budget: {
+        truncated: false,
+        admit: () => true,
+        isFull: () => false,
+        markTruncated: () => {},
+      },
+      maxListSlots: 10,
+      result,
+    });
+    return { decoded, result };
+  };
+
+  it("keeps a class read only through a slot whose fixups are unknown unestablished and uncounted", () => {
+    const { decoded, result } = listedTwice("__objc_classlist", ["unknown"]);
+    expect(result.objc_classes).toMatchObject([
+      { name: "Listed", list_membership: "unresolved" },
+    ]);
+    pushDispatchCoverage({
+      result,
+      failures: decoded.failures,
+      categoryIssues: decoded.categoryIssues,
+      examined: decoded.examined,
+      categoriesExamined: decoded.categoriesExamined,
+      truncated: false,
+      objcListScanTruncated: decoded.objcListScanTruncated,
+      objcClassListScanTruncated: decoded.objcClassListScanTruncated,
+      classList: decoded.classList,
+      fixups: {
+        kind: "none",
+        formats: [],
+        failures: [],
+        issues: [],
+        decode: (_address, raw) => ({ kind: "rebase", target: raw }),
+        examined: 0,
+        decoded: 0,
+        legacyRebaseStreams: 0,
+        legacyBindStreams: 0,
+        unreadRebaseBytes: 0,
+        hasUnresolvedLegacyBytes: () => false,
+      },
+      declarations: noSwiftFacet("swift_declarations"),
+      swift: noSwiftFacet("swift_conformances_static_witness_slots"),
+      vtables: noSwiftFacet("swift_class_vtable_descriptors"),
+    });
+    expect(
+      result.coverage.find(({ facet }) => facet === "objc_class_list"),
+    ).toMatchObject({ status: "partial", examined: 1, decoded: 0 });
+  });
+
+  it.each([[["unknown", "raw"]], [["raw", "unknown"]]] as const)(
+    "establishes a class and a protocol that any slot resolves (%j)",
+    (slots) => {
+      expect(
+        listedTwice("__objc_classlist", slots).result.objc_classes,
+      ).toMatchObject([{ name: "Listed", list_membership: "established" }]);
+      expect(
+        listedTwice("__objc_protolist", slots).result.objc_protocol_records,
+      ).toMatchObject([
+        { name: "ListedProtocol", list_membership: "established" },
+      ]);
+    },
+  );
+
+  /** Decode `list` whose raw slots name `targets`, over the given words. */
+  const listedRaw = (
+    list: "__objc_classlist" | "__objc_protolist",
+    targets: readonly bigint[],
+    pointers: ReadonlyMap<bigint, bigint>,
+    words: ReadonlyMap<bigint, number>,
+    strings: ReadonlyMap<bigint, string>,
+  ) => {
+    const slot = (addr: bigint) => {
+      const index = Number((addr - 0x1000n) / 8n);
+      return addr >= 0x1000n && index < targets.length
+        ? targets[index]
+        : undefined;
+    };
+    const readers: ObjcDispatchFixture["readers"] = {
+      pointer: (addr) => slot(addr) ?? pointers.get(addr) ?? 0n,
+      u32: (addr) => words.get(addr) ?? 0,
+      u64: (addr) => BigInt(words.get(addr) ?? 0),
+      i32: () => 0,
+      resolvePointer: (addr) => ({
+        kind: "raw",
+        target: slot(addr) ?? pointers.get(addr) ?? 0n,
+      }),
+      bound: () => undefined,
+      string: (addr) => strings.get(addr) ?? "",
+      ...objcDispatchSourceReaders,
+    };
+    const result = emptyObjcDispatchResult();
+    const decoded = decodeObjcDispatchFacets({
+      sections: [{ name: list, address: 0x1000n, size: targets.length * 8 }],
+      segments: [],
+      readers,
+      budget: {
+        truncated: false,
+        admit: () => true,
+        isFull: () => false,
+        markTruncated: () => {},
+      },
+      maxListSlots: 10,
+      result,
+    });
+    pushDispatchCoverage({
+      result,
+      failures: decoded.failures,
+      categoryIssues: decoded.categoryIssues,
+      examined: decoded.examined,
+      categoriesExamined: decoded.categoriesExamined,
+      truncated: false,
+      objcListScanTruncated: decoded.objcListScanTruncated,
+      objcClassListScanTruncated: decoded.objcClassListScanTruncated,
+      classList: decoded.classList,
+      fixups: {
+        kind: "none",
+        formats: [],
+        failures: [],
+        issues: [],
+        decode: (_address, raw) => ({ kind: "rebase", target: raw }),
+        examined: 0,
+        decoded: 0,
+        legacyRebaseStreams: 0,
+        legacyBindStreams: 0,
+        unreadRebaseBytes: 0,
+        hasUnresolvedLegacyBytes: () => false,
+      },
+      declarations: noSwiftFacet("swift_declarations"),
+      swift: noSwiftFacet("swift_conformances_static_witness_slots"),
+      vtables: noSwiftFacet("swift_class_vtable_descriptors"),
+    });
+    return result;
+  };
+
+  it("establishes a listed protocol first decoded as another listed protocol's adoption", () => {
+    // Adopting at 0x5000 adopts Adopted at 0x7000 through the list at 0x9000.
+    const result = listedRaw(
+      "__objc_protolist",
+      [0x5000n, 0x7000n],
+      new Map([
+        [0x5008n, 0x6000n],
+        [0x5010n, 0x9000n],
+        [0x9008n, 0x7000n],
+        [0x7008n, 0x8000n],
+      ]),
+      new Map([
+        [0x5040n, 72],
+        [0x7040n, 72],
+        [0x9000n, 1],
+      ]),
+      new Map([
+        [0x6000n, "Adopting"],
+        [0x8000n, "Adopted"],
+      ]),
+    );
+    expect(
+      result.objc_protocol_records.map(({ name, list_membership }) => [
+        name,
+        list_membership,
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["Adopting", "established"],
+        ["Adopted", "established"],
+      ]),
+    );
+  });
+
+  it("establishes a listed object first reached as an isa, and leaves its conflicting role unknown", () => {
+    // The class at 0x2000 has its isa at 0xa000, which the list also names;
+    // both share a non-meta class_ro_t, so 0xa000's role is not established.
+    const result = listedRaw(
+      "__objc_classlist",
+      [0x2000n, 0xa000n],
+      new Map([
+        [0x2000n, 0xa000n],
+        [0x2020n, 0x3000n],
+        [0xa020n, 0x3000n],
+        [0x3018n, 0x4000n],
+      ]),
+      new Map([[0x3000n, 2]]),
+      new Map([[0x4000n, "Listed"]]),
+    );
+    expect(
+      result.objc_classes.map(({ is_meta_class, list_membership }) => [
+        is_meta_class,
+        list_membership,
+      ]),
+    ).toEqual([
+      [false, "established"],
+      [null, "established"],
+    ]);
+    expect(
+      result.coverage.find(({ facet }) => facet === "objc_class_list"),
+    ).toMatchObject({
+      status: "partial",
+      reason: "class_roles_unknown: 1",
+      examined: 2,
+      decoded: 1,
+    });
+  });
+
+  it("reads a rebased zero slot as an empty slot", () => {
+    const decoded = scan(() => ({ kind: "rebase", target: 0n }));
+    expect(decoded.classList).toMatchObject({
+      examined: 1,
+      unread: 0,
+      unresolved: 0,
+      truncated: false,
+    });
+  });
+});
+
 describe("Objective-C class method owner index parity", () => {
   it("projects instance and class methods accurately across multiple classes without cross-class leakage", () => {
     const result = emptyObjcDispatchResult();
@@ -3753,10 +4089,14 @@ describe("Objective-C class method owner index parity", () => {
         size: classNames.length * 8,
       },
     ];
+    const classListSlot = (addr: bigint) =>
+      addr >= 0x20000n && addr < 0x20000n + BigInt(classNames.length * 8)
+        ? 0x100000n + BigInt(Number((addr - 0x20000n) / 8n) * 256)
+        : undefined;
     const readers: ObjcDispatchFixture["readers"] = {
       pointer: (addr) => {
-        if (addr >= 0x20000n && addr < 0x20000n + BigInt(classNames.length * 8))
-          return 0x100000n + BigInt(Number((addr - 0x20000n) / 8n) * 256);
+        const slot = classListSlot(addr);
+        if (slot !== undefined) return slot;
         if (addr >= 0x100000n && addr < 0x101000n) {
           const off = Number(addr - 0x100000n) % 256;
           const baseAddr = addr - BigInt(off);
@@ -3794,7 +4134,10 @@ describe("Objective-C class method owner index parity", () => {
       },
       u64: () => 0n,
       i32: () => 0,
-      resolvePointer: () => ({ kind: "raw", target: 0n }),
+      resolvePointer: (addr) => ({
+        kind: "raw",
+        target: classListSlot(addr) ?? 0n,
+      }),
       bound: () => undefined,
       string: (addr) => {
         if (addr >= 0x200000n && addr < 0x201000n) {
