@@ -303,6 +303,10 @@ export class OwnedWorkerRuntime {
     this.#terminalCloseRequested = true;
     this.#closing = true;
     if (this.#closed) return Promise.resolve();
+    return this.#ensureCloseAttempt();
+  }
+
+  #ensureCloseAttempt(): Promise<void> {
     if (this.#closeAttempt !== undefined) return this.#closeAttempt;
     const attempt = this.#close();
     this.#closeAttempt = attempt;
@@ -320,21 +324,7 @@ export class OwnedWorkerRuntime {
     if (this.#terminalCloseRequested) return this.close();
     this.#retryingCleanup = true;
     this.#closing = true;
-    if (this.#closeAttempt === undefined) {
-      const attempt = this.#close();
-      this.#closeAttempt = attempt;
-      void attempt
-        .finally(() => {
-          if (this.#closeAttempt === attempt) this.#closeAttempt = undefined;
-        })
-        .catch(() => undefined);
-    }
-    const attempt = this.#closeAttempt;
-    if (attempt === undefined) {
-      this.#retryingCleanup = false;
-      if (!this.#terminalCloseRequested) this.#closing = false;
-      return;
-    }
+    const attempt = this.#ensureCloseAttempt();
     try {
       await attempt;
       if (!this.#terminalCloseRequested) {
