@@ -1773,6 +1773,7 @@
 * reuse word reader for Godot PCK signature ([#18440](https://github.com/morluto/rea/issues/18440)) ([4adbe0b](https://github.com/morluto/rea/commit/4adbe0b9e1bedea0d73ab17eeef694053b261fa5))
 * reuse workflow Evidence record checks ([#17983](https://github.com/morluto/rea/issues/17983)) ([2a70fc1](https://github.com/morluto/rea/commit/2a70fc164bc7a4b93e37a87316dbc857d34b45c8))
 * reuse XML child traversal for macOS packages ([#17886](https://github.com/morluto/rea/issues/17886)) ([0978cd1](https://github.com/morluto/rea/commit/0978cd1580a961d32636b65a6d40d84eaa346ea3))
+* reuse XML local names in desktop reference stems ([#18993](https://github.com/morluto/rea/issues/18993)) ([c7e5baf](https://github.com/morluto/rea/commit/c7e5baf2f6abb3753609e998e7c641758894301a))
 * reuse zero-copy Buffer views in binary readers ([#18123](https://github.com/morluto/rea/issues/18123)) ([85ed354](https://github.com/morluto/rea/commit/85ed3549f0b9933e07e50db5f03b3b5f548f683c))
 * reuse zero-copy Buffer views in remaining readers ([#18134](https://github.com/morluto/rea/issues/18134)) ([48329ca](https://github.com/morluto/rea/commit/48329ca480382738fc0d0c1208331fc110a3e7fb))
 * reuse zlib CRC32 for EVTX chunk checksums ([#18104](https://github.com/morluto/rea/issues/18104)) ([f661370](https://github.com/morluto/rea/commit/f6613706c034484c7ff8fae739908175221628ab))
