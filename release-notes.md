@@ -2110,6 +2110,7 @@
 * simplify Go view unknowns ([#17623](https://github.com/morluto/rea/issues/17623)) ([7a456b2](https://github.com/morluto/rea/commit/7a456b241f6da79c66f477931612090215a225c5))
 * simplify JavaScript coverage reporting ([#18070](https://github.com/morluto/rea/issues/18070)) ([70b226d](https://github.com/morluto/rea/commit/70b226da64d603f18a022deae53281d15ac5c014))
 * simplify Linux Hopper package facts ([#18420](https://github.com/morluto/rea/issues/18420)) ([35fb693](https://github.com/morluto/rea/commit/35fb69373a0773654990dd5853c5ca0dd15cbbe7))
+* simplify native dossier optional row counts ([#19018](https://github.com/morluto/rea/issues/19018)) ([e3e2d04](https://github.com/morluto/rea/commit/e3e2d041cd0e4f6cfb001f3ba876f1e73e78c349))
 * simplify npm release metadata reading ([#18438](https://github.com/morluto/rea/issues/18438)) ([bf2acca](https://github.com/morluto/rea/commit/bf2accaabd0bdd66695ead07b5e409777db22337))
 * simplify NuGet and VSIX report bounds ([#18246](https://github.com/morluto/rea/issues/18246)) ([ffe6302](https://github.com/morluto/rea/commit/ffe6302e4d0f8adc75b821a3a4c8c98e1d59d9b3))
 * simplify one-sided referenced string checks ([#18992](https://github.com/morluto/rea/issues/18992)) ([76ce6f4](https://github.com/morluto/rea/commit/76ce6f4d80e0f12cf1505054be9f959a1a35b937))
