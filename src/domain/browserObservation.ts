@@ -242,7 +242,18 @@ const inspectWebPageInputFacts = {
   include_json_body_shapes: z.boolean().default(false),
   include_websocket_shapes: z.boolean().default(false),
   include_storage_keys: z.boolean().default(false),
-  include_storage_fingerprints: z.boolean().default(false),
+  include_storage_fingerprints: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Include content-derived storage fingerprints, including reads of cached response bodies; requires include_storage_keys=true.",
+    ),
+  include_cache_storage_entries: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Include Cache Storage entry metadata; requires include_storage_keys=true. Does not read cached response bodies unless include_storage_fingerprints=true is independently selected.",
+    ),
 } as const;
 
 export const inspectWebPageShapeSchema = z.strictObject({
@@ -250,15 +261,20 @@ export const inspectWebPageShapeSchema = z.strictObject({
   include_script_sources: z.boolean().default(false),
 });
 
-const inspectWebPageWithSourceShapeSchema = z.strictObject({
+export const inspectWebPageWithSourceShapeSchema = z.strictObject({
   ...inspectWebPageInputFacts,
   include_script_sources: z.literal(true).default(true),
 });
 
 type InspectWebPageShape = z.output<typeof inspectWebPageShapeSchema>;
 
-export const refineInspectWebPageInput = (
-  input: InspectWebPageShape,
+type StorageCaptureOptions = Pick<
+  InspectWebPageShape,
+  "include_storage_keys" | "include_storage_fingerprints"
+> & { include_cache_storage_entries?: boolean };
+
+export const refineStorageCaptureOptions = (
+  input: StorageCaptureOptions,
   context: z.RefinementCtx,
 ): void => {
   if (input.include_storage_fingerprints && !input.include_storage_keys)
@@ -267,11 +283,21 @@ export const refineInspectWebPageInput = (
       path: ["include_storage_fingerprints"],
       message: "Storage fingerprints require storage key capture",
     });
+  if (
+    input.include_cache_storage_entries === true &&
+    !input.include_storage_keys
+  )
+    context.addIssue({
+      code: "custom",
+      path: ["include_cache_storage_entries"],
+      message: "Cache Storage entries require storage key capture",
+    });
 };
 
-/** Caller schema for source-capturing inspection and bundle analysis. */
-export const inspectWebPageWithSourceInputSchema =
-  inspectWebPageWithSourceShapeSchema.superRefine(refineInspectWebPageInput);
+export const refineInspectWebPageInput = (
+  input: InspectWebPageShape,
+  context: z.RefinementCtx,
+): void => refineStorageCaptureOptions(input, context);
 
 /** Caller-visible schema for one passive inspection. */
 export const inspectWebPageInputSchema = inspectWebPageShapeSchema.superRefine(

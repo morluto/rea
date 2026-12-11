@@ -126,6 +126,156 @@ function assertObservationMetadata(result, origin) {
     throw new Error("Real Chrome safe response metadata was missing");
 }
 
+/** Assert the owned fixture's Cache Storage metadata and independent opt-ins. */
+export function assertCacheStorageInventory(
+  result,
+  origin,
+  { entries = true, fingerprints = false } = {},
+) {
+  const storage = result.storage;
+  const expected = [
+    {
+      cache: "rea-browser-cache",
+      path: "/cache-shared-entry",
+      status: 200,
+      statusText: "REA cache OK",
+      contentType: "application/json",
+    },
+    {
+      cache: "rea-browser-cache-peer",
+      path: "/cache-shared-entry",
+      status: 201,
+      statusText: "REA cache Created",
+      contentType: "text/plain",
+    },
+    {
+      cache: "rea-browser-cache-peer",
+      path: "/cache-no-content-type",
+      status: 202,
+      statusText: "REA cache No Type",
+      contentType: null,
+    },
+  ];
+  if (
+    result.target.origin !== origin ||
+    storage.origin !== origin ||
+    storage.values_redacted !== true ||
+    storage.cache_names.length !== 2 ||
+    !["rea-browser-cache", "rea-browser-cache-peer"].every((cache) =>
+      storage.cache_names.includes(cache),
+    )
+  )
+    throw new Error("Real Chrome owned Cache Storage inventory was missing");
+
+  const exclusions = result.completeness.excluded.filter(
+    ({ section }) => section === "cache_storage_entries",
+  );
+  if (entries) {
+    if (
+      storage.cache_entries.length !== expected.length ||
+      exclusions.length !== 0 ||
+      [
+        "policy_filtered_sections",
+        "attach_limited_sections",
+        "truncated_sections",
+        "unavailable_sections",
+      ].some((field) =>
+        result.completeness[field].includes("cache_storage_entries"),
+      )
+    )
+      throw new Error(
+        "Real Chrome Cache Storage entry metadata coverage was incomplete",
+      );
+    const metadataFields = [
+      "cache",
+      "request_url",
+      "request_method",
+      "response_status",
+      "response_status_text",
+      "response_type",
+      "response_time",
+      "request_header_names",
+      "response_header_names",
+      "content_type",
+    ].sort();
+    for (const fixture of expected) {
+      const matches = storage.cache_entries.filter(
+        (entry) =>
+          entry.cache === fixture.cache &&
+          entry.request_url === `${origin}${fixture.path}` &&
+          entry.request_method === "GET",
+      );
+      const entry = matches[0];
+      if (
+        matches.length !== 1 ||
+        JSON.stringify(Object.keys(entry).sort()) !==
+          JSON.stringify(metadataFields) ||
+        entry.response_status !== fixture.status ||
+        entry.response_status_text !== fixture.statusText ||
+        entry.response_type !== "default" ||
+        !Number.isFinite(entry.response_time) ||
+        entry.content_type !== fixture.contentType ||
+        JSON.stringify(
+          entry.request_header_names.map((name) => name.toLowerCase()).sort(),
+        ) !== JSON.stringify(["accept", "x-rea-cache-request"]) ||
+        JSON.stringify(
+          entry.response_header_names.map((name) => name.toLowerCase()).sort(),
+        ) !==
+          JSON.stringify(
+            fixture.contentType === null
+              ? ["x-rea-cache-response"]
+              : ["content-type", "x-rea-cache-response"],
+          )
+      )
+        throw new Error(
+          `Real Chrome Cache Storage entry metadata did not match ${fixture.cache}:${fixture.path}`,
+        );
+    }
+  } else if (
+    storage.cache_entries.length !== 0 ||
+    !result.completeness.policy_filtered_sections.includes(
+      "cache_storage_entries",
+    ) ||
+    !exclusions.some(({ reason }) => reason === "not_approved")
+  )
+    throw new Error("Unselected Cache Storage entries were not omitted");
+
+  if (fingerprints) {
+    const cacheFingerprints = storage.content_fingerprints.filter(
+      ({ scope }) => scope === "cache_entry",
+    );
+    if (
+      storage.fingerprint_algorithm !== "sha256" ||
+      storage.fingerprints_complete !== true ||
+      storage.content_fingerprints.length === 0 ||
+      storage.content_fingerprints.some(
+        (item) =>
+          item.complete !== true ||
+          !/^[a-f0-9]{64}$/u.test(item.identity_sha256) ||
+          !/^[a-f0-9]{64}$/u.test(item.value_sha256 ?? ""),
+      ) ||
+      cacheFingerprints.length !== expected.length ||
+      new Set(cacheFingerprints.map(({ identity_sha256 }) => identity_sha256))
+        .size !== expected.length
+    )
+      throw new Error("Selected Cache Storage fingerprints were incomplete");
+  } else if (
+    storage.content_fingerprints.length !== 0 ||
+    storage.fingerprints_complete !== false
+  )
+    throw new Error("Cache metadata capture retained unselected fingerprints");
+
+  const serialized = JSON.stringify(result);
+  for (const canary of [
+    "rea-cache-body-canary",
+    "rea-cache-request-header-canary",
+    "rea-cache-response-header-canary",
+    "rea-cache-content-type-canary",
+  ])
+    if (serialized.includes(canary))
+      throw new Error(`Cache Storage metadata retained a raw value: ${canary}`);
+}
+
 /** Assert the fixture's empty form destinations retain the current document URL. */
 export function assertFormDestinations(
   result,
