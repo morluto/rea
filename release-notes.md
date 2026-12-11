@@ -1233,6 +1233,7 @@
 * inline ELF extended section-index projection ([#17747](https://github.com/morluto/rea/issues/17747)) ([347c516](https://github.com/morluto/rea/commit/347c516d4f86973925762a54372d094eac40928f))
 * inline managed Evidence resolution ([#18204](https://github.com/morluto/rea/issues/18204)) ([b9a3f74](https://github.com/morluto/rea/commit/b9a3f74c20dd7515de5eaccddf23990bd79a5063))
 * inline reconstruction ledger Evidence assembly ([#17726](https://github.com/morluto/rea/issues/17726)) ([18b7283](https://github.com/morluto/rea/commit/18b7283f5b6b555a44e29937be870d905891bc4d))
+* inspect web bundle call nodes in one pass ([#19116](https://github.com/morluto/rea/issues/19116)) ([92940c3](https://github.com/morluto/rea/commit/92940c3de71128ae925a6629559b69369e59e881))
 * **inventory:** forward reader-owned snapshot facts ([#15846](https://github.com/morluto/rea/issues/15846)) ([d70e3c0](https://github.com/morluto/rea/commit/d70e3c0afe11a9d3f6428d217d5429bded978c5e))
 * **inventory:** infer extraction wrapper result types ([#16993](https://github.com/morluto/rea/issues/16993)) ([9af9305](https://github.com/morluto/rea/commit/9af9305a1764e8d203455b008ca8ce1d62cb7c91))
 * **inventory:** reuse ordered row pagination ([#16441](https://github.com/morluto/rea/issues/16441)) ([986e5ad](https://github.com/morluto/rea/commit/986e5ad05d9b858901dfdb0a010a89ed3fc42657))
