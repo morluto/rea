@@ -10,6 +10,7 @@ import {
   isParseLimit,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 
 /** The ParseFailure format of GGUF, Safetensors, PyTorch and pickle model headers. */
 export const MODEL_FORMAT = "model";
@@ -82,41 +83,50 @@ export const MODEL_ARRAY_PREVIEW = 8;
 export const MODEL_METADATA_NESTING = 32;
 export const MODEL_JSON_NESTING = 32;
 
-const fixedModelLimit = (allowance: string): string =>
-  `${allowance}. This release has no runtime override. Additional host memory does not raise it. Repeating the unchanged request fails the same way.`;
-
 const modelCapacityLimits = {
   "header-bytes": {
+    kind: "parser",
+    unit: "bytes",
     maximum: MODEL_HEADER_BYTES,
     legacyMaximumKey: "maximum_header_bytes",
     allowance: (maximum: number) =>
       `The model header allowance is ${maximum.toLocaleString("en-US")} bytes`,
   },
   "report-bytes": {
+    kind: "report",
+    unit: "bytes",
     maximum: MODEL_REPORT_BYTES,
     legacyMaximumKey: "maximum_report_bytes",
     allowance: (maximum: number) =>
       `The retained model report allowance is ${String(maximum)} bytes`,
   },
   "representation-bytes": {
+    kind: "report",
+    unit: "bytes",
     maximum: MODEL_REPORT_BYTES,
     legacyMaximumKey: "maximum_representation_bytes",
     allowance: (maximum: number) =>
       `The retained model representation allowance is ${String(maximum)} bytes`,
   },
   "exact-offset": {
+    kind: "parser",
+    unit: undefined,
     maximum: Number.MAX_SAFE_INTEGER,
     legacyMaximumKey: "maximum_exact_offset",
     allowance: (maximum: number) =>
       `Exact host offset precision stops at ${String(maximum)}`,
   },
   "metadata-nesting": {
+    kind: "parser",
+    unit: "array frames",
     maximum: MODEL_METADATA_NESTING,
     legacyMaximumKey: "maximum_array_frames",
     allowance: (maximum: number) =>
       `GGUF metadata nesting is limited to ${String(maximum)} array frames`,
   },
   "json-nesting": {
+    kind: "parser",
+    unit: "levels",
     maximum: MODEL_JSON_NESTING,
     legacyMaximumKey: "maximum_json_depth",
     allowance: (maximum: number) =>
@@ -134,11 +144,13 @@ export const modelCapacityConstraint = (operation: string, cause: unknown) => {
   if (!isParseLimit(cause, MODEL_FORMAT)) return undefined;
   const { name, maximum } = cause.failure.limit;
   if (!isModelCapacityLimit(name)) return undefined;
-  const { allowance, legacyMaximumKey } = modelCapacityLimits[name];
+  const { allowance, kind, legacyMaximumKey, unit } = modelCapacityLimits[name];
   return parseLimitConstraint(operation, "memory", cause, {
     legacyMaximumKey,
-    retryable: false,
-    remediationAction: fixedModelLimit(allowance(maximum)),
+    ...fixedAllowanceOptions(allowance(maximum), kind, {
+      limit: maximum,
+      ...(unit === undefined ? {} : { unit }),
+    }),
   });
 };
 

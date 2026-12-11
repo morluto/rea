@@ -956,15 +956,20 @@ it.each([
     `Safetensors JSON nesting is limited to ${String(MODEL_JSON_NESTING)} levels`,
   ],
 ] as const)(
-  "projects legacy fields and recovery for %s",
+  "projects legacy fields and a typed fixed allowance for %s",
   (limit, reportedLimits, remediation) => {
     const cause = modelCapacityFailure(limit, "Model allowance exhausted");
     const error = modelCapacityConstraint("inspect_model_artifact", cause);
     expect(error).toMatchObject({
       reason: "Model allowance exhausted",
-      remediationAction: expect.stringContaining(remediation),
+      retryable: false,
+      fixedAllowance: {
+        name: expect.stringContaining(remediation),
+        limit: Object.values(reportedLimits)[0],
+      },
       cause,
     });
+    expect(error?.remediationAction).toBeUndefined();
     expect(error?.reportedLimits).toEqual(reportedLimits);
   },
 );
