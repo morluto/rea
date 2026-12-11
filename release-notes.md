@@ -3234,6 +3234,7 @@
 ### Continuous Integration
 
 * **hooks:** check the advertised-schema summary before pushing source changes ([#15428](https://github.com/morluto/rea/issues/15428)) ([866ff01](https://github.com/morluto/rea/commit/866ff0104f26dbed9c2efad3b3428ced7a33f3c9))
+* **selection:** run the inventory guard when a change only removes tests ([#18964](https://github.com/morluto/rea/issues/18964)) ([e78b55f](https://github.com/morluto/rea/commit/e78b55f0da2cbba8fb9d8a3a31ff7d217bfba66f))
 * **test-selection:** run every portable test when error classification changes ([#15705](https://github.com/morluto/rea/issues/15705)) ([df081bf](https://github.com/morluto/rea/commit/df081bf7ac61538275ebe28e46e8d00d38910dd6))
 * **website:** refresh the contributor list weekly ([#17116](https://github.com/morluto/rea/issues/17116)) ([bce9e5d](https://github.com/morluto/rea/commit/bce9e5dbe97f20d21c818b7a595d34dfe569ed56))
 
