@@ -1,4 +1,4 @@
-import { decodeLimit } from "../../domain/parseFailure.js";
+import { firmwareInputFileSizeConstraint } from "../FirmwareFailures.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -138,38 +138,14 @@ const mmioFailure = (
         }
         return undefined;
       },
-      fileSize: (failure) => {
-        const requiredBytes =
-          failure.observedBytes === undefined
-            ? undefined
-            : failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-              ? Number(failure.observedBytes)
-              : failure.observedBytes;
-        return parseLimitConstraint(
+      fileSize: (failure) =>
+        firmwareInputFileSizeConstraint(
           OPERATION,
-          "file-size",
-          decodeLimit(
-            FORMAT,
-            failure.message,
-            {
-              name: "max_file_bytes",
-              maximum: input.max_file_bytes,
-              ...(requiredBytes === undefined
-                ? {}
-                : { required: requiredBytes }),
-            },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: budgetLimit(
-              "max_file_bytes",
-              input.max_file_bytes,
-              requiredBytes,
-            ),
-          },
-        );
-      },
+          FORMAT,
+          failure,
+          firmwareMmioBudgetLimit("max_file_bytes", input.max_file_bytes),
+          FIRMWARE_MMIO_BUDGETS.max_file_bytes.maximum,
+        ),
     }),
   );
   if (progress.completed !== undefined) {
