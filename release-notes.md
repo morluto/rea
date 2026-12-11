@@ -1760,6 +1760,7 @@
 * reuse unmatched version node identities ([#17751](https://github.com/morluto/rea/issues/17751)) ([5a9a834](https://github.com/morluto/rea/commit/5a9a834a6d2adae171e783888901e7ccba9dd36b))
 * reuse unsigned little-endian binary reader ([#18118](https://github.com/morluto/rea/issues/18118)) ([8c7a4d7](https://github.com/morluto/rea/commit/8c7a4d7d4948a37161ee81ac203ca9782d6cc3c6))
 * reuse validated Mach-O report families ([#18228](https://github.com/morluto/rea/issues/18228)) ([332d958](https://github.com/morluto/rea/commit/332d958dab7e1ea4d300998f8f322e5f6bfc2ba5))
+* reuse value counts for desktop state line differences ([#18981](https://github.com/morluto/rea/issues/18981)) ([a20c9be](https://github.com/morluto/rea/commit/a20c9be47a838124a87168e5bcb7d349de40db61))
 * reuse VSIX inventory path indexes ([#18307](https://github.com/morluto/rea/issues/18307)) ([0146c05](https://github.com/morluto/rea/commit/0146c05c726f491c815848a721c6fa16501d0262))
 * reuse WebSocket capture coverage ([#18484](https://github.com/morluto/rea/issues/18484)) ([d79ca33](https://github.com/morluto/rea/commit/d79ca33e765b0d36ace0780770252cf506a9c5be))
 * reuse word reader for Godot PCK signature ([#18440](https://github.com/morluto/rea/issues/18440)) ([4adbe0b](https://github.com/morluto/rea/commit/4adbe0b9e1bedea0d73ab17eeef694053b261fa5))
