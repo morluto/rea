@@ -2265,7 +2265,8 @@ files. An active ASAR unpacked entry whose companion file is absent cannot be
 materialized; extraction fails as `unavailable` with that logical path.
 
 A container can also declare a checksum over its own bytes; today that is the
-DFU suffix CRC of a DfuSe file. A mismatch is a contradiction of the root
+DFU suffix CRC of a DfuSe file or the header CRC of a Broadcom TRX image, both
+stored without the final inversion. A mismatch is a contradiction of the root
 occurrence (logical path `.`), recorded as a `dfu-crc32` pair. Under
 `record-and-continue` the root becomes `mismatched` while its elements stay
 listed and extractable as observed-untrusted bytes, and `extract_artifact`

@@ -24,8 +24,9 @@ export const artifactMd5PairSchema = z.object({
   observed_md5: md5,
 });
 /**
- * A container's DFU suffix checksum over its own bytes before `dwCRC`: CRC-32
- * without the final inversion, as the suffix stores it.
+ * CRC-32 without the final inversion, as a container stores it: a DFU suffix's
+ * `dwCRC` over the file's bytes before it, or a Broadcom TRX header's `crc32`
+ * over bytes 12 to `len`.
  */
 export const artifactDfuCrc32PairSchema = z.object({
   algorithm: z.literal("dfu-crc32"),

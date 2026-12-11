@@ -717,3 +717,12 @@ summaries, unverified signature metadata, and plaintext SHA-256/384/512 digest
 checks over `header + payload + protected_tlv`. Encrypted images keep
 `payload.bin` marked `encrypted` without exporting wrapped key bytes or
 permitting extraction. See [MCUboot images](mcuboot-images.md).
+
+## Inspect Broadcom TRX images
+
+`inspect-artifact` / `extract-artifact` recognize a Broadcom TRX router
+firmware image by its little-endian `"HDR0"` magic and a header version of 1
+or 2. Root facts record the declared length, raw flags, every offset slot and
+whether the CRC-32 over bytes 12 to `len` matches. Each nonzero offset becomes
+a stored `partition-<slot>.bin`; loaders, kernels and root filesystems are not
+decompressed or mounted. See [Broadcom TRX firmware images](trx-images.md).
