@@ -76,10 +76,10 @@ export interface EnvironmentExportInput extends EnvironmentExportInputs {
 }
 
 /** One written file with its size, as the command reports it. */
-export interface WrittenBundleFile {
+export type WrittenBundleFile = {
   readonly path: string;
   readonly bytes: number;
-}
+};
 
 export interface EnvironmentExportResult {
   readonly status: "exported";
