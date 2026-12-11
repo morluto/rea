@@ -92,7 +92,8 @@ function findTimingRun({
         run.workflowPath?.file === ".github/workflows/ci.yml" &&
         events.includes(run.event) &&
         run.head_branch === branch &&
-        run.head_repository?.full_name === repository
+        typeof run.head_repository?.full_name === "string" &&
+        run.head_repository.full_name.toLowerCase() === repository.toLowerCase()
       );
     };
     for (const artifact of candidates.slice(0, MAX_CANDIDATES)) {
