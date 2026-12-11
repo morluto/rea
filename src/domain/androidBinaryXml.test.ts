@@ -375,6 +375,97 @@ describe("parseAndroidBinaryXml refusals", () => {
   });
 });
 
+describe("parseAndroidBinaryXml retained state and namespace rules", () => {
+  it("refuses many namespace records at the allowance instead of failing", () => {
+    const records = Array.from({ length: 150_000 }, (): AxmlRecordSpec => ({
+      kind: "startNamespace",
+      prefix: 0,
+      uri: 1,
+    }));
+    expect(failure({ strings: ["p", "A"], records }).kind).toBe("limit");
+  });
+
+  it("charges open elements before the document ends", () => {
+    // Without a charge per open element this reaches the end of the
+    // document and reports unclosed elements after retaining all of them.
+    const records = Array.from({ length: 20_000 }, (): AxmlRecordSpec => ({
+      kind: "startElement",
+      name: 0,
+    }));
+    expect(failure({ strings: ["a"], records }).kind).toBe("limit");
+  });
+
+  it("declares many distinct namespaces on one element in linear work", () => {
+    const count = 3000;
+    const uris = Array.from({ length: count }, (_, i) => `u${String(i)}`);
+    const { facts, xml } = decoded({
+      strings: ["a", "x", "v", ...uris],
+      records: element(0, {
+        attributes: uris.map((_, index) => ({
+          ns: 3 + index,
+          name: 1,
+          type: AxmlValueType.string,
+          data: 2,
+        })),
+      }),
+    });
+    expect(facts.unboundNamespaceCount).toBe(count);
+    expect(xml).toContain(' xmlns:ns2999="u2999" ns2999:x="v"/>');
+  });
+
+  it("does not write a default namespace on an element outside it", () => {
+    const { xml } = decoded({
+      strings: ["A", "a", "b"],
+      records: [
+        { kind: "startNamespace", uri: 0 },
+        { kind: "startElement", name: 1 },
+        { kind: "startElement", ns: 0, name: 2 },
+        { kind: "endElement", ns: 0, name: 2 },
+        { kind: "endElement", name: 1 },
+        { kind: "endNamespace", uri: 0 },
+      ],
+    });
+    expect(xml).toBe(`${DECLARATION}<a><ns0:b xmlns:ns0="A"/></a>\n`);
+  });
+
+  it("declares a prefix once when it is started twice before an element", () => {
+    const { xml } = decoded({
+      strings: ["p", "A", "B", "a", "x", "v"],
+      records: [
+        { kind: "startNamespace", prefix: 0, uri: 1 },
+        { kind: "startNamespace", prefix: 0, uri: 2 },
+        ...element(3, {
+          attributes: [{ ns: 2, name: 4, type: AxmlValueType.string, data: 5 }],
+        }),
+        { kind: "endNamespace", prefix: 0, uri: 2 },
+        { kind: "endNamespace", prefix: 0, uri: 1 },
+      ],
+    });
+    expect(xml).toBe(`${DECLARATION}<a xmlns:p="B" p:x="v"/>\n`);
+  });
+
+  it("writes the built-in xml namespace with its own prefix", () => {
+    const { facts, xml } = decoded({
+      strings: ["a", "lang", "en", "http://www.w3.org/XML/1998/namespace"],
+      records: element(0, {
+        attributes: [{ ns: 3, name: 1, type: AxmlValueType.string, data: 2 }],
+      }),
+    });
+    expect(xml).toBe(`${DECLARATION}<a xml:lang="en"/>\n`);
+    expect(facts.unboundNamespaceCount).toBe(0);
+  });
+
+  it("refuses a name in the reserved xmlns namespace", () => {
+    const error = failure({
+      strings: ["a", "x", "v", "http://www.w3.org/2000/xmlns/"],
+      records: element(0, {
+        attributes: [{ ns: 3, name: 1, type: AxmlValueType.string, data: 2 }],
+      }),
+    });
+    expect(error.kind).toBe("malformed");
+  });
+});
+
 describe("isAndroidBinaryXml", () => {
   it("recognizes a document start and rejects other bytes", () => {
     expect(isAndroidBinaryXml(androidBinaryXml(manifest).subarray(0, 16))).toBe(

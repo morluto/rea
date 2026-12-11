@@ -83,7 +83,9 @@ class Writer {
   }
 
   raw(bytes: readonly number[]): this {
-    this.bytes.push(...bytes);
+    // One push per byte: spreading a large array into `push` exceeds the
+    // engine's argument limit.
+    for (const byte of bytes) this.bytes.push(byte);
     return this;
   }
 
@@ -199,15 +201,16 @@ const record = (spec: AxmlRecordSpec): number[] => {
 
 /** Build one AXML document from its strings and records. */
 export const androidBinaryXml = (spec: AxmlDocumentSpec): Uint8Array => {
-  const children: number[] = [...stringPool(spec)];
+  const children = new Writer().raw(stringPool(spec));
   if (spec.resourceIds !== undefined) {
     const ids = new Writer();
     for (const id of spec.resourceIds) ids.u32(id);
-    children.push(...chunk(0x0180, [], ids.bytes));
+    children.raw(chunk(0x0180, [], ids.bytes));
   }
-  for (const item of spec.records) children.push(...record(item));
-  return Uint8Array.from([
-    ...chunk(0x0003, [], children),
-    ...(spec.trailing ?? []),
-  ]);
+  for (const item of spec.records) children.raw(record(item));
+  return Uint8Array.from(
+    new Writer()
+      .raw(chunk(0x0003, [], children.bytes))
+      .raw(spec.trailing ?? []).bytes,
+  );
 };

@@ -51,6 +51,13 @@ const ATTRIBUTE_BYTES = 20;
 const NAME_EXTENSION_BYTES = 8;
 /** `ResXMLTree_cdataExt`: a string reference and an 8-byte `Res_value`. */
 const CHARACTER_DATA_BYTES = 12;
+/**
+ * Retained size charged for one namespace record or open element while it
+ * is in scope: the record object and its entries in the scope indexes. A
+ * document with many records or deep nesting stops at the allowance instead
+ * of growing state the output does not account for.
+ */
+const RETAINED_SCOPE_BYTES = 128;
 const XML_DECLARATION = '<?xml version="1.0" encoding="utf-8"?>\n';
 
 /** Header facts and record counts of one decoded document. */
@@ -249,6 +256,7 @@ class AxmlDecoder {
       this.#namespaces.end(binding, chunk.offset);
       return;
     }
+    this.charge(RETAINED_SCOPE_BYTES);
     this.#namespaces.start(binding);
     this.#counts.namespaces += 1;
   }
@@ -264,9 +272,11 @@ class AxmlDecoder {
     const body = chunk.offset + chunk.headerBytes;
     const namespace = this.#reader.u32(body);
     const name = this.#reader.u32(body + 4);
+    this.charge(RETAINED_SCOPE_BYTES);
+    const uri = this.#uri(pool, namespace);
     const scopeMark = this.#namespaces.mark();
-    const declarations = this.#namespaces.declarePending();
-    const resolved = this.#namespaces.element(this.#uri(pool, namespace));
+    const declarations = this.#namespaces.declarePending(uri);
+    const resolved = this.#namespaces.element(uri);
     const qualifiedName = qualified(
       resolved.prefix,
       requireNcName(pool.get(name, "element name"), "element name"),
