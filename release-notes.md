@@ -2168,6 +2168,7 @@
 * share UTF-16 ordering for call paths and reports ([#18997](https://github.com/morluto/rea/issues/18997)) ([21e9e3f](https://github.com/morluto/rea/commit/21e9e3f8b6016363c497eeb7c3fdd9ecd213f0d3))
 * share UTF-16 ordering for guidance and Wasm reports ([#18982](https://github.com/morluto/rea/issues/18982)) ([35716ba](https://github.com/morluto/rea/commit/35716ba3cde14ee14549b9b0a2a227267e777b7d))
 * share UTF-16 surrogate boundary checks ([#18369](https://github.com/morluto/rea/issues/18369)) ([a2cfaad](https://github.com/morluto/rea/commit/a2cfaad79992d5875754ba31eba70c1a5bea50d7))
+* share V8 script identity projection ([#19144](https://github.com/morluto/rea/issues/19144)) ([28859cb](https://github.com/morluto/rea/commit/28859cb0581bf5544b229f99addeb4269ce82efa))
 * share VSIX identity disagreement projection ([#17820](https://github.com/morluto/rea/issues/17820)) ([5370b35](https://github.com/morluto/rea/commit/5370b3506cdddcce7e35270d7b86b108b8f0c53b))
 * share web inference source locations ([#17673](https://github.com/morluto/rea/issues/17673)) ([c8cc947](https://github.com/morluto/rea/commit/c8cc94734cb7c8e15eb0d4437ce5b7bbcc0f32b9))
 * share webpack getter shape check ([#18422](https://github.com/morluto/rea/issues/18422)) ([88587b1](https://github.com/morluto/rea/commit/88587b1abec197ef4f99d5e8e8fdbe8b5e68ff13))
