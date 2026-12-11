@@ -167,12 +167,9 @@ const localOf = (name: string) => name.split(":").at(-1) ?? name;
 
 /** An element's text when it holds only one text node, as `<act:name>Groceries</act:name>`. */
 const leafText = (node: JsonValue): string | undefined => {
-  const [only] = isXmlElement(node) ? node.children : [];
-  return isXmlElement(node) &&
-    node.children.length === 1 &&
-    typeof only === "string"
-    ? only
-    : undefined;
+  if (!isXmlElement(node) || node.children.length !== 1) return undefined;
+  const [only] = node.children;
+  return typeof only === "string" ? only : undefined;
 };
 
 /** An element as a reference shows it: its start tag, and its name where a child holds one, as `<gnc:account version="2.0.0"><act:name>Groceries</act:name>…`. */

@@ -34,6 +34,7 @@ export const listFacts = (
   readonly listedIds: ListedIds[];
 } => {
   const field = context.idField(plan.type);
+  const root = jsonPointerTokens(plan.pointer)[0];
   const whole = new Set<number>();
   const counting = new Map<number, string[]>();
   const listing = new Set<string>();
@@ -51,30 +52,21 @@ export const listFacts = (
       // A member listing the ids of two or more items does so by design, not by chance.
       if (items.length >= 2)
         for (const [name, value] of Object.entries(parent))
-          if (
-            name !== jsonPointerTokens(plan.pointer)[0] &&
-            listsIds(value, items, field)
-          )
-            listing.add(name);
-      const totals = itemTotals(parent, plan.pointer);
-      const counted = totals.filter(
-        ([, value]) => recordedItemCount(value) !== undefined,
-      );
-      counting.set(
-        record.ordinal,
-        counted
-          .filter(([, value]) => recordedItemCount(value) === items.length)
-          .map(([counter]) => counter),
-      );
+          if (name !== root && listsIds(value, items, field)) listing.add(name);
+      const matchingCounters: string[] = [];
+      let partialTotal = false;
+      for (const [counter, value] of itemTotals(parent, plan.pointer)) {
+        if (recordedItemCount(value) === items.length)
+          matchingCounters.push(counter);
+        else if (value !== undefined) partialTotal = true;
+      }
+      counting.set(record.ordinal, matchingCounters);
       // Only a line that pages at most can hold its whole collection; a total that differs from
       // the number listed, or a next page, shows it is partial.
       if (
         !startsAtBeginning(record.query) ||
-        totals.some(
-          ([, value]) =>
-            value !== undefined && recordedItemCount(value) !== items.length,
-        ) ||
-        hasContinuation(parent, plan.pointer)
+        partialTotal ||
+        hasContinuation(parent, root)
       )
         return;
       const ids = items.map((item) => scalarText(ownMember(item, field)) ?? "");
@@ -154,8 +146,10 @@ const continues = (name: string, value: JsonValue | undefined): boolean =>
   value !== "";
 
 /** Continuation facts in the envelope or its sibling paging objects, never inside the list payload. */
-const hasContinuation = (parent: JsonObject, listPointer: string): boolean => {
-  const root = jsonPointerTokens(listPointer)[0];
+const hasContinuation = (
+  parent: JsonObject,
+  root: string | undefined,
+): boolean => {
   return Object.entries(parent).some(
     ([name, value]) =>
       continues(name, value) ||

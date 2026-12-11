@@ -12,6 +12,10 @@ export interface WindowsOwnedCommandOptions {
   readonly cwd: string | undefined;
   readonly environment: NodeJS.ProcessEnv;
   readonly authority?: WindowsNativeAuthority;
+  /** Preserve a caller-supplied command line exactly instead of cross-spawn's. */
+  readonly verbatimArguments?: boolean;
+  /** Request a protocol pipe; ordinary commands use NUL stdin. */
+  readonly stdin?: "pipe";
 }
 
 export interface WindowsOwnedProcessLifecycle extends Pick<

@@ -1,6 +1,7 @@
 import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { consumeCount, countValues, incrementCount } from "./valueCounts.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
+import { comparisonStatusForRows } from "./comparisonStatus.js";
 import {
   compareUnicodeCodePoints,
   compositeKey,
@@ -27,13 +28,8 @@ export const compareWebCaptures = (
   const before = input.before.inspection;
   const after = input.after.inspection;
   const dimensions = compareWebCaptureDimensions(input);
-  const statuses = Object.values(dimensions).map(({ status }) => status);
   return webCaptureDiffSchema.parse({
-    overall_status: statuses.includes("changed")
-      ? "changed"
-      : statuses.includes("unknown")
-        ? "unknown"
-        : "unchanged",
+    overall_status: comparisonStatusForRows(Object.values(dimensions)),
     before_target: {
       target_id: before.target.target_id,
       url: before.target.url,
@@ -55,26 +51,6 @@ export const compareWebCaptures = (
       "Storage key inventories are compared only when selected and complete; usage and quota are compared only when reported. Redacted content is compared through complete SHA-256 fingerprints.",
     ],
   });
-};
-
-const compareIdentities = (
-  before: ReadonlyMap<string, string>,
-  after: ReadonlyMap<string, string>,
-): Change[] => {
-  const changes: Change[] = [];
-  for (const [identity, fingerprint] of before) {
-    const next = after.get(identity);
-    if (next === undefined) changes.push({ identity, change: "removed" });
-    else if (next !== fingerprint)
-      changes.push({ identity, change: "modified" });
-  }
-  for (const identity of after.keys())
-    if (!before.has(identity)) changes.push({ identity, change: "added" });
-  return changes.sort(
-    (left, right) =>
-      compareUnicodeCodePoints(left.identity, right.identity) ||
-      compareUnicodeCodePoints(left.change, right.change),
-  );
 };
 
 const finishDimension = (
@@ -106,14 +82,26 @@ const compareDimension = (
   inventoryComplete: boolean | ((identity: string) => boolean) = complete,
 ): Dimension => {
   // Membership evidence can be complete even when selected content is unknown.
-  const all = compareIdentities(before, after).filter(
-    ({ identity, change }) =>
-      change === "modified" ||
-      (typeof inventoryComplete === "boolean"
-        ? inventoryComplete
-        : inventoryComplete(identity)),
+  const membershipKnown =
+    typeof inventoryComplete === "boolean"
+      ? () => inventoryComplete
+      : inventoryComplete;
+  const changes: Change[] = [];
+  for (const [identity, fingerprint] of before) {
+    const next = after.get(identity);
+    if (next === undefined) {
+      if (membershipKnown(identity))
+        changes.push({ identity, change: "removed" });
+    } else if (next !== fingerprint)
+      changes.push({ identity, change: "modified" });
+  }
+  for (const identity of after.keys())
+    if (!before.has(identity) && membershipKnown(identity))
+      changes.push({ identity, change: "added" });
+  changes.sort((left, right) =>
+    compareUnicodeCodePoints(left.identity, right.identity),
   );
-  return finishDimension(all, complete ? null : reason);
+  return finishDimension(changes, complete ? null : reason);
 };
 
 const accessibilityDimension = (

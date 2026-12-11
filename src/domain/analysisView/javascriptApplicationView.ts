@@ -31,6 +31,7 @@ import {
   javascriptFactsViewRequestSchema,
 } from "./javascriptFactsView.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage as completeCoverage,
   pageViewCoverage as pageCoverage,
@@ -314,20 +315,15 @@ const parentFields = (
     ...analysis.graph.limitations,
     ...analysis.semantic_graph.limitations,
   ];
-  const mergedLimitations = new Set([...parent.limitations, ...limitations]);
   return {
-    limitationCount: mergedLimitations.size,
+    limitations,
     fields: {
       ...viewParentIdentity(parent, "analyze_javascript_application"),
       artifact: {
         path: analysis.input_path,
         sha256: analysis.root_artifact_sha256,
       },
-      limitations: boundedViewMessages(
-        [...mergedLimitations],
-        parent.evidenceId,
-        "limitations",
-      ),
+      limitations: boundedViewLimitations(parent, limitations),
       unknowns: boundedViewMessages(
         limitations,
         parent.evidenceId,
@@ -446,7 +442,7 @@ export const projectJavaScriptApplicationView = (
       "JavaScript application Evidence supports summary, module item/page, typed module references, selected JavaScript facts or JavaScript fact groups.",
     );
   const sourceCoverage = javascriptApplicationSourceCoverage(analysis);
-  const { fields: shared, limitationCount } = parentFields(
+  const { fields: shared, limitations } = parentFields(
     parent,
     analysis,
     sourceCoverage,
@@ -556,7 +552,7 @@ export const projectJavaScriptApplicationView = (
           application_unknowns: sourceCoverage.application_unknown_count,
           semantic_unknowns: sourceCoverage.semantic_unknown_count,
         }),
-        limitation_count: limitationCount,
+        limitation_count: new Set([...parent.limitations, ...limitations]).size,
       },
       coverage: completeCoverage(moduleCount),
       ...shared,

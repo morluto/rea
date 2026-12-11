@@ -403,24 +403,11 @@ const projectIndexedFacts = (
       keys,
       view.include_available_property_keys,
     );
-  if (buckets === undefined)
-    return selectFactsSlice(
-      index.all,
-      view.offset,
-      view.limit,
-      project,
-      budget,
-    );
-  if (buckets.length === 0) return { rows: [], total: 0 };
-  if (buckets.length === 1)
-    return selectFactsSlice(
-      index.all,
-      view.offset,
-      view.limit,
-      project,
-      budget,
-      buckets[0]!,
-    );
+  const slice = (offset: number, bucket?: readonly number[]) =>
+    selectFactsSlice(index.all, offset, view.limit, project, budget, bucket);
+  if (buckets?.length === 0) return { rows: [], total: 0 };
+  if (buckets === undefined || buckets.length === 1)
+    return slice(view.offset, buckets?.[0]);
   let total = 0;
   for (const bucket of buckets) total += bucket.length;
   if (view.offset >= total || view.limit <= 0) return { rows: [], total };
@@ -430,14 +417,7 @@ const projectIndexedFacts = (
     view.limit,
     total,
   );
-  const rows: FactRow[] = [];
-  for (const ordinal of ordinals) {
-    if (budget !== undefined && !budget.canAdmitMore()) break;
-    const row = project(index.all[ordinal]!);
-    if (budget === undefined || budget.admit(row as unknown as JsonValue))
-      rows.push(row);
-  }
-  return { rows, total };
+  return { rows: slice(0, ordinals).rows, total };
 };
 
 type PropertyFilter = readonly (readonly [string, ReadonlySet<unknown>])[];
