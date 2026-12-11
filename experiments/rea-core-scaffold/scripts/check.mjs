@@ -4,7 +4,7 @@ import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
 const files = ["bin/rea.mjs"];
-for (const folder of ["src", "src/mcp", "src/providers", "scripts"]) {
+for (const folder of ["src", "src/mcp", "src/providers", "scripts", "workbench", "samples/website"]) {
   for (const entry of await readdir(path.join(root, folder), { withFileTypes: true })) {
     if (entry.isFile() && entry.name.endsWith(".mjs")) files.push(path.join(folder, entry.name));
   }
