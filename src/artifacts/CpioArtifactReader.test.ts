@@ -692,3 +692,35 @@ it("extracts regular files and hard-link names byte for byte, leaving out other 
     await resourceScope.close();
   }
 });
+
+it("charges hard-link bodies stored under rejected names against the metadata allowance", async () => {
+  // Each body is kept for its link group even though its name is left out.
+  const records = Array.from({ length: 8 }, (_, index) => ({
+    name: `../escape-${String(index)}`,
+    mode: CPIO_MODES.file,
+    ino: 100 + index,
+    nlink: 2,
+    data: "x",
+  }));
+  const bytes = cpioArchive(records);
+  const admitted = await inspect(bytes, {
+    ...DEFAULT_CPIO_READER_LIMITS,
+    metadata_bytes: 8 * 256,
+  });
+  expect(admitted.failure).toBeUndefined();
+  expect(admitted.metadata).toMatchObject({ end_state: "trailer" });
+
+  const refused = await inspect(bytes, {
+    ...DEFAULT_CPIO_READER_LIMITS,
+    metadata_bytes: 8 * 256 - 1,
+  });
+  expect(refused.failure).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.cpio.metadata_bytes",
+      required_value: 8 * 256,
+    },
+  });
+  expect(refused.metadata).toMatchObject({ end_state: "limit" });
+  expect(refused.coverage[0]?.status).toBe("unknown");
+});
