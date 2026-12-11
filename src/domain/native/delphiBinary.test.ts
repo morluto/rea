@@ -486,7 +486,7 @@ describe("Delphi VMT scan", () => {
     ]);
   });
 
-  it("reads tables in time independent of the section count", async () => {
+  it("reads tables with work independent of the section count", async () => {
     const methods = Array.from(
       { length: 3_000 },
       (_, index) => `Method${index.toString()}`,
@@ -495,16 +495,43 @@ describe("Delphi VMT scan", () => {
       classes: [{ name: "TObject", methods }],
     });
     // A PE's 16-bit section count, as tiny sections listed before the code.
+    // Each read of a tiny section's fields is counted: sorting and indexing
+    // them reads each a bounded number of times per level of a binary
+    // search, while searching the sections for every table row reads them
+    // all per row (65,535 x 3,000, about 200 million).
+    const count = 65_535;
+    const allowed = 64 * count;
+    let reads = 0;
     const tiny: DelphiImageSegment[] = Array.from(
-      { length: 65_535 },
-      (_, index) => ({
-        name: `.s${index.toString()}`,
-        rva: 0x4000_0000 + index * 2,
-        fileOffset: 0,
-        bytes: Buffer.alloc(1),
-      }),
+      { length: count },
+      (_, index) => {
+        const fields = {
+          name: `.s${index.toString()}`,
+          rva: 0x4000_0000 + index * 2,
+          fileOffset: 0,
+          bytes: Buffer.alloc(1),
+        };
+        const read = <K extends keyof typeof fields>(key: K) => {
+          if (++reads > allowed)
+            throw new Error(`more than ${allowed.toString()} section reads`);
+          return fields[key];
+        };
+        return {
+          get name() {
+            return read("name");
+          },
+          get rva() {
+            return read("rva");
+          },
+          get fileOffset() {
+            return read("fileOffset");
+          },
+          get bytes() {
+            return read("bytes");
+          },
+        };
+      },
     );
-    const started = performance.now();
     const scan = await scanDelphiVmts(
       [...tiny, ...segmentsOf(image)],
       BigInt(FIXTURE_IMAGE_BASE),
@@ -512,8 +539,8 @@ describe("Delphi VMT scan", () => {
       100,
       10_000,
     );
+    expect(reads).toBeLessThanOrEqual(allowed);
     expect(scan.classes[0]?.published_methods).toHaveLength(3_000);
-    expect(performance.now() - started).toBeLessThan(750);
   });
 
   it("does not read a class from sections that map its RVA to different bytes", async () => {

@@ -15,6 +15,37 @@ import {
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { DelphiBinaryProvider } from "./DelphiBinaryProvider.js";
 
+/**
+ * Runs `run` while counting Map and Set lookups and insertions, the steps a
+ * repeated walk multiplies. Unlike elapsed time, the count does not depend on
+ * how loaded the host is; past `allowed` each further step throws, so a
+ * quadratic walk stops at the bound instead of running on.
+ */
+const lookupsDuring = async <T>(allowed: number, run: () => Promise<T>) => {
+  let lookups = 0;
+  const counted = (original: (...args: never[]) => unknown) =>
+    function (this: unknown, ...args: never[]) {
+      if (++lookups > allowed)
+        throw new Error(`more than ${allowed.toString()} lookups`);
+      return original.apply(this, args);
+    } as never;
+  const { get, has, set } = Map.prototype;
+  const { has: setHas, add } = Set.prototype;
+  const spies = [
+    vi.spyOn(Map.prototype, "get").mockImplementation(counted(get)),
+    vi.spyOn(Map.prototype, "has").mockImplementation(counted(has)),
+    vi.spyOn(Map.prototype, "set").mockImplementation(counted(set)),
+    vi.spyOn(Set.prototype, "has").mockImplementation(counted(setHas)),
+    vi.spyOn(Set.prototype, "add").mockImplementation(counted(add)),
+  ];
+  try {
+    const result = await run();
+    return { result, lookups };
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+};
+
 const inspect = async (bytes: Buffer, input: Record<string, unknown> = {}) => {
   const root = await createTestTempDirectory("rea-delphi-provider-");
   const path = join(root, "app.exe");
@@ -308,7 +339,8 @@ describe("Delphi binary provider", () => {
       (_, index) => `M${index.toString(36)}`,
     );
     // Forms sharing a root class bind against one lookup, not one per form:
-    // rebuilding it per form took about 1.3 s here, sharing it about 0.4 s.
+    // rebuilding it per form makes about 15 million lookups (3,000 forms x
+    // 5,000 methods); sharing it makes about 270,000 for the whole inspection.
     const handler = "M0";
     const forms = Array.from({ length: 3_000 }, (_, index) => ({
       name: `TFORM${index.toString()}`,
@@ -321,9 +353,11 @@ describe("Delphi binary provider", () => {
       ],
       resources: forms,
     });
-    const started = performance.now();
-    const result = await inspect(image.bytes);
-    const elapsed = performance.now() - started;
+    const allowed = 100 * (methods.length + forms.length);
+    const { result, lookups } = await lookupsDuring(allowed, () =>
+      inspect(image.bytes),
+    );
+    expect(lookups).toBeLessThanOrEqual(allowed);
     if (!result.ok) throw new Error(JSON.stringify(result.error));
     expect(result.value.forms.items).toHaveLength(3_000);
     expect(
@@ -333,13 +367,12 @@ describe("Delphi binary provider", () => {
           item.event_handlers[0]?.method === handler,
       ),
     ).toBe(true);
-    expect(elapsed).toBeLessThan(900);
   });
 
   it("resolves inherited handlers without copying the ancestor per form class", async () => {
     // Each form names its own subclass of one large ancestor. Copying the
-    // ancestor's methods into a map per subclass retained 7 million entries
-    // and took about 0.75 s here; per-class maps hold each method once (0.3 s).
+    // ancestor's methods into a map per subclass makes 7 million insertions;
+    // per-class maps hold each method once (about 200,000 lookups in all).
     const methods = Array.from(
       { length: 5_000 },
       (_, index) => `M${index.toString(36)}`,
@@ -360,9 +393,11 @@ describe("Delphi binary provider", () => {
         payload: form(`Form${index.toString()}`, handler, name),
       })),
     });
-    const started = performance.now();
-    const result = await inspect(image.bytes);
-    const elapsed = performance.now() - started;
+    const allowed = 100 * (methods.length + subclasses.length);
+    const { result, lookups } = await lookupsDuring(allowed, () =>
+      inspect(image.bytes),
+    );
+    expect(lookups).toBeLessThanOrEqual(allowed);
     if (!result.ok) throw new Error(JSON.stringify(result.error));
     expect(result.value.forms.items).toHaveLength(1_400);
     expect(
@@ -372,14 +407,13 @@ describe("Delphi binary provider", () => {
           item.event_handlers[0]?.method === handler,
       ),
     ).toBe(true);
-    expect(elapsed).toBeLessThan(600);
   });
 
   it("looks up handler names no class declares without walking the parent chain", async () => {
     // One form whose root sits at the bottom of a long class chain names many
-    // handlers no class declares. Walking the chain for each name took about
-    // 3 s here (2,400 classes x 20,000 names); the name index answers each
-    // in one lookup (about 30 ms).
+    // handlers no class declares. Walking the chain for each name makes 48
+    // million lookups (2,400 classes x 20,000 names); the name index answers
+    // each in one (about 270,000 for the whole inspection).
     const depth = 2_400;
     const chain = Array.from({ length: depth }, (_, index) => ({
       name: `TC${index.toString()}`,
@@ -408,14 +442,15 @@ describe("Delphi binary provider", () => {
         },
       ],
     });
-    const started = performance.now();
-    const result = await inspect(image.bytes);
-    const elapsed = performance.now() - started;
+    const allowed = 100 * (depth + unmatched.length);
+    const { result, lookups } = await lookupsDuring(allowed, () =>
+      inspect(image.bytes),
+    );
+    expect(lookups).toBeLessThanOrEqual(allowed);
     if (!result.ok) throw new Error(JSON.stringify(result.error));
     expect(result.value.forms.items[0]?.event_handlers).toEqual([
       expect.objectContaining({ property: "OnCreate", method: "Handled" }),
     ]);
-    expect(elapsed).toBeLessThan(500);
   });
 
   it("stores a form resource's name once however many languages it has", async () => {
