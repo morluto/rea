@@ -415,6 +415,7 @@
 * **update:** report Frida native module readiness ([#7216](https://github.com/morluto/rea/issues/7216)) ([b0a910b](https://github.com/morluto/rea/commit/b0a910b8f4d2483528e382d54f9742af7c7ec28d))
 * **update:** report Frida readiness after verified updates ([b0a910b](https://github.com/morluto/rea/commit/b0a910b8f4d2483528e382d54f9742af7c7ec28d))
 * **verification:** bind client expectations to the selected runtime ([#15423](https://github.com/morluto/rea/issues/15423)) ([1d97c97](https://github.com/morluto/rea/commit/1d97c9726f25a87cc7cf4210c54c8d767b4f5508))
+* **verify:** report non-zero client exits separately from agent check failures ([#16004](https://github.com/morluto/rea/issues/16004)) ([397eb0c](https://github.com/morluto/rea/commit/397eb0c8a8c3958a9155aef9d122dad661612022))
 * **views:** refuse an unsupported parent's view kind and name evidence-json ([#15535](https://github.com/morluto/rea/issues/15535)) ([2f92d26](https://github.com/morluto/rea/commit/2f92d2699bf9e61ce9844b6b989cb33e963e5cf7))
 * **views:** size evidence-json pages to the effective agent result budget ([#15638](https://github.com/morluto/rea/issues/15638)) ([62e7c0b](https://github.com/morluto/rea/commit/62e7c0b05018b282ed5b3c20345e2d178401a5c0))
 * **vsix:** report default localized command titles ([#18194](https://github.com/morluto/rea/issues/18194)) ([3263ba5](https://github.com/morluto/rea/commit/3263ba53bdd3526d69a84e154e640ee8884a70e2))
