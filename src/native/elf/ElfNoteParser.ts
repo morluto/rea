@@ -9,6 +9,7 @@ import { readElfRawTableDeclarations } from "../../domain/elfRawTableDeclaration
 import { assertArtifactReadActive } from "../../resources/index.js";
 import {
   readElfFixedHeader,
+  requireElfMagic,
   type ElfFixedHeader,
 } from "../../domain/elfFixedHeader.js";
 import {
@@ -782,6 +783,7 @@ const parseElfNoteSteps = function* (
   visitNote: VisitElfNote,
 ): ElfNoteSteps<ElfNoteTableScan> {
   const headerBytes = yield* readElfStep(fileSize, 0, Math.min(fileSize, 64));
+  requireElfMagic(headerBytes, "elf");
   const fixed = readElfFixedHeader(headerBytes, fileSize);
   if (!fixed.ok) return fail(fixed.error);
   const header = fixed.value;

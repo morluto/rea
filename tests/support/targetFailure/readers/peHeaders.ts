@@ -14,13 +14,13 @@ const withoutMz = (
       ] as const
     ).map(([name, prefix]) => ({
       name: `pe${String(bits)}-${name}-dos-signature`,
-      kind: "malformed" as const,
+      kind: "unrecognized" as const,
       bytes: () => {
         const bytes = image({ bits });
         prefix.copy(bytes);
         return bytes;
       },
-      identity: false,
+      identity: true,
     })),
   );
 

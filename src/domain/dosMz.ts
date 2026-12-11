@@ -4,6 +4,9 @@ import { err, ok, type Result } from "./result.js";
 export const hasDosMzMagic = (bytes: Uint8Array): boolean =>
   bytes[0] === 0x4d && bytes[1] === 0x5a;
 
+const dosMzMagic = (bytes: Buffer): MzHeaderEvidence["magic"] =>
+  bytes.length < 2 ? "incomplete" : hasDosMzMagic(bytes) ? "mz" : "other";
+
 /** Source declarations in the fixed DOS header, independent of load-module validity. */
 export interface DosMzDeclarations {
   readonly lastPageBytes: number;
@@ -127,8 +130,9 @@ const observeWindowsHeader = (
   fileSize: number,
   signatureEvidence?: MzWindowsHeaderSignatureEvidence,
   declarations?: DosMzDeclarations,
+  magic = dosMzMagic(bytes),
 ): MzWindowsHeaderObservation => {
-  if (bytes.length >= 2 && !hasDosMzMagic(bytes)) return { state: "absent" };
+  if (magic === "other") return { state: "absent" };
   if (bytes.length < 64)
     return fileSize >= 64 ? { state: "header-needed" } : { state: "absent" };
   const reader = new BinaryReader(bytes, true, "dos-mz");
@@ -279,6 +283,7 @@ const parseDeclaredDosMzHeader = (
 
 /** Preserve DOS structural facts and Windows-pointer evidence independently. */
 export interface MzHeaderEvidence {
+  readonly magic: "mz" | "other" | "incomplete";
   readonly declarations: Result<DosMzDeclarations, string>;
   /** A source-bounded prefix read, independent of later DOS module validity. */
   readonly relocationTableRead?: {
@@ -308,6 +313,7 @@ export const parseDeclaredMzHeaderEvidence = (
   declarations: Result<DosMzDeclarations, string>,
   signatureEvidence?: MzWindowsHeaderSignatureEvidence,
 ): MzHeaderEvidence => {
+  const magic = dosMzMagic(bytes);
   const fields = declarations.ok ? declarations.value : undefined;
   const needed =
     fields !== undefined &&
@@ -318,6 +324,7 @@ export const parseDeclaredMzHeaderEvidence = (
     fields.relocationTableEnd <= fields.headerBytes &&
     fields.relocationTableEnd <= fileSize;
   return {
+    magic,
     declarations,
     ...(needed
       ? {
@@ -333,6 +340,7 @@ export const parseDeclaredMzHeaderEvidence = (
       fileSize,
       signatureEvidence,
       fields,
+      magic,
     ),
   };
 };
@@ -350,6 +358,7 @@ export const withMzWindowsHeaderSignature = (
     fileSize,
     signature,
     evidence.declarations.ok ? evidence.declarations.value : undefined,
+    evidence.magic,
   ),
 });
 
