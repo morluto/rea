@@ -818,20 +818,6 @@ export const semanticReferenceRole = (
     : "read";
 };
 
-const isNonReferenceKey = (node: t.Identifier, parent: t.Node): boolean =>
-  (t.isTSQualifiedName(parent) && parent.right === node) ||
-  ((t.isMemberExpression(parent) || t.isOptionalMemberExpression(parent)) &&
-    parent.property === node &&
-    !parent.computed) ||
-  ((t.isObjectProperty(parent) || t.isObjectMethod(parent)) &&
-    parent.key === node &&
-    !parent.computed &&
-    !(t.isObjectProperty(parent) && parent.shorthand)) ||
-  (t.isExportSpecifier(parent) && parent.exported === node) ||
-  t.isLabeledStatement(parent) ||
-  t.isBreakStatement(parent) ||
-  t.isContinueStatement(parent);
-
 const patternNames = (pattern: t.Node): string[] => {
   if (t.isTSParameterProperty(pattern)) return patternNames(pattern.parameter);
   if (t.isIdentifier(pattern)) return [pattern.name];

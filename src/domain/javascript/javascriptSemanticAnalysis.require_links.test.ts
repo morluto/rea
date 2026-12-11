@@ -381,6 +381,22 @@ it("binds global augmentations inside ambient modules without a require link", (
   ).toBe("namespace");
 });
 
+it("binds ambient function declarations in global augmentations without a require link", () => {
+  const source = `declare module "host" {
+    global { function require(specifier: string): unknown; }
+  }
+  require("not-a-module");`;
+  const parsed = parseJavaScriptSource(source, "ambient.d.ts");
+  if (parsed === null) throw new Error("Expected parsed declaration file");
+  const ir = analyzeParsedJavaScriptSemantics(parsed);
+  expect(ir.moduleLinks).toEqual([]);
+  const [binding] = bindingsNamed(ir, "require");
+  expect(binding).toBeDefined();
+  expect(
+    ir.scopes.find(({ scopeId }) => scopeId === binding?.scopeId)?.kind,
+  ).toBe("namespace");
+});
+
 it("resolves namespace export-import aliases in declaration files", () => {
   const source = `namespace N { class C {} }
 namespace N { export import D = C; }

@@ -1288,10 +1288,16 @@ function* collectProgramDefinitionsSteps(
         // value-only traversal.
         const ambientStructure =
           t.isTSModuleDeclaration(node) || t.isTSModuleBlock(node);
+        // An ambient function declaration names a binding even though the
+        // declaration itself has no runtime value.
+        const ambientFunction =
+          t.isTSDeclareFunction(node) && t.isIdentifier(node.id);
         if (
           !(
             ambientNamespaceAncestry(node, state) &&
-            (ambientStructure || !isErasedJavaScriptValueChild(node, parent))
+            (ambientStructure ||
+              ambientFunction ||
+              !isErasedJavaScriptValueChild(node, parent))
           )
         )
           return;
@@ -1340,7 +1346,9 @@ function* collectProgramDefinitionsSteps(
       }
       bindOuterDeclaration(
         node,
-        t.isFunctionDeclaration(node) || t.isClassDeclaration(node)
+        t.isFunctionDeclaration(node) ||
+          t.isClassDeclaration(node) ||
+          t.isTSDeclareFunction(node)
           ? namespaceDeclarationScope(node, parentScope, state)
           : parentScope,
         state,
@@ -1857,6 +1865,16 @@ const bindOuterDeclaration = (
       mutable: false,
       definitionNode: node.id,
       initializer: node,
+    });
+  else if (t.isTSDeclareFunction(node) && t.isIdentifier(node.id))
+    addBinding({
+      state,
+      scope,
+      name: node.id.name,
+      kind: "function",
+      mutable: false,
+      definitionNode: node.id,
+      initializer: null,
     });
 };
 
