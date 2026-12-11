@@ -4,7 +4,6 @@ import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { countValues } from "../valueCounts.js";
 import { sortedCountEntries } from "./analysisViewCounts.js";
 import { z } from "zod";
-import type { AnalysisError } from "../analysisErrorBase.js";
 import {
   invalidAnalysisViewSubject,
   invalidAnalysisView,
@@ -20,7 +19,7 @@ import {
   nativeInvestigationNodeSchema,
   nativeInvestigationProviderSchema,
 } from "../native/nativeInvestigationGraph.js";
-import { ok, type Result } from "../result.js";
+import { ok } from "../result.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -97,24 +96,6 @@ const readReport = createAnalysisViewResultReader(
   interfaceBuilderAnalysisSchema,
 );
 
-/** Admit a well-formed report bound to its recorded target, if one exists. */
-const parseInterfaceBuilderReport = (
-  parent: AnalysisViewParent,
-): Result<InterfaceBuilderReport, AnalysisError> => {
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const subject = evidenceFileTarget(parent);
-  if (
-    report.graph.target_sha256 !== report.target_sha256 ||
-    (subject !== undefined && subject.sha256 !== report.target_sha256)
-  )
-    return invalidAnalysisViewSubject(
-      "Interface Builder parent Evidence subject and graph must identify the report's target SHA-256.",
-    );
-  return parsed;
-};
-
 /** Every decoded document with graph tallies; rows stay in the retained parent. */
 const summarizeInterfaceBuilder = (
   report: InterfaceBuilderReport,
@@ -156,14 +137,18 @@ export const projectInterfaceBuilderView = (
     return invalidAnalysisView(
       "Interface Builder decoding supports summary and interface-builder views.",
     );
-  const parsed = parseInterfaceBuilderReport(parent);
+  const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const { graph } = report;
-  const limitations = uniqueSorted([
-    ...parent.limitations,
-    ...report.limitations,
-  ]);
+  const subject = evidenceFileTarget(parent);
+  if (
+    graph.target_sha256 !== report.target_sha256 ||
+    (subject !== undefined && subject.sha256 !== report.target_sha256)
+  )
+    return invalidAnalysisViewSubject(
+      "Interface Builder parent Evidence subject and graph must identify the report's target SHA-256.",
+    );
   const shared = {
     ...viewParentIdentity(parent, "decode_interface_builder"),
     artifact: {
@@ -176,7 +161,7 @@ export const projectInterfaceBuilderView = (
     ...(report.resource_root === undefined
       ? {}
       : { resource_root: report.resource_root }),
-    limitations,
+    limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
     unknowns: [
       "Rows describe recognized archive objects and connections only; unrecognized classes, fields and runtime-created UI remain unknown.",
       ...(graph.truncated
@@ -189,7 +174,7 @@ export const projectInterfaceBuilderView = (
   if (view.kind === "summary") {
     const { summary, total } = summarizeInterfaceBuilder(
       report,
-      limitations.length,
+      shared.limitations.length,
     );
     return completeSummaryView(shared, view, summary, total);
   }

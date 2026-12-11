@@ -40,66 +40,48 @@ export const projectVsixPackageView = createSummaryReportProjector(
   "VS Code extension package Evidence supports the summary view.",
   (parent, view, report) => {
     const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
-    const summaryVsixIdentity =
-      report.vsix_identity === null
-        ? null
-        : {
-            id: text.clip(report.vsix_identity.id),
-            version: text.clip(report.vsix_identity.version),
-            publisher: text.clip(report.vsix_identity.publisher),
-            target_platform: text.clip(report.vsix_identity.target_platform),
-            display_name: text.clip(report.vsix_identity.display_name),
-            description: text.clip(
-              report.vsix_identity.description,
-              SUMMARY_DESCRIPTION_UNITS,
-            ),
-          };
-    const summaryPackageIdentity =
-      report.package_identity === null
-        ? null
-        : {
-            name: text.clip(report.package_identity.name),
-            publisher: text.clip(report.package_identity.publisher),
-            version: text.clip(report.package_identity.version),
-          };
-    const summaryIdentityDisagreements = report.identity_disagreements.map(
-      (entry) => ({
-        field: text.clip(entry.field),
-        vsixmanifest: text.clip(entry.vsixmanifest),
-        package_json: text.clip(entry.package_json),
-      }),
-    );
-    const summaryEngine = {
-      vsixmanifest: text.clip(report.engine.vsixmanifest),
-      package_json: text.clip(report.engine.package_json),
-      disagreement: report.engine.disagreement,
-    };
-    const summaryTargetPlatform = text.clip(report.target_platform);
+    const { vsix_identity, package_identity } = report;
     const boundEntryPoint = (entry: typeof report.entry_points.main) =>
       entry === null
         ? null
         : { path: text.clip(entry.path), present: entry.present };
-    const summaryEntryPoints = {
-      main: boundEntryPoint(report.entry_points.main),
-      browser: boundEntryPoint(report.entry_points.browser),
-    };
     let eagerActivationEventCount = 0;
     for (const event of report.activation_events) {
       if (event.eager) eagerActivationEventCount++;
     }
-    const requiredLimitations = text.truncated
-      ? [
-          `One or more summary text fields were truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for complete values.`,
-        ]
-      : [];
     const summary = {
       artifact: report.artifact,
-      vsix_identity: summaryVsixIdentity,
-      package_identity: summaryPackageIdentity,
-      identity_disagreements: summaryIdentityDisagreements,
-      engine: summaryEngine,
-      target_platform: summaryTargetPlatform,
-      entry_points: summaryEntryPoints,
+      vsix_identity: vsix_identity && {
+        id: text.clip(vsix_identity.id),
+        version: text.clip(vsix_identity.version),
+        publisher: text.clip(vsix_identity.publisher),
+        target_platform: text.clip(vsix_identity.target_platform),
+        display_name: text.clip(vsix_identity.display_name),
+        description: text.clip(
+          vsix_identity.description,
+          SUMMARY_DESCRIPTION_UNITS,
+        ),
+      },
+      package_identity: package_identity && {
+        name: text.clip(package_identity.name),
+        publisher: text.clip(package_identity.publisher),
+        version: text.clip(package_identity.version),
+      },
+      identity_disagreements: report.identity_disagreements.map((entry) => ({
+        field: text.clip(entry.field),
+        vsixmanifest: text.clip(entry.vsixmanifest),
+        package_json: text.clip(entry.package_json),
+      })),
+      engine: {
+        vsixmanifest: text.clip(report.engine.vsixmanifest),
+        package_json: text.clip(report.engine.package_json),
+        disagreement: report.engine.disagreement,
+      },
+      target_platform: text.clip(report.target_platform),
+      entry_points: {
+        main: boundEntryPoint(report.entry_points.main),
+        browser: boundEntryPoint(report.entry_points.browser),
+      },
       signatures: report.signatures,
       vsixmanifest: report.vsixmanifest,
       package_json: report.package_json,
@@ -118,7 +100,11 @@ export const projectVsixPackageView = createSummaryReportProjector(
       summary,
       examined: summary.content_count,
       reportLimitations: report.limitations,
-      requiredLimitations,
+      requiredLimitations: summary.text_truncated
+        ? [
+            `One or more summary text fields were truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for complete values.`,
+          ]
+        : [],
     });
   },
 );

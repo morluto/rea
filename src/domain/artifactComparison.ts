@@ -1,6 +1,6 @@
 import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
-import { uniqueSorted } from "./canonicalOrdering.js";
+import { sameOrderedStrings, uniqueSorted } from "./canonicalOrdering.js";
 import { z } from "zod";
 
 import {
@@ -367,9 +367,7 @@ const compareOccurrences = (
     hasPartialRootDigest(left) || hasPartialRootDigest(right);
   const leftRelationsFor = relationsForOccurrence(left);
   const rightRelationsFor = relationsForOccurrence(right);
-  const paths = [
-    ...new Set([...leftByPath.keys(), ...rightByPath.keys()]),
-  ].sort(compareUnicodeCodePoints);
+  const paths = uniqueSorted([...leftByPath.keys(), ...rightByPath.keys()]);
   const output: ArtifactChange[] = [];
   let hasAmbiguousDuplicatePaths = false;
   let hasUnknownAsarPacking = false;
@@ -471,19 +469,13 @@ const classifyPresence = (
   base: ReturnType<typeof buildArtifactChangeBase>,
 ): ArtifactChange | null => {
   const covered = input.absenceCovered;
-  if (input.leftOccurrence === undefined)
-    return {
-      ...base,
-      classification: covered ? "added" : "unknown",
-      dimensions: [covered ? "content" : "availability"],
-    };
-  if (input.rightOccurrence === undefined)
-    return {
-      ...base,
-      classification: covered ? "removed" : "unknown",
-      dimensions: [covered ? "content" : "availability"],
-    };
-  return null;
+  const leftMissing = input.leftOccurrence === undefined;
+  if (!leftMissing && input.rightOccurrence !== undefined) return null;
+  return {
+    ...base,
+    classification: covered ? (leftMissing ? "added" : "removed") : "unknown",
+    dimensions: [covered ? "content" : "availability"],
+  };
 };
 
 const classifyIntegrity = (
@@ -899,10 +891,7 @@ const compareRelations = (
   right: readonly string[] | undefined,
 ): FactComparison => {
   if (left === undefined || right === undefined) return "unknown";
-  if (left.length !== right.length) return "changed";
-  for (let index = 0; index < left.length; index += 1)
-    if (left[index] !== right[index]) return "changed";
-  return "unchanged";
+  return sameOrderedStrings(left, right) ? "unchanged" : "changed";
 };
 
 const summarize = (

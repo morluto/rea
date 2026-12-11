@@ -1,3 +1,7 @@
+import {
+  itemsPageOwner,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
@@ -18,12 +22,7 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";
-import {
-  indexedRow,
-  filterSet,
-  pickFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+import { indexedRow, filterSet, pickFields } from "./selectViewRows.js";
 
 const peRow = pe.shape.exports.element;
 const elfRow = elf.shape.exports.element;
@@ -109,21 +108,18 @@ const exportNameMatcher = (
     hasUnpairedSurrogate(prefix) ? [] : [Buffer.from(prefix, "utf8")],
   );
   return (row) => {
-    if ("name_utf8_decodable" in row) {
-      if (!row.name_utf8_decodable) return false;
-      const encoded = row.name_bytes_base64;
-      if (encoded !== null) {
-        if (encodedNames?.has(encoded) === false) return false;
-        if (prefixBytes === undefined) return true;
-        const bytes = Buffer.from(encoded, "base64");
-        return prefixBytes.some(
-          (prefix) =>
-            bytes.length >= prefix.length &&
-            bytes.subarray(0, prefix.length).equals(prefix),
-        );
-      }
-    }
-    return matchesTextName(row.name);
+    if (!("name_utf8_decodable" in row)) return matchesTextName(row.name);
+    if (!row.name_utf8_decodable) return false;
+    const encoded = row.name_bytes_base64;
+    if (encoded === null) return matchesTextName(row.name);
+    if (encodedNames?.has(encoded) === false) return false;
+    if (prefixBytes === undefined) return true;
+    const bytes = Buffer.from(encoded, "base64");
+    return prefixBytes.some(
+      (prefix) =>
+        bytes.length >= prefix.length &&
+        bytes.subarray(0, prefix.length).equals(prefix),
+    );
   };
 };
 
@@ -161,32 +157,43 @@ export const projectNativeExportsView = (
   };
   if (view.kind === "summary")
     return completeSummaryView(shared, view, summary, exports.length);
-  const deliverPage = <Row>(selected: { rows: Row[]; total: number }) =>
-    selectedReportView(shared, view, { exports: summary }, selected);
-  const indices = filterSet(view.indices);
-  if (view.collection === "issues")
-    return deliverPage(
-      selectViewRows(issues, view, undefined, indexedRow, indices),
+  const details = { exports: summary };
+  const candidateIndices = filterSet(view.indices);
+  const owner = itemsPageOwner(
+    parent.evidenceId,
+    `native export ${view.collection}`,
+    { ...shared, kind: view.kind, view, ...details },
+  );
+  const deliverPage = <Row, Item>(
+    rows: readonly Row[],
+    project: (row: Row, sourceIndex: number) => Item,
+    matches?: (row: Row) => boolean,
+  ) =>
+    selectedReportView(
+      shared,
+      view,
+      details,
+      selectByteBoundedViewRowsWithSingleRowFallback(
+        rows,
+        view,
+        { matches, project, candidateIndices },
+        owner,
+      ),
     );
+  if (view.collection === "issues") return deliverPage(issues, indexedRow);
   const allowed: readonly string[] = fieldsByFormat[report.format].options;
-  const fields = view.fields ?? allowed;
-  if (fields.some((field) => !allowed.includes(field)))
+  if (view.fields?.some((field) => !allowed.includes(field)))
     return invalidAnalysisView(
       `Selected export fields do not belong to ${report.format}; available fields: ${allowed.join(", ")}.`,
     );
   // A projected decoded name still carries its exact bytes and encoding qualification.
-  const columns = new Set<string>(fields);
+  const columns = new Set<string>(view.fields ?? allowed);
   if (report.format === "elf" && columns.has("name")) {
     columns.add("name_bytes_base64");
     columns.add("name_utf8_decodable");
   }
-  const rows: readonly NativeExports["exports"][number][] = exports;
-  const projectRow = (
-    row: NativeExports["exports"][number],
-    sourceIndex: number,
-  ) => indexedRow(pickFields(row, columns), sourceIndex);
+  const projectRow = (row: ExportRow, sourceIndex: number) =>
+    indexedRow(pickFields(row, columns), sourceIndex);
   const matchesName = exportNameMatcher(view.names, view.name_prefixes);
-  return deliverPage(
-    selectViewRows(rows, view, matchesName, projectRow, indices),
-  );
+  return deliverPage(exports, projectRow, matchesName);
 };

@@ -17,6 +17,7 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
+import { isJsonOmittedValue } from "../domain/jsonSerialization.js";
 import { hostRangeErrorKind } from "../domain/parseFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { appendToMapList } from "../domain/appendToMapList.js";
@@ -688,17 +689,14 @@ export const createCliResultOutput = (
           options.tokenOffset,
         )
       : undefined;
+    // Bare output keeps null and falls back to an empty object for omitted values.
     const document = options.fullOutput
       ? envelopeFailed
         ? errorDocument
         : filtered === undefined
           ? { ok: true, meta }
           : { ok: true, data: filtered, meta }
-      : // A selected null is a value; only a selection with no JSON value
-        // falls back to the empty document.
-        filtered === undefined ||
-          typeof filtered === "function" ||
-          typeof filtered === "symbol"
+      : isJsonOmittedValue(filtered)
         ? {}
         : filtered;
     if (options.tokenCount) {
@@ -1118,14 +1116,11 @@ const normalizeJsonArrayValues = (source: unknown[]): unknown[] => {
   let result: unknown[] | undefined;
   for (let index = 0; index < source.length; index += 1) {
     const value: unknown = source[index];
-    const normalized =
-      value === undefined ||
-      typeof value === "function" ||
-      typeof value === "symbol"
-        ? null
-        : Array.isArray(value)
-          ? normalizeJsonArrayValues(value)
-          : value;
+    const normalized = isJsonOmittedValue(value)
+      ? null
+      : Array.isArray(value)
+        ? normalizeJsonArrayValues(value)
+        : value;
     if (normalized !== value) {
       result ??= source.slice();
       result[index] = normalized;

@@ -111,6 +111,12 @@ interface Candidate {
   readonly identifier: boolean;
 }
 
+const directCandidate = (element: string): Candidate => ({
+  element,
+  pointer: element,
+  identifier: false,
+});
+
 /**
  * An element named by its tag and one of its own attributes, an identifier
  * first: one with the same value at both ends that names the element alone
@@ -188,14 +194,14 @@ const MAX_TAG_CLIMB = 3;
 /** A formatting run a later save may split, merge, or drop while keeping the paragraph. */
 const RUN_TAG = /^(?:a|b|c|em|i|span|strong|tspan|u)$/u;
 
+const localName = (name: string) => name.split(":").at(-1) ?? name;
+
 /** The tag a diff pointer's last step names, without a namespace prefix. */
 const tagOf = (pointer: string) =>
-  (
+  localName(
     /\[name=(?<name>[^\][]+)/u.exec(pointer.split("/").at(-1) ?? "")?.groups
-      ?.name ?? ""
-  )
-    .split(":")
-    .at(-1) ?? "";
+      ?.name ?? "",
+  );
 
 /**
  * Clean places for a text check, innermost first. A formatting run is left
@@ -208,11 +214,7 @@ const withoutRuns = (
 ): Candidate[] => {
   const clean = chain.filter((element) => !noisy(element));
   const content = clean.filter((element) => !RUN_TAG.test(tagOf(element)));
-  return (content.length > 0 ? content : clean).map((element) => ({
-    element,
-    pointer: element,
-    identifier: false,
-  }));
+  return (content.length > 0 ? content : clean).map(directCandidate);
 };
 
 /** Whether an element's text, or a descendant's, is a time or a value the app makes anew. */
@@ -260,35 +262,28 @@ const outsideRuns = (pointer: string, ends: Ends): readonly Candidate[] => {
     parent = xmlParentPointer(current)
   )
     current = parent;
-  if (isField(current, ends))
-    return [{ element: current, pointer: current, identifier: false }];
+  if (isField(current, ends)) return [directCandidate(current)];
   const passed: string[] = [];
   let named = current;
   let conditions = lastSelectorOf(named);
-  while (!conditions.some(({ prefix }) => prefix === "@")) {
+  let byAttribute = conditions.some(({ prefix }) => prefix === "@");
+  while (!byAttribute) {
     const parent = parentBelowRoot(named);
-    if (parent === undefined) {
-      const stopped = xmlParentPointer(named);
-      passed.push(named);
-      // A record directly under the document can still hold a save time. Leave a formatting run out when the paragraph remains.
-      if (stopped !== undefined && noisy(stopped)) {
-        const narrower = withoutRuns(passed, noisy);
-        if (narrower.length > 0) return narrower;
-      }
-      // generation-cap: ancestor tags climbed to name an element
-      return passed
-        .slice(0, 1 + MAX_TAG_CLIMB)
-        .map((element) => ({ element, pointer: element, identifier: false }));
-    }
     passed.push(named);
+    if (parent === undefined) break;
     named = parent;
     conditions = lastSelectorOf(named);
+    byAttribute = conditions.some(({ prefix }) => prefix === "@");
   }
-  // An ancestor whose text joins a timestamp fails a later save that only restamps it.
-  if (noisy(named)) {
+  // Text joined with a time from an ancestor fails on a save that only restamps it.
+  const ancestor = byAttribute ? named : xmlParentPointer(named);
+  if (ancestor !== undefined && noisy(ancestor)) {
     const narrower = withoutRuns(passed, noisy);
     if (narrower.length > 0) return narrower;
   }
+  if (!byAttribute)
+    // generation-cap: ancestor tags climbed to name an element
+    return passed.slice(0, 1 + MAX_TAG_CLIMB).map(directCandidate);
   const ranked = [
     {
       element: named,
@@ -325,20 +320,8 @@ const abovePosition = (pointer: string, ends: Ends): readonly Candidate[] => {
   const element = segments.slice(0, step - 1).join("/");
   if (xmlParentPointer(element) === undefined) return [];
   const own = byOwnAttribute(element, ends);
-  return [
-    ...(own === undefined ? [] : [own]),
-    { element, pointer: element, identifier: false },
-  ];
+  return [...(own === undefined ? [] : [own]), directCandidate(element)];
 };
-
-/** Whether an element holds only elements, as a record holds its fields, layout whitespace aside. */
-const recordLike = (value: JsonValue | undefined): boolean =>
-  isXmlElement(value) &&
-  value.children.some((child) => isXmlElement(child)) &&
-  value.children.every(
-    (child) =>
-      isXmlElement(child) || (typeof child === "string" && isWhitespace(child)),
-  );
 
 /**
  * A tag naming a paragraph or other piece of text, whose element children are
@@ -359,8 +342,7 @@ const INLINE_TAG =
 const INLINE_PREFIX = /^(?:size|link):/u;
 
 const isInline = (name: string) =>
-  INLINE_PREFIX.test(name) ||
-  INLINE_TAG.test((name.split(":").at(-1) ?? name).toLowerCase());
+  INLINE_PREFIX.test(name) || INLINE_TAG.test(localName(name).toLowerCase());
 
 /**
  * Whether an element holds fields: only elements, layout whitespace aside, as
@@ -373,11 +355,14 @@ const isInline = (name: string) =>
  * indentation the app lays out after a field's text, as KmPlot's, is none.
  */
 export const holdsFields = (value: JsonValue | undefined): boolean =>
-  recordLike(value) &&
   isXmlElement(value) &&
-  !TEXT_TAG.test(value.name.split(":").at(-1) ?? value.name) &&
-  !value.children.every(
-    (child) => !isXmlElement(child) || isInline(child.name),
+  value.children.every(
+    (child) =>
+      isXmlElement(child) || (typeof child === "string" && isWhitespace(child)),
+  ) &&
+  !TEXT_TAG.test(localName(value.name)) &&
+  value.children.some(
+    (child) => isXmlElement(child) && !isInline(child.name),
   ) &&
   !value.children.some((child) => {
     const text = isXmlElement(child) ? elementText(child) : "";
@@ -403,10 +388,7 @@ const inText = (view: JsonValue | null, pointer: string): boolean => {
     parent = xmlParentPointer(parent)
   ) {
     const element = resolvePointer(view, parent, "xml");
-    if (
-      isXmlElement(element) &&
-      TEXT_TAG.test(element.name.split(":").at(-1) ?? element.name)
-    )
+    if (isXmlElement(element) && TEXT_TAG.test(localName(element.name)))
       return true;
   }
   return false;
@@ -718,13 +700,7 @@ export const wholeTextSuggestions = (
     );
   for (const [element, holder] of added)
     if (holder === undefined || climb(holder) === undefined)
-      keep(
-        textCheck(
-          context,
-          { element, pointer: element, identifier: false },
-          true,
-        ),
-      );
+      keep(textCheck(context, directCandidate(element), true));
   const suggested = outermostBy(placed, ({ element }) => element).slice(
     0,
     place.limit.suggestions,
