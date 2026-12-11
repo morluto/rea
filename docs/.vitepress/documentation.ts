@@ -69,92 +69,79 @@ export const documentationSections = [
   {
     text: "Native binaries",
     items: [
-      {
-        text: "Differential verification with an external oracle",
-        source:
-          "guides/native/differential-verification-with-external-oracle.md",
-        route: "/differential-verification-with-external-oracle",
-      },
-      {
-        text: "Native binary investigation",
-        source: "guides/native/native-investigation.md",
-        route: "/native-investigation",
-      },
-      {
-        text: "Go binary build metadata",
-        source: "guides/native/go-binaries.md",
-        route: "/go-binaries",
-      },
-      {
-        text: "DWARF compile units",
-        source: "guides/native/dwarf-units.md",
-        route: "/dwarf-units",
-      },
-      {
-        text: "Native toolchain identification",
-        source: "guides/native/native-toolchain.md",
-        route: "/native-toolchain",
-      },
-      {
-        text: "Offline binary diagnostics",
-        source: "guides/native/binary-diagnostics.md",
-        route: "/binary-diagnostics",
-      },
-      {
-        text: "YARA rule matches",
-        source: "guides/native/yara-matches.md",
-        route: "/yara-matches",
-      },
-      {
-        text: "ELF separate debug files",
-        source: "guides/native/elf-debug-link.md",
-        route: "/elf-debug-link",
-      },
-      {
-        text: "ELF and Mach-O initializer functions",
-        source: "guides/native/native-initializers.md",
-        route: "/native-initializers",
-      },
-      {
-        text: "ELF unwind function ranges",
-        source: "guides/native/elf-unwind-ranges.md",
-        route: "/elf-unwind-ranges",
-      },
-      {
-        text: "Mach-O function starts",
-        source: "guides/native/macho-function-starts.md",
-        route: "/macho-function-starts",
-      },
-      {
-        text: "Linux kernel build config",
-        source: "guides/native/kernel-build-config.md",
-        route: "/kernel-build-config",
-      },
-      {
-        text: "UniFFI libraries",
-        source: "guides/native/uniffi-libraries.md",
-        route: "/uniffi-libraries",
-      },
-      {
-        text: "Recorded crash evidence",
-        source: "guides/native/recorded-crashes.md",
-        route: "/recorded-crashes",
-      },
-      {
-        text: "Windows Shell Link shortcuts",
-        source: "guides/native/windows-shortcut.md",
-        route: "/windows-shortcut",
-      },
-      {
-        text: "Acquired NTFS metadata",
-        source: "guides/native/ntfs-metadata.md",
-        route: "/ntfs-metadata",
-      },
-      {
-        text: "Windows Prefetch files",
-        source: "guides/native/windows-prefetch.md",
-        route: "/windows-prefetch",
-      },
+      guideAtRoute(
+        "Differential verification with an external oracle",
+        "/differential-verification-with-external-oracle",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Native binary investigation",
+        "/native-investigation",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Go binary build metadata",
+        "/go-binaries",
+        "guides/native/",
+      ),
+      guideAtRoute("DWARF compile units", "/dwarf-units", "guides/native/"),
+      guideAtRoute(
+        "Native toolchain identification",
+        "/native-toolchain",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Offline binary diagnostics",
+        "/binary-diagnostics",
+        "guides/native/",
+      ),
+      guideAtRoute("YARA rule matches", "/yara-matches", "guides/native/"),
+      guideAtRoute(
+        "ELF separate debug files",
+        "/elf-debug-link",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "ELF and Mach-O initializer functions",
+        "/native-initializers",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "ELF unwind function ranges",
+        "/elf-unwind-ranges",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Mach-O function starts",
+        "/macho-function-starts",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Linux kernel build config",
+        "/kernel-build-config",
+        "guides/native/",
+      ),
+      guideAtRoute("UniFFI libraries", "/uniffi-libraries", "guides/native/"),
+      guideAtRoute(
+        "Recorded crash evidence",
+        "/recorded-crashes",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Windows Shell Link shortcuts",
+        "/windows-shortcut",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Acquired NTFS metadata",
+        "/ntfs-metadata",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Windows Prefetch files",
+        "/windows-prefetch",
+        "guides/native/",
+      ),
       guideAtRoute("Binary hardening", "/binary-hardening"),
       guideAtRoute("ELF note tables", "/elf-notes"),
       guideAtRoute("ELF dependency tables", "/elf-dependencies"),
@@ -165,26 +152,22 @@ export const documentationSections = [
         "PE TLS callbacks and load configuration",
         "/pe-load-config",
       ),
-      {
-        text: "PE x64 exception-directory function ranges",
-        source: "guides/native/pe-unwind-ranges.md",
-        route: "/pe-unwind-ranges",
-      },
-      {
-        text: "PE overlay",
-        source: "guides/native/pe-overlay.md",
-        route: "/pe-overlay",
-      },
+      guideAtRoute(
+        "PE x64 exception-directory function ranges",
+        "/pe-unwind-ranges",
+        "guides/native/",
+      ),
+      guideAtRoute("PE overlay", "/pe-overlay", "guides/native/"),
       guideAtRoute(
         "Match native functions across builds",
         "/native-function-matching",
       ),
       guideAtRoute("Rust binary dependency metadata", "/rust-binaries"),
-      {
-        text: "LabVIEW RSRC containers",
-        source: "guides/native/labview-analysis.md",
-        route: "/labview-analysis",
-      },
+      guideAtRoute(
+        "LabVIEW RSRC containers",
+        "/labview-analysis",
+        "guides/native/",
+      ),
       guideAtRoute("Static CUDA and HIP code objects", "/gpu-code-objects"),
     ],
   },
