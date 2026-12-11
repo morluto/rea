@@ -155,25 +155,20 @@ export const projectFirmwareVectorTableView = (
   if (view.kind === "summary")
     return completeSummaryView(shared, view, context, primarySlotCount(r));
 
+  const { collection } = view;
+  // Each page reads one collection, so its rows share that collection's shape.
   const selected =
-    view.collection === "arm_entries"
-      ? selectViewRows(r.arm_entries, view, undefined, indexedRow)
-      : view.collection === "arm_ar_slots"
-        ? selectViewRows(r.arm_ar_slots, view, undefined, indexedRow)
-        : view.collection === "riscv_slots"
-          ? selectViewRows(r.riscv_slots, view, undefined, indexedRow)
-          : view.collection === "avr_slots"
-            ? selectViewRows(r.avr_slots, view, undefined, indexedRow)
-            : view.collection === "m68k_entries"
-              ? selectViewRows(r.m68k_entries, view, undefined, indexedRow)
-              : view.collection === "shared_handler_groups"
-                ? selectViewRows(
-                    r.shared_handler_groups,
-                    view,
-                    undefined,
-                    indexedRow,
-                  )
-                : selectViewRows(r.anomalies, view, undefined, anomalyRow);
+    collection === "anomalies"
+      ? selectViewRows(r.anomalies, view, undefined, anomalyRow)
+      : (selectViewRows(
+          r[collection],
+          view,
+          undefined,
+          indexedRow<(typeof r)[typeof collection][number]>,
+        ) as {
+          rows: z.output<typeof firmwareVectorTableViewItemsSchema>;
+          total: number;
+        });
 
   return selectedReportView(shared, view, { vector_table: context }, selected);
 };

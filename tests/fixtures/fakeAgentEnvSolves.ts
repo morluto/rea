@@ -86,7 +86,8 @@ export const fakeAgentEnvSolves = async (
   solves: readonly {
     readonly outcome: "passed" | "scored below 1" | "failed";
     readonly checks: Readonly<Record<string, boolean>>;
-    readonly turns: number;
+    /** Written to the trajectory as given, so a malformed total can be planned. */
+    readonly turns: number | boolean;
     readonly usd: number;
   }[],
 ): Promise<FakeAgentEnvSolves> => {

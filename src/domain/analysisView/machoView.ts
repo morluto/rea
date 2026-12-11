@@ -60,6 +60,13 @@ export const machoViewRows = {
   provenance: exactRows(shape.provenance),
 };
 
+type MachoPageSelection = {
+  [Facet in keyof typeof machoViewRows]: {
+    view: z.output<typeof machoViewRequestSchema> & { facet: Facet };
+    item: z.output<(typeof machoViewRows)[Facet]>;
+  };
+}[keyof typeof machoViewRows];
+
 /** The producer's own coverage of the paged collection, not of this page. */
 export const machoViewContextSchema = z.strictObject({
   source_total: z.int().nonnegative().nullable(),
@@ -210,38 +217,12 @@ export const projectMachoView = (
     source_total: source.total,
     source_exhaustive: source.exhaustive,
   };
-  const page = <Facet extends MachoCollection | "provenance", Row>(
-    facet: Facet,
-    rows: Row[],
-  ) => {
-    const item = rows.slice(view.offset, view.offset + view.limit);
-    return {
-      ...common,
-      view: { ...view, facet },
-      item,
-      coverage: pageViewCoverage(view.offset, item.length, rows.length),
-    };
-  };
-  switch (view.facet) {
-    case "entrypoints":
-      return ok(page("entrypoints", report.entrypoints.items));
-    case "architectures":
-      return ok(page("architectures", report.architectures.items));
-    case "build_metadata":
-      return ok(page("build_metadata", report.build_metadata.items));
-    case "load_commands":
-      return ok(page("load_commands", report.load_commands.items));
-    case "dependencies":
-      return ok(page("dependencies", report.dependencies.items));
-    case "imports":
-      return ok(page("imports", report.imports.items));
-    case "exports":
-      return ok(page("exports", report.exports.items));
-    case "segments":
-      return ok(page("segments", report.segments.items));
-    case "encryption":
-      return ok(page("encryption", report.encryption.items));
-    case "provenance":
-      return ok(page("provenance", report.provenance));
-  }
+  const item = source.items.slice(view.offset, view.offset + view.limit);
+  // The selected facet and its rows come from the same retained collection.
+  const selection = { view: { ...view }, item } as MachoPageSelection;
+  return ok({
+    ...common,
+    ...selection,
+    coverage: pageViewCoverage(view.offset, item.length, source.items.length),
+  });
 };

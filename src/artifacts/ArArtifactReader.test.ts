@@ -152,6 +152,70 @@ it.each([
   },
 );
 
+const coffLinkerMembers = [
+  arMember("/", "first-linker"),
+  arMember("/", "second-linker"),
+] as const;
+const coffNameTable = arMember("//", "long-object-name.obj\0");
+
+it.for([
+  {
+    label: "after /SYM64/ and a second linker member",
+    preceding: [arMember("/SYM64/", "gnu-index"), coffLinkerMembers[1]],
+    symbolIndex: true,
+  },
+  {
+    label: "after a linker member and /SYM64/",
+    preceding: [coffLinkerMembers[0], arMember("/SYM64/", "gnu-index")],
+    symbolIndex: false,
+  },
+  {
+    label: "after a name table and an ordinary COFF member",
+    preceding: [...coffLinkerMembers, coffNameTable, arMember("/0", "prior")],
+    symbolIndex: false,
+  },
+  {
+    label: "when the name table precedes the two linker members",
+    preceding: [coffNameTable, ...coffLinkerMembers],
+    symbolIndex: false,
+  },
+])("reads an EC index $label", async ({ preceding, symbolIndex }) => {
+  const result = await inspect(
+    arFile(
+      ...preceding,
+      arMember("/<ECSYMBOLS>/", "ec-index"),
+      arMember("next.obj/", "next"),
+    ),
+  );
+  expect(result.entries.at(-1)?.path).toBe("next.obj");
+  // Outside its COFF slot the index is an ordinary member whose name has no
+  // safe path.
+  expect(result.coverage).toEqual([
+    symbolIndex
+      ? { status: "complete", limitations: [] }
+      : {
+          status: "unknown",
+          limitations: [
+            "1 ar member name(s) could not be decoded or represented as safe paths.",
+          ],
+        },
+  ]);
+});
+
+it("lists an EC index in a thin archive as an external member", async () => {
+  const result = await inspect(
+    Buffer.concat([
+      Buffer.from("!<thin>\n"),
+      ...coffLinkerMembers,
+      arMember("/<ECSYMBOLS>/", "", 8),
+    ]),
+  );
+  expect(result.metadata).toMatchObject({ symbol_tables: 2 });
+  expect(result.entries.map(({ formatMetadata }) => formatMetadata)).toEqual([
+    expect.objectContaining({ source_path: "/<ECSYMBOLS>/", external: true }),
+  ]);
+});
+
 it("lists absolute member names under their last component", async () => {
   // lib.exe records the absolute object path it was given; `llvm-ar t`
   // lists the recorded name and `llvm-ar x` writes its last component.

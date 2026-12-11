@@ -111,10 +111,12 @@ const environmentToolAnnotations = ({
 /** Agent-context budget for each captured display sample, excluding its provenance notice. */
 const DESCRIPTION_SAMPLE_BYTES = 1024;
 
-/** Whether a rendered sample fits the display budget. Callers' `show` never shortens its input. */
-const sampleFits = (shown: string): boolean =>
-  shown.length <= DESCRIPTION_SAMPLE_BYTES &&
-  Buffer.byteLength(shown, "utf8") <= DESCRIPTION_SAMPLE_BYTES;
+/** Measure a rendered sample only when its code-unit count can fit. */
+const sampleBytes = (shown: string, maximum = DESCRIPTION_SAMPLE_BYTES) => {
+  if (shown.length > maximum) return undefined;
+  const bytes = Buffer.byteLength(shown, "utf8");
+  return bytes <= maximum ? bytes : undefined;
+};
 
 /**
  * A display prefix is explicitly separate from the complete identity held by the Evidence named.
@@ -127,16 +129,16 @@ const describeText = (
   holder = "manifest Evidence",
   show: (shown: string) => string = (shown) => shown,
 ): string => {
-  if (sampleFits(text)) {
+  if (sampleBytes(text) !== undefined) {
     const shown = show(text);
-    if (sampleFits(shown)) return shown;
+    if (sampleBytes(shown) !== undefined) return shown;
   }
   let low = 0;
   let high = Math.min(text.length, DESCRIPTION_SAMPLE_BYTES);
   let best = 0;
   while (low <= high) {
     const mid = (low + high) >> 1;
-    if (sampleFits(show(text.slice(0, mid)))) {
+    if (sampleBytes(show(text.slice(0, mid))) !== undefined) {
       best = mid;
       low = mid + 1;
     } else high = mid - 1;
@@ -157,11 +159,8 @@ export const describeList = <Value>(
   for (const value of values) {
     const text = display(value);
     const available = remaining - (sample.length === 0 ? 0 : 2);
-    // UTF-8 takes at least as many bytes as JS code units. Reject long values
-    // without encoding or scanning their entire contents just to size a sample.
-    if (text.length > available) break;
-    const textBytes = Buffer.byteLength(text, "utf8");
-    if (textBytes > available) break;
+    const textBytes = sampleBytes(text, available);
+    if (textBytes === undefined) break;
     remaining = available - textBytes;
     sample.push(text);
   }

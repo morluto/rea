@@ -403,6 +403,13 @@
       "reason": "Bounds raw stdin bytes buffered before the MCP SDK's StdioServerTransport attaches; STDIO_DEFAULT_MAX_BUFFER_SIZE is the SDK's own stdio frame buffer capacity."
     }
   },
+  "src/model/ModelFormat.ts": {
+    "allowance(maximum)": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "Model header, report, representation, exact-offset and nesting allowances are REA resource policies without a per-call control."
+    }
+  },
   "src/native/LldbCallTracer.ts": {
     "\"The combined LLDB result representation ceiling\"": {
       "class": "representation",

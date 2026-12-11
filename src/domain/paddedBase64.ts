@@ -7,6 +7,4 @@ export const paddedBase64ByteLength = (value: string): number | undefined => {
 };
 
 export const decodePaddedBase64 = (value: string): Buffer | undefined =>
-  paddedBase64ByteLength(value) === undefined
-    ? undefined
-    : Buffer.from(value, "base64");
+  isPaddedBase64(value) ? Buffer.from(value, "base64") : undefined;

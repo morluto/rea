@@ -48,6 +48,7 @@ import {
   exportWebScriptsInputSchema,
   WEB_SCRIPT_CAPTURE_PRODUCERS,
   type ExportWebScriptsInput,
+  type WebScriptExportPartialObservation,
 } from "../domain/webScriptExport.js";
 import { WebScriptExportError } from "../domain/webScriptExportError.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
@@ -150,7 +151,10 @@ export const exportWebScripts = async (
     if (options.signal?.aborted === true)
       return err(
         cancelledBy(OPERATION, options.signal, {
-          partialObservation: { kind: "web-script-export", result },
+          partialObservation: {
+            kind: "web-script-export",
+            result,
+          } satisfies WebScriptExportPartialObservation,
         }),
       );
     return ok(

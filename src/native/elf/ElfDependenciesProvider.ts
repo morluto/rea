@@ -7,13 +7,10 @@ import {
 import { decodeLimit } from "../../domain/parseFailure.js";
 import {
   closeArtifactResources,
-  projectStableArtifactFailure,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
   assertArtifactReadActive,
 } from "../../resources/index.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import {
   elfDependencyBudgetLimit,
@@ -84,10 +81,9 @@ const elfDependenciesFailure = (
   observed: { readonly sha256: string; readonly bytes: number } | undefined,
   completed?: ElfDependencies,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: ELF_DEPENDENCIES_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -144,15 +140,8 @@ const elfDependenciesFailure = (
             ),
           },
         ),
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    ELF_DEPENDENCIES_PROVIDER.id,
-    OPERATION,
+    },
     observed,
+    completed,
   );
 };

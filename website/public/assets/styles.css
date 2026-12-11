@@ -1872,7 +1872,7 @@ main:has(.home-art) {
 .home-announcement {
   margin-block: -2.25rem 2.25rem;
   font-family: var(--font-mono);
-  font-size: 0.85rem;
+  font-size: 1.0625rem;
   line-height: 1.6;
 }
 /* The teaser and its link wrap as two units, so a narrow screen puts
@@ -1882,8 +1882,16 @@ main:has(.home-art) {
   flex-wrap: wrap;
   justify-content: center;
   column-gap: 1.4ch;
-  color: var(--muted);
+  padding: 0.55rem 1.25rem;
+  border: 1px solid rgb(20 25 30 / 50%);
+  border-radius: 6px;
+  color: #36404a;
   text-decoration: none;
+  transition: border-color 150ms ease;
+}
+.home-announcement a:hover,
+.home-announcement a:focus-visible {
+  border-color: currentColor;
 }
 .home-announcement-teaser::after {
   content: "";
@@ -1893,10 +1901,6 @@ main:has(.home-art) {
   margin-inline-start: 1.4ch;
   vertical-align: 0.2em;
   background: currentColor;
-}
-.home-announcement-redacted {
-  color: var(--ink);
-  white-space: nowrap;
 }
 .home-announcement-more {
   color: var(--ink);
@@ -1922,13 +1926,19 @@ main:has(.home-art) {
   text-underline-offset: 0.2em;
 }
 :root[data-theme="dark"] .home-announcement a {
-  color: rgb(236 240 244 / 72%);
+  border-color: rgb(255 255 255 / 70%);
+  background: rgb(0 0 0 / 45%);
+  color: rgb(236 240 244 / 88%);
   text-shadow: 0 1px 12px rgb(0 0 0 / 70%);
+}
+:root[data-theme="dark"] .home-announcement a:hover,
+:root[data-theme="dark"] .home-announcement a:focus-visible {
+  border-color: #fff;
 }
 @media (max-width: 850px) {
   .home-announcement {
     margin-block: -1rem 1.75rem;
-    font-size: 0.8rem;
+    font-size: 0.9rem;
   }
 }
 /* A question to the reader between the introduction and the buttons. */

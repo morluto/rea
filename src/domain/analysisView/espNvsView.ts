@@ -1,4 +1,6 @@
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { ok } from "../result.js";
 import { z } from "zod";
 import { espNvsReportSchema } from "../firmware/espNvs.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -10,7 +12,7 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";
-import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
+import { anomalyRow, indexedRow } from "./selectViewRows.js";
 
 export const espNvsViewRequestSchema = z.strictObject({
   kind: z.literal("esp-nvs"),
@@ -111,21 +113,36 @@ export const projectEspNvsView = (
       "namespace filters only the entries collection.",
     );
 
-  const selected =
-    view.collection === "entries"
-      ? selectViewRows(
-          r.entries,
-          view,
-          view.namespace === undefined
-            ? undefined
-            : (entry) => entry.namespace === view.namespace,
-          indexedRow,
-        )
-      : view.collection === "pages"
-        ? selectViewRows(r.pages, view, undefined, indexedRow)
-        : view.collection === "namespaces"
-          ? selectViewRows(r.namespaces, view, undefined, indexedRow)
-          : selectViewRows(r.anomalies, view, undefined, anomalyRow);
-
-  return selectedReportView(shared, view, { nvs: context }, selected);
+  const envelope = { ...shared, kind: view.kind, view, nvs: context };
+  const page = <Row, Item>(
+    rows: readonly Row[],
+    project: (row: Row, sourceIndex: number) => Item,
+    matches?: (row: Row) => boolean,
+  ) =>
+    ok({
+      ...envelope,
+      ...selectViewPageWithSingleRowFallback(
+        rows,
+        view,
+        { matches, project },
+        envelope,
+        `ESP NVS ${view.collection}`,
+      ),
+    });
+  switch (view.collection) {
+    case "entries":
+      return page(
+        r.entries,
+        indexedRow,
+        view.namespace === undefined
+          ? undefined
+          : (entry) => entry.namespace === view.namespace,
+      );
+    case "pages":
+      return page(r.pages, indexedRow);
+    case "namespaces":
+      return page(r.namespaces, indexedRow);
+    case "anomalies":
+      return page(r.anomalies, anomalyRow);
+  }
 };

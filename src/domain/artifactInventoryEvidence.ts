@@ -1,5 +1,6 @@
 import { isRecord } from "../kernel/isRecord.js";
 import { appendToMapList } from "./appendToMapList.js";
+import { sortByStringKey, uniqueSorted } from "./canonicalOrdering.js";
 import {
   canBorrowParsedJsonSnapshot,
   isImmutableJsonSnapshot,
@@ -203,9 +204,9 @@ export const parseArtifactInventoryEvidence = (
           "Artifact inventory requires inventory_artifact or inspect_artifact Evidence",
           index,
         );
-      return parseInspectionEvidencePayload(
-        carrier.normalized_result,
-        carrier.subject,
+      const { normalized_result, subject } = carrier;
+      return withInventoryValidation(
+        () => parseInspectionInventoryPayload(normalized_result, subject).pages,
       );
     });
     if (pageGroups.length === 1)
@@ -233,12 +234,9 @@ export const parseArtifactInventoryEvidence = (
   }
 };
 
-const parseInspectionEvidencePayload = (
-  input: unknown,
-  subject: Evidence["subject"] | undefined,
-): readonly ArtifactInventoryResult[] => {
+const withInventoryValidation = <Value>(parse: () => Value): Value => {
   try {
-    return parseInspectionInventoryPayload(input, subject).pages;
+    return parse();
   } catch (cause: unknown) {
     if (!(cause instanceof z.ZodError)) throw cause;
     throw new ArtifactInventoryValidationError(cause.message, { cause });
@@ -377,12 +375,9 @@ const parseInventoryEvidencePage = (
     throw new ArtifactInventoryValidationError(
       "Artifact inventory page must be inventory_artifact Evidence",
     );
-  try {
-    return parseInventoryPage(evidence.normalized_result, evidence.subject);
-  } catch (cause: unknown) {
-    if (!(cause instanceof z.ZodError)) throw cause;
-    throw new ArtifactInventoryValidationError(cause.message, { cause });
-  }
+  return withInventoryValidation(() =>
+    parseInventoryPage(evidence.normalized_result, evidence.subject),
+  );
 };
 
 /** What an inventory's root names: a file, a directory, or an explicit unknown. */
@@ -652,18 +647,12 @@ const orderedInventory = (
     >;
   },
 ): InventorySet => {
-  const nodes = [...values.nodes.values()].sort((left, right) =>
-    compareUnicodeCodePoints(left.artifact_id, right.artifact_id),
-  );
+  const nodes = sortByStringKey([...values.nodes.values()], "artifact_id");
   const occurrences = orderOccurrences(first.manifest.root_artifact_id, [
     ...values.occurrences.values(),
   ]);
-  const edges = [...values.edges.values()].sort((left, right) =>
-    compareUnicodeCodePoints(left.edge_id, right.edge_id),
-  );
-  const limitations = [
-    ...new Set(pages.flatMap((inventory) => inventory.limitations)),
-  ].sort(compareUnicodeCodePoints);
+  const edges = sortByStringKey([...values.edges.values()], "edge_id");
+  const limitations = uniqueSorted(pages.flatMap((page) => page.limitations));
   return {
     manifest: first.manifest,
     ...(first.root_digest === undefined

@@ -1,6 +1,9 @@
 """Exercise cleanup decisions without a live agentenv provider."""
 import asyncio
+import os
+import stat
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -88,6 +91,25 @@ class SolveCleanupTest(unittest.TestCase):
                 self.run_cleanup()
         self.assertEqual(self.events, [])
         self.assertTrue((self.root / "unexpected").exists())
+
+
+class DockerTimeoutTest(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "the stand-in Docker command is a POSIX shell script")
+    def test_stuck_docker_check_is_named_and_stopped_before_reas_cleanup_deadline(self):
+        with tempfile.TemporaryDirectory() as folder:
+            docker = Path(folder) / "docker"
+            docker.write_text("#!/bin/sh\nexec sleep 30\n", encoding="utf-8")
+            docker.chmod(docker.stat().st_mode | stat.S_IXUSR)
+            with patch.dict(os.environ, {"REA_DOCKER_COMMAND": str(docker)}), \
+                    patch.object(solve_cleanup, "DOCKER_TIMEOUT_S", 0.5):
+                started = time.monotonic()
+                with self.assertRaisesRegex(RuntimeError, r"^Docker ps -aq did not finish within 0\.5 seconds$"):
+                    solve_cleanup._docker("ps", "-aq", "--filter", "name=^agent-local-a1b2c3d4$")
+                self.assertLess(time.monotonic() - started, 10)
+
+    def test_default_bound_leaves_reas_cleanup_deadline_for_the_report(self):
+        # SolveSandboxRoot stops the helper after 120 seconds; one stuck check must fail first.
+        self.assertLess(solve_cleanup.DOCKER_TIMEOUT_S, 120)
 
 
 if __name__ == "__main__":

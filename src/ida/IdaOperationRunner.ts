@@ -620,17 +620,17 @@ export class IdaOperationRunner {
       operation === "search_procedures" || operation === "search_strings"
         ? analysisSearchQuerySchema.parse(parameters)
         : undefined;
+    const candidateLiteral =
+      query === undefined
+        ? undefined
+        : query.mode === "literal"
+          ? query.pattern
+          : extractRequiredRegexLiteral(query.pattern, query.case_sensitive);
+    const candidatePattern =
+      candidateLiteral === undefined || query === undefined
+        ? undefined
+        : idaLiteralSearchPattern(candidateLiteral, query.case_sensitive);
     if (operation === "list_procedures" || operation === "search_procedures") {
-      const candidateLiteral =
-        query === undefined
-          ? undefined
-          : query.mode === "literal"
-            ? query.pattern
-            : extractRequiredRegexLiteral(query.pattern, query.case_sensitive);
-      const candidatePattern =
-        candidateLiteral === undefined || query === undefined
-          ? undefined
-          : idaLiteralSearchPattern(candidateLiteral, query.case_sensitive);
       const items = (await this.functions(candidatePattern)).map((fn) => ({
         address: fn.address,
         value: fn.name,
@@ -644,16 +644,6 @@ export class IdaOperationRunner {
           : undefined;
       if (selectedAddress !== undefined && this.isHexRaysBridge)
         return this.stringAt(selectedAddress);
-      const candidateLiteral =
-        query === undefined
-          ? undefined
-          : query.mode === "literal"
-            ? query.pattern
-            : extractRequiredRegexLiteral(query.pattern, query.case_sensitive);
-      const candidatePattern =
-        candidateLiteral === undefined || query === undefined
-          ? undefined
-          : idaLiteralSearchPattern(candidateLiteral, query.case_sensitive);
       const items = await this.strings(candidatePattern);
       return query !== undefined
         ? this.searchItems(operation, items, query)

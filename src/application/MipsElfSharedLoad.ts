@@ -128,6 +128,7 @@ export const readMipsElfSharedLoad = async (
   // Bound temporary storage, not admitted artifact size. ELF32 records are
   // exact eight-byte structures; every declared record is examined or refused.
   const chunkBytes = 64 * 1024;
+  const DT_SONAME = 14;
   const DT_FLAGS_1 = 0x6ffffffb;
   const relrTags = Object.values(ELF_RELR_DYNAMIC_TAGS.standard).map(Number);
   const relevant = new Set([
@@ -141,6 +142,7 @@ export const readMipsElfSharedLoad = async (
     20,
     23,
     ...relrTags,
+    DT_SONAME,
     DT_FLAGS_1,
   ]);
   const tags = new Map<number, number>();
@@ -182,6 +184,7 @@ export const readMipsElfSharedLoad = async (
   const imageFacts = {
     loadAddresses,
     prelinkBase,
+    ...(tags.has(DT_SONAME) ? { declaresSoname: true as const } : {}),
     ...(((tags.get(DT_FLAGS_1) ?? 0) & DF_1_PIE) === 0
       ? {}
       : { declaresPie: true as const }),
