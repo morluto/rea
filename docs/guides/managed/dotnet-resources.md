@@ -1,5 +1,47 @@
 # .NET resource sets
 
+## Resources embedded in an assembly
+
+A managed assembly keeps its embedded resources, including a WPF assembly's
+`<Assembly>.g.resources`, in the CLI Resources directory. When the CLI header
+declares that directory and the file carries no other package, such as a .NET
+single-file bundle, `rea inspect-artifact App.exe --json` or MCP
+`inspect_artifact` inventories the file as `dotnet-assembly`: each
+ManifestResource row embedded in the directory is a member whose bytes follow
+its 4-byte length prefix. Nothing is decoded. A PE without a CLI header, or one
+whose CLI header declares no Resources directory, stays a `pe` root.
+
+Each member records `resource_name`, its metadata `token`, `flags` and
+`visibility`, and `declared_offset` within the directory. Root metadata counts
+`resource_count` and `embedded_count`, records the directory's file range and
+names each linked resource (one whose rows name another file or assembly) with
+its implementation token; a linked resource's bytes are not in the module.
+Resources that overrun the directory, names that are not safe paths and repeated
+names are omitted and counted in the coverage limitations, and coverage is
+then unknown. Managed inspection still leads the next probes; extraction
+follows.
+
+```sh
+rea extract-artifact App.exe --output-root /absolute/output --json
+rea inspect-artifact /absolute/output/App.g.resources --json
+```
+
+Reader admission uses `artifact_limits.dotnet_assembly`:
+
+- `resource_count`: the ManifestResource rows; 100,000 by default and backed by
+  the session's `artifact.member_count` unless the call selects it.
+- `metadata_bytes`: 64 MiB of CLI metadata read to list the rows.
+- `representation_bytes`: 64 MiB of decoded rows and names.
+- `retained_name_bytes`: 16 MiB of listed names, counting a name again for
+  every row that shares it.
+
+A refusal names the field and, where it is known, the required value; retry
+with that field raised. A row whose name cannot be read is skipped and counted,
+and coverage is then unknown. Resource bytes are served from the file and are
+not read into memory.
+
+## Resource set files
+
 Use `rea inspect-artifact Strings.resources --json` or MCP `inspect_artifact` to
 inventory a `.resources` stream, the format `ResourceWriter` and `resgen`
 produce and `ResourceManager` reads. Recognition uses the `0xBEEFCACE` magic

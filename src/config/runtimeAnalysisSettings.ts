@@ -10,6 +10,7 @@ import {
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_OPERATIONS,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
+  DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
 } from "../domain/analysisResourceLimits.js";
 import { parseAsarListingAdmission } from "./asarListingAdmission.js";
 import {
@@ -117,6 +118,14 @@ export const runtimeAnalysisConfig = (
         overrides()["ghidra.value_flow_max_edges"] ??
         (admit("ghidra.value_flow_max_edges"),
         config.ghidraValueFlowMaxEdges ?? DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES)
+      );
+    },
+    get ghidraInstructionSearchMaxInstructions() {
+      return (
+        overrides()["ghidra.instruction_search_max_instructions"] ??
+        (admit("ghidra.instruction_search_max_instructions"),
+        config.ghidraInstructionSearchMaxInstructions ??
+          DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS)
       );
     },
     regexMatchingDeadline: {

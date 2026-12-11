@@ -1,6 +1,5 @@
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { jsonValueValidationSteps } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -19,17 +18,13 @@ import { parseAnalysisInput } from "../AnalysisInput.js";
 import { parseUtf8Json } from "../Utf8JsonInput.js";
 import { apiContractEvidence } from "./ApiContractEvidence.js";
 import {
+  apiContractFormatFailure,
   apiContractParseMemoryFailure,
   readApiContract,
 } from "./ApiContractRead.js";
 import { decodeOpenApiYaml } from "./OpenApiYamlDocument.js";
 import { completeApiContractSteps } from "./ApiContractTraversal.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
-
-const inputFailure = (message: string, cause?: unknown) =>
-  new AnalysisInputError(operation, { cause }, [
-    { path: ["path"], reason: "invalid_format", message },
-  ]);
 
 const decodeJsonDocument = (
   bytes: Buffer,
@@ -45,7 +40,7 @@ const decodeJsonDocument = (
     const parsed = parseUtf8Json(bytes, operation, path);
     return parsed.ok
       ? ok(parsed.value)
-      : err(inputFailure(parsed.error, parsed.cause));
+      : err(apiContractFormatFailure(parsed.error, { cause: parsed.cause }));
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
@@ -59,7 +54,7 @@ function* documentSteps(
   aliasedCollections?: WeakSet<object>,
 ) {
   const issue = yield* jsonValueValidationSteps(document, aliasedCollections);
-  if (issue !== undefined) return err(inputFailure(issue));
+  if (issue !== undefined) return err(apiContractFormatFailure(issue));
   return yield* parseApiContractSteps(document, artifact, format);
 }
 

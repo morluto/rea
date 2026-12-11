@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 from textwrap import indent
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from zipfile import ZIP_DEFLATED, ZipInfo
 
 
@@ -104,6 +104,14 @@ def ranked_contributors(data):
     return sorted(data["contributors"], key=lambda person: (-person["commits"], person["login"].casefold()))
 
 
+def sized_avatar(address, size):
+    """Ask GitHub for an avatar at display size instead of its full upload."""
+    url = urlsplit(address)
+    query = dict(parse_qsl(url.query))
+    query["s"] = str(size)
+    return urlunsplit(url._replace(query=urlencode(query)))
+
+
 def contributor_block(root):
     """Render equal-sized profile links from the checked GitHub snapshot."""
     path = root / "website/public/contributors/people.json"
@@ -112,7 +120,8 @@ def contributor_block(root):
     for person in ranked_contributors(data):
         login = escape(person["login"], quote=True)
         profile = escape(person["html_url"], quote=True)
-        avatar = escape(person["avatar_url"], quote=True)
+        # Shown at 56 CSS pixels; 112 covers high-density screens.
+        avatar = escape(sized_avatar(person["avatar_url"], 112), quote=True)
         cards.append(
             f'  <li data-contributor="{login}"><a class="contributor-card" href="{profile}">\n'
             f'    <img src="{avatar}" alt="" width="56" height="56" loading="lazy" decoding="async" referrerpolicy="no-referrer" />\n'

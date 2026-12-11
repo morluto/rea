@@ -53,6 +53,7 @@ import {
 import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
+import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
@@ -83,6 +84,8 @@ import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
+import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
+import type { DotnetAssemblyAdmission } from "./dotnet/DotnetAssemblyAdmission.js";
 import { DotnetResourcesArtifactReader } from "./DotnetResourcesArtifactReader.js";
 import { TarArtifactReader } from "./tar/TarArtifactReader.js";
 import {
@@ -153,6 +156,10 @@ function admittedAs(
   kind: "asar",
   options: ArtifactReaderConstruction,
 ): AsarAdmission | ReturnType<typeof sourceOf>;
+function admittedAs(
+  kind: "dotnet-assembly",
+  options: ArtifactReaderConstruction,
+): DotnetAssemblyAdmission | ReturnType<typeof sourceOf>;
 function admittedAs(
   kind: "dotnet-bundle",
   options: ArtifactReaderConstruction,
@@ -336,6 +343,18 @@ const switchExecutable = <Id extends "nso" | "nro">(id: Id) =>
   });
 
 const NON_ZIP_FORMATS = {
+  "dotnet-assembly": container("dotnet-assembly", {
+    retainClassifiedSource: true,
+    absentInventory: "root",
+    readerLimitation:
+      ".NET assembly inventory lists each manifest resource embedded in the CLI Resources directory as its stored bytes; nothing is decoded, and linked resources are named but live in other files.",
+    createReader: (path, options) =>
+      new DotnetAssemblyArtifactReader(
+        path,
+        admittedAs("dotnet-assembly", options),
+        options.readerLimits?.dotnet_assembly,
+      ),
+  }),
   "dotnet-bundle": container("dotnet-bundle", {
     retainClassifiedSource: true,
     absentInventory: "root",
@@ -523,6 +542,17 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  "lua-bytecode": container("lua-bytecode", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Lua bytecode inventory reports the precompiled-chunk header each Lua version writes (5.1, 5.2, 5.3 and 5.4: version, byte order, declared sizes and conversion checks) and lists every function prototype's instruction array as a stored byte range, with its line range, declared counts and nesting. Instructions are not disassembled, constant values are not decoded, and nothing is decompiled or executed. LuaJIT chunks (\\x1bLJ) are not recognized.",
+    createReader: (path, options) =>
+      new LuaBytecodeArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   "mega-drive-rom": container("mega-drive-rom", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -684,6 +714,7 @@ const NON_ZIP_FORMATS = {
   sqlite: described("sqlite", plain),
   "windows-shortcut": described("windows-shortcut", plain),
   "python-pyc": described("python-pyc", plain),
+  baml: described("baml", plain),
   devicetree: described("devicetree", plain),
   "esp-nvs": described("esp-nvs", plain),
   deb: described("deb", plain),

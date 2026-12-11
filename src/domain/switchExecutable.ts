@@ -217,6 +217,13 @@ export const nroMod0MagicExtent = (
 export const hasMod0Magic = (bytes: Buffer): boolean =>
   ascii(bytes, 0, MOD0_MAGIC);
 
+const nroFileRange = <Name extends SwitchSegmentName | SwitchAssetName>(
+  name: Name,
+  fileOffset: number,
+  size: number,
+  fileSize: number,
+) => ({ name, fileOffset, size, truncated: fileOffset + size > fileSize });
+
 /** Parse the 0x80-byte NRO header against the measured file size. */
 export const parseNroHeader = (
   bytes: Buffer,
@@ -236,14 +243,7 @@ export const parseNroHeader = (
     });
   const segments = SWITCH_SEGMENT_NAMES.map((name, index): NroSegment => {
     const at = 0x20 + index * 8;
-    const fileOffset = reader.u32(at);
-    const segmentSize = reader.u32(at + 4);
-    return {
-      name,
-      fileOffset,
-      size: segmentSize,
-      truncated: fileOffset + segmentSize > fileSize,
-    };
+    return nroFileRange(name, reader.u32(at), reader.u32(at + 4), fileSize);
   });
   for (const [index, segment] of segments.entries())
     if (segment.fileOffset + segment.size > size)
@@ -309,14 +309,7 @@ export const parseNroAssetSection = (
       rejected.push(`NRO ${name} asset range exceeds a safe file offset`);
       continue;
     }
-    const fileOffset = Number(absolute);
-    const assetSize = Number(size);
-    assets.push({
-      name,
-      fileOffset,
-      size: assetSize,
-      truncated: fileOffset + assetSize > fileSize,
-    });
+    assets.push(nroFileRange(name, Number(absolute), Number(size), fileSize));
   }
   return ok({ offset, version: reader.u32(0x04), assets, rejected });
 };

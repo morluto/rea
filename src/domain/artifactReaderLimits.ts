@@ -256,6 +256,22 @@ export const arReaderLimitsSchema = z.strictObject({
 });
 export type ArReaderLimits = z.output<typeof arReaderLimitsSchema>;
 
+export const DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS = {
+  resource_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
+  metadata_bytes: 64 * 1024 * 1024,
+  representation_bytes: 64 * 1024 * 1024,
+  retained_name_bytes: 16 * 1024 * 1024,
+};
+export const dotnetAssemblyReaderLimitsSchema = z.strictObject({
+  resource_count: count,
+  metadata_bytes: representedBytes,
+  representation_bytes: representedBytes,
+  retained_name_bytes: bytes,
+});
+export type DotnetAssemblyReaderLimits = z.output<
+  typeof dotnetAssemblyReaderLimitsSchema
+>;
+
 export const DEFAULT_DOTNET_RESOURCES_READER_LIMITS = {
   resource_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
   type_count: 4096,
@@ -504,6 +520,21 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `ar admission; omitted fields use ${JSON.stringify(DEFAULT_AR_READER_LIMITS)}. Header count includes name and symbol tables. Name bytes apply before decoding; retained bytes count source and logical names, including repeated references.`,
     ),
+  dotnet_assembly: z
+    .strictObject({
+      resource_count:
+        dotnetAssemblyReaderLimitsSchema.shape.resource_count.exactOptional(),
+      metadata_bytes:
+        dotnetAssemblyReaderLimitsSchema.shape.metadata_bytes.exactOptional(),
+      representation_bytes:
+        dotnetAssemblyReaderLimitsSchema.shape.representation_bytes.exactOptional(),
+      retained_name_bytes:
+        dotnetAssemblyReaderLimitsSchema.shape.retained_name_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `.NET assembly manifest resource admission; omitted fields use ${JSON.stringify(DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS)}. Metadata bytes bound the CLI metadata read to list ManifestResource rows; representation bytes bound the decoded metadata rows and names; retained name bytes count every listed resource name, including names several rows share. Resource bytes are served from the file and not read into memory.`,
+    ),
   dotnet_resources: z
     .strictObject({
       resource_count:
@@ -564,6 +595,7 @@ const readerLimitGroups = {
   wxapkg: wxapkgReaderLimitsSchema,
   zip: zipReaderLimitsSchema,
   ar: arReaderLimitsSchema,
+  dotnet_assembly: dotnetAssemblyReaderLimitsSchema,
   dotnet_resources: dotnetResourcesReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
@@ -587,6 +619,7 @@ export const artifactReaderLimitsSchema =
     swf: swfReaderLimitsSchema.exactOptional(),
     android_dtbo: androidDtboReaderLimitsSchema.exactOptional(),
     ar: arReaderLimitsSchema.exactOptional(),
+    dotnet_assembly: dotnetAssemblyReaderLimitsSchema.exactOptional(),
     dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
@@ -604,6 +637,7 @@ export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
   "artifact_limits.zip.member_count",
   "artifact_limits.ar.header_count",
   "artifact_limits.dotnet_resources.resource_count",
+  "artifact_limits.dotnet_assembly.resource_count",
 ] as const satisfies readonly ArtifactReaderLimitParameter[];
 
 export const resolveArtifactReaderLimits = (
@@ -664,6 +698,11 @@ export const resolveArtifactReaderLimits = (
     header_count: memberCount,
     ...selected?.ar,
   },
+  dotnet_assembly: {
+    ...DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS,
+    resource_count: memberCount,
+    ...selected?.dotnet_assembly,
+  },
   dotnet_resources: {
     ...DEFAULT_DOTNET_RESOURCES_READER_LIMITS,
     resource_count: memberCount,
@@ -700,6 +739,8 @@ export const artifactMemberCountSelected = (
       return selected?.ar?.header_count !== undefined;
     case "artifact_limits.dotnet_resources.resource_count":
       return selected?.dotnet_resources?.resource_count !== undefined;
+    case "artifact_limits.dotnet_assembly.resource_count":
+      return selected?.dotnet_assembly?.resource_count !== undefined;
     case "artifact_limits.zip.member_count":
       return selected?.zip?.member_count !== undefined;
   }

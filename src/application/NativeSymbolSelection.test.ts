@@ -1,13 +1,17 @@
 import { expect, it } from "vitest";
 
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok } from "../domain/result.js";
 import {
   createAnalysisExecution,
   type AnalysisOperationPort,
 } from "../ports/AnalysisProvider.js";
-import { resolveNativeSymbol } from "./NativeSymbolSelection.js";
+import {
+  executeWithNativeSymbolSelection,
+  resolveNativeSymbol,
+} from "./NativeSymbolSelection.js";
 
 const PROVIDER = { id: "fixture", name: "Fixture", version: "1" };
 
@@ -136,4 +140,44 @@ it("refuses a name row without an address it could pass back to the provider", a
       },
     },
   );
+});
+
+it("points an unresolved xrefs name at data inventories, not only procedures", async () => {
+  const analysis: AnalysisOperationPort = {
+    execute: async (operation) =>
+      operation === "list_names"
+        ? ok(createAnalysisExecution([], PROVIDER))
+        : err(
+            new AnalysisInputError(
+              operation,
+              {
+                conformsToInputContract: true,
+                userMessage: "Address format refused.",
+                remediationAction: "Supply a hexadecimal address.",
+              },
+              [{ path: ["address"], reason: "invalid_format" }],
+            ),
+          ),
+  };
+  const refused = await executeWithNativeSymbolSelection(
+    analysis,
+    "xrefs",
+    { address: "nosuchname" },
+    async (parameters) => analysis.execute("xrefs", parameters),
+  );
+  expect(refused).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisInputError",
+      related: {
+        operations: ["list_names", "find_xrefs_to_name", "search_strings"],
+      },
+    },
+  });
+  if (!refused.ok) {
+    expect(refused.error).toBeInstanceOf(AnalysisInputError);
+    const action = projectAnalysisError(refused.error).remediation.action;
+    expect(action).toMatch(/list_names.*find_xrefs_to_name.*search_strings/iu);
+    expect(action).not.toMatch(/search_procedures/iu);
+  }
 });

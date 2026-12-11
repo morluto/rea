@@ -17,6 +17,7 @@ import { ghidraProjectCommitmentSchema } from "./GhidraProjectSnapshot.js";
 import { analysisSettingDefinition } from "../domain/analysisSettingDefinitions.js";
 import {
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_OPERATIONS,
+  DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
 } from "../domain/analysisResourceLimits.js";
@@ -53,6 +54,12 @@ import {
   ghidraDisabledAnalyzerFailure,
   ghidraDisabledAnalyzerLimitations,
 } from "./GhidraDisabledAnalyzers.js";
+import {
+  ghidraAnalyzerOptionFailure,
+  ghidraAnalyzerOptionLimitations,
+  ghidraProfileAnalyzerOptions,
+  sameGhidraAnalyzerOptions,
+} from "./GhidraAnalyzerOptions.js";
 import {
   ghidraMipsProfileMismatchReason,
   GHIDRA_MIPS_SOFT_FLOAT_STORAGE,
@@ -588,6 +595,16 @@ export const createGhidraProviderClient = (input: {
         "The committed analysis profile and REA_GHIDRA_DISABLED_ANALYZERS differ; reopen the target to resolve a new profile.",
       ),
     );
+  const analyzerOptions = ghidraProfileAnalyzerOptions(
+    committedProfile.parameters,
+  );
+  if (!sameGhidraAnalyzerOptions(analyzerOptions, config.ghidraAnalyzerOptions))
+    return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "The committed analysis profile and REA_GHIDRA_ANALYZER_OPTIONS differ; reopen the target to resolve a new profile.",
+      ),
+    );
 
   const invalidProfile = validateGhidraExtensionProfile(
     extensions,
@@ -639,6 +656,20 @@ export const createGhidraProviderClient = (input: {
       : []),
     ...(target.architecture === "mips"
       ? (target.mips.limitations ?? []).map((limitation) => limitation.message)
+      : []),
+    ...(target.format === "elf" &&
+    target.architecture === "arm" &&
+    pinnedLanguage !== undefined
+      ? [
+          "The ARM lane pins the ARM:LE:32:v7 import language and checks it after import; Ghidra header auto-selection is not used for this admission.",
+        ]
+      : []),
+    ...(target.kind === "executable" &&
+    target.architecture === "arm" &&
+    target.format === "elf"
+      ? [
+          "ARM and Thumb-2 interworking is analyzed per instruction set state; the ELF float ABI declaration does not change the modeled calling convention.",
+        ]
       : []),
     ...(committedProfile.parameters.mips_abi_basis === "inferred-o32-assumption"
       ? [
@@ -791,6 +822,7 @@ export const createGhidraProviderClient = (input: {
       ...(config.ghidraDisabledAnalyzers === undefined
         ? {}
         : { disabledAnalyzers: config.ghidraDisabledAnalyzers }),
+      ...(analyzerOptions === undefined ? {} : { analyzerOptions }),
       ...(launcherDecompileTimeout === undefined
         ? {}
         : { decompileTimeoutSeconds: launcherDecompileTimeout }),
@@ -848,6 +880,7 @@ export const createGhidraProviderClient = (input: {
     extensions.length > 0 ||
     seeds !== undefined ||
     disabledAnalyzers !== undefined ||
+    analyzerOptions !== undefined ||
     softFloat ||
     riscvCallingConvention !== undefined ||
     riscvLoadPreparation !== undefined;
@@ -958,6 +991,11 @@ export const createGhidraProviderClient = (input: {
           info.disabled_analyzers,
           operation,
         ) ??
+        ghidraAnalyzerOptionFailure(
+          analyzerOptions,
+          info.analyzer_options,
+          operation,
+        ) ??
         (policyReason === undefined
           ? undefined
           : new ProviderAdapterError("ghidra", operation, {
@@ -997,6 +1035,7 @@ export const createGhidraProviderClient = (input: {
           0,
           disabledAnalyzerLimitations.length,
           ...ghidraDisabledAnalyzerLimitations(info.disabled_analyzers),
+          ...ghidraAnalyzerOptionLimitations(info.analyzer_options),
         );
     }
     if (extensionFailure === undefined) return undefined;
@@ -1278,18 +1317,33 @@ export const createGhidraProviderClient = (input: {
               },
             }
           : {}),
+        ...(operation === "search_instructions"
+          ? {
+              instructionSearchMaxInstructions:
+                config.ghidraInstructionSearchMaxInstructions ??
+                DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+            }
+          : {}),
       });
       const admittedLimits = readRuntimeSetting(selectLimits);
       if (!admittedLimits.ok) return admittedLimits;
-      const operationLimits = admittedLimits.value;
+      const { instructionSearchMaxInstructions, ...operationLimits } =
+        admittedLimits.value;
       // A report binds before any query runs. The client shares one startup
       // attempt, so `callTool` reuses this launch; a restart is checked again.
       const started = await startSession(operation, options);
       if (!started.ok) return started;
+      // The effective budget travels with the request it bounds; the bridge
+      // reports it with the page so truncation names the value applied.
       const wireInput =
         operation === "list_procedures" && options?.includeExportBodyMetadata
           ? { ...input.value, export_body_metadata: true }
-          : input.value;
+          : instructionSearchMaxInstructions === undefined
+            ? input.value
+            : {
+                ...input.value,
+                max_instructions: instructionSearchMaxInstructions,
+              };
       const called = await client.callTool(operation, wireInput, {
         ...operationLimits,
         ...(operation === "procedure_pseudo_code" &&

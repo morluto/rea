@@ -92,3 +92,21 @@ it("resolves .NET resource counts from the shared setting and keeps historical E
     }).success,
   ).toBe(false);
 });
+
+it("resolves .NET assembly resource counts from the shared setting and keeps historical Evidence", () => {
+  expect(resolveArtifactReaderLimits(undefined, 12).dotnet_assembly).toEqual({
+    resource_count: 12,
+    metadata_bytes: 64 * 1024 * 1024,
+    representation_bytes: 64 * 1024 * 1024,
+    retained_name_bytes: 16 * 1024 * 1024,
+  });
+  expect(
+    artifactMemberCountSelected(
+      { dotnet_assembly: { resource_count: 3 } },
+      "artifact_limits.dotnet_assembly.resource_count",
+    ),
+  ).toBe(true);
+  const { dotnet_assembly: _omitted, ...recorded } =
+    resolveArtifactReaderLimits();
+  expect(artifactReaderLimitsSchema.parse(recorded)).toEqual(recorded);
+});

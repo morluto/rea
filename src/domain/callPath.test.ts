@@ -21,6 +21,18 @@ import type { JsonValue } from "./jsonValue.js";
 import type { RelationshipCoverage } from "./relationshipCoverage.js";
 import { createFunctionCoordinateContext } from "./native/functionCoordinateContext.js";
 
+const unknownCoverage = (
+  reason: string,
+  limitedDirections: Extract<
+    RelationshipCoverage,
+    { status: "unknown" }
+  >["limited_directions"],
+): RelationshipCoverage => ({
+  status: "unknown",
+  reason,
+  limited_directions: limitedDirections,
+});
+
 const observe = (
   address: string,
   callees: readonly string[],
@@ -655,11 +667,7 @@ describe("explicit call relationship coverage", () => {
         relationshipCoverage: { status: "complete" },
       }),
       observe("0x4000", ["0x5000"], "rea-workflow", {
-        relationshipCoverage: {
-          status: "unknown",
-          reason,
-          limited_directions: ["callees"],
-        },
+        relationshipCoverage: unknownCoverage(reason, ["callees"]),
       }),
     ]);
     expect(result).toMatchObject({
@@ -703,18 +711,10 @@ describe("explicit call relationship coverage", () => {
       "Callees: Upstream callees capped results at 500; additional callees remain unknown.";
     const result = run([
       observe("0x1000", ["0x2000"], "rea-workflow", {
-        relationshipCoverage: {
-          status: "unknown",
-          reason,
-          limited_directions: ["callees"],
-        },
+        relationshipCoverage: unknownCoverage(reason, ["callees"]),
       }),
       observe("0x2000", [], "rea-workflow", {
-        relationshipCoverage: {
-          status: "unknown",
-          reason,
-          limited_directions: ["callees"],
-        },
+        relationshipCoverage: unknownCoverage(reason, ["callees"]),
       }),
     ]);
     expect(result).toMatchObject({
@@ -729,18 +729,10 @@ describe("explicit call relationship coverage", () => {
       "Callers: Upstream xrefs do not establish direct caller relationships. Callees: Upstream callees are not observed.";
     const result = run([
       observe("0x1000", ["0x2000"], "rea-workflow", {
-        relationshipCoverage: {
-          status: "unknown",
-          reason,
-          limited_directions: ["callers", "callees"],
-        },
+        relationshipCoverage: unknownCoverage(reason, ["callers", "callees"]),
       }),
       observe("0x2000", [], "rea-workflow", {
-        relationshipCoverage: {
-          status: "unknown",
-          reason,
-          limited_directions: ["callers", "callees"],
-        },
+        relationshipCoverage: unknownCoverage(reason, ["callers", "callees"]),
       }),
     ]);
     expect(result).toMatchObject({
@@ -760,11 +752,7 @@ describe("explicit call relationship coverage", () => {
         },
       }),
       observe("0x2000", ["0x5000"], "rea-workflow", {
-        relationshipCoverage: {
-          status: "unknown",
-          reason,
-          limited_directions: ["callees"],
-        },
+        relationshipCoverage: unknownCoverage(reason, ["callees"]),
       }),
     ]);
     expect(result).toMatchObject({

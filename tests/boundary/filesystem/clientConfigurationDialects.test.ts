@@ -694,7 +694,7 @@ describe("platform-aware client config paths", () => {
       "win32",
       "C:/Users/a",
       {},
-      "C:/Users/a/AppData/Roaming/Code/User/mcp.json",
+      "C:\\Users\\a\\AppData\\Roaming\\Code\\User\\mcp.json",
     ],
     [
       "linux",
@@ -758,7 +758,7 @@ describe("platform-aware client config paths", () => {
       supportedClients("C:/Users/a", "win32", {
         APPDATA: "D:/Profile/Roaming",
       }).find(({ name }) => name === "devin")?.configPath,
-    ).toBe("D:/Profile/Roaming/devin/mcp_config.json");
+    ).toBe("D:\\Profile\\Roaming\\devin\\mcp_config.json");
   });
 
   it("prefers an existing OpenCode JSONC file and honors explicit harness roots", async () => {

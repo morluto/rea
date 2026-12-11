@@ -146,7 +146,7 @@
         </nav>
         <div class="header-social">
           <details class="language-picker" data-i18n-skip><summary><span aria-hidden="true">文 / A</span> <span>English</span></summary><nav aria-label="English"><a href="../../guides/what-is-reverse-engineering/" lang="en" dir="ltr" data-language="en" aria-current="true">English</a><a href="../../zh-CN/guides/what-is-reverse-engineering/" lang="zh-CN" dir="ltr" data-language="zh-CN">简体中文</a><a href="../../zh-TW/guides/what-is-reverse-engineering/" lang="zh-TW" dir="ltr" data-language="zh-TW">繁體中文</a><a href="../../ja/guides/what-is-reverse-engineering/" lang="ja" dir="ltr" data-language="ja">日本語</a><a href="../../ko/guides/what-is-reverse-engineering/" lang="ko" dir="ltr" data-language="ko">한국어</a><a href="../../tr/guides/what-is-reverse-engineering/" lang="tr" dir="ltr" data-language="tr">Türkçe</a><a href="../../ru/guides/what-is-reverse-engineering/" lang="ru" dir="ltr" data-language="ru">Русский</a><a href="../../vi/guides/what-is-reverse-engineering/" lang="vi" dir="ltr" data-language="vi">Tiếng Việt</a><a href="../../th/guides/what-is-reverse-engineering/" lang="th" dir="ltr" data-language="th">ไทย</a><a href="../../de/guides/what-is-reverse-engineering/" lang="de" dir="ltr" data-language="de">Deutsch</a><a href="../../es/guides/what-is-reverse-engineering/" lang="es" dir="ltr" data-language="es">Español</a><a href="../../fr/guides/what-is-reverse-engineering/" lang="fr" dir="ltr" data-language="fr">Français</a><a href="../../uk/guides/what-is-reverse-engineering/" lang="uk" dir="ltr" data-language="uk">Українська</a><a href="../../pl/guides/what-is-reverse-engineering/" lang="pl" dir="ltr" data-language="pl">Polski</a><a href="../../pt-BR/guides/what-is-reverse-engineering/" lang="pt-BR" dir="ltr" data-language="pt-BR">Português (Brasil)</a><a href="../../ar/guides/what-is-reverse-engineering/" lang="ar" dir="rtl" data-language="ar">العربية</a><a href="../../fa/guides/what-is-reverse-engineering/" lang="fa" dir="rtl" data-language="fa">فارسی</a><a href="../../id/guides/what-is-reverse-engineering/" lang="id" dir="ltr" data-language="id">Bahasa Indonesia</a><a href="../../it/guides/what-is-reverse-engineering/" lang="it" dir="ltr" data-language="it">Italiano</a><a href="../../el/guides/what-is-reverse-engineering/" lang="el" dir="ltr" data-language="el">Ελληνικά</a><a href="../../ml/guides/what-is-reverse-engineering/" lang="ml" dir="ltr" data-language="ml">മലയാളം</a><a href="../../ur-Latn/guides/what-is-reverse-engineering/" lang="ur-Latn" dir="ltr" data-language="ur-Latn">Roman Urdu</a><a href="../../ro/guides/what-is-reverse-engineering/" lang="ro" dir="ltr" data-language="ro">Română</a><a href="../../bg/guides/what-is-reverse-engineering/" lang="bg" dir="ltr" data-language="bg">Български</a><a href="../../hi/guides/what-is-reverse-engineering/" lang="hi" dir="ltr" data-language="hi">हिन्दी</a><a href="../../nl/guides/what-is-reverse-engineering/" lang="nl" dir="ltr" data-language="nl">Nederlands</a><a href="../../bn/guides/what-is-reverse-engineering/" lang="bn" dir="ltr" data-language="bn">বাংলা</a></nav></details>
-          <button class="theme-toggle" type="button" data-theme-toggle hidden>
+          <button class="theme-toggle" type="button" data-theme-toggle>
             <svg class="theme-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
               <path d="M20.9 13a9 9 0 0 1-9.9-9.9A9 9 0 1 0 20.9 13Z" />
             </svg>
@@ -175,6 +175,18 @@
             </svg>
             <span class="nav-github-count" hidden aria-hidden="true"></span>
           </a>
+          <script>
+            // Show the saved star count before the first paint so the navigation
+            // does not shift once the page script runs.
+            try {
+              const saved = JSON.parse(localStorage.getItem("rea-github-stars") ?? "null");
+              if (Number.isSafeInteger(saved?.stars) && saved.stars >= 0) {
+                const count = document.currentScript.previousElementSibling.lastElementChild;
+                count.textContent = new Intl.NumberFormat(document.documentElement.lang).format(saved.stars);
+                count.hidden = false;
+              }
+            } catch {}
+          </script>
           <a
             class="nav-discord"
             href="https://discord.gg/GkcryMnJDM"
@@ -228,6 +240,14 @@
           Reverse engineering means working out how something works by studying
           the finished thing, without the original plans.
         </p>
+        <img
+          class="page-art"
+          src="../../assets/art/what-is-reverse-engineering.jpg"
+          width="1600"
+          height="900"
+          alt=""
+          decoding="async"
+        />
       </div>
       <div class="article-layout">
         <nav class="contents" aria-label="On this page">
@@ -358,6 +378,40 @@
                 >Read how reverse engineering with AI works</a
               >.
             </p>
+            <figure class="workflow-figure">
+              <p class="figure-title">From your question to an answer</p>
+              <ol class="flow-steps">
+                <li>
+                  <span class="flow-label">You</span
+                  ><span class="flow-node">Ask a question</span
+                  ><span class="flow-note"
+                    >In plain words, about an app, game or website.</span
+                  >
+                </li>
+                <li>
+                  <span class="flow-label">Your agent</span
+                  ><span class="flow-node">Decides what to check</span
+                  ><span class="flow-note"
+                    >Codex, Claude Code, OpenCode or another agent.</span
+                  >
+                </li>
+                <li>
+                  <span class="flow-label">REA</span
+                  ><span class="flow-node">Looks inside the app</span
+                  ><span class="flow-note"
+                    >It reads files and machine instructions, or records what a
+                    website does, on your computer.</span
+                  >
+                </li>
+                <li>
+                  <span class="flow-label">Your agent</span
+                  ><span class="flow-node">Answers you</span
+                  ><span class="flow-note"
+                    >With the evidence REA found, so you can check it.</span
+                  >
+                </li>
+              </ol>
+            </figure>
             <ul class="reading-list">
               <li>
                 <a href="../../first-investigation/">Try it on a small app</a

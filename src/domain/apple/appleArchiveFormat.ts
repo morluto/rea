@@ -95,17 +95,14 @@ const createXmlPlistPrologScanner = (): ((chunk: string) => {
   consumed: number;
 }) => {
   let text = "";
-  let totalCharacters = 0;
   let pending: "?>" | "-->" | undefined;
   let doctypeName = false;
   return (chunk) => {
-    const before = totalCharacters;
-    totalCharacters += chunk.length;
     text += chunk;
     let cursor = 0;
     const result = (state: XmlPlistProbeState, through = cursor) => ({
       state,
-      consumed: totalCharacters - text.length + through - before,
+      consumed: chunk.length - (text.length - through),
     });
     const pendingFrom = (start = cursor) => {
       text = text.slice(start);

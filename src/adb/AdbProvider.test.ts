@@ -840,7 +840,9 @@ it("reports a missing selected binary as a capability gap with recovery", async 
   if (result.ok) return;
   const projected = projectAnalysisError(result.error);
   expect(projected).toMatchObject({ code: "capability_unavailable" });
-  expect(projected.message).toContain("REA_ADB_PATH");
+  expect(projected.message).toBe(
+    "The selected adb binary was not found: /nonexistent/adb.",
+  );
   expect(projected.remediation).toMatchObject({
     action: expect.stringContaining("REA_ADB_PATH") as unknown,
   });

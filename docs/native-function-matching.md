@@ -105,7 +105,10 @@ counts. Large member lists are omitted by default; select `left`/`right` columns
 explicitly or page individual `functions`. Batch `match_ids`/`function_ids`, exact function `names`, state
 and side filters intersect. Mandatory identities and provenance survive column
 selection. Default function rows include member limitations; an explicit `fields`
-selection can omit them. Page coverage covers selected retained facts. Function identity binds
+selection can omit them. `matches` and `functions` pages fit the
+analysis-view page byte budget: a page may end before `limit` and continue via
+`coverage.next_offset`, while a single row larger than the budget returns on its
+own for transport delivery. Page coverage covers selected retained facts. Function identity binds
 inventory Evidence and the owning inventory’s `source_index`, preserving same-address alternatives.
 One validation, lazy member index and bounded recent filter are retained per
 immutable parent; no live target state is cached.
@@ -136,7 +139,7 @@ rea list-procedures right.exe --provider ghidra \
 # request.json: {"left": {"kind": "retained-evidence", "evidence_id": "<left parent_evidence_id>"},
 #                "right": {"kind": "retained-evidence", "evidence_id": "<right parent_evidence_id>"}}
 rea match-native-functions request.json \
-  --source_bundle left-bundle.json --source_bundle right-bundle.json \
+  --source-bundle left-bundle.json --source-bundle right-bundle.json \
   --evidence_output matching-bundle.json --json
 ```
 

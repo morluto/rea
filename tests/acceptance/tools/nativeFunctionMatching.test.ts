@@ -8,6 +8,7 @@ import {
   type TestCli,
 } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
@@ -23,6 +24,11 @@ import {
   parseEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { nativeFunctionMatchingSchema } from "../../../src/domain/native/functionMatching.js";
+
+const reference = (evidence_id: string) => ({
+  kind: "retained-evidence",
+  evidence_id,
+});
 
 const createMatchingFixture = async () => {
   const root = await createTestTempDirectory("rea-native-matching-");
@@ -249,6 +255,36 @@ const verifyPortableCli = async (
   expect(incomplete.json).toMatchObject({
     code: "invalid_request",
   });
+  const page = await cli.run({
+    arguments: inspectViewBundleArgs(
+      {
+        source: reference(evidenceId),
+        view: {
+          kind: "function-matches",
+          collection: "functions",
+          sides: ["left"],
+          fields: ["name"],
+          offset: 1,
+          limit: 1,
+        },
+      },
+      outputPath,
+    ),
+  });
+  expect(page.exitCode, page.stderr).toBe(0);
+  expect(parseEvidence(page.json).normalized_result).toMatchObject({
+    parent_evidence_id: evidenceId,
+    coverage: { total: 2, next_offset: null, exhausted: true },
+    items: [
+      {
+        function_id: `${left.evidence_id}/1`,
+        inventory_evidence_id: left.evidence_id,
+        source_index: 1,
+        address: "0x20",
+        name: "old_name",
+      },
+    ],
+  });
 };
 
 cliTest.for([{ profile: "compact" }] as const)(
@@ -278,10 +314,6 @@ cliTest.for([{ profile: "compact" }] as const)(
       only_left: 0,
       only_right: 0,
       unresolved: 0,
-    });
-    const reference = (evidence_id: string) => ({
-      kind: "retained-evidence",
-      evidence_id,
     });
     const input = {
       left: reference(left.evidence_id),
@@ -733,10 +765,6 @@ cliTest.for([{ profile: "compact" }] as const)(
     const duplicate = read("1", "0x10", "Alternative source limitation");
     const unused = read("1", "0x99", "Unused source limitation");
     const other = read("2", "0x20", "Right source limitation");
-    const reference = (evidence_id: string) => ({
-      kind: "retained-evidence",
-      evidence_id,
-    });
     const { call } = await connectLocalToolsMcp({
       REA_MCP_INPUT_SCHEMA_PROFILE: profile,
       REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
@@ -865,10 +893,6 @@ cliTest(
             "x".repeat(index === 0 ? 1_100_000 : index === 1 ? 6000 : 4500),
         ],
       });
-    });
-    const reference = (evidence_id: string) => ({
-      kind: "retained-evidence",
-      evidence_id,
     });
     const root = await createTestTempDirectory("rea-match-large-source-");
     const path = join(root, "inputs.json");

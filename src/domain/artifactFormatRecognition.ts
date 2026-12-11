@@ -1,3 +1,4 @@
+import { hasBamlHeader } from "./managed/baml.js";
 import { LABVIEW_RSRC_MAGIC } from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
 import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
@@ -20,6 +21,7 @@ import { gameBoyRomRecognition } from "./gameBoyRomHeader.js";
 import { gbaRomRecognition } from "./gbaRomHeader.js";
 import { n64RomRecognition } from "./n64Rom.js";
 import { psxExeRecognition } from "./psxExe.js";
+import { hasLuaBytecodeHeader } from "./luaBytecode.js";
 import { hasNdsHeader } from "./ndsRom.js";
 import {
   hasIso9660Signature,
@@ -82,6 +84,7 @@ export type RecognizedArtifactFormat = Extract<
   | "game-boy-rom"
   | "gba-rom"
   | "nds"
+  | "lua-bytecode"
   | "mega-drive-rom"
   | "n64-rom"
   | "psx-exe"
@@ -141,6 +144,7 @@ export const STANDALONE_ARTIFACT_FORMATS = [
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "baml",
   "devicetree",
   "esp-nvs",
   "deb",
@@ -392,6 +396,8 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         : undefined,
     // Only a pinned CPython magic claims the format; a CR LF trailer alone
     // is too weak a signature for arbitrary bytes.
+    when("baml", hasBamlHeader),
+    when("lua-bytecode", hasLuaBytecodeHeader),
     when("python-pyc", (prefix) => {
       const observed = observePythonBytecodePrefix(prefix);
       return observed.state === "framed" && observed.identity !== null;

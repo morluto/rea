@@ -282,15 +282,9 @@ const parseFormSignature = (
     }
     if (typeUse === undefined)
       return parseFunctionType(parts, kind, ctx.splitGroup, childGroups);
-    const reference = typeUse[1];
-    const index =
-      reference === undefined
-        ? undefined
-        : reference.startsWith("$")
-          ? ctx.typeNames.get(reference)
-          : Number(reference);
+    const index = resolveIndex(ctx, "type", typeUse[1]);
     const type =
-      index == null || ctx.typeSpaceUnknown ? undefined : ctx.types[index];
+      index < 0 || ctx.typeSpaceUnknown ? undefined : ctx.types[index];
     return type?.kind === "func" ? { ...type, kind } : null;
   }
   if (kind === "memory" || kind === "table")
@@ -306,8 +300,7 @@ interface DecoderContext {
   readonly splitGroup: (form: string) => readonly string[];
   readonly getFormParts: (index: number) => readonly string[];
   readonly types: (WasmInterfaceSignature | null)[];
-  readonly typeNames: Map<string, number | null>;
-  readonly definitionNames: Map<string, Map<string, number | null>>;
+  readonly labelsBySpace: Map<string, Map<string, number | null>>;
   readonly definitions: Map<
     string,
     { signature: WasmInterfaceSignature | null }[]
@@ -316,22 +309,27 @@ interface DecoderContext {
   readonly typeSpaceUnknown: boolean;
 }
 
+const resolveIndex = (
+  ctx: DecoderContext,
+  space: string,
+  reference: string | undefined,
+): number =>
+  reference === undefined
+    ? -1
+    : reference.startsWith("$")
+      ? (ctx.labelsBySpace.get(space)?.get(reference) ?? -1)
+      : Number(reference);
+
 const indexLabel = (
   ctx: DecoderContext,
   label: string,
   space: string,
   index: number,
 ): void => {
-  let labels: Map<string, number | null>;
-  if (space === "type") {
-    labels = ctx.typeNames;
-  } else {
-    let existing = ctx.definitionNames.get(space);
-    if (existing === undefined) {
-      existing = new Map<string, number | null>();
-      ctx.definitionNames.set(space, existing);
-    }
-    labels = existing;
+  let labels = ctx.labelsBySpace.get(space);
+  if (labels === undefined) {
+    labels = new Map();
+    ctx.labelsBySpace.set(space, labels);
   }
   if (!labels.has(label)) {
     labels.set(label, index);
@@ -397,14 +395,8 @@ const appendExportEntry = (ctx: DecoderContext, formIndex: number): void => {
   if (body === undefined) throw new WabtAdmissionError("incomplete_export");
   const descriptor = ctx.splitGroup(body);
   const kind = toDefinitionKind(descriptor[0] ?? "unknown");
-  const reference = descriptor[1];
   const space = ctx.definitions.get(kind);
-  const index =
-    reference === undefined
-      ? -1
-      : reference.startsWith("$")
-        ? (ctx.definitionNames.get(kind)?.get(reference) ?? -1)
-        : Number(reference);
+  const index = resolveIndex(ctx, kind, descriptor[1]);
   const observed =
     space !== undefined && Number.isSafeInteger(index) && index >= 0
       ? space[index]
@@ -476,8 +468,7 @@ const decodeWabtInterface = (
     splitGroup,
     getFormParts,
     types: [],
-    typeNames: new Map(),
-    definitionNames: new Map(),
+    labelsBySpace: new Map(),
     definitions: new Map(),
     ambiguousSpaces: new Set(),
     typeSpaceUnknown,

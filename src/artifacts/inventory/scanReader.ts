@@ -327,7 +327,7 @@ const visitArtifactEntries = async (
       );
       const expandableAsar = isExpandableAsar(entry, logicalPath);
       // PyInstaller rows, Bun modules, Deno virtual files, and .NET resource
-      // names are source-distinct even when their logical destinations
+      // and manifest resource names are source-distinct even when their logical destinations
       // collide, as flat keys `a` and `a/b` do.
       // Inventory retains those observations; the extraction path registry
       // remains the authority for materialization.
@@ -335,7 +335,8 @@ const visitArtifactEntries = async (
         frame.reader.format !== "pyinstaller" &&
         frame.reader.format !== "bun-standalone" &&
         frame.reader.format !== "deno-standalone" &&
-        frame.reader.format !== "dotnet-resources"
+        frame.reader.format !== "dotnet-resources" &&
+        frame.reader.format !== "dotnet-assembly"
       )
         context.registry.add(
           logicalPath,

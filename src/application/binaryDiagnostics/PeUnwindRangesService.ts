@@ -8,9 +8,10 @@ import {
   type InspectPeUnwindRangesInput,
   type PeUnwindRanges,
 } from "../../domain/native/peUnwindRanges.js";
+import { artifactRangeLocation } from "./artifactRange.js";
 import { observedPeEvidence } from "./observedPeEvidence.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_pe_unwind_ranges";
 
@@ -26,7 +27,7 @@ export class PeUnwindRangesService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectPeUnwindRangesInputSchema,
@@ -35,26 +36,18 @@ export class PeUnwindRangesService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "PE exception-directory provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) => {
-          const directory = value.exception_directory;
+          const { file_offset: offset, size: bytes } =
+            value.exception_directory;
           return observedPeEvidence(
             value,
             identity,
             OPERATION,
             parameters,
-            directory.file_offset === null || directory.size === null
+            offset === null || bytes === null
               ? []
-              : [
-                  {
-                    kind: "file-offset-range",
-                    start: directory.file_offset,
-                    end: directory.file_offset + directory.size,
-                  },
-                ],
+              : [artifactRangeLocation({ offset, bytes })],
           );
         },
       },
