@@ -2,6 +2,7 @@ import { types } from "node:util";
 import { z } from "zod";
 import { isImmutableJsonSnapshot } from "./immutableJson.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 
 /** Maximum JSON nesting accepted before recursive result cloning. */
 export const MAX_JSON_DEPTH = 1000;
@@ -317,14 +318,7 @@ const copyJsonValue = (
         borrowImmutable,
         omitUndefinedMembers,
       );
-      if (key === "__proto__")
-        Object.defineProperty(copy, key, {
-          value: copied,
-          enumerable: true,
-          configurable: true,
-          writable: true,
-        });
-      else copy[key] = copied;
+      setJsonProperty(copy, key, copied);
     }
     return copy;
   }

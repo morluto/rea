@@ -1,5 +1,6 @@
 import { visit } from "jsonc-parser";
 import { isInteger } from "lossless-json";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 
 type Parent = {
   readonly value: unknown[] | Record<string, unknown>;
@@ -23,14 +24,7 @@ export const parseCutterCommandResponse = (text: string): unknown => {
     const parent = parents.at(-1)?.value;
     if (parent === undefined) result = value;
     else if (Array.isArray(parent)) parent.push(value);
-    else if (key === "__proto__")
-      Object.defineProperty(parent, key, {
-        value,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      });
-    else parent[key] = value;
+    else setJsonProperty(parent, key, value);
   };
   const begin = (value: Parent["value"]): void => {
     const commandOutput = inCommandOutput();
