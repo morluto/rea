@@ -2001,6 +2001,7 @@
 * share Hopper image rejection construction ([#17972](https://github.com/morluto/rea/issues/17972)) ([02ab427](https://github.com/morluto/rea/commit/02ab42739a18cb7da146bee51b2e6b4ee5e127cc))
 * share IL2CPP scan overlay setup ([#19112](https://github.com/morluto/rea/issues/19112)) ([0348d96](https://github.com/morluto/rea/commit/0348d9652b961f2eb9a7a5f48e8b3539edd5c7d2))
 * share Image4 constructed value note ([#18425](https://github.com/morluto/rea/issues/18425)) ([c63f699](https://github.com/morluto/rea/commit/c63f69998f8429c397e01d5ff165ac4ab4e09e2e))
+* share incomplete GDB command evidence projection ([#19114](https://github.com/morluto/rea/issues/19114)) ([d061e6d](https://github.com/morluto/rea/commit/d061e6d0b8159d51874ff9c54d28f062376d5b37))
 * share incomplete web trace reporting ([#18414](https://github.com/morluto/rea/issues/18414)) ([960c32c](https://github.com/morluto/rea/commit/960c32cea6310fbff9f33eab8ea31fae18349b94))
 * share indexed native field projections ([#17918](https://github.com/morluto/rea/issues/17918)) ([c09d98b](https://github.com/morluto/rea/commit/c09d98be425d457d43991dd072dc177e6b66ec8b))
 * share indexed native view schema ([#18418](https://github.com/morluto/rea/issues/18418)) ([07cc194](https://github.com/morluto/rea/commit/07cc194244fee932164f30687ead64e9205140b2))
