@@ -16,8 +16,11 @@ import {
   parseArtifactInventoryEvidence,
 } from "./artifactInventoryEvidence.js";
 import { compareArtifacts } from "./artifactComparison.js";
-import { sameOrderedStrings, uniqueSorted } from "./canonicalOrdering.js";
-import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
+import {
+  sameOrderedStrings,
+  sortByStringKey,
+  uniqueSorted,
+} from "./canonicalOrdering.js";
 import { comparisonSourceEvidenceSides } from "./comparisonSourceEvidence.js";
 import { readComparisonResult } from "./comparisonEvidenceResult.js";
 import type { Evidence } from "./evidence.js";
@@ -125,34 +128,31 @@ export const verifyReconstruction = (
     replayBlockers: new Map(),
   };
   const visualSelectors = new Set<string>();
-  const results = specification.claims
-    .map((claim, index) => {
-      const result = evaluateClaim(
-        claim,
-        index,
-        records,
-        heads,
-        artifactReplays,
-        screenshots,
-      );
-      if (claim.kind === "visual") {
-        // An inferred capture pair can resolve to the same selector as an explicit pair.
-        const selector = reconstructionClaimSelector(claim, [
-          result.left_evidence_ids[0]!,
-          result.right_evidence_ids[0]!,
-        ]);
-        if (visualSelectors.has(selector))
-          throw claimComparisonInputError(
-            index,
-            "Claim comparison selectors must be unique",
-          );
-        visualSelectors.add(selector);
-      }
-      return result;
-    })
-    .sort((left, right) =>
-      compareUnicodeCodePoints(left.claim_id, right.claim_id),
+  const results = specification.claims.map((claim, index) => {
+    const result = evaluateClaim(
+      claim,
+      index,
+      records,
+      heads,
+      artifactReplays,
+      screenshots,
     );
+    if (claim.kind === "visual") {
+      // An inferred capture pair can resolve to the same selector as an explicit pair.
+      const selector = reconstructionClaimSelector(claim, [
+        result.left_evidence_ids[0]!,
+        result.right_evidence_ids[0]!,
+      ]);
+      if (visualSelectors.has(selector))
+        throw claimComparisonInputError(
+          index,
+          "Claim comparison selectors must be unique",
+        );
+      visualSelectors.add(selector);
+    }
+    return result;
+  });
+  sortByStringKey(results, "claim_id");
   const summary = summarizeReconstructionClaims(results);
   const probes = reconstructionProbes(results, heads);
   const evidenceLinks = uniqueSorted(
@@ -164,9 +164,7 @@ export const verifyReconstruction = (
     specification_sha256: digestCanonicalValue(
       {
         ...specification,
-        claims: [...specification.claims].sort((left, right) =>
-          compareUnicodeCodePoints(left.claim_id, right.claim_id),
-        ),
+        claims: sortByStringKey([...specification.claims], "claim_id"),
       },
       "Reconstruction specification",
     ),
