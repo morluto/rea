@@ -1473,6 +1473,7 @@
 * **packages:** share package inspection budget contracts ([#15158](https://github.com/morluto/rea/issues/15158)) ([18f1086](https://github.com/morluto/rea/commit/18f108675693ffe0f0be609de8041a803a1f5602))
 * parse desktop member selectors once ([#18340](https://github.com/morluto/rea/issues/18340)) ([67b4aba](https://github.com/morluto/rea/commit/67b4abadc55cf2c21133821c6219c8dca2cb4135))
 * parse plist date year as one field ([#18430](https://github.com/morluto/rea/issues/18430)) ([d21c1f7](https://github.com/morluto/rea/commit/d21c1f7468a698b3f5559f0701089428fd9d5de8))
+* parse recorded environment list counters once ([#18988](https://github.com/morluto/rea/issues/18988)) ([e271353](https://github.com/morluto/rea/commit/e2713532462fb531d40465663f2724f65a44efad))
 * **parsers:** share ascii hex digit decoding ([#15669](https://github.com/morluto/rea/issues/15669)) ([c99dd57](https://github.com/morluto/rea/commit/c99dd5703935bc1cab8d5ae622e3a1fbe29fc44a))
 * pass FAT slice identity directly ([#18049](https://github.com/morluto/rea/issues/18049)) ([a9ba4cd](https://github.com/morluto/rea/commit/a9ba4cdfd9dd72fbe13faff4f9879e1d8cfaec4e))
 * pass web bundle finding facts directly ([#18066](https://github.com/morluto/rea/issues/18066)) ([518b3e7](https://github.com/morluto/rea/commit/518b3e7aaa78144ab8fdfb46527e8b98871aca9b))
