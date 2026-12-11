@@ -12,6 +12,11 @@ import {
   collectXtensaCandidatesSteps,
 } from "./firmwareLiteralPoolDecoders.js";
 import { filterPoolSlotOverlapsSteps } from "./firmwareLiteralPoolOverlaps.js";
+import {
+  EMPTY_SVD_PERIPHERAL_PROFILE,
+  createConstantClassifier,
+} from "./firmwareLiteralPoolRegions.js";
+import { isMmioRegionKind } from "./firmwareMmio.js";
 
 const isThumbWideNonClobbering = (hw1: number, hw2: number): boolean => {
   if (hw1 === 0xf3af && (hw2 & 0xff00) === 0x8000) return true;
@@ -220,6 +225,8 @@ export function* collectIsaPoolAddressesSteps(options: {
   readonly isa: "arm-thumb" | "arm-a32" | "xtensa";
   readonly scanBytes: Buffer;
   readonly baseAddress32: number;
+  readonly imageBaseAddress32?: number;
+  readonly artifactSizeBytes?: number;
   readonly shouldStop: () => boolean;
   readonly onAddress: (addr: bigint, mmioProbeSupported: boolean) => void;
 }): Generator<
@@ -228,6 +235,12 @@ export function* collectIsaPoolAddressesSteps(options: {
   void
 > {
   const { isa, scanBytes, baseAddress32, shouldStop, onAddress } = options;
+  const classifyDestination = createConstantClassifier({
+    isa,
+    baseAddress: options.imageBaseAddress32 ?? baseAddress32,
+    fileBytes: options.artifactSizeBytes ?? scanBytes.length,
+    svdProfile: EMPTY_SVD_PERIPHERAL_PROFILE,
+  });
   const raw =
     isa === "arm-thumb"
       ? yield* collectThumbCandidatesSteps(
@@ -263,7 +276,11 @@ export function* collectIsaPoolAddressesSteps(options: {
       raw.candidates.poolOffsetAt(i),
       true,
     );
-    if (loaded !== undefined) onAddress(BigInt(loaded >>> 0), true);
+    if (loaded !== undefined) {
+      const u32 = loaded >>> 0;
+      const destClassified = classifyDestination(u32);
+      onAddress(BigInt(u32), isMmioRegionKind(destClassified.regionKind));
+    }
   }
   if (isa === "arm-thumb" && !shouldStop()) {
     const consumed = yield* scanThumbMovwMovtSteps(
@@ -305,17 +322,29 @@ export function* collectNonRiscvFootprintAddressesSteps(options: {
   readonly arch: FootprintArchitecture | null;
   readonly scanBytes: Buffer;
   readonly baseAddress32: number;
+  readonly imageBaseAddress32?: number;
+  readonly artifactSizeBytes?: number;
   readonly m68kLayout: M68kVectorLayout;
   readonly shouldStop: () => boolean;
   readonly onAddress: (addr: bigint, mmioProbeSupported: boolean) => void;
 }): Generator<"step", NonRiscvScanResult | null, void> {
-  const { arch, scanBytes, baseAddress32, m68kLayout, shouldStop, onAddress } =
-    options;
+  const {
+    arch,
+    scanBytes,
+    baseAddress32,
+    imageBaseAddress32,
+    artifactSizeBytes,
+    m68kLayout,
+    shouldStop,
+    onAddress,
+  } = options;
   if (isLiteralPoolFootprintArch(arch)) {
     const pool = yield* collectIsaPoolAddressesSteps({
       isa: arch,
       scanBytes,
       baseAddress32,
+      ...(imageBaseAddress32 === undefined ? {} : { imageBaseAddress32 }),
+      ...(artifactSizeBytes === undefined ? {} : { artifactSizeBytes }),
       shouldStop,
       onAddress,
     });
@@ -334,6 +363,8 @@ export function* collectNonRiscvFootprintAddressesSteps(options: {
       isa: "arm-thumb",
       scanBytes,
       baseAddress32,
+      ...(imageBaseAddress32 === undefined ? {} : { imageBaseAddress32 }),
+      ...(artifactSizeBytes === undefined ? {} : { artifactSizeBytes }),
       shouldStop,
       onAddress,
     });
@@ -342,6 +373,8 @@ export function* collectNonRiscvFootprintAddressesSteps(options: {
           isa: "arm-a32",
           scanBytes,
           baseAddress32,
+          ...(imageBaseAddress32 === undefined ? {} : { imageBaseAddress32 }),
+          ...(artifactSizeBytes === undefined ? {} : { artifactSizeBytes }),
           shouldStop,
           onAddress,
         })

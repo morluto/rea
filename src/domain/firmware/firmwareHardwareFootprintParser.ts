@@ -292,6 +292,10 @@ const collectArchitectureApertures = function* (spec: {
     arch,
     scanBytes: options.scanBytes,
     baseAddress32: context.baseAddress32,
+    imageBaseAddress32: Number(
+      (context.imageRange?.start ?? 0n) & 0xffff_ffffn,
+    ),
+    artifactSizeBytes: options.artifactSizeBytes,
     m68kLayout: context.m68kLayout,
     shouldStop,
     onAddress: (addr, supported) => {

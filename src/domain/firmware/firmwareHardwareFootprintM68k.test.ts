@@ -417,5 +417,51 @@ describe("firmwareHardwareFootprint RISC-V MMIO follow-up window sizing", () => 
         ),
       ).toBe(false);
     }
+
+    // 4) A32 literal-pool load of 0x40001000 and Thumb literal-pool loads of RP2040 SIO (0xD0000000)
+    //    or Nordic FICR (0x10000000) record footprint apertures while omitting inspect_firmware_mmio
+    //    because the destination classifier marks them "other" when mmio_only defaults to true.
+    //    A32: ldr r0, [pc, #0] (0xe59f0000) at +0 -> pool at +8 holding 0x40001000
+    const a32Literal = buildWordsLE([0xe59f_0000, 0xe1a0_0000, 0x4000_1000]);
+    const a32LitRes = inspectFootprintSlice(a32Literal, {
+      artifactPath: "/fw/a32_lit.bin",
+      artifactSha256: "9".repeat(64),
+      architectureHint: "arm-a32",
+      baseAddressHint: 0x0000_0000n,
+    });
+    expect(a32LitRes.ok).toBe(true);
+    if (a32LitRes.ok) {
+      expect(a32LitRes.value.mmio_apertures).toMatchObject([
+        { page_base_address: "0x40001000" },
+      ]);
+      expect(
+        a32LitRes.value.recommended_probes.some(
+          (p) => p.operation === "inspect_firmware_mmio",
+        ),
+      ).toBe(false);
+    }
+
+    // Thumb: ldr r0, [pc, #0] (0x4800) + nop (0xbf00) + pool word 0xD0000000 (RP2040 SIO)
+    const thumbSio = Buffer.alloc(8);
+    thumbSio.writeUInt16LE(0x4800, 0);
+    thumbSio.writeUInt16LE(0xbf00, 2);
+    thumbSio.writeUInt32LE(0xd000_0000, 4);
+    const thumbSioRes = inspectFootprintSlice(thumbSio, {
+      artifactPath: "/fw/rp_sio.bin",
+      artifactSha256: "a".repeat(64),
+      architectureHint: "arm-thumb",
+      baseAddressHint: 0x1000_0000n,
+    });
+    expect(thumbSioRes.ok).toBe(true);
+    if (thumbSioRes.ok) {
+      expect(thumbSioRes.value.mmio_apertures).toMatchObject([
+        { page_base_address: "0xd0000000" },
+      ]);
+      expect(
+        thumbSioRes.value.recommended_probes.some(
+          (p) => p.operation === "inspect_firmware_mmio",
+        ),
+      ).toBe(false);
+    }
   });
 });
