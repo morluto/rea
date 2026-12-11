@@ -611,6 +611,14 @@ const publishedFields = (
     return { entries: [], status: "malformed" };
   const classTab = classTabVa === 0 ? undefined : view.target(classTabVa, 2);
   const classCount = classTab === undefined ? 0 : (view.u16(classTab) ?? 0);
+  // A class table that is declared but lies outside the section, or whose
+  // declared slots run past it, is damaged rather than empty.
+  if (
+    classTabVa !== 0 &&
+    (classTab === undefined ||
+      view.bytes(classTab, 2 + classCount * pointer) === undefined)
+  )
+    return { entries: [], status: "malformed" };
   const fieldClass = (typeIndex: number): string | null => {
     if (classTab === undefined || typeIndex >= classCount) return null;
     const cellVa = view.pointer(classTab + 2 + typeIndex * pointer);
