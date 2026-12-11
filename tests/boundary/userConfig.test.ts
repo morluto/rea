@@ -60,6 +60,23 @@ describe("userConfigFilePath", () => {
 });
 
 describe("parseUserConfig", () => {
+  it("accepts an absolute Kuna command and leaves environment admission to Kuna", () => {
+    const command = join(process.cwd(), "Kuna tools", "kuna");
+    expect(parseUserConfig({ REA_KUNA_COMMAND: command })).toEqual({
+      ok: true,
+      value: { REA_KUNA_COMMAND: command },
+    });
+    expect(parseUserConfig({ REA_KUNA_COMMAND: "relative/kuna" })).toEqual({
+      ok: false,
+      error: expect.objectContaining({
+        settings: [
+          { setting: "REA_KUNA_COMMAND", constraint: "must be absolute" },
+        ],
+      }),
+    });
+    expect(parseConfig({ REA_KUNA_COMMAND: "relative/kuna" }).ok).toBe(true);
+  });
+
   it("accepts known provider settings with string values", () => {
     const parsed = parseUserConfig({
       GHIDRA_INSTALL_DIR: "/opt/ghidra",
