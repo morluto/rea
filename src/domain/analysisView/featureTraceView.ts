@@ -12,11 +12,10 @@ import {
   applicationFeatureTraceResultSchema,
   type ApplicationFeatureTraceResult,
 } from "../javascript/javascriptFeatureTraceSchemas.js";
-import { ok } from "../result.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
-  completeWithinViewCoverage,
-  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
@@ -213,15 +212,13 @@ const tracePage = <Shared extends object>(
     rows: readonly Source[],
     matches: ((row: Source) => boolean) | undefined,
     project: (row: Source) => Row,
-  ) => ({
-    kind: "feature-trace" as const,
-    view: selection,
-    ...shared,
-    ...selectedViewPage(
-      selection.offset,
+  ) =>
+    selectedReportView(
+      shared,
+      selection,
+      {},
       selectViewRows(rows, selection, matches, project),
-    ),
-  });
+    );
   if (view.collection === "seed_matches")
     return pageOf(view, result.seed_matches, undefined, (row) => row);
   if (view.collection === "native_handoffs")
@@ -284,18 +281,13 @@ export const projectFeatureTraceView = (
   if (!parsed.ok) return parsed;
   const result = parsed.value;
   const limitations = [
-    ...parent.limitations,
     ...result.limitations,
     ...(result.graph?.limitations ?? []),
   ];
   const shared = {
     ...viewParentIdentity(parent, OPERATION),
     artifact: parent.artifact ?? null,
-    limitations: boundedViewMessages(
-      limitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, limitations),
     unknowns: boundedViewMessages(
       [],
       parent.evidenceId,
@@ -305,18 +297,12 @@ export const projectFeatureTraceView = (
   };
   const context = traceContext(result);
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...context,
-        ...(result.semantic_discovery === undefined
-          ? {}
-          : { semantic_discovery: result.semantic_discovery }),
-        limitation_count: new Set(limitations).size,
-      },
-      coverage: completeWithinViewCoverage(1),
+    return completeSummaryView(shared, view, {
+      ...context,
+      ...(result.semantic_discovery === undefined
+        ? {}
+        : { semantic_discovery: result.semantic_discovery }),
+      limitation_count: new Set([...parent.limitations, ...limitations]).size,
     });
-  return ok(tracePage(result, view, { ...shared, ...context }));
+  return tracePage(result, view, { ...shared, ...context });
 };

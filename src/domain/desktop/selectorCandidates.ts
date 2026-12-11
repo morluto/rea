@@ -10,10 +10,7 @@ import {
   rankAttributes,
 } from "./attributeRank.js";
 import { selectorOf, spellCondition, type Condition } from "./viewSelector.js";
-import { isRecord } from "../../kernel/isRecord.js";
-
-const own = (record: Record<string, JsonValue>, key: string) =>
-  Object.hasOwn(record, key) ? record[key] : undefined;
+import { isRecord, ownField as own } from "../../kernel/isRecord.js";
 
 /** An element's attributes; none for any other value. */
 export const attributesOf = (member: JsonValue) => {
@@ -96,18 +93,16 @@ const stepTag = (tag: JsonValue | undefined): tag is string =>
 /** The element children of a member, none for any other value. */
 const elementsOf = (member: JsonValue): Record<string, JsonValue>[] => {
   const children = isRecord(member) ? own(member, "children") : undefined;
-  return (Array.isArray(children) ? children : []).filter(
-    (child): child is Record<string, JsonValue> => isRecord(child),
-  );
+  return Array.isArray(children) ? children.filter(isRecord<JsonValue>) : [];
 };
 
 /** A child's text a condition could name an element by, and whether the child joins it from elements of its own. */
-const childTexts = (member: JsonValue) =>
-  elementsOf(member).flatMap((child) => {
+const childTexts = (children: ReturnType<typeof elementsOf>) =>
+  children.flatMap((child) => {
     const key = own(child, "name");
-    const value = stepTag(key) ? shortText(child) : undefined;
-    return stepTag(key) &&
-      value !== undefined &&
+    if (!stepTag(key)) return [];
+    const value = shortText(child);
+    return value !== undefined &&
       /[\p{L}\d]/u.test(value) &&
       !value.includes("][") &&
       !isTimestamp(value) &&
@@ -131,7 +126,7 @@ const spelledInside = (found: readonly Attribute[]) =>
  * generates names nothing a later save keeps.
  */
 export const childConditions = (member: JsonValue): string[] => [
-  ...new Set(spelledInside(childTexts(member))),
+  ...new Set(spelledInside(childTexts(elementsOf(member)))),
 ];
 
 /**
@@ -140,8 +135,8 @@ export const childConditions = (member: JsonValue): string[] => [
  * `<object id="submit_button">`: none an app generates or numbers anew as it
  * saves.
  */
-const childIdConditions = (member: JsonValue): string[] =>
-  elementsOf(member).flatMap((child) => {
+const childIdConditions = (children: ReturnType<typeof elementsOf>): string[] =>
+  children.flatMap((child) => {
     const tag = own(child, "name");
     const attributes = own(child, "attributes");
     return stepTag(tag) && isRecord(attributes)
@@ -170,11 +165,12 @@ const childIdConditions = (member: JsonValue): string[] =>
  * `childConditions` ranks them.
  */
 export const childCandidates = (member: JsonValue): string[] => {
-  const texts = childTexts(member);
+  const children = elementsOf(member);
+  const texts = childTexts(children);
   return [
     ...new Set([
       ...spelledInside(texts.filter(({ joined }) => !joined)),
-      ...childIdConditions(member),
+      ...childIdConditions(children),
       ...spelledInside(texts.filter(({ joined }) => joined)),
     ]),
   ];
@@ -221,34 +217,6 @@ const partnersOf = (versions: readonly CountedVersion[]) => {
 };
 
 /**
- * The ids of the pairs `byKey` lists that a member holds both values of
- * without spelling them, one key ranking past its first `MAX_PAIRED`; a pair
- * of two such keys once.
- */
-const unspelledPairs = (
-  member: Candidates,
-  attributes: Record<string, JsonValue>,
-  byKey: ReadonlyMap<string, ReadonlySet<string>>,
-): string[] => {
-  const unpaired = member.pairable.slice(MAX_PAIRED);
-  const past = new Set(unpaired);
-  const ids: string[] = [];
-  for (const key of unpaired)
-    for (const other of byKey.get(key) ?? []) {
-      const [left, right] = [own(attributes, key), own(attributes, other)];
-      if (
-        typeof left === "string" &&
-        typeof right === "string" &&
-        !(past.has(other) && other < key)
-      )
-        ids.push(
-          `${String(member.number)}${pairSuffix({ key, value: left }, { key: other, value: right })}`,
-        );
-    }
-  return ids;
-};
-
-/**
  * Count each pair a member holds both values of but never spelled, as it
  * ranks one of the keys past its `MAX_PAIRED`, for the pairs some member of
  * either version spells: their selector matches that member too. Only the
@@ -266,8 +234,20 @@ export const countUnspelledPairs = (versions: readonly CountedVersion[]) => {
       const byKey = member && partners.get(member.number);
       if (member === undefined || byKey === undefined || !isRecord(attributes))
         return;
-      for (const id of unspelledPairs(member, attributes, byKey))
-        if (spelled(id)) counts.set(id, (counts.get(id) ?? 0) + 1);
+      const unpaired = member.pairable.slice(MAX_PAIRED);
+      const past = new Set(unpaired);
+      for (const key of unpaired)
+        for (const other of byKey.get(key) ?? []) {
+          const [left, right] = [own(attributes, key), own(attributes, other)];
+          if (
+            typeof left !== "string" ||
+            typeof right !== "string" ||
+            (past.has(other) && other < key)
+          )
+            continue;
+          const id = `${String(member.number)}${pairSuffix({ key, value: left }, { key: other, value: right })}`;
+          if (spelled(id)) counts.set(id, (counts.get(id) ?? 0) + 1);
+        }
     });
 };
 

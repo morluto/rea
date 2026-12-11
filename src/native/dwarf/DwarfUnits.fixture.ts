@@ -1,23 +1,15 @@
+import { writeElfFixturePrefix } from "../elf/ElfHeader.fixture.js";
 import {
   write16,
   write64,
+  writeSleb,
   writeWrapped32 as write32,
+  writeWrappedWord as writeWord,
 } from "../BinaryInteger.fixture.js";
 import { deflateSync, zstdCompressSync } from "node:zlib";
 import { MAX_DWARF_DECOMPRESSED_SECTION_BYTES } from "../../domain/native/dwarfUnits.js";
 
 const concat = (...parts: Buffer[]): Buffer => Buffer.concat(parts);
-
-const writeWord = (
-  bytes: Buffer,
-  offset: number,
-  value: number | bigint,
-  bits: 32 | 64,
-  little: boolean,
-): void => {
-  if (bits === 64) write64(bytes, offset, BigInt(value), little);
-  else write32(bytes, offset, Number(value), little);
-};
 
 /** Unsigned LEB128. Values stay inside the ten-byte DWARF cap. */
 export const uleb = (value: number): Buffer => {
@@ -35,16 +27,7 @@ export const uleb = (value: number): Buffer => {
 /** Signed LEB128 for small abbreviation constants. */
 export const sleb = (value: number): Buffer => {
   const bytes: number[] = [];
-  let rest = value;
-  let more = true;
-  while (more) {
-    let byte = rest & 0x7f;
-    rest >>= 7;
-    const sign = (byte & 0x40) !== 0;
-    if ((rest === 0 && !sign) || (rest === -1 && sign)) more = false;
-    else byte |= 0x80;
-    bytes.push(byte);
-  }
+  writeSleb(value, (byte) => bytes.push(byte));
   return Buffer.from(bytes);
 };
 
@@ -290,13 +273,8 @@ export const elfImage = (
   });
   const strOff = cursor;
   const bytes = Buffer.alloc(strOff + shstrtab.length);
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = bits === 64 ? 2 : 1;
-  bytes[5] = little ? 1 : 2;
-  bytes[6] = 1;
-  write16(bytes, 0x10, options.type ?? 1, little);
-  write16(bytes, 0x12, options.machine ?? (bits === 64 ? 62 : 3), little);
-  write32(bytes, 0x14, 1, little);
+  const machine = options.machine ?? (bits === 64 ? 62 : 3);
+  writeElfFixturePrefix(bytes, bits, little, options.type ?? 1, machine);
   write16(bytes, bits === 64 ? 0x34 : 0x28, header, little);
   write16(bytes, bits === 64 ? 0x36 : 0x2a, bits === 64 ? 56 : 32, little);
   writeWord(bytes, bits === 64 ? 0x28 : 0x20, shoff, bits, little);

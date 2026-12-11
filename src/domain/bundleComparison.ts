@@ -98,7 +98,8 @@ export const compareBundles = (
   const unknownResult = compareUnknowns(left, right);
   const changes = [...recordResult.changes, ...unknownResult.changes].sort(
     (left, right) =>
-      compareAsciiStrings(changeSortKey(left), changeSortKey(right)),
+      compareAsciiStrings(left.entity, right.entity) ||
+      compareAsciiStrings(left.key, right.key),
   );
   const unresolved = changes.filter(
     ({ conclusion_kind: kind }) => kind !== "observed_change",
@@ -293,12 +294,3 @@ const historyEvidenceIds = (history: readonly ResidualUnknown[]): string[] =>
 
 const bundleDigest = (bundle: EvidenceBundle): string =>
   sha256Hex(serializeValidatedEvidenceBundle(bundle));
-
-const changeSortKey = (change: BundleChange): string =>
-  [
-    change.entity,
-    change.key,
-    change.classification,
-    change.left_digest ?? "",
-    change.right_digest ?? "",
-  ].join("\u0000");

@@ -16,6 +16,7 @@ import { LABVIEW_TOOL_CONTRACTS } from "./labview/labviewToolContracts.js";
 import { PYTHON_PYC_TOOL_CONTRACTS } from "./python/pythonPycToolContracts.js";
 import { BAML_TOOL_CONTRACTS } from "./managed/bamlToolContracts.js";
 import { PROTOBUF_DESCRIPTOR_TOOL_CONTRACTS } from "./managed/protobufDescriptorToolContracts.js";
+import { MANAGED_FEATURE_INVENTORY_TOOL_CONTRACTS } from "./managed/managedFeatureInventoryToolContracts.js";
 import { DEB_PACKAGE_TOOL_CONTRACTS } from "./deb/debPackageToolContracts.js";
 import { NUGET_NUPKG_TOOL_CONTRACTS } from "./nuget/nupkgToolContracts.js";
 import { VSIX_PACKAGE_TOOL_CONTRACTS } from "./vsix/vsixPackageToolContracts.js";
@@ -97,6 +98,7 @@ const CATALOG_CONTRACT_GROUPS = {
   SIGNAL_TOOL_CONTRACTS,
   MANAGED_TOOL_CONTRACTS,
   PROTOBUF_DESCRIPTOR_TOOL_CONTRACTS,
+  MANAGED_FEATURE_INVENTORY_TOOL_CONTRACTS,
   ANDROID_TOOL_CONTRACTS,
   APKTOOL_TOOL_CONTRACTS,
   PCAP_TOOL_CONTRACTS,

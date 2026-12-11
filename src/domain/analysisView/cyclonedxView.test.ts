@@ -5,6 +5,7 @@ import {
   AnalysisTargetFailureError,
 } from "../analysisErrorCore.js";
 import { createEvidence } from "../evidence.js";
+import { freezeOwnedJsonTreeSnapshot } from "../immutableJson.js";
 import { unknownTarget } from "../targetIdentity.js";
 import {
   goBinarySchema,
@@ -749,7 +750,7 @@ it("projects Rust edges, build scope and duplicate Package URLs", () => {
         version: "0.1.0",
         source: "local",
         kind: null,
-        dependencies: [0, 1],
+        dependencies: [1, 0, 1],
         features: null,
         root: true,
       },
@@ -765,6 +766,7 @@ it("projects Rust edges, build scope and duplicate Package URLs", () => {
     ],
     [
       { from_index: 1, to_index: 1 },
+      { from_index: 2, to_index: 1 },
       { from_index: 2, to_index: 0 },
       { from_index: 2, to_index: 1 },
     ],
@@ -801,7 +803,7 @@ it("projects Rust edges, build scope and duplicate Package URLs", () => {
     },
     {
       ref: "rust-package:2",
-      dependsOn: [serde, "rust-package:1"],
+      dependsOn: ["rust-package:1", serde],
     },
     { ref: `${serde}#1`, dependsOn: [] },
   ]);
@@ -1254,9 +1256,14 @@ it("names the parent input path when CycloneDX has no artifact path", () => {
   expect(result.error.path).toBe("/artifacts/layout-input");
 });
 
-it("refuses a Go parent whose subject does not match the report", () => {
+it("checks the CycloneDX parent subject after the Go summary caches report facts", () => {
   const report = goReport(null);
-  const parent = parentFor("inspect_go_binary", report);
+  const parent = {
+    ...parentFor("inspect_go_binary", report),
+    normalizedResult: freezeOwnedJsonTreeSnapshot(report),
+    sealedResult: true,
+  };
+  expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(true);
   const identity = parent.subject?.identity;
   if (identity?.kind !== "file") throw new Error("Expected a file subject");
   const result = projectAnalysisView(

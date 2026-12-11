@@ -55,7 +55,10 @@ import {
   javaScriptSemanticGraphSchema,
   type JavaScriptSemanticGraph,
 } from "../../../../src/domain/javascript/javascriptSemanticGraph.js";
-import { writeJavaScriptArtifactFixture } from "../../../fixtures/javascriptArtifactApplication.js";
+import {
+  fixtureDirectory,
+  writeJavaScriptArtifactFixture,
+} from "../../../fixtures/javascriptArtifactApplication.js";
 import { writeFixtureFiles } from "../../../support/javascriptApplicationFixture.js";
 
 it("does not let a known-absent optional import erase another application's page", async () => {
@@ -1772,12 +1775,6 @@ const reconstructAsarArchive = async (
     expect.arrayContaining([...expectedNodes]),
   );
   return result;
-};
-
-const fixtureDirectory = async (): Promise<string> => {
-  const root = await createTestTempDirectory("rea-javascript-artifact-");
-  await writeJavaScriptArtifactFixture(root);
-  return root;
 };
 
 for (const extension of ["ts", "tsx", "mts", "cts", "js", "mjs", "cjs"]) {

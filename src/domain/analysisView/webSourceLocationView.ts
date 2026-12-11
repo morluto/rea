@@ -17,17 +17,20 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
+  completeDelivery,
+  summaryDelivery,
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  boundedViewMessages,
+  boundedViewLimitations,
   pageViewCoverage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { analysisTextPage } from "./analysisViewText.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
 
 const DEFAULT_PAGE_BYTES = 1024 * 1024;
 const DEFAULT_MATCH_LIMIT = 64;
@@ -82,14 +85,10 @@ export const webSourceLocationSummarySchema =
   webSourceLocationContextSchema.extend({
     matches: z.array(webSourceLocationMatchViewSchema),
   });
-export const webSourceLocationCompleteDeliveryShape = {
-  detail: z.literal("complete").optional().default("complete"),
-  view: z.never().exactOptional(),
-};
-export const webSourceLocationSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  view: webSourceLocationViewRequestSchema.exactOptional(),
-};
+export const webSourceLocationCompleteDeliveryShape = completeDelivery();
+export const webSourceLocationSummaryDeliveryShape = summaryDelivery(
+  webSourceLocationViewRequestSchema,
+);
 const readReport = createAnalysisViewResultReader(
   webSourceLocationResultSchema,
 );
@@ -146,11 +145,6 @@ const tooLarge = (maxBytes: number, parentEvidenceId: string) =>
       },
     ),
   );
-const viewBytes = (value: unknown, maxBytes: number) =>
-  jsonValueByteLength(
-    { ...(value as Record<string, JsonValue>), view_digest: "0".repeat(64) },
-    maxBytes,
-  );
 
 type Report = z.output<typeof webSourceLocationResultSchema>;
 type LocationView = z.output<typeof webSourceLocationViewRequestSchema>;
@@ -164,15 +158,10 @@ const viewContext = (parent: AnalysisViewParent, report: Report) => {
   const shared = {
     ...viewParentIdentity(parent, "trace_web_source_location"),
     artifact: { path: identity.source.path, sha256: identity.source.sha256 },
-    limitations: boundedViewMessages(
-      [
-        ...parent.limitations,
-        ...limitations,
-        "Match pages preserve retained lookup alternatives; exhausting a page does not establish execution or deployment authenticity. Complete map text and diagnostics remain in parent Evidence.",
-      ],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, [
+      ...limitations,
+      "Match pages preserve retained lookup alternatives; exhausting a page does not establish execution or deployment authenticity. Complete map text and diagnostics remain in parent Evidence.",
+    ]),
     unknowns: [] as string[],
   };
   return { shared, context };
@@ -219,7 +208,7 @@ const projectSourceText = (
     match: selected,
     ...page,
   };
-  return viewBytes(result, view.max_bytes) <= view.max_bytes
+  return viewPageBytesWithDigest(result, view.max_bytes) <= view.max_bytes
     ? ok(result)
     : tooLarge(view.max_bytes, shared.parent_evidence_id);
 };
@@ -255,7 +244,7 @@ const projectMatches = (
   // Reserve maximum numeric coverage widths once; row admission remains linear in returned rows.
   result.coverage.examined = Number.MAX_SAFE_INTEGER;
   result.coverage.next_offset = Number.MAX_SAFE_INTEGER;
-  let bytes = viewBytes(result, maxBytes);
+  let bytes = viewPageBytesWithDigest(result, maxBytes);
   if (bytes > maxBytes) return tooLarge(maxBytes, shared.parent_evidence_id);
   for (
     let index = offset;

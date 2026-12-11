@@ -22,6 +22,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "game-boy-rom": "archive",
   "gba-rom": "archive",
   nds: "archive",
+  "lua-bytecode": "archive",
   "mega-drive-rom": "archive",
   "n64-rom": "archive",
   "psx-exe": "archive",

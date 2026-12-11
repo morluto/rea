@@ -1,3 +1,8 @@
+import {
+  writePeFixtureHeaders,
+  type PeFixtureLayout,
+} from "./peFixtureHeaders.js";
+
 const SECTION_RVA = 0x1000;
 const SECTION_OFFSET = 0x400;
 const SECTION_BYTES = 0x800;
@@ -8,35 +13,15 @@ const SPLIT_GAP_BYTES = 0x200;
 export const peImportFixtureOffset = (rva: number): number =>
   rva - SECTION_RVA + SECTION_OFFSET;
 
-interface PeImportLayout {
-  readonly sectionRva: number;
-  readonly sectionOffset: number;
-  readonly headerBytes: number;
-  /** Written only when supplied; the default fixtures leave both fields zero. */
-  readonly sectionAlignment?: number | undefined;
-  readonly fileAlignment?: number | undefined;
-}
-
 const peImportLayout = (
-  requested: Partial<PeImportLayout> | undefined,
-): PeImportLayout => ({
+  requested: Partial<PeFixtureLayout> | undefined,
+): PeFixtureLayout => ({
   sectionRva: requested?.sectionRva ?? SECTION_RVA,
   sectionOffset: requested?.sectionOffset ?? SECTION_OFFSET,
   headerBytes: requested?.headerBytes ?? HEADER_BYTES,
   sectionAlignment: requested?.sectionAlignment,
   fileAlignment: requested?.fileAlignment,
 });
-
-const writePeImportAlignments = (
-  bytes: Buffer,
-  optional: number,
-  layout: PeImportLayout,
-): void => {
-  if (layout.sectionAlignment !== undefined)
-    bytes.writeUInt32LE(layout.sectionAlignment, optional + 32);
-  if (layout.fileAlignment !== undefined)
-    bytes.writeUInt32LE(layout.fileAlignment, optional + 36);
-};
 
 type PeImportFixtureFunction =
   | { readonly name: string; readonly hint?: number }
@@ -71,14 +56,13 @@ export const peImportImage = (
      * `sectionAlignment`/`fileAlignment` are written only when supplied; the default fixtures
      * leave those optional-header fields zero, and changing that would rewrite their bytes.
      */
-    readonly layout?: Partial<PeImportLayout>;
+    readonly layout?: Partial<PeFixtureLayout>;
   } = {},
 ): Buffer => {
   const sectionBytes = options.sectionBytes ?? SECTION_BYTES;
   const layout = peImportLayout(options.layout);
   const sectionRva = layout.sectionRva;
   const sectionOffset = layout.sectionOffset;
-  const headerBytes = layout.headerBytes;
   const bits = options.bits ?? 64;
   const dlls = options.dlls ?? [
     {
@@ -93,28 +77,13 @@ export const peImportImage = (
   const bytes = Buffer.alloc(sectionOffset + sectionBytes);
   const wide = bits === 64;
   const thunkSize = wide ? 8 : 4;
-  bytes.write("MZ", 0, "ascii");
-  bytes.writeUInt32LE(128, 60);
-  bytes.write("PE\0\0", 128, "ascii");
-  bytes.writeUInt16LE(wide ? 0x8664 : 0x14c, 132);
-  bytes.writeUInt16LE(1, 134);
-  const directoriesAt = wide ? 112 : 96;
-  const optionalSize = directoriesAt + 16 * 8;
-  bytes.writeUInt16LE(optionalSize, 148);
-  const optional = 152;
-  bytes.writeUInt16LE(wide ? 0x20b : 0x10b, optional);
-  if (wide) bytes.writeBigUInt64LE(0x180000000n, optional + 24);
-  else bytes.writeUInt32LE(0x10000000, optional + 28);
-  bytes.writeUInt32LE(16, optional + directoriesAt - 4);
-  bytes.writeUInt32LE(headerBytes, optional + 60);
-  writePeImportAlignments(bytes, optional, layout);
-  const section = optional + optionalSize;
-  bytes.write(".idata", section, "ascii");
-  bytes.writeUInt32LE(sectionBytes, section + 8);
-  bytes.writeUInt32LE(sectionRva, section + 12);
-  bytes.writeUInt32LE(sectionBytes, section + 16);
-  bytes.writeUInt32LE(sectionOffset, section + 20);
-  bytes.writeUInt32LE(0x40000040, section + 36);
+  const { directories, section } = writePeFixtureHeaders(
+    bytes,
+    wide,
+    ".idata",
+    sectionBytes,
+    layout,
+  );
 
   const at = (rva: number) => rva - sectionRva + sectionOffset;
   const writeThunk = (rva: number, value: bigint): void => {
@@ -137,15 +106,12 @@ export const peImportImage = (
   const delayTable = delayCount === 0 ? 0 : place((delayCount + 1) * 32);
 
   if (options.importDirectory !== false) {
-    bytes.writeUInt32LE(importTable, optional + directoriesAt + 8);
-    bytes.writeUInt32LE((importCount + 1) * 20, optional + directoriesAt + 12);
+    bytes.writeUInt32LE(importTable, directories + 8);
+    bytes.writeUInt32LE((importCount + 1) * 20, directories + 12);
   }
   if (delayCount > 0) {
-    bytes.writeUInt32LE(delayTable, optional + directoriesAt + 13 * 8);
-    bytes.writeUInt32LE(
-      (delayCount + 1) * 32,
-      optional + directoriesAt + 13 * 8 + 4,
-    );
+    bytes.writeUInt32LE(delayTable, directories + 13 * 8);
+    bytes.writeUInt32LE((delayCount + 1) * 32, directories + 13 * 8 + 4);
   }
 
   const writeFunctions = (

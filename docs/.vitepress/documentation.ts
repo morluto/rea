@@ -21,6 +21,11 @@ export const documentationSections = [
         "reference/",
       ),
       guideAtRoute(
+        "Windows portable preparation",
+        "/portable-windows",
+        "getting-started/",
+      ),
+      guideAtRoute(
         "Client configuration and troubleshooting",
         "/client-configuration",
         "getting-started/",
@@ -64,6 +69,12 @@ export const documentationSections = [
   {
     text: "Native binaries",
     items: [
+      {
+        text: "Differential verification with an external oracle",
+        source:
+          "guides/native/differential-verification-with-external-oracle.md",
+        route: "/differential-verification-with-external-oracle",
+      },
       {
         text: "Native binary investigation",
         source: "guides/native/native-investigation.md",
@@ -343,6 +354,11 @@ export const documentationSections = [
         source: "guides/managed/protobuf-descriptors.md",
         route: "/protobuf-descriptors",
       },
+      {
+        text: "Feature inventory of .NET assemblies",
+        source: "guides/managed/feature-inventory.md",
+        route: "/managed-feature-inventory",
+      },
       guideAtRoute("IL2CPP metadata", "/il2cpp-metadata"),
     ],
   },
@@ -475,6 +491,11 @@ export const documentationSections = [
       ),
       guideAtRoute("Debian package inspection", "/deb-package"),
       guideAtRoute("CPython pyc inspection", "/python-pyc"),
+      guideAtRoute(
+        "Lua precompiled chunks",
+        "/lua-bytecode",
+        "guides/artifacts/",
+      ),
       guideAtRoute("Erlang BEAM files", "/erlang-beam"),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
@@ -616,6 +637,11 @@ export const documentationSections = [
         text: "RISC-V ELF analysis through Ghidra",
         source: "providers/ghidra-riscv.md",
         route: "/ghidra-riscv",
+      },
+      {
+        text: "32-bit ARM (armhf) analysis through Ghidra",
+        source: "providers/ghidra-arm.md",
+        route: "/ghidra-arm",
       },
       {
         text: "Windows Ghidra P0",

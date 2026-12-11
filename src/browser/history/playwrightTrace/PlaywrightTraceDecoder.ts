@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../../domain/appendToMapList.js";
 import type { StableRegularFileDescriptor } from "../../../filesystem/RegularFile.js";
 import type { PlaywrightTracePort } from "../../../ports/playwrightTrace/PlaywrightTracePort.js";
 import {
@@ -59,9 +60,7 @@ const readStreams = async (
       ...(signal === undefined ? {} : { signal }),
     });
     inventory.streams.push(stream);
-    const previous = profiles.get(member.path) ?? [];
-    previous.push(stream);
-    profiles.set(member.path, previous);
+    appendToMapList(profiles, member.path, stream);
   }
   for (const { entry, member } of selected.filter((row) =>
     row.member.path.endsWith(".network"),

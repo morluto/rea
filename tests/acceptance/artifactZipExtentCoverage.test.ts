@@ -1,3 +1,4 @@
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -62,9 +63,9 @@ cliTest.for([
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
     try {
       const response = await call("inspect_artifact", {});
-      expect(response.isError, JSON.stringify(response)).not.toBe(true);
-      const mcpInspection = artifactInspectionResultSchema.parse(
-        parseEvidence(response.structuredContent).normalized_result,
+      const mcpInspection = evidenceResult(
+        response,
+        artifactInspectionResultSchema,
       );
       expect(
         artifactInventoryResultSchema.parse(
@@ -100,9 +101,9 @@ cliTest.for([
         left: seed,
         right: evidence,
       });
-      expect(compared.isError, JSON.stringify(compared)).not.toBe(true);
-      const comparison = artifactComparisonResultSchema.parse(
-        parseEvidence(compared.structuredContent).normalized_result,
+      const comparison = evidenceResult(
+        compared,
+        artifactComparisonResultSchema,
       );
       expect(
         comparison.changes.find((change) => change.logical_path === hidden.name)
@@ -161,12 +162,7 @@ cliTest(
     if (call === undefined)
       throw new Error("Expected the compiled MCP fixture");
     const response = await call("inspect_nuget_nupkg", { path });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    expect(
-      nugetNupkgSchema.parse(
-        parseEvidence(response.structuredContent).normalized_result,
-      ),
-    ).toEqual(report);
+    expect(evidenceResult(response, nugetNupkgSchema)).toEqual(report);
     expect(report.contents.map((entry) => entry.path)).not.toContain(
       hidden.name,
     );

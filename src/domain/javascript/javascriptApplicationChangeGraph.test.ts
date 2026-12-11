@@ -1,15 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  createJavaScriptApplicationEdge,
-  createJavaScriptApplicationGraph,
-  type JavaScriptApplicationGraph,
-} from "./javascriptApplicationGraph.js";
+import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js";
 import {
   graphComparisonInput,
-  artifactEvidence,
-  completeCoverage,
-  canonicalModuleNode,
+  canonicalModuleGraphFixture,
 } from "./javascriptApplicationGraph.fixture.js";
 import { compareJavaScriptApplicationVersions } from "./javascriptApplicationVersionComparison.js";
 
@@ -21,34 +15,17 @@ const digest = (value: number): string => value.toString(16).padStart(64, "0");
 const buildGraph = (
   artifactSha: string,
   changed: number,
-): JavaScriptApplicationGraph => {
-  const nodes = ["a", "b", "c", "d"].map((name, index) =>
-    canonicalModuleNode(artifactSha, `${name}.js`, {
+): JavaScriptApplicationGraph =>
+  canonicalModuleGraphFixture(
+    artifactSha,
+    ["a", "b", "c", "d"],
+    [["a", "b", "imports"]],
+    (_name, index) => ({
       structural_fingerprint_sha256: digest(index + 1),
       structural_fingerprint_algorithm: "fixture",
       source_sha256: digest(index === 1 || index === 3 ? changed : 0),
     }),
   );
-  const [a, b] = nodes;
-  if (a === undefined || b === undefined)
-    throw new Error("Missing fixture node");
-  return createJavaScriptApplicationGraph({
-    schema: "JavaScriptApplicationGraph",
-    root_node_ids: [a.node_id],
-    nodes,
-    edges: [
-      createJavaScriptApplicationEdge({
-        source_node_id: a.node_id,
-        target_node_id: b.node_id,
-        relation: "imports",
-        properties: {},
-        evidence: artifactEvidence(artifactSha, "a.js"),
-      }),
-    ],
-    coverage: completeCoverage,
-    limitations: [],
-  });
-};
 
 describe("application change graph", () => {
   it("anchors each changed_from edge to its own right-hand observation", () => {

@@ -2,6 +2,7 @@ import type { RetainedBrowserScenarioCapture } from "./browserScenarioCapture.js
 import type { BrowserScenarioStep } from "./browserScenarioCaptureValues.js";
 import { z } from "zod";
 import { digestCanonicalValue } from "./canonicalDigest.js";
+import { comparisonStatusForRows } from "./comparisonStatus.js";
 import {
   actionState,
   artifactEvidenceState,
@@ -106,20 +107,18 @@ export const compareBrowserScenarios = (
       : compared.steps.length === 0
         ? "failed"
         : "partial";
-  const stepStatuses = compared.steps.map(({ status }) => status);
   const equalityEligible =
     input.before_scenario.completeness.equality_eligible &&
     input.after_scenario.completeness.equality_eligible &&
     alignmentStatus === "aligned";
-  const overallStatus = stepStatuses.includes("changed")
-    ? "changed"
-    : stepStatuses.includes("unknown") || !equalityEligible
-      ? "unknown"
-      : "unchanged";
+  const overallStatus = comparisonStatusForRows(compared.steps);
 
   return browserScenarioDiffSchema.parse({
     comparison_kind: "browser_scenario",
-    overall_status: overallStatus,
+    overall_status:
+      overallStatus === "unchanged" && !equalityEligible
+        ? "unknown"
+        : overallStatus,
     normalization,
     alignment: {
       status: alignmentStatus,
@@ -211,18 +210,13 @@ const compareAlignedSteps = (
       diff === null ? [] : [diff],
     );
     totalArtifactDiffs += reportable.length;
-    const statuses = artifacts.map(({ status }) => status);
     steps.push({
       step_id: stepId,
       before_step_index: beforeStep.step_index,
       after_step_index: afterStep.step_index,
       before_action: beforeStep.action,
       after_action: afterStep.action,
-      status: statuses.includes("changed")
-        ? "changed"
-        : statuses.includes("unknown")
-          ? "unknown"
-          : "unchanged",
+      status: comparisonStatusForRows(artifacts),
       artifact_diffs: reportable,
     });
   }

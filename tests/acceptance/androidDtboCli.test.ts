@@ -1,12 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { DEFAULT_ANDROID_DTBO_READER_LIMITS } from "../../src/domain/artifactReaderLimits.js";
 import { ANDROID_DTBO_MAGIC } from "../../src/domain/firmware/androidDtboFormat.js";
 import {
@@ -26,14 +24,7 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
 
     expect(graph.manifest.root_format).toBe("android-dtbo");
     expect(graph.coverage.status).toBe("complete");
@@ -97,14 +88,7 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", mixedPath, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     expect(graph.coverage.status).toBe("complete");
     expect(
       graph.occurrences.find((row) => row.logical_path === "dtbo-1.dtbo")
@@ -173,12 +157,7 @@ cliTest(
         "--json",
       ],
     });
-    expect(admitted.exitCode, admitted.stdout + admitted.stderr).toBe(0);
-    const admittedGraph = artifactInventoryResultSchema.parse(
-      artifactInspectionResultSchema.parse(
-        parseEvidence(admitted.json).normalized_result,
-      ).substeps[0]?.evidence.normalized_result,
-    );
+    const { graph: admittedGraph } = readArtifactInspection(admitted);
     expect(admittedGraph.effective_limits?.android_dtbo?.entry_count).toBe(
       defaultCount + 1,
     );

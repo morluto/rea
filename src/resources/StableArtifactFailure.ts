@@ -269,13 +269,6 @@ export const artifactFileCleanupError = (
   return error;
 };
 
-/** Preserve the original close failure when the reader has no cleanup evidence. */
-export const projectArtifactCloseFailure = (
-  cause: unknown,
-  providerId: string,
-  operation: string,
-): unknown => artifactFileCleanupError(cause, providerId, operation) ?? cause;
-
 /** Close a provider's descriptor scope and preserve its cleanup leases on failure. */
 export const closeArtifactResources = async (
   close: () => Promise<void>,
@@ -285,7 +278,7 @@ export const closeArtifactResources = async (
   try {
     await close();
   } catch (cause: unknown) {
-    throw projectArtifactCloseFailure(cause, provider.id, operation);
+    throw artifactFileCleanupError(cause, provider.id, operation) ?? cause;
   }
 };
 

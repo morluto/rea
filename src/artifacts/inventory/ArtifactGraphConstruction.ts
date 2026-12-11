@@ -1,4 +1,7 @@
-import { appendToMapList } from "../../domain/appendToMapList.js";
+import {
+  appendToMapList,
+  groupByNonNullKey,
+} from "../../domain/appendToMapList.js";
 import { artifactFormatDescriptor } from "../artifactFormats.js";
 import {
   isStandaloneArtifactFormat,
@@ -71,14 +74,10 @@ export interface MutableOccurrence {
 /** Index destination paths without mixing in declaration query names or choosing an owner. */
 export const indexDestinationOccurrencesByPath = (
   occurrences: readonly MutableOccurrence[],
-): ReadonlyMap<string, readonly MutableOccurrence[]> => {
-  const byPath = new Map<string, MutableOccurrence[]>();
-  for (const occurrence of occurrences) {
-    if (!hasDestinationPath(occurrence.entry_kind)) continue;
-    appendToMapList(byPath, occurrence.logical_path, occurrence);
-  }
-  return byPath;
-};
+): ReadonlyMap<string, readonly MutableOccurrence[]> =>
+  groupByNonNullKey(occurrences, (occurrence) =>
+    hasDestinationPath(occurrence.entry_kind) ? occurrence.logical_path : null,
+  );
 
 /**
  * Create an occurrence before its bytes are read. A container suffix is not a
@@ -748,10 +747,11 @@ export const classifyArtifactHeader = (
             : undefined;
         const record =
           (observed?.length ?? 0) > (inline?.length ?? 0) ? observed : inline;
-        if (record !== undefined && parsePeRecordStructure(record).ok) {
-          // Target admission's parser owns the machine and optional-header
-          // agreement; a structure it refuses keeps an unknown architecture.
-          const facts = parsePeRecordFacts(record, undefined);
+        const structure =
+          record === undefined ? undefined : parsePeRecordStructure(record);
+        if (structure?.ok) {
+          // Target admission owns machine and optional-header agreement.
+          const facts = parsePeRecordFacts(structure.value, undefined);
           return {
             format: "pe",
             architecture: facts.ok ? facts.value.metadata.architecture : null,

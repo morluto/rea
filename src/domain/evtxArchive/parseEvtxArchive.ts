@@ -1,3 +1,4 @@
+import { crc32 } from "node:zlib";
 import { hasEvtxHeader } from "./evtxArchiveFormat.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
@@ -67,17 +68,6 @@ const timestamp = (bytes: Buffer, offset: number) => {
   };
 };
 
-/** CRC32 (IEEE 802.3), the checksum EVTX uses for chunk headers. */
-const crc32 = (bytes: Buffer): number => {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1)
-      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-};
-
 /**
  * EVTX stores the checksum as CRC32 over the 512-byte chunk header, skipping
  * bytes `0x78..0x7f`, including the stored checksum at `0x7c`.
@@ -86,11 +76,9 @@ const chunkChecksumMatches = (
   chunk: Buffer,
   reading: BinaryReader,
 ): boolean => {
-  const signed = Buffer.concat([
-    chunk.subarray(0, 0x78),
-    chunk.subarray(0x80, CHUNK_HEADER_BYTES),
-  ]);
-  return crc32(signed) >>> 0 === reading.u32(0x7c);
+  const prefixCrc = crc32(chunk.subarray(0, 0x78));
+  const checksum = crc32(chunk.subarray(0x80, CHUNK_HEADER_BYTES), prefixCrc);
+  return checksum === reading.u32(0x7c);
 };
 
 const diagnose = (
@@ -448,9 +436,7 @@ export const parseEvtxArchive = (
   // Coverage describes what the walk lost, so it is decided before the page
   // note: records outside the selected window were examined, not lost.
   const complete =
-    !state.diagnosticsSuppressed &&
-    state.diagnostics.length === 0 &&
-    chunks.length === usedSlotCount;
+    state.diagnostics.length === 0 && chunks.length === usedSlotCount;
   const page = recordPage(state);
   if (page.next_offset !== null)
     state.diagnostics.push({

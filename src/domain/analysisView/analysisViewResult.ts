@@ -1,3 +1,4 @@
+import { artifactFamilyClusteringSummaryViewResultSchema } from "./summarySchemas/artifactFamilyClusteringSummarySchema.js";
 import {
   NATIVE_INVENTORY_OPERATIONS,
   nativeInventoryOperationSchema,
@@ -331,6 +332,7 @@ import { vsixPackageSummaryViewResultSchema } from "./summarySchemas/vsixPackage
 import { bamlDocumentSummaryViewResultSchema } from "./summarySchemas/bamlDocumentSummarySchema.js";
 import { uniffiLibrarySummaryViewResultSchema } from "./summarySchemas/uniffiLibrarySummarySchema.js";
 import { protobufDescriptorsSummaryViewResultSchema } from "./summarySchemas/protobufDescriptorsSummarySchema.js";
+import { managedFeatureInventorySummaryViewResultSchema } from "./summarySchemas/managedFeatureInventorySummarySchema.js";
 import { wasmArtifactSummaryViewResultSchema } from "./summarySchemas/wasmArtifactSummarySchema.js";
 import {
   webBundlePageViewResultSchema,
@@ -417,6 +419,7 @@ export {
   nativeExportsSummaryViewResultSchema,
   nativeFeatureTraceSummaryViewResultSchema,
   nativeFunctionMatchingSummaryViewResultSchema,
+  artifactFamilyClusteringSummaryViewResultSchema,
   nativeFunctionSummaryViewResultSchema,
   nativeInventorySummaryViewResultSchema,
   nativeLoadImageSummaryViewResultSchema,
@@ -446,6 +449,7 @@ export {
   bamlDocumentSummaryViewResultSchema,
   uniffiLibrarySummaryViewResultSchema,
   protobufDescriptorsSummaryViewResultSchema,
+  managedFeatureInventorySummaryViewResultSchema,
   wasmArtifactSummaryViewResultSchema,
   webBundlePageViewResultSchema,
   webBundleSummaryViewResultSchema,
@@ -474,6 +478,7 @@ const viewResultBase = {
     "inspect_baml",
     "inspect_uniffi_library",
     "recover_protobuf_descriptors",
+    "inventory_managed_features",
     "inspect_oci_image_layout",
     "inspect_erlang_beam",
     "inspect_devicetree",
@@ -890,6 +895,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     nativeProcedureReferencesSummaryViewResultSchema,
     nativeLoadImageSummaryViewResultSchema,
     nativeFunctionMatchingSummaryViewResultSchema,
+    artifactFamilyClusteringSummaryViewResultSchema,
     nativeFunctionSummaryViewResultSchema,
     sourceToBundleSummaryViewResultSchema,
     endpointComparisonSummaryViewResultSchema,
@@ -908,6 +914,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     bamlDocumentSummaryViewResultSchema,
     uniffiLibrarySummaryViewResultSchema,
     protobufDescriptorsSummaryViewResultSchema,
+    managedFeatureInventorySummaryViewResultSchema,
     ociImageLayoutSummaryViewResultSchema,
   ]),
   z.strictObject({
@@ -1146,6 +1153,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     inventory_evidence_ids: z.array(prefixedDigestSchema("ev")).min(1),
     source_complete: z.boolean(),
     items: artifactInventoryItemsSchema,
+    byte_limited: z.literal(true).optional(),
     ...viewResultBase,
   }),
 ]);

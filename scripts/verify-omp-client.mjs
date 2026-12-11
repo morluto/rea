@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import { verifyClientSetup } from "./verify/clients/setup.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
@@ -29,6 +29,11 @@ assert(
 );
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const { TOOL_CONTRACTS, toolContract } = await importSelectedRuntime(
+  runtimeRoot,
+  "contracts/toolContracts.js",
+  ["TOOL_CONTRACTS", "toolContract"],
+);
 const command = process.env.REA_VERIFY_OMP_COMMAND ?? "omp";
 const mode = process.argv[2] ?? "call";
 assert(
@@ -164,6 +169,7 @@ await withVerifierCleanup(async () => {
         const { evidence } = await assertClientJavaScriptFixtureEvidence(
           JSON.parse(evidenceReply.content),
           target,
+          toolContract,
         );
         const bytes = JSON.stringify(evidence);
         artifactDigest = createHash("sha256").update(bytes).digest("hex");

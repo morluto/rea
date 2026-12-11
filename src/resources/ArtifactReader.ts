@@ -270,6 +270,7 @@ export interface ArtifactReader {
     | "game-boy-rom"
     | "gba-rom"
     | "nds"
+    | "lua-bytecode"
     | "mega-drive-rom"
     | "n64-rom"
     | "psx-exe"
@@ -657,6 +658,12 @@ export const malformedArtifact = (
     { kind: "malformed", format, detail, ...located(offset, field) },
     options,
   );
+
+/** Bind the diagnostic used when bytes break a named format's rules. */
+export const malformedArtifactFor =
+  (format: string, label: string) =>
+  (detail: string, site?: ArtifactFormatSite): ArtifactReaderFailure =>
+    malformedArtifact(format, `${label} is malformed: ${detail}`, site);
 
 /**
  * The throwable for a failure a reader established. Bytes that came up short

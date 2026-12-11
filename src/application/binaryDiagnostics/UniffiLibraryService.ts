@@ -7,8 +7,8 @@ import {
   uniffiLibrarySchema,
 } from "../../domain/native/uniffiLibrary.js";
 import type { Result } from "../../domain/result.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { observedFileEvidenceFor } from "../observedFileEvidence.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_uniffi_library";
 
@@ -24,7 +24,7 @@ export class UniffiLibraryService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectUniffiLibraryInputSchema,
@@ -32,14 +32,13 @@ export class UniffiLibraryService {
         provider: this.provider,
         invalidOutputMessage:
           "UniFFI library provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          report.artifact.bytes <= parameters.max_file_bytes &&
-          report.coverage.exports <= parameters.max_entries &&
-          report.coverage.uniffi_exports <= report.coverage.exports,
-        buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(value, identity, OPERATION, parameters),
+        validateReport: inspection.reportAtPath(
+          (report, parameters) =>
+            report.artifact.bytes <= parameters.max_file_bytes &&
+            report.coverage.exports <= parameters.max_entries &&
+            report.coverage.uniffi_exports <= report.coverage.exports,
+        ),
+        buildEvidence: observedFileEvidenceFor(OPERATION),
       },
       rawInput,
       options,

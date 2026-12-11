@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isRecord } from "../kernel/isRecord.js";
 import { isExactJsonNumber } from "./exactJsonNumber.js";
 import { quotedExcerpt } from "./excerpt.js";
 
@@ -30,12 +31,7 @@ export const retainRoundedAsarSize = (
 
 /** Shared ASAR node declarations; consumers select only the fields they interpret. */
 export const asarNodeSchema = z.looseObject({
-  files: z
-    .custom<Record<string, unknown>>(
-      (value) =>
-        value !== null && typeof value === "object" && !Array.isArray(value),
-    )
-    .optional(),
+  files: z.custom<Record<string, unknown>>(isRecord).optional(),
   link: z.string().optional(),
   size: asarDeclaredSizeSchema.optional(),
   offset: z.string().optional(),
