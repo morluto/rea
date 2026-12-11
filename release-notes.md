@@ -1999,6 +1999,7 @@
 * share graph ordering diagnostics ([#18359](https://github.com/morluto/rea/issues/18359)) ([bf403ab](https://github.com/morluto/rea/commit/bf403abbaf2513afbb81b33762d9eae0a9513e26))
 * share grouping by known comparison keys ([#18155](https://github.com/morluto/rea/issues/18155)) ([e15097e](https://github.com/morluto/rea/commit/e15097e0bf49ad7e105788ba7e0e3177186ca2c3))
 * share handheld ROM hex formatting ([#17935](https://github.com/morluto/rea/issues/17935)) ([8e7ba25](https://github.com/morluto/rea/commit/8e7ba2599e16d7d635f4aa60cac03b2ee83538e8))
+* share Hopper artifact scope cleanup ([#19117](https://github.com/morluto/rea/issues/19117)) ([a630688](https://github.com/morluto/rea/commit/a630688fb16b1e7934750e47880893c43a3b3301))
 * share Hopper image rejection construction ([#17972](https://github.com/morluto/rea/issues/17972)) ([02ab427](https://github.com/morluto/rea/commit/02ab42739a18cb7da146bee51b2e6b4ee5e127cc))
 * share IL2CPP scan overlay setup ([#19112](https://github.com/morluto/rea/issues/19112)) ([0348d96](https://github.com/morluto/rea/commit/0348d9652b961f2eb9a7a5f48e8b3539edd5c7d2))
 * share Image4 constructed value note ([#18425](https://github.com/morluto/rea/issues/18425)) ([c63f699](https://github.com/morluto/rea/commit/c63f69998f8429c397e01d5ff165ac4ab4e09e2e))
