@@ -165,10 +165,7 @@ export const runOnSessionTarget =
     return publishCliAnalysisEvidence(result, {
       operation,
       signal,
-      detail: delivery.detail,
-      evidenceOutput: delivery.evidenceOutput,
-      rerunRecoversResult: delivery.rerunRecoversResult,
-      ...(delivery.view === undefined ? {} : { view: delivery.view }),
+      ...delivery,
     });
   };
 
@@ -395,10 +392,7 @@ export const deliverWithService =
       providerId,
       operation: context.operation,
       signal: context.signal,
-      detail: delivery.detail,
-      evidenceOutput: delivery.evidenceOutput,
-      rerunRecoversResult: delivery.rerunRecoversResult,
-      ...(delivery.view === undefined ? {} : { view: delivery.view }),
+      ...delivery,
     });
   };
 
