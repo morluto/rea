@@ -1965,6 +1965,7 @@
 * share Kilo client path fallback ([#18249](https://github.com/morluto/rea/issues/18249)) ([f623164](https://github.com/morluto/rea/commit/f62316495a9c037f401dbf84b354ba2212390e9b))
 * share ledger obligation grouping ([#18174](https://github.com/morluto/rea/issues/18174)) ([c6cd0dd](https://github.com/morluto/rea/commit/c6cd0dd231f5a29c98a0916168fb3a5a87fd1c0c))
 * share lint expression unwrapping ([#18211](https://github.com/morluto/rea/issues/18211)) ([9d94033](https://github.com/morluto/rea/commit/9d940335cb5eaefaa2f2c0fd935db99b28acfba9))
+* share location fields in desktop row suggestions ([#18998](https://github.com/morluto/rea/issues/18998)) ([082e8dd](https://github.com/morluto/rea/commit/082e8ddbc76e835cd295e6f6250125f2ad48b51f))
 * share macOS package XML size refusal assembly ([#18113](https://github.com/morluto/rea/issues/18113)) ([c05bb7b](https://github.com/morluto/rea/commit/c05bb7bd25bcfcb8f19d78a2cdcda6516a5409d6))
 * share malformed artifact error builders ([#18127](https://github.com/morluto/rea/issues/18127)) ([03e2c02](https://github.com/morluto/rea/commit/03e2c026caf496849aee2c79162b49ed42cf0be8))
 * share malformed binary rejection ([#17948](https://github.com/morluto/rea/issues/17948)) ([153866f](https://github.com/morluto/rea/commit/153866f369f9b7ffebb4cb404904b7bd08b8fe0f))
