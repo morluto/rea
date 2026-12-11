@@ -1682,6 +1682,7 @@
 * reuse ordered observation grouping ([#18417](https://github.com/morluto/rea/issues/18417)) ([781d1de](https://github.com/morluto/rea/commit/781d1decf6596f4b744dacb7978819aa145b6106))
 * reuse ordered process child grouping ([#18415](https://github.com/morluto/rea/issues/18415)) ([79d4540](https://github.com/morluto/rea/commit/79d4540a57ea7ee8ae729cc18a2e67a9e57728f3))
 * reuse ordered UEFI extraction pagination ([#17743](https://github.com/morluto/rea/issues/17743)) ([f9ece4e](https://github.com/morluto/rea/commit/f9ece4e5777b625ccd3c9c49bc67a8b860598d3a))
+* reuse ordering for reconstruction Evidence closure ([#18980](https://github.com/morluto/rea/issues/18980)) ([8bf6e67](https://github.com/morluto/rea/commit/8bf6e671d497be1b6fb684b7c2b001a78c180808))
 * reuse package manifest own-field reads ([#17961](https://github.com/morluto/rea/issues/17961)) ([a2d870e](https://github.com/morluto/rea/commit/a2d870ee8cf99795acd8e198c3d58c55b4bafa5f))
 * reuse paging in retained native observations ([#18158](https://github.com/morluto/rea/issues/18158)) ([6347eb2](https://github.com/morluto/rea/commit/6347eb24982b2c4f3a758b991620e87f2a6a4329))
 * reuse parameter budget helpers for ELF reads ([#18277](https://github.com/morluto/rea/issues/18277)) ([aa440a5](https://github.com/morluto/rea/commit/aa440a5f2cb5c501c3ca46cb0eb1752bba7ac628))
