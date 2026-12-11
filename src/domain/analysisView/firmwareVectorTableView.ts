@@ -156,15 +156,19 @@ export const projectFirmwareVectorTableView = (
     return completeSummaryView(shared, view, context, primarySlotCount(r));
 
   const { collection } = view;
+  // Each page reads one collection, so its rows share that collection's shape.
   const selected =
     collection === "anomalies"
       ? selectViewRows(r.anomalies, view, undefined, anomalyRow)
-      : selectViewRows(
+      : (selectViewRows(
           r[collection],
           view,
           undefined,
           indexedRow<(typeof r)[typeof collection][number]>,
-        );
+        ) as {
+          rows: z.output<typeof firmwareVectorTableViewItemsSchema>;
+          total: number;
+        });
 
   return selectedReportView(shared, view, { vector_table: context }, selected);
 };
