@@ -295,6 +295,8 @@ const validateCliOutputControls = (
       {
         unclosed_slice:
           "The --filter-output expression has a slice without a closing ]. Close the slice or remove --filter-output.",
+        unexpected_slice_close:
+          "The --filter-output expression has a closing ] without a matching [. Remove the extra ] or remove --filter-output.",
         extra_slice_bounds:
           "The --filter-output expression has a slice with more than two bounds. Use [start,end].",
         invalid_slice_bound:
