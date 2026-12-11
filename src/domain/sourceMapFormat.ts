@@ -726,26 +726,21 @@ export const inspectSourceMapSourceContent = (
   }
   const hasObservedContent =
     options.hasObservedContent ?? ((content: string) => content.length > 0);
-  const hasContent = (
-    inspection: ReturnType<typeof inspectSourceMapValue>,
-  ): boolean =>
-    inspection.declarations.some(
-      (declaration) =>
-        declaration.content !== null && hasObservedContent(declaration.content),
-    );
+  const hasContent = (content: string | null | undefined): boolean =>
+    content != null && hasObservedContent(content);
   try {
+    const { declarations } = inspectSourceMapValue(value, options);
     return {
-      embedded: hasContent(inspectSourceMapValue(value, options)),
+      embedded: declarations.some(({ content }) => hasContent(content)),
       complete: true,
     };
   } catch (failure) {
     if (!isSourceMapFailure(failure)) throw failure;
     let embedded = false;
     const observe = (leaf: z.output<typeof leafSchema>): void => {
-      embedded ||= leaf.sources.some((_source, index) => {
-        const content = leaf.sourcesContent?.[index];
-        return content != null && hasObservedContent(content);
-      });
+      embedded ||= leaf.sources.some((_source, index) =>
+        hasContent(leaf.sourcesContent?.[index]),
+      );
     };
     if (isVersion3Map(value))
       walkSourceMapStructure(value, options, (_node, leaf) => observe(leaf), {
