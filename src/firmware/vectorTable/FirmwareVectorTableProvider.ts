@@ -1,6 +1,6 @@
+import { firmwareInputFileSizeConstraint } from "../FirmwareFailures.js";
 import { firmwareSvdXmlInputError } from "../firmwareSvdXmlInputError.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -328,42 +328,13 @@ const vectorTableFailure = (
         }
         return undefined;
       },
-      fileSize: (failure) => {
-        const requiredBytes =
-          failure.observedBytes === undefined
-            ? undefined
-            : failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-              ? Number(failure.observedBytes)
-              : failure.observedBytes;
-        return parseLimitConstraint(
+      fileSize: (failure) =>
+        firmwareInputFileSizeConstraint(
           OPERATION,
-          "file-size",
-          decodeLimit(
-            FORMAT,
-            failure.message,
-            {
-              name: "max_file_bytes",
-              maximum: input.max_file_bytes,
-              ...(requiredBytes === undefined
-                ? {}
-                : { required: requiredBytes }),
-            },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: {
-              ...firmwareVectorBudgetLimit(
-                "max_file_bytes",
-                input.max_file_bytes,
-              ),
-              ...(typeof requiredBytes === "number"
-                ? { required_value: requiredBytes }
-                : {}),
-            },
-          },
-        );
-      },
+          FORMAT,
+          failure,
+          firmwareVectorBudgetLimit("max_file_bytes", input.max_file_bytes),
+        ),
     }),
   );
   if (completed !== undefined) primary.retainPartialObservation(completed);
