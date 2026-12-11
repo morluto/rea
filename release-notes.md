@@ -1053,6 +1053,7 @@
 * **evidence:** share revision field issue construction ([#17261](https://github.com/morluto/rea/issues/17261)) ([b8aa14f](https://github.com/morluto/rea/commit/b8aa14f2bbd968a5f132550e6cecd671d7d93aca))
 * **evidence:** share semantic event relation projection ([#16528](https://github.com/morluto/rea/issues/16528)) ([5e94333](https://github.com/morluto/rea/commit/5e94333dcbb88aafd935f4d0bb9b8313a90b2fa6))
 * **evidence:** share snapshot entry payload handling ([#18971](https://github.com/morluto/rea/issues/18971)) ([68ed739](https://github.com/morluto/rea/commit/68ed7396194b328d60789eed2400de9e761d7ab3))
+* **evidence:** share snapshot entry preparation ([#18974](https://github.com/morluto/rea/issues/18974)) ([6efff54](https://github.com/morluto/rea/commit/6efff54e5f361b4f49ffb8a48f4bae465bf37260))
 * **evidence:** share snapshot entry traversal ([#17537](https://github.com/morluto/rea/issues/17537)) ([5f05287](https://github.com/morluto/rea/commit/5f0528753bc42680c3653250cf911ebbb712b8a8))
 * **evidence:** share source closure omission accounting ([#18867](https://github.com/morluto/rea/issues/18867)) ([50ec6b8](https://github.com/morluto/rea/commit/50ec6b834d5e71138829a31ca4b2a4701a696b3e))
 * **evidence:** share strings and names comparison diagnostics ([#18963](https://github.com/morluto/rea/issues/18963)) ([4d5907b](https://github.com/morluto/rea/commit/4d5907b5c0033aa7d671e72ba5485674ac5747b2))
