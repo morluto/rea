@@ -39,7 +39,6 @@ import { MINIMUM_RESPONSE_BYTES } from "../../../src/domain/analysisResourceLimi
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
-  encodeToolResult,
 } from "../../../src/server/toolResultEncoding.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -243,8 +242,10 @@ describe("large complete Evidence MCP delivery", () => {
       false,
     );
     expect(result.isError).not.toBe(true);
+    const text = result.content[0];
+    if (text?.type !== "text") throw new Error("Expected a text result");
     const evidence = toolContract("procedure_pseudo_code").outputSchema.parse(
-      result.structuredContent,
+      JSON.parse(text.text),
     );
     expect(evidence.normalized_result).toBe(payload);
     expect(evidence.raw_result).toEqual(raw);
@@ -275,16 +276,12 @@ describe("large complete Evidence MCP delivery", () => {
     expect(result._meta).toEqual({
       provenance: { untrusted_content: true, source: "analysis_target" },
     });
-    const encoded = encodeToolResult(
-      jsonObjectSchema.parse(evidence),
-      delivery.resultBudgetBytes,
-      "structured-and-text",
-      toolContract("procedure_pseudo_code").returnsTargetContent,
+    const wireResult = (JSON.parse(responseWire) as { result: unknown }).result;
+    expect(wireResult).toEqual(result);
+    expect(result).not.toHaveProperty("structuredContent");
+    expect(JSON.parse(responseWire).result).not.toHaveProperty(
+      "structuredContent",
     );
-    if (!encoded.ok)
-      throw new Error("Expected complete escaped result delivery");
-    expect(encoded.bytes).toBe(Buffer.byteLength(JSON.stringify(result)));
-    expect(JSON.parse(responseWire).result.structuredContent).toEqual(evidence);
   });
 });
 

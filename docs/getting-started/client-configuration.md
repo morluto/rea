@@ -480,9 +480,9 @@ against DeepSeek's API is unverified.
 
 Output schemas are omitted by default (`"REA_MCP_OUTPUT_SCHEMA_PROFILE": "off"`).
 `"compact"` bounds every advertised output schema. Both profiles keep canonical
-result validation and complete structured results; `compact` keeps a widened
-root shape and `off` advertises nothing. See [MCP output schema
-profiles](../reference/mcp-contracts.md#output-schemas).
+result validation; `compact` keeps a widened root shape and sends both structured
+and text results, while `off` advertises nothing and sends the complete JSON in
+text only. See [MCP output schema profiles](../reference/mcp-contracts.md#output-schemas).
 
 ## Kimi Code
 

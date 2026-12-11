@@ -313,7 +313,7 @@ it.each(["REA_MCP_INPUT_SCHEMA_PROFILE", "REA_MCP_OUTPUT_SCHEMA_PROFILE"])(
   },
 );
 
-it("omits output schemas by default and still delivers validated structured results", async () => {
+it("omits output schemas and the duplicate structured copy by default", async () => {
   const session = createTestBinarySession(() => {
     throw new Error("No deep provider may start for a catalog listing");
   });
@@ -337,14 +337,16 @@ it("omits output schemas by default and still delivers validated structured resu
   expect(
     tools.filter(({ outputSchema }) => outputSchema !== undefined),
   ).toEqual([]);
-  // The SDK client accepts structured content from a tool without a listed
-  // output schema; REA validated it against the canonical contract.
+  // Without an advertised schema, the text copy is the only result body.
   const result = await client.callTool({
     name: "list_unknowns",
     arguments: {},
   });
   expect(result.isError).not.toBe(true);
-  expect(result.structuredContent).toEqual({
+  expect(result.structuredContent).toBeUndefined();
+  const text = result.content?.[0];
+  expect(text?.type).toBe("text");
+  expect(text?.type === "text" ? JSON.parse(text.text) : undefined).toEqual({
     result: { items: [], total: 0, offset: 0, next_offset: null },
   });
 });

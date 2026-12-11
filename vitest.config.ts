@@ -184,6 +184,10 @@ export default defineConfig({
       // Nothing a test runs writes to the user's retained-Evidence cache;
       // retention tests select a temporary cache and their own size.
       REA_CLI_RETAINED_EVIDENCE_BYTES: "0",
+      // Most MCP tests read structured results, so advertise the compact
+      // profile in the shared test environment. The production default `off`
+      // wire shape is covered by outputSchemaProfile.test.ts.
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
     },
     maxWorkers: MAX_TEST_WORKERS,
     projects,

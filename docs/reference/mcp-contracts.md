@@ -29,10 +29,12 @@ can be passed directly to `compare_functions`, and `inspect_artifact` Evidence
 to `compare_artifacts`. Use `get_evidence_bundle` when the task needs broader
 retained session history or an explicit bundle for transfer.
 
-Every successful result an REA tool returns puts all of its facts in
-`structuredContent`, and its first text block is the serialization of that
-same value, so an agent receives them whether its client forwards structured
-content or only text. Failures omit `structuredContent` and carry their facts
+Every successful result an REA tool returns puts all of its facts in its
+first text block. When an output schema is advertised (`compact`), the same
+value is also sent as `structuredContent`, so an agent receives it whether its
+client forwards structured content or only text. With the default `off`
+profile, REA omits `structuredContent` and sends the complete JSON in text only.
+Failures omit `structuredContent` and carry their facts
 in text (see
 [error recovery and deadline ownership](#error-recovery-and-deadline-ownership)),
 and a forwarded provider tool can append upstream content after REA's value.
@@ -2717,9 +2719,10 @@ failure is in [#2512](https://github.com/morluto/rea/issues/2512)). Select
 `compact` to bound every advertised output schema to 4,096 bytes. A registration
 that selects `full` fails at startup with a configuration error naming the
 setting. Both profiles keep the same named canonical tool contract for server-side result
-validation and still returns complete `structuredContent` and text results;
-the MCP specification does not require an output schema for
-`structuredContent`.
+validation. `compact` sends complete `structuredContent` and text results;
+`off` sends the text result only, because it does not advertise any output
+schema for `structuredContent`. The MCP specification does not require an
+output schema for `structuredContent`.
 
 For the 1 MiB FastMCP SSE limit reported by Unsloth in
 [#9093](https://github.com/morluto/rea/issues/9093), see the

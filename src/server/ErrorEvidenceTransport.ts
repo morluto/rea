@@ -552,7 +552,20 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       !isCallToolResult(paged.result) ||
       paged.result.isError !== true
     ) {
-      await this.transport.send(paged, options);
+      // The SDK validates a successful result against its registered output
+      // schema. When tools/list omits that schema, do not repeat the validated
+      // value as structuredContent on the wire; its text copy is complete.
+      let wire = paged;
+      if (
+        isJSONRPCResultResponse(paged) &&
+        isCallToolResult(paged.result) &&
+        this.outputPresentation === undefined &&
+        paged.result.structuredContent !== undefined
+      ) {
+        const { structuredContent: _structured, ...result } = paged.result;
+        wire = { ...paged, result };
+      }
+      await this.transport.send(wire, options);
       return;
     }
     // Oversized recovery has already consumed this private structured carrier.
