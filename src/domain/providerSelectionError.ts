@@ -173,8 +173,27 @@ const providerSelectionUserMessage = (
         ? "No analysis tool that can open this file is set up on this computer yet."
         : "Provider selection failed local readiness checks. No target-support refusal was reported. Review the local provider diagnostics or run `rea doctor`, then retry.";
     case "target_unsupported":
-      return "The selected analysis provider does not support this target. Choose another provider or open a supported extracted binary.";
+      return unsupportedTargetRecovery(options);
     case "invalid_options":
       return "The analysis provider selection or open options are invalid. Correct them and try again.";
   }
+};
+
+/** Name another supporting provider only when one remains among the candidates. */
+const unsupportedTargetRecovery = (
+  options: ProviderSelectionErrorOptions,
+): string => {
+  const targetRejected = new Set(
+    (options.rejections ?? [])
+      .filter(({ origin }) => origin === "target")
+      .map(({ providerId }) => providerId),
+  );
+  const alternatives = options.candidateIds.filter(
+    (providerId) =>
+      providerId !== options.requestedProviderId &&
+      !targetRejected.has(providerId),
+  );
+  if (alternatives.length > 0)
+    return `The selected analysis provider does not support this target. Choose another provider (${alternatives.join(", ")}) or open a supported extracted binary.`;
+  return "The selected analysis provider does not support this target. No other configured provider supports it either; open a supported extracted binary.";
 };
