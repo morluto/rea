@@ -601,16 +601,9 @@ export class RizinDebugSessionManager {
       const stopped = await this.#stopDebuggerOnly(session);
       const capturedOutput = this.#startupCapturedOutput(session);
       if (stopped.status !== "incomplete") this.#sessions.remove(session);
-      let primary: AnalysisError;
-      if (cancellation !== undefined) {
-        primary = cancelledBy("start_rizin_debug_session", cancellation, {
-          capturedOutput,
-        });
-        // Cancellation stays the reported reason. The session is removed
-        // after the stop, so this is the caller's only record that the
-        // target may still be running.
+      const retainStartupDetachUncertainty = (error: AnalysisError): void => {
         if (inferiorUnknownReason(stopped) !== undefined)
-          primary.retainSecondaryFailure(
+          error.retainSecondaryFailure(
             new AnalysisCapabilityUnavailableError(
               "rizin",
               "start_rizin_debug_session",
@@ -626,6 +619,16 @@ export class RizinDebugSessionManager {
                   },
             ),
           );
+      };
+      let primary: AnalysisError;
+      if (cancellation !== undefined) {
+        primary = cancelledBy("start_rizin_debug_session", cancellation, {
+          capturedOutput,
+        });
+        // Cancellation stays the reported reason. The session is removed
+        // after the stop, so this is the caller's only record that the
+        // target may still be running.
+        retainStartupDetachUncertainty(primary);
       } else if (protocolFailure !== undefined)
         primary = new AnalysisCapabilityUnavailableError(
           "rizin",
@@ -661,23 +664,7 @@ export class RizinDebugSessionManager {
         );
         // The protocol error can race with the startup deadline while stop
         // waits for the command transport. Preserve that late uncertainty.
-        if (inferiorUnknownReason(stopped) !== undefined)
-          primary.retainSecondaryFailure(
-            new AnalysisCapabilityUnavailableError(
-              "rizin",
-              "start_rizin_debug_session",
-              session.protocolError === undefined
-                ? RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION
-                : `${session.protocolError.reason} ${RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION}`,
-              session.protocolError === undefined
-                ? undefined
-                : {
-                    diagnostics: {
-                      session_stop: session.protocolError.code,
-                    },
-                  },
-            ),
-          );
+        retainStartupDetachUncertainty(primary);
       }
       return err(
         this.#finalizeFailure(
