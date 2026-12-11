@@ -192,7 +192,7 @@ it.each(["empty", "owned", "unreleased"] as const)(
       home,
       undefined,
       { HOME: home, CLAUDE_CONFIG_DIR: join(home, "other-profile") },
-      "linux",
+      HOST_PLATFORM.platform,
     );
     const held = holdReadHandle(
       path,
