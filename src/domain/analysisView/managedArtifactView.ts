@@ -1,3 +1,8 @@
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { evidenceFileTarget } from "../evidence.js";
@@ -127,12 +132,9 @@ export const projectManagedArtifactView = (
       total,
     );
   }
-  const collection = report[view.collection];
-  const item = collection.slice(view.offset, view.offset + view.limit);
-  return ok({
+  const envelope = {
     kind: "managed" as const,
     view,
-    item,
     ...shared,
     identity_scope,
     source_metadata_status: report.metadata.status,
@@ -142,6 +144,35 @@ export const projectManagedArtifactView = (
           unresolved_module_name: report.metadata.unresolved_module_name,
         }),
     source_coverage: report.coverage,
-    coverage: pageViewCoverage(view.offset, item.length, collection.length),
-  });
+  };
+  const page = <Row>(collection: readonly Row[]) => {
+    const { rows: item, total } =
+      selectByteBoundedViewRowsWithSingleRowFallback(
+        collection,
+        view,
+        { matches: undefined, project: (row) => row },
+        {
+          parentEvidenceId: parent.evidenceId,
+          facet: `managed artifact ${view.collection}`,
+          envelope: {
+            ...envelope,
+            item: [],
+            coverage: PLACEHOLDER_COVERAGE,
+          } as JsonValue,
+        },
+      );
+    return ok({
+      ...envelope,
+      item,
+      coverage: pageViewCoverage(view.offset, item.length, total),
+    });
+  };
+  switch (view.collection) {
+    case "references":
+      return page(report.references);
+    case "resources":
+      return page(report.resources);
+    case "attributes":
+      return page(report.attributes);
+  }
 };
