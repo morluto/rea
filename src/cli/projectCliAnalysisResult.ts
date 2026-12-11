@@ -150,13 +150,10 @@ export const projectCliCommandOutput = <Output>(
   if (!isRecord(candidate)) return output;
   if (typeof candidate.code === "string" && isRecord(candidate.details))
     return projectErrorRecord(candidate, context) as Output;
-  if (
-    isRecord(candidate.error) &&
-    typeof candidate.error.code === "string" &&
-    isRecord(candidate.error.details)
-  ) {
-    const nested = projectErrorRecord(candidate.error, context);
-    return nested === candidate.error
+  const { error } = candidate;
+  if (isRecord(error) && typeof error.code === "string") {
+    const nested = projectErrorRecord(error, context);
+    return nested === error
       ? output
       : ({ ...candidate, error: nested } as Output);
   }
