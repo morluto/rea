@@ -27,6 +27,12 @@ renamed members. The archive root (`.`) is not listed. A name that is not
 strict UTF-8 or that is not a safe relative path, such as `../etc/passwd`, is
 counted and left out, and coverage is `unknown`.
 
+A name is the bytes before the first NUL in its name field, as the kernel reads
+it. Writers can pad the field with extra NUL bytes so that file data is
+aligned; the padding is accepted, and the data offset still follows the whole
+field. A name field with other bytes after its first NUL is counted with the
+names that are not safe paths.
+
 ## Hard links
 
 A `newc` writer stores a hard link once per name, with the shared bytes on
@@ -34,10 +40,12 @@ one record and zero bytes on the others; GNU cpio and the kernel's
 `gen_init_cpio` store them on the last name. Within one archive, REA groups
 regular-file records with a link count above one by device and inode number.
 Each name that stores no bytes then serves the group's one stored range, and
-its `format_metadata.link_data_offset` names that range's offset. A group
-with no stored bytes lists empty files. A group that stores bytes on more than
-one name lists its zero-byte names as `metadata` occurrences without
-contents, and coverage is `unknown`.
+its `format_metadata.link_data_offset` names that range's offset. The stored
+bytes count for the group even when their own name is left out as unsafe. A
+group whose archive ends with its trailer and that stores no bytes lists empty
+files. A group that stores bytes on more than one name, or whose bytes were
+not reached before the walk stopped, lists its zero-byte names as `metadata`
+occurrences without contents, and coverage is `unknown`.
 
 ## Concatenated archives and initramfs images
 
@@ -85,7 +93,10 @@ offset.
 Reader admission uses `artifact_limits.cpio`: `path_bytes` (4,096 by default,
 Linux `PATH_MAX`) bounds one member name or symlink target before it is read,
 and `metadata_bytes` (64 MiB) bounds retained names, link targets and
-per-member metadata, including omitted members. A limit failure retains
+per-member metadata, including omitted members. Every regular-file
+occurrence is also charged against `artifact_limits.expanded_bytes`, including
+each hard-link name that serves a shared range, because each one is hashed and
+can be extracted. A limit failure retains
 earlier observations and names the effective control and required increase.
 Retry the same complete archive with the named field raised:
 

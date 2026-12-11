@@ -496,6 +496,7 @@ const NON_ZIP_FORMATS = {
         path,
         sourceOf(options),
         options.readerLimits?.cpio,
+        options.readerLimits?.expanded_bytes,
       ),
   }),
   "dotnet-resources": container("dotnet-resources", {
