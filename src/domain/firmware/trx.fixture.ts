@@ -68,3 +68,19 @@ export const buildTrxImage = (fixture: TrxImageFixture = {}): Buffer => {
   );
   return Buffer.concat([image, Buffer.from(fixture.trailingBytes ?? [])]);
 };
+
+/**
+ * Oracle: `crc32buf` in OpenWrt's `firmware-utils/src/trx.c`, transcribed
+ * bit by bit. It starts from 0xffffffff, shifts right through the reflected
+ * polynomial 0xedb88320 and returns the register without the final XOR.
+ */
+export const openWrtCrc32buf = (bytes: Uint8Array): number => {
+  let register = 0xffff_ffff;
+  for (const byte of bytes) {
+    register ^= byte;
+    for (let bit = 0; bit < 8; bit += 1)
+      register =
+        (register & 1) === 1 ? (register >>> 1) ^ 0xedb8_8320 : register >>> 1;
+  }
+  return register >>> 0;
+};
