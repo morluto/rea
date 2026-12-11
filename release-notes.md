@@ -468,6 +468,7 @@
 * **evidence:** retain snapshots across duplicate imports ([#15186](https://github.com/morluto/rea/issues/15186)) ([ea9dad0](https://github.com/morluto/rea/commit/ea9dad0039df6a50f09eb53251e10f7392e60313))
 * **evidence:** use ledger lookups for exact record selection ([#15221](https://github.com/morluto/rea/issues/15221)) ([d99b510](https://github.com/morluto/rea/commit/d99b51051c09f1e13dd430151ec78bac9b036555))
 * **firmware:** measure each literal-pool peripheral name once ([3d41ed7](https://github.com/morluto/rea/commit/3d41ed79acb270fd673fa69d5adefbceadcd9f4f))
+* **ghidra:** launch the installation that resolved the profile without probing Java again ([#19130](https://github.com/morluto/rea/issues/19130)) ([e5608bb](https://github.com/morluto/rea/commit/e5608bbedb66ee3d0d230269c6ebf9fd676a6b3d))
 * **go:** size quoted build-info decoding to the field ([#15445](https://github.com/morluto/rea/issues/15445)) ([ebffd53](https://github.com/morluto/rea/commit/ebffd53a8970c810f376ebad19d6f7f5a0eee383))
 * **mcp:** complete retained Evidence without rebuilding bundles ([#15210](https://github.com/morluto/rea/issues/15210)) ([891a999](https://github.com/morluto/rea/commit/891a999a127e47c93a53de817a4953f799364a6c))
 * **mcp:** measure and serialize retained Evidence in one pass ([#15749](https://github.com/morluto/rea/issues/15749)) ([bde7ff5](https://github.com/morluto/rea/commit/bde7ff59e55c1f5c18f522e633a8a2f4b0fe5b35))
