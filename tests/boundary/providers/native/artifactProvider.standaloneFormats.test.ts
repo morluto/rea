@@ -16,6 +16,10 @@ import { luaBytecodeChunk } from "../../../../src/domain/luaBytecode.fixture.js"
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
+import {
+  buildMatterOtaImage,
+  buildZigbeeOtaFile,
+} from "../../../../src/domain/firmware/otaImage.fixture.js";
 import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
@@ -655,3 +659,56 @@ it("routes an unencrypted MCUboot image payload to open_binary and omits the pro
   expect(compressedInspection.subject.root_format).toBe("mcuboot");
   expect(compressedInspection.next_probes).toEqual([]);
 });
+
+it.each([
+  {
+    name: "light.zigbee",
+    bytes: () => buildZigbeeOtaFile({ manufacturerCode: 0x1002 }),
+    format: "zigbee-ota",
+    root: {
+      kind: "zigbee-ota",
+      manufacturer_code: 0x1002,
+      sub_element_count: 1,
+    },
+    member: "0-upgrade-image.bin",
+    entry: {
+      kind: "zigbee-ota-entry",
+      index: 0,
+      tag: 0,
+      tag_name: "upgrade-image",
+    },
+  },
+  {
+    name: "light.ota",
+    bytes: () => buildMatterOtaImage({ vendorId: 0xfff1 }),
+    format: "matter-ota",
+    root: { kind: "matter-ota", vendor_id: 0xfff1, digest_status: "valid" },
+    member: "payload.bin",
+    entry: { kind: "matter-ota-entry", role: "payload" },
+  },
+])(
+  "inventories a $format update file without decoding its payload",
+  async ({ name, bytes, format, root, member, entry }) => {
+    const directory = await createTestTempDirectory("rea-ota-");
+    const path = await writeBytes(name, bytes)(directory);
+    const evidence = parseEvidence(
+      await runProviderAnalysis(path, "inspect_artifact", {}).then(
+        projectCliAnalysisResult,
+      ),
+    );
+    const inspection = artifactInspectionResultSchema.parse(
+      evidence.normalized_result,
+    );
+    expect(inspection.subject.root_format).toBe(format);
+    expect(inspection.next_probes).toEqual([]);
+    const inventory = inspection.substeps[0]?.evidence.normalized_result;
+    expect(
+      inventory?.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject(root);
+    expect(
+      inventory?.occurrences.find((row) => row.logical_path === member)
+        ?.format_metadata,
+    ).toEqual(entry);
+  },
+);

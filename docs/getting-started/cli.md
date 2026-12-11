@@ -682,6 +682,17 @@ See [MCUboot images](../guides/firmware/mcuboot-images.md) for header and TLV
 fields, plaintext digest checks, encrypted payload handling and raw-binary
 hand-off.
 
+Inventory and extract a Zigbee (`0x0BEEF11E`) or Matter (`0x1BEEF11E`) OTA
+update file:
+
+```sh
+rea inspect-artifact ./light.zigbee --json
+rea extract-artifact ./thermostat.ota --json
+```
+
+See [Zigbee and Matter OTA images](../guides/firmware/zigbee-matter-ota.md) for
+header fields, sub-elements and the Matter image digest check.
+
 Inspect local model declarations without loading weights:
 
 ```bash

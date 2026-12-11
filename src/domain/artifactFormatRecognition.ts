@@ -13,7 +13,9 @@ import {
   recognizeMcubootPrefix,
 } from "./firmware/mcuboot.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
+import { hasMatterOtaIdentifier } from "./firmware/matterOta.js";
 import { hasUf2Block } from "./firmware/uf2.js";
+import { hasZigbeeOtaIdentifier } from "./firmware/zigbeeOta.js";
 import { hasGodotPckHeader } from "./godotPckFormat.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
@@ -124,6 +126,8 @@ export type RecognizedArtifactFormat = Extract<
   | "fit"
   | "swf"
   | "mcuboot"
+  | "zigbee-ota"
+  | "matter-ota"
   | "qualcomm-mbn"
   | "apple-img4"
   | "mql-program"
@@ -305,6 +309,8 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         ? { state: "recognized", format: "mcuboot" }
         : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
     },
+    when("zigbee-ota", hasZigbeeOtaIdentifier),
+    when("matter-ota", hasMatterOtaIdentifier),
     when("nso", hasNsoMagic),
     when("nro", hasNroMagic),
     when("android-boot-image", hasAndroidBootImageMagic),

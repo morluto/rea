@@ -157,6 +157,8 @@ const TARGETS: TargetFixtures = {
   fit: { ...archive, format: "fit" },
   swf: { ...archive, format: "swf" },
   mcuboot: { ...archive, format: "mcuboot" },
+  "zigbee-ota": { ...archive, format: "zigbee-ota" },
+  "matter-ota": { ...archive, format: "matter-ota" },
   "ntfs-mft": { ...archive, format: "ntfs-mft" },
   "systemd-journal": { ...archive, format: "systemd-journal" },
   "auditd-log": { ...archive, format: "auditd-log" },
