@@ -2079,6 +2079,7 @@
 * share numeric offset lower-bound search ([#18147](https://github.com/morluto/rea/issues/18147)) ([80f25d9](https://github.com/morluto/rea/commit/80f25d9e93a1d5c5d4d617b64b000482d56be2e8))
 * share numeric parameter budget requirements ([#18120](https://github.com/morluto/rea/issues/18120)) ([7b66261](https://github.com/morluto/rea/commit/7b662618c294be775ae1ac949d49d53b4b2922ee))
 * share obligation authority reference merges ([#17691](https://github.com/morluto/rea/issues/17691)) ([af3bafd](https://github.com/morluto/rea/commit/af3bafdd089eb65b72bad48707b83a5d57b3900f))
+* share offline artifact failure projection ([#19152](https://github.com/morluto/rea/issues/19152)) ([ac1ca17](https://github.com/morluto/rea/commit/ac1ca175b36fcd1941e29862a5a07d5b24b78780))
 * share offline artifact file-size constraint binding ([#18140](https://github.com/morluto/rea/issues/18140)) ([d087e06](https://github.com/morluto/rea/commit/d087e06c1972eee9b891da05e3248641aae599d4))
 * share one-sided managed comparison rows ([#18111](https://github.com/morluto/rea/issues/18111)) ([bd5fbec](https://github.com/morluto/rea/commit/bd5fbec08bfbbfda9fb9dca140c7a501d4ea91cd))
 * share optional provider reporting calls ([#17686](https://github.com/morluto/rea/issues/17686)) ([7682e65](https://github.com/morluto/rea/commit/7682e6562072fc72e08934652f62379a59e60dd8))
