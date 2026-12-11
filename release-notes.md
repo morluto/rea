@@ -1573,6 +1573,7 @@
 * remove duplicate Protobuf selector work ([#17833](https://github.com/morluto/rea/issues/17833)) ([74f0d92](https://github.com/morluto/rea/commit/74f0d923abf29e5cd09663f9bfb112fc503aa0a2))
 * remove managed graph evidence forwarding ([#18061](https://github.com/morluto/rea/issues/18061)) ([850949c](https://github.com/morluto/rea/commit/850949c2e26ab068ad73fa853400459a891457c8))
 * remove semantic graph constructor forwarding ([#18059](https://github.com/morluto/rea/issues/18059)) ([6f7230a](https://github.com/morluto/rea/commit/6f7230a1efb217328f74236242871b39be36523c))
+* remove the invariant export-shape omission parameter ([#18995](https://github.com/morluto/rea/issues/18995)) ([14f624d](https://github.com/morluto/rea/commit/14f624d1c45ac9b572c85014f3a97253bd46e724))
 * remove the redundant reconciliation omission count ([#18529](https://github.com/morluto/rea/issues/18529)) ([1635550](https://github.com/morluto/rea/commit/163555077f5a1d5e32fcce8fb122c352dfbac222))
 * remove unused inventory projection forwarding ([#18075](https://github.com/morluto/rea/issues/18075)) ([bd52e39](https://github.com/morluto/rea/commit/bd52e3908a3a77b86ce554c77ea4fcdfb31c5bbc))
 * render listed IDs in one pass ([#17688](https://github.com/morluto/rea/issues/17688)) ([30c5c84](https://github.com/morluto/rea/commit/30c5c84aed1f28ceb9abf4ad704022e062941c8c))
