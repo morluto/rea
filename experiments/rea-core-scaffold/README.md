@@ -12,6 +12,7 @@ This repository is a small reference implementation, not a complete port of [mor
 - **Feature triage:** rank JavaScript files by textual matches and attach their imports and Electron boundaries.
 - **Evidence workflows:** summarize or page results, compare supported evidence records, retain records within MCP sessions, and export a bundle without overwriting an existing file.
 - **Interfaces:** use one shared tool implementation through the command line or newline-delimited JSON-RPC MCP server.
+- **REA Workbench:** a loopback-only browser UI for running local analyses, paging through Evidence, exporting records, and reopening local run history.
 
 Every analysis requires a caller-asserted authorization basis. Results label observations and derivations, include a digest, and describe coverage, limitations, and unknowns. A digest detects accidental or later modification; it does not prove that a claim is true or that the caller is authorized.
 
@@ -41,6 +42,8 @@ node bin/rea.mjs doctor
 ```
 
 `REA_BASIS` can set the default basis for local command-line or MCP use. Do not put credentials in that variable. MCP runs over stdio with `npm start` and exposes the same tools. See [CLI and MCP notes](docs/usage.md).
+
+Start the local Workbench with `npm run workbench` or double-click `start-workbench.cmd`. It opens a one-session URL bound to `127.0.0.1`; see [Workbench usage and security](docs/workbench.md).
 
 ## Reading a result
 
