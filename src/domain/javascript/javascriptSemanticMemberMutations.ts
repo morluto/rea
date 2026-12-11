@@ -1779,14 +1779,17 @@ export function* collectSemanticMemberMutationsSteps(
         }
       } else if (
         t.isMemberExpression(expression) ||
-        t.isOptionalMemberExpression(expression)
+        t.isOptionalMemberExpression(expression) ||
+        t.isTSQualifiedName(expression)
       ) {
-        const key = semanticStaticPropertyKey(
-          expression.property,
-          expression.computed,
-        );
+        // A qualified import-equals alias (`import p = fs.promises`) names the
+        // same member chain as a property access, so split it the same way.
+        const qualified = t.isTSQualifiedName(expression);
+        const key = qualified
+          ? expression.right.name
+          : semanticStaticPropertyKey(expression.property, expression.computed);
         enqueue({
-          node: expression.object,
+          node: qualified ? expression.left : expression.object,
           path: [key, ...current.path],
           bindings: current.bindings,
           definiteReceiver: current.definiteReceiver && key !== null,

@@ -15,6 +15,19 @@ it("does not propagate replacement-object writes from import-equals direct origi
   expect(ir.configurationOperations.map(({ key }) => key)).toEqual(["kept"]);
 });
 
+it("does not recover a replaced method through a qualified import-equals alias", () => {
+  const ir = analyzeCommonJsSemanticFixture(`import fs = require('fs');
+    fs.readFileSync = custom; import read = fs.readFileSync; read('wrong');`);
+  expect(ir.configurationOperations).toEqual([]);
+});
+
+it("sees a replacement written through a qualified import-equals alias", () => {
+  const ir = analyzeCommonJsSemanticFixture(`import fs = require('fs');
+    import promises = fs.promises; promises.readFile = custom;
+    const read = require('fs').promises.readFile; read('wrong');`);
+  expect(ir.configurationOperations).toEqual([]);
+});
+
 it("retains original import-equals aliases captured before reassignment", () => {
   const ir = analyzeCommonJsSemanticFixture(`import fs = require('fs');
     const alias=fs; const other=require('fs'); fs={}; alias.readFileSync=custom; other.readFileSync('wrong');`);
