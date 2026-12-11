@@ -11,6 +11,7 @@ import {
   type RequestField,
   readerIntegrityFailure,
   completedStableArtifactObservation,
+  type CompletedStableArtifact,
   projectStableArtifactFailure,
 } from "../resources/index.js";
 import {
@@ -33,7 +34,6 @@ import {
   type ProviderOutcome,
 } from "../process/ProviderOutcome.js";
 
-import type { CompletedStableArtifact } from "../resources/StableArtifactObservation.js";
 import {
   offlineArtifactFailureDialect,
   type OfflineArtifactDialectOptions,
