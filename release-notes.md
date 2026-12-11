@@ -1066,6 +1066,7 @@
 * **evidence:** share web-bundle capture omission facts ([#16548](https://github.com/morluto/rea/issues/16548)) ([6ab5539](https://github.com/morluto/rea/commit/6ab5539150d0f580a28a4b7db93c63f6d9fa4437))
 * **evidence:** simplify artifact inspection coverage ([#16530](https://github.com/morluto/rea/issues/16530)) ([e259556](https://github.com/morluto/rea/commit/e25955686d775f0483bda4ecc7a2df83ca556511))
 * **evidence:** simplify function comparison IDs ([#16800](https://github.com/morluto/rea/issues/16800)) ([8c92c75](https://github.com/morluto/rea/commit/8c92c75dacdfac4c572e734eb23ced73e6fdcb4c))
+* **evidence:** simplify nullable VSIX identity fields ([#18977](https://github.com/morluto/rea/issues/18977)) ([d37181d](https://github.com/morluto/rea/commit/d37181daf9deea1cb488d5876350c66921583101))
 * **evidence:** slice retained byte entropy pages directly ([#16564](https://github.com/morluto/rea/issues/16564)) ([1de34cb](https://github.com/morluto/rea/commit/1de34cb530419683fe26a1f64f2efea89ab6dd4b))
 * **evidence:** sort bundle changes by entity and key ([#18734](https://github.com/morluto/rea/issues/18734)) ([bd718c4](https://github.com/morluto/rea/commit/bd718c4b3243045666ebc2cdd38c9e7711e02455))
 * **evidence:** tally changed-behavior findings once ([#16491](https://github.com/morluto/rea/issues/16491)) ([5305166](https://github.com/morluto/rea/commit/53051663d3c5e262be112692d6f52444d034e8e5))
