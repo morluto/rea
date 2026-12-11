@@ -28,24 +28,6 @@ const packageOwnerReply = (
   exitCode: 0,
 });
 
-const inspectWithPackageOwners = async (
-  executable: string,
-  owners: ReadonlyMap<string, string>,
-) => {
-  const queried: string[] = [];
-  const report = await inspectLibraryPackages(
-    executable,
-    "app",
-    async (command, args) => {
-      if (command === "ldconfig") return { stdout: "", exitCode: 0 };
-      queried.push(...args.slice(1));
-      return packageOwnerReply(args, owners);
-    },
-    undefined,
-  );
-  return { report, queried };
-};
-
 it.skipIf(process.platform === "win32")(
   "retains every required symlink package while walking its physical target once",
   async () => {
@@ -283,9 +265,16 @@ it.skipIf(process.platform === "win32")(
             : [],
         }),
       );
-    const { report, queried } = await inspectWithPackageOwners(
+    const queried: string[] = [];
+    const report = await inspectLibraryPackages(
       executable,
-      owners,
+      "app",
+      async (command, args) => {
+        if (command === "ldconfig") return { stdout: "", exitCode: 0 };
+        queried.push(...args.slice(1));
+        return packageOwnerReply(args, owners);
+      },
+      undefined,
     );
     expect(report).toEqual({
       library_packages: [...owners.values()].sort(),
@@ -448,9 +437,16 @@ it.skipIf(process.platform === "win32").each([
       [library, "vendor"],
       ...(owner === undefined ? [] : [[alias, owner] as const]),
     ]);
-    const { report, queried } = await inspectWithPackageOwners(
+    const queried: string[] = [];
+    const report = await inspectLibraryPackages(
       executable,
-      owners,
+      "app",
+      async (command, args) => {
+        if (command === "ldconfig") return { stdout: "", exitCode: 0 };
+        queried.push(...args.slice(1));
+        return packageOwnerReply(args, owners);
+      },
+      undefined,
     );
     expect(report).toEqual({
       library_packages: expected,
@@ -486,9 +482,16 @@ it.skipIf(process.platform === "win32")(
       [inner, "inner-owner"],
       [second, "second-owner"],
     ]);
-    const { report, queried } = await inspectWithPackageOwners(
+    const queried: string[] = [];
+    const report = await inspectLibraryPackages(
       executable,
-      owners,
+      "app",
+      async (command, args) => {
+        if (command === "ldconfig") return { stdout: "", exitCode: 0 };
+        queried.push(...args.slice(1));
+        return packageOwnerReply(args, owners);
+      },
+      undefined,
     );
     expect(report).toEqual({
       library_packages: ["inner-owner", "outer-owner", "second-owner"],
@@ -819,9 +822,16 @@ it.skipIf(process.platform === "win32").each([
       [yOwnerPath, "y-owner"],
       [payload, "payload-owner"],
     ]);
-    const { report, queried } = await inspectWithPackageOwners(
+    const queried: string[] = [];
+    const report = await inspectLibraryPackages(
       executable,
-      owners,
+      "app",
+      async (command, args) => {
+        if (command === "ldconfig") return { stdout: "", exitCode: 0 };
+        queried.push(...args.slice(1));
+        return packageOwnerReply(args, owners);
+      },
+      undefined,
     );
     expect(report).toEqual({
       library_packages: [
