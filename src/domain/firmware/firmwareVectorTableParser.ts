@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { readUint32At } from "../binaryContainer.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import type { ArchitectureVariant } from "../architectureVariant.js";
@@ -149,11 +150,8 @@ const collectSharedHandlers = (
   targets: readonly { readonly slotIndex: number; readonly address: string }[],
 ): SharedHandlerGroup[] => {
   const byAddr = new Map<string, number[]>();
-  for (const item of targets) {
-    const list = byAddr.get(item.address);
-    if (list === undefined) byAddr.set(item.address, [item.slotIndex]);
-    else list.push(item.slotIndex);
-  }
+  for (const item of targets)
+    appendToMapList(byAddr, item.address, item.slotIndex);
   const groups: SharedHandlerGroup[] = [];
   for (const [target_code_address, slot_indices] of byAddr) {
     if (slot_indices.length >= 2) {
@@ -173,32 +171,20 @@ const summarizeSvdBindings = (
   activeIrqNumbers: readonly number[],
 ) => {
   const { svdSupplied: supplied, svdMap } = options;
-  if (!supplied) {
-    return {
-      supplied: false,
-      mapped_irq_count: 0,
-      ambiguous_irq_count: 0,
-      unmapped_active_irq_count: activeIrqNumbers.length,
-    };
-  }
-  // not-an-allowance: summary tallies over decoded vector entries
-  let mapped = 0;
-  // not-an-allowance: summary tallies over decoded vector entries
-  let ambiguous = 0;
-  // not-an-allowance: summary tallies over decoded vector entries
-  let unmapped = 0;
+  const summary = {
+    supplied,
+    mapped_irq_count: 0,
+    ambiguous_irq_count: 0,
+    unmapped_active_irq_count: supplied ? 0 : activeIrqNumbers.length,
+  };
+  if (!supplied) return summary;
   for (const irq of activeIrqNumbers) {
     const hit = svdMap.get(irq);
-    if (hit === undefined) unmapped += 1;
-    else if (hit.primaryName !== null) mapped += 1;
-    else ambiguous += 1;
+    if (hit === undefined) summary.unmapped_active_irq_count += 1;
+    else if (hit.primaryName !== null) summary.mapped_irq_count += 1;
+    else summary.ambiguous_irq_count += 1;
   }
-  return {
-    supplied: true,
-    mapped_irq_count: mapped,
-    ambiguous_irq_count: ambiguous,
-    unmapped_active_irq_count: unmapped,
-  };
+  return summary;
 };
 
 export interface ParseFirmwareVectorTableOptions {

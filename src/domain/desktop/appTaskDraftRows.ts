@@ -2,7 +2,7 @@ import type { JsonValue } from "../jsonValue.js";
 import { isTimestamp, type DesktopTaskCheckInput } from "./appTask.js";
 import { countTaskRows } from "./appTaskChecks.js";
 import type { DesktopStatePath } from "./desktopState.js";
-import { sqliteRowIdentity } from "./stateChanges.js";
+import { sqliteRowKey } from "./stateChanges.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
 type Version = DesktopStatePath["versions"][number];
@@ -53,10 +53,11 @@ const rowWhere = (
 const indexRows = (table: TableView) => {
   const keyed = new Map<string, readonly JsonValue[]>();
   const conditions = new Map<string, Record<string, JsonValue>>();
+  const keyOf = sqliteRowKey(table.columns, table.key);
   for (const row of table.rows) {
-    const identity = sqliteRowIdentity(table.columns, table.key, row);
-    if (identity.keyed) {
-      keyed.set(identity.value, row);
+    const key = keyOf(row);
+    if (key !== undefined) {
+      keyed.set(key, row);
       continue;
     }
     const where = rowWhere(table, row, () => true);

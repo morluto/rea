@@ -1,4 +1,3 @@
-import { fileOffsetRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { DebPackagePort } from "../../ports/deb/DebPackagePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -10,7 +9,7 @@ import {
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
+import { observedWholeFileEvidenceFor } from "../observedFileEvidence.js";
 
 const OPERATION = "inspect_deb_package";
 
@@ -40,14 +39,9 @@ export class DebPackageService {
           report.coverage.ar_members <= input.max_ar_members &&
           report.coverage.control_entries <= input.max_control_entries &&
           report.coverage.data_entries <= input.max_data_entries,
-        buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(
-            value,
-            identity,
-            OPERATION,
-            callerAnalysisParameters(rawInput)(parameters),
-            [fileOffsetRangeLocation(0, value.artifact.bytes)],
-          ),
+        buildEvidence: observedWholeFileEvidenceFor(OPERATION, (parameters) =>
+          callerAnalysisParameters(rawInput)(parameters),
+        ),
       },
       rawInput,
       options,

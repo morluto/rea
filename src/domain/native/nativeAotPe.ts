@@ -1900,10 +1900,9 @@ export const parseNativeAotPe = (
       sha256: "0".repeat(64),
       file_offset: null,
     };
-    const withDescriptor = { ...metadata, derived_memory: descriptor };
+    // Only the derived_memory value changes, replacing its JSON null.
     const descriptorBytes =
-      Buffer.byteLength(JSON.stringify(withDescriptor)) -
-      Buffer.byteLength(JSON.stringify(metadata));
+      Buffer.byteLength(JSON.stringify(descriptor)) - "null".length;
     if (descriptorBytes <= remaining && detailBudget.consumeWork(tableBytes)) {
       const raw = image.read(table.address, tableBytes, detailBudget);
       if (raw !== null) {

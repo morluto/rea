@@ -220,11 +220,7 @@ export const registerContractDocumentCommand = <
         ),
     } as never,
     {
-      // A document's fields are set in the document, not by flags.
-      operations: contractDescriptionOperations({
-        contract: description.contract,
-        sessionTarget: description.sessionTarget,
-      }),
+      operations: contractDescriptionOperations(description),
       source: { kind: "document", description },
     },
   );

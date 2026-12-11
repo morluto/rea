@@ -136,6 +136,17 @@ export const zipEntryAt = (
   return isRecord(entry.value) ? entry.value : undefined;
 };
 
+/** The declared format of the entry containing a pointer, when known. */
+export const zipEntryFormatAt = (
+  view: JsonValue | null,
+  pointer: string,
+): string | undefined => {
+  const entry = zipEntryAt(view, pointer);
+  return typeof entry === "object" && typeof entry.format === "string"
+    ? entry.format
+    : undefined;
+};
+
 /** Why an entry has no view a check can read: binary, unread, or of a format with none; undefined when it has one. */
 export const entryWithoutView = (
   entry: Record<string, JsonValue>,

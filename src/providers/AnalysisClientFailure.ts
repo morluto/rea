@@ -46,6 +46,9 @@ export const analysisClientFailureContext = (
       : attribute(cause.invocationDiagnostics);
   return {
     cause,
+    ...(cause.selectorRecovery === undefined
+      ? {}
+      : { selectorRecovery: cause.selectorRecovery }),
     ...(cause.limit === undefined ? {} : { limit: cause.limit }),
     ...(cause.related === undefined ? {} : { related: cause.related }),
     ...(cause.continuingCallerGuidance === undefined

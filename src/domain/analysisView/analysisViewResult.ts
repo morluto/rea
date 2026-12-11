@@ -1,3 +1,4 @@
+import { artifactFamilyClusteringSummaryViewResultSchema } from "./summarySchemas/artifactFamilyClusteringSummarySchema.js";
 import {
   NATIVE_INVENTORY_OPERATIONS,
   nativeInventoryOperationSchema,
@@ -425,6 +426,7 @@ export {
   nativeExportsSummaryViewResultSchema,
   nativeFeatureTraceSummaryViewResultSchema,
   nativeFunctionMatchingSummaryViewResultSchema,
+  artifactFamilyClusteringSummaryViewResultSchema,
   nativeFunctionSummaryViewResultSchema,
   nativeInventorySummaryViewResultSchema,
   nativeLoadImageSummaryViewResultSchema,
@@ -901,6 +903,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     nativeProcedureReferencesSummaryViewResultSchema,
     nativeLoadImageSummaryViewResultSchema,
     nativeFunctionMatchingSummaryViewResultSchema,
+    artifactFamilyClusteringSummaryViewResultSchema,
     nativeFunctionSummaryViewResultSchema,
     sourceToBundleSummaryViewResultSchema,
     endpointComparisonSummaryViewResultSchema,
@@ -1166,6 +1169,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     inventory_evidence_ids: z.array(prefixedDigestSchema("ev")).min(1),
     source_complete: z.boolean(),
     items: artifactInventoryItemsSchema,
+    byte_limited: z.literal(true).optional(),
     ...viewResultBase,
   }),
 ]);

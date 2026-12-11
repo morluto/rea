@@ -63,6 +63,7 @@ import {
   viewOptionHelp,
   withoutDefault,
 } from "./contractCliSchemaProjection.js";
+import { isNumericCore } from "./options.js";
 
 /** Take the target path positionally and resolve it against the caller's cwd. */
 export const singleCallerPath = {
@@ -349,7 +350,7 @@ export const describeContractCommand = <
       booleanFlag: value instanceof z.ZodBoolean,
       cliDefault: projected?.default,
       repeatable: value instanceof z.ZodArray,
-      decimal: value instanceof z.ZodNumber,
+      decimal: isNumericCore(value),
       callerPath,
       delivery,
       jsonText,
@@ -443,7 +444,7 @@ export const describeContractCommand = <
             booleanFlag: value instanceof z.ZodBoolean,
             cliDefault: undefined,
             repeatable: value instanceof z.ZodArray,
-            decimal: value instanceof z.ZodNumber,
+            decimal: isNumericCore(value),
             callerPath,
             delivery: false,
             jsonText: false,

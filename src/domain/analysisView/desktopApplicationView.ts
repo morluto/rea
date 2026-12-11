@@ -1,4 +1,5 @@
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { ok } from "../result.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
@@ -25,16 +26,13 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
-import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
+import { matchingViewFields, pickFields } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 
 // Bound diagnostic context independently of the retained report size. Previews
 // are display values; stable file IDs select the original paths and all issues.
 const DIAGNOSTIC_PREVIEW_FILES = 2;
 const DIAGNOSTIC_PREVIEW_UNITS = 256;
-
-const hasProbeIssues = (file: {
-  readonly issues: readonly string[];
-}): boolean => file.issues.length > 0;
 
 const page = {
   kind: z.literal("desktop-application"),
@@ -195,12 +193,11 @@ export const projectDesktopApplicationView = (
     // traverse every issue string just to form this bounded diagnostic summary.
     for (const file of report.files) {
       byId.set(file.file_id, file.path);
-      if (!hasProbeIssues(file)) continue;
+      const firstIssue = file.issues[0];
+      if (firstIssue === undefined) continue;
       probeIssues.file_count++;
       probeIssues.issue_count += file.issues.length;
       if (probeIssues.preview.length === DIAGNOSTIC_PREVIEW_FILES) continue;
-      const firstIssue = file.issues[0];
-      if (firstIssue === undefined) continue;
       const text = createSummaryTextBound(DIAGNOSTIC_PREVIEW_UNITS);
       probeIssues.preview.push({
         file_id: file.file_id,
@@ -258,30 +255,22 @@ export const projectDesktopApplicationView = (
     );
   }
   const rows: readonly DesktopViewRow[] = report[view.collection];
-  let matches: ((row: DesktopViewRow) => boolean) | undefined;
-  if (view.collection === "files" || view.collection === "omissions") {
-    const paths = filterSet(view.paths);
-    const ids = view.collection === "files" ? view.file_ids : view.omission_ids;
-    const selected = filterSet(ids);
-    const withIssues =
-      view.collection === "files" ? view.has_issues : undefined;
-    if (
-      paths !== undefined ||
-      selected !== undefined ||
-      withIssues !== undefined
-    )
-      matches = (row) =>
-        (paths === undefined || ("path" in row && paths.has(row.path))) &&
-        (selected === undefined ||
-          ("file_id" in row
-            ? selected.has(row.file_id)
-            : "omission_id" in row && selected.has(row.omission_id))) &&
-        (withIssues === undefined ||
-          ("issues" in row && hasProbeIssues(row) === withIssues));
-  } else if (view.collection === "candidates" && view.families !== undefined) {
-    const selected = new Set(view.families);
-    matches = (row) => "family" in row && selected.has(row.family);
-  }
+  const fileView = view.collection === "files" ? view : undefined;
+  const omissionView = view.collection === "omissions" ? view : undefined;
+  const byField = matchingViewFields<Record<string, unknown>>([
+    ["path", fileView?.paths ?? omissionView?.paths],
+    ["file_id", fileView?.file_ids],
+    ["omission_id", omissionView?.omission_ids],
+    ["family", view.collection === "candidates" ? view.families : undefined],
+  ]);
+  const hasIssues = fileView?.has_issues;
+  const matches =
+    hasIssues === undefined
+      ? byField
+      : (row: DesktopViewRow) =>
+          (byField?.(row) ?? true) &&
+          "issues" in row &&
+          row.issues.length > 0 === hasIssues;
   const idField = {
     files: "file_id",
     omissions: "omission_id",
@@ -293,18 +282,28 @@ export const projectDesktopApplicationView = (
     view.fields === undefined
       ? undefined
       : new Set<string>([idField, ...view.fields]);
-  const selected = selectViewRows(rows, view, matches, (row) =>
-    fields === undefined
-      ? row
-      : pickFields(row as Record<string, unknown>, fields),
-  );
-  return selectedReportView(
-    shared,
+  const context = {
+    ...shared,
+    kind: view.kind,
     view,
-    { source_coverage: report.coverage },
+    source_coverage: report.coverage,
+  };
+  const page = selectViewPageWithSingleRowFallback(
+    rows,
+    view,
     {
-      rows: desktopViewItemsSchema.parse(selected.rows),
-      total: selected.total,
+      matches,
+      project: (row) =>
+        fields === undefined
+          ? row
+          : pickFields(row as Record<string, unknown>, fields),
     },
+    context,
+    `desktop application ${view.collection}`,
   );
+  return ok({
+    ...context,
+    items: desktopViewItemsSchema.parse(page.items),
+    coverage: page.coverage,
+  });
 };

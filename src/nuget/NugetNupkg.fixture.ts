@@ -120,6 +120,13 @@ export const ungroupedNuspec = `<?xml version="1.0" encoding="utf-8"?>
 </package>
 `;
 
+const addDemoDll = (writer: ZipWriter<Uint8Array>) =>
+  writer.add(
+    "lib/net8.0/Demo.dll",
+    new Uint8ArrayReader(Uint8Array.from([0x4d, 0x5a])),
+    { level: 0 },
+  );
+
 /** Inert ZIP with OPC relationships, a .nuspec, and conventional folders. */
 export const nugetNupkgFixture = async (
   options: {
@@ -151,11 +158,7 @@ export const nugetNupkgFixture = async (
     await writer.add(nuspecName, new Uint8ArrayReader(options.nuspecBytes), {
       level: 0,
     });
-  await writer.add(
-    "lib/net8.0/Demo.dll",
-    new Uint8ArrayReader(Uint8Array.from([0x4d, 0x5a])),
-    { level: 0 },
-  );
+  await addDemoDll(writer);
   await writer.add(
     "runtimes/win-x64/native/demo.dll",
     new Uint8ArrayReader(Uint8Array.from([0x00])),
@@ -170,11 +173,7 @@ export const nugetNupkgFixture = async (
 export const nugetNupkgMissingNuspecFixture = async (): Promise<Uint8Array> => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
   await addText(writer, "[Content_Types].xml", CONTENT_TYPES);
-  await writer.add(
-    "lib/net8.0/Demo.dll",
-    new Uint8ArrayReader(Uint8Array.from([0x4d, 0x5a])),
-    { level: 0 },
-  );
+  await addDemoDll(writer);
   return writer.close();
 };
 
@@ -184,11 +183,7 @@ export const nugetNupkgAmbiguousNuspecFixture =
     const writer = new ZipWriter(new Uint8ArrayWriter());
     await addText(writer, "First.nuspec", defaultNuspec);
     await addText(writer, "Second.nuspec", ungroupedNuspec);
-    await writer.add(
-      "lib/net8.0/Demo.dll",
-      new Uint8ArrayReader(Uint8Array.from([0x4d, 0x5a])),
-      { level: 0 },
-    );
+    await addDemoDll(writer);
     return writer.close();
   };
 

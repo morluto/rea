@@ -1,4 +1,4 @@
-import { uniqueSortedBy } from "../canonicalOrdering.js";
+import { uniqueSorted, uniqueSortedBy } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { evidenceFileTarget, type Evidence } from "../evidence.js";
 import type {
@@ -110,7 +110,7 @@ const requestedExports = (nodes: readonly ApplicationNode[]): string[] => {
       return [...facts.requested, ...facts.members];
     }),
   );
-  return [...new Set(values)].sort(compareUnicodeCodePoints);
+  return uniqueSorted(values);
 };
 
 const uniqueProviders = (

@@ -22,7 +22,7 @@ import {
   tomlCommentLines,
   tomlInlineKey,
   tomlInlineValue,
-  tomlLineStarts,
+  tomlSourceLayout,
   tomlStringModeAfter,
   tomlTextHolds,
   withoutTrailingLineFeeds,
@@ -387,12 +387,7 @@ const upsertVibeServerSection = (
   serverKey: string,
   entry: Record<string, unknown> | undefined,
 ): string => {
-  const bom = originalText.startsWith("\uFEFF");
-  const source = bom ? originalText.slice(1) : originalText;
-  const crlf =
-    source.includes("\r\n") && !source.replaceAll("\r\n", "").includes("\n");
-  const lines = source.split("\n");
-  const lineStarts = tomlLineStarts(lines);
+  const { source, lines, lineStarts, crlf } = tomlSourceLayout(originalText);
   const state: VibeEditState = {
     kept: [],
     pending: [],

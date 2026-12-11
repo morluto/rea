@@ -1,3 +1,7 @@
+import {
+  webScreenshotRegionsSchema,
+  screenshotRegionPixelVisitBudgetSchema,
+} from "./screenshotRegion.js";
 import { appendToMapList } from "./appendToMapList.js";
 import { isDeepStrictEqual } from "node:util";
 
@@ -12,7 +16,7 @@ import {
   parseArtifactInventoryEvidence,
 } from "./artifactInventoryEvidence.js";
 import { compareArtifacts } from "./artifactComparison.js";
-import { uniqueSorted } from "./canonicalOrdering.js";
+import { sameOrderedStrings, uniqueSorted } from "./canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { comparisonSourceEvidenceSides } from "./comparisonSourceEvidence.js";
 import { readComparisonResult } from "./comparisonEvidenceResult.js";
@@ -205,7 +209,7 @@ const evaluateClaim = (
   const allSourceIds = uniqueSorted([...sides.left, ...sides.right]);
   if (
     claim.kind !== "visual" &&
-    !sameSet(comparison.evidence_links, allSourceIds)
+    !sameOrderedStrings(uniqueSorted(comparison.evidence_links), allSourceIds)
   )
     throw new EvidenceIntegrityError(
       "Comparison Evidence closure disagrees with its parameters",
@@ -217,7 +221,7 @@ const evaluateClaim = (
   if (
     claim.kind === "visual" &&
     comparison.evidence_links.length > 0 &&
-    !sameSet(comparison.evidence_links, allSourceIds)
+    !sameOrderedStrings(uniqueSorted(comparison.evidence_links), allSourceIds)
   )
     throw new EvidenceIntegrityError(
       "Screenshot comparison Evidence links disagree with its artifact inputs",
@@ -294,6 +298,8 @@ const screenshotComparisonParametersSchema = z.strictObject({
   before_artifact_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
   after_artifact_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
   channel_threshold: z.int().min(0).max(255),
+  regions: webScreenshotRegionsSchema.optional(),
+  max_region_pixel_visits: screenshotRegionPixelVisitBudgetSchema,
   comparison_input_sha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/u)
@@ -396,8 +402,27 @@ const assessScreenshotComparison = (
         before: before.screenshot.artifact,
         after: after.screenshot.artifact,
         channel_threshold: parsed.value.channel_threshold,
+        ...(parsed.value.regions === undefined
+          ? {}
+          : { regions: parsed.value.regions }),
+        ...(parsed.value.max_region_pixel_visits === undefined
+          ? {}
+          : { max_region_pixel_visits: parsed.value.max_region_pixel_visits }),
       });
-      replayBlocker = isDeepStrictEqual(recorded, replayed)
+      const historical =
+        parsed.value.regions === undefined &&
+        parsed.value.max_region_pixel_visits === undefined &&
+        !Object.hasOwn(recorded, "changed_bounds") &&
+        !Object.hasOwn(recorded, "region_diffs");
+      const {
+        changed_bounds: _bounds,
+        region_diffs: _regions,
+        ...historicalReplay
+      } = replayed;
+      replayBlocker = isDeepStrictEqual(
+        recorded,
+        historical ? historicalReplay : replayed,
+      )
         ? null
         : "Retained screenshot pixels do not corroborate the recorded comparison.";
     } catch (cause) {
@@ -812,7 +837,3 @@ const classify = (
     return "unknown";
   return "pass";
 };
-
-const sameSet = (left: readonly string[], right: readonly string[]): boolean =>
-  uniqueSorted(left).length === uniqueSorted(right).length &&
-  uniqueSorted(left).every((id, index) => id === uniqueSorted(right)[index]);

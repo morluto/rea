@@ -42,6 +42,22 @@ export const writeWord = (
   else write32(bytes, offset, Number(value), little);
 };
 
+/** Wrap 32-bit fixture words as unsigned, keeping 64-bit words range-checked. */
+export const writeWrappedWord: typeof writeWord = (
+  bytes,
+  offset,
+  value,
+  bits,
+  little,
+) =>
+  writeWord(
+    bytes,
+    offset,
+    bits === 64 ? value : Number(value) >>> 0,
+    bits,
+    little,
+  );
+
 /** Bind the fixture's buffer, word width and byte order. */
 export const integerWriter = (
   bytes: Buffer,
@@ -103,4 +119,18 @@ export const encodeUleb = (value: number | bigint): Buffer => {
     bytes.push(byte);
   } while (rest !== 0n);
   return Buffer.from(bytes);
+};
+
+/** Emit the signed LEB128 bytes of a fixture's 32-bit value. */
+export const writeSleb = (
+  value: number,
+  emit: (byte: number) => void,
+): void => {
+  for (;;) {
+    const byte = value & 0x7f;
+    value >>= 7;
+    const complete = value === ((byte & 0x40) === 0 ? 0 : -1);
+    emit(complete ? byte : byte | 0x80);
+    if (complete) return;
+  }
 };
