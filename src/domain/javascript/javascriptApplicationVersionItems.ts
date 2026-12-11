@@ -152,6 +152,7 @@ const matchedItem = (
     : status === "unknown" && (!complete || sourceAnalysisUncertain)
       ? [...dimensions, "coverage" as const]
       : dimensions;
+  const matchLimitation = MATCH_LIMITATION[match.basis];
   const semantic: ComparisonItemSemantic = {
     status,
     node_kind: left.kind,
@@ -170,7 +171,7 @@ const matchedItem = (
         ...ownComparisonLimitations(left),
         ...ownComparisonLimitations(right),
       ]),
-      ...matchLimitations(pair),
+      ...(typeof matchLimitation === "string" ? [matchLimitation] : []),
     ],
   };
   if (sourceAnalysisUncertain)
@@ -616,23 +617,16 @@ const indexNativeEvidence = (
   return evidenceByDigest;
 };
 
-const matchLimitations = (pair: ApplicationVersionNodePair): string[] => [
-  ...(pair.basis === "structural-fingerprint"
-    ? [
-        "Structural fingerprint equality is rename-resistant inference; it is not byte identity or proof of semantic equivalence.",
-      ]
-    : []),
-  ...(pair.basis === "source-map-identity"
-    ? [
-        "Source-map original names identify a candidate source lineage; changed or unavailable source content remains explicit.",
-      ]
-    : []),
-  ...(pair.basis === "semantic-key"
-    ? [
-        "Semantic-key pairing is a deterministic inference and is never promoted to exact identity.",
-      ]
-    : []),
-];
+const MATCH_LIMITATION: Readonly<
+  Partial<Record<ApplicationVersionNodePair["basis"], string>>
+> = {
+  "structural-fingerprint":
+    "Structural fingerprint equality is rename-resistant inference; it is not byte identity or proof of semantic equivalence.",
+  "source-map-identity":
+    "Source-map original names identify a candidate source lineage; changed or unavailable source content remains explicit.",
+  "semantic-key":
+    "Semantic-key pairing is a deterministic inference and is never promoted to exact identity.",
+};
 
 const itemWithId = <Semantic extends ComparisonItemSemantic>(
   semantic: Semantic,
