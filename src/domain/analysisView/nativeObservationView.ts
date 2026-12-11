@@ -1,9 +1,8 @@
-import { selectViewRows } from "./selectViewRows.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { z } from "zod";
 import { evidenceTargetIdentity } from "../evidence.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { jsonValueSchema } from "../jsonValue.js";
+import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
 import { analysisInputErrorFromIssues } from "../inputIssueProjection.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -12,6 +11,10 @@ import {
   type NativeObservation,
 } from "../native/nativeObservation.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectViewPageWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
 import {
   ownedView,
   type AdmittedView,
@@ -129,6 +132,7 @@ const addressRow = (address: string, source_index: number) => ({
 const observationRows = (
   source: NativeObservation,
   view: { readonly offset: number; readonly limit: number },
+  baseEnvelope: Readonly<Record<string, unknown>>,
 ) => {
   switch (source.operation) {
     case "procedure_address":
@@ -139,43 +143,89 @@ const observationRows = (
         source.operation === "procedure_address"
           ? [source.result]
           : source.result;
-      const page = selectViewRows(addresses, view, undefined, addressRow);
+      const page = selectViewPageWithSingleRowFallback(
+        addresses,
+        view,
+        { matches: undefined, project: addressRow },
+        baseEnvelope as { readonly parent_evidence_id: string },
+        `native observation ${source.operation}`,
+        {
+          envelope: {
+            ...baseEnvelope,
+            items: { type: "addresses" as const, rows: [] },
+          } as unknown as JsonValue,
+        },
+      );
       return {
         parent_operation: source.operation,
-        total: page.total,
-        items: { type: "addresses" as const, rows: page.rows },
+        total: page.coverage.total,
+        items: { type: "addresses" as const, rows: page.items },
       };
     }
     case "resolve_containing_procedure": {
-      const page = selectViewRows([source.result], view, undefined, recordRow);
+      const page = selectViewPageWithSingleRowFallback(
+        [source.result],
+        view,
+        { matches: undefined, project: recordRow },
+        baseEnvelope as { readonly parent_evidence_id: string },
+        "native observation resolve_containing_procedure",
+        {
+          envelope: {
+            ...baseEnvelope,
+            items: { type: "resolutions" as const, rows: [] },
+          } as unknown as JsonValue,
+        },
+      );
       return {
         parent_operation: source.operation,
-        total: page.total,
-        items: { type: "resolutions" as const, rows: page.rows },
+        total: page.coverage.total,
+        items: { type: "resolutions" as const, rows: page.items },
       };
     }
     case "get_call_graph":
       return {
         parent_operation: source.operation,
-        ...projectNativeGraphRows(source.result, view),
+        ...projectNativeGraphRows(source.result, view, {
+          ...baseEnvelope,
+          items: { type: "graph-nodes" as const, messages: [], rows: [] },
+        } as unknown as JsonValue),
       };
   }
 };
 const contextRows = (
   source: NativeSourceContext,
   view: z.output<typeof nativeContextViewRequestSchema>,
+  shared: Readonly<Record<string, unknown>> & {
+    readonly parent_evidence_id: string;
+  },
 ) => {
   const page = <Facet extends typeof view.facet, Value, Row>(
     facet: Facet,
     values: readonly Value[],
     project: (value: Value, sourceIndex: number) => Row,
   ) => {
-    const { rows, total } = selectViewRows(values, view, undefined, project);
+    const viewWithFacet = { ...view, facet };
+    const { items: rows, coverage } = selectViewPageWithSingleRowFallback(
+      values,
+      view,
+      { matches: undefined, project },
+      shared,
+      `native context ${facet}`,
+      {
+        envelope: {
+          ...shared,
+          facet,
+          view: viewWithFacet,
+          items: { type: facet, rows: [] },
+          coverage: PLACEHOLDER_COVERAGE,
+        } as unknown as JsonValue,
+      },
+    );
     return {
       facet,
-      view: { ...view, facet },
-      total,
+      view: viewWithFacet,
       items: { type: facet, rows },
+      coverage,
     };
   };
   switch (view.facet) {
@@ -207,8 +257,8 @@ const contextRows = (
         ? {
             facet: view.facet,
             view: { ...view, facet: view.facet },
-            total: null,
             items: { type: view.facet, rows: null },
+            coverage: null,
           }
         : page(view.facet, limitations, textRow);
     }
@@ -260,14 +310,13 @@ export const projectNativeObservationView = (
     ],
   };
   if (view.kind === "native-context") {
-    const selected = contextRows(context.value, view);
     const shared = {
       ...common,
       kind: "native-context" as const,
       parent_operation: source.value.operation,
     };
-    if (selected.total === null) {
-      const { total: _total, ...page } = selected;
+    const page = contextRows(context.value, view, shared);
+    if (page.coverage === null)
       return ok({
         ...shared,
         ...page,
@@ -276,22 +325,26 @@ export const projectNativeObservationView = (
           "Result limitations are not applicable to this primitive observation; null does not report an examined empty list.",
         ],
       });
-    }
-    const { total, ...page } = selected;
-    return ok({
-      ...shared,
-      ...page,
-      coverage: pageViewCoverage(view.offset, page.items.rows.length, total),
-    });
+    return ok({ ...shared, ...page });
   }
   const selection = view.kind === "summary" ? { offset: 0, limit: 64 } : view;
-  const page = observationRows(source.value, selection);
-  const { total, ...payload } = page;
-  const observation = {
+  const observationPrefix = {
     ...common,
     ...(source.value.operation === "xrefs"
       ? { unknowns: [...common.unknowns, XREFS_ADDRESS_PAGE_LIMITATION] }
       : {}),
+    parent_operation: source.value.operation,
+  };
+  const page = observationRows(source.value, selection, {
+    ...observationPrefix,
+    kind: view.kind,
+    view,
+    summary: { observations: Number.MAX_SAFE_INTEGER },
+    coverage: PLACEHOLDER_COVERAGE,
+  });
+  const { total, ...payload } = page;
+  const observation = {
+    ...observationPrefix,
     ...payload,
     summary: { observations: total },
     coverage: pageViewCoverage(selection.offset, page.items.rows.length, total),

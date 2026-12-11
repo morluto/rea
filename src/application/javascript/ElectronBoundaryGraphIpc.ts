@@ -274,6 +274,9 @@ const addHandlerNode = (input: IpcHandlerInput): ApplicationNode => {
           channel_expression: finding.channel_expression,
           handler_kind: finding.handler_kind,
           handler_location: finding.handler_location,
+          ...(finding.handler_source_sha256 === undefined
+            ? {}
+            : { handler_source_sha256: finding.handler_source_sha256 }),
           ...(finding.loader_authority === "candidate"
             ? { loader_authority: "candidate" }
             : {}),

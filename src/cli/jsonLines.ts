@@ -1,8 +1,9 @@
 import { err, ok, type Result } from "../domain/result.js";
 
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
-import { jsonParts } from "../domain/jsonSerialization.js";
+import type { JsonShape } from "../domain/jsonShape.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { jsonLineParts } from "./jsonOutput.js";
 import type { OutputFilterPath } from "./outputFilter.js";
 
 /** Reserved control-record marker, not an advertised external JSON Schema. */
@@ -96,14 +97,7 @@ const examineBoundaries = (
   return { found, rejected };
 };
 
-type Shape =
-  | "absent"
-  | "null"
-  | "array"
-  | "object"
-  | "string"
-  | "number"
-  | "boolean";
+type Shape = JsonShape["root_type"] | "absent";
 
 /** One examined value that JSON Lines refused, at its emitted-document path. */
 interface Observation {
@@ -114,14 +108,13 @@ interface Observation {
 const shapeOf = (value: unknown): Shape => {
   if (value === null) return "null";
   if (Array.isArray(value)) return "array";
-  switch (typeof value) {
+  const type = typeof value;
+  switch (type) {
     case "object":
-      return "object";
     case "string":
-      return "string";
     case "boolean":
-      return "boolean";
     case "number":
+      return type;
     case "bigint":
       return "number";
     default:
@@ -343,12 +336,6 @@ export function* jsonLinesParts(plan: JsonLinesPlan): Generator<string> {
   for (const record of jsonLinesRecords(plan)) {
     yield* jsonLineParts(record);
   }
-}
-
-/** One record stays one line even when the record itself is an array. */
-export function* jsonLineParts(record: unknown): Generator<string> {
-  yield* jsonParts(record);
-  yield "\n";
 }
 
 /** Newline-separated records also bound the token estimator's working set. */

@@ -458,6 +458,7 @@ export const buildInterfaceBuilderAnalysis = (input: {
         parsed.unresolvedConnections,
       hierarchy_complete: hierarchyReason === null,
     });
+    const classCount = Object.keys(parsed.classes).length;
     coverage.push(
       {
         facet: `objects:${document.relativePath}`,
@@ -503,13 +504,9 @@ export const buildInterfaceBuilderAnalysis = (input: {
       },
       {
         facet: `classes:${document.relativePath}`,
-        status:
-          Object.keys(parsed.classes).length > 0 ? "complete" : "unsupported",
-        reason:
-          Object.keys(parsed.classes).length > 0
-            ? null
-            : "archive_class_table_not_decoded",
-        examined: Object.keys(parsed.classes).length,
+        status: classCount > 0 ? "complete" : "unsupported",
+        reason: classCount > 0 ? null : "archive_class_table_not_decoded",
+        examined: classCount,
         omitted: 0,
       },
     );

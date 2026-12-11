@@ -9,6 +9,7 @@ import {
 } from "./binaryPlistLayout.js";
 import {
   createPlistNumberCollector,
+  isSafePlistInteger,
   type PlistNumberLiterals,
 } from "./plistNumbers.js";
 import { hasBinaryPlistSignature } from "./appleArchiveFormat.js";
@@ -30,10 +31,6 @@ export interface BinaryPlistScalarMetadata {
     readonly secondsSince2001: number;
   }[];
 }
-
-const isSafeIntegerValue = (value: bigint): boolean =>
-  value >= BigInt(Number.MIN_SAFE_INTEGER) &&
-  value <= BigInt(Number.MAX_SAFE_INTEGER);
 
 const containsSortedOffset = (
   offsets: readonly number[],
@@ -331,7 +328,7 @@ export const scanBinaryPlistScalars = (
       const value = reader.i64(offset + 1);
       if (isReachable) {
         output.integer(value);
-        if (!isSafeIntegerValue(value)) exactIntegers.push({ offset, value });
+        if (!isSafePlistInteger(value)) exactIntegers.push({ offset, value });
       }
     } else if (type === 1 && width === 16) {
       const value = BigInt.asIntN(
@@ -340,7 +337,7 @@ export const scanBinaryPlistScalars = (
       );
       if (isReachable) {
         output.integer(value);
-        if (!isSafeIntegerValue(value)) exactIntegers.push({ offset, value });
+        if (!isSafePlistInteger(value)) exactIntegers.push({ offset, value });
         if (
           scalarPlan === undefined ||
           containsSortedOffset(scalarPlan.reachableWideIntegerOffsets, offset)

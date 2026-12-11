@@ -66,19 +66,10 @@ export const decodeXmlPlistData = (
     const code = text.charCodeAt(index);
     if (code >= 128) return err(new XmlPlistDataError("non-ascii", index));
     const entry = BASE64_ASCII_TABLE[code]!;
-    let digit: number;
-    if (entry === CODE_PAD) {
-      padding += 1;
-      digit = 0;
-    } else if (entry === CODE_WHITESPACE) {
-      continue;
-    } else if (entry === CODE_OTHER) {
-      padding = 0;
-      continue;
-    } else {
-      padding = 0;
-      digit = entry;
-    }
+    if (entry === CODE_WHITESPACE) continue;
+    padding = entry === CODE_PAD ? padding + 1 : 0;
+    if (entry === CODE_OTHER) continue;
+    const digit = entry === CODE_PAD ? 0 : entry;
     quartet = ((quartet << 6) | digit) & 0xffffff;
     digits += 1;
     if ((digits & 3) === 0) {

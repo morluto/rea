@@ -104,14 +104,10 @@ export const projectWasmArtifactView = (
     return invalidAnalysisViewSubject(
       "WASM parent Evidence subject must identify the report's file format and SHA-256.",
     );
-  const limitations = uniqueSorted([
-    ...parent.limitations,
-    ...report.limitations,
-  ]);
   const shared = {
     ...viewParentIdentity(parent, "inspect_wasm_artifact"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations,
+    limitations: uniqueSorted([...parent.limitations, ...report.limitations]),
     unknowns: [
       "Decoded WAT is not original source. Runtime behavior and network acquisition were not performed.",
       ...(report.glue.some((glue) => glue.parse_status !== "complete")
@@ -142,7 +138,7 @@ export const projectWasmArtifactView = (
       tool_profile: report.tool_profile,
       runtime_execution: report.runtime_execution,
       network_fetch: report.network_fetch,
-      limitation_count: limitations.length,
+      limitation_count: shared.limitations.length,
     };
     const examined =
       report.sections.length + report.imports.length + report.exports.length;
