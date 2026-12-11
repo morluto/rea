@@ -217,17 +217,31 @@ const computeMasterSectionSlots = (
 };
 
 const detectIfdVersion = (
-  regionSlotCount: number,
   nr: number,
   psl: number,
   nc: number,
   flcomp: number,
   rawFlregs: readonly number[],
 ): "v1" | "v2" => {
-  if (regionSlotCount >= 12) return "v2";
+  // Never infer v2 from table-gap distance between FRBA and FMBA: a v1
+  // descriptor with FRBA=0x40 and FMBA=0x80 pads slots 5..15 with 0xFFFFFFFF
+  // while using v1 8-bit FLMSTR masks and 12-bit FLREG base/limit fields.
   if (nr === 0 && psl > 21) return "v2";
   if (rawFlregs.some((v) => v === 0x00007fff)) return "v2";
   if (nc === 1 && ((flcomp >>> 4) & 0xf) === 0xf) return "v2";
+  for (let i = 0; i < rawFlregs.length; i++) {
+    const v = rawFlregs[i]!;
+    if (v === 0xffffffff || v === 0 || v === 0x00001fff) continue;
+    const base15 = v & 0x7fff;
+    const limit15 = (v >>> 16) & 0x7fff;
+    if (base15 <= limit15) {
+      // An active region in slots 8..15 or using 15-bit high address bits [14:12]/[30:28]
+      // cannot be represented in IFD v1 (8 regions, 12-bit base/limit).
+      if (i >= 8 || (base15 & 0x7000) !== 0 || (limit15 & 0x7000) !== 0) {
+        return "v2";
+      }
+    }
+  }
   return "v1";
 };
 
@@ -386,14 +400,7 @@ export const parseIntelIfd = (
 
   const flcomp = readLe32(descriptorBytes, fcba);
   const flill = readLe32(descriptorBytes, fcba + 4);
-  const ifdVersion = detectIfdVersion(
-    regionSlotCount,
-    nr,
-    psl,
-    nc,
-    flcomp,
-    rawFlregs,
-  );
+  const ifdVersion = detectIfdVersion(nr, psl, nc, flcomp, rawFlregs);
 
   const componentDensitiesBytes: (number | null)[] = [];
   if (ifdVersion === "v1") {

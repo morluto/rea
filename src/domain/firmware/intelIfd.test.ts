@@ -133,6 +133,36 @@ describe("Intel SPI Flash Descriptor (IFD) parser", () => {
     expect(meta.security.me_can_write_bios).toBe(true);
   });
 
+  it("does not misclassify a padded IFD v1 descriptor (FRBA=0x40, FMBA=0x80) as locked v2", () => {
+    // v1 descriptor with 64-byte gap between FRBA=0x40 and FMBA=0x80 (16 inferred slots,
+    // slots 5..15 filled with 0xFFFFFFFF padding) and unlocked Host FLMSTR1 = 0x01010000.
+    const img = buildIntelIfdImage({
+      version: "v1",
+      componentCount: 1,
+      flcomp: 0x0000_0004, // v1 8 MiB chip 1, bits [7:4] = 0
+      masters: [
+        0x0101_0000, // v1 Host: rd={fd}, wr={fd} (descriptor writable / unlocked!)
+        0x0405_0000, // v1 ME:   rd={fd, me}, wr={me}
+        0x0808_0118, // v1 GbE
+      ],
+    });
+    // Relocate FMBA from 0x60 -> 0x80 and copy the 3 v1 FLMSTR dwords, leaving 0xFF padding in 0x54..0x7F.
+    const flmap1 = img.readUInt32LE(0x18);
+    img.writeUInt32LE((flmap1 & 0xffff_ff00) | 0x08, 0x18); // FMBA = 0x80
+    img.copy(img, 0x80, 0x60, 0x6c);
+    img.fill(0xff, 0x54, 0x80);
+
+    const parsed = parseIntelIfd(
+      img.subarray(0, INTEL_IFD_DESCRIPTOR_BYTES),
+      img.length,
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.ifdVersion).toBe("v1");
+    const meta = buildIntelIfdMetadata(parsed.value, "unknown", false);
+    expect(meta.security.descriptor_locked).toBe(false);
+  });
+
   it("retains partial facts with unknown coverage for descriptor-only dumps, overlaps, and trailing bytes", () => {
     const descOnly = buildIntelIfdImage({
       version: "v2",
