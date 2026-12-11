@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { readFakeCommandNotes } from "./fakeCommandNotes.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
 /**
@@ -113,17 +114,6 @@ export const fakeAgentEnvSolves = async (
       FAKE_STATE: state,
       FAKE_SOLVES: JSON.stringify(solves),
     },
-    notes: async (name) => {
-      const path = join(state, name);
-      try {
-        await access(path);
-      } catch {
-        return [];
-      }
-      return (await readFile(path, "utf8"))
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line) as unknown);
-    },
+    notes: (name) => readFakeCommandNotes(state, name),
   };
 };
