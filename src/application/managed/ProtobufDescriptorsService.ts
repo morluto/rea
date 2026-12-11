@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ProtobufDescriptorsPort } from "../../ports/managed/ProtobufDescriptorsPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -13,13 +14,7 @@ import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 const OPERATION = "recover_protobuf_descriptors";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI and MCP. */
-export class ProtobufDescriptorsService {
-  constructor(readonly provider: ProtobufDescriptorsPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class ProtobufDescriptorsService extends ArtifactProviderService<ProtobufDescriptorsPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

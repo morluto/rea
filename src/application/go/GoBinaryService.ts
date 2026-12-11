@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import {
   metadataReportAnswersSelection,
   metadataReportSubjectFacts,
@@ -19,13 +20,7 @@ import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.
 const OPERATION = "inspect_go_binary";
 
 /** Shared exact input validation and artifact-bound Evidence for CLI and MCP. */
-export class GoBinaryService {
-  constructor(readonly provider: GoBinaryPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class GoBinaryService extends ArtifactProviderService<GoBinaryPort> {
   /** Inspect one explicitly selected file without acquiring a binary session. */
   inspect(
     rawInput: unknown,
