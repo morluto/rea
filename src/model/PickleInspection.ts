@@ -783,8 +783,12 @@ export const tensorRows = (
         itemsize === null ? null : safe(span * itemsize, "tensor length"),
       parameter_count: numel.toString(),
       byte_length_state: itemsize === null ? "unknown" : "derived",
+      // A consistent storage checks a tensor's extent only when its element
+      // size is known; a _rebuild_tensor_v3 dtype REA does not know leaves it unchecked.
       storage_validation:
-        storage.validation === "consistent" ? "consistent" : "unknown",
+        known !== undefined && storage.validation === "consistent"
+          ? "consistent"
+          : "unknown",
       source_offset: tensor.call.offset,
       source_length: 1,
       json_pointer:
