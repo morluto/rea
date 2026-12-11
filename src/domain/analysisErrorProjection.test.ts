@@ -49,7 +49,7 @@ import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 
 it("projects nested workflow-publication recovery for the actual caller lifetime", () => {
   const child = new UnknownRegistryError(
-    "limit",
+    "invalid-transition",
   ).retainWorkflowUnknownPublication({
     evidence_id: `ev_${"a".repeat(64)}`,
     evidence_retention: "retained",
