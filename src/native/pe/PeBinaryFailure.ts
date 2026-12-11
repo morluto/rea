@@ -4,6 +4,7 @@ import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js"
 import {
   artifactFileCeilingConstraint,
   artifactReadBudgetConstraint,
+  type CompletedStableArtifact,
 } from "../../resources/index.js";
 import type {
   AnalysisError,
@@ -50,7 +51,7 @@ export const projectPeBinaryFailure = <Limit extends string = never>(
   cause: unknown,
   input: PeBinaryInput,
   options: PeBinaryFailureOptions<Limit>,
-  snapshot?: Parameters<typeof projectStableArtifactFailure>[5],
+  snapshot?: CompletedStableArtifact,
 ): AnalysisError => {
   const { operation, providerId } = options;
   return projectOfflineArtifactFailure(
