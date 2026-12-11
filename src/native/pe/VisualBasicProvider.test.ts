@@ -195,6 +195,27 @@ describe("native VB6 executables", () => {
     expect(value.coverage.status).toBe("partial");
   });
 
+  it("keeps an import failure the shared reader returns when the call stays unresolved", async () => {
+    // The runtime DLL's name points past the image, so the shared import
+    // reader returns the descriptor without a name instead of throwing.
+    const fixture = visualBasicFixture();
+    fixture.bytes.writeUInt32LE(
+      0x00f00000,
+      vbFixtureOffset(fixture.descriptors) + 12,
+    );
+    const value = await report(fixture.bytes);
+    expect(value.runtime).toBe(null);
+    expect(value.verdict.unknown_reason).toBe("runtime_call_unresolved");
+    expect(value.issues).toContainEqual(
+      expect.objectContaining({
+        structure: "imports",
+        va: `0x${va(fixture.iat).toString(16)}`,
+        reason: "imports_unreadable",
+      }),
+    );
+    expect(value.coverage.status).toBe("partial");
+  });
+
   it("accepts ThunRTMain by name from MSVBVM50", async () => {
     const value = await report(
       visualBasicFixture({ runtimeDll: "MSVBVM50.DLL" }).bytes,
@@ -313,6 +334,27 @@ describe("P-code executables", () => {
     });
     expect(value.issues).toMatchObject([
       { structure: "p_code", index: 1, reason: "unmapped" },
+    ]);
+    expect(value.coverage.status).toBe("partial");
+  });
+  it("anchors a P-code range that would start below address zero at its descriptor", async () => {
+    // A damaged image with ImageBase zero: the stream's declared length
+    // reaches past VA zero, which no address can name.
+    const fixture = visualBasicFixture({ pcode: true, imageBase: 0 });
+    const procedure = fixture.objects[1]!.procedures[0]!;
+    fixture.bytes.writeUInt16LE(0xffff, vbFixtureOffset(procedure) + 8);
+    const value = await report(fixture.bytes);
+    expect(value.objects[1]!.methods[0]).toMatchObject({
+      code: "p-code",
+      pcode: null,
+    });
+    expect(value.issues).toMatchObject([
+      {
+        structure: "p_code",
+        index: 1,
+        va: `0x${procedure.toString(16)}`,
+        reason: "unmapped",
+      },
     ]);
     expect(value.coverage.status).toBe("partial");
   });

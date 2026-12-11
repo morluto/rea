@@ -59,8 +59,9 @@ not backed by file bytes, maps ambiguously, reaches a string without a NUL,
 or reaches a structure whose back-pointer does not match its owner is listed
 in `issues` with the stored address and a reason. So is a nonzero count whose
 table pointer is null (`null_table`), and an import table the shared import
-reader could not read (`imports_unreadable`, which leaves the runtime call
-unresolved). The structure that was not read stays unknown and coverage is
+reader could not read, or read only in part while the runtime call stayed
+unresolved (`imports_unreadable`, with the reader's own failures in the
+message). The structure that was not read stays unknown and coverage is
 `partial`.
 
 - `header`: runtime build, language DLLs and LCIDs, the `Sub Main` address
