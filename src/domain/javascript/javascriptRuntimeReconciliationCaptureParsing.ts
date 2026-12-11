@@ -444,7 +444,8 @@ const assertRuntimeParameters = (
     );
   if (
     expected.kind === "browser" &&
-    !parameters.allowed_origins?.includes(expected.targetOrigin)
+    (!Array.isArray(parameters.allowed_origins) ||
+      !parameters.allowed_origins.includes(expected.targetOrigin))
   )
     throw invalidInput(
       [...path, "parameters", "allowed_origins"],
