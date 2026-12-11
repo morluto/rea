@@ -425,13 +425,6 @@ const classifyRootFormat = async (
     (await hasDiskImageSignature(archiveBytes, read))
   )
     return "dmg";
-  if (
-    await probeUefiFlashImage(handle, signal, {
-      fileSize: archiveBytes,
-      prefix: evidence.prefix,
-    })
-  )
-    return "uefi";
   const pck = await embeddedProbes.godotPck(evidence.prefix);
   if (pck !== undefined) return { kind: "godot-pck", source, location: pck };
   // A C3 or S3 dump begins with its bootloader, so the layout is located
@@ -482,13 +475,21 @@ const classifyRootFormat = async (
     archiveBytes,
   ).format;
   // Only bytes no other format claims (including ISO 9660, DfuSe, and native
-  // executable headers) may fall back to trailer-located Coreboot CBFS or ZIP.
+  // executable headers) may fall back to trailer-located Coreboot CBFS,
+  // embedded UEFI volume scanning, or trailing ZIP, matching BinaryTargetResolver.
   if (
     (format === "file" || format === "unknown") &&
     !claimsExecutableHeader(evidence.prefix, archiveBytes)
   ) {
     if (await hasCorebootCbfsEofMasterHeader(archiveBytes, read))
       return "coreboot-cbfs";
+    if (
+      await probeUefiFlashImage(handle, signal, {
+        fileSize: archiveBytes,
+        prefix: evidence.prefix,
+      })
+    )
+      return "uefi";
     if (await hasTrailingZipArchive(archiveBytes, read))
       return zipRootPackageFormat(lower);
   }

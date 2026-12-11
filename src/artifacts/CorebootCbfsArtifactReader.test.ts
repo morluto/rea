@@ -24,6 +24,7 @@ import {
   createTestTempDirectory,
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
+import { buildFfsFile, buildFv } from "../../tests/fixtures/uefiImage.js";
 
 const writeRom = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-cbfs-", name, bytes);
@@ -463,6 +464,49 @@ describe("CorebootCbfsArtifactReader", () => {
       isoSnap.occurrences.some(
         (o) => o.logical_path.toLowerCase() === "firmware/legacy.rom",
       ),
+    ).toBe(true);
+
+    // A >1 MiB legacy no-FMAP Coreboot ROM (first LARCHIVE past 4 KiB, valid
+    // EOF-4 ORBC pointer) embedding an uncompressed 16-byte-aligned UEFI volume
+    // inside its first MiB must still be admitted as coreboot-cbfs in both routes.
+    const embeddedFv = buildFv({
+      files: [
+        buildFfsFile({
+          guid: "11111111-2222-3333-4444-555555555555",
+          typeCode: 0x07,
+          payload: Buffer.from("EMBEDDED_UEFI_PAYLOAD"),
+        }),
+      ],
+    }).buffer;
+    const legacyWithUefiRom = buildCorebootCbfsRom({
+      includeFmap: false,
+      cbfsStart: 0x3000,
+      romSize: 0x11_0000, // > 1 MiB UEFI scan probe window
+      includeMasterHeader: true,
+      writeEofPointer: true,
+      entries: [
+        {
+          name: "fallback/uefi_fv",
+          type: 0x50,
+          data: embeddedFv,
+          dataOffset: 64, // 16-byte aligned inside first MiB
+        },
+        { name: "config", type: 0x50, data: Buffer.from("COREBOOT_UEFI=1\n") },
+      ],
+    });
+    const legacyUefiPath = await writeRom(
+      "legacy_cbfs_with_uefi.rom",
+      legacyWithUefiRom,
+    );
+    const resolvedLegacyUefi = await parseBinaryTarget(legacyUefiPath);
+    expect(resolvedLegacyUefi.ok).toBe(true);
+    if (resolvedLegacyUefi.ok) {
+      expect(resolvedLegacyUefi.value.format).toBe("coreboot-cbfs");
+    }
+    const legacyUefiSnap = await scanCanonicalArtifactInventory(legacyUefiPath);
+    expect(legacyUefiSnap.manifest.root_format).toBe("coreboot-cbfs");
+    expect(
+      legacyUefiSnap.occurrences.some((o) => o.logical_path === "cbfs/config"),
     ).toBe(true);
 
     // 6. Short SELF tables without ENTR or with an unknown segment tag mark
