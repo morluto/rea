@@ -1,3 +1,8 @@
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
@@ -214,12 +219,26 @@ export const projectMachoView = (
     facet: Facet,
     rows: Row[],
   ) => {
-    const item = rows.slice(view.offset, view.offset + view.limit);
+    const envelope = { ...common, view: { ...view, facet } };
+    const { rows: item, total } =
+      selectByteBoundedViewRowsWithSingleRowFallback(
+        rows,
+        view,
+        { matches: undefined, project: (row) => row },
+        {
+          parentEvidenceId: parent.evidenceId,
+          facet: `Mach-O ${facet}`,
+          envelope: {
+            ...envelope,
+            item: [],
+            coverage: PLACEHOLDER_COVERAGE,
+          } as JsonValue,
+        },
+      );
     return {
-      ...common,
-      view: { ...view, facet },
+      ...envelope,
       item,
-      coverage: pageViewCoverage(view.offset, item.length, rows.length),
+      coverage: pageViewCoverage(view.offset, item.length, total),
     };
   };
   switch (view.facet) {
