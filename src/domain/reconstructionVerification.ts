@@ -16,7 +16,7 @@ import {
   parseArtifactInventoryEvidence,
 } from "./artifactInventoryEvidence.js";
 import { compareArtifacts } from "./artifactComparison.js";
-import { uniqueSorted } from "./canonicalOrdering.js";
+import { sameOrderedStrings, uniqueSorted } from "./canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { comparisonSourceEvidenceSides } from "./comparisonSourceEvidence.js";
 import { readComparisonResult } from "./comparisonEvidenceResult.js";
@@ -209,7 +209,7 @@ const evaluateClaim = (
   const allSourceIds = uniqueSorted([...sides.left, ...sides.right]);
   if (
     claim.kind !== "visual" &&
-    !sameSet(comparison.evidence_links, allSourceIds)
+    !sameOrderedStrings(uniqueSorted(comparison.evidence_links), allSourceIds)
   )
     throw new EvidenceIntegrityError(
       "Comparison Evidence closure disagrees with its parameters",
@@ -221,7 +221,7 @@ const evaluateClaim = (
   if (
     claim.kind === "visual" &&
     comparison.evidence_links.length > 0 &&
-    !sameSet(comparison.evidence_links, allSourceIds)
+    !sameOrderedStrings(uniqueSorted(comparison.evidence_links), allSourceIds)
   )
     throw new EvidenceIntegrityError(
       "Screenshot comparison Evidence links disagree with its artifact inputs",
@@ -837,7 +837,3 @@ const classify = (
     return "unknown";
   return "pass";
 };
-
-const sameSet = (left: readonly string[], right: readonly string[]): boolean =>
-  uniqueSorted(left).length === uniqueSorted(right).length &&
-  uniqueSorted(left).every((id, index) => id === uniqueSorted(right)[index]);
