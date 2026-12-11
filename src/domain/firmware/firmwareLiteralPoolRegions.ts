@@ -6,17 +6,18 @@ import {
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
-  parseXmlDocumentWithinNodeLimit,
   xmlChildrenNamed,
   xmlFirstChildNamed,
+  xmlFirstChildTrimmedText,
 } from "../xmlDocument.js";
+import { readSvdDeviceElement } from "./firmwareSvdXml.js";
 import {
-  DEFAULT_LITERAL_POOL_MAX_SVD_XML_NODES,
-  MAX_LITERAL_POOL_SVD_XML_NODES,
-  type FirmwareLiteralPoolIsa,
-  type LiteralPoolAttributionBasis,
-  type LiteralPoolRegionKind,
-} from "./firmwareLiteralPools.js";
+  formatHexAddress,
+  stripSvdLeadingZeros,
+  type FirmwareLiteralPoolArchitecture,
+  type FirmwareMmioRegionKind,
+} from "./firmwareMmio.js";
+import { SVD_PARAMETER_BUDGETS } from "./firmwareSvdBudgets.js";
 
 export interface SvdAddressInterval {
   readonly name: string;
@@ -55,8 +56,9 @@ export type SvdPeripheralParseError =
   | ParseFailureError<"limit">;
 
 export interface ConstantClassification {
-  readonly regionKind: LiteralPoolRegionKind;
-  readonly basis: LiteralPoolAttributionBasis;
+  readonly regionKind: FirmwareMmioRegionKind;
+  /** Competing equal-width CMSIS-SVD peripherals cover the constant, so none is named. */
+  readonly svdAmbiguous: boolean;
   readonly architecturalBlock: string | null;
   readonly svdPeripheral: string | null;
   readonly svdRegisterOffset: string | null;
@@ -70,32 +72,27 @@ interface RelativeSpanDescriptor {
   readonly stride: number;
 }
 
-type SvdRegItemTemplate =
+type SvdRegItemTemplate = {
+  readonly name: string | null;
+  readonly derivedFrom: string | null;
+  readonly relOffset: number;
+  readonly ownSizeBits: number | null;
+  readonly dimIndex: string | null;
+  readonly expandedFrames: bigint;
+  readonly hasDerivedRef: boolean;
+} & (
   | {
       readonly kind: "register";
-      readonly name: string | null;
-      readonly derivedFrom: string | null;
-      readonly relOffset: number;
-      readonly ownSizeBits: number | null;
       readonly dim: number | null;
       readonly dimIncrement: number | null;
-      readonly dimIndex: string | null;
-      readonly expandedFrames: bigint;
-      readonly hasDerivedRef: boolean;
     }
   | {
       readonly kind: "cluster";
-      readonly name: string | null;
-      readonly derivedFrom: string | null;
-      readonly relOffset: number;
-      readonly ownSizeBits: number | null;
       readonly dim: number;
       readonly dimIncrement: number;
-      readonly dimIndex: string | null;
       readonly children: readonly SvdRegItemTemplate[];
-      readonly expandedFrames: bigint;
-      readonly hasDerivedRef: boolean;
-    };
+    }
+);
 
 interface RawSvdPeripheral {
   readonly name: string;
@@ -110,35 +107,15 @@ interface RawSvdPeripheral {
 const CLASSIFICATION_CACHE_CAPACITY = 65_536;
 const SVD_COOPERATIVE_STEP = 16_384;
 
-export const formatHex32 = (value: number): string =>
-  `0x${(value >>> 0).toString(16).padStart(8, "0")}`;
-
-export const formatHexCompact = (value: number): string =>
-  `0x${(value >>> 0).toString(16)}`;
-
-const trimmedText = (element: Element | undefined): string | null => {
-  if (element === undefined) return null;
-  const text = (element.textContent ?? "").trim();
-  return text.length > 0 ? `${text}` : null;
-};
-
-const stripLeadingZeros = (digits: string): string => {
-  let idx = 0;
-  while (idx < digits.length - 1 && digits.charCodeAt(idx) === 0x30) {
-    idx += 1;
-  }
-  return digits.slice(idx);
-};
-
 const parseUnsigned32 = (raw: string): number | null => {
   const normalized = raw.trim();
   let parsed = Number.NaN;
   if (/^0x[0-9a-fA-F]+$/u.test(normalized)) {
-    const sig = stripLeadingZeros(normalized.slice(2));
+    const sig = stripSvdLeadingZeros(normalized.slice(2));
     if (sig.length > 8) return null;
     parsed = Number.parseInt(sig, 16);
   } else if (/^[0-9]+$/u.test(normalized)) {
-    const sig = stripLeadingZeros(normalized);
+    const sig = stripSvdLeadingZeros(normalized);
     if (sig.length > 10) return null;
     parsed = Number.parseInt(sig, 10);
   }
@@ -154,11 +131,11 @@ const extractAddressBlockDescriptors = (
   const blocks: RelativeSpanDescriptor[] = [];
   for (const block of xmlChildrenNamed(peripheralEl, "addressBlock")) {
     const usage = (
-      trimmedText(xmlFirstChildNamed(block, "usage")) ?? ""
+      xmlFirstChildTrimmedText(block, "usage") ?? ""
     ).toLowerCase();
     if (usage === "reserved") continue;
-    const offsetText = trimmedText(xmlFirstChildNamed(block, "offset"));
-    const sizeText = trimmedText(xmlFirstChildNamed(block, "size"));
+    const offsetText = xmlFirstChildTrimmedText(block, "offset");
+    const sizeText = xmlFirstChildTrimmedText(block, "size");
     if (offsetText === null || sizeText === null) continue;
     const blockOffset = parseUnsigned32(offsetText);
     const blockSize = parseUnsigned32(sizeText);
@@ -184,20 +161,20 @@ const trimmedAttrCaseInsensitive = (
 };
 
 const parseRegisterTemplate = (regEl: Element): SvdRegItemTemplate | null => {
-  const offsetText = trimmedText(xmlFirstChildNamed(regEl, "addressOffset"));
+  const offsetText = xmlFirstChildTrimmedText(regEl, "addressOffset");
   if (offsetText === null) return null;
   const relOffset = parseUnsigned32(offsetText);
   if (relOffset === null) return null;
-  const name = trimmedText(xmlFirstChildNamed(regEl, "name"));
+  const name = xmlFirstChildTrimmedText(regEl, "name");
   const derivedFrom = trimmedAttrCaseInsensitive(regEl, "derivedfrom");
-  const ownSizeText = trimmedText(xmlFirstChildNamed(regEl, "size"));
+  const ownSizeText = xmlFirstChildTrimmedText(regEl, "size");
   const ownSizeBits =
     ownSizeText !== null ? parseUnsigned32(ownSizeText) : null;
   if (ownSizeText !== null && (ownSizeBits === null || ownSizeBits === 0)) {
     return null;
   }
-  const dimText = trimmedText(xmlFirstChildNamed(regEl, "dim"));
-  const dimIndex = trimmedText(xmlFirstChildNamed(regEl, "dimIndex"));
+  const dimText = xmlFirstChildTrimmedText(regEl, "dim");
+  const dimIndex = xmlFirstChildTrimmedText(regEl, "dimIndex");
   if (dimText === null) {
     return {
       kind: "register",
@@ -214,7 +191,7 @@ const parseRegisterTemplate = (regEl: Element): SvdRegItemTemplate | null => {
   }
   const dim = parseUnsigned32(dimText);
   if (dim === null || dim === 0) return null;
-  const incText = trimmedText(xmlFirstChildNamed(regEl, "dimIncrement"));
+  const incText = xmlFirstChildTrimmedText(regEl, "dimIncrement");
   const dimIncrement = incText !== null ? parseUnsigned32(incText) : null;
   if (incText !== null && (dimIncrement === null || dimIncrement === 0)) {
     return null;
@@ -303,13 +280,11 @@ function* parseRegisterTemplatesSteps(
           continue;
         }
         if (child.localName !== "cluster") continue;
-        const offsetText = trimmedText(
-          xmlFirstChildNamed(child, "addressOffset"),
-        );
+        const offsetText = xmlFirstChildTrimmedText(child, "addressOffset");
         if (offsetText === null) continue;
         const clusterOffset = parseUnsigned32(offsetText);
         if (clusterOffset === null) continue;
-        const ownSizeText = trimmedText(xmlFirstChildNamed(child, "size"));
+        const ownSizeText = xmlFirstChildTrimmedText(child, "size");
         const ownSizeBits =
           ownSizeText !== null ? parseUnsigned32(ownSizeText) : null;
         if (
@@ -318,15 +293,13 @@ function* parseRegisterTemplatesSteps(
         ) {
           continue;
         }
-        const dimText = trimmedText(xmlFirstChildNamed(child, "dim"));
-        const dimIndex = trimmedText(xmlFirstChildNamed(child, "dimIndex"));
+        const dimText = xmlFirstChildTrimmedText(child, "dim");
+        const dimIndex = xmlFirstChildTrimmedText(child, "dimIndex");
         let dim = 1;
         let dimIncrement = 0;
         if (dimText !== null) {
           const parsedDim = parseUnsigned32(dimText);
-          const incText = trimmedText(
-            xmlFirstChildNamed(child, "dimIncrement"),
-          );
+          const incText = xmlFirstChildTrimmedText(child, "dimIncrement");
           const parsedInc = incText !== null ? parseUnsigned32(incText) : null;
           if (
             parsedDim === null ||
@@ -342,7 +315,7 @@ function* parseRegisterTemplatesSteps(
         pendingSubframes.push({
           el: child,
           isRoot: false,
-          name: trimmedText(xmlFirstChildNamed(child, "name")),
+          name: xmlFirstChildTrimmedText(child, "name"),
           derivedFrom: trimmedAttrCaseInsensitive(child, "derivedfrom"),
           relOffset: clusterOffset,
           ownSizeBits,
@@ -563,7 +536,8 @@ interface UnnamedSlotCounter {
   nextId: number;
 }
 
-const MAX_MEASURABLE_SVD_WORK = BigInt(MAX_LITERAL_POOL_SVD_XML_NODES) + 1n;
+const MAX_MEASURABLE_SVD_WORK =
+  BigInt(SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.maximum) + 1n;
 const MAX_SVD_DERIVED_ITEM_DEPTH = 64;
 const MAX_INDEXED_DIM_LOOKUP_COUNT = 1_024;
 
@@ -719,20 +693,19 @@ const lookupInRegTree = (
   return dimIndex.get(targetName) ?? null;
 };
 
-interface HopLookupResult {
+interface SvdItemScope {
+  readonly scopeItems: readonly SvdRegItemTemplate[] | null;
+  readonly peripheral: ResolvedPeripheralLayout;
+  readonly defaultBits: number | null;
+}
+
+interface HopLookupResult extends SvdItemScope {
   readonly hit: ScopeLookupHit;
-  readonly nextScopeItems: readonly SvdRegItemTemplate[] | null;
-  readonly nextPeripheral: ResolvedPeripheralLayout;
-  readonly enclosingDefaultBits: number | null;
 }
 
 const lookupSingleDerivedHop = (
   ref: string,
-  state: {
-    readonly scopeItems: readonly SvdRegItemTemplate[] | null;
-    readonly peripheral: ResolvedPeripheralLayout;
-    readonly enclosingDefaultBits: number | null;
-  },
+  state: SvdItemScope,
   ctx: SvdDerivedItemResolverContext,
 ): HopLookupResult | null => {
   if (!ref.includes(".")) {
@@ -741,9 +714,9 @@ const lookupSingleDerivedHop = (
       if (localHit !== null) {
         return {
           hit: localHit,
-          nextScopeItems: state.scopeItems,
-          nextPeripheral: state.peripheral,
-          enclosingDefaultBits: state.enclosingDefaultBits,
+          scopeItems: state.scopeItems,
+          peripheral: state.peripheral,
+          defaultBits: state.defaultBits,
         };
       }
     }
@@ -751,16 +724,16 @@ const lookupSingleDerivedHop = (
     if (rootHit === null) return null;
     return {
       hit: rootHit,
-      nextScopeItems: null,
-      nextPeripheral: state.peripheral,
-      enclosingDefaultBits: state.peripheral.effectiveDefaultBits,
+      scopeItems: null,
+      peripheral: state.peripheral,
+      defaultBits: state.peripheral.effectiveDefaultBits,
     };
   }
 
   const parts = ref.split(".").filter((p) => p.length > 0);
   if (parts.length === 0) return null;
   let curPeripheral = state.peripheral;
-  let curBits = state.enclosingDefaultBits;
+  let curBits = state.defaultBits;
   let curItems: readonly SvdRegItemTemplate[] | null = null;
   let startIdx = 0;
 
@@ -772,9 +745,9 @@ const lookupSingleDerivedHop = (
     if (parts.length === 1) {
       return {
         hit: siblingHit,
-        nextScopeItems: state.scopeItems,
-        nextPeripheral: curPeripheral,
-        enclosingDefaultBits: curBits,
+        scopeItems: state.scopeItems,
+        peripheral: curPeripheral,
+        defaultBits: curBits,
       };
     }
     curBits = siblingHit.item.ownSizeBits ?? curBits;
@@ -786,9 +759,9 @@ const lookupSingleDerivedHop = (
       if (parts.length === 1) {
         return {
           hit: rootFirst,
-          nextScopeItems: null,
-          nextPeripheral: curPeripheral,
-          enclosingDefaultBits: curPeripheral.effectiveDefaultBits,
+          scopeItems: null,
+          peripheral: curPeripheral,
+          defaultBits: curPeripheral.effectiveDefaultBits,
         };
       }
       curBits =
@@ -805,9 +778,9 @@ const lookupSingleDerivedHop = (
       if (parts.length === 2) {
         return {
           hit: secondHit,
-          nextScopeItems: null,
-          nextPeripheral: curPeripheral,
-          enclosingDefaultBits: curBits,
+          scopeItems: null,
+          peripheral: curPeripheral,
+          defaultBits: curBits,
         };
       }
       if (secondHit.item.kind !== "cluster") return null;
@@ -824,9 +797,9 @@ const lookupSingleDerivedHop = (
     if (idx === parts.length - 1) {
       return {
         hit: stepHit,
-        nextScopeItems: curItems,
-        nextPeripheral: curPeripheral,
-        enclosingDefaultBits: curBits,
+        scopeItems: curItems,
+        peripheral: curPeripheral,
+        defaultBits: curBits,
       };
     }
     if (stepHit.item.kind !== "cluster") return null;
@@ -849,11 +822,7 @@ interface ResolvedClusterFacts {
 
 const resolveRegisterItemFacts = (
   item: Extract<SvdRegItemTemplate, { readonly kind: "register" }>,
-  state: {
-    readonly scopeItems: readonly SvdRegItemTemplate[] | null;
-    readonly peripheral: ResolvedPeripheralLayout;
-    readonly defaultBits: number | null;
-  },
+  state: SvdItemScope,
   ctx: SvdDerivedItemResolverContext,
 ): ResolvedRegFacts | null => {
   if (item.derivedFrom === null) {
@@ -868,11 +837,7 @@ const resolveRegisterItemFacts = (
   let resolvedInc: number | null = item.dimIncrement;
   let allowInheritedDim = item.dim === null;
   let curRef: string | null = item.derivedFrom;
-  let curState = {
-    scopeItems: state.scopeItems,
-    peripheral: state.peripheral,
-    enclosingDefaultBits: state.defaultBits,
-  };
+  let curState = state;
   const visited = new Set<SvdRegItemTemplate>([item]);
   let hops = 0;
 
@@ -895,17 +860,12 @@ const resolveRegisterItemFacts = (
       resolvedDim = target.dim;
       resolvedInc ??= target.dimIncrement;
     }
-    curState = {
-      scopeItems: hop.nextScopeItems,
-      peripheral: hop.nextPeripheral,
-      enclosingDefaultBits: hop.enclosingDefaultBits,
-    };
+    curState = hop;
     curRef = target.derivedFrom;
   }
 
   return {
-    bitWidth:
-      resolvedBits ?? curState.enclosingDefaultBits ?? state.defaultBits,
+    bitWidth: resolvedBits ?? curState.defaultBits ?? state.defaultBits,
     dim: resolvedDim,
     dimIncrement: resolvedInc,
   };
@@ -913,11 +873,7 @@ const resolveRegisterItemFacts = (
 
 const resolveClusterItemFacts = (
   item: Extract<SvdRegItemTemplate, { readonly kind: "cluster" }>,
-  state: {
-    readonly scopeItems: readonly SvdRegItemTemplate[] | null;
-    readonly peripheral: ResolvedPeripheralLayout;
-    readonly defaultBits: number | null;
-  },
+  state: SvdItemScope,
   ctx: SvdDerivedItemResolverContext,
 ): ResolvedClusterFacts | null => {
   if (item.derivedFrom === null) {
@@ -931,11 +887,7 @@ const resolveClusterItemFacts = (
   > = [item];
   const visited = new Set<SvdRegItemTemplate>([item]);
   let curRef: string | null = item.derivedFrom;
-  let curState = {
-    scopeItems: state.scopeItems,
-    peripheral: state.peripheral,
-    enclosingDefaultBits: state.defaultBits,
-  };
+  let curState = state;
 
   while (curRef !== null) {
     if (chainNewestFirst.length > MAX_SVD_DERIVED_ITEM_DEPTH) return null;
@@ -945,11 +897,7 @@ const resolveClusterItemFacts = (
     if (visited.has(target)) return null;
     visited.add(target);
     chainNewestFirst.push(target);
-    curState = {
-      scopeItems: hop.nextScopeItems,
-      peripheral: hop.nextPeripheral,
-      enclosingDefaultBits: hop.enclosingDefaultBits,
-    };
+    curState = hop;
     curRef = target.derivedFrom;
   }
 
@@ -981,8 +929,7 @@ const resolveClusterItemFacts = (
   }
 
   return {
-    clusterBits:
-      resolvedBits ?? curState.enclosingDefaultBits ?? state.defaultBits,
+    clusterBits: resolvedBits ?? curState.defaultBits ?? state.defaultBits,
     children: mergedChildren,
   };
 };
@@ -1715,8 +1662,8 @@ function* collectRawSvdPeripheralsSteps(
     const periphEl = node as Element;
     if (periphEl.localName !== "peripheral") continue;
 
-    const name = trimmedText(xmlFirstChildNamed(periphEl, "name"));
-    const baseText = trimmedText(xmlFirstChildNamed(periphEl, "baseAddress"));
+    const name = xmlFirstChildTrimmedText(periphEl, "name");
+    const baseText = xmlFirstChildTrimmedText(periphEl, "baseAddress");
     if (name === null || baseText === null) continue;
     const baseAddress = parseUnsigned32(baseText);
     if (baseAddress === null) continue;
@@ -1732,7 +1679,7 @@ function* collectRawSvdPeripheralsSteps(
     const derivedAttr = (rawDerived ?? "").trim();
     const derivedFrom = derivedAttr.length > 0 ? derivedAttr : null;
 
-    const sizeText = trimmedText(xmlFirstChildNamed(periphEl, "size"));
+    const sizeText = xmlFirstChildTrimmedText(periphEl, "size");
     const ownSizeBits = sizeText !== null ? parseUnsigned32(sizeText) : null;
     const hasDeclaredBlocks =
       xmlChildrenNamed(periphEl, "addressBlock").length > 0;
@@ -1928,41 +1875,18 @@ function* measurePeripheralWorkSteps(
 /** Cooperative generator parsing CMSIS-SVD `<peripheral>` spans and multi-hop `derivedFrom` chains. */
 export function* parseSvdPeripheralSpansSteps(
   svdXml: string,
-  maxSvdNodes: number = DEFAULT_LITERAL_POOL_MAX_SVD_XML_NODES,
+  maxSvdNodes: number = SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value,
 ): Generator<
   "step",
   Result<SvdPeripheralProfile, SvdPeripheralParseError>,
   void
 > {
-  const docResult = parseXmlDocumentWithinNodeLimit(svdXml, {
-    maximumNodes: maxSvdNodes,
-    lineEndings: "normalize",
-  });
-  if (!docResult.ok) {
-    const failure = docResult.error;
-    if ("kind" in failure && failure.kind === "node-limit") {
-      return err(
-        decodeLimit(
-          "cmsis-svd",
-          `svd_xml exceeded the ${String(failure.maximum)}-node XML budget`,
-          { name: "max_svd_nodes", maximum: failure.maximum },
-        ),
-      );
-    }
-    return err(failure);
-  }
-
-  const root = docResult.value.documentElement;
-  if (root === null || root.localName !== "device") {
-    return err(
-      malformedInput("cmsis-svd", "CMSIS-SVD root element must be <device>."),
-    );
-  }
-
-  const peripheralsEl = xmlFirstChildNamed(root, "peripherals");
+  const root = readSvdDeviceElement(svdXml, maxSvdNodes, "budget");
+  if (!root.ok) return root;
+  const peripheralsEl = xmlFirstChildNamed(root.value, "peripherals");
   if (peripheralsEl === undefined) return ok(EMPTY_SVD_PERIPHERAL_PROFILE);
 
-  const devSizeText = trimmedText(xmlFirstChildNamed(root, "size"));
+  const devSizeText = xmlFirstChildTrimmedText(root.value, "size");
   const deviceDefaultBits =
     devSizeText !== null ? parseUnsigned32(devSizeText) : null;
 
@@ -2002,9 +1926,9 @@ export function* parseSvdPeripheralSpansSteps(
     return err(
       decodeLimit(
         "cmsis-svd",
-        `svd_xml peripheral inheritance and register clusters expand to ${cappedAtCeiling ? "at least " : ""}${String(totalRequired)} items, exceeding max_svd_nodes (${String(maxSvdNodes)}).`,
+        `svd_xml peripheral inheritance and register clusters expand to ${cappedAtCeiling ? "at least " : ""}${String(totalRequired)} items, exceeding max_svd_xml_nodes (${String(maxSvdNodes)}).`,
         {
-          name: "max_svd_nodes",
+          name: "max_svd_xml_nodes",
           maximum: maxSvdNodes,
           ...(cappedAtCeiling ? {} : { required: Number(totalRequired) }),
         },
@@ -2029,7 +1953,7 @@ export function* parseSvdPeripheralSpansSteps(
 /** Synchronous drain of `parseSvdPeripheralSpansSteps` for callers without an event loop. */
 export const parseSvdPeripheralSpans = (
   svdXml: string,
-  maxSvdNodes: number = DEFAULT_LITERAL_POOL_MAX_SVD_XML_NODES,
+  maxSvdNodes: number = SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value,
 ): Result<SvdPeripheralProfile, SvdPeripheralParseError> => {
   const steps = parseSvdPeripheralSpansSteps(svdXml, maxSvdNodes);
   let next = steps.next();
@@ -2092,10 +2016,15 @@ const classifyCortexMPpbBlock = (value: number): string | null => {
   return null;
 };
 
+/** A unique CMSIS-SVD peripheral at an address, or coverage by competing equal-width peripherals. */
+export type LiteralPoolSvdMatch =
+  | { readonly name: string; readonly baseAddress: number }
+  | "ambiguous";
+
 export const findSvdMatch = (
   value: number,
   svdProfile: SvdPeripheralProfile,
-): { readonly name: string; readonly baseAddress: number } | undefined => {
+): LiteralPoolSvdMatch | undefined => {
   const segments = svdProfile.segments;
   let low = 0;
   let high = segments.length - 1;
@@ -2107,18 +2036,17 @@ export const findSvdMatch = (
     } else if (value >= seg.endAddress) {
       low = mid + 1;
     } else {
-      return seg.match ?? undefined;
+      return seg.match ?? "ambiguous";
     }
   }
   return undefined;
 };
 
 const nonMmioClassification = (
-  regionKind: LiteralPoolRegionKind,
-  basis: LiteralPoolAttributionBasis,
+  regionKind: FirmwareMmioRegionKind,
 ): ConstantClassification => ({
   regionKind,
-  basis,
+  svdAmbiguous: false,
   architecturalBlock: null,
   svdPeripheral: null,
   svdRegisterOffset: null,
@@ -2127,21 +2055,21 @@ const nonMmioClassification = (
 
 const classifyExplicitSvdMatch = (
   u32: number,
-  isa: FirmwareLiteralPoolIsa,
+  isa: FirmwareLiteralPoolArchitecture,
   svdMatch: { readonly name: string; readonly baseAddress: number },
 ): ConstantClassification => {
-  const svdRegisterOffset = formatHexCompact(u32 - svdMatch.baseAddress);
+  const svdRegisterOffset = formatHexAddress(u32 - svdMatch.baseAddress);
   if (isa === "arm-thumb" && u32 >= 0xe000_0000 && u32 <= 0xe00f_ffff) {
     return {
       regionKind: "cortex_m_ppb_scs",
-      basis: "explicit_profile",
+      svdAmbiguous: false,
       architecturalBlock: classifyCortexMPpbBlock(u32),
       svdPeripheral: svdMatch.name,
       svdRegisterOffset,
       mmioBaseAddress: svdMatch.baseAddress,
     };
   }
-  const regionKind: LiteralPoolRegionKind =
+  const regionKind: FirmwareMmioRegionKind =
     isa === "arm-thumb"
       ? "cortex_m_peripheral"
       : isa === "xtensa"
@@ -2149,7 +2077,7 @@ const classifyExplicitSvdMatch = (
         : "svd_peripheral";
   return {
     regionKind,
-    basis: "explicit_profile",
+    svdAmbiguous: false,
     architecturalBlock: null,
     svdPeripheral: svdMatch.name,
     svdRegisterOffset,
@@ -2164,7 +2092,7 @@ const classifyThumbArchitecturalFallback = (
   if (u32 >= 0xe000_0000 && u32 <= 0xe00f_ffff) {
     return {
       regionKind: "cortex_m_ppb_scs",
-      basis: "architecture_manual",
+      svdAmbiguous: false,
       architecturalBlock: classifyCortexMPpbBlock(u32),
       svdPeripheral: null,
       svdRegisterOffset: null,
@@ -2174,7 +2102,7 @@ const classifyThumbArchitecturalFallback = (
   if (u32 >= 0x4000_0000 && u32 <= 0x5fff_ffff) {
     return {
       regionKind: "cortex_m_peripheral",
-      basis: "address_map_convention",
+      svdAmbiguous: false,
       architecturalBlock: null,
       svdPeripheral: null,
       svdRegisterOffset: null,
@@ -2182,7 +2110,7 @@ const classifyThumbArchitecturalFallback = (
     };
   }
   if (u32 >= 0x2000_0000 && u32 <= 0x3fff_ffff) {
-    return nonMmioClassification("cortex_m_sram", "address_map_convention");
+    return nonMmioClassification("cortex_m_sram");
   }
   return null;
 };
@@ -2196,7 +2124,7 @@ const classifyXtensaArchitecturalFallback = (
   if (isEspPeriphBus) {
     return {
       regionKind: "esp_peripheral",
-      basis: "address_map_convention",
+      svdAmbiguous: false,
       architecturalBlock: null,
       svdPeripheral: null,
       svdRegisterOffset: null,
@@ -2204,14 +2132,14 @@ const classifyXtensaArchitecturalFallback = (
     };
   }
   if (u32 >= 0x3ff8_0000 && u32 <= 0x3fff_ffff) {
-    return nonMmioClassification("esp_sram_rtc", "address_map_convention");
+    return nonMmioClassification("esp_sram_rtc");
   }
   return null;
 };
 
 const isWithinMappedImage = (
   value: number,
-  isa: FirmwareLiteralPoolIsa,
+  isa: FirmwareLiteralPoolArchitecture,
   baseAddress: number,
   fileBytes: number,
 ): boolean => {
@@ -2225,13 +2153,30 @@ const isWithinMappedImage = (
 /** Classify a 32-bit literal-pool constant by SVD profile, mapped bounds, and ISA memory map. */
 export const classifyLoadedConstant = (options: {
   readonly value: number;
-  readonly isa: FirmwareLiteralPoolIsa;
+  readonly isa: FirmwareLiteralPoolArchitecture;
   readonly baseAddress: number;
   readonly fileBytes: number;
   readonly svdProfile: SvdPeripheralProfile;
 }): ConstantClassification => {
   const u32 = options.value >>> 0;
   const svdMatch = findSvdMatch(u32, options.svdProfile);
+  if (svdMatch === "ambiguous") {
+    // The SVD establishes peripheral space even when it cannot name one owner.
+    const ppb =
+      options.isa === "arm-thumb"
+        ? classifyThumbArchitecturalFallback(u32)
+        : null;
+    return ppb?.regionKind === "cortex_m_ppb_scs"
+      ? { ...ppb, svdAmbiguous: true }
+      : {
+          regionKind: "svd_peripheral",
+          svdAmbiguous: true,
+          architecturalBlock: null,
+          svdPeripheral: null,
+          svdRegisterOffset: null,
+          mmioBaseAddress: (u32 & 0xffff_f000) >>> 0,
+        };
+  }
   if (svdMatch !== undefined) {
     return classifyExplicitSvdMatch(u32, options.isa, svdMatch);
   }
@@ -2243,7 +2188,7 @@ export const classifyLoadedConstant = (options: {
       options.fileBytes,
     )
   ) {
-    return nonMmioClassification("mapped_image", "observed_bounds");
+    return nonMmioClassification("mapped_image");
   }
   if (options.isa === "arm-thumb") {
     const thumbMatch = classifyThumbArchitecturalFallback(u32);
@@ -2252,12 +2197,12 @@ export const classifyLoadedConstant = (options: {
     const xtensaMatch = classifyXtensaArchitecturalFallback(u32);
     if (xtensaMatch !== null) return xtensaMatch;
   }
-  return nonMmioClassification("other", "unclassified");
+  return nonMmioClassification("other");
 };
 
 /** Create a bounded per-scan memoizing constant classifier. */
 export const createConstantClassifier = (context: {
-  readonly isa: FirmwareLiteralPoolIsa;
+  readonly isa: FirmwareLiteralPoolArchitecture;
   readonly baseAddress: number;
   readonly fileBytes: number;
   readonly svdProfile: SvdPeripheralProfile;

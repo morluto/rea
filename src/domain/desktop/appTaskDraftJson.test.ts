@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import {
+  draftFile,
   draftOf,
+  expectedValueCheck as expectedFileValueCheck,
   jsonStateArchive,
+  passing as passingChecks,
   pointerOf,
   statePath,
 } from "./appTaskDraft.fixture.js";
@@ -13,6 +16,8 @@ import { pairRecordsById } from "./jsonRecordPairing.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
 
 const FILE = "Documents/reading-list.trln";
+
+const expectedValueCheck = expectedFileValueCheck.bind(undefined, FILE);
 
 /** A TreeLine outline: nodes saved sorted by their generated uid1, each with its kind (`format`), data and children's uids. */
 const outline = (
@@ -41,18 +46,10 @@ const outline = (
 };
 const GUNS = ["812403bed9f511f19fc4edd4f1920549", "Guns"] as const;
 const SPQR = ["84f27625d9f511f188ededd4f1920549", "SPQR"] as const;
-const drafted = (before: JsonValue, after: JsonValue) => {
-  const [file] = draftOf({
-    [FILE]: statePath("document", "json", before, after),
-  });
-  if (file === undefined) throw new Error("the file did not change");
-  return file;
-};
+const drafted = (before: JsonValue, after: JsonValue) =>
+  draftFile(FILE, "json", before, after);
 const passing = (view: JsonValue, checks: readonly DesktopTaskCheckInput[]) =>
-  evaluateTaskChecks(
-    checks.map((check, index) => ({ ...check, id: `c${String(index)}` })),
-    new Map([[FILE, { format: "json" as const, view }]]),
-  ).map(({ passed }) => passed);
+  passingChecks(FILE, view, checks, "json");
 
 it("guards the count of a top-level JSON array when a member is edited", () => {
   const before = [
@@ -147,12 +144,7 @@ describe("draftTaskFiles for records in a JSON array, as TreeLine saves its node
 
     const guns = "/nodes/[uid=812403bed9f511f19fc4edd4f1920549]";
     expect(file.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${guns}/data/Title`,
-        value: "The Guns of August, revised",
-      },
+      expectedValueCheck(`${guns}/data/Title`, "The Guns of August, revised"),
     ]);
     expect(file.guards).toEqual([
       { kind: "member_count", file: FILE, pointer: "/nodes", equals: 3 },
@@ -172,12 +164,7 @@ describe("draftTaskFiles for records in a JSON array, as TreeLine saves its node
 
     const silk = "/nodes/[format=BOOK][>data~1Title=The Silk Roads]";
     expect(file.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${silk}/data/Year`,
-        value: "2015",
-      },
+      expectedValueCheck(`${silk}/data/Year`, "2015"),
       {
         kind: "member_count",
         file: FILE,
@@ -396,12 +383,10 @@ describe("draftTaskFiles for a new JSON record named by a field inside it", () =
     const OLD = note("812403bed9f511f19fc4edd4f1920549", "Old");
     const nodes = (...members: unknown[]) =>
       ({ nodes: members }) as unknown as JsonValue;
-    const titled = {
-      kind: "value_equals",
-      file: FILE,
-      pointer: "/nodes/[>data~1Title=New]/data/Title",
-      value: "New",
-    };
+    const titled = expectedValueCheck(
+      "/nodes/[>data~1Title=New]/data/Title",
+      "New",
+    );
     const first = drafted(nodes(), nodes(NEW));
     const joined = drafted(nodes(OLD), nodes(OLD, NEW));
 
@@ -566,18 +551,14 @@ describe("draftTaskFiles for a book added under a category, as TreeLine saved on
     const file = drafted(seed, end);
 
     expect(file.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${book("The Clockwork Ocean")}/data/Author`,
-        value: "Priya Lindqvist",
-      },
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${book("The Clockwork Ocean")}/data/Copyright`,
-        value: "2020",
-      },
+      expectedValueCheck(
+        `${book("The Clockwork Ocean")}/data/Author`,
+        "Priya Lindqvist",
+      ),
+      expectedValueCheck(
+        `${book("The Clockwork Ocean")}/data/Copyright`,
+        "2020",
+      ),
       {
         kind: "member_count",
         file: FILE,
@@ -593,30 +574,19 @@ describe("draftTaskFiles for a book added under a category, as TreeLine saved on
       },
     ]);
     expect(file.guards).toEqual([
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${book("Small Engines of Life")}/data/Author`,
-        value: "Dev Ramanathan",
-      },
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${book("The Quiet Glacier")}/data/Author`,
-        value: "Ines Halvorsen",
-      },
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${book("Small Engines of Life")}/data/Copyright`,
-        value: "2021",
-      },
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${book("The Quiet Glacier")}/data/Copyright`,
-        value: "2018",
-      },
+      expectedValueCheck(
+        `${book("Small Engines of Life")}/data/Author`,
+        "Dev Ramanathan",
+      ),
+      expectedValueCheck(
+        `${book("The Quiet Glacier")}/data/Author`,
+        "Ines Halvorsen",
+      ),
+      expectedValueCheck(
+        `${book("Small Engines of Life")}/data/Copyright`,
+        "2021",
+      ),
+      expectedValueCheck(`${book("The Quiet Glacier")}/data/Copyright`, "2018"),
     ]);
     expect(passing(seed, file.suggested)).toEqual([false, false, false, false]);
     expect(passing(end, file.suggested)).toEqual([true, true, true, true]);
@@ -696,12 +666,7 @@ describe("draftTaskFiles for a book added under a category, as TreeLine saved on
     );
 
     expect(file.guards).toEqual([
-      {
-        kind: "value_equals",
-        file: FILE,
-        pointer: `${book("Volume 24")}/data/Author`,
-        value: "Author 24",
-      },
+      expectedValueCheck(`${book("Volume 24")}/data/Author`, "Author 24"),
     ]);
   });
 });

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isGitHubId, normalizeWorkflowRun } from "./workflow-run.mjs";
+import { isGitHubId, isRecent, normalizeWorkflowRun } from "./workflow-run.mjs";
 
 const TIER_EVENTS = ["push", "schedule", "workflow_dispatch"];
 const TIER_PROFILES = {
@@ -62,14 +62,11 @@ function findTimingRun({
     const candidates = artifacts
       .filter((artifact) => {
         const lineage = artifact?.workflow_run;
-        const age = now - Date.parse(artifact?.created_at);
+        const recent = isRecent(artifact?.created_at, now, MAX_AGE_MS);
         return (
           artifact?.name === artifactName &&
           artifact?.expired === false &&
-          typeof artifact?.created_at === "string" &&
-          Number.isFinite(age) &&
-          age >= 0 &&
-          age < MAX_AGE_MS &&
+          recent &&
           isGitHubId(lineage?.id) &&
           isGitHubId(lineage?.repository_id) &&
           isGitHubId(lineage?.head_repository_id) &&
@@ -86,12 +83,8 @@ function findTimingRun({
       );
 
     const accepts = (run, artifact) => {
-      const age = now - Date.parse(run?.created_at);
       return (
-        typeof run?.created_at === "string" &&
-        Number.isFinite(age) &&
-        age >= 0 &&
-        age < MAX_AGE_MS &&
+        isRecent(run?.created_at, now, MAX_AGE_MS) &&
         run.id === artifact.workflow_run.id &&
         run.head_sha === artifact.workflow_run.head_sha &&
         run.status === "completed" &&

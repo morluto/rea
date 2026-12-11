@@ -1,3 +1,4 @@
+import { hexBytes } from "../../kernel/byteToHex.js";
 import type { HexRecordsMetadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -5,7 +6,11 @@ import {
   type ArenaRun,
   type RunConflict,
 } from "./addressRuns.js";
-import type { RegionDecodeFailure, RegionDecoder } from "./regionDecoder.js";
+import {
+  regionFileSizeLimit,
+  type RegionDecodeFailure,
+  type RegionDecoder,
+} from "./regionDecoder.js";
 import {
   COLON,
   CR,
@@ -82,15 +87,8 @@ export const createHexRecordDecoder = (
   encoding: HexRecordEncoding,
   fileBytes: number,
 ): Result<RegionDecoder<HexRecordImage>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= HEX_RECORD_MAX_FILE_BYTES
-    ? ok(new StreamingHexRecordDecoder(encoding, fileBytes))
-    : err({
-        kind: "limit",
-        boundary: "file-size",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(HEX_RECORD_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
-      });
+  regionFileSizeLimit(fileBytes, HEX_RECORD_MAX_FILE_BYTES) ??
+  ok(new StreamingHexRecordDecoder(encoding, fileBytes));
 
 const formatFailure = (line: number, detail: string): RegionDecodeFailure => ({
   kind: "malformed",
@@ -150,10 +148,18 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       const ended = this.#endLine(false);
       if (!ended.ok) return ended;
     }
-    const merged = mergeRuns(this.#runs, this.#arena);
+    const merged = mergeArenaRuns(this.#runs, this.#arena);
     this.#arena = new Uint8Array(0);
-    if (!merged.ok) return merged;
-    const { regions, duplicateBytes } = merged.value;
+    if (!merged.ok) return err(conflict(merged.error));
+    const { ranges, duplicateBytes } = merged.value;
+    const regions = ranges.map((range) => ({
+      start: range.start,
+      end: range.end,
+      bytes: range.bytes,
+      recordCount: range.sourceCount,
+      firstLine: range.firstSource,
+      lastLine: range.lastSource,
+    }));
     return ok({
       metadata: this.#metadata(regions, duplicateBytes),
       regions,
@@ -184,12 +190,10 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       this.#line.subarray(0, length),
       this.#scratch,
     );
-    if (!parsed.ok) return err(this.#failure(parsed.error));
+    if (!parsed.ok) return this.#invalidRecord(parsed.error);
     if (this.#termination !== undefined)
-      return err(
-        this.#failure(
-          `record follows the termination record at line ${String(this.#termination.line)}`,
-        ),
+      return this.#invalidRecord(
+        `record follows the termination record at line ${String(this.#termination.line)}`,
       );
     this.#recordCount += 1;
     return this.#encoding === "intel-hex"
@@ -197,8 +201,8 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       : this.#applySrec(parsed.value);
   }
 
-  #failure(detail: string): RegionDecodeFailure {
-    return formatFailure(this.#lineNumber, detail);
+  #invalidRecord(detail: string): Result<never, RegionDecodeFailure> {
+    return err(formatFailure(this.#lineNumber, detail));
   }
 
   #applyIntel(record: HexRecord): Result<void, RegionDecodeFailure> {
@@ -244,16 +248,12 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
     // Without an extended linear base, keep rejecting records whose
     // interpretation differs between segmented and linear consumers.
     if (address + data.length > 0x1_0000)
-      return err(
-        this.#failure(
-          `data at offset 0x${hex(address, 4)} with ${String(data.length)} bytes wraps past 0xffff; producers disagree on the wrapped address`,
-        ),
+      return this.#invalidRecord(
+        `data at offset 0x${hex(address, 4)} with ${String(data.length)} bytes wraps past 0xffff; producers disagree on the wrapped address`,
       );
     if (this.#baseRecord === "02" && start + data.length - 1 > 0xf_ffff)
-      return err(
-        this.#failure(
-          `I16HEX data at 0x${hex(start, 8)} with ${String(data.length)} bytes exceeds the 20-bit address 0xfffff`,
-        ),
+      return this.#invalidRecord(
+        `I16HEX data at 0x${hex(start, 8)} with ${String(data.length)} bytes exceeds the 20-bit address 0xfffff`,
       );
     return this.#addData(start, data);
   }
@@ -262,10 +262,8 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
     switch (record.type) {
       case "S0":
         if (this.#header !== undefined)
-          return err(
-            this.#failure(
-              `second S0 header record; the first is at line ${String(this.#header.line)}`,
-            ),
+          return this.#invalidRecord(
+            `second S0 header record; the first is at line ${String(this.#header.line)}`,
           );
         this.#header = { value: record.data.slice(), line: this.#lineNumber };
         return ok(undefined);
@@ -276,10 +274,8 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       case "S5":
       case "S6":
         if (record.address !== this.#dataRecordCount)
-          return err(
-            this.#failure(
-              `record type ${record.type} declares ${String(record.address)} data records, but ${String(this.#dataRecordCount)} precede it`,
-            ),
+          return this.#invalidRecord(
+            `record type ${record.type} declares ${String(record.address)} data records, but ${String(this.#dataRecordCount)} precede it`,
           );
         this.#declaredCount = { value: record.address, line: this.#lineNumber };
         return ok(undefined);
@@ -298,10 +294,8 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
     this.#dataTypes.add(type);
     const limit = SREC_DATA_LIMITS[type] ?? 0;
     if (address + data.length - 1 > limit)
-      return err(
-        this.#failure(
-          `record type ${type} data at 0x${hex(address, 8)} with ${String(data.length)} bytes crosses 0x${hex(limit, 2)}`,
-        ),
+      return this.#invalidRecord(
+        `record type ${type} data at 0x${hex(address, 8)} with ${String(data.length)} bytes crosses 0x${hex(limit, 2)}`,
       );
     return this.#addData(address, data);
   }
@@ -312,10 +306,8 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
   ): Result<void, RegionDecodeFailure> {
     const existing = this.#start;
     if (existing !== undefined && existing.value !== value)
-      return err(
-        this.#failure(
-          `start address 0x${hex(value, 8)} conflicts with 0x${hex(existing.value, 8)} declared at line ${String(existing.line)}`,
-        ),
+      return this.#invalidRecord(
+        `start address 0x${hex(value, 8)} conflicts with 0x${hex(existing.value, 8)} declared at line ${String(existing.line)}`,
       );
     this.#start ??= { value, line: this.#lineNumber, record };
     return ok(undefined);
@@ -330,10 +322,8 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       existing !== undefined &&
       (existing.value[0] !== value[0] || existing.value[1] !== value[1])
     )
-      return err(
-        this.#failure(
-          `start segment 0x${hex(value[0], 4)}:0x${hex(value[1], 4)} conflicts with 0x${hex(existing.value[0], 4)}:0x${hex(existing.value[1], 4)} declared at line ${String(existing.line)}`,
-        ),
+      return this.#invalidRecord(
+        `start segment 0x${hex(value[0], 4)}:0x${hex(value[1], 4)} conflicts with 0x${hex(existing.value[0], 4)}:0x${hex(existing.value[1], 4)} declared at line ${String(existing.line)}`,
       );
     this.#startSegment ??= { value, line: this.#lineNumber };
     return ok(undefined);
@@ -382,16 +372,11 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       if (this.#linearRecords) return "I32HEX";
       return this.#segmentRecords ? "I16HEX" : "I8HEX";
     }
-    const widths = new Set(
-      [...this.#dataTypes].map((type) => SREC_WIDTH_OF[type]),
-    );
-    if (widths.size > 1) return "mixed";
-    const width =
-      [...widths][0] ??
-      (this.#termination === undefined
-        ? undefined
-        : SREC_WIDTH_OF[this.#termination.value]);
-    return width === "S19" || width === "S28" || width === "S37" ? width : null;
+    // Data record types S1, S2 and S3 each imply a distinct width.
+    if (this.#dataTypes.size > 1) return "mixed";
+    const [dataType] = this.#dataTypes;
+    const type = dataType ?? this.#termination?.value;
+    return type === undefined ? null : (SREC_WIDTH_OF[type] ?? null);
   }
 
   #limitations(): string[] {
@@ -442,10 +427,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       start_address_record: startRecord(declaredStart?.record),
       start_segment_cs: this.#startSegment?.value[0] ?? null,
       start_segment_ip: this.#startSegment?.value[1] ?? null,
-      header_hex:
-        header === undefined
-          ? null
-          : [...header].map((byte) => hex(byte, 2)).join(""),
+      header_hex: header === undefined ? null : hexBytes(header),
       header_text:
         header?.every((byte) => byte >= 0x20 && byte <= 0x7e) === true
           ? String.fromCharCode(...header)
@@ -466,29 +448,6 @@ const lineSpan = (run: ArenaRun): string =>
   run.firstSource === run.lastSource
     ? `line ${String(run.firstSource)}`
     : `lines ${String(run.firstSource)}-${String(run.lastSource)}`;
-
-/** Merge runs sorted by address; overlaps must repeat the same byte values. */
-const mergeRuns = (
-  runs: readonly ArenaRun[],
-  arena: Uint8Array,
-): Result<
-  { regions: HexRecordRegion[]; duplicateBytes: number },
-  RegionDecodeFailure
-> => {
-  const merged = mergeArenaRuns(runs, arena);
-  if (!merged.ok) return err(conflict(merged.error));
-  return ok({
-    regions: merged.value.ranges.map((range) => ({
-      start: range.start,
-      end: range.end,
-      bytes: range.bytes,
-      recordCount: range.sourceCount,
-      firstLine: range.firstSource,
-      lastLine: range.lastSource,
-    })),
-    duplicateBytes: merged.value.duplicateBytes,
-  });
-};
 
 const conflict = ({
   address,

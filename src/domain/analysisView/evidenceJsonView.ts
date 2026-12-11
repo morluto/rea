@@ -1,3 +1,8 @@
+import {
+  isHighSurrogate,
+  isLowSurrogate,
+} from "../../kernel/hasUnpairedSurrogate.js";
+import { jsonControlEscapeLength } from "../jsonStringByteLength.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import type { Evidence } from "../evidence.js";
@@ -110,12 +115,20 @@ class EvidenceJsonWindow {
 
   constructor(
     evidence: Evidence,
-    readonly totalLength: number,
+    private readonly initial: {
+      readonly from: number;
+      readonly to: number;
+      readonly document: SerializedEvidenceJson;
+    },
   ) {
     this.#parts = jsonParts(evidence);
   }
 
   read(evidence: Evidence, from: number, to: number): SerializedEvidenceJson {
+    // A page resized to its delivery budget can reuse the first scan.
+    const initial = this.initial;
+    if (from >= initial.from && to <= initial.to) return initial.document;
+    const { totalLength } = initial.document;
     if (from < this.#from) {
       this.#parts = jsonParts(evidence);
       this.#position = 0;
@@ -133,7 +146,7 @@ class EvidenceJsonWindow {
         starts.push(start);
       }
     }
-    while (this.#position < Math.min(to, this.totalLength)) {
+    while (this.#position < Math.min(to, totalLength)) {
       const part = this.#parts.next();
       if (part.done) break;
       const start = this.#position;
@@ -145,7 +158,7 @@ class EvidenceJsonWindow {
     }
     this.#chunks = chunks;
     this.#starts = starts;
-    return { chunks, starts, totalLength: this.totalLength };
+    return { chunks, starts, totalLength };
   }
 }
 
@@ -205,17 +218,6 @@ export class EvidenceJsonSerializationCache {
     }
     const from = Math.max(0, offset - WINDOW_MARGIN_CODE_UNITS);
     const to = offset + window + WINDOW_MARGIN_CODE_UNITS;
-    // A page sized to its budget is projected again with a smaller window;
-    // the last window of a record too large to cache serves it without
-    // another full scan.
-    const last = this.#lastWindow;
-    if (
-      cacheable &&
-      last?.record.deref() === evidence &&
-      from >= last.from &&
-      to <= last.to
-    )
-      return last.document;
     const activeWindow = this.#windows.get(evidence);
     if (activeWindow !== undefined)
       return activeWindow.read(evidence, from, to);
@@ -235,23 +237,12 @@ export class EvidenceJsonSerializationCache {
       if (previous !== undefined) this.#windows.delete(previous);
       this.#windows.set(
         evidence,
-        new EvidenceJsonWindow(evidence, document.totalLength),
+        new EvidenceJsonWindow(evidence, { from, to, document }),
       );
       this.#windowOwner = new WeakRef(evidence);
-      this.#lastWindow = { record: new WeakRef(evidence), from, to, document };
     }
     return document;
   }
-
-  /** The window last scanned from an immutable record too large to cache. */
-  #lastWindow:
-    | {
-        readonly record: WeakRef<object>;
-        readonly from: number;
-        readonly to: number;
-        readonly document: SerializedEvidenceJson;
-      }
-    | undefined;
 
   #remember(record: object, document: SerializedEvidenceJson): void {
     const charged = this.#budget.chargeEvicting(document.totalLength, () => {
@@ -316,15 +307,12 @@ const sliceChunks = (
   return parts.join("");
 };
 
-const isHigh = (unit: number): boolean => unit >= 0xd800 && unit <= 0xdbff;
-const isLow = (unit: number): boolean => unit >= 0xdc00 && unit <= 0xdfff;
-
 /** Whether `boundary` sits between the two halves of a surrogate pair. */
 const splitsPair = (doc: SerializedEvidenceJson, boundary: number): boolean =>
   boundary > 0 &&
   boundary < doc.totalLength &&
-  isHigh(codeUnitAt(doc, boundary - 1)) &&
-  isLow(codeUnitAt(doc, boundary));
+  isHighSurrogate(codeUnitAt(doc, boundary - 1)) &&
+  isLowSurrogate(codeUnitAt(doc, boundary));
 
 /** UTF-8 bytes one code unit takes inside an escaped JSON string. */
 const escapedUnitBytes = (
@@ -333,23 +321,17 @@ const escapedUnitBytes = (
   index: number,
 ): number => {
   if (unit === 0x22 || unit === 0x5c) return 2;
-  if (unit < 0x20)
-    return unit === 0x08 ||
-      unit === 0x09 ||
-      unit === 0x0a ||
-      unit === 0x0c ||
-      unit === 0x0d
-      ? 2
-      : 6;
+  if (unit < 0x20) return jsonControlEscapeLength(unit);
   if (unit < 0x80) return 1;
   if (unit < 0x800) return 2;
   // A paired surrogate is half of one four-byte character; a lone one is escaped.
-  if (isHigh(unit))
-    return index + 1 < doc.totalLength && isLow(codeUnitAt(doc, index + 1))
+  if (isHighSurrogate(unit))
+    return index + 1 < doc.totalLength &&
+      isLowSurrogate(codeUnitAt(doc, index + 1))
       ? 2
       : 6;
-  if (isLow(unit))
-    return index > 0 && isHigh(codeUnitAt(doc, index - 1)) ? 2 : 6;
+  if (isLowSurrogate(unit))
+    return index > 0 && isHighSurrogate(codeUnitAt(doc, index - 1)) ? 2 : 6;
   return 3;
 };
 

@@ -264,6 +264,14 @@ export const requiresNativeSourceAdmissionBeforeReplay = (
   providerId: string | undefined,
 ): boolean => HOST_PLATFORM.platform === "win32" && providerId === "ghidra";
 
+interface SnapshotRecordingInput {
+  readonly target: BinaryTarget;
+  readonly profile: AnalysisProfileCommitment;
+  readonly operation: AnalysisOperation;
+  readonly parameters: Readonly<Record<string, JsonValue>>;
+  readonly execution: AnalysisExecution;
+}
+
 /** Bounded in-memory cache for one immutable binary identity. */
 export class AnalysisSnapshotCache {
   readonly #entries = new Map<string, AnalysisSnapshotEntry>();
@@ -701,14 +709,7 @@ export class AnalysisSnapshotCache {
 
   /** Record one successful immutable call unless the cache is full. */
   record(
-    input: {
-      readonly target: BinaryTarget;
-      readonly profile: AnalysisProfileCommitment;
-      readonly operation: AnalysisOperation;
-      readonly parameters: Readonly<Record<string, JsonValue>>;
-      readonly execution: AnalysisExecution;
-      readonly evidence?: Evidence;
-    },
+    input: SnapshotRecordingInput & { readonly evidence?: Evidence },
     lookup?: (id: string) => Evidence | undefined,
   ): void {
     const { target, profile, operation, parameters, execution } = input;
@@ -765,13 +766,7 @@ export class AnalysisSnapshotCache {
    * Why recording this execution would keep no replay entry: its reference
    * facts, or a full cache that holds no entry for this query yet.
    */
-  recordingRefusal(input: {
-    readonly target: BinaryTarget;
-    readonly profile: AnalysisProfileCommitment;
-    readonly operation: AnalysisOperation;
-    readonly parameters: Readonly<Record<string, JsonValue>>;
-    readonly execution: AnalysisExecution;
-  }): string | undefined {
+  recordingRefusal(input: SnapshotRecordingInput): string | undefined {
     const refused = executionReplayRefusal(input.execution);
     if (refused !== undefined) return refused;
     if (this.#hasCapacity() || !this.matches(input.target, input.profile))

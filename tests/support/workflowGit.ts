@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { z } from "zod";
 
 /** Execute a fixture command while retaining its output and native exit status. */
 export const executeWorkflowFixture = promisify(execFile);
@@ -38,6 +39,8 @@ export async function workflowGit(
       "-c",
       "commit.gpgsign=false",
       "-c",
+      "tag.gpgsign=false",
+      "-c",
       `core.hooksPath=${join(directory, "no-hooks")}`,
       ...args,
     ],
@@ -48,3 +51,13 @@ export async function workflowGit(
   );
   return result.stdout.trim();
 }
+
+/** Read the declared CI scope flags for workflow fixtures. */
+export const scopeFlags = async () =>
+  z
+    .object({ CI_FLAGS: z.array(z.string()) })
+    .parse(
+      await import(
+        new URL("../../scripts/ci/scopes.mjs", import.meta.url).href
+      ),
+    ).CI_FLAGS;

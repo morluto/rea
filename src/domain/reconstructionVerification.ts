@@ -1,15 +1,26 @@
+import {
+  webScreenshotRegionsSchema,
+  screenshotRegionPixelVisitBudgetSchema,
+} from "./screenshotRegion.js";
 import { appendToMapList } from "./appendToMapList.js";
 import { isDeepStrictEqual } from "node:util";
 
-import { evidenceFileTarget, evidenceLocalTarget } from "./evidence.js";
+import {
+  evidenceFileTarget,
+  evidenceLocalTarget,
+  indexEvidenceById,
+} from "./evidence.js";
 import { z } from "zod";
 import {
   ArtifactInventoryCarrierError,
   parseArtifactInventoryEvidence,
 } from "./artifactInventoryEvidence.js";
 import { compareArtifacts } from "./artifactComparison.js";
-import { uniqueSorted } from "./canonicalOrdering.js";
-import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
+import {
+  sameOrderedStrings,
+  sortByStringKey,
+  uniqueSorted,
+} from "./canonicalOrdering.js";
 import { comparisonSourceEvidenceSides } from "./comparisonSourceEvidence.js";
 import { readComparisonResult } from "./comparisonEvidenceResult.js";
 import type { Evidence } from "./evidence.js";
@@ -21,7 +32,7 @@ import {
   targetFailureOfKind,
   AnalysisTargetFailureError,
 } from "./analysisErrorCore.js";
-import { EvidenceIntegrityError } from "./evidenceErrors.js";
+import { EvidenceIntegrityError, integrityError } from "./evidenceErrors.js";
 import { analysisInputErrorFromIssues } from "./inputIssueProjection.js";
 import {
   readEvidencePayload,
@@ -41,11 +52,11 @@ import {
 import type { ProcessObservationSource } from "./process/processObservation.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
-  countReconstructionClaimKinds,
   reconstructionClaimResultSchema,
   reconstructionClaimSelector,
   reconstructionSpecificationSchema,
   reconstructionVerificationResultSchema,
+  summarizeReconstructionClaims,
   type ReconstructionClaim as Claim,
   type ReconstructionClaimResult as ClaimResult,
   type ReconstructionObservedStatus as ObservedStatus,
@@ -107,9 +118,7 @@ export const verifyReconstruction = (
   });
   if (!bundleResult.ok) throw bundleResult.error;
   const bundle = bundleResult.value;
-  const records = new Map(
-    bundle.records.map((item) => [item.evidence_id, item]),
-  );
+  const records = indexEvidenceById(bundle.records);
   const heads = reconstructionUnknownHeads(bundle.unknowns);
   const artifactReplays = new Map<string, ArtifactReplay>();
   const screenshots: ScreenshotAssessment = {
@@ -119,58 +128,47 @@ export const verifyReconstruction = (
     replayBlockers: new Map(),
   };
   const visualSelectors = new Set<string>();
-  const results = specification.claims
-    .map((claim, index) => {
-      const result = evaluateClaim(
-        claim,
-        index,
-        records,
-        heads,
-        artifactReplays,
-        screenshots,
-      );
-      if (claim.kind === "visual") {
-        // An inferred capture pair can resolve to the same selector as an explicit pair.
-        const selector = reconstructionClaimSelector(claim, [
-          result.left_evidence_ids[0]!,
-          result.right_evidence_ids[0]!,
-        ]);
-        if (visualSelectors.has(selector))
-          throw claimComparisonInputError(
-            index,
-            "Claim comparison selectors must be unique",
-          );
-        visualSelectors.add(selector);
-      }
-      return result;
-    })
-    .sort((left, right) =>
-      compareUnicodeCodePoints(left.claim_id, right.claim_id),
+  const results = specification.claims.map((claim, index) => {
+    const result = evaluateClaim(
+      claim,
+      index,
+      records,
+      heads,
+      artifactReplays,
+      screenshots,
     );
-  const failed = count(results, "fail");
-  const unresolved = count(results, "unknown");
+    if (claim.kind === "visual") {
+      // An inferred capture pair can resolve to the same selector as an explicit pair.
+      const selector = reconstructionClaimSelector(claim, [
+        result.left_evidence_ids[0]!,
+        result.right_evidence_ids[0]!,
+      ]);
+      if (visualSelectors.has(selector))
+        throw claimComparisonInputError(
+          index,
+          "Claim comparison selectors must be unique",
+        );
+      visualSelectors.add(selector);
+    }
+    return result;
+  });
+  sortByStringKey(results, "claim_id");
+  const summary = summarizeReconstructionClaims(results);
   const probes = reconstructionProbes(results, heads);
   const evidenceLinks = uniqueSorted(
     results.flatMap(({ evidence_links: links }) => links),
   );
   const output = {
-    status: failed > 0 ? "fail" : unresolved > 0 ? "unknown" : "pass",
+    status:
+      summary.failed > 0 ? "fail" : summary.unknown > 0 ? "unknown" : "pass",
     specification_sha256: digestCanonicalValue(
       {
         ...specification,
-        claims: [...specification.claims].sort((left, right) =>
-          compareUnicodeCodePoints(left.claim_id, right.claim_id),
-        ),
+        claims: sortByStringKey([...specification.claims], "claim_id"),
       },
       "Reconstruction specification",
     ),
-    summary: {
-      total: results.length,
-      passed: count(results, "pass"),
-      failed,
-      unknown: unresolved,
-      ...countReconstructionClaimKinds(results),
-    },
+    summary,
     claims: {
       items: results,
     },
@@ -209,7 +207,7 @@ const evaluateClaim = (
   const allSourceIds = uniqueSorted([...sides.left, ...sides.right]);
   if (
     claim.kind !== "visual" &&
-    !sameSet(comparison.evidence_links, allSourceIds)
+    !sameOrderedStrings(uniqueSorted(comparison.evidence_links), allSourceIds)
   )
     throw new EvidenceIntegrityError(
       "Comparison Evidence closure disagrees with its parameters",
@@ -221,7 +219,7 @@ const evaluateClaim = (
   if (
     claim.kind === "visual" &&
     comparison.evidence_links.length > 0 &&
-    !sameSet(comparison.evidence_links, allSourceIds)
+    !sameOrderedStrings(uniqueSorted(comparison.evidence_links), allSourceIds)
   )
     throw new EvidenceIntegrityError(
       "Screenshot comparison Evidence links disagree with its artifact inputs",
@@ -298,6 +296,8 @@ const screenshotComparisonParametersSchema = z.strictObject({
   before_artifact_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
   after_artifact_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
   channel_threshold: z.int().min(0).max(255),
+  regions: webScreenshotRegionsSchema.optional(),
+  max_region_pixel_visits: screenshotRegionPixelVisitBudgetSchema,
   comparison_input_sha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/u)
@@ -359,11 +359,11 @@ const assessScreenshotComparison = (
       const selected = matches?.find((item) => item.evidenceId === evidenceId);
       if (selected !== undefined) return selected;
       const message = `Screenshot comparison ${side} capture Evidence does not match its artifact digest or is missing from the bundle (${evidenceId}).`;
-      throw new EvidenceIntegrityError(message, { userMessage: message });
+      throw integrityError(message);
     }
     if (matches?.length !== 1) {
       const message = `Screenshot comparison ${side} artifact does not identify exactly one captured Evidence record. Supply both capture IDs in source_evidence when the digest is ambiguous.`;
-      throw new EvidenceIntegrityError(message, { userMessage: message });
+      throw integrityError(message);
     }
     return matches[0]!;
   };
@@ -400,8 +400,27 @@ const assessScreenshotComparison = (
         before: before.screenshot.artifact,
         after: after.screenshot.artifact,
         channel_threshold: parsed.value.channel_threshold,
+        ...(parsed.value.regions === undefined
+          ? {}
+          : { regions: parsed.value.regions }),
+        ...(parsed.value.max_region_pixel_visits === undefined
+          ? {}
+          : { max_region_pixel_visits: parsed.value.max_region_pixel_visits }),
       });
-      replayBlocker = isDeepStrictEqual(recorded, replayed)
+      const historical =
+        parsed.value.regions === undefined &&
+        parsed.value.max_region_pixel_visits === undefined &&
+        !Object.hasOwn(recorded, "changed_bounds") &&
+        !Object.hasOwn(recorded, "region_diffs");
+      const {
+        changed_bounds: _bounds,
+        region_diffs: _regions,
+        ...historicalReplay
+      } = replayed;
+      replayBlocker = isDeepStrictEqual(
+        recorded,
+        historical ? historicalReplay : replayed,
+      )
         ? null
         : "Retained screenshot pixels do not corroborate the recorded comparison.";
     } catch (cause) {
@@ -600,7 +619,7 @@ const validateComparisonIdentity = (
     );
   if (!hasComparisonEvidenceIdentity(evidence)) {
     const message = "Comparison Evidence identity or authority disagrees";
-    throw new EvidenceIntegrityError(message, { userMessage: message });
+    throw integrityError(message);
   }
 };
 
@@ -665,7 +684,7 @@ const comparisonObservation = (
     );
     if (dimension === undefined) {
       const message = "Function comparison dimension missing";
-      throw new EvidenceIntegrityError(message, { userMessage: message });
+      throw integrityError(message);
     }
     return { status: dimension.status, limitations: dimension.limitations };
   }
@@ -816,11 +835,3 @@ const classify = (
     return "unknown";
   return "pass";
 };
-
-const count = (
-  items: readonly ClaimResult[],
-  status: ClaimResult["status"],
-): number => items.filter((item) => item.status === status).length;
-const sameSet = (left: readonly string[], right: readonly string[]): boolean =>
-  uniqueSorted(left).length === uniqueSorted(right).length &&
-  uniqueSorted(left).every((id, index) => id === uniqueSorted(right)[index]);

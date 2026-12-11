@@ -316,6 +316,13 @@ interface Ends {
   readonly final: JsonValue | null;
 }
 
+/** Use the final view when the pointer exists there, including a JSON null. */
+const viewAt = (ends: Ends, pointer: string): JsonValue | null =>
+  resolvePointer(ends.final, pointer, ends.format(ends.final, pointer)) ===
+  undefined
+    ? ends.baseline
+    : ends.final;
+
 /** Whether a duration or a count under a document's metadata, which the app keeps as it saves. */
 const metadataCount = (
   elements: readonly Element[],
@@ -391,28 +398,24 @@ const upkeepOf = (
   noise: (pointer: string) => NoiseReason | undefined,
 ) => {
   const added = new Set(change.added);
-  const gained = (pointer: string) =>
-    ends.format(ends.final, pointer) === "xml" &&
-    added.has(pointer) &&
-    attributeKeyOf(pointer) === "loext:tab-stop-distance" &&
-    pointer.startsWith("/entries/[name=styles.xml]/view/") &&
-    [ends.baseline, ends.final].every((view) =>
-      isXmlElement(
-        resolvePointer(
-          view,
-          ownerOfAttribute(pointer),
-          ends.format(view, ownerOfAttribute(pointer)),
-        ),
-      ),
+  const pointers = [...change.added, ...change.changed, ...change.removed];
+  const gained = (pointer: string) => {
+    if (
+      ends.format(ends.final, pointer) !== "xml" ||
+      !added.has(pointer) ||
+      attributeKeyOf(pointer) !== "loext:tab-stop-distance" ||
+      !pointer.startsWith("/entries/[name=styles.xml]/view/")
+    )
+      return false;
+    const owner = ownerOfAttribute(pointer);
+    return [ends.baseline, ends.final].every((view) =>
+      isXmlElement(resolvePointer(view, owner, ends.format(view, owner))),
     );
+  };
   const edited = new Set<string>();
   /** How many elements of an entry gained one attribute key. One gain is an edit; a repeated gain is the app filling a default in. */
   const filled = new Map<string, Map<string, number>>();
-  for (const pointer of [
-    ...change.added,
-    ...change.changed,
-    ...change.removed,
-  ]) {
+  for (const pointer of pointers) {
     const [entry] = ENTRY_VIEW.exec(pointer) ?? [];
     if (entry === undefined || noise(pointer) !== undefined) continue;
     const key = attributeKeyOf(pointer);
@@ -435,11 +438,7 @@ const upkeepOf = (
     });
   const styled = (pointer: string) => {
     const key = attributeKeyOf(pointer);
-    const view =
-      resolvePointer(ends.final, pointer, ends.format(ends.final, pointer)) ===
-      undefined
-        ? ends.baseline
-        : ends.final;
+    const view = viewAt(ends, pointer);
     return (
       ends.format(view, pointer) === "xml" &&
       (ENTRY_VIEW.exec(pointer)?.[0] === "/entries/[name=styles.xml]/view/" ||
@@ -452,11 +451,7 @@ const upkeepOf = (
     );
   };
   // The user's edit is elsewhere when a change no other rule calls noise lies outside the styles.
-  const elsewhere = [
-    ...change.added,
-    ...change.changed,
-    ...change.removed,
-  ].some(
+  const elsewhere = pointers.some(
     (pointer) =>
       noise(pointer) === undefined &&
       !styled(pointer) &&
@@ -469,11 +464,7 @@ const upkeepOf = (
       entry === undefined || key === undefined
         ? 0
         : (filled.get(entry)?.get(key) ?? 0);
-    const view =
-      resolvePointer(ends.final, pointer, ends.format(ends.final, pointer)) ===
-      undefined
-        ? ends.baseline
-        : ends.final;
+    const view = viewAt(ends, pointer);
     const inStyleArea = elementsAlong(
       view,
       pointer,
@@ -589,16 +580,11 @@ const drawingLayout = (
   ends: Ends,
   noise: (pointer: string) => NoiseReason | undefined,
 ) => {
-  const viewOf = (pointer: string) =>
-    resolvePointer(ends.final, pointer, ends.format(ends.final, pointer)) ===
-    undefined
-      ? ends.baseline
-      : ends.final;
   const drawn = (pointer: string) =>
     elementsAlong(
-      viewOf(pointer),
+      viewAt(ends, pointer),
       pointer,
-      ends.format(viewOf(pointer), pointer),
+      ends.format(viewAt(ends, pointer), pointer),
     ).some(({ name }) => DRAWING.test(name.split(":").at(-1) ?? name));
   // A model element added or removed can resize the drawing. A rename or
   // other edit outside it does not make a deliberate resize into layout.
@@ -610,9 +596,9 @@ const drawingLayout = (
   );
   return (pointer: string) => {
     const value = resolvePointer(
-      viewOf(pointer),
+      viewAt(ends, pointer),
       pointer,
-      ends.format(viewOf(pointer), pointer),
+      ends.format(viewAt(ends, pointer), pointer),
     );
     return (
       elsewhere &&
@@ -620,7 +606,9 @@ const drawingLayout = (
       isCoordinates(value) &&
       drawn(pointer) &&
       (/[,;]/u.test(value) ||
-        namesLayout(viewOf(pointer), pointer, [ownerOfAttribute(pointer)]))
+        namesLayout(viewAt(ends, pointer), pointer, [
+          ownerOfAttribute(pointer),
+        ]))
     );
   };
 };
@@ -687,11 +675,7 @@ export const changeNoise = (
 ): ((pointer: string) => NoiseReason | undefined) => {
   const ends: Ends = { ...input, format };
   const isXmlPointer = (pointer: string) => {
-    const view =
-      resolvePointer(ends.final, pointer, ends.format(ends.final, pointer)) ===
-      undefined
-        ? ends.baseline
-        : ends.final;
+    const view = viewAt(ends, pointer);
     return ends.format(view, pointer) === "xml";
   };
   const xmlChange = {
@@ -723,11 +707,7 @@ export const changeNoise = (
   const known = new Map<string, NoiseReason | undefined>();
   const base = (pointer: string): NoiseReason | undefined => {
     if (known.has(pointer)) return known.get(pointer);
-    const view =
-      resolvePointer(ends.final, pointer, ends.format(ends.final, pointer)) ===
-      undefined
-        ? ends.baseline
-        : ends.final;
+    const view = viewAt(ends, pointer);
     const isXml = ends.format(view, pointer) === "xml";
     const key = isXml ? attributeKeyOf(pointer) : undefined;
     const elements = elementsAlong(view, pointer, ends.format(view, pointer));

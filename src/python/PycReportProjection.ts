@@ -122,16 +122,14 @@ export const flattenCode = (
   work: PythonPycWork,
 ): PythonPycCodeObject[] => {
   const indexes = new Map<CodeNode, number>();
-  const order: CodeNode[] = [];
   const visit = (node: CodeNode): void => {
     work.codeVisits += 1;
     if (indexes.has(node)) return;
-    indexes.set(node, order.length);
-    order.push(node);
+    indexes.set(node, indexes.size);
     for (const child of node.nested) visit(child);
   };
   visit(root);
-  return order.map(({ nested, ...code }) => ({
+  return Array.from(indexes.keys(), ({ nested, ...code }) => ({
     ...code,
     nested_code: nested.map(
       (child) =>
@@ -143,12 +141,6 @@ export const flattenCode = (
 export const asBytes = (value: MarshalValue, field: string): Buffer => {
   if (value.kind !== "bytes")
     return malformed(`${field} is not marshal bytes.`);
-  return value.value;
-};
-
-export const asString = (value: MarshalValue, field: string): string => {
-  if (value.kind !== "str")
-    return malformed(`${field} is not a marshal string.`);
   return value.value;
 };
 

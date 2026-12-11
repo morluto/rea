@@ -3,19 +3,8 @@ import { z } from "zod";
 
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
+import { webBundleContainmentSource } from "../../fixtures/webBundleAnalysis.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-
-const capturedSource = `
-  fetch("/api/orders");
-  navigator.modelContext.registerTool({
-    name: "search_orders",
-    description: "Search orders",
-    inputSchema: {
-      type: "object",
-      properties: { query: { type: "string" } }
-    }
-  });
-`;
 
 cliTest(
   "retains an aggregate web-analysis timeout and analyzes the next CLI request",
@@ -23,7 +12,7 @@ cliTest(
     const browser = await startFakeCdpBrowser({
       commandResult: ({ method }) =>
         method === "Debugger.getScriptSource"
-          ? { scriptSource: capturedSource }
+          ? { scriptSource: webBundleContainmentSource }
           : undefined,
     });
     const baseArguments = [

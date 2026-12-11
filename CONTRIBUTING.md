@@ -14,6 +14,10 @@ To fix a reproduced defect, use the [bug fix skill](.agents/skills/rea-bug-fix/S
 to trace it to the boundary that owns it, prove it with an independent
 regression, and remove what the fix supersedes.
 
+To add a file format to artifact inspection, use the
+[artifact format skill](.agents/skills/rea-artifact-format/SKILL.md) and the
+[artifact format guide](docs/development/artifact-formats.md).
+
 For provider wiring, start with
 [`src/composition/binary.ts`](src/composition/binary.ts) for deep candidates and
 the other `src/composition/` factories for tool services, including

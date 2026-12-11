@@ -223,8 +223,7 @@ describe("MachOSliceArtifactReader hidden architectures", () => {
     await writeFile(binary, bytes);
     const reader = new MachOSliceArtifactReader(binary, {}, runner);
     onTestFinished(() => reader.close());
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     expect(entries.map(({ path }) => path)).toEqual([
       "slices/armv7",
       "slices/arm64",
@@ -480,9 +479,7 @@ describe("universal slices outside the structural index", () => {
       ),
     );
     onTestFinished(() => reader.close());
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    return entries;
+    return collectEntries(reader);
   };
 
   it("inventories every lipo range beside a big-endian slice", async () => {

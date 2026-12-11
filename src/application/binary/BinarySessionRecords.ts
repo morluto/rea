@@ -60,8 +60,10 @@ import {
   profilelessSnapshotMismatch,
 } from "./ProfilelessNativeWorkflowSnapshot.js";
 
-const SNAPSHOT_MUTATION_RECOVERY =
-  "Export session observations through export_evidence_bundle if needed. Close the active target without saving a snapshot, then reopen it before importing or saving a snapshot.";
+const invalidatedSnapshot = (reason: string) =>
+  new EvidenceIntegrityError(reason, {
+    userMessage: `${reason}. Export session observations through export_evidence_bundle if needed. Close the active target without saving a snapshot, then reopen it before importing or saving a snapshot.`,
+  });
 
 /** A missing replay prerequisite is not an Evidence integrity failure. */
 const snapshotUnavailable = (reason: string) =>
@@ -256,11 +258,8 @@ export abstract class BinarySessionRecords {
     const active = this.activeAnalysisBinding();
     if (this.#snapshotInvalidated)
       return err(
-        new EvidenceIntegrityError(
+        invalidatedSnapshot(
           "Analysis snapshots are unavailable because analysis metadata may have changed",
-          {
-            userMessage: `Analysis snapshots are unavailable because analysis metadata may have changed. ${SNAPSHOT_MUTATION_RECOVERY}`,
-          },
         ),
       );
     const target = active?.target;
@@ -310,11 +309,8 @@ export abstract class BinarySessionRecords {
     const active = this.activeAnalysisBinding();
     if (active !== undefined && this.#snapshotInvalidated)
       return err(
-        new EvidenceIntegrityError(
+        invalidatedSnapshot(
           "Analysis snapshots cannot be imported because analysis metadata may have changed",
-          {
-            userMessage: `Analysis snapshots cannot be imported because analysis metadata may have changed. ${SNAPSHOT_MUTATION_RECOVERY}`,
-          },
         ),
       );
     const profile = active?.profile ?? active?.profilelessWorkflowProfile;

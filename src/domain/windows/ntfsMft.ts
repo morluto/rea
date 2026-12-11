@@ -12,6 +12,8 @@ import {
 import { BinaryReader } from "../binaryContainer.js";
 import { err, ok, type Result } from "../result.js";
 import type { RegionDecodeFailure } from "../firmware/regionDecoder.js";
+import type { ntfsMftMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
+import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
 
 /** An NTFS FILE record begins with this signature. */
 const MFT_FILE_RECORD_MAGIC_BYTES = 4;
@@ -149,43 +151,31 @@ export interface MftIndex extends MftInventory {
   readonly records: readonly MftRecordHeader[];
 }
 
-export interface MftMetadata {
-  readonly kind: "ntfs-mft";
-  readonly record_bytes: number;
-  readonly record_count: number;
-  readonly in_use_record_count: number;
-  readonly directory_record_count: number;
-  readonly extension_record_count: number;
-  readonly fixup_mismatch_count: number;
-  readonly fixup_unverified_record_count: number;
-  readonly truncated_tail_bytes: number;
+export interface MftMetadata extends Required<
+  Omit<ReadonlySchemaOutput<typeof ntfsMftMetadataSchema>, "record_headers">
+> {
   readonly record_headers: readonly MftRecord[];
-  readonly omitted_record_headers: number;
-  readonly record_header_start_index: number;
-  readonly next_record_header_index: number | null;
   /** These aggregate counts cover physical records, without double-counting linked attributes. */
   readonly file_name_count: number;
-  readonly file_name_incomplete_record_count: number;
-  readonly attribute_incomplete_record_count: number;
 }
 
-const failure = (
-  message: string,
-  boundary?: RegionDecodeFailure["boundary"],
-): RegionDecodeFailure => ({
+const failure = (message: string): RegionDecodeFailure => ({
   kind: "malformed",
   message,
-  ...(boundary === undefined ? {} : { boundary }),
 });
 
-const limit = (
-  message: string,
-  boundary?: RegionDecodeFailure["boundary"],
-): RegionDecodeFailure => ({
+const limit = (message: string): RegionDecodeFailure => ({
   kind: "limit",
   message,
-  ...(boundary === undefined ? {} : { boundary }),
+  boundary: "file-size",
 });
+
+const shortHeader = (fileBytes: number) =>
+  failure(
+    `file is ${String(fileBytes)} bytes, shorter than one ${String(NTFS_MFT_MIN_RECORD_BYTES)}-byte record header`,
+  );
+const missingRecordSignature = () =>
+  failure("record 0 does not begin with the FILE signature");
 
 const parseRecordFlags = (raw: number): MftRecord["flags"] => {
   const names: string[] = [];
@@ -219,11 +209,7 @@ type UpdateSequenceDeclaration = {
 };
 
 const mftReader = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    "ntfs-mft",
-  );
+  BinaryReader.fromView(bytes, true, "ntfs-mft");
 
 /** These fixed fields are available from both a prefix and a full FILE record. */
 const readRecordDeclarations = (reader: BinaryReader) => ({
@@ -448,13 +434,8 @@ export const parseMftIndex = (
   recordLimit = MFT_INLINE_HEADER_LIMIT,
 ): Result<MftIndex, RegionDecodeFailure> => {
   if (bytes.length < NTFS_MFT_MIN_RECORD_BYTES)
-    return err(
-      failure(
-        `file is ${String(bytes.length)} bytes, shorter than one ${String(NTFS_MFT_MIN_RECORD_BYTES)}-byte record header`,
-      ),
-    );
-  if (!hasMftFileRecordSignature(bytes))
-    return err(failure("record 0 does not begin with the FILE signature"));
+    return err(shortHeader(bytes.length));
+  if (!hasMftFileRecordSignature(bytes)) return err(missingRecordSignature());
 
   const inventory = new MftInventoryAccumulator(bytes.length, bytes);
   const { recordBytes } = inventory;
@@ -936,9 +917,7 @@ class StreamingMftDecoder implements MftDecoder {
       if (this.#headerFill < NTFS_MFT_MIN_RECORD_BYTES) return ok(undefined);
 
       if (!hasMftFileRecordSignature(this.#headerPrefix)) {
-        this.#earlyFailure = failure(
-          "record 0 does not begin with the FILE signature",
-        );
+        this.#earlyFailure = missingRecordSignature();
         return ok(undefined);
       }
       this.#inventory = new MftInventoryAccumulator(
@@ -1005,11 +984,7 @@ class StreamingMftDecoder implements MftDecoder {
     if (this.#written !== this.#fileBytes)
       return err(failure("stream ended before the admitted file length"));
     if (this.#fileBytes < NTFS_MFT_MIN_RECORD_BYTES)
-      return err(
-        failure(
-          `file is ${String(this.#fileBytes)} bytes, shorter than one ${String(NTFS_MFT_MIN_RECORD_BYTES)}-byte record header`,
-        ),
-      );
+      return err(shortHeader(this.#fileBytes));
     if (this.#earlyFailure !== undefined) return err(this.#earlyFailure);
 
     const inventory = this.#inventory!;
@@ -1045,6 +1020,5 @@ export const createMftDecoder = (
     : err(
         limit(
           `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(MFT_MAX_FILE_BYTES)}-byte (512 MiB) ceiling`,
-          "file-size",
         ),
       );

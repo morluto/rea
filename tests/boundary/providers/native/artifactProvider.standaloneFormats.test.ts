@@ -8,17 +8,23 @@ import { expect, it } from "vitest";
 
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
+import {
+  gameBoyRom,
+  gbaRom,
+} from "../../../../src/domain/handheldRom.fixture.js";
+import { luaBytecodeChunk } from "../../../../src/domain/luaBytecode.fixture.js";
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
+import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
+import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
+import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
 import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { buildFv } from "../../../fixtures/uefiImage.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
-import {
-  arArchive,
-  debPackageFixture,
-} from "../../../../src/deb/DebPackage.fixture.js";
+import { debPackageFixture } from "../../../../src/deb/DebPackage.fixture.js";
+import { arArchive } from "../../../../src/domain/arFormat.fixture.js";
 import { artifactInspectionResultSchema } from "../../../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import {
@@ -124,6 +130,17 @@ it.each([
     create: writeBytes("module.pyc", pythonPyc),
     format: "python-pyc",
     operation: "inspect_python_pyc",
+  },
+  {
+    name: "a WPF BAML document",
+    create: writeBytes("view.baml", () =>
+      bamlDocument(
+        baml.elementStart(knownType("System.Windows.Controls.Grid")),
+        baml.elementEnd(),
+      ),
+    ),
+    format: "baml",
+    operation: "inspect_baml",
   },
   {
     name: "a flattened devicetree",
@@ -239,6 +256,43 @@ it("inventories an Image4 IM4P payload", async () => {
   ).toBe(true);
 });
 
+it.each(["ex4", "ex5"] as const)(
+  "inventories a MetaTrader %s program's header and stored ranges",
+  async (container) => {
+    const directory = await createTestTempDirectory("rea-standalone-format-");
+    const path = await writeBytes(`Expert.${container}`, () =>
+      mqlProgram({
+        container,
+        resources: [{ name: "res\\Close.bmp", payload: Buffer.from("bitmap") }],
+      }),
+    )(directory);
+    const evidence = parseEvidence(
+      await runProviderAnalysis(path, "inspect_artifact", {}).then(
+        projectCliAnalysisResult,
+      ),
+    );
+    const inspection = artifactInspectionResultSchema.parse(
+      evidence.normalized_result,
+    );
+    expect(inspection.subject.root_format).toBe("mql-program");
+    const inventory = artifactInventoryResultSchema.parse(
+      inspection.substeps[0]?.evidence.normalized_result,
+    );
+    expect(
+      inventory.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({
+      kind: "mql-program",
+      container,
+      program_type: "expert",
+      properties: { link: { state: "declared", text: "https://example.test" } },
+    });
+    expect(inventory.occurrences.map((row) => row.logical_path).sort()).toEqual(
+      [".", "body.stored", "resources/0000.stored"],
+    );
+  },
+);
+
 it("classifies a synthetic Mega Drive ROM", async () => {
   const directory = await createTestTempDirectory("rea-standalone-format-");
   const path = await writeBytes("game.bin", () => megaDriveRom())(directory);
@@ -252,6 +306,57 @@ it("classifies a synthetic Mega Drive ROM", async () => {
   );
 
   expect(inspection.subject.root_format).toBe("mega-drive-rom");
+});
+
+it("inventories a precompiled Lua chunk as lua-bytecode", async () => {
+  const directory = await createTestTempDirectory("rea-lua-bytecode-");
+  const path = await writeBytes("game.luac", () =>
+    luaBytecodeChunk({
+      version: "5.3",
+      main: {
+        source: "@game.lua",
+        instructions: 2,
+        constants: [{ kind: "string", value: "alpha" }],
+        upvalues: 1,
+        children: [{ instructions: 1, parameters: 1 }],
+      },
+    }),
+  )(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("lua-bytecode");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "lua-bytecode",
+    version: "5.3",
+    endianness: "little",
+    prototype_count: 2,
+    max_depth: 1,
+    source: "@game.lua",
+    trailing_bytes: 0,
+  });
+  expect(
+    inventory?.occurrences.find(
+      (row) => row.logical_path === "prototypes/0001/code.bin",
+    )?.format_metadata,
+  ).toMatchObject({
+    kind: "lua-bytecode-entry",
+    prototype: 1,
+    parent: 0,
+    depth: 1,
+    instructions: 1,
+    parameters: 1,
+  });
 });
 
 it("inventories a Nintendo 64 ROM in any byte order as n64-rom", async () => {
@@ -291,6 +396,80 @@ it("inventories a Nintendo 64 ROM in any byte order as n64-rom", async () => {
     source_order: "v64",
     decoded: true,
   });
+});
+
+it("inventories a PS-X EXE as psx-exe without executing it", async () => {
+  const directory = await createTestTempDirectory("rea-psx-exe-");
+  const path = await writeBytes("SLUS_000.01", () => psxExe())(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("psx-exe");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "psx-exe",
+    initial_pc: 0x8001_0080,
+    text: { address: 0x8001_0000, size: 0x1000 },
+    region: "north-america",
+    size_agrees: true,
+  });
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === "text.bin")
+      ?.format_metadata,
+  ).toEqual({ kind: "psx-exe-entry", role: "text", load_address: 0x8001_0000 });
+});
+
+it.each([
+  {
+    name: "game.gbc",
+    bytes: () => gameBoyRom({ cgbFlag: 0x80, badGlobalChecksum: true }),
+    format: "game-boy-rom",
+    root: {
+      kind: "game-boy-rom",
+      cgb: "compatible",
+      global_checksum: { status: "mismatch" },
+    },
+    entry: { kind: "game-boy-rom-entry", role: "program" },
+  },
+  {
+    name: "game.gba",
+    bytes: () => gbaRom(),
+    format: "gba-rom",
+    root: { kind: "gba-rom", complement_check: { status: "match" } },
+    entry: { kind: "gba-rom-entry", role: "program" },
+  },
+])("inventories $name as $format without executing it", async (row) => {
+  const directory = await createTestTempDirectory("rea-handheld-rom-");
+  const path = await writeBytes(row.name, row.bytes)(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe(row.format);
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((occurrence) => occurrence.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject(row.root);
+  expect(
+    inventory?.occurrences.find(
+      (occurrence) => occurrence.logical_path === "program.bin",
+    )?.format_metadata,
+  ).toMatchObject(row.entry);
 });
 
 it("routes a bFLT executable's text segment to open_binary", async () => {

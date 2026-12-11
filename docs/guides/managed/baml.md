@@ -1,0 +1,78 @@
+# WPF BAML documents
+
+A WPF assembly compiles each XAML page, window and resource dictionary to BAML
+and embeds it in its `<Assembly>.g.resources` set. Use
+`rea inspect-baml view.baml --json` or MCP `inspect_baml` to decode one such
+document without loading WPF, .NET or the document's own assemblies.
+
+`inspect_artifact` recognises a file that starts with the MSBAML header as
+`baml` and proposes `inspect_baml`. To reach the BAML of an application:
+
+```sh
+rea inspect-artifact App.exe --json
+rea extract-artifact App.exe --output-root /absolute/assembly --json
+rea extract-artifact /absolute/assembly/App.g.resources --output-root /absolute/views --json
+rea inspect-baml /absolute/views/views/mainwindow.baml --json
+```
+
+The report contains:
+
+- the BAML version, the declared assemblies and types, XML namespaces and
+  their CLR mappings;
+- `class_name`: `x:Class`, or the root element's type when the document
+  declares it, which is how compiled BAML names the code-behind class;
+- `elements`, in document order, each with:
+  - its parent and depth;
+  - its full type name;
+  - the property element that holds it, such as `Grid.RowDefinitions`;
+  - `x:Name`, its dictionary key and `x:Uid`;
+  - the code-behind `connection_id` that `IComponentConnector.Connect`
+    switches on;
+- each element's `properties`, with:
+  - the property as `Owner.Name`, so attached properties such as `Grid.Row`
+    read as written;
+  - the value as XAML would spell it;
+  - the type converter or binary serializer the record names;
+- `bindings`: `Binding` paths and `TemplateBinding` properties, with their
+  target property;
+- `resource_references`: `StaticResource` and `DynamicResource` keys, with
+  the property that uses them.
+
+Dictionary values carry the keys from the deferred key section, and a
+`StaticResource` that BAML stores by index is resolved to its key. WPF's own
+types, properties and strings are named from a table generated from a pinned
+dotnet/wpf revision, recorded as `known_types_source`. Values that WPF stores
+binary-serialized are decoded when the serializer is known:
+
+- dependency property references;
+- booleans;
+- enum values, as their number;
+- solid colours, as `#AARRGGBB`.
+
+Path geometry and point collections are named by serializer only; they add a
+limitation and mark coverage `partial`. WPF system resource keys
+(`SystemColors`, `SystemFonts`, `SystemParameters`) are shown by BAML ID with a
+limitation. An ID used before its
+declaration stays visible as `#type7` or similar, and coverage is then
+`partial`. Bytes after `DocumentEnd` and unbalanced or unclosed scopes also
+add a limitation and mark coverage `partial`.
+
+The per-call budgets are:
+
+- `max_file_bytes`: 16 MiB by default, up to 64 MiB.
+- `max_records`: 262,144 by default.
+- `max_elements`: 16,384 by default.
+- `max_text_bytes`: 64 MiB of reported names and values by default, counting
+  a declared name again for every record that uses it.
+
+A malformed or truncated stream fails without partial success. This
+includes a property scope outside an element, deferred content past its
+section, and a dictionary key whose value position does not start an
+element. A reader version other than 0.96 and an exhausted budget also fail
+without partial success. A budget failure names the
+parameter to raise.
+
+The record layouts follow dotnet/wpf
+[BamlRecords.cs](https://github.com/dotnet/wpf/blob/bddc4298f5d714c9bc5d8a7441a14ef415c4be32/src/Microsoft.DotNet.Wpf/src/PresentationFramework/System/Windows/Markup/BamlRecords.cs)
+and
+[Baml2006Reader.cs](https://github.com/dotnet/wpf/blob/bddc4298f5d714c9bc5d8a7441a14ef415c4be32/src/Microsoft.DotNet.Wpf/src/PresentationFramework/System/Windows/Markup/Baml2006/Baml2006Reader.cs).

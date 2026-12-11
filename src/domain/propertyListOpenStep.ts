@@ -93,15 +93,6 @@ export const decodeOpenStepQuotedString = (token: string): string => {
       case "v":
         result += "\v";
         break;
-      case '"':
-        result += '"';
-        break;
-      case "\\":
-        result += "\\";
-        break;
-      case "\n":
-        result += "\n";
-        break;
       case "U": {
         const { value: num, end } = readUnicodeEscape(content, i);
         i = end;
@@ -136,24 +127,15 @@ export const decodeOpenStepQuotedString = (token: string): string => {
       case "6":
       case "7": {
         let num = esc.charCodeAt(0) - 48;
-        for (let j = 0; j < 2; j += 1) {
-          if (i < content.length) {
-            const octChar = content[i]!;
-            if (octChar >= "0" && octChar <= "7") {
-              num = ((num << 3) + (octChar.charCodeAt(0) - 48)) & 0xff;
-              i += 1;
-            } else {
-              break;
-            }
-          }
+        for (let j = 0; j < 2 && i < content.length; j += 1) {
+          const octChar = content[i]!;
+          if (octChar < "0" || octChar > "7") break;
+          num = ((num << 3) + (octChar.charCodeAt(0) - 48)) & 0xff;
+          i += 1;
         }
-        if (num < 0x80) {
-          result += String.fromCharCode(num);
-        } else {
-          const codePoint = NEXT_STEP_LATIN_TABLE[num - 0x80];
-          result +=
-            codePoint !== undefined ? String.fromCharCode(codePoint) : "\ufffd";
-        }
+        const codePoint = num < 0x80 ? num : NEXT_STEP_LATIN_TABLE[num - 0x80];
+        result +=
+          codePoint === undefined ? "\ufffd" : String.fromCharCode(codePoint);
         break;
       }
       default:
@@ -273,28 +255,19 @@ export const decodeOpenStepPropertyList = (
       cursor += 1;
       const array: unknown[] = [];
       trivia();
-      if (text[cursor] === ")") {
-        cursor += 1;
-        return array;
-      }
-      while (true) {
+      while (text[cursor] !== ")") {
         array.push(value(depth + 1));
         trivia();
         if (cursor >= text.length)
           throw new OpenStepPropertyListError("unterminated_array", cursor);
-        if (text[cursor] === ")") {
-          cursor += 1;
-          return array;
-        }
+        if (text[cursor] === ")") break;
         if (text[cursor] !== ",")
           throw new OpenStepPropertyListError("expected_separator", cursor);
         cursor += 1;
         trivia();
-        if (text[cursor] === ")") {
-          cursor += 1;
-          return array;
-        }
       }
+      cursor += 1;
+      return array;
     }
     const start = cursor;
     if (character === '"') {

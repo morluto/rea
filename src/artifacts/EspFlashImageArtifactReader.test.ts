@@ -27,6 +27,7 @@ import {
 import {
   ESP32C3_APP_SEGMENTS,
   ESP32C3_BOOTLOADER_SEGMENTS,
+  esp8266Image,
   espImage,
   pattern,
 } from "../../tests/fixtures/espImage.js";
@@ -544,6 +545,56 @@ describe("ESP flash layout extraction and lifecycle", () => {
             dump.subarray(offset, offset + length),
           ),
         ).toBe(0);
+    } finally {
+      await resourceScope.close();
+    }
+  });
+
+  it("reads an ESP8266 image in a partition as the region refusal says: extracted, then named", async () => {
+    const dump = espFlashDump({
+      bootloader: { at: 0, bytes: BOOTLOADER },
+      parts: [
+        { at: 0xd000, bytes: otaData(otaRecord({ seq: 1 })) },
+        { at: 0x1_0000, bytes: APP },
+        { at: 0x2_0000, bytes: esp8266Image() },
+      ],
+    });
+    const directory = await createTestTempDirectory("rea-esp-flash-esp8266-");
+    const path = join(directory, "flash.bin");
+    await writeFile(path, dump);
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    const { apps } = root(snapshot) as {
+      apps: { path: string; facts: { status: string } }[];
+    };
+    expect(
+      apps.find(({ path: entry }) => entry === "partitions/ota_0.bin")?.facts,
+    ).toMatchObject({
+      status: "unrecognized",
+      limitations: [espImageDecoding.ESP8266_REGION_REFUSAL],
+    });
+    // The whole-file advice would name the dump, which is not the image.
+    expect(JSON.stringify(snapshot)).not.toContain(
+      espImageDecoding.ESP8266_REFUSAL,
+    );
+    const resourceScope = new ArtifactResourceScope();
+    try {
+      const extracted = await extractArtifact({
+        inputPath: path,
+        inputFormat: "esp-flash-image",
+        outputRoot: join(directory, "out"),
+        environment: process.env,
+        integrityPolicy: "fail",
+        resourceScope,
+      });
+      const named = await scanCanonicalArtifactInventory(
+        join(extracted.output_root, "partitions/ota_0.bin"),
+        { selectedRootFormat: "esp8266-image" },
+      );
+      expect(named.manifest.root_format).toBe("esp8266-image");
+      expect(root(named)).toMatchObject({
+        kind: "esp8266-image",
+        checksum: { status: "valid" },
+      });
     } finally {
       await resourceScope.close();
     }

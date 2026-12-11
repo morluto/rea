@@ -310,23 +310,16 @@ export const decodeLzma1KnownSize = (
   expected: number,
 ): Lzma1Decoded | Lzma1Refusal => {
   const options = { outputLimit: expected, expectedOutput: expected };
-  alone.writeBigUInt64LE(BigInt(expected), SIZE_OFFSET);
-  const sized = decodeLzma1Alone(
-    codec,
-    alone,
-    lzma1AloneHeader(dictionaryBytes, BigInt(expected)),
-    options,
-  );
-  if (!sized.ok || sized.consumed === alone.length) return sized;
-  // Unread input after the declared size may be an end marker, which only a
-  // decode that runs to the marker can establish.
-  alone.writeBigUInt64LE(LZMA1_UNKNOWN_SIZE, SIZE_OFFSET);
-  const marked = decodeLzma1Alone(
-    codec,
-    alone,
-    lzma1AloneHeader(dictionaryBytes, LZMA1_UNKNOWN_SIZE),
-    options,
-  );
-  if (!marked.ok || marked.consumed === alone.length) return marked;
+  // Try marker-terminated decoding only when the declared-size pass leaves input.
+  for (const size of [BigInt(expected), LZMA1_UNKNOWN_SIZE]) {
+    alone.writeBigUInt64LE(size, SIZE_OFFSET);
+    const decoded = decodeLzma1Alone(
+      codec,
+      alone,
+      lzma1AloneHeader(dictionaryBytes, size),
+      options,
+    );
+    if (!decoded.ok || decoded.consumed === alone.length) return decoded;
+  }
   return refusal("malformed", "LZMA stream has trailing bytes.");
 };

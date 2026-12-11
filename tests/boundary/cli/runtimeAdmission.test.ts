@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 import { describe, expect, it } from "vitest";
 
 import { satisfiesNodeRange } from "../../../scripts/lib/runtime-admission.mjs";
@@ -33,5 +35,29 @@ describe("satisfiesNodeRange", () => {
     expect(satisfiesNodeRange(">=22.23.4", "22.23.4-rc.1")).toBe(false);
     expect(satisfiesNodeRange("^22.23.4", "not-a-version")).toBe(false);
     expect(satisfiesNodeRange("^22.23.4", "22.23")).toBe(false);
+  });
+});
+
+describe("the published engines range", () => {
+  /**
+   * The admission grammar admits only `^major.minor.patch` and `>=major.minor.patch`
+   * clauses. Any other clause is treated as unsatisfied, so a range edit such as
+   * `~24.22.1` would refuse every release — including `--version` and `doctor` —
+   * before a single command could explain itself. Guard the invariant by reading
+   * the range the package actually ships rather than a fixture.
+   */
+  it("stays inside the grammar the dispatcher can evaluate", async () => {
+    const packageJson = JSON.parse(
+      await readFile(new URL("../../../package.json", import.meta.url), "utf8"),
+    ) as { readonly engines?: { readonly node?: unknown } };
+    const range = packageJson.engines?.node;
+
+    expect(typeof range).toBe("string");
+    const clauses = (range as string)
+      .split("||")
+      .map((clause) => clause.trim());
+    expect(clauses.length).toBeGreaterThan(0);
+    for (const clause of clauses)
+      expect(clause).toMatch(/^(?:>=|\^)\d+\.\d+\.\d+$/u);
   });
 });

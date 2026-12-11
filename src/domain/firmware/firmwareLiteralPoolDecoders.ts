@@ -1,6 +1,8 @@
 import { readUint16At, readUint32At } from "../binaryContainer.js";
-import type { FirmwareLiteralPoolIsa } from "./firmwareLiteralPools.js";
-import { formatHexCompact } from "./firmwareLiteralPoolRegions.js";
+import {
+  formatHexAddress,
+  type FirmwareLiteralPoolArchitecture,
+} from "./firmwareMmio.js";
 
 export interface DecodedPoolLoadInstruction {
   readonly insnOffset: number;
@@ -369,31 +371,21 @@ function* runThumbSinglePassSteps(
   };
 }
 
-export function* collectThumbCandidatesSteps(
+function* collectWithBackwardRescans(
+  runPass: typeof runThumbSinglePassSteps,
   fileBytes: Uint8Array,
   baseAddress: number,
   scanStart: number,
   scanEnd: number,
 ): Generator<"step", RawIsaScanResult, void> {
-  let pass = yield* runThumbSinglePassSteps(
-    fileBytes,
-    baseAddress,
-    scanStart,
-    scanEnd,
-  );
+  let pass = yield* runPass(fileBytes, baseAddress, scanStart, scanEnd);
   if (!pass.sawBackwardCandidate) return pass;
 
   let seeded = deriveConfirmedBackwardPools(pass.candidates, fileBytes.length);
   if (!seeded.hasAnyBit()) return pass;
 
   for (let round = 0; round < 2; round += 1) {
-    pass = yield* runThumbSinglePassSteps(
-      fileBytes,
-      baseAddress,
-      scanStart,
-      scanEnd,
-      seeded,
-    );
+    pass = yield* runPass(fileBytes, baseAddress, scanStart, scanEnd, seeded);
     const nextSeed = deriveConfirmedBackwardPools(
       pass.candidates,
       fileBytes.length,
@@ -403,6 +395,21 @@ export function* collectThumbCandidatesSteps(
     seeded = nextSeed;
   }
   return pass;
+}
+
+export function* collectThumbCandidatesSteps(
+  fileBytes: Uint8Array,
+  baseAddress: number,
+  scanStart: number,
+  scanEnd: number,
+): Generator<"step", RawIsaScanResult, void> {
+  return yield* collectWithBackwardRescans(
+    runThumbSinglePassSteps,
+    fileBytes,
+    baseAddress,
+    scanStart,
+    scanEnd,
+  );
 }
 
 const probeA32LiteralWord = (
@@ -485,34 +492,13 @@ export function* collectA32CandidatesSteps(
   scanStart: number,
   scanEnd: number,
 ): Generator<"step", RawIsaScanResult, void> {
-  let pass = yield* runA32SinglePassSteps(
+  return yield* collectWithBackwardRescans(
+    runA32SinglePassSteps,
     fileBytes,
     baseAddress,
     scanStart,
     scanEnd,
   );
-  if (!pass.sawBackwardCandidate) return pass;
-
-  let seeded = deriveConfirmedBackwardPools(pass.candidates, fileBytes.length);
-  if (!seeded.hasAnyBit()) return pass;
-
-  for (let round = 0; round < 2; round += 1) {
-    pass = yield* runA32SinglePassSteps(
-      fileBytes,
-      baseAddress,
-      scanStart,
-      scanEnd,
-      seeded,
-    );
-    const nextSeed = deriveConfirmedBackwardPools(
-      pass.candidates,
-      fileBytes.length,
-    );
-    nextSeed.copyFrom(seeded);
-    if (nextSeed.equals(seeded)) break;
-    seeded = nextSeed;
-  }
-  return pass;
 }
 
 const nextMappedAlign4Offset = (baseAddress: number, off: number): number => {
@@ -920,7 +906,7 @@ export function* collectXtensaCandidatesSteps(
 
 /** Materialize formatted disassembly and register facts for an admitted `(insnOffset, insnSize, poolOffset)` entry. */
 export const decodeAdmittedPoolLoad = (options: {
-  readonly isa: FirmwareLiteralPoolIsa;
+  readonly isa: FirmwareLiteralPoolArchitecture;
   readonly fileBytes: Uint8Array;
   readonly baseAddress: number;
   readonly insnOffset: number;
@@ -1005,7 +991,7 @@ export const decodeAdmittedPoolLoad = (options: {
     insnAddress,
     mnemonic: "l32r",
     targetRegister: reg,
-    disassembly: `l32r ${reg}, ${formatHexCompact(poolAddress)}`,
+    disassembly: `l32r ${reg}, ${formatHexAddress(poolAddress)}`,
     poolOffset,
     poolAddress,
     loadedValue,

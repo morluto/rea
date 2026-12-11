@@ -368,11 +368,12 @@ const classPropertyReferences = (
 ): readonly JavaScriptSemanticObjectReference[] =>
   new ClassReferenceWalk(lookup, selection, state, context).run();
 
-const objectReceiverReference = (
+/** The binding whose initializer holds the receiver literal, if one owns it. */
+const objectReceiverOwner = (
   object: t.ObjectExpression,
   path: PropertyPath,
   state: JavaScriptSemanticAnalysisState,
-): readonly JavaScriptSemanticObjectReference[] => {
+): JavaScriptSemanticObjectReference | undefined => {
   // A literal's enclosing binding owns its slots. Returning the literal
   // itself would bypass invalidation of that binding's observed properties.
   let current: t.Node = object;
@@ -391,25 +392,21 @@ const objectReceiverReference = (
       parent.init === current &&
       t.isIdentifier(parent.id)
     )
-      return [
-        {
-          node: parent.id,
-          path: [...projection, ...path],
-          ownerInitializer: current,
-        },
-      ];
+      return {
+        node: parent.id,
+        path: [...projection, ...path],
+        ownerInitializer: current,
+      };
     if (
       t.isAssignmentExpression(parent, { operator: "=" }) &&
       parent.right === current &&
       t.isIdentifier(parent.left)
     )
-      return [
-        {
-          node: parent.left,
-          path: [...projection, ...path],
-          ownerInitializer: current,
-        },
-      ];
+      return {
+        node: parent.left,
+        path: [...projection, ...path],
+        ownerInitializer: current,
+      };
     if (t.isArrayExpression(parent)) {
       const slot = semanticArrayLiteralElementOwner(current, parent, state);
       if (slot === undefined) break;
@@ -429,7 +426,22 @@ const objectReceiverReference = (
     }
     break;
   }
-  return [{ node: object, path }];
+  return undefined;
+};
+
+// An unowned literal stands for itself. Deeper reads stay in the asking
+// query, or 'get a() { return this.a.b }' grows its path forever.
+const objectReceiverReferences = (
+  object: t.ObjectExpression,
+  path: PropertyPath,
+  query: SemanticGetterQuery,
+): readonly JavaScriptSemanticObjectReference[] => {
+  const owner = objectReceiverOwner(object, path, query.state);
+  if (owner !== undefined) return [owner];
+  // Its own slots cannot grow; callers resolve those by effect.
+  return path.length < 2
+    ? [{ node: object, path }]
+    : objectPropertyReferences(object, path, query);
 };
 
 // Getter return expressions use the receiver of the property read. Keep that
@@ -540,7 +552,7 @@ const expandGetterResult = (
     classReferences: (lookup, path, escapes) =>
       classPropertyReferences(lookup, path, state, { query, escapes }),
     objectReferences: (receiver, path) =>
-      objectReceiverReference(receiver, path, state),
+      objectReceiverReferences(receiver, path, query),
     privateReceiver: (receiver, owner, path, isStatic) =>
       privateReceiverProjection(receiver, owner, path, isStatic, state),
     bases: (node) => semanticClassCandidates(node, state),

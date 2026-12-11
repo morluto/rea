@@ -1,3 +1,4 @@
+import { isRecord } from "../kernel/isRecord.js";
 import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
 import type { ZstandardFramePause } from "../domain/compression/zstandardExactFrame.js";
 import { inflateSync } from "node:zlib";
@@ -423,6 +424,8 @@ const admitGraphExpansion = (value: unknown, maxOutputBytes: number): void => {
   }
 };
 
+const DOCUMENT_FIELDS = new Set(["format", "packages"]);
+
 const PACKAGE_FIELDS = new Set([
   "name",
   "version",
@@ -433,29 +436,28 @@ const PACKAGE_FIELDS = new Set([
   "root",
 ]);
 
+const hasOnlyFields = (
+  value: unknown,
+  fields: ReadonlySet<string>,
+): value is Record<string, unknown> =>
+  isRecord(value) && Object.keys(value).every((key) => fields.has(key));
+
+const optionalArrayOf = (
+  value: unknown,
+  accepts: (entry: unknown) => boolean,
+): boolean =>
+  value === undefined || (Array.isArray(value) && value.every(accepts));
+
 const parseValidatedDocument = (
   value: unknown,
   format: number | undefined,
 ): AuditableDocument => {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
+  if (!hasOnlyFields(value, DOCUMENT_FIELDS) || !Array.isArray(value.packages))
     throw malformedInput(
       RUST_AUDITABLE_FORMAT,
       "Dependency JSON does not match the package schema",
     );
-  const record = value as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
-    if (key !== "format" && key !== "packages")
-      throw malformedInput(
-        RUST_AUDITABLE_FORMAT,
-        "Dependency JSON does not match the package schema",
-      );
-  }
-  if (!Array.isArray(record.packages))
-    throw malformedInput(
-      RUST_AUDITABLE_FORMAT,
-      "Dependency JSON does not match the package schema",
-    );
-  const packages: readonly unknown[] = record.packages;
+  const packages: readonly unknown[] = value.packages;
   for (let index = 0; index < packages.length; index += 1) {
     if (!packageRecord(packages[index]))
       throw malformedInput(
@@ -469,13 +471,8 @@ const parseValidatedDocument = (
   };
 };
 
-const packageRecord = (pkg: unknown): pkg is AuditablePackage => {
-  if (typeof pkg !== "object" || pkg === null || Array.isArray(pkg))
-    return false;
-  const record = pkg as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
-    if (!PACKAGE_FIELDS.has(key)) return false;
-  }
+const packageRecord = (record: unknown): record is AuditablePackage => {
+  if (!hasOnlyFields(record, PACKAGE_FIELDS)) return false;
   if (
     !nonEmptyString(record.name) ||
     !nonEmptyString(record.version) ||
@@ -488,24 +485,14 @@ const packageRecord = (pkg: unknown): pkg is AuditablePackage => {
     record.kind !== "build"
   )
     return false;
-  if (record.root !== undefined && typeof record.root !== "boolean")
-    return false;
-  const dependencies = record.dependencies;
-  if (
-    dependencies !== undefined &&
-    (!Array.isArray(dependencies) ||
-      !dependencies.every(
-        (entry) =>
-          typeof entry === "number" &&
-          Number.isSafeInteger(entry) &&
-          entry >= 0,
-      ))
-  )
-    return false;
-  const features = record.features;
   return (
-    features === undefined ||
-    (Array.isArray(features) && features.every(nonEmptyString))
+    (record.root === undefined || typeof record.root === "boolean") &&
+    optionalArrayOf(
+      record.dependencies,
+      (entry) =>
+        typeof entry === "number" && Number.isSafeInteger(entry) && entry >= 0,
+    ) &&
+    optionalArrayOf(record.features, nonEmptyString)
   );
 };
 

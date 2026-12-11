@@ -173,7 +173,12 @@ scalar, read that group's observations, with provenance, through
 such groups by paging `javascript-facts` with the same `where`.
 
 Rows follow retained node/observation order. The default offset/limit is 0/64;
-follow `coverage.next_offset`. Page totals count matching retained observations,
+follow `coverage.next_offset`. `javascript-facts`, `javascript-fact-groups`,
+`javascript`, and module `page` views size pages using the analysis-view byte
+budget and may end before `limit`. An oversized row or required page context is
+preserved for transport delivery, with at most one row per page. Empty or
+exhausted pages remain empty. Selected filters and source coverage stay intact.
+Page totals count matching retained observations,
 while `source_coverage` preserves caller selection and application/semantic
 partial or unknown states. An empty or exhausted page does not establish absence
 outside examined coverage. Complete source Evidence remains available through
@@ -473,6 +478,15 @@ Within a valid `file_occurrence`, `container_sha256` records provenance and does
 not by itself count as a semantic property change. The graph retains the original
 occurrence; its path and source digest still participate in comparison.
 Unrecognized occurrence metadata remains part of property comparison.
+
+An IPC handler with a literal channel pairs by side, operation, receiver kind and
+channel, so an edit elsewhere in its file does not report it as removed and added.
+The comparison covers the source of a function written inline in the registration,
+not the functions it calls or the values it captures. When that source was not
+recorded, as for `ipcMain.handle("save", save)`, a pair in an edited file is never
+`unchanged`. The same holds for registrations on a window's `webContents.ipc`,
+because the window is known only by its position in the source. Handlers with
+dynamic channels do not pair by this key.
 
 One-sided absence is `added` or `removed` only when the opposite input graph has
 complete coverage. With partial, unavailable, or truncated input, the same

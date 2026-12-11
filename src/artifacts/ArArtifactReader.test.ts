@@ -1,5 +1,6 @@
 import { buffer } from "node:stream/consumers";
 import { expect, it } from "vitest";
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import {
@@ -7,10 +8,6 @@ import {
   type ArReaderLimits,
 } from "../domain/artifactReaderLimits.js";
 import { AR_MAGIC } from "../domain/arFormat.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../resources/index.js";
 import { arMember } from "./ar.fixture.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
 
@@ -20,18 +17,14 @@ const arFile = (...members: Buffer[]): Buffer =>
 const inspect = async (bytes: Buffer, limits?: ArReaderLimits) => {
   const path = await createTestTempFile("rea-ar-", "archive.bin", bytes);
   const reader = new ArArtifactReader(path, undefined, limits);
-  const entries: ArtifactEntry[] = [];
-  const coverage: ArtifactReaderTraversal[] = [];
   try {
     let failure: unknown;
-    try {
-      for await (const entry of reader.entries(undefined, {
-        onCoverage: (value) => coverage.push(value),
-      }))
-        entries.push(entry);
-    } catch (cause) {
-      failure = cause;
-    }
+    const { entries, coverage } = await collectEntriesWithCoverage(
+      reader,
+      (cause) => {
+        failure = cause;
+      },
+    );
     const contents = new Map<string, string>();
     for (const entry of entries) {
       if (entry.kind === "file")
@@ -114,6 +107,50 @@ it("reads Microsoft COFF long names from a NUL-terminated name table", async () 
   expect(result.metadata).toMatchObject({ symbol_tables: 2 });
   expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });
+
+it("reads an llvm-lib import library whose name table ends with a newline pad", async () => {
+  // llvm-lib /def and lld-link /implib keep NUL-terminated names and pad the
+  // odd-length table to an even size with "\n" inside its declared size.
+  const result = await inspect(
+    arFile(
+      arMember("/", "first-linker"),
+      arMember("/", "second-linker"),
+      arMember("//", "tensorflow_framework.2.dll\0\n"),
+      arMember("/0", "one"),
+      arMember("/0", "two"),
+    ),
+  );
+  expect(result.entries.map((entry) => entry.path)).toEqual([
+    "tensorflow_framework.2.dll",
+    "tensorflow_framework.2.dll",
+  ]);
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+});
+
+it.each([
+  { table: null, objectName: "first.obj" },
+  { table: "long-object-name.obj\0", objectName: "long-object-name.obj" },
+  {
+    table: "tensorflow_framework.2.dll\0\n",
+    objectName: "tensorflow_framework.2.dll",
+  },
+])(
+  "reads COFF member $objectName after the EC symbol table",
+  async ({ table, objectName }) => {
+    const result = await inspect(
+      arFile(
+        arMember("/", "first-linker"),
+        arMember("/", "second-linker"),
+        ...(table === null ? [] : [arMember("//", table)]),
+        arMember("/<ECSYMBOLS>/", "ec-symbols"),
+        arMember(table === null ? "first.obj/" : "/0", "object"),
+      ),
+    );
+    expect([...result.contents]).toEqual([[objectName, "object"]]);
+    expect(result.metadata).toMatchObject({ symbol_tables: 3 });
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  },
+);
 
 it("lists absolute member names under their last component", async () => {
   // lib.exe records the absolute object path it was given; `llvm-ar t`
@@ -403,4 +440,25 @@ it("retains malformed-name coverage and replaces cached table facts with each ne
   expect(result.coverage[0]?.limitations).toContain(
     "512 ar member name(s) could not be decoded or represented as safe paths.",
   );
+});
+
+it("inventories GNU long names containing a newline and reads their payloads", async () => {
+  const first = "a-long-file-name\nline-two.txt";
+  const second = "another-long-file-name.txt";
+  const secondOffset = Buffer.byteLength(first + "/\n");
+  const result = await inspect(
+    Buffer.concat([
+      AR_MAGIC,
+      arMember("//", `${first}/\n${second}/\n`),
+      arMember("/0", "synthetic-content"),
+      arMember(`/${String(secondOffset)}`, "control"),
+    ]),
+  );
+
+  expect(result.failure).toBeUndefined();
+  expect([...result.contents]).toEqual([
+    [first, "synthetic-content"],
+    [second, "control"],
+  ]);
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });

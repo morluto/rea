@@ -24,9 +24,9 @@ import {
 } from "./ElfDebugLink.js";
 import {
   elfDebugCandidateFixture,
-  elfDebugLinkByteSource,
   elfDebugLinkFixture,
 } from "./ElfDebugLink.fixture.js";
+import { elfFixtureByteSource } from "./ElfByteSource.fixture.js";
 import { BinaryFormatFailure } from "../../domain/binaryContainer.js";
 import type { PrefixedByteSource } from "../../domain/byteSource.js";
 
@@ -97,7 +97,7 @@ const parseImage = (
   readRange?: PrefixedByteSource["readRange"],
 ) =>
   parseElfDebugLinkFromHandle(
-    elfDebugLinkByteSource(image, readRange),
+    elfFixtureByteSource(image, 4096, readRange),
     { path: input.path, sha256: "ab".repeat(32), bytes: image.length },
     input,
   );

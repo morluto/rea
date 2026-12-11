@@ -4,6 +4,7 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { analysisTextPage } from "./analysisViewText.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import type { FunctionDossier } from "../native/functionDossier.js";
 import { jsonValueSchema } from "../jsonValue.js";
@@ -66,25 +67,12 @@ const nativeRows = (
 ): readonly unknown[] | undefined => {
   const sourceFlow = dossier.native_value_flow;
   const flow = sourceFlow?.available ? sourceFlow : undefined;
-  return {
-    assembly: dossier.assembly,
-    basic_blocks: dossier.basic_blocks,
-    comments: dossier.comments,
-    callers: dossier.callers,
-    callees: dossier.callees,
-    incoming_references: dossier.incoming_references,
-    outgoing_references: dossier.outgoing_references,
-    unresolved_calls: dossier.unresolved_calls,
-    referenced_strings: dossier.referenced_strings,
-    referenced_names: dossier.referenced_names,
-    swift_string_literals: dossier.swift_string_literals,
-    swift_string_literal_omissions: dossier.swift_string_literal_omissions,
-    value_flow_operations: flow?.operations,
-    value_flow_def_use: flow?.def_use,
-    value_flow_effects: flow?.effects,
-    value_flow_parameters: flow?.parameters,
-    value_flow_parameter_uses: flow?.parameter_uses,
-  }[facet];
+  if (facet === "value_flow_operations") return flow?.operations;
+  if (facet === "value_flow_def_use") return flow?.def_use;
+  if (facet === "value_flow_effects") return flow?.effects;
+  if (facet === "value_flow_parameters") return flow?.parameters;
+  if (facet === "value_flow_parameter_uses") return flow?.parameter_uses;
+  return dossier[facet];
 };
 
 type FacetAvailability = NonNullable<FunctionDossier["facet_availability"]>;
@@ -136,11 +124,10 @@ const summarizeDossier = (dossier: FunctionDossier) => {
   const sourceFlow = dossier.native_value_flow;
   const flow = sourceFlow?.available ? sourceFlow : undefined;
   // A count is unknown, not zero, when the provider declared its facet unavailable.
-  const count = (facet: string, rows: readonly unknown[]): number | null =>
-    facetAvailability(dossier, facet)?.available === false ? null : rows.length;
-  // An omitted optional record is unknown, not zero.
-  const recorded = (rows: readonly unknown[] | undefined): number | null =>
-    rows === undefined ? null : rows.length;
+  const count = (facet: Parameters<typeof nativeRows>[1]): number | null =>
+    facetAvailability(dossier, facet)?.available === false
+      ? null
+      : (nativeRows(dossier, facet)?.length ?? null);
   return {
     procedure: {
       name: dossier.procedure.name,
@@ -160,34 +147,23 @@ const summarizeDossier = (dossier: FunctionDossier) => {
     },
     facet_availability: dossier.facet_availability ?? null,
     counts: {
-      assembly: count("assembly", dossier.assembly),
-      basic_blocks: count("basic_blocks", dossier.basic_blocks),
-      comments: count("comments", dossier.comments),
-      callers: count("callers", dossier.callers),
-      callees: count("callees", dossier.callees),
-      incoming_references: count(
-        "incoming_references",
-        dossier.incoming_references,
-      ),
-      outgoing_references: count(
-        "outgoing_references",
-        dossier.outgoing_references,
-      ),
-      unresolved_calls: recorded(dossier.unresolved_calls),
-      referenced_strings: count(
-        "referenced_strings",
-        dossier.referenced_strings,
-      ),
-      referenced_names: count("referenced_names", dossier.referenced_names),
-      swift_string_literals: recorded(dossier.swift_string_literals),
-      swift_string_literal_omissions: recorded(
-        dossier.swift_string_literal_omissions,
-      ),
-      prototype_conflicts: recorded(
-        dossier.native_api?.available
-          ? dossier.native_api.prototype_conflicts
-          : undefined,
-      ),
+      assembly: count("assembly"),
+      basic_blocks: count("basic_blocks"),
+      comments: count("comments"),
+      callers: count("callers"),
+      callees: count("callees"),
+      incoming_references: count("incoming_references"),
+      outgoing_references: count("outgoing_references"),
+      // An omitted optional record is unknown, not zero.
+      unresolved_calls: dossier.unresolved_calls?.length ?? null,
+      referenced_strings: count("referenced_strings"),
+      referenced_names: count("referenced_names"),
+      swift_string_literals: dossier.swift_string_literals?.length ?? null,
+      swift_string_literal_omissions:
+        dossier.swift_string_literal_omissions?.length ?? null,
+      prototype_conflicts: dossier.native_api?.available
+        ? (dossier.native_api.prototype_conflicts?.length ?? null)
+        : null,
       // Value-flow rows are unknown, not zero, when value flow was not recorded
       // or the provider declared it unavailable; parentFields names which.
       value_flow_operations: flow?.operations.length ?? null,
@@ -199,23 +175,6 @@ const summarizeDossier = (dossier: FunctionDossier) => {
     limitation_count: dossier.limitations.length,
   };
 };
-
-const summaryView = (
-  view: SummaryAnalysisView,
-  dossier: FunctionDossier,
-  common: ReturnType<typeof parentFields>,
-) => ({
-  kind: "summary" as const,
-  view,
-  summary: summarizeDossier(dossier),
-  coverage: completeWithinViewCoverage(1),
-  ...common,
-  unknowns: uniqueSorted([
-    ...common.unknowns,
-    ...unavailableFacetUnknowns(dossier),
-    ...unrecordedFacetUnknowns(dossier),
-  ]),
-});
 
 /** Project bounded native function facets from complete retained Evidence without reanalysis. */
 export const projectNativeFunctionView = (
@@ -238,18 +197,27 @@ export const projectNativeFunctionView = (
       "Native function Evidence requires an artifact-bound subject.",
     );
   const common = parentFields(parent, dossier, artifact);
-  if (view.kind === "summary") return ok(summaryView(view, dossier, common));
+  if (view.kind === "summary") {
+    const summary = summarizeDossier(dossier);
+    const unknowns = uniqueSorted([
+      ...common.unknowns,
+      ...unavailableFacetUnknowns(dossier),
+      ...unrecordedFacetUnknowns(dossier),
+    ]);
+    return completeSummaryView({ ...common, unknowns }, view, summary);
+  }
   const availability = facetAvailability(dossier, view.facet);
   if (availability?.available === false)
     common.unknowns = uniqueSorted([...common.unknowns, availability.reason]);
-  const singleton = (item: unknown) => ({
-    kind: "native" as const,
-    view,
-    item: jsonValueSchema.parse(item),
-    coverage: completeWithinViewCoverage(1),
-    ...common,
-  });
-  if (availability?.available === false) return ok(singleton(availability));
+  const facetPage = (item: unknown, coverage = completeWithinViewCoverage(1)) =>
+    ok({
+      kind: "native" as const,
+      view,
+      item: jsonValueSchema.parse(item),
+      coverage,
+      ...common,
+    });
+  if (availability?.available === false) return facetPage(availability);
   const flow = dossier.native_value_flow;
   if (
     view.facet === "procedure" ||
@@ -258,12 +226,10 @@ export const projectNativeFunctionView = (
   ) {
     if (view.offset !== 0)
       return invalidAnalysisView("Singleton native facets require offset 0.");
-    if (view.facet === "procedure") return ok(singleton(dossier.procedure));
+    if (view.facet === "procedure") return facetPage(dossier.procedure);
     if (view.facet === "native_api")
-      return ok(
-        singleton(
-          dossier.native_api ?? { available: false, reason: "not recorded" },
-        ),
+      return facetPage(
+        dossier.native_api ?? { available: false, reason: "not recorded" },
       );
     const status =
       flow === null
@@ -284,7 +250,7 @@ export const projectNativeFunctionView = (
               parameters: flow.parameters.length,
               parameter_uses: flow.parameter_uses.length,
             };
-    return ok(singleton(status));
+    return facetPage(status);
   }
   if (view.facet === "pseudocode") {
     const page = analysisTextPage(dossier.pseudocode, view.offset, view.limit);
@@ -294,24 +260,19 @@ export const projectNativeFunctionView = (
   }
   const rows = nativeRows(dossier, view.facet);
   if (rows === undefined)
-    return ok(
-      singleton({
-        available: false,
-        // Only value-flow facets inherit the value-flow failure reason; an
-        // older dossier simply has no unresolved_calls record, and a target
-        // whose provider does not decode Swift literals has no such record.
-        reason:
-          view.facet.startsWith("value_flow_") && flow?.available === false
-            ? flow.reason
-            : "not recorded",
-      }),
-    );
+    return facetPage({
+      available: false,
+      // Only value-flow facets inherit the value-flow failure reason; an
+      // older dossier simply has no unresolved_calls record, and a target
+      // whose provider does not decode Swift literals has no such record.
+      reason:
+        view.facet.startsWith("value_flow_") && flow?.available === false
+          ? flow.reason
+          : "not recorded",
+    });
   const items = rows.slice(view.offset, view.offset + view.limit);
-  return ok({
-    kind: "native" as const,
-    view,
-    item: jsonValueSchema.parse(items),
-    coverage: pageViewCoverage(view.offset, items.length, rows.length),
-    ...common,
-  });
+  return facetPage(
+    items,
+    pageViewCoverage(view.offset, items.length, rows.length),
+  );
 };

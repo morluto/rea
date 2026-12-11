@@ -30,6 +30,9 @@ export const MACOS_PKG_CPIO_BYTES_PER_MEMBER = 16 * 1024;
 /** Scaling ratio tying expanded cpio logical path bytes to an explicit `artifact_limits.expanded_bytes` budget (64 MiB / 4 MiB). */
 export const MACOS_PKG_CPIO_BYTES_PER_PATH_BYTE = 16;
 
+const normalizedExpandedBytes = (value: number | undefined) =>
+  value === undefined ? undefined : Math.max(0, Math.floor(value));
+
 export interface MacosPkgCpioBudget {
   readonly maxArchiveBytes: number;
   readonly maxMembers: number;
@@ -48,10 +51,7 @@ export interface MacosPkgCpioBudget {
 export const macosPkgCpioBudget = (
   expandedBytes: number | undefined,
 ): MacosPkgCpioBudget => {
-  const callerBytes =
-    expandedBytes === undefined
-      ? undefined
-      : Math.max(0, Math.floor(expandedBytes));
+  const callerBytes = normalizedExpandedBytes(expandedBytes);
   const scaledMembers = Math.floor(
     (callerBytes ?? 0) / MACOS_PKG_CPIO_BYTES_PER_MEMBER,
   );
@@ -98,10 +98,7 @@ export interface MacosPkgMetadataBudget {
 export const macosPkgMetadataBudget = (
   expandedBytes: number | undefined,
 ): MacosPkgMetadataBudget => {
-  const callerBytes =
-    expandedBytes === undefined
-      ? undefined
-      : Math.max(0, Math.floor(expandedBytes));
+  const callerBytes = normalizedExpandedBytes(expandedBytes);
   const scaledRecords = Math.floor(
     (callerBytes ?? 0) / MACOS_PKG_METADATA_BYTES_PER_RECORD,
   );
@@ -145,13 +142,6 @@ export interface XarHeader {
   readonly checksumAlgorithm: string;
   readonly heapOffset: number;
 }
-
-export const hasXarMagic = (prefix: Uint8Array): boolean =>
-  prefix.length >= 4 &&
-  prefix[0] === 0x78 &&
-  prefix[1] === 0x61 &&
-  prefix[2] === 0x72 &&
-  prefix[3] === 0x21;
 
 export const macosPkgLimitFailure = (
   message: string,

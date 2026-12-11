@@ -17,6 +17,10 @@ const isMissing = (cause) =>
 
 const normalizeLineEndings = (value) => value.replaceAll("\r\n", "\n");
 
+/** Read generator input as UTF-8 with LF line endings. */
+export const readNormalizedText = async (path) =>
+  normalizeLineEndings(await readFile(path, "utf8"));
+
 const preserveLineEndings = (source, existing) =>
   existing?.includes("\r\n") === true
     ? normalizeLineEndings(source).replaceAll("\n", "\r\n")

@@ -13,6 +13,7 @@ import {
 } from "./binaryDiagnostics/layout.js";
 import { JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE } from "../../src/contracts/javascript/javascriptRuntimeReconciliationExample.js";
 import { createEvidence, type Evidence } from "../../src/domain/evidence.js";
+import { JAVASCRIPT_APPLICATION_PROVIDER } from "../../src/domain/investigationProviders.js";
 import type { JavaScriptApplicationAnalysisResult } from "../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import {
@@ -202,11 +203,7 @@ export const analysisViewJavaScriptEvidence = (
       format: analysis.format,
       sha256: analysis.root_artifact_sha256,
     },
-    {
-      id: "rea-javascript-application",
-      name: "REA JavaScript application analyzer",
-      version: "1",
-    },
+    { ...JAVASCRIPT_APPLICATION_PROVIDER },
     {
       predicateType: "rea.javascript-application-analysis",
       operation: "analyze_javascript_application",
@@ -408,34 +405,32 @@ export const timedCaptureEvidence = (
             startOffsetSeconds,
           ],
           index,
-        ) => ({
-          startedDateTime: new Date(
+        ) => {
+          const startedDateTime = new Date(
             Date.parse("2026-10-17T18:00:00.000Z") +
               (startOffsetSeconds ?? index) * 1000,
-          ).toISOString(),
-          time: durationMs,
-          request: {
-            method,
-            url: `http://app.example${path}`,
-            bodySize:
-              sent === undefined ? 0 : Buffer.byteLength(JSON.stringify(sent)),
-            ...(sent === undefined
-              ? {}
-              : {
-                  postData: {
-                    mimeType: "application/json",
-                    text: JSON.stringify(sent),
-                  },
-                }),
-          },
-          response: {
-            status,
-            content: {
-              mimeType: "application/json",
-              text: typeof body === "string" ? body : JSON.stringify(body),
+          ).toISOString();
+          const text = sent === undefined ? undefined : JSON.stringify(sent);
+          return {
+            startedDateTime,
+            time: durationMs,
+            request: {
+              method,
+              url: `http://app.example${path}`,
+              bodySize: text === undefined ? 0 : Buffer.byteLength(text),
+              ...(text === undefined
+                ? {}
+                : { postData: { mimeType: "application/json", text } }),
             },
-          },
-        }),
+            response: {
+              status,
+              content: {
+                mimeType: "application/json",
+                text: typeof body === "string" ? body : JSON.stringify(body),
+              },
+            },
+          };
+        },
       ),
     ),
   );

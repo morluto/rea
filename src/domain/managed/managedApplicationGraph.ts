@@ -25,7 +25,6 @@ import { incrementCount } from "../valueCounts.js";
 import {
   assessManagedGraphOmissions,
   managedGraphEvidenceCoverage,
-  managedGraphResultCoverage,
   type ManagedGraphProjectionOmissions,
 } from "./managedApplicationGraphCoverage.js";
 import {
@@ -186,11 +185,15 @@ export const projectManagedGraph = (
   request: ManagedGraphProjection,
 ): ManagedApplicationGraphResult => {
   const { sources: parsed, artifact: artifactIdentity } = request;
-  const evidenceLinks = [
-    parsed.artifact?.evidence.evidence_id,
-    parsed.members?.evidence.evidence_id,
-    parsed.boundaries?.evidence.evidence_id,
-  ].filter((id): id is string => id !== undefined);
+  const sourceEvidence = {
+    managed_artifact_evidence_id: parsed.artifact?.evidence.evidence_id ?? null,
+    managed_members_evidence_id: parsed.members?.evidence.evidence_id ?? null,
+    managed_native_boundaries_evidence_id:
+      parsed.boundaries?.evidence.evidence_id ?? null,
+  };
+  const evidenceLinks = Object.values(sourceEvidence).filter(
+    (id) => id !== null,
+  );
   const state: GraphBuildState = {
     nodes: [],
     edges: [],
@@ -225,16 +228,15 @@ export const projectManagedGraph = (
   });
   const withoutId = {
     root_artifact_sha256: state.artifactSha256,
-    source_evidence: {
-      managed_artifact_evidence_id:
-        parsed.artifact?.evidence.evidence_id ?? null,
-      managed_members_evidence_id: parsed.members?.evidence.evidence_id ?? null,
-      managed_native_boundaries_evidence_id:
-        parsed.boundaries?.evidence.evidence_id ?? null,
-    },
+    source_evidence: sourceEvidence,
     summary: summarizeManagedGraph(graph),
     graph,
-    coverage: managedGraphResultCoverage(omissions),
+    coverage: {
+      status:
+        graph.coverage.status === "complete"
+          ? "complete-within-inputs"
+          : graph.coverage.status,
+    },
     evidence_links: evidenceLinks,
     limitations,
   };
