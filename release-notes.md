@@ -2016,6 +2016,7 @@
 * share fixed-width binary word formatting ([#17956](https://github.com/morluto/rea/issues/17956)) ([cb39274](https://github.com/morluto/rea/commit/cb39274aada7b048de669dd2582811f587b373e8))
 * share fixed-width regex hex escape decoding ([#18109](https://github.com/morluto/rea/issues/18109)) ([ffdcbef](https://github.com/morluto/rea/commit/ffdcbefd79b91646ecdde07c5c6fa9cb14b80558))
 * share function relationship fact output ([#18445](https://github.com/morluto/rea/issues/18445)) ([d8d8f0a](https://github.com/morluto/rea/commit/d8d8f0aad1c394db6838e14e5a260dc86c993e4d))
+* share Ghidra analyzer name discovery ([#19189](https://github.com/morluto/rea/issues/19189)) ([0136ebe](https://github.com/morluto/rea/commit/0136ebe653758f11db35901526cbef1e5234191b))
 * share Ghidra checkpoint verifier environment ([#18033](https://github.com/morluto/rea/issues/18033)) ([3f45b1a](https://github.com/morluto/rea/commit/3f45b1a6e293ec954eb7ae7283dd31e026e4e6c6))
 * share Ghidra FileBytes attestation checks ([#18043](https://github.com/morluto/rea/issues/18043)) ([47dbde9](https://github.com/morluto/rea/commit/47dbde9b08a85f3e39acbbf0351809c4bb37db17))
 * share Ghidra fixture command cleanup ([#19141](https://github.com/morluto/rea/issues/19141)) ([0531f54](https://github.com/morluto/rea/commit/0531f545442304d92696a7ceb6027de3d62c5d9f))
