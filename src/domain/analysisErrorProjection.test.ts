@@ -162,6 +162,26 @@ describe("agent recovery metadata", () => {
     expect(analysisErrorProjectionSchema.parse(conflict)).toEqual(conflict);
   });
 
+  it("describes a derived unknown and a history conflict as what they are", () => {
+    expect(
+      projectAnalysisError(new UnknownRegistryError("invalid-transition")),
+    ).toMatchObject({
+      code: "execution_failure",
+      message:
+        "REA derived a residual unknown from this workflow's result that does not satisfy the unknown record schema, so it was not recorded.",
+      details: { reason: "invalid-transition" },
+    });
+    expect(
+      projectAnalysisError(new UnknownRegistryError("integrity")),
+    ).toMatchObject({
+      code: "evidence_integrity_mismatch",
+      retryable: false,
+      message:
+        "The unknown revision conflicts with the session's stored unknown history, so the Evidence ledger did not apply the change.",
+      details: { reason: "integrity" },
+    });
+  });
+
   it.each(["history_gap", "revision_chain"] as const)(
     "preserves %s as an integrity failure with producer facts",
     (kind) => {
