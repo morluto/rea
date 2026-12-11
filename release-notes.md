@@ -1952,6 +1952,7 @@
 * share count consumption for recorded Evidence ([#18156](https://github.com/morluto/rea/issues/18156)) ([b569e50](https://github.com/morluto/rea/commit/b569e50b52a5c44f25e983b7b40d2080c1b988e1))
 * share CPIO inventory assembly ([#18079](https://github.com/morluto/rea/issues/18079)) ([390295a](https://github.com/morluto/rea/commit/390295ad00eda10bb4b2ad3473f234a3659632d0))
 * share decompile export directory diagnostics ([#19074](https://github.com/morluto/rea/issues/19074)) ([21a75c7](https://github.com/morluto/rea/commit/21a75c743423cba25d28dc92b121970366247202))
+* share deferred iterable reference construction ([#19126](https://github.com/morluto/rea/issues/19126)) ([f85f0e6](https://github.com/morluto/rea/commit/f85f0e61598b8e4a9fb53766e2030ae342c5106c))
 * share desktop capture checkpoint names ([#17825](https://github.com/morluto/rea/issues/17825)) ([44d1993](https://github.com/morluto/rea/commit/44d1993978a2ea8a1c3625acbedf1b1d7caf9d34))
 * share desktop DOCTYPE scan ([#18423](https://github.com/morluto/rea/issues/18423)) ([00ca7da](https://github.com/morluto/rea/commit/00ca7dac62fb21fc36dc48c3af1b0051f9a2c6ee))
 * share desktop draft ancestor selection ([#18370](https://github.com/morluto/rea/issues/18370)) ([fc67691](https://github.com/morluto/rea/commit/fc67691f0754c2f422716576b2b654980c10e038))
