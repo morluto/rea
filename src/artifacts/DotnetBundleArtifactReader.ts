@@ -29,6 +29,7 @@ import {
   type DotnetBundle,
   type DotnetBundleFile,
 } from "./dotnet/DotnetBundle.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 /** Stable, range-streamed .NET bundle reader; extraction paths remain owned by SafeOutputTree. */
 export class DotnetBundleArtifactReader implements ArtifactReader {
@@ -49,14 +50,9 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
     admitted?: StableRegularFileDescriptor | DotnetBundleAdmission,
     private readonly limits: DotnetBundleReaderLimits = DEFAULT_DOTNET_BUNDLE_READER_LIMITS,
   ) {
-    if (admitted !== undefined && "kind" in admitted) {
-      this.#admission = admitted;
-      this.#source = new ArtifactFileSource(
-        path,
-        ".NET bundle",
-        admitted.source,
-      );
-    } else this.#source = new ArtifactFileSource(path, ".NET bundle", admitted);
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    this.#admission = format;
+    this.#source = new ArtifactFileSource(path, ".NET bundle", source);
   }
 
   /** Bind extraction to the whole host that produced its inventory snapshot. */
