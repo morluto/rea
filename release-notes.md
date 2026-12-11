@@ -1293,6 +1293,7 @@
 * **java:** share Gradle module coordinate projection ([#16839](https://github.com/morluto/rea/issues/16839)) ([b4689c8](https://github.com/morluto/rea/commit/b4689c8e917b1df64681df5331f2903cb238f8b9))
 * **java:** share Maven and Gradle artifact projection ([#17018](https://github.com/morluto/rea/issues/17018)) ([272ac6e](https://github.com/morluto/rea/commit/272ac6ee0a1bfa0022fee7e81c1467d1263717e6))
 * **java:** share Maven and Gradle coordinate fields ([#17640](https://github.com/morluto/rea/issues/17640)) ([da6c1fc](https://github.com/morluto/rea/commit/da6c1fc4a2be8a3c2c1b8edac7b0615dbeb2ba3b))
+* join managed native coverage statuses directly ([#19025](https://github.com/morluto/rea/issues/19025)) ([a35aa6f](https://github.com/morluto/rea/commit/a35aa6f38f94e683bcefd3b5c6b49336f1e7a6dd))
 * **journal:** derive reader facts from metadata schema ([#16648](https://github.com/morluto/rea/issues/16648)) ([782e869](https://github.com/morluto/rea/commit/782e869838f88652f7b1f053a9fe8921cde7f775))
 * **journal:** reuse the bounded header reader ([#17059](https://github.com/morluto/rea/issues/17059)) ([64ff510](https://github.com/morluto/rea/commit/64ff510afc0b2c29272a5a6d667366d18609a6e3))
 * **journal:** share 128-bit header ID reads ([#17309](https://github.com/morluto/rea/issues/17309)) ([0f8d2db](https://github.com/morluto/rea/commit/0f8d2db0fc8d6d7a14d34200d513116fcd8b7c2e))
