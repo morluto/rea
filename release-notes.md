@@ -1050,6 +1050,7 @@
 * **evidence:** share semantic event relation projection ([#16528](https://github.com/morluto/rea/issues/16528)) ([5e94333](https://github.com/morluto/rea/commit/5e94333dcbb88aafd935f4d0bb9b8313a90b2fa6))
 * **evidence:** share snapshot entry traversal ([#17537](https://github.com/morluto/rea/issues/17537)) ([5f05287](https://github.com/morluto/rea/commit/5f0528753bc42680c3653250cf911ebbb712b8a8))
 * **evidence:** share source closure omission accounting ([#18867](https://github.com/morluto/rea/issues/18867)) ([50ec6b8](https://github.com/morluto/rea/commit/50ec6b834d5e71138829a31ca4b2a4701a696b3e))
+* **evidence:** share strings and names comparison diagnostics ([#18963](https://github.com/morluto/rea/issues/18963)) ([4d5907b](https://github.com/morluto/rea/commit/4d5907b5c0033aa7d671e72ba5485674ac5747b2))
 * **evidence:** share the function comparison record builder ([#16679](https://github.com/morluto/rea/issues/16679)) ([f7f3d61](https://github.com/morluto/rea/commit/f7f3d61d0b41fb87af223f70b4e8fef63ced8854))
 * **evidence:** share the semantic ID diagnostic ([#18962](https://github.com/morluto/rea/issues/18962)) ([29ad2c0](https://github.com/morluto/rea/commit/29ad2c03d70e31348f6ba1d6ba9e220850087951))
 * **evidence:** share unknown history grouping ([#15599](https://github.com/morluto/rea/issues/15599)) ([86a56f2](https://github.com/morluto/rea/commit/86a56f23c22ab92b707350bf10455609e0abf3d2))
