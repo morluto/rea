@@ -2020,6 +2020,7 @@
 * share Ghidra checkpoint verifier environment ([#18033](https://github.com/morluto/rea/issues/18033)) ([3f45b1a](https://github.com/morluto/rea/commit/3f45b1a6e293ec954eb7ae7283dd31e026e4e6c6))
 * share Ghidra FileBytes attestation checks ([#18043](https://github.com/morluto/rea/issues/18043)) ([47dbde9](https://github.com/morluto/rea/commit/47dbde9b08a85f3e39acbbf0351809c4bb37db17))
 * share Ghidra fixture command cleanup ([#19141](https://github.com/morluto/rea/issues/19141)) ([0531f54](https://github.com/morluto/rea/commit/0531f545442304d92696a7ceb6027de3d62c5d9f))
+* share Ghidra inventory entry ordering ([#19190](https://github.com/morluto/rea/issues/19190)) ([542f59e](https://github.com/morluto/rea/commit/542f59ec0343bab17825b06450a25dc3344fd3ae))
 * share Ghidra launch duration parsing ([#18016](https://github.com/morluto/rea/issues/18016)) ([4288ac2](https://github.com/morluto/rea/commit/4288ac294d53512b0356d823aca775ff428f03e0))
 * share Ghidra load image parity checks ([#19180](https://github.com/morluto/rea/issues/19180)) ([c39c08b](https://github.com/morluto/rea/commit/c39c08b0905c067830fdd169d3c3723cb1e0f3cd))
 * share Ghidra MIPS verifier calls ([#18031](https://github.com/morluto/rea/issues/18031)) ([02a975d](https://github.com/morluto/rea/commit/02a975de8c1b65ae334844fc9fe64c0695568f56))
