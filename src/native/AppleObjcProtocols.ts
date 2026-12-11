@@ -15,7 +15,7 @@ import type { SwiftNominalReaders } from "./AppleSwiftNominalTypes.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** A failed list still owns the names read before its unreadable suffix. */
+/** A partial list retains every independently readable protocol name. */
 export type ObjcProtocolListResult = Result<
   string[],
   {
@@ -53,7 +53,7 @@ export const createObjcProtocolReader = (input: {
     "u32" | "string" | "location" | "evidence" | "admit"
   > & {
     pointer(address: bigint): bigint;
-    /** Pointer fixup outcome so `_classProperties` distinguishes null from bind/unknown. */
+    /** Fixup outcomes for protocol lists and `_classProperties`. */
     resolvePointer(address: bigint): PointerResolution;
     /** Plain 64-bit data, never a fixup. */
     u64(address: bigint): bigint;
@@ -65,14 +65,25 @@ export const createObjcProtocolReader = (input: {
   const { readers: read, result, failures } = input;
   const visited = new Set<bigint>();
   const name = (address: bigint) => read.string(read.pointer(address + 8n));
+  const localProtocolPointer = (field: bigint): bigint => {
+    const pointer = read.resolvePointer(field);
+    if (pointer.kind === "bind")
+      throw unsupportedInput("macho", `Pointer is bound to ${pointer.symbol}`);
+    if (pointer.kind === "unsupported")
+      throw malformedInput("macho", pointer.reason);
+    // Keep the structural reader's on-disk fallback; fixup coverage records
+    // that an unknown word is not an authoritative in-image target.
+    return pointer.kind === "unknown" ? pointer.raw : pointer.target;
+  };
   /** Own the list pointer field as well as the list's count and entries. */
   function* protocolEntries(
     field: bigint,
     onTruncated?: () => void,
   ): Generator<bigint, ObjcProtocolListResult, void> {
     const names: string[] = [];
+    const reasons: string[] = [];
     try {
-      const address = read.pointer(field);
+      const address = localProtocolPointer(field);
       if (address === 0n) return ok(names);
       // `count` is plain uintptr_t data, not a pointer fixup.
       const count = read.u64(address);
@@ -86,19 +97,33 @@ export const createObjcProtocolReader = (input: {
           onTruncated?.();
           break;
         }
-        const protocol = read.pointer(address + 8n + index * 8n);
-        names.push(name(protocol));
+        const slot = address + 8n + index * 8n;
+        let protocol: bigint;
+        try {
+          protocol = localProtocolPointer(slot);
+          names.push(name(protocol));
+        } catch (cause: unknown) {
+          if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
+          reasons.push(
+            `Protocol list entry at 0x${slot.toString(16)}: ${errorMessage(cause)}`,
+          );
+          continue;
+        }
         yield protocol;
       }
-      return ok(names);
     } catch (cause: unknown) {
       if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-      return err({
-        _tag: "ProtocolListUnreadable",
-        names,
-        reason: errorMessage(cause),
-      });
+      reasons.push(
+        `Protocol list field at 0x${field.toString(16)}: ${errorMessage(cause)}`,
+      );
     }
+    return reasons.length === 0
+      ? ok(names)
+      : err({
+          _tag: "ProtocolListUnreadable",
+          names,
+          reason: reasons.join("; "),
+        });
   }
   const methods = (
     address: bigint,

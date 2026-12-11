@@ -1232,6 +1232,21 @@ it.each([
     result: { "0": [] },
   },
   {
+    operation: "inspect_native_dispatch_metadata",
+    parameters: { max_records: 100 },
+    result: {
+      result: {
+        objc_protocol_records: [
+          {
+            name: "FixtureProtocol",
+            adopted_protocols: ["AdoptedQ"],
+            decode: { status: "partial", reason: "protocol_list_unreadable" },
+          },
+        ],
+      },
+    },
+  },
+  {
     operation: "trace_native_values",
     parameters: { procedure: "0x1000" },
     result: {
@@ -1289,6 +1304,18 @@ it.each([
     );
     if (!exported.ok) throw exported.error;
     const snapshot = parseAnalysisSnapshot(exported.value);
+
+    expect(snapshot.evidence_bundle.records).toContainEqual(evidence);
+    expect(
+      snapshotEvidenceForQuery(snapshot, {
+        target,
+        bindingProfile: profile,
+        operation,
+        parameters,
+        provider: REA_WORKFLOW_PROVIDER,
+        evidenceProfile: oldProfile,
+      })?.normalized_result,
+    ).toEqual(oldResult);
 
     expect(
       snapshotEvidenceForQuery(snapshot, {
