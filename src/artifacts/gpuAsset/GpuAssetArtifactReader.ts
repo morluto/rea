@@ -64,7 +64,7 @@ export class GpuAssetArtifactReader extends PositionalArtifactReader<GpuAssetMet
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<GpuAssetMetadata>> {
-    const layout = await readAssetLayout(
+    const layout: GpuAssetLayout<GpuAssetMetadata> = await readAssetLayout(
       await this.verifyCarrier(signal),
       this.format,
       (header, fileSize, read) => LAYOUTS[this.format](header, fileSize, read),

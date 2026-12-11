@@ -79,7 +79,7 @@ export class MediaAssetArtifactReader extends PositionalArtifactReader<MediaAsse
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<MediaAssetMetadata>> {
-    const layout = await readAssetLayout(
+    const layout: MediaAssetLayout<MediaAssetMetadata> = await readAssetLayout(
       await this.verifyCarrier(signal),
       this.format,
       (header, fileSize, read) =>
