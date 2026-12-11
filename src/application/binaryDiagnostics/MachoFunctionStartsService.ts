@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { MachoFunctionStartsPort } from "../../ports/binaryDiagnostics/MachoFunctionStartsPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -21,13 +22,7 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_macho_function_starts";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class MachoFunctionStartsService {
-  constructor(readonly provider: MachoFunctionStartsPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class MachoFunctionStartsService extends BinaryDiagnosticService<MachoFunctionStartsPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

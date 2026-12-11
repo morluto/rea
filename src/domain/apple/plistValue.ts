@@ -141,13 +141,12 @@ export const projectPlistValue = (
       });
     }
     if (item instanceof Date) {
-      if (!Number.isNaN(Date.prototype.getTime.call(item)))
-        return scalar({
-          $plist_type: "date",
-          iso8601: Date.prototype.toISOString.call(item),
-        });
-      unknownDateCount += 1;
-      return scalar({ $plist_type: "date", iso8601: null });
+      const valid = !Number.isNaN(Date.prototype.getTime.call(item));
+      if (!valid) unknownDateCount += 1;
+      return scalar({
+        $plist_type: "date",
+        iso8601: valid ? Date.prototype.toISOString.call(item) : null,
+      });
     }
     if (typeof item === "number" && !Number.isFinite(item)) {
       nonFiniteRealCount += 1;

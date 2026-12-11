@@ -25,7 +25,6 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import type { NativeValueFlowLimits } from "../domain/native/nativeValueFlow.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
@@ -177,6 +176,15 @@ type GhidraStartupAttempt = SharedStartupAttempt<GhidraStartResult>;
 export type GhidraOperation =
   | GhidraInventoryOperation
   | GhidraFunctionOperation;
+
+type GhidraToolCallOptions = Pick<
+  GhidraRequestOptions,
+  | "signal"
+  | "decompileTimeoutSeconds"
+  | "decompileMaxPayloadMiB"
+  | "decompileReadAhead"
+  | "valueFlowLimits"
+> & { readonly progress?: ProgressReporter };
 
 /** Owns an authenticated private Ghidra session with transport-bound mutation authority. */
 export class GhidraClient {
@@ -548,14 +556,7 @@ export class GhidraClient {
   async callTool(
     operation: GhidraOperation,
     parameters: Readonly<Record<string, JsonValue>>,
-    options: {
-      readonly signal?: AbortSignal;
-      readonly progress?: ProgressReporter;
-      readonly decompileTimeoutSeconds?: number | null;
-      readonly decompileMaxPayloadMiB?: number | null;
-      readonly decompileReadAhead?: readonly string[];
-      readonly valueFlowLimits?: NativeValueFlowLimits;
-    } = {},
+    options: GhidraToolCallOptions = {},
   ): Promise<Result<JsonValue, GhidraSessionError>> {
     const started = await this.start(options.signal, options.progress);
     if (!started.ok) return started;
@@ -592,14 +593,7 @@ export class GhidraClient {
   async #callTool(
     operation: GhidraOperation,
     parameters: Readonly<Record<string, JsonValue>>,
-    options: {
-      readonly signal?: AbortSignal;
-      readonly progress?: ProgressReporter;
-      readonly decompileTimeoutSeconds?: number | null;
-      readonly decompileMaxPayloadMiB?: number | null;
-      readonly decompileReadAhead?: readonly string[];
-      readonly valueFlowLimits?: NativeValueFlowLimits;
-    },
+    options: GhidraToolCallOptions,
   ): Promise<Result<JsonValue, GhidraSessionError>> {
     // One worker pool. Ownership changes only when the wire writes the
     // read-ahead frame, after its admission checks. A request rejected while

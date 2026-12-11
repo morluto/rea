@@ -1,16 +1,13 @@
 import { inspectElfArtifact } from "./elfArtifactInspection.js";
 import {
-  projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { KernelModulePort } from "../../ports/binaryDiagnostics/KernelModulePort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   KERNEL_MODULE_READ_BUDGETS,
   type InspectKernelModuleInput,
@@ -30,8 +27,8 @@ export class KernelModuleProvider implements KernelModulePort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       KERNEL_MODULE_PROVIDER,
       OPERATION,
     );
@@ -61,10 +58,9 @@ const kernelModuleFailure = (
   observed: { readonly sha256: string; readonly bytes: number } | undefined,
   completed: KernelModule | undefined,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: KERNEL_MODULE_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -123,15 +119,8 @@ const kernelModuleFailure = (
         }
         return undefined;
       },
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    KERNEL_MODULE_PROVIDER.id,
-    OPERATION,
+    },
     observed,
+    completed,
   );
 };

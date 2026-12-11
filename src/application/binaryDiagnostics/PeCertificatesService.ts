@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeCertificatesPort } from "../../ports/binaryDiagnostics/PeCertificatesPort.js";
@@ -16,13 +17,7 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_pe_certificates";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class PeCertificatesService {
-  constructor(readonly provider: PeCertificatesPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class PeCertificatesService extends BinaryDiagnosticService<PeCertificatesPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

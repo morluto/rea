@@ -4,17 +4,14 @@ import {
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
 import {
-  projectStableArtifactFailure,
-  closeArtifactResources,
-  artifactFilePrimaryFacts,
+  closeArtifactScope,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { ElfUnwindRangesPort } from "../../ports/binaryDiagnostics/ElfUnwindRangesPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   elfUnwindBudgetLimit,
   type ElfUnwindRanges,
@@ -37,8 +34,8 @@ export class ElfUnwindRangesProvider implements ElfUnwindRangesPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       ELF_UNWIND_RANGES_PROVIDER,
       OPERATION,
     );
@@ -67,10 +64,9 @@ const elfUnwindFailure = (
   snapshot?: { readonly sha256: string; readonly bytes: number },
   completed?: ElfUnwindRanges,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: ELF_UNWIND_RANGES_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -120,15 +116,8 @@ const elfUnwindFailure = (
             limit: elfUnwindBudgetLimit("max_file_bytes", input.max_file_bytes),
           },
         ),
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    ELF_UNWIND_RANGES_PROVIDER.id,
-    OPERATION,
+    },
     snapshot,
+    completed,
   );
 };

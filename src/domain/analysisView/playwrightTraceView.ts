@@ -111,6 +111,16 @@ export const playwrightTraceViewItemsSchema = z.union([
 ]);
 const readReport = createAnalysisViewResultReader(playwrightTraceSchema);
 type View = z.output<typeof playwrightTraceViewRequestSchema>;
+const eventTextPage = (text: string, offset: number, limit: number) =>
+  analysisTextPage(text, offset, limit, "Recorded event text");
+
+const eventTextPreview = (text: string | null) => {
+  if (text === null) return null;
+  const page = eventTextPage(text, 0, 256);
+  if (!page.ok) throw page.error;
+  return { ...page.value.item, coverage: page.value.coverage };
+};
+
 const createEventProjector = (
   view: Extract<View, { collection: "events" }>,
 ) => {
@@ -127,16 +137,7 @@ const createEventProjector = (
   const preview =
     view.fields === undefined || view.fields.includes("text_preview");
   return (row: PlaywrightTrace["events"][number]) => {
-    let text_preview:
-      | (z.output<typeof analysisTextPageItemSchema> & {
-          coverage: z.output<typeof analysisViewCoverageSchema>;
-        })
-      | null = null;
-    if (preview && row.text !== null) {
-      const page = analysisTextPage(row.text, 0, 256, "Recorded event text");
-      if (!page.ok) throw page.error;
-      text_preview = { ...page.value.item, coverage: page.value.coverage };
-    }
+    const text_preview = preview ? eventTextPreview(row.text) : null;
     return {
       ...pickFields(row, selected),
       ...(preview ? { text_preview } : {}),
@@ -311,12 +312,7 @@ const selectEventText = (
       "Choose a retained event with interpreted text; events without a text value remain unknown.",
       "event_id",
     );
-  const page = analysisTextPage(
-    event.text,
-    view.offset,
-    view.limit,
-    "Recorded event text",
-  );
+  const page = eventTextPage(event.text, view.offset, view.limit);
   if (!page.ok) return page;
   return ok({
     items: [

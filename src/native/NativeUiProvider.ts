@@ -1,4 +1,7 @@
-import { retryNativeRuntimeCleanup } from "./retryNativeRuntimeCleanup.js";
+import {
+  retryNativeRuntimeCleanup,
+  type NativeRuntimeCleanupFailure,
+} from "./retryNativeRuntimeCleanup.js";
 import { NativeOperationQueue } from "./NativeOperationQueue.js";
 import type { NativeUiToolName } from "../contracts/native/nativeToolContracts.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -271,10 +274,7 @@ class NativeUiClient implements AnalysisClient {
   }
 
   #cleanupFailure(
-    failures: readonly {
-      readonly runtime: NativeUiHelperRuntime;
-      readonly cause: unknown;
-    }[],
+    failures: readonly NativeRuntimeCleanupFailure<NativeUiHelperRuntime>[],
     operation: string,
     partialObservation?: NativeUiObservationResult,
   ): ProviderCleanupError {

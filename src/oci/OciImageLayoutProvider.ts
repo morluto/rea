@@ -5,7 +5,7 @@ import {
   bindArtifactFileCleanup,
   DirectoryArtifactReader,
   DirectoryArtifactRootFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   translateArtifactFailure,
   translateArtifactOperationFailure,
   type ArtifactResourceOwner,
@@ -202,8 +202,8 @@ export class OciImageLayoutProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY,
       OPERATION,
     );

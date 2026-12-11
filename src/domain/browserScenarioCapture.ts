@@ -142,7 +142,7 @@ export type BrowserScenarioCaptureData = Omit<
 };
 
 /** Browser scenario data retained when an operation fails before a complete result. */
-export interface BrowserScenarioPartialObservation {
+export type BrowserScenarioPartialObservation = {
   readonly kind: "browser-scenario-observation";
   readonly capture: BrowserScenarioCaptureData;
-}
+};

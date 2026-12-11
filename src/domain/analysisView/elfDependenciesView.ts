@@ -47,8 +47,8 @@ const fieldsByCollection = {
 
 const namedCollection = <Collection extends keyof typeof fieldsByCollection>(
   collection: Collection,
-  namesDescription: string,
   prefixLabel: string,
+  namesDescription = `Exact ${prefixLabel}. Omitted includes all names; [] matches none.`,
 ) =>
   z.strictObject({
     ...page,
@@ -63,31 +63,15 @@ const namedCollection = <Collection extends keyof typeof fieldsByCollection>(
 export const elfDependenciesViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
-    namedCollection(
-      "needed",
-      "Exact DT_NEEDED names. Omitted includes all names; [] matches none.",
-      "DT_NEEDED names",
-    ),
-    namedCollection(
-      "versions",
-      "Exact version names. Omitted includes all names; [] matches none.",
-      "version names",
-    ),
-    namedCollection(
-      "definitions",
-      "Exact GNU version-definition names. Omitted includes all names; [] matches none.",
-      "GNU version-definition names",
-    ),
+    namedCollection("needed", "DT_NEEDED names"),
+    namedCollection("versions", "version names"),
+    namedCollection("definitions", "GNU version-definition names"),
     namedCollection(
       "maxima",
-      "Exact version namespaces, such as GLIBC. Omitted includes all namespaces; [] matches none.",
       "version namespaces",
+      "Exact version namespaces, such as GLIBC. Omitted includes all namespaces; [] matches none.",
     ),
-    namedCollection(
-      "imports",
-      "Exact undefined-symbol names. Omitted includes all names; [] matches none.",
-      "undefined-symbol names",
-    ),
+    namedCollection("imports", "undefined-symbol names"),
     z.strictObject({
       ...page,
       collection: z.literal("issues"),
@@ -219,12 +203,11 @@ export const projectElfDependenciesView = (
     label: string,
     nameOf: (row: Row) => string | null,
   ) => {
-    const fields = fieldsOf === undefined ? allowed : [...new Set(fieldsOf)];
-    if (fields.some((field) => !allowed.includes(field)))
+    if (fieldsOf?.some((field) => !allowed.includes(field)))
       return invalidAnalysisView(
         `Selected ${label} fields do not belong to those rows; available fields: ${allowed.join(", ")}.`,
       );
-    const columns = new Set<string>(fields);
+    const columns = new Set<string>(fieldsOf ?? allowed);
     const projectRow = (row: Row, sourceIndex: number) =>
       indexedRow(pickFields(row, columns), sourceIndex);
     const matchesName =

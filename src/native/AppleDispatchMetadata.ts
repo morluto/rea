@@ -1,11 +1,9 @@
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import {
   readerIntegrityFailure,
-  ArtifactFileCleanupFailure,
   artifactFileCancellationError,
   artifactFilePrimaryFacts,
   type ArtifactFilePrimaryFacts,
-  bindArtifactFileCleanup,
   withArtifactRegularFile,
   ArtifactReaderFailure,
   type ArtifactResourceScope,
@@ -39,9 +37,8 @@ import {
   AnalysisTargetFailureError,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { projectNativeFileCleanupFailure } from "./NativeFileCleanupFailure.js";
 import { APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE } from "./NativeMacOSProviderMetadata.js";
 import { NATIVE_MACOS_PROVIDER_IDENTITY as IDENTITY } from "./NativeMacosProviderIdentity.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
@@ -478,42 +475,14 @@ const nativeDispatchMetadataEnvelopeSchema =
 export const appleDispatchMetadataFailure = (
   cause: unknown,
   path: string,
-): AnalysisError => {
-  if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
-    const physical =
-      cause instanceof ArtifactFileCleanupFailure
-        ? cause.fileCleanupFailure
-        : undefined;
-    const previous =
-      physical?.outcome.kind === "failed"
-        ? appleDispatchMetadataPrimaryFailure(
-            artifactFilePrimaryFacts(cause),
-            path,
-          )
-        : physical?.completionCancellation === undefined
-          ? undefined
-          : cancelledBy(
-              OPERATION,
-              carriedReason(physical.completionCancellation.reason),
-            );
-    const failure = new ProviderCleanupError(
-      IDENTITY.id,
-      cause.cleanup.resources,
-      {
-        reason: cause.cleanup.reason,
-        previous_error:
-          previous === undefined ? null : projectAnalysisError(previous),
-      },
-      { operation: OPERATION, cause, cleanupPrimary: previous },
-    );
-    bindArtifactFileCleanup(cause, failure);
-    return failure;
-  }
-  return appleDispatchMetadataPrimaryFailure(
-    artifactFilePrimaryFacts(cause),
-    path,
-  );
-};
+): AnalysisError =>
+  projectNativeFileCleanupFailure(cause, {
+    providerId: IDENTITY.id,
+    operation: OPERATION,
+    classifyPrimary: (facts) =>
+      appleDispatchMetadataPrimaryFailure(facts, path),
+  }) ??
+  appleDispatchMetadataPrimaryFailure(artifactFilePrimaryFacts(cause), path);
 
 const appleDispatchMetadataPrimaryFailure = (
   { cause, origin }: ArtifactFilePrimaryFacts,

@@ -5,20 +5,17 @@ import {
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
 import {
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   ArtifactReaderFailure,
   completedStableArtifactStream,
   streamStableArtifact,
   type StableArtifactStream,
-  artifactFilePrimaryFacts,
   artifactFileCompletion,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfDebugLinkPort } from "../../ports/binaryDiagnostics/ElfDebugLinkPort.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import {
   ELF_DEBUG_LINK_CANDIDATE_INCOMPLETE_LIMITATION,
@@ -54,8 +51,8 @@ export class ElfDebugLinkProvider implements ElfDebugLinkPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       ELF_DEBUG_LINK_PROVIDER,
       OPERATION,
     );
@@ -286,10 +283,9 @@ const elfDebugLinkFailure = (
   },
 ) => {
   const path = selectedPath(input, field);
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: ELF_DEBUG_LINK_PROVIDER.id,
       operation: OPERATION,
       path,
@@ -341,17 +337,8 @@ const elfDebugLinkFailure = (
               },
         );
       },
-    }),
-  );
-  // Retained before stable-read projection so the decoded report, which
-  // already carries any completed candidate identity, takes precedence.
-  if (retained !== undefined) primary.retainPartialObservation(retained);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    path,
-    ELF_DEBUG_LINK_PROVIDER.id,
-    OPERATION,
+    },
     imageSnapshot,
+    retained,
   );
 };

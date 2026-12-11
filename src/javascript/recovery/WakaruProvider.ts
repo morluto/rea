@@ -30,6 +30,7 @@ import {
 import {
   javascriptRecoveryResultSchema,
   type JavaScriptRecoveryInput,
+  type JavaScriptRecoveryPartialObservation,
 } from "../../domain/javascript/javascriptRecovery.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
@@ -319,7 +320,7 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
                     result: javascriptRecoveryResultSchema.parse(
                       execution.result,
                     ),
-                  },
+                  } satisfies JavaScriptRecoveryPartialObservation,
                 }
               : (failure instanceof AnalysisError ||
                     failure instanceof ArtifactReaderFailure) &&
