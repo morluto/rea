@@ -394,12 +394,8 @@ const netChange = (baseline: Version, final: Version) => {
   const difference = diffStateViews(final.format, baseline.view, final.view, {
     named: true,
   });
-  if (
-    difference.added_count +
-      difference.removed_count +
-      difference.changed_count ===
-    0
-  )
+  const { added_count, removed_count, changed_count } = difference;
+  if (added_count + removed_count + changed_count === 0)
     // Views that hold only part of their file can match while the rest changed.
     return difference.complete ? undefined : { kind: "content" };
   if (final.format !== "text") return difference;
