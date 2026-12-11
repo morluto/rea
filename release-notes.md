@@ -2072,6 +2072,7 @@
 * share missing filesystem path classification ([#17953](https://github.com/morluto/rea/issues/17953)) ([2d90cbe](https://github.com/morluto/rea/commit/2d90cbed1727b062312d439538890961dd4792ae))
 * share native context page coverage ([#17754](https://github.com/morluto/rea/issues/17754)) ([3a1a094](https://github.com/morluto/rea/commit/3a1a09462bd95eb3f3f92299a923f6471ac99057))
 * share native export text name matching ([#17849](https://github.com/morluto/rea/issues/17849)) ([2f5d7e4](https://github.com/morluto/rea/commit/2f5d7e4af2d11e8960d22e5a39bb8a96c4e9608d))
+* share native file cleanup projection ([#19158](https://github.com/morluto/rea/issues/19158)) ([8c67469](https://github.com/morluto/rea/commit/8c67469f3913e0faaebf2a73f33b6792a401a1e6))
 * share native observation context page construction ([#17861](https://github.com/morluto/rea/issues/17861)) ([dce9478](https://github.com/morluto/rea/commit/dce94785fe2a1874778510a8683bd4f5957db578))
 * share native observation result wrapping ([#18052](https://github.com/morluto/rea/issues/18052)) ([034b59f](https://github.com/morluto/rea/commit/034b59f85c2d875654285eaafd9b8ccf48a4ce96))
 * share native operation serialization ([#18001](https://github.com/morluto/rea/issues/18001)) ([d2a3329](https://github.com/morluto/rea/commit/d2a3329a2f14cc76f2de6fa2112b55bfa912e54d))
