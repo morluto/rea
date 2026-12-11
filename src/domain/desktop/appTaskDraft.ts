@@ -61,25 +61,22 @@ const versions = (baseline: Version, final: Version) => ({
 });
 
 /** A JSON value cut to a size an agent can read, and whether anything was cut. */
-const bounded = (
-  value: JsonValue | null,
-): { value: JsonValue | null; cut: boolean } => {
+const bounded = (value: JsonValue) => {
   let cut = false;
+  const keep = <Item>(items: readonly Item[]) => {
+    const kept = boundedList(items, MAX_ITEMS);
+    cut ||= kept.omitted > 0;
+    return kept.items;
+  };
   const visit = (node: JsonValue): JsonValue => {
     if (typeof node === "string" && node.length > MAX_CHARS) {
       cut = true;
       return ellipsisExcerpt(node, MAX_CHARS);
     }
-    if (Array.isArray(node)) {
-      const kept = boundedList(node, MAX_ITEMS);
-      cut ||= kept.omitted > 0;
-      return kept.items.map(visit);
-    }
+    if (Array.isArray(node)) return keep(node).map(visit);
     if (!isRecord(node)) return node;
-    const kept = boundedList(Object.entries(node), MAX_ITEMS);
-    cut ||= kept.omitted > 0;
     return Object.fromEntries(
-      kept.items.map(([key, item]) => [key, visit(item)]),
+      keep(Object.entries(node)).map(([key, item]) => [key, visit(item)]),
     );
   };
   return { value: value === null ? null : visit(value), cut };
