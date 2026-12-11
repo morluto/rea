@@ -2057,6 +2057,7 @@
 * share PE import coverage counters ([#18071](https://github.com/morluto/rea/issues/18071)) ([639bc4c](https://github.com/morluto/rea/commit/639bc4cfde45e0269f5d4ef5b28aa04fb98b73be))
 * share physical TOML line layout across client editors ([#18266](https://github.com/morluto/rea/issues/18266)) ([3b71de8](https://github.com/morluto/rea/commit/3b71de8093beb11e2b8633cd0bca01dc10978cb4))
 * share Playwright scenario cancellation checks ([#17996](https://github.com/morluto/rea/issues/17996)) ([9130012](https://github.com/morluto/rea/commit/9130012943e279d9b032c45dcceca7c611629352))
+* share positioned JavaScript initializer origins ([#19076](https://github.com/morluto/rea/issues/19076)) ([14af40f](https://github.com/morluto/rea/commit/14af40f85ebe972feabe8972cdebfa061125d797))
 * share prefixed canonical fact identities ([#18379](https://github.com/morluto/rea/issues/18379)) ([78d8230](https://github.com/morluto/rea/commit/78d82301ff7953916645c02e6bab1fceac2b53d8))
 * share process capture error details ([#18455](https://github.com/morluto/rea/issues/18455)) ([5c3c652](https://github.com/morluto/rea/commit/5c3c6529dc370ee1a134ec6c8e85f053d13a297d))
 * share ProGuard member projection accounting ([#17998](https://github.com/morluto/rea/issues/17998)) ([2252913](https://github.com/morluto/rea/commit/2252913c0974065a6c79b3d63e6801d2f019f560))
