@@ -1,3 +1,4 @@
+import { sortByStringKey } from "../canonicalOrdering.js";
 import { groupByNonNullKey } from "../appendToMapList.js";
 import { nativeExportCorrespondenceKey } from "./javascriptNativeExportFacts.js";
 import { canonicalJson } from "../comparisonSemantics.js";
@@ -310,6 +311,4 @@ const exactString = (value: unknown): string | null =>
   typeof value === "string" ? value : null;
 
 const sortedNodes = (nodes: Iterable<ApplicationNode>): ApplicationNode[] =>
-  [...nodes].sort((left, right) =>
-    compareUnicodeCodePoints(left.node_id, right.node_id),
-  );
+  sortByStringKey([...nodes], "node_id");
