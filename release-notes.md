@@ -1958,6 +1958,7 @@
 * share CLI provider inspection binding ([#18011](https://github.com/morluto/rea/issues/18011)) ([a8ef0a7](https://github.com/morluto/rea/commit/a8ef0a74dca8a2fdf036aae7eec9b5a9e5b0adfe))
 * share client configuration error rows ([#18069](https://github.com/morluto/rea/issues/18069)) ([bf5a7f9](https://github.com/morluto/rea/commit/bf5a7f968e9bf05f3e1c1b644420766f7d0044f3))
 * share CMSIS-SVD parser budgets ([#18224](https://github.com/morluto/rea/issues/18224)) ([9b9bafd](https://github.com/morluto/rea/commit/9b9bafdcb765b55caa29de4a878a892ffbeca995))
+* share coded admission error initialization ([#19168](https://github.com/morluto/rea/issues/19168)) ([3ec1bdf](https://github.com/morluto/rea/commit/3ec1bdf19e8c5c89231a7c1ad3a459b0512e884e))
 * share compact schema resource keys ([#18042](https://github.com/morluto/rea/issues/18042)) ([02571cb](https://github.com/morluto/rea/commit/02571cb1af5c8b381ef19c0ab321cd2db8af4e5d))
 * share config missing-path classification ([#18190](https://github.com/morluto/rea/issues/18190)) ([0f3a523](https://github.com/morluto/rea/commit/0f3a523f1b45c75ae2c6b0e08be6a365a2d5f285))
 * share correlation comparison admission ([#18256](https://github.com/morluto/rea/issues/18256)) ([e859f34](https://github.com/morluto/rea/commit/e859f34392e0da4eac3526f2891f37447157eb10))
