@@ -1,3 +1,5 @@
+import type { Client } from "@modelcontextprotocol/client";
+import type { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { GhidraVerifierTimeouts } from "./ghidra-verifier-timeouts.mjs";
 
 type GhidraVerifierRequestOptions = GhidraVerifierTimeouts["requestOptions"] & {
@@ -26,4 +28,15 @@ export function createGhidraVerifierMcpOperations<Reply>(
     decode: (reply: Reply, name: Name) => Value,
     beforeCall?: () => void,
   ): (name: Name, args?: Record<string, unknown>) => Promise<Awaited<Value>>;
+};
+
+/** Set up a verifier connection and retain only the trailing child diagnostics. */
+export function createGhidraVerifierMcpSession(
+  entrypoint: string,
+  env: Readonly<NodeJS.ProcessEnv>,
+  name: string,
+): {
+  readonly client: Client;
+  readonly transport: StdioClientTransport;
+  readonly readStderr: () => string;
 };

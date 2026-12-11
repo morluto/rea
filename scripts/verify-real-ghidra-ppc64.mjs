@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-import { createGhidraVerifierMcpOperations } from "./lib/ghidra-verifier-mcp.mjs";
+import {
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import {
@@ -32,10 +33,7 @@ import {
   fixtureCommand,
   requireLaneToolchain,
 } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "./lib/complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "./lib/complete-evidence.mjs";
 
 // Optional cross-target lane. No tool acquisition and no target execution.
 if (process.argv.length !== 2)
@@ -84,19 +82,11 @@ const buildSharedObject = async (directory) => {
 const reports = [];
 let primaryFailure;
 try {
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
+  const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+    entrypoint,
     env,
-    stderr: "pipe",
-  });
-  const client = completeEvidenceClient(
-    new Client({ name: "rea-real-ppc64-proof", version: "1" }),
+    "rea-real-ppc64-proof",
   );
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr = (stderr + chunk.toString()).slice(-65536);
-  });
   const call = createGhidraVerifierMcpOperations(client, {
     timeout: 180000,
   }).decodedCall(requireMcpOperationResult);
@@ -321,7 +311,7 @@ try {
       status: "passed",
     });
   } catch (cause) {
-    throw new Error(`PPC64 verification failed; MCP stderr: ${stderr}`, {
+    throw new Error(`PPC64 verification failed; MCP stderr: ${readStderr()}`, {
       cause,
     });
   } finally {
