@@ -160,9 +160,6 @@ const cycloneDxSerialNumber = (evidenceDigest: string): string => {
 const FILE_NAME_UNKNOWN =
   "The parent does not record artifact.file_name; the source host's filename semantics are unknown. The CycloneDX file component retains the complete recorded artifact path as its name.";
 
-const presentSum = (sum: string | null): string | undefined =>
-  sum !== null && sum.length > 0 ? sum : undefined;
-
 const bomRefsFor = (
   purls: readonly (string | undefined)[],
   fallbackPrefix: string,
@@ -243,10 +240,9 @@ const goComponentProperties = (
   published: PublishedGoModule,
 ): CycloneDxProperty[] => {
   const properties: CycloneDxProperty[] = [];
-  const component = published.component;
-  const sum = presentSum(component.sum);
-  if (sum !== undefined) properties.push({ name: "rea:go:sum", value: sum });
-  const original = published.original;
+  const { component, original } = published;
+  if (component.sum)
+    properties.push({ name: "rea:go:sum", value: component.sum });
   if (original === null) return properties;
   if (published.originalPath === "qualified")
     properties.push({
@@ -258,9 +254,8 @@ const goComponentProperties = (
     { name: "rea:go:original-path", value: original.path },
     { name: "rea:go:original-version", value: original.version },
   );
-  const originalSum = presentSum(original.sum);
-  if (originalSum !== undefined)
-    properties.push({ name: "rea:go:original-sum", value: originalSum });
+  if (original.sum)
+    properties.push({ name: "rea:go:original-sum", value: original.sum });
   // The component name is the replacement path, except an empty path, which
   // cannot be a CycloneDX name. Keep the recorded path either way.
   if (published.componentPath === "path-only")
