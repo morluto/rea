@@ -1209,7 +1209,7 @@ writes `startup_timeout_sec` of 30 when the configured value is shorter (the
 built-in 30-second default already meets the recommendation). An entry with
 `enabled: false` reads as disabled; Muse Code ignores a `disabled` key, so
 setup does not treat it as disabling the server.
-Project registration with `rea mcp add --agent muse` writes the same
+Project registration with `rea mcp add --agent muse --no-global` writes the same
 `mcpServers` table into the repository's `.mcp.json`. Muse Code only loads a
 project file in a trusted folder, so an untrusted checkout keeps the written
 entry without loading it until the folder is trusted.

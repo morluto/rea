@@ -8,7 +8,11 @@ import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { createVerifierMcpOwner } from "./lib/verifier-mcp-owner.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
-import { completeVerifierRun, createVerifierRun } from "./lib/verifier-run.mjs";
+import {
+  assertVerifierCleanupComplete,
+  completeVerifierRun,
+  createVerifierRun,
+} from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
@@ -147,12 +151,15 @@ const report = await withVerifierCleanup(async () => {
 }, [() => commands.close()]);
 
 // Publish lineage only after every command and the MCP owner have finished cleanup.
+const verifier = await completeVerifierRun(run);
+if (report.status === "verified") {
+  assertVerifierCleanupComplete(verifier.process_lineage);
+}
 console.log(
   JSON.stringify(
     {
       ...report,
-      process_run:
-        report.status === "verified" ? await completeVerifierRun(run) : run,
+      process_run: report.status === "verified" ? verifier : run,
     },
     null,
     2,

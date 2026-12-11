@@ -8,7 +8,10 @@ import { admitClientStdioConnection } from "../../../src/application/ClientRegis
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { parseClientConfiguration } from "../../../src/application/ClientConfigurationDocument.js";
+import { resolveMcpRegistrationClients } from "../../../src/application/McpRegistrationCatalog.js";
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { registerMcpClientOnHost } from "../../fixtures/mcpRegistration.js";
 import {
   clientSkillDirectories,
   supportedClients,
@@ -71,11 +74,55 @@ describe("Muse Code configuration paths", () => {
     });
   });
 
-  it("reads the shared project document for project registration", async () => {
-    const home = await createTestTempDirectory("rea-muse-project-");
-    const client = musePath(home, process.platform, {});
-    if (client === undefined) throw new Error("missing Muse Code client");
-    expect(client.format).toBe("muse");
+  it("selects the repository .mcp.json for project registration and writes rea beside unrelated entries", async () => {
+    const root = await createTestTempDirectory("rea-muse-project-");
+    const home = join(root, "home");
+    const repository = join(root, "repository");
+    await mkdir(join(repository, ".git"), { recursive: true });
+    const resources = new ArtifactResourceScope();
+    try {
+      const targets = await resolveMcpRegistrationClients(
+        {
+          agents: ["muse"],
+          global: false,
+          cwd: repository,
+          home,
+          platform: process.platform,
+          environment: {},
+        },
+        resources,
+      );
+      if (!targets.ok) throw targets.error;
+      const target = targets.value[0];
+      if (target === undefined)
+        throw new Error("missing Muse Code project target");
+      const projectFile = join(repository, ".mcp.json");
+      expect(target).toMatchObject({
+        scope: "project",
+        id: "muse",
+        configPath: projectFile,
+      });
+      await writeFile(
+        projectFile,
+        JSON.stringify({ mcpServers: { other: { command: "other-server" } } }),
+      );
+      const launcher = { command: "/project/node", args: ["mcp"] };
+      const outcome = await registerMcpClientOnHost(
+        target,
+        launcher,
+        undefined,
+        resources,
+      );
+      expect(outcome).toMatchObject({ ok: true });
+      expect(JSON.parse(await readFile(projectFile, "utf8"))).toEqual({
+        mcpServers: {
+          other: { command: "other-server" },
+          rea: { type: "stdio", ...launcher },
+        },
+      });
+    } finally {
+      await resources.close();
+    }
   });
 
   it("uses the existing shared skill destination without a separate skill root", () => {
