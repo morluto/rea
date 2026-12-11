@@ -23,7 +23,7 @@ import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
 import {
   createVerifierRun,
-  finalizeInterruptibleVerifierRun,
+  finalizeVerifierFixtureRun,
 } from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
@@ -338,7 +338,7 @@ try {
 } catch (cause) {
   primaryFailure = cause;
 }
-const completed = await finalizeInterruptibleVerifierRun({
+const completed = await finalizeVerifierFixtureRun({
   run,
   workspaceFixture,
   closeCommands: () => commands.close(),
