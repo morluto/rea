@@ -1,10 +1,9 @@
 import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import {
-  byteBoundedItemsPageOwner,
-  selectByteBoundedViewRows,
-  type ByteBoundedPageOwner,
+  itemsPageOwner,
+  selectViewPageWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
 import { namedCountRowsSchema, namedCounts } from "./analysisViewCounts.js";
@@ -17,7 +16,12 @@ import {
   uefiResultSchemas,
   type UefiExtractResult,
 } from "../uefi/uefiFirmwareAnalysis.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  ANALYSIS_VIEW_PAGE_BYTES,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
+import { ok } from "../result.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   createAnalysisViewResultReader,
@@ -199,52 +203,44 @@ const selectedRows = (
   view: UefiExtractionView,
   r: UefiExtractResult,
   index: ExtractionIndex,
-  owner: ByteBoundedPageOwner,
+  context: { readonly parent_evidence_id: string },
+  facet: string,
 ) => {
+  const page = <Source, Item>(
+    rows: readonly Source[],
+    project: (row: Source, index: number) => Item,
+    matches?: (row: Source) => boolean,
+  ) =>
+    selectViewPageWithSingleRowFallback(
+      rows,
+      view,
+      { matches, project },
+      context,
+      facet,
+    );
   switch (view.collection) {
     case "files": {
       const matches = fileFilter(view);
-      if (view.order !== "size-desc")
-        return selectByteBoundedViewRows(
-          r.files,
-          view,
-          { matches, project: indexedRow },
-          owner,
-        );
+      if (view.order !== "size-desc") return page(r.files, indexedRow, matches);
       // Equal sizes keep publication order; the page offset counts only matches.
       const order = (index.bySize ??= r.files
         .map((_, i) => i)
         .sort((a, b) => r.files[b]!.size - r.files[a]!.size || a - b));
-      return selectByteBoundedViewRows(
+      return page(
         order,
-        view,
-        {
-          matches:
-            matches === undefined
-              ? undefined
-              : (sourceIndex) => matches(r.files[sourceIndex]!),
-          project: (sourceIndex) =>
-            indexedRow(r.files[sourceIndex]!, sourceIndex),
-        },
-        owner,
+        (sourceIndex) => indexedRow(r.files[sourceIndex]!, sourceIndex),
+        matches === undefined
+          ? undefined
+          : (sourceIndex) => matches(r.files[sourceIndex]!),
       );
     }
     case "derivations":
-      return selectByteBoundedViewRows(
-        r.derivations,
-        view,
-        { matches: undefined, project: indexedRow },
-        owner,
-      );
+      return page(r.derivations, indexedRow);
     case "gaps":
-      return selectByteBoundedViewRows(
+      return page(
         r.extraction_gaps,
-        view,
-        {
-          matches: matchingViewFields([["kind", view.gap_kinds]]),
-          project: indexedRow,
-        },
-        owner,
+        indexedRow,
+        matchingViewFields([["kind", view.gap_kinds]]),
       );
   }
 };
@@ -286,23 +282,28 @@ export const projectUefiExtractionView = (
       extractionSummary(r, index),
       r.files.length,
     );
-  const details = { uefi_extraction: index.context };
-  const selected = selectedRows(
+  const facet = `UEFI extraction ${view.collection}`;
+  const context = {
+    ...shared,
+    kind: view.kind,
     view,
-    r,
-    index,
-    byteBoundedItemsPageOwner(
-      parent.evidenceId,
-      `UEFI extraction ${view.collection}`,
-      {
-        ...shared,
-        kind: view.kind,
-        view,
-        ...details,
-      },
-    ),
-  );
-  return selected.ok
-    ? selectedReportView(shared, view, details, selected.value)
-    : selected;
+    uefi_extraction: index.context,
+  };
+  const envelope = itemsPageOwner(parent.evidenceId, facet, context).envelope;
+  const pageContext =
+    index.context.diagnostics !== "" &&
+    viewPageBytesWithDigest(envelope) > ANALYSIS_VIEW_PAGE_BYTES
+      ? {
+          ...context,
+          uefi_extraction: { ...index.context, diagnostics: "" },
+          limitations: [
+            ...context.limitations,
+            "Extraction diagnostics exceed the page budget and were omitted from this page. Read the parent Evidence for the complete diagnostics.",
+          ],
+        }
+      : context;
+  return ok({
+    ...pageContext,
+    ...selectedRows(view, r, index, pageContext, facet),
+  });
 };
