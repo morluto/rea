@@ -2112,6 +2112,7 @@
 * share systemd journal header probe facts ([#18108](https://github.com/morluto/rea/issues/18108)) ([e08fa92](https://github.com/morluto/rea/commit/e08fa922905d3b119b48e6153d44d2c9439c95d1))
 * share TAR declaration projection across comparison sides ([#17852](https://github.com/morluto/rea/issues/17852)) ([bd73e45](https://github.com/morluto/rea/commit/bd73e4532cd49753fb5d59291eae76bddadd60d5))
 * share terminal coverage checks in process reports ([#17929](https://github.com/morluto/rea/issues/17929)) ([38b2caa](https://github.com/morluto/rea/commit/38b2caab626f73b1668c9bdca470a93f763c0acf))
+* share the ADB device serial input description ([#19078](https://github.com/morluto/rea/issues/19078)) ([ba7e309](https://github.com/morluto/rea/commit/ba7e3097d87e419378ff231d564c4df972da9a01))
 * share the Debian report array snapshot rule ([#17795](https://github.com/morluto/rea/issues/17795)) ([e308a9b](https://github.com/morluto/rea/commit/e308a9b319e049b9ad80a1333b0acaa45dc1a9ca))
 * share the empty desktop draft note guard ([#17794](https://github.com/morluto/rea/issues/17794)) ([9c63eec](https://github.com/morluto/rea/commit/9c63eeccdb327aac2f2dd595688afe1538234de0))
 * share the environment empty container check ([#17647](https://github.com/morluto/rea/issues/17647)) ([1de91a4](https://github.com/morluto/rea/commit/1de91a40c913f0d6e554a38ae00688b58347df8f))
