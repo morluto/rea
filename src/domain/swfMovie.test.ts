@@ -10,6 +10,8 @@ import {
   swfBinaryDataMetadataSchema,
   swfMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
+import type { RegionDecodeFailure } from "./firmware/regionDecoder.js";
+import type { Result } from "./result.js";
 import { createSwfDecoder, type SwfMovie } from "./swfMovie.js";
 
 // Fixtures follow the SWF File Format Specification (version 19) rather than
@@ -177,6 +179,17 @@ const decoded = (
   const result = decode(bytes, limits, expandedBytes);
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
+};
+
+/**
+ * A result's structured outcome without its explanatory message, so refusal
+ * checks pin the failure facts and leave the wording free to change.
+ */
+const outcome = <T>(result: Result<T, RegionDecodeFailure>) => {
+  if (result.ok) return { ok: true };
+  const { message, ...facts } = result.error;
+  expect(message).not.toBe("");
+  return { ok: false, error: facts };
 };
 
 /** Compare bytes without deep equality, which walks every byte. */
@@ -393,10 +406,9 @@ describe("SWF embedded binary data", () => {
 });
 
 type Expected =
-  | { readonly kind: "malformed" | "unsupported"; readonly message: string }
+  | { readonly kind: "malformed" | "unsupported" }
   | {
       readonly kind: "truncated";
-      readonly message: string;
       readonly extent: { availableBytes: number; requiredBytes: number };
     };
 
@@ -415,56 +427,44 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
   {
     name: "an unknown signature",
     bytes: Buffer.concat([Buffer.from("GWS"), VALID_FWS.subarray(3)]),
-    expected: { kind: "malformed", message: "SWF signature is missing." },
+    expected: { kind: "malformed" },
   },
   {
     name: "a header shorter than eight bytes",
     bytes: VALID_FWS.subarray(0, 5),
     expected: {
       kind: "truncated",
-      message: "SWF file header ends early.",
       extent: { availableBytes: 5, requiredBytes: 8 },
     },
   },
   {
     name: "an LZMA-compressed movie",
     bytes: movie([], { signature: "ZWS" }),
-    expected: {
-      kind: "unsupported",
-      message: "ZWS uses LZMA. Supply an FWS or CWS copy for inventory.",
-    },
+    expected: { kind: "unsupported" },
   },
   {
     name: "version zero",
     bytes: movie([], { version: 0 }),
-    expected: {
-      kind: "malformed",
-      message: "SWF version or declared file length is invalid.",
-    },
+    expected: { kind: "malformed" },
   },
   {
     // Compressed movies first appeared in SWF 6.
     name: "a compressed movie below version 6",
     bytes: movie([], { signature: "CWS", version: 5 }),
-    expected: {
-      kind: "malformed",
-      message: "SWF version or declared file length is invalid.",
-    },
+    expected: { kind: "malformed" },
   },
   {
     name: "a declared length too small for the movie header",
-    bytes: movie([], { declaredBytes: 14 }),
-    expected: {
-      kind: "malformed",
-      message: "SWF version or declared file length is invalid.",
-    },
+    // Fourteen bytes leave six for a body that needs at least seven; read
+    // anyway, the body would fail later as a truncation instead.
+    bytes: Buffer.concat([header("FWS", 10, 14), Buffer.alloc(6)]),
+    expected: { kind: "malformed" },
   },
   {
     name: "an uncompressed body shorter than its declared length",
     bytes: movie([], { declaredBytes: VALID_FWS.length + 3 }),
     expected: {
       kind: "truncated",
-      message: "FWS body ends before the declared file length.",
       extent: {
         availableBytes: VALID_FWS.length,
         requiredBytes: VALID_FWS.length + 3,
@@ -473,19 +473,15 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
   },
   {
     name: "bytes after an uncompressed movie",
-    bytes: Buffer.concat([VALID_FWS, Buffer.of(0)]),
-    expected: {
-      kind: "malformed",
-      message: "FWS has bytes after its declared file length.",
-    },
+    // The declared length stops before the End tag, so the movie is complete
+    // only if the bytes past that length are read.
+    bytes: movie([], { declaredBytes: VALID_FWS.length - 2 }),
+    expected: { kind: "malformed" },
   },
   {
     name: "bytes after the zlib stream",
     bytes: Buffer.concat([VALID_CWS, Buffer.of(0)]),
-    expected: {
-      kind: "malformed",
-      message: "CWS has bytes after its zlib stream.",
-    },
+    expected: { kind: "malformed" },
   },
   {
     name: "a zlib stream shorter than the declared length",
@@ -493,10 +489,7 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
       signature: "CWS",
       declaredBytes: 8 + movieBody([], {}).length + 1,
     }),
-    expected: {
-      kind: "malformed",
-      message: "CWS decoded body does not match the declared file length.",
-    },
+    expected: { kind: "malformed" },
   },
   {
     name: "a zlib stream longer than the declared length",
@@ -504,20 +497,12 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
       signature: "CWS",
       declaredBytes: 8 + movieBody([], {}).length - 1,
     }),
-    expected: {
-      kind: "malformed",
-      message:
-        "CWS zlib stream is invalid or expands past the declared file length.",
-    },
+    expected: { kind: "malformed" },
   },
   {
     name: "a corrupt zlib stream",
     bytes: Buffer.concat([VALID_CWS.subarray(0, 8), Buffer.from("not zlib")]),
-    expected: {
-      kind: "malformed",
-      message:
-        "CWS zlib stream is invalid or expands past the declared file length.",
-    },
+    expected: { kind: "malformed" },
   },
   {
     name: "a stage rectangle that runs past the body",
@@ -528,14 +513,13 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
     ]),
     expected: {
       kind: "truncated",
-      message: "SWF stage or frame header ends early.",
       extent: { availableBytes: 15, requiredBytes: 8 + 17 + 4 },
     },
   },
 ];
 
 it.for(FRAMING_REFUSALS)("refuses $name", ({ bytes, expected }) => {
-  expect(decode(bytes)).toEqual(refusal(expected));
+  expect(outcome(decode(bytes))).toEqual(refusal(expected));
 });
 
 // A zero-width stage leaves a five-byte prefix, so offsets are easy to state.
@@ -548,15 +532,12 @@ const TAG_STREAM_REFUSALS: readonly RefusalCase[] = [
   {
     name: "a stream without an End tag",
     bytes: raw(tag(SHOW_FRAME)),
-    expected: { kind: "malformed", message: "SWF has no top-level End tag." },
+    expected: { kind: "malformed" },
   },
   {
     name: "an End tag with a payload",
     bytes: movie([tag(END, Buffer.of(0))], { stage: ZERO_STAGE, end: false }),
-    expected: {
-      kind: "malformed",
-      message: "SWF End must be empty and finish the top-level tag stream.",
-    },
+    expected: { kind: "malformed" },
   },
   {
     name: "tags after End",
@@ -564,17 +545,13 @@ const TAG_STREAM_REFUSALS: readonly RefusalCase[] = [
       stage: ZERO_STAGE,
       end: false,
     }),
-    expected: {
-      kind: "malformed",
-      message: "SWF End must be empty and finish the top-level tag stream.",
-    },
+    expected: { kind: "malformed" },
   },
   {
     name: "a lone byte where a tag header belongs",
     bytes: raw(Buffer.concat([tag(SHOW_FRAME), Buffer.of(0)])),
     expected: {
       kind: "truncated",
-      message: "SWF tag header ends early.",
       extent: {
         availableBytes: ZERO_STAGE_PREFIX + 3,
         requiredBytes: ZERO_STAGE_PREFIX + 4,
@@ -586,7 +563,6 @@ const TAG_STREAM_REFUSALS: readonly RefusalCase[] = [
     bytes: raw(Buffer.of(0x3f, 0x00, 0x01, 0x00)),
     expected: {
       kind: "truncated",
-      message: "SWF long tag header ends early.",
       extent: {
         availableBytes: ZERO_STAGE_PREFIX + 4,
         requiredBytes: ZERO_STAGE_PREFIX + 6,
@@ -595,11 +571,16 @@ const TAG_STREAM_REFUSALS: readonly RefusalCase[] = [
   },
   {
     name: "a negative long tag length",
-    bytes: raw(Buffer.of(0x3f, 0x00, 0xff, 0xff, 0xff, 0xff)),
-    expected: {
-      kind: "malformed",
-      message: "SWF long tag has a negative payload length.",
-    },
+    // Taken as a length, -1 would step back one byte and read the rest as an
+    // empty long tag and End, so only the sign check refuses this movie.
+    bytes: raw(
+      Buffer.concat([
+        longTag(SHOW_FRAME, Buffer.alloc(0)).fill(0xff, 2),
+        Buffer.of(0, 0, 0, 0, 0),
+      ]),
+      true,
+    ),
+    expected: { kind: "malformed" },
   },
   {
     name: "a tag payload that runs past the movie",
@@ -607,7 +588,6 @@ const TAG_STREAM_REFUSALS: readonly RefusalCase[] = [
     bytes: raw(Buffer.of((SHOW_FRAME << 6) | 5, 0, 1, 2)),
     expected: {
       kind: "truncated",
-      message: "SWF tag payload ends early.",
       extent: {
         availableBytes: ZERO_STAGE_PREFIX + 4,
         requiredBytes: ZERO_STAGE_PREFIX + 7,
@@ -617,26 +597,17 @@ const TAG_STREAM_REFUSALS: readonly RefusalCase[] = [
   {
     name: "a FileAttributes tag of the wrong size",
     bytes: movie([tag(FILE_ATTRIBUTES, Buffer.of(8, 0, 0))]),
-    expected: {
-      kind: "malformed",
-      message: "SWF has an invalid or repeated FileAttributes tag.",
-    },
+    expected: { kind: "malformed" },
   },
   {
     name: "a repeated FileAttributes tag",
     bytes: movie([fileAttributes(0x08), fileAttributes(0x08)]),
-    expected: {
-      kind: "malformed",
-      message: "SWF has an invalid or repeated FileAttributes tag.",
-    },
+    expected: { kind: "malformed" },
   },
   {
     name: "a DefineBinaryData header shorter than six bytes",
     bytes: movie([tag(DEFINE_BINARY_DATA, Buffer.of(1, 0, 0, 0, 0))]),
-    expected: {
-      kind: "malformed",
-      message: "SWF DefineBinaryData has an incomplete header.",
-    },
+    expected: { kind: "malformed" },
   },
   ...(
     [
@@ -650,19 +621,12 @@ const TAG_STREAM_REFUSALS: readonly RefusalCase[] = [
   ).map(([name, tags]) => ({
     name: `DefineBinaryData with ${name}`,
     bytes: movie(tags),
-    expected: {
-      kind: "malformed",
-      message:
-        "SWF DefineBinaryData has a reserved or repeated character ID or a nonzero reserved field.",
-    } as const,
+    expected: { kind: "malformed" } as const,
   })),
   {
     name: "a SymbolClass without a count",
     bytes: movie([tag(SYMBOL_CLASS, Buffer.of(1))]),
-    expected: {
-      kind: "malformed",
-      message: "SWF SymbolClass has no symbol count.",
-    },
+    expected: { kind: "malformed" },
   },
   {
     name: "a SymbolClass with fewer symbols than its count",
@@ -675,35 +639,23 @@ const TAG_STREAM_REFUSALS: readonly RefusalCase[] = [
         ]),
       ),
     ]),
-    expected: {
-      kind: "malformed",
-      message: "SWF SymbolClass ends before its declared symbols.",
-    },
+    expected: { kind: "malformed" },
   },
   {
     // Two bytes hold a character ID but not even an empty name.
     name: "a SymbolClass symbol with an ID and no name",
     bytes: movie([tag(SYMBOL_CLASS, Buffer.of(1, 0, 1, 0))]),
-    expected: {
-      kind: "malformed",
-      message: "SWF SymbolClass ends before its declared symbols.",
-    },
+    expected: { kind: "malformed" },
   },
   {
     name: "a SymbolClass name without a terminator",
     bytes: movie([tag(SYMBOL_CLASS, Buffer.of(1, 0, 1, 0, 0x41, 0x42))]),
-    expected: {
-      kind: "malformed",
-      message: "SWF SymbolClass name has no terminator.",
-    },
+    expected: { kind: "malformed" },
   },
   {
     name: "a SymbolClass name that is not UTF-8",
     bytes: movie([tag(SYMBOL_CLASS, Buffer.of(1, 0, 1, 0, 0xc3, 0x28, 0))]),
-    expected: {
-      kind: "malformed",
-      message: "SWF SymbolClass name is not UTF-8.",
-    },
+    expected: { kind: "malformed" },
   },
   {
     name: "bytes after the declared SymbolClass symbols",
@@ -713,15 +665,12 @@ const TAG_STREAM_REFUSALS: readonly RefusalCase[] = [
         Buffer.concat([symbolClassPayload([[1, "A"]]), Buffer.of(0)]),
       ),
     ]),
-    expected: {
-      kind: "malformed",
-      message: "SWF SymbolClass has bytes after its declared symbols.",
-    },
+    expected: { kind: "malformed" },
   },
 ];
 
 it.for(TAG_STREAM_REFUSALS)("refuses $name", ({ bytes, expected }) => {
-  expect(decode(bytes)).toEqual(refusal(expected));
+  expect(outcome(decode(bytes))).toEqual(refusal(expected));
 });
 
 describe("SWF tag stream", () => {
@@ -739,11 +688,12 @@ describe("SWF tag stream", () => {
 
 describe("SWF admission limits", () => {
   it("refuses a file above movie_bytes before buffering it", () => {
-    expect(createSwfDecoder(101, limits({ movie_bytes: 100 }))).toEqual({
+    expect(
+      outcome(createSwfDecoder(101, limits({ movie_bytes: 100 }))),
+    ).toEqual({
       ok: false,
       error: {
         kind: "limit",
-        message: "SWF reached its artifact admission.",
         readerLimit: {
           parameter: "artifact_limits.swf.movie_bytes",
           effective: 100,
@@ -823,11 +773,10 @@ describe("SWF admission limits", () => {
       const bytes = movie(tags);
       expect(decode(bytes, limits({ [field]: exact })).ok).toBe(true);
       const refused = decode(bytes, limits({ [field]: exact - 1 }));
-      expect(refused).toEqual({
+      expect(outcome(refused)).toEqual({
         ok: false,
         error: {
           kind: "limit",
-          message: "SWF reached its artifact admission.",
           // Counts are found while walking, so no requirement is stated.
           readerLimit: {
             parameter: `artifact_limits.swf.${field}`,
