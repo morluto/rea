@@ -16,6 +16,7 @@ import {
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
 import { requireVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { ghidraOnlyVerifierEnvironment } from "./lib/ghidra-verifier-environment.mjs";
 import { buildGameCubeDolFixture } from "../tests/conformance/ghidra/dol-fixture.mjs";
 import {
   GEKKO_LANGUAGE,
@@ -62,20 +63,11 @@ const workspaceFixture = await VerifierFixture.open({
 const workspace = workspaceFixture.path;
 const runtime = join(workspace, "runtime");
 await mkdir(runtime);
-const baseEnv = {
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
-  TMPDIR: runtime,
-  REA_LOG_LEVEL: "silent",
-  REA_ANALYSIS_PROVIDER: "ghidra",
-  REA_PROCESS_RUN_ID: run.run_id,
-  GHIDRA_INSTALL_DIR: installation.installDir,
-  JAVA_HOME: installation.javaHome,
-  HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
-};
-for (const setting of ["GHIDRA_HEADLESS_MAXMEM", "GHIDRA_MAXMEM"]) {
-  if (process.env[setting] !== undefined)
-    baseEnv[setting] = process.env[setting];
-}
+const baseEnv = ghidraOnlyVerifierEnvironment(
+  installation,
+  runtime,
+  run.run_id,
+);
 // The CLI shares one command owner, created before the lane starts a tool.
 const commands = await createVerifierCommands();
 
