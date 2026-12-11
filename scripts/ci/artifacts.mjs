@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
+import { sameGitHubRepository } from "./github-api.mjs";
 
 import { parseStaticTaskContext } from "./static-task-context.mjs";
 
@@ -101,7 +102,7 @@ export function isFailedConclusion(value) {
 export function isEligibleMainRun(run, defaultBranch, repository) {
   return (
     isEligibleStaticRun(run) &&
-    run.repository.full_name === repository &&
+    sameGitHubRepository(run.repository.full_name, repository) &&
     run.head_branch === defaultBranch &&
     ["push", "schedule", "workflow_dispatch"].includes(run.event)
   );
@@ -109,13 +110,14 @@ export function isEligibleMainRun(run, defaultBranch, repository) {
 export function pullRequestBaseSha(run, repository) {
   if (
     run?.event !== "pull_request" ||
-    run.repository?.full_name !== repository ||
+    !sameGitHubRepository(run.repository?.full_name, repository) ||
     !Array.isArray(run.pull_requests) ||
     run.pull_requests.length !== 1
   )
     return null;
   const base = run.pull_requests[0].base;
-  return base?.repo?.full_name === repository && SHA.test(base?.sha ?? "")
+  return sameGitHubRepository(base?.repo?.full_name, repository) &&
+    SHA.test(base?.sha ?? "")
     ? base.sha
     : null;
 }

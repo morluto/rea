@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isGitHubId, isRecent, normalizeWorkflowRun } from "./workflow-run.mjs";
+import { sameGitHubRepository } from "./github-api.mjs";
 
 const ARTIFACT_NAME = "ci-full-qualification-v1";
 const FAST_ARTIFACT_NAME = "ci-fast-sweep-v1";
@@ -144,7 +145,7 @@ function admit() {
           ["schedule", "workflow_dispatch"].includes(run.event) &&
           run.head_sha === head &&
           run.head_branch === branch &&
-          run.head_repository?.full_name === repository
+          sameGitHubRepository(run.head_repository?.full_name, repository)
         ) {
           return {
             run_full: false,

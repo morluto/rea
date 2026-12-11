@@ -535,3 +535,11 @@ it("plans scheduled fast sweeps with code always enabled and all lanes on missin
   expect(missingBaseline.tier).toBe("fast");
   for (const flag of CI_FLAGS) expect(missingBaseline[flag]).toBe(true);
 });
+
+it("reuses verified qualification when the run reports different repository casing", async () => {
+  const { decision } = await decide(
+    artifact(),
+    run({ head_repository: { full_name: "Example/REA" } }),
+  );
+  expect(decision).toMatchObject({ run_full: false, run_id: 7 });
+});
