@@ -236,6 +236,15 @@ const unknownSourceLimitations = (
         ],
   );
 
+const SOURCE_COVERAGE_LIMITATION = {
+  truncated:
+    "Comparison output or source return-shape recovery reached an explicit limit.",
+  partial:
+    "At least one selector, graph, return shape, or property boundary is incomplete.",
+  unknown:
+    "At least one source graph's coverage is unknown or unavailable, so the comparison's coverage is unknown.",
+};
+
 const comparisonLimitations = (
   left: SelectedJavaScriptExport,
   right: SelectedJavaScriptExport,
@@ -249,21 +258,9 @@ const comparisonLimitations = (
     ...left.limitations,
     ...right.limitations,
     ...unknownSourceLimitations(left, right),
-    ...(status === "truncated"
-      ? [
-          "Comparison output or source return-shape recovery reached an explicit limit.",
-        ]
-      : []),
-    ...(status === "partial"
-      ? [
-          "At least one selector, graph, return shape, or property boundary is incomplete.",
-        ]
-      : []),
-    ...(status === "unknown"
-      ? [
-          "At least one source graph's coverage is unknown or unavailable, so the comparison's coverage is unknown.",
-        ]
-      : []),
+    ...(status === "complete-within-inputs"
+      ? []
+      : [SOURCE_COVERAGE_LIMITATION[status]]),
   ]);
 
 const summarize = (
